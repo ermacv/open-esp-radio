@@ -345,8 +345,8 @@ impl<'a> Walk<'a> {
 
 /// A store's address as the analysis holds it: a tree of the function's
 /// expressions down to their leaves.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Term {
     Constant {
         value: u32,
@@ -400,8 +400,7 @@ pub enum Term {
 }
 
 /// A store of the function's own parameter: where it puts it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Store {
     pub function: LibraryFunction,
     pub offset: u64,

@@ -439,8 +439,8 @@ impl CallAbi {
     }
 }
 /// Flat DAG. References must point to earlier records in the same function.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, Hash)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Hash)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Expression {
     EntryRegister {
         register: u8,
@@ -805,10 +805,6 @@ mod tests {
             BitExtract,
         ];
         assert_eq!(serde_json::to_string(&every).unwrap(), names);
-        assert_eq!(
-            serde_json::from_str::<Vec<IntegerOp>>(names).unwrap(),
-            every
-        );
     }
 
     #[test]

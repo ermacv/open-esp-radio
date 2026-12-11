@@ -164,7 +164,7 @@ pub trait FunctionDecoder {
         control: &mut Work,
     ) -> Result<NormalizedReference>;
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum FunctionRecord {
     ImageContext {

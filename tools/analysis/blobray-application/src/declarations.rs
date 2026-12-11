@@ -34,8 +34,7 @@ pub struct SeenStore {
 
 /// A store of the whole declared word whose value the analysis does not
 /// know: the value as the analysis holds it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct UncheckedStore {
     pub function: LibraryFunction,
     pub offset: u64,
@@ -44,8 +43,7 @@ pub struct UncheckedStore {
 
 /// A declaration no store contradicts: the stores that agree with it, and
 /// those it rests on unchecked.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Checked {
     pub declaration: Declaration,
     pub agreeing: Vec<SeenStore>,

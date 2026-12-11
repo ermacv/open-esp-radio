@@ -24,20 +24,19 @@ pub struct RegisterAccessInput {
 }
 
 /// Every register access of the analyzed inputs; see `REGISTER_ACCESSES_SCHEMA`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RegisterAccessDocument {
     pub schema: u32,
     pub analysis_resources: oer_tools_analysis_riscv_model::AnalysisResources,
     /// Selected callee names; absent for the load-only query.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub call_results: Vec<String>,
     /// Opt-in provenance through symbolic pointers; absent in ordinary reports.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     pub symbolic_stores: bool,
     /// The names an `--analyze-named` analysis was restricted to; absent for
     /// the analysis of every function.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub analyzed_functions: Vec<String>,
     pub inputs: Vec<RegisterAccessInput>,
     /// The calling convention the analysis assumed, if any.
@@ -46,7 +45,7 @@ pub struct RegisterAccessDocument {
     pub call_summaries: bool,
     /// Whether the analysis followed pointers loaded from named or constant
     /// words (`--pointer-chains`); absent without it.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
@@ -54,7 +53,7 @@ pub struct RegisterAccessDocument {
     /// blocked function it names and every gap.
     pub records: Vec<RegisterAccess>,
     /// The selected observations grouped as `--group-by` requested.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<oer_tools_analysis_blobray_application::access_groups::AccessGroup>>,
     /// The whole analysis, independent of the filter.
     pub summary: RegisterAccessSummary,
@@ -113,8 +112,7 @@ pub struct FieldAccessesDocument {
 
 /// The complete analysis of every function the request names, in input,
 /// object and symbol order.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct FunctionRecordsDocument {
     pub schema: u32,
     pub analysis_resources: oer_tools_analysis_riscv_model::AnalysisResources,
@@ -125,7 +123,7 @@ pub struct FunctionRecordsDocument {
     pub call_summaries: bool,
     /// Whether the analysis followed pointers loaded from named or constant
     /// words (`--pointer-chains`); absent without it.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
@@ -133,8 +131,8 @@ pub struct FunctionRecordsDocument {
 }
 
 /// One function a `function-records` request names.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum NamedFunction {
     /// Its records: every fact, expression and value the analysis derived.
     Analyzed {
@@ -146,7 +144,7 @@ pub enum NamedFunction {
         records: Vec<FunctionRecord>,
         /// Ordered tables or complete target sets proven by the build's facts.
         /// Each payload explicitly distinguishes index mappings from sets.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(skip_serializing_if = "Vec::is_empty")]
         jump_tables: Vec<oer_tools_analysis_riscv_model::JumpDispatch>,
     },
     /// It cannot be analyzed; its behavior is unknown.
@@ -234,8 +232,7 @@ pub struct CallArgumentsDocument {
 pub const PARAMETER_ORIGINS_SCHEMA: u32 = 4;
 
 /// Every origin of one parameter of one function.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ParameterOriginsDocument {
     pub schema: u32,
     pub analysis_resources: oer_tools_analysis_riscv_model::AnalysisResources,
@@ -246,7 +243,7 @@ pub struct ParameterOriginsDocument {
     pub call_summaries: bool,
     /// Whether the analysis followed pointers loaded from named or constant
     /// words (`--pointer-chains`); absent without it.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false")]
     pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
@@ -270,7 +267,7 @@ pub struct ParameterOriginsDocument {
     pub shared: Vec<oer_tools_analysis_blobray_application::parameter_origins::SharedName>,
     /// With `--stores`: every store of the parameter in the bodies of the
     /// functions the symbol names, with its address.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stores: Option<Vec<oer_tools_analysis_blobray_application::parameter_origins::Store>>,
     /// Functions that cannot be analyzed: their calls are unknown, so they
     /// can hold further sites.

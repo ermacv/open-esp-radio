@@ -381,8 +381,8 @@ pub enum UnknownCause {
 
 /// One outcome of analyzing every function of captured libraries for the
 /// memory addresses they access, in input, object and symbol order.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum RegisterAccess {
     /// One selected call's result word, tracked by the same flow as loads.
     CallResult {
@@ -405,15 +405,15 @@ pub enum RegisterAccess {
         alternative: Option<u8>,
         /// For an unresolved address computed from one unknown index: the
         /// array progression it selects from.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         indexed: Option<IndexedAddress>,
         mask: Option<RegisterMask>,
         /// For a store: where each run of the stored bits comes from, low run
         /// first, covering the access width. Absent for loads.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         stored: Option<Vec<StoredBits>>,
         /// For a load: uses, limits, RMW preservation and unused bits.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         reads: Option<ReadUses>,
     },
     /// A function that cannot be analyzed; its accesses are unknown.
