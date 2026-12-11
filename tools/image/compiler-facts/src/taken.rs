@@ -705,6 +705,7 @@ impl Collection {
 
 /// The sidecar beside a crate's outputs.
 pub fn write(
+    files: &impl crate::Files,
     taken: Taken,
     crate_hash: Option<String>,
     configuration: &crate::report::Configuration,
@@ -716,7 +717,7 @@ pub fn write(
         driver_id: configuration.driver_id.clone(),
         taken,
     };
-    std::fs::write(&configuration.taken, serde_json::to_vec(&sidecar)?)?;
+    files.write(&configuration.taken, &serde_json::to_vec(&sidecar)?)?;
     Ok(())
 }
 
@@ -724,6 +725,7 @@ pub fn write(
 /// sidecar (its own among them) or the toolchain's archive, written beside
 /// the link's `output`.
 pub fn write_link(
+    files: &impl crate::Files,
     generated: &crate::bridge::Generated<'_>,
     output: &std::path::Path,
     configuration: &crate::report::Configuration,
@@ -763,16 +765,16 @@ pub fn write_link(
         driver_id: configuration.driver_id.clone(),
         crates,
     };
-    std::fs::write(
-        oer_tools_image_taken::list_path(output),
-        serde_json::to_vec(&list)?,
+    files.write(
+        &oer_tools_image_taken::list_path(output),
+        &serde_json::to_vec(&list)?,
     )?;
     Ok(())
 }
 
 /// Remove the list an earlier session wrote beside `output`, if any.
-pub fn remove_link(output: &std::path::Path) -> std::io::Result<()> {
-    match std::fs::remove_file(oer_tools_image_taken::list_path(output)) {
+pub fn remove_link(files: &impl crate::Files, output: &std::path::Path) -> std::io::Result<()> {
+    match files.remove(&oer_tools_image_taken::list_path(output)) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         result => result,
     }

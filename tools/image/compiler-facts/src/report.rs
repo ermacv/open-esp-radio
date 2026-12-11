@@ -87,18 +87,16 @@ struct Record {
 impl CrateReport {
     pub fn write(
         &mut self,
+        files: &impl crate::Files,
         configuration: &Configuration,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let Some(output) = &configuration.output else {
             return Ok(());
         };
         if let Some(binary) = &configuration.binary {
-            let mut file = std::fs::File::open(binary)?;
-            let mut digest = Sha256::new();
-            std::io::copy(&mut file, &mut digest)?;
-            self.binary_sha256 = Some(format!("{:x}", digest.finalize()));
+            self.binary_sha256 = Some(format!("{:x}", Sha256::digest(files.read(binary)?)));
         }
-        std::fs::write(output, serde_json::to_vec(self)?)?;
+        files.write(output, &serde_json::to_vec(self)?)?;
         Ok(())
     }
 }

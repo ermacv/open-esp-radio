@@ -228,12 +228,14 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
             )
         },
     )?;
-    if let Err(error) = values.borrow_mut().publish(&output) {
-        eprintln!("warning: large-values report: {error}");
-    }
-    if let Err(error) = values.borrow().publish_taken(&output) {
-        eprintln!("warning: taken report: {error}");
-    }
+    values
+        .borrow_mut()
+        .publish(&output)
+        .map_err(|error| format!("large-values report: {error}"))?;
+    values
+        .borrow()
+        .publish_taken(&output)
+        .map_err(|error| format!("taken report: {error}"))?;
     for elf in images.borrow().iter() {
         let name = elf.file_name().ok_or("probe executable has no file name")?;
         let values = values.borrow();

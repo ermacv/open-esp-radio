@@ -182,18 +182,16 @@ pub(crate) fn build<H: Hold>(
     bundle
         .reports
         .push(oer_tools_image_checks::placement::BOOTSTRAP_REPORT.into());
-    match values.publish(&output) {
-        Ok(()) => bundle
-            .reports
-            .extend(["large-values.json".into(), "large-values.txt".into()]),
-        Err(error) => bundle
-            .warnings
-            .push(format!("large-values report: {error}")),
-    }
-    match values.publish_taken(&output) {
-        Ok(()) => bundle.reports.push("taken.json".into()),
-        Err(error) => bundle.warnings.push(format!("taken report: {error}")),
-    }
+    values
+        .publish(&output)
+        .map_err(|error| format!("large-values report: {error}"))?;
+    bundle
+        .reports
+        .extend(["large-values.json".into(), "large-values.txt".into()]);
+    values
+        .publish_taken(&output)
+        .map_err(|error| format!("taken report: {error}"))?;
+    bundle.reports.push("taken.json".into());
     if let Some(checks) = &spec.checks {
         let outcome = checks
             .bootstrap(
