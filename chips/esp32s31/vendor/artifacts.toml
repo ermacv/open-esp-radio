@@ -108,7 +108,7 @@ path = "esp32s31/librftest.a"
 sha256 = "c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a"
 # Its 8 objects declare no architecture (`Tag_RISCV_arch`); every
 # tool reads them by this set. SOURCE: the census of `blobray
-# instruction-sets --census` (2026-12-11), encodings by extension: m 98,
+# instruction-sets` (2026-12-11), encodings by extension: m 98,
 # f 1 (`get_rx_tone_pwr`), c 7851; none undefined (its `wfi`, in
 # `run_rftest_case`, is the decoder's).
 isa = "rv32imfc"

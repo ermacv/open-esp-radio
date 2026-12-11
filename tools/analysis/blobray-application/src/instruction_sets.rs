@@ -35,6 +35,9 @@ pub struct Census {
     /// The smallest set that reads every counted encoding, as `--isa` and
     /// a pin's record write it.
     pub smallest: String,
+    /// The names of the set the input is given that the smallest set does
+    /// not hold: none needs them. None where it is given none, or none wider.
+    pub unneeded: Vec<String>,
     /// Each extension an encoding needs, in the decoder's order.
     pub extensions: Vec<Need>,
     /// Each encoding no extension the decoder decodes defines.
@@ -93,19 +96,8 @@ pub enum Read {
     /// It declares none and is given none: counted in its input's census.
     Census,
     /// It declares none and is read by the set its input is given, each
-    /// encoding outside it listed, and counted in its input's census too
-    /// ([`Counting::EveryUndeclared`]).
+    /// encoding outside it listed, and counted in its input's census too.
     SetAndCensus { outside: Vec<Outside> },
-}
-
-/// Which undeclared files a run counts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Counting {
-    /// Those its input gives no set.
-    Unread,
-    /// Every one, those read by a given set too: the census beside the
-    /// set, which shows a set wider than the code needs.
-    EveryUndeclared,
 }
 
 /// An encoding of a function that the set the file is read by does not
@@ -135,18 +127,14 @@ pub enum Needs {
 
 /// The sets of `inputs`' files, a file that declares none read as its
 /// input says ([`Executable::undeclared`]), or counted where its input
-/// gives no set; with [`Counting::EveryUndeclared`], counted beside the set
-/// too.
+/// gives no set. Every file that declares none is counted, beside the set
+/// its input gives it where it is given one.
 ///
 /// # Errors
 ///
 /// A file does not read or its declaration does not read; the work is
 /// spent.
-pub fn instruction_sets(
-    inputs: &[Executable],
-    counting: Counting,
-    control: &mut Work,
-) -> Result<Vec<InputSets>> {
+pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec<InputSets>> {
     let mut sets = Vec::with_capacity(inputs.len());
     for (index, executable) in inputs.iter().enumerate() {
         let input = index as u64;
@@ -167,7 +155,6 @@ pub fn instruction_sets(
                         &|_, offset| Ok(offset),
                         executable.undeclared(),
                         &name,
-                        counting,
                         &mut book,
                         control,
                     )?);
@@ -181,7 +168,6 @@ pub fn instruction_sets(
                     &|_, offset| Ok(offset),
                     executable.undeclared(),
                     &name,
-                    counting,
                     &mut book,
                     control,
                 )?);
@@ -200,7 +186,6 @@ pub fn instruction_sets(
                     &address,
                     executable.undeclared(),
                     &name,
-                    counting,
                     &mut book,
                     control,
                 )?);
@@ -214,7 +199,11 @@ pub fn instruction_sets(
         sets.push(InputSets {
             input,
             files,
-            census: counted.then(|| book.census()),
+            census: if counted {
+                Some(book.census(executable.undeclared())?)
+            } else {
+                None
+            },
         });
     }
     Ok(sets)
@@ -228,7 +217,6 @@ fn file_sets(
     address: &dyn Fn(usize, u64) -> Result<u64>,
     undeclared: &Undeclared,
     file_name: &dyn Fn() -> String,
-    counting: Counting,
     book: &mut Book,
     control: &mut Work,
 ) -> Result<FileSets> {
@@ -263,12 +251,9 @@ fn file_sets(
             ));
         }
     };
-    // Whether its code is counted: a file that declares none, given no set,
-    // or given one where the run counts every such file.
-    let counted = match (declared, set, counting) {
-        (None, None, _) | (None, Some(_), Counting::EveryUndeclared) => true,
-        (Some(_), _, _) | (None, Some(_), Counting::Unread) => false,
-    };
+    // Its code is counted where it declares no set, whatever set it is
+    // read by; a declared file is not.
+    let counted = declared.is_none();
     let mut outside = Vec::new();
     for symbol in file.symbols() {
         let Place::InSection { section, offset } = symbol.place else {
@@ -378,12 +363,36 @@ impl Book {
         }
     }
 
-    fn census(self) -> Census {
+    /// The census, with the names of the set `undeclared` gives that the
+    /// smallest set does not hold.
+    ///
+    /// # Errors
+    ///
+    /// `Invariant`: the smallest set's string does not read back (the
+    /// decoder's `IsaString` test holds that it does).
+    fn census(self, undeclared: &Undeclared) -> Result<Census> {
         let smallest = self.needs.keys().fold(Extensions::EMPTY, |set, extension| {
             set.union(extension.set())
         });
-        Census {
-            smallest: IsaString(smallest).to_string(),
+        let written = IsaString(smallest).to_string();
+        // The smallest set as its string reads back, with what its names
+        // imply (F's Zicsr): a given name it holds is needed.
+        let read_back = match FileSet::read(Some(&written)) {
+            Ok(FileSet::Declared(declared)) => declared.set,
+            Ok(FileSet::Undeclared) | Err(_) => {
+                return Err(Error::new(
+                    ErrorCode::Invariant,
+                    format!("the census's set {written} does not read back"),
+                ));
+            }
+        };
+        let unneeded = match undeclared {
+            Undeclared::ReadAs { set, .. } => names(set.without(read_back)),
+            Undeclared::Refused => Vec::new(),
+        };
+        Ok(Census {
+            smallest: written,
+            unneeded,
             extensions: self
                 .needs
                 .into_iter()
@@ -394,7 +403,7 @@ impl Book {
                 })
                 .collect(),
             undefined: self.undefined,
-        }
+        })
     }
 }
 

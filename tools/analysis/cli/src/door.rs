@@ -230,11 +230,6 @@ enum Command<B: Binding> {
         /// refused.
         #[arg(long = "isa", value_name = "ROLE=ISA", value_parser = parse_role_isa)]
         isa: Vec<RoleIsa>,
-        /// Count every file that declares no architecture, a file read by
-        /// its input's set too: the census beside the set, which a pin's
-        /// record cites and which shows a set wider than the code needs.
-        #[arg(long)]
-        census: bool,
         #[command(flatten)]
         limits: InProcessOptions,
     },
@@ -674,15 +669,9 @@ fn run<B: Binding>(
         Command::InstructionSets {
             inputs,
             isa,
-            census,
             limits,
         } => instruction_sets(
             parse_inputs(files, inputs, &isa)?,
-            if census {
-                app::instruction_sets::Counting::EveryUndeclared
-            } else {
-                app::instruction_sets::Counting::Unread
-            },
             limits,
             files,
             Answer { format, sink },
@@ -1129,7 +1118,6 @@ fn symbols(
 /// it; a file that declares none is read as `isa`, or refused.
 fn instruction_sets(
     inputs: Vec<Given>,
-    counting: app::instruction_sets::Counting,
     limits: InProcessOptions,
     files: &mut impl Files,
     answer: Answer<'_, impl Write>,
@@ -1144,7 +1132,7 @@ fn instruction_sets(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
-    let sets = app::instruction_sets::instruction_sets(&executables, counting, &mut control)?;
+    let sets = app::instruction_sets::instruction_sets(&executables, &mut control)?;
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
@@ -1188,21 +1176,21 @@ fn instruction_sets_human(
         Some(member) => format!("{role}[{member}]: "),
         None => format!("{role}: "),
     };
-    // How the file's code was read: the line names the set, and whether it
-    // was counted in its input's census.
-    let (counted, outside) = match &file.read {
-        app::instruction_sets::Read::Set { outside } => ("", outside.as_slice()),
-        app::instruction_sets::Read::SetAndCensus { outside } => (", counted", outside.as_slice()),
-        app::instruction_sets::Read::Census => ("", &[][..]),
+    // The encodings outside the set the file is read by; a file counted
+    // alone has none, and every undeclared file is in its input's census.
+    let outside = match &file.read {
+        app::instruction_sets::Read::Set { outside }
+        | app::instruction_sets::Read::SetAndCensus { outside } => outside.as_slice(),
+        app::instruction_sets::Read::Census => &[][..],
     };
     match (&file.declared, undeclared, &file.read) {
-        (Some(declared), _, _) => text.push_str(&format!("declared {declared}{counted}\n")),
+        (Some(declared), _, _) => text.push_str(&format!("declared {declared}\n")),
         // Counted alone: its encodings are in its input's census.
         (None, _, app::instruction_sets::Read::Census) => {
             text.push_str("undeclared, counted\n");
         }
         (None, app::sets::Undeclared::ReadAs { written, .. }, _) => {
-            text.push_str(&format!("undeclared, read as {written}{counted}\n"));
+            text.push_str(&format!("undeclared, read as {written}\n"));
         }
         // The application reads a file by a set exactly where it declares
         // one or its input is given one.
@@ -1246,6 +1234,13 @@ fn census_human(role: &str, census: &app::instruction_sets::Census) -> String {
         "{role}: census, the smallest set: --isa {role}={}\n",
         census.smallest
     );
+    // A given set wider than the code: the names no encoding needs.
+    if !census.unneeded.is_empty() {
+        text.push_str(&format!(
+            "  given and needed by no encoding: {}\n",
+            census.unneeded.join(", ")
+        ));
+    }
     for need in &census.extensions {
         text.push_str(&format!(
             "  {}: {} encodings; first: {}\n",

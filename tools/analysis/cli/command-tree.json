@@ -132,7 +132,6 @@
     "flags": [
       "--input",
       "--isa",
-      "--census",
       "--analysis-profile",
       "--max-work-units"
     ],
