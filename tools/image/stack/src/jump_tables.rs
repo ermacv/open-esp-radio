@@ -76,7 +76,8 @@ pub fn resolutions(view: &View, analysis: &Analysis) -> Resolutions {
     for table in &view.tables {
         if let Some(failure) = failure(table, view, analysis) {
             resolutions.refuse_every_bound(Refused {
-                at: table.start,
+                // A refusal of the image, at 0, which a report names by its detail.
+                at: 0,
                 reason: Reason::JumpTable,
                 detail: format!("the jump table at {:#010x}: {failure}", table.start),
             });
