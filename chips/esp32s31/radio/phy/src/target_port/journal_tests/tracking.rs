@@ -1620,3 +1620,66 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
         0
     );
 }
+
+/// The RFPLL's analog bytes of a search that accepts no candidate: the
+/// selected code is the initial one read first, the delta zero.
+fn unchanged(address: crate::analog::i2c::Address, earlier: u32) -> Option<u8> {
+    crate::analog::rfpll::journal_tests::Synthesizer::SHORT.byte(address, earlier)
+}
+
+/// A search that selects the code it read first corrects nothing: the
+/// frequency memory is neither read nor written, the trace is the vendor
+/// order's without `phy_pll_cap_mem_update`, and the reference still
+/// becomes the temperature (the correction ran).
+#[test]
+fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
+    let make = || {
+        PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::AtFirstRead),
+                crate::analog::rfpll::journal_tests::CountedSpace::new(
+                    unchanged as fn(crate::analog::i2c::Address, u32) -> Option<u8>,
+                ),
+            ),
+            AsWritten,
+        )
+    };
+    let mut ours = None;
+    let mut vendor = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        make,
+        |log| {
+            ours = Some(over(
+                log,
+                rfpll_due,
+                async |timer, hardware, grant, state| {
+                    crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                        timer, hardware, grant, state, DUE,
+                    )
+                },
+            ));
+        },
+        |log| {
+            vendor = Some(over(
+                log,
+                rfpll_due,
+                async |timer, hardware, grant, state| vendor_rfpll(timer, hardware, grant, state),
+            ));
+        },
+    );
+    assert_eq!(difference, None);
+    let (Some(ours), Some(vendor)) = (ours, vendor) else {
+        panic!("both ran")
+    };
+    assert_eq!(vendor.answer, Ok(0), "the search selected the code it read");
+    assert_eq!(ours.answer, Ok(true));
+    assert_eq!(ours.edges, vendor.edges);
+    assert_eq!(
+        ours.state
+            .rfpll_tracking_request(None)
+            .reference_temperature,
+        40
+    );
+}
