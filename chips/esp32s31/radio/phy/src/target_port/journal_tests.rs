@@ -588,7 +588,6 @@ fn the_front_end_update_s_binding_writes_the_update() {
 /// direct completion of the cold transaction as it stood (`complete`
 /// below), of the same request, over the same answers.
 mod analog_bus {
-    use core::cell::Cell;
 
     use oer_chips_esp32s31_hal::{
         peripherals::analog_bus::{self as bus, Fault, Request, read_byte, routed, routed_field},
@@ -779,15 +778,12 @@ mod analog_bus {
         const ALL: [Self; 1] = [Self::ReadByte];
 
         /// Where the transaction may end over these answers: done, or its
-        /// fault with no command and in its first command. They keep a host
+        /// fault in its first command (the read publishes at once: no end
+        /// before its command). They keep a host
         /// busy alike after each command, so a field write's read runs out
         /// first: the write's own fault is the bus's tests' (`PerCommand`).
         fn ends(self) -> &'static [(bool, End)] {
-            const ONE: [(bool, End); 3] = [
-                (true, end(1, false)),
-                (false, end(0, true)),
-                (false, end(1, true)),
-            ];
+            const ONE: [(bool, End); 2] = [(true, end(1, false)), (false, end(1, true))];
             match self {
                 Self::ReadByte => &ONE,
             }
@@ -836,46 +832,30 @@ mod analog_bus {
             for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
                 SETTLE_ATTEMPTS,
             ))) {
-                let old = Cell::new(None);
-                let new = Cell::new(None);
-                // The two take their settles at other places: their
-                // accesses are compared, not their marks.
-                let difference =
-                    oer_tools_test_journal::compare_runs_by(
-                        || answers(idle),
-                        |entries| {
-                            entries
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(index, entry)| match entry {
-                                    oer_tools_test_journal::Entry::Access(access) => Some((
-                                        index,
-                                        oer_tools_test_journal::Entry::<
-                                            oer_tools_test_journal::Unmarked,
-                                        >::Access(*access),
-                                    )),
-                                    oer_tools_test_journal::Entry::Mark(_) => None,
-                                })
-                                .collect()
-                        },
-                        |log| old.set(Some(today(log, case.request()))),
-                        |log| {
-                            let outcome = on_the_bus(log, case);
-                            new.set(Some((outcome, End::of(&log.answers().analog))));
-                        },
+                // Today's path samples the host before its start; the bus,
+                // as the ROM's `phy_chip_i2c_readReg_org`, publishes at
+                // once. Over a host idle at once the bus makes today's
+                // accesses less today's first, that sample; elsewhere the
+                // two observe the host at other instants and are compared
+                // by their outcomes.
+                let mut old_log = JournalLog::marked(answers(idle));
+                let old = today(&mut old_log, case.request());
+                let mut new_log = JournalLog::marked(answers(idle));
+                let new = on_the_bus(&mut new_log, case);
+                let end = End::of(&new_log.answers().analog);
+                if matches!(idle, HostIdle::AtFirstRead) {
+                    let old_accesses = old_log.accesses();
+                    let new_accesses = new_log.accesses();
+                    let (first, rest) = old_accesses
+                        .split_first()
+                        .expect("today's read makes accesses");
+                    assert_eq!(
+                        first.direction,
+                        oer_tools_test_journal::Direction::Read,
+                        "{case:?}: today's first access is its sample"
                     );
-                let (old, (new, end)) = (old.get().expect("ran"), new.get().expect("ran"));
-                // The two observe the host at other instants of the run's
-                // time: today's at its command's own instant and then once
-                // a microsecond, in one window for every command; the
-                // bus's from 2 µs after each command, in a settle of its
-                // own. Their accesses part only over a host busy for a
-                // time after its command; there their outcomes are
-                // compared.
-                assert!(
-                    difference.is_none() || matches!(idle, HostIdle::AfterEachCommand(_)),
-                    "{case:?} {idle:?}: {difference:?}"
-                );
+                    assert_eq!(rest, &new_accesses[..], "{case:?} {idle:?}");
+                }
                 if old.is_some() != new.is_ok() {
                     apart.push((case, idle, old.is_some(), new.is_ok(), end));
                     continue;
