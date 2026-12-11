@@ -1762,6 +1762,25 @@ fn a_labelled_jump_table_is_read_from_its_relocations() {
 }
 
 #[test]
+fn a_labelled_dispatch_names_the_site_that_made_its_table_s_address() {
+    // `lui a2` at `TEXT + 4` makes the table's address; `jr` at `TEXT + 20`
+    // dispatches through it.
+    let table = [TEXT + 24, TEXT + 28];
+    let dispatch_of = TableDispatch {
+        site: TEXT + 20,
+        table: RODATA,
+        made: TEXT + 4,
+    };
+    let labelled = labelled(&[dispatch(false)], &table);
+    assert_eq!(swept(&labelled).unwrap().compiler_tables, [dispatch_of]);
+    let analysis = analyze(&labelled, &[], &[]).unwrap();
+    assert_eq!(analysis.functions[&TEXT].jump_tables, [dispatch_of]);
+    // An unlabelled table of known length is no compiler's jump table.
+    let bounded = image(&[dispatch(true)], &[TEXT + 32, TEXT + 36], false);
+    assert_eq!(swept(&bounded).unwrap().compiler_tables, []);
+}
+
+#[test]
 fn a_relocation_that_disagrees_with_its_word_fails() {
     let mut image = labelled(&[dispatch(false)], &[TEXT + 24, TEXT + 28]);
     let mut entry = RODATA.to_le_bytes().to_vec();

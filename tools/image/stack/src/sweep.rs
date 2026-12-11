@@ -58,6 +58,20 @@ pub enum TableBase {
     Register(u8),
 }
 
+/// A dispatch through a compiler's jump table (a `.LJTI` label) whose
+/// address the function's code made: what the jump-table check
+/// ([`crate::jump_tables`]) reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableDispatch {
+    /// The indirect jump or call.
+    pub site: u32,
+    /// The table's start.
+    pub table: u32,
+    /// The instruction that began the table's address (`lui`, `auipc`),
+    /// with no merge of paths between it and the dispatch.
+    pub made: u32,
+}
+
 /// One call or out-of-function jump.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Transfer {
@@ -132,24 +146,25 @@ const MAX_ENTRIES: u32 = 4096;
 /// mask on the index states it.
 #[derive(Clone, Copy)]
 enum Fact {
-    Constant(u32),
+    /// A constant, with the site whose instruction began it (`lui`,
+    /// `auipc`, `li`), where code made it: none for `zero`.
+    Constant { value: u32, made: Option<u32> },
     /// An index below `entries`.
-    Bounded {
-        entries: u32,
-    },
+    Bounded { entries: u32 },
     /// An index shifted left by two: a word offset.
-    Scaled {
-        entries: Option<u32>,
-    },
-    /// A table base plus a word offset.
+    Scaled { entries: Option<u32> },
+    /// A table base plus a word offset. `made` is the site that began a
+    /// constant base, where code made it.
     TableAddress {
         base: TableBase,
         entries: Option<u32>,
+        made: Option<u32>,
     },
     /// A word loaded from a table.
     TableEntry {
         base: TableBase,
         entries: Option<u32>,
+        made: Option<u32>,
     },
 }
 
@@ -186,7 +201,10 @@ fn fact(
 ) -> Option<Fact> {
     let get = |r: Reg| {
         if r == Reg::ZERO {
-            Some(Fact::Constant(0))
+            Some(Fact::Constant {
+                value: 0,
+                made: None,
+            })
         } else {
             facts[r.get()]
         }
@@ -198,30 +216,46 @@ fn fact(
             Some(Fact::TableAddress {
                 base: TableBase::Address(table),
                 entries,
+                made,
             }) if image.is_jump_table(table) => Some(Fact::TableEntry {
                 base: TableBase::Address(table),
                 entries,
+                made,
             }),
             Some(Fact::TableAddress {
                 base: TableBase::Address(address),
                 entries,
+                made,
             }) => Some(Fact::TableEntry {
                 base: TableBase::Address(address.wrapping_add(load.displacement.cast_unsigned())),
                 entries,
+                made,
             }),
-            Some(Fact::TableAddress { base, entries }) if load.displacement == 0 => {
-                Some(Fact::TableEntry { base, entries })
-            }
+            Some(Fact::TableAddress {
+                base,
+                entries,
+                made,
+            }) if load.displacement == 0 => Some(Fact::TableEntry {
+                base,
+                entries,
+                made,
+            }),
             _ => None,
         };
     }
     let computation = instruction.value().single()?;
     if let Some(value) = computation.constant(pc) {
-        return Some(Fact::Constant(value));
+        return Some(Fact::Constant {
+            value,
+            made: Some(pc),
+        });
     }
     match (computation.op, computation.left, computation.right) {
         (IntegerOp::Add, Input::Register(src1), Input::Immediate(imm)) => match get(src1) {
-            Some(Fact::Constant(value)) => Some(Fact::Constant(value.wrapping_add(imm))),
+            Some(Fact::Constant { value, made }) => Some(Fact::Constant {
+                value: value.wrapping_add(imm),
+                made,
+            }),
             _ => None,
         },
         (IntegerOp::And, Input::Register(_), Input::Immediate(imm)) if imm.cast_signed() >= 0 => {
@@ -235,22 +269,27 @@ fn fact(
         }),
         (IntegerOp::Add, Input::Register(src1), Input::Register(src2)) => {
             let base = |r: Reg| match get(r) {
-                Some(Fact::Constant(address)) => Some(TableBase::Address(address)),
+                Some(Fact::Constant { value, made }) => Some((TableBase::Address(value), made)),
                 Some(Fact::Scaled { .. }) => None,
-                _ => Some(TableBase::Register(r.number())),
+                _ => Some((TableBase::Register(r.number()), None)),
             };
-            let (base, entries) = match (get(src1), get(src2)) {
+            let ((base, made), entries) = match (get(src1), get(src2)) {
                 (Some(Fact::Scaled { entries }), _) => (base(src2)?, entries),
                 (_, Some(Fact::Scaled { entries })) => (base(src1)?, entries),
                 // A compiler jump table indexed however the code likes.
-                (Some(Fact::Constant(table)), _) | (_, Some(Fact::Constant(table)))
+                (Some(Fact::Constant { value: table, made }), _)
+                | (_, Some(Fact::Constant { value: table, made }))
                     if image.is_jump_table(table) =>
                 {
-                    (TableBase::Address(table), None)
+                    ((TableBase::Address(table), made), None)
                 }
                 _ => return None,
             };
-            Some(Fact::TableAddress { base, entries })
+            Some(Fact::TableAddress {
+                base,
+                entries,
+                made,
+            })
         }
         // Zba `sh2add`: the index, rs1, scaled by a word, plus the base, rs2.
         // Only the shifted operand is an index; the compiler-table case of
@@ -260,12 +299,16 @@ fn fact(
                 Some(Fact::Bounded { entries }) => Some(entries),
                 _ => None,
             };
-            let base = match get(right) {
-                Some(Fact::Constant(address)) => TableBase::Address(address),
+            let (base, made) = match get(right) {
+                Some(Fact::Constant { value, made }) => (TableBase::Address(value), made),
                 Some(Fact::Scaled { .. }) => return None,
-                _ => TableBase::Register(right.number()),
+                _ => (TableBase::Register(right.number()), None),
             };
-            Some(Fact::TableAddress { base, entries })
+            Some(Fact::TableAddress {
+                base,
+                entries,
+                made,
+            })
         }
         _ => None,
     }
@@ -316,7 +359,7 @@ fn merges(bytes: &[u8], start: u32, end: u32, set: Extensions) -> BTreeSet<u32> 
 fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option<(Reg, Fact)> {
     let constant = |r: Reg| match (r, facts[r.get()]) {
         (Reg::ZERO, _) => Some(0),
-        (_, Some(Fact::Constant(value))) => Some(value),
+        (_, Some(Fact::Constant { value, .. })) => Some(value),
         _ => None,
     };
     let Flow::Branch {
@@ -394,6 +437,9 @@ pub(crate) struct Swept {
     pub jumps: Vec<(u32, Vec<u32>)>,
     /// Indirect calls and jumps whose targets a table of known entries gives.
     pub tables: Vec<u32>,
+    /// Those whose table is a compiler's jump table at a constant address
+    /// code made, by site.
+    pub compiler_tables: Vec<TableDispatch>,
     /// Instructions that can lower the interrupt level, by site.
     pub level_drops: Vec<(u32, LevelDrop)>,
     /// Writes of the state a trap return restores the level from, or of
@@ -478,6 +524,7 @@ pub(crate) fn transfers(
     let mut transfers = Vec::new();
     let mut jumps = Vec::new();
     let mut tables = Vec::new();
+    let mut compiler_tables = Vec::new();
     let mut offset = 0usize;
     let mut previous: Option<(Reg, u32)> = None;
     let mut writes = [None::<Write>; 32];
@@ -627,9 +674,19 @@ pub(crate) fn transfers(
                     Some(Fact::TableEntry {
                         base: TableBase::Address(table),
                         entries,
+                        made,
                     }) if displacement.as_i32() == 0 => {
                         match crate::image::jump_table(image, table, control)? {
-                            Some(entries) => Some(entries),
+                            Some(entries) => {
+                                if let Some(made) = made {
+                                    compiler_tables.push(TableDispatch {
+                                        site: pc,
+                                        table,
+                                        made,
+                                    });
+                                }
+                                Some(entries)
+                            }
                             None => match entries {
                                 Some(entries) => {
                                     crate::image::words(image, table, u64::from(entries), control)?
@@ -707,7 +764,7 @@ pub(crate) fn transfers(
             base: access.base.number(),
             offset: access.displacement,
             address: match facts[access.base.get()] {
-                Some(Fact::Constant(value)) => {
+                Some(Fact::Constant { value, .. }) => {
                     Some(value.wrapping_add(access.displacement.cast_unsigned()))
                 }
                 _ => None,
@@ -771,6 +828,7 @@ pub(crate) fn transfers(
         transfers,
         jumps,
         tables,
+        compiler_tables,
         level_drops,
         trap_state_writes,
         float_sites,

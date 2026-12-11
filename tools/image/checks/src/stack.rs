@@ -535,6 +535,12 @@ impl Image {
         resolutions.extend(oer_tools_image_stack::classes::resolutions(
             &view, &sizes, taken,
         ));
+        // A compiler's jump tables, placed by their structure; a table that
+        // fails it refuses every bound.
+        resolutions.extend(oer_tools_image_stack::jump_tables::resolutions(
+            &oer_tools_image_stack::jump_tables::view(&facts, &mut control)?,
+            &analysis,
+        ));
         for trap in &installed_traps {
             resolutions.add_installed_entry(trap.entry);
         }

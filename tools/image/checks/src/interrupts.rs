@@ -1425,6 +1425,7 @@ pub(crate) mod tests {
             site_depths: BTreeMap::new(),
             call_arguments: BTreeMap::new(),
             table_bases: BTreeMap::new(),
+            jump_tables: Vec::new(),
             unresolved_registers: BTreeMap::new(),
             level_drops: Vec::new(),
             trap_state_writes: Vec::new(),

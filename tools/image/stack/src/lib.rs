@@ -95,6 +95,7 @@ mod contexts;
 mod dwarf;
 mod image;
 mod interrupts;
+pub mod jump_tables;
 mod recursion;
 mod relocations;
 mod resolutions;
@@ -136,7 +137,7 @@ use oer_tools_analysis_riscv_analysis::{
 pub use relocations::taken_addresses;
 pub use resolutions::{Assumption, Fact, Refused, Resolution, Resolutions, task_poll_sites};
 pub use summaries::{Summary, parse as parse_summaries};
-pub use sweep::{LevelDrop, Load, TableBase, TargetSource, Transfer, TransferKind};
+pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfer, TransferKind};
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
 pub use trap::{ENTRY_RECORD, TrapEntry, interrupt_entry, trap_entry, vector_table};
 pub use trap_semantics::{TrapFact, TrapFailure, prove_traps};
@@ -221,6 +222,9 @@ pub struct FunctionFacts {
     /// The base of the table each unresolved transfer loads its target
     /// from as `table[index]`, where it is known, by site.
     pub table_bases: BTreeMap<u32, u32>,
+    /// Its dispatches through a compiler's jump table whose address its
+    /// own code made, by site: what [`jump_tables`] checks a table by.
+    pub jump_tables: Vec<TableDispatch>,
     /// The exact integer registers at each unresolved transfer the value
     /// analysis reached, by site.
     pub unresolved_registers: BTreeMap<u32, [Option<u32>; 32]>,
@@ -370,6 +374,10 @@ pub enum Reason {
     /// A crate of the link whose compiler facts are missing, unreadable or
     /// of another build: every bound is refused.
     FactsMissing,
+    /// A compiler's jump table (a `.LJTI` label) that its structure does
+    /// not place in one function, read by that function's dispatch alone
+    /// ([`jump_tables`]): every bound is refused.
+    JumpTable,
 }
 
 impl Reason {
@@ -402,6 +410,10 @@ impl Reason {
             }
             Reason::Forged => "no forging form in the compiler's facts",
             Reason::FactsMissing => "every crate of the link with its current compiler facts",
+            Reason::JumpTable => {
+                "every word inside one function whose complete graph makes the table's address \
+                 only where a dispatch the sweep resolves follows"
+            }
             Reason::IndirectJump => {
                 "a table of exact length (a bounds check, a mask or a read-only object), or \
                  known targets on every path"
@@ -468,6 +480,7 @@ impl fmt::Display for Reason {
             Reason::Unexplained => "code address the census cannot place",
             Reason::Forged => "forging form in the compiler's facts",
             Reason::FactsMissing => "crate of the link without its compiler facts",
+            Reason::JumpTable => "compiler's jump table its structure does not place",
         })
     }
 }
@@ -1062,6 +1075,7 @@ fn function_facts(
         observed: depth,
         call_arguments,
         table_bases,
+        jump_tables: swept.compiler_tables,
         unresolved_registers,
         complete: observation.complete,
         expression_limited: observation.expression_limited,

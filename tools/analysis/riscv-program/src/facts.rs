@@ -313,6 +313,11 @@ impl<'a> ImageFacts<'a> {
         Some(self.words[at].1)
     }
 
+    /// The start of every jump table the compiler labelled.
+    pub fn jump_table_starts(&self) -> impl Iterator<Item = u32> + '_ {
+        self.jump_tables.iter().map(|&(start, _)| start)
+    }
+
     /// Whether the compiler labelled a jump table at `base`.
     pub fn is_jump_table(&self, base: u32) -> bool {
         self.jump_tables
