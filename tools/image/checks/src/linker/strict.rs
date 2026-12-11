@@ -97,7 +97,6 @@ impl Spec {
         let taken = oer_tools_image_stack::taken::assemble(
             &oer_tools_image_stack::taken::list_path(elf),
             &oer_tools_image_stack::taken::Host,
-            oer_tools_image_stack::taken::target_set(&profile.facts.rust_target)?,
         )?;
         let mut image = Image::read_with_inputs(
             parent,

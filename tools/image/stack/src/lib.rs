@@ -98,6 +98,7 @@ mod interrupts;
 mod recursion;
 mod relocations;
 mod resolutions;
+pub mod set;
 mod summaries;
 mod sweep;
 pub mod taken;
@@ -335,6 +336,12 @@ pub enum Reason {
     /// sweep cannot see, such as a custom opcode. A Zcmt table jump is no
     /// reason: it refuses the analysis.
     Undecoded,
+    /// An encoding the decoder knows whose extensions, `needs`, the image
+    /// does not declare: assembly, or code built with other flags. It may
+    /// be a call or a jump the sweep does not follow.
+    OutsideSet {
+        needs: oer_tools_analysis_riscv_decode::Extensions,
+    },
     /// A transfer whose target the machine code resolves, which the
     /// reviewed summary of its function does not name: the summary is
     /// refused and the function keeps its machine code's facts.
@@ -420,6 +427,10 @@ impl Reason {
             Reason::Undecoded => {
                 "the encoding decoded, or a summary of the function that names every callee"
             }
+            Reason::OutsideSet { .. } => {
+                "the image's code within the set it declares, or the image declaring what its \
+                 code holds"
+            }
             Reason::SummaryOmits => "the target among the calls of the function's summary",
             Reason::UnpreservedCall => {
                 "a callee whose complete graph never moves `sp`, or a summary of the calling \
@@ -431,6 +442,12 @@ impl Reason {
 
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Reason::OutsideSet { needs } = self {
+            return write!(
+                f,
+                "encoding outside the image's declared set, needing {needs:?}"
+            );
+        }
         f.write_str(match self {
             Reason::StackSlotCall => "indirect call through a stack slot",
             Reason::LoadedCall => "indirect call through a loaded pointer",
@@ -443,6 +460,7 @@ impl fmt::Display for Reason {
             Reason::Recursion => "recursion",
             Reason::NoCandidate => "indirect site whose facts found no target",
             Reason::Undecoded => "encoding the decoder does not know",
+            Reason::OutsideSet { .. } => "encoding outside the image's declared set",
             Reason::SummaryOmits => "resolved target its function's summary leaves out",
             Reason::UnpreservedCall => "call outside the psABI's preserved-register contract",
             Reason::NoClassMember => "indirect site whose classes have no member in the image",
@@ -1016,6 +1034,9 @@ fn function_facts(
     let mut holes = Vec::new();
     for &site in &swept.undecoded {
         holes.push((site, Reason::Undecoded));
+    }
+    for &(site, needs) in &swept.outside_set {
+        holes.push((site, Reason::OutsideSet { needs }));
     }
     let terminal_recursive_callees =
         recursion::terminal_callees(elf, &function, &transfers, &swept.jumps, control)?;

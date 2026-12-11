@@ -14,6 +14,9 @@ use addresses::{AddressUse, FunctionLookup};
 pub struct ImageFacts<'a> {
     bytes: &'a [u8],
     file: oer_tools_analysis_elf::Executable<'a>,
+    /// The set the file declares it was built for (`Tag_RISCV_arch`), read
+    /// once when it is opened, or that it declares none.
+    declared: oer_tools_analysis_riscv_decode::FileSet<'a>,
     functions: Vec<Function>,
     executable: Vec<(u32, u32)>,
     /// Allocated sections with file contents, neither executable nor
@@ -54,6 +57,34 @@ fn last_by_key<K: Ord + Copy, T: Copy>(values: &mut Vec<T>, key: impl Fn(&T) -> 
     values.truncate(kept);
 }
 
+/// The set `file` declares in its build attributes, or that it declares
+/// none: what an executable is read by, read where it is opened.
+///
+/// # Errors
+///
+/// The attributes do not parse, or their string is no RV32I ISA string:
+/// the file breaks what it declares.
+pub fn declared_set<'a>(
+    file: &oer_tools_analysis_elf::Contents<'a>,
+) -> Result<oer_tools_analysis_riscv_decode::FileSet<'a>> {
+    let string = match crate::attributes::architecture(file) {
+        Ok(crate::attributes::Architecture::Declared(string)) => Some(string),
+        Ok(crate::attributes::Architecture::Undeclared) => None,
+        Err(error) => {
+            return Err(Error::new(
+                ErrorCode::Integrity,
+                format!("its build attributes: {error}"),
+            ));
+        }
+    };
+    oer_tools_analysis_riscv_decode::FileSet::read(string).map_err(|error| {
+        Error::new(
+            ErrorCode::Integrity,
+            format!("its declared architecture {string:?}: {error:?}"),
+        )
+    })
+}
+
 impl<'a> ImageFacts<'a> {
     /// Read the facts of the static little-endian RV32 executable `bytes`,
     /// whose sections inside the caller's `read_only` windows hold constants
@@ -69,7 +100,9 @@ impl<'a> ImageFacts<'a> {
         }
         let functions =
             crate::code::functions(&file).map_err(|error| invalid(error.to_string()))?;
+        let declared = declared_set(file.contents())?;
         let mut facts = Self {
+            declared,
             functions,
             executable: Vec::new(),
             read_only: Vec::new(),
@@ -201,6 +234,11 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// The file's bytes.
+    /// The set the file declares, or that it declares none.
+    pub const fn declared(&self) -> oer_tools_analysis_riscv_decode::FileSet<'a> {
+        self.declared
+    }
+
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
     }
@@ -329,5 +367,64 @@ mod tests {
         assert_eq!(word(A | W, &[window(0x1000)]), Some(0x4433_2211));
         // A window covering part of the section leaves it writable.
         assert_eq!(word(A | W, &[window(4)]), None);
+    }
+
+    /// The bytes of an attributes section declaring `isa`, as LLVM writes
+    /// it.
+    fn attributes(isa: &str) -> Vec<u8> {
+        let mut tags = vec![5];
+        tags.extend_from_slice(isa.as_bytes());
+        tags.push(0);
+        let mut file = vec![1];
+        file.extend_from_slice(&u32::try_from(tags.len() + 5).unwrap().to_le_bytes());
+        file.extend_from_slice(&tags);
+        let mut vendor = b"riscv\0".to_vec();
+        vendor.extend_from_slice(&file);
+        let mut data = vec![b'A'];
+        data.extend_from_slice(&u32::try_from(vendor.len() + 4).unwrap().to_le_bytes());
+        data.extend_from_slice(&vendor);
+        data
+    }
+
+    /// An image with one data section, declaring `isa`, or none.
+    fn declaring(isa: Option<&str>) -> Vec<u8> {
+        let mut payload = vec![0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0];
+        let mut parts = vec![(1, A, 0x3000, 0, 8)];
+        if let Some(isa) = isa {
+            let section = attributes(isa);
+            parts.push((0x7000_0003, 0, 0, 8, section.len() as u32));
+            payload.extend(section);
+        }
+        image(&[(0x3000, 0, 8, 8, PF_R | PF_W)], None, &parts, &payload)
+    }
+
+    #[test]
+    fn the_set_an_image_declares_is_read_when_it_is_opened() {
+        fn open(bytes: &[u8]) -> Result<oer_tools_analysis_riscv_decode::FileSet<'_>> {
+            ImageFacts::new(bytes, &[], &mut Work::new(u64::MAX)).map(|facts| facts.declared())
+        }
+        let declared = declaring(Some("rv32imc"));
+        match open(&declared).unwrap() {
+            oer_tools_analysis_riscv_decode::FileSet::Declared(declared) => {
+                assert!(
+                    declared
+                        .set
+                        .contains(oer_tools_analysis_riscv_decode::Extension::M)
+                );
+                assert!(
+                    !declared
+                        .set
+                        .contains(oer_tools_analysis_riscv_decode::Extension::F)
+                );
+            }
+            oer_tools_analysis_riscv_decode::FileSet::Undeclared => panic!("it declares a set"),
+        }
+        assert_eq!(
+            open(&declaring(None)).unwrap(),
+            oer_tools_analysis_riscv_decode::FileSet::Undeclared
+        );
+        // A string of another base breaks what the file declares.
+        let error = open(&declaring(Some("rv64imc"))).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Integrity);
     }
 }

@@ -13,7 +13,7 @@
 //!
 //! Anything else stays a hole, as before.
 
-use oer_tools_analysis_riscv_decode::DECODED;
+use oer_tools_analysis_riscv_decode::Extensions;
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Executable;
@@ -61,6 +61,7 @@ impl Image {
         stack_top: &str,
     ) -> Result<Handoff> {
         let elf = oer_tools_analysis_riscv_program::rv32::executable(stage_two)?;
+        let set = oer_tools_image_stack::set::of_file(elf.contents())?;
         let entry = u32::try_from(elf.address(symbol).ok_or_else(|| {
             format!("the stage-two ELF has no `{symbol}`, the bootstrap policy's handoff")
         })?)?;
@@ -68,10 +69,11 @@ impl Image {
             elf.address(stack_top)
                 .ok_or_else(|| format!("the stage-two ELF has no `{stack_top}`"))?,
         )?;
-        installs_stack_pointer(&elf, entry, top, 0, &mut BTreeSet::new())
+        installs_stack_pointer(&elf, set, entry, top, 0, &mut BTreeSet::new())
             .map_err(|problem| format!("stage-two entry `{symbol}`: {problem}"))?;
 
         let own = oer_tools_analysis_riscv_program::rv32::executable(&self.elf)?;
+        let own_set = oer_tools_image_stack::set::of_file(own.contents())?;
         let mut sites = Vec::new();
         for facts in self.analysis.functions.values() {
             for transfer in &facts.transfers {
@@ -80,7 +82,8 @@ impl Image {
                 let goes_there = match transfer.target {
                     Some(target) => target == entry,
                     None => {
-                        constant_jump_target(&own, &facts.function, transfer.site) == Some(entry)
+                        constant_jump_target(&own, own_set, &facts.function, transfer.site)
+                            == Some(entry)
                     }
                 };
                 if transfer.kind == oer_tools_image_stack::TransferKind::Tail && goes_there {
@@ -154,6 +157,7 @@ fn add_immediate(instruction: Instruction) -> Option<(Reg, Reg, u32)> {
 /// on either the `addi` or the `jr` (the constant is the only way in).
 pub(super) fn constant_jump_target(
     elf: &Executable<'_>,
+    set: Extensions,
     function: &oer_tools_analysis_riscv_program::code::Function,
     site: u32,
 ) -> Option<u32> {
@@ -164,7 +168,7 @@ pub(super) fn constant_jump_target(
         // An encoding outside the decoder's set still has its length in its
         // low bits and cannot be a branch the scan misses. Past one longer
         // than 32 bits nothing is read: a site there is not a constant's.
-        let (instruction, length) = match decode(&code[offset..], DECODED) {
+        let (instruction, length) = match decode(&code[offset..], set) {
             Ok(decoded) => (Some(decoded.instruction()), decoded.length().bytes()),
             Err(refusal) => (None, refusal.length()?.bytes()),
         };
@@ -259,6 +263,7 @@ const STEP_LIMIT: usize = 4096;
 /// installation then holds on return.
 pub(super) fn installs_stack_pointer(
     elf: &Executable<'_>,
+    set: Extensions,
     entry: u32,
     top: u32,
     depth: usize,
@@ -288,7 +293,7 @@ pub(super) fn installs_stack_pointer(
             return Err(format!("control leaves the function at {pc:#010x}"));
         };
         let decoded =
-            decode(bytes, DECODED).map_err(|_| format!("undecodable instruction at {pc:#010x}"))?;
+            decode(bytes, set).map_err(|_| format!("undecodable instruction at {pc:#010x}"))?;
         let (instruction, length) = (decoded.instruction(), decoded.length().bytes());
         let next = pc + length as u32;
         let relative = |displacement: u32| pc.wrapping_add(displacement);
@@ -306,7 +311,7 @@ pub(super) fn installs_stack_pointer(
                     pending.push((target, None));
                 } else {
                     // A call: the callee installs the stack pointer, so the path ends.
-                    call(elf, target, top, depth, calls, pc)?;
+                    call(elf, set, target, top, depth, calls, pc)?;
                 }
                 continue;
             }
@@ -316,7 +321,7 @@ pub(super) fn installs_stack_pointer(
             } => match (upper, link) {
                 (Some((register, value)), Link::Call(Reg::RA)) if register == base => {
                     let target = value.wrapping_add(offset.as_u32()) & !1;
-                    call(elf, target, top, depth, calls, pc)?;
+                    call(elf, set, target, top, depth, calls, pc)?;
                     continue;
                 }
                 _ => {
@@ -361,7 +366,7 @@ pub(super) fn installs_stack_pointer(
             let value = relative(uimm);
             let Some((dest, src1, imm)) = code
                 .get(offset + length..)
-                .and_then(|rest| decode(rest, DECODED).ok())
+                .and_then(|rest| decode(rest, set).ok())
                 .and_then(|decoded| add_immediate(decoded.instruction()))
             else {
                 return Err(format!(
@@ -425,6 +430,7 @@ pub(super) fn installs_stack_pointer(
 
 fn call(
     elf: &Executable<'_>,
+    set: Extensions,
     target: u32,
     top: u32,
     depth: usize,
@@ -436,7 +442,7 @@ fn call(
             "the call at {site:#010x} repeats a callee on the path"
         ));
     }
-    let result = installs_stack_pointer(elf, target, top, depth + 1, calls)
+    let result = installs_stack_pointer(elf, set, target, top, depth + 1, calls)
         .map_err(|problem| format!("callee {target:#010x} of the call at {site:#010x}: {problem}"));
     calls.remove(&target);
     result

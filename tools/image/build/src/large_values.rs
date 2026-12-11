@@ -349,9 +349,6 @@ struct Collector {
     intermediates: PathBuf,
     driver_id: String,
     limit: u64,
-    /// What code built for the target may hold: the set the toolchain's
-    /// archives are read with.
-    extensions: oer_tools_analysis_riscv_decode::Extensions,
 }
 
 /// The collector's cache as the files the taken assembler reads.
@@ -396,7 +393,6 @@ impl Collector {
             limit: environment("OER_LARGE_VALUES_LIMIT")
                 .ok_or("no compiler value limit")?
                 .parse()?,
-            extensions: oer_tools_image_stack::taken::target_set(target)?,
         })
     }
 
@@ -644,8 +640,7 @@ impl Collector {
             report.crates.push(coverage);
         }
         for (binary, list) in links {
-            let fact =
-                oer_tools_image_stack::taken::assemble(&list, &Files(cache), self.extensions)?;
+            let fact = oer_tools_image_stack::taken::assemble(&list, &Files(cache))?;
             // A unit of the build is rebuilt; a toolchain's archive is not.
             for unit in fact.missing() {
                 if let Some((package_id, hash)) = units.get(&unit.file) {

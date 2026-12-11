@@ -10,6 +10,7 @@ description = "Static RV32 ELF images of the program model: load segments, const
 
 [dependencies]
 oer-tools-analysis-elf = { path = "../elf" }
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 object = { workspace = true, features = ["elf", "read_core", "std"] }
 

@@ -156,7 +156,9 @@ fn executable_with_aliases(
         symtab.push(0);
         symtab.extend_from_slice(&section.to_le_bytes());
     }
-    let shstrtab = b"\0.text\0.stack_sizes\0.symtab\0.strtab\0.shstrtab\0.rodata\0";
+    let shstrtab =
+        b"\0.text\0.stack_sizes\0.symtab\0.strtab\0.shstrtab\0.rodata\0.riscv.attributes\0";
+    let attributes = attributes(DECLARED);
     let mut out = vec![0_u8; 52 + 2 * 32];
     let place = |out: &mut Vec<u8>, bytes: &[u8]| {
         while !out.len().is_multiple_of(4) {
@@ -172,12 +174,13 @@ fn executable_with_aliases(
     let strtab_offset = place(&mut out, &strtab);
     let shstrtab_offset = place(&mut out, shstrtab);
     let rodata_offset = place(&mut out, &rodata);
+    let attributes_offset = place(&mut out, &attributes);
     while !out.len().is_multiple_of(4) {
         out.push(0);
     }
     let sections = out.len() as u32;
     // name, type, flags, address, offset, size, link, info, align, entry size
-    let headers: [[u32; 10]; 7] = [
+    let headers: [[u32; 10]; 8] = [
         [0; 10],
         [
             1,
@@ -207,6 +210,19 @@ fn executable_with_aliases(
             0,
         ],
         [46, 1, 2, RODATA, rodata_offset, rodata_len, 0, 0, 4, 0],
+        // SHT_RISCV_ATTRIBUTES: the set the image declares.
+        [
+            54,
+            0x7000_0003,
+            0,
+            0,
+            attributes_offset,
+            attributes.len() as u32,
+            0,
+            0,
+            1,
+            0,
+        ],
     ];
     for fields in headers {
         for field in fields {
@@ -221,7 +237,7 @@ fn executable_with_aliases(
     for word in [1_u32, text_address, 52, sections, 0] {
         elf.extend_from_slice(&word.to_le_bytes());
     }
-    for half in [52_u16, 32, 2, 40, 7, 5] {
+    for half in [52_u16, 32, 2, 40, 8, 5] {
         elf.extend_from_slice(&half.to_le_bytes());
     }
     for (offset, address, size, flags) in [
@@ -234,6 +250,27 @@ fn executable_with_aliases(
     }
     out[..116].copy_from_slice(&elf);
     out
+}
+
+/// The set the fixtures declare: the one their code was decoded by before
+/// images were read by the set they declare.
+pub(crate) const DECLARED: &str = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt";
+
+/// The bytes of a `.riscv.attributes` section declaring `isa`
+/// (`Tag_RISCV_arch`), as LLVM writes it.
+pub(crate) fn attributes(isa: &str) -> Vec<u8> {
+    let mut tags = vec![5];
+    tags.extend_from_slice(isa.as_bytes());
+    tags.push(0);
+    let mut file = vec![1];
+    file.extend_from_slice(&u32::try_from(tags.len() + 5).unwrap().to_le_bytes());
+    file.extend_from_slice(&tags);
+    let mut vendor = b"riscv\0".to_vec();
+    vendor.extend_from_slice(&file);
+    let mut data = vec![b'A'];
+    data.extend_from_slice(&u32::try_from(vendor.len() + 4).unwrap().to_le_bytes());
+    data.extend_from_slice(&vendor);
+    data
 }
 
 /// The compiler's facts a fixture stands for: every function of `elf` a

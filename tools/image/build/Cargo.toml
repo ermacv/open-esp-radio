@@ -11,7 +11,6 @@ description = "The one image pipeline: build(ImageSpec) -> ImageBundle, with the
 [dependencies]
 oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
-oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }
 oer-tools-image-stack = { path = "../stack" }
 oer-tools-image-taken = { path = "../taken" }
 oer-tools-image-bundle = { path = "../bundle" }

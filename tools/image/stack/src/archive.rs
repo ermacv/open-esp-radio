@@ -110,8 +110,9 @@ struct Function {
 
 /// One object of an archive, read once.
 struct Object<'data> {
-    /// What the archive's code may hold: the target's set.
-    extensions: Extensions,
+    /// The set the object declares it was built for, its code read by it;
+    /// none where it declares none, and then no instruction of it is read.
+    declared: Option<Extensions>,
     archive: String,
     member: String,
     elf: oer_tools_analysis_elf::Object<'data>,
@@ -149,9 +150,16 @@ impl<'data> Object<'data> {
         archive: &str,
         member: String,
         elf: oer_tools_analysis_elf::Object<'data>,
-        extensions: Extensions,
     ) -> Result<Self> {
         let contents = elf.contents();
+        // The object's own declaration: the link's check holds it within
+        // the harts' set (`tools/image/checks`, `linker`).
+        let declared = match crate::set::declared_set(contents)
+            .map_err(|error| format!("{archive}({member}): {error}"))?
+        {
+            oer_tools_analysis_riscv_decode::FileSet::Declared(declared) => Some(declared.set),
+            oer_tools_analysis_riscv_decode::FileSet::Undeclared => None,
+        };
         let executable: BTreeSet<usize> = contents
             .sections()
             .filter(|section| section.executable)
@@ -190,7 +198,7 @@ impl<'data> Object<'data> {
             relocations.insert(section, list);
         }
         Ok(Self {
-            extensions,
+            declared,
             archive: archive.to_owned(),
             member,
             elf,
@@ -203,7 +211,7 @@ impl<'data> Object<'data> {
     fn instruction(&self, section: usize, offset: u64) -> Option<(Instruction, u64)> {
         let data = self.elf.contents().section(section).ok()?.data;
         let bytes = data.get(usize::try_from(offset).ok()?..)?;
-        let decoded = decode(bytes, self.extensions).ok()?;
+        let decoded = decode(bytes, self.declared?).ok()?;
         Some((
             decoded.instruction(),
             u64::try_from(decoded.length().bytes()).ok()?,
@@ -420,23 +428,16 @@ impl<'data> Object<'data> {
 
 /// Read every function `wanted` names in `archives` (each `(crate, bytes)`),
 /// and every function of the archives their transfers lead to.
-pub fn read(
-    archives: &[(String, Vec<u8>)],
-    wanted: &BTreeSet<String>,
-    extensions: Extensions,
-) -> Result<Prebuilt> {
+pub fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) -> Result<Prebuilt> {
     let mut objects_read = Vec::new();
     for (name, bytes) in archives {
         match File::read(bytes)? {
             File::Archive(archive) => {
                 for member in archive.members() {
                     match member {
-                        Ok(member) => objects_read.push(Object::of(
-                            name,
-                            member.name,
-                            member.object,
-                            extensions,
-                        )?),
+                        Ok(member) => {
+                            objects_read.push(Object::of(name, member.name, member.object)?)
+                        }
                         // A member of another kind is no prebuilt code: its
                         // addresses are no places in sections.
                         Err(
@@ -454,7 +455,7 @@ pub fn read(
                 }
             }
             File::Object(object) => {
-                objects_read.push(Object::of(name, String::new(), object, extensions)?);
+                objects_read.push(Object::of(name, String::new(), object)?);
             }
             File::Executable(_) => {
                 return Err(format!(
