@@ -63,8 +63,8 @@ mod flow;
 mod integer;
 mod multiply;
 mod operation;
+mod privileged;
 mod reg;
-mod trap_return;
 mod value;
 mod zba;
 mod zbb;
@@ -87,9 +87,9 @@ pub use flow::{Comparison, Flow, Link, Target, Trap};
 pub use integer::Integer;
 pub use multiply::Multiply;
 pub use operation::IntegerOp;
+pub use privileged::TrapReturn;
 pub use reg::register_name;
 pub use reg::{FReg, Reg};
-pub use trap_return::TrapReturn;
 pub use value::{Computation, Input, Value};
 pub use zba::AddressOp;
 pub use zbb::BasicOp;
@@ -179,6 +179,10 @@ pub enum Instruction {
     /// saved `epc` and privilege, which no field of it names. It writes no
     /// register of either file and no memory.
     TrapReturn(TrapReturn),
+    /// `wfi`: the hart may wait until an interrupt is pending, then goes on
+    /// at the next instruction. It returns from nothing, and reads and
+    /// writes no register and no memory.
+    Wfi,
 }
 
 impl Instruction {
@@ -196,7 +200,8 @@ impl Instruction {
             | Self::Zba(_)
             | Self::Zbb(_)
             | Self::Zbs(_)
-            | Self::Zifencei => Flow::Next,
+            | Self::Zifencei
+            | Self::Wfi => Flow::Next,
         }
     }
 
@@ -214,7 +219,7 @@ impl Instruction {
             Self::Zbb(integer) => integer.writes(),
             Self::Zbs(integer) => integer.writes(),
             Self::Zcmp(stack) => stack.writes(),
-            Self::Zifencei | Self::TrapReturn(_) => Registers::NONE,
+            Self::Zifencei | Self::TrapReturn(_) | Self::Wfi => Registers::NONE,
         }
     }
 
@@ -222,7 +227,7 @@ impl Instruction {
     /// nothing": `lui`, `jal`, `unimp`.
     pub fn reads(self) -> Registers {
         match self {
-            Self::Unimp | Self::Zifencei | Self::TrapReturn(_) => Registers::NONE,
+            Self::Unimp | Self::Zifencei | Self::TrapReturn(_) | Self::Wfi => Registers::NONE,
             Self::I(base) => base.reads(),
             Self::M(multiply) => multiply.reads(),
             Self::A(atomic) => atomic.reads(),
@@ -249,7 +254,8 @@ impl Instruction {
             | Self::Zbs(_)
             | Self::Zcmp(_)
             | Self::Zifencei
-            | Self::TrapReturn(_) => None,
+            | Self::TrapReturn(_)
+            | Self::Wfi => None,
         }
     }
 
@@ -269,7 +275,8 @@ impl Instruction {
             | Self::F(_)
             | Self::Zicsr(_)
             | Self::Zifencei
-            | Self::TrapReturn(_) => Value::None,
+            | Self::TrapReturn(_)
+            | Self::Wfi => Value::None,
         }
     }
 
@@ -288,19 +295,21 @@ impl Instruction {
             | Self::Zbs(_)
             | Self::Zcmp(_)
             | Self::Zifencei
-            | Self::TrapReturn(_) => None,
+            | Self::TrapReturn(_)
+            | Self::Wfi => None,
         }
     }
 
     /// The extension the instruction's operation belongs to; none for the
-    /// RV32I base, and for the two that belong to none of the set: `unimp`
-    /// (its flow is [`Trap::Illegal`]) and a trap return (the privileged
-    /// architecture's, its flow [`Flow::TrapReturn`]). A 16-bit form
+    /// RV32I base, and for those that belong to none of the set: `unimp`
+    /// (its flow is [`Trap::Illegal`]), a trap return (the privileged
+    /// architecture's, its flow [`Flow::TrapReturn`]) and `wfi` (the
+    /// privileged architecture's, its flow [`Flow::Next`]). A 16-bit form
     /// answers the extension of the operation it encodes, as it decodes to
     /// it.
     pub const fn extension(self) -> Option<Extension> {
         match self {
-            Self::I(_) | Self::Unimp | Self::TrapReturn(_) => None,
+            Self::I(_) | Self::Unimp | Self::TrapReturn(_) | Self::Wfi => None,
             Self::M(_) => Some(Extension::M),
             Self::A(_) => Some(Extension::A),
             Self::F(_) => Some(Extension::F),
@@ -327,7 +336,8 @@ impl Instruction {
             | Self::Zbb(_)
             | Self::Zbs(_)
             | Self::Zifencei
-            | Self::TrapReturn(_) => Memory::None,
+            | Self::TrapReturn(_)
+            | Self::Wfi => Memory::None,
         }
     }
 }
@@ -349,7 +359,8 @@ impl Instruction {
             | Self::Zbs(_)
             | Self::Zcmp(_)
             | Self::Zifencei
-            | Self::TrapReturn(_) => None,
+            | Self::TrapReturn(_)
+            | Self::Wfi => None,
         }
     }
 }
@@ -369,6 +380,7 @@ impl fmt::Display for Instruction {
             Instruction::Zcmp(stack) => fmt::Display::fmt(stack, f),
             Instruction::Zifencei => f.write_str("fence.i"),
             Instruction::TrapReturn(trap_return) => fmt::Display::fmt(trap_return, f),
+            Instruction::Wfi => f.write_str("wfi"),
         }
     }
 }

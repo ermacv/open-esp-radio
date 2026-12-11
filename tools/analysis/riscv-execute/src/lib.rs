@@ -166,6 +166,9 @@ pub enum Stop {
     /// A return from a trap (`mret`, `sret`, `dret`): it ends a handler,
     /// and this machine models no privileged state to return to.
     TrapReturn(TrapReturn),
+    /// `wfi`: a wait for an interrupt, which this machine has none of. It
+    /// stops, rather than going on as if one came.
+    Wfi,
     /// A read of a stack byte never written.
     UnwrittenStack { address: u32 },
     /// A read of a register the entry did not give and no instruction set.
@@ -302,6 +305,9 @@ impl Machine {
         match instruction.extension() {
             None | Some(Extension::M) => {}
             Some(_) => return Err(Stop::Undecoded { parcel }),
+        }
+        if let Instruction::Wfi = instruction {
+            return Err(Stop::Wfi);
         }
         // An instruction reads its sources before it writes: they are
         // read from the registers as they stood at its start.

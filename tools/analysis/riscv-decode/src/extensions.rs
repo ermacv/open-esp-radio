@@ -54,7 +54,7 @@ pub(crate) fn table_jump(bytes: &[u8], length: crate::Length) -> Option<crate::T
 
 /// A 32-bit word of an extension, with the extensions it needs.
 fn word(word: u32) -> Option<(Instruction, Extensions)> {
-    crate::trap_return::word(word)
+    crate::privileged::word(word)
         .or_else(|| crate::zba::word(word))
         .or_else(|| crate::zbb::word(word))
         .or_else(|| crate::zbs::word(word))

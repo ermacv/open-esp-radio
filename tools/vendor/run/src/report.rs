@@ -141,6 +141,7 @@ const fn stopped_at(stop: Stop) -> Option<u32> {
         Stop::Undecoded { .. }
         | Stop::Trap(_)
         | Stop::TrapReturn(_)
+        | Stop::Wfi
         | Stop::UnsetRegister { .. }
         | Stop::Budget => None,
     }

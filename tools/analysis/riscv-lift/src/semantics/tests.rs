@@ -110,15 +110,18 @@ fn csr_accesses_write_only_their_destination() {
             "{word:#010x}"
         );
     }
-    // A trap return writes no register of the model; `wfi` is not decoded.
+    // A trap return and `wfi` write no register of the model: no effect on
+    // values. `wfi` goes on at the next instruction and is no base
+    // operation.
     assert_eq!(
         riscv().lift(&0x3020_0073u32.to_le_bytes()).operation(),
         SemanticOp::None
     );
-    assert_eq!(
-        riscv().lift(&0x1050_0073u32.to_le_bytes()).operation(),
-        SemanticOp::Unsupported
-    );
+    let wfi = 0x1050_0073u32.to_le_bytes();
+    assert_eq!(riscv().lift(&wfi).operation(), SemanticOp::None);
+    assert_eq!(riscv().decode(&wfi).unwrap().flow, InstructionFlow::Next);
+    assert_eq!(riscv().unfollowed_reads(&wfi), 0);
+    assert!(!riscv().is_base(&wfi));
 }
 
 /// Encodings and display text from LLVM's assembler.

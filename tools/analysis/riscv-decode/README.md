@@ -63,8 +63,8 @@ extension's encodings:
   `cm.mva01s`, `Stack`);
 - `zcmt` (the table jumps, recognised and not decoded: they need the `jvt`
   CSR's table);
-- `trap_return` (`mret`, `sret`, `dret`, privileged; `wfi` stays
-  undecoded).
+- `privileged` (the trap returns `mret`, `sret`, `dret`, and `wfi`, whose
+  flow is the next instruction's; none needs an extension).
 
 What they share is named as shared: `fields` (`Imm`, RV32's 32-bit value,
 and the reading of an immediate's scattered bits), `integer` (the
@@ -100,8 +100,8 @@ The `llvm_reference` test checks the accepted encoding space against the
 and every major opcode, `funct3` and bits 31:20 with sampled register fields.
 It runs with the crate's tests, in a few seconds. It compares which encodings
 decode, not their text, so a Zcb form printed as its operation reads as
-before. It names the expected differences: privileged instructions
-(`mret`, `wfi`, …) are not decoded, FENCE decodes with the reserved `rd`,
+before. It names the expected differences: privileged instructions but
+the trap returns and `wfi` (`sfence.vma`, …) are not decoded, FENCE decodes with the reserved `rd`,
 `rs1` and `fm` values base implementations ignore, FENCE.I with the
 reserved `imm`, `rs1` and `rd` values they ignore, and `cm.mvsa01` with equal registers
 is reserved.
