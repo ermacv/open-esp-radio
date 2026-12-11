@@ -95,6 +95,17 @@ fn executable_with_aliases(
     data: &[(&str, u32, u32)],
     aliases: &[(&'static str, &'static str)],
 ) -> Vec<u8> {
+    executable_declaring(text_address, code, data, aliases, DECLARED)
+}
+
+/// [`executable_with_aliases`] declaring `isa`.
+fn executable_declaring(
+    text_address: u32,
+    code: &[Code],
+    data: &[(&str, u32, u32)],
+    aliases: &[(&'static str, &'static str)],
+    isa: &str,
+) -> Vec<u8> {
     let mut text = Vec::new();
     let mut sizes = Vec::new();
     let mut symbols = Vec::new();
@@ -158,7 +169,7 @@ fn executable_with_aliases(
     }
     let shstrtab =
         b"\0.text\0.stack_sizes\0.symtab\0.strtab\0.shstrtab\0.rodata\0.riscv.attributes\0";
-    let attributes = attributes(DECLARED);
+    let attributes = attributes(isa);
     let mut out = vec![0_u8; 52 + 2 * 32];
     let place = |out: &mut Vec<u8>, bytes: &[u8]| {
         while !out.len().is_multiple_of(4) {
@@ -1706,4 +1717,22 @@ fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
     assert!(report.contains("  0x2f000040 ExceptionEntry _start_trap"));
     assert!(report.contains("layout bounds: 1"));
     assert!(report.contains("  0x2f000000 __runtime_isr_start"));
+}
+
+#[test]
+fn an_image_warns_of_each_declared_name_the_decoder_does_not_decode_and_no_other() {
+    let declaring = |isa| from_bytes(executable_declaring(TEXT, &program(false), &[], &[], isa));
+    // Our images' string: Zcmt's table jumps are named and refused, and
+    // `zce` holds Zcmt.
+    let ours = declaring(
+        "rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_\
+         zca1p0_zcb1p0_zce1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_zbs1p0",
+    );
+    assert_eq!(
+        ours.not_decoded_warning("runtime").as_deref(),
+        Some("the runtime image declares names the decoder does not decode: zcmt, zce")
+    );
+    // A string the decoder decodes whole warns of nothing.
+    let decoded = declaring("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp");
+    assert_eq!(decoded.not_decoded_warning("runtime"), None);
 }
