@@ -434,6 +434,7 @@ async fn tune<'a, 't>(
     dac: &FirstDac,
 ) -> Result<(RfOpen<'a, 't>, u32), Failure> {
     let mut observer = dac;
+    cache_window::start();
     let began = timer.now();
     let open = apart!(oer_chips_esp32s31_radio_phy::select_channel(
         open,
@@ -444,7 +445,75 @@ async fn tune<'a, 't>(
         &mut observer,
     ))
     .map_err(|_| (phase::CHANNEL, 1))?;
-    Ok((open, micros_between(began, timer.now())))
+    let micros = micros_between(began, timer.now());
+    cache_window::CHANNEL.set(cache_window::take());
+    Ok((open, micros))
+}
+
+/// TRIAL (tasks/650 part 1, measure branch, not for a PR): the L1 cache's
+/// counters over the registration, each channel selection and each
+/// tracking pass. The receiver installs its owner before the radio's task
+/// starts; only that task starts and reads it after. The sender installs
+/// none: every window is `None`.
+pub(crate) mod cache_window {
+    use core::cell::{Cell, UnsafeCell};
+    use oer_chips_esp32s31_hal::peripherals::cache_counters::{Bus, Buses, CacheCounters};
+    use oer_hil_services_radio_pair::CacheWindow;
+
+    pub(crate) struct Slot(UnsafeCell<Option<CacheCounters>>);
+    // SAFETY: trial; one hart, written once by `main` before the radio's
+    // task exists, then touched by that task alone.
+    #[expect(unsafe_code, reason = "tasks/650 trial")]
+    unsafe impl Sync for Slot {}
+    pub(crate) struct Last(pub(crate) Cell<Option<CacheWindow>>);
+    // SAFETY: as `Slot`'s.
+    #[expect(unsafe_code, reason = "tasks/650 trial")]
+    unsafe impl Sync for Last {}
+
+    static SLOT: Slot = Slot(UnsafeCell::new(None));
+    pub(crate) static REGISTER: Last = Last(Cell::new(None));
+    pub(crate) static CHANNEL: Last = Last(Cell::new(None));
+
+    impl Last {
+        pub(crate) fn set(&self, window: Option<CacheWindow>) {
+            self.0.set(window);
+        }
+        pub(crate) fn get(&self) -> Option<CacheWindow> {
+            self.0.get()
+        }
+    }
+
+    #[expect(unsafe_code, reason = "tasks/650 trial")]
+    pub(crate) fn install(counters: CacheCounters) {
+        // SAFETY: see `Slot`.
+        unsafe { *SLOT.0.get() = Some(counters) };
+    }
+
+    #[expect(unsafe_code, reason = "tasks/650 trial")]
+    fn counters() -> Option<&'static mut CacheCounters> {
+        // SAFETY: see `Slot`; no two borrows live at once.
+        unsafe { (*SLOT.0.get()).as_mut() }
+    }
+
+    pub(crate) fn start() {
+        if let Some(counters) = counters() {
+            counters.start(Buses::of_each([Bus::Ibus0, Bus::Dbus0]));
+        }
+    }
+
+    pub(crate) fn take() -> Option<CacheWindow> {
+        let snapshot = counters()?.snapshot();
+        Some(CacheWindow {
+            dbus_hits: snapshot.dbus0.hits,
+            dbus_misses: snapshot.dbus0.misses,
+            dbus_conflicts: snapshot.dbus0.conflicts,
+            dbus_next_level_reads: snapshot.dbus0.next_level_reads,
+            dbus_next_level_writes: snapshot.dbus0.next_level_writes,
+            ibus_hits: snapshot.ibus0.hits,
+            ibus_misses: snapshot.ibus0.misses,
+            overflowed: snapshot.dbus0.overflowed || snapshot.ibus0.overflowed,
+        })
+    }
 }
 
 /// What stays held for the run beside the radio: coexistence, and the
@@ -601,9 +670,11 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     } = rest;
     let _before = timer.tally().take();
     observer.before_registration(radio, right);
+    cache_window::start();
     let began = timer.now();
     let registered = register(timer, radio, right, memory, platform).await;
     let register_micros = micros_between(began, timer.now());
+    cache_window::REGISTER.set(cache_window::take());
     // The registration's waits are kept whether it completed or failed.
     timer.tally().registered();
     let (mut open, register_polls) = registered?;

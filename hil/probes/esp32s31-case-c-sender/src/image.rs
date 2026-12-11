@@ -924,6 +924,8 @@ async fn worker(
             register_micros,
             register_polls,
             channel_micros,
+            register_cache: None,
+            channel_cache: None,
             temperature_dac,
             record: crate::radio::phy_record_of(open.state().record()),
         },

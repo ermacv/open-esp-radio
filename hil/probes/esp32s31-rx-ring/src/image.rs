@@ -367,6 +367,9 @@ fn main(
             let reset_causes =
                 oer_chips_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
             crate::diagnostic::report_previous();
+            // TRIAL (tasks/650): the cache's counters for the radio task's
+            // windows.
+            crate::radio::cache_window::install(hardware.cache_counters);
             (
                 reset_causes.of(oer_chips_esp32s31_hal::system::platform::BOOT_HART),
                 hardware.efuse,
@@ -1756,6 +1759,7 @@ async fn track_now<'a, 't>(
         u32,
         service::Conversions,
         service::TrackingPass,
+        Option<service::CacheWindow>,
     ),
     Failure,
 > {
@@ -1764,12 +1768,14 @@ async fn track_now<'a, 't>(
         service::PassThreshold::Zero => CalibrationThreshold::Diagnostic(0),
         service::PassThreshold::Vendor => CalibrationThreshold::Vendor,
     });
+    crate::radio::cache_window::start();
     let began = timer.now();
     let tracked = crate::radio::track(open, &mut tally);
     let track_micros = crate::radio::micros_between(began, timer.now());
+    let track_cache = crate::radio::cache_window::take();
     let (mut open, pass) = tracked?;
     open.set_calibration_threshold(CalibrationThreshold::Vendor);
-    Ok((open, track_micros, tally.conversions(), pass))
+    Ok((open, track_micros, tally.conversions(), pass, track_cache))
 }
 
 async fn close_and_wake<'a, 't>(
@@ -2224,6 +2230,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         let brought = apart!(bring_up(
             timer, radio, right, memory, rest, platform, fields
         ))?;
+        let caches = (
+            crate::radio::cache_window::REGISTER.get(),
+            crate::radio::cache_window::CHANNEL.get(),
+        );
         let Brought {
             open,
             register_polls,
@@ -2281,6 +2291,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 register_polls,
                 channel_micros,
                 temperature_dac,
+                caches,
             ),
             access,
             clocks_on,
@@ -2296,7 +2307,14 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         ))
     };
     let (
-        (mut open, register_micros, register_polls, channel_micros, temperature_dac),
+        (
+            mut open,
+            register_micros,
+            register_polls,
+            channel_micros,
+            temperature_dac,
+            (register_cache, channel_cache),
+        ),
         access,
         clocks_on,
         ring,
@@ -2326,6 +2344,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             register_micros,
             register_polls,
             channel_micros,
+            register_cache,
+            channel_cache,
             temperature_dac,
             record: phy_record_of(open.state().record()),
         },
@@ -2699,86 +2719,88 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 // turn's first temperature read tells its DAC, after the
                 // wake where the turn has one.
                 let dac = FirstDac::default();
-                let (open, rf, mut clocked, reset, pass) =
-                    if request.kind == service::TurnKind::PowerTurn {
-                        match apart!(power_turn(
-                            &mut held, open, access, clocks_on, timer, platform, &dac
-                        )) {
-                            Ok(turned) => {
-                                // The stop's reset is spent by the turn's own.
-                                let _stop_reset = reset;
-                                record.turned(turned.down, turned.up);
-                                (
-                                    turned.open,
-                                    turned.rf,
-                                    turned.clocked,
-                                    turned.reset,
-                                    turned.pass,
-                                )
-                            }
-                            Err((phase, index)) => failed!(Receiving::Stopped, phase, index),
+                let (open, rf, mut clocked, reset, pass) = if request.kind
+                    == service::TurnKind::PowerTurn
+                {
+                    match apart!(power_turn(
+                        &mut held, open, access, clocks_on, timer, platform, &dac
+                    )) {
+                        Ok(turned) => {
+                            // The stop's reset is spent by the turn's own.
+                            let _stop_reset = reset;
+                            record.turned(turned.down, turned.up);
+                            (
+                                turned.open,
+                                turned.rf,
+                                turned.clocked,
+                                turned.reset,
+                                turned.pass,
+                            )
                         }
-                    } else {
-                        let rf = match request.kind {
-                            // A power turn is the branch below.
-                            service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
-                            service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept, None)),
-                            service::TurnKind::CloseAndWake => {
-                                match apart!(close_and_wake(open, timer, platform)) {
-                                    Ok((open, close_micros, wake_micros, woken)) => {
-                                        record.woken = Some(woken);
-                                        track_if_due(open, timer, &dac).map(|(open, pass)| {
+                        Err((phase, index)) => failed!(Receiving::Stopped, phase, index),
+                    }
+                } else {
+                    let rf = match request.kind {
+                        // A power turn is the branch below.
+                        service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
+                        service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept, None)),
+                        service::TurnKind::CloseAndWake => {
+                            match apart!(close_and_wake(open, timer, platform)) {
+                                Ok((open, close_micros, wake_micros, woken)) => {
+                                    record.woken = Some(woken);
+                                    track_if_due(open, timer, &dac).map(|(open, pass)| {
+                                        (
+                                            open,
+                                            service::TurnedRf::ClosedAndWoken {
+                                                close_micros,
+                                                wake_micros,
+                                            },
+                                            pass,
+                                        )
+                                    })
+                                }
+                                Err(failure) => Err(failure),
+                            }
+                        }
+                        service::TurnKind::CloseWakeAndTrack(threshold) => {
+                            match apart!(close_and_wake(open, timer, platform)) {
+                                Ok((open, close_micros, wake_micros, woken)) => {
+                                    record.woken = Some(woken);
+                                    apart!(track_now(open, timer, &dac, threshold)).map(
+                                        |(open, track_micros, conversions, pass, track_cache)| {
                                             (
                                                 open,
-                                                service::TurnedRf::ClosedAndWoken {
+                                                service::TurnedRf::Tracked {
                                                     close_micros,
                                                     wake_micros,
+                                                    track_micros,
+                                                    conversions,
+                                                    track_cache,
                                                 },
-                                                pass,
+                                                Some(pass),
                                             )
-                                        })
-                                    }
-                                    Err(failure) => Err(failure),
+                                        },
+                                    )
                                 }
+                                Err(failure) => Err(failure),
                             }
-                            service::TurnKind::CloseWakeAndTrack(threshold) => {
-                                match apart!(close_and_wake(open, timer, platform)) {
-                                    Ok((open, close_micros, wake_micros, woken)) => {
-                                        record.woken = Some(woken);
-                                        apart!(track_now(open, timer, &dac, threshold)).map(
-                                            |(open, track_micros, conversions, pass)| {
-                                                (
-                                                    open,
-                                                    service::TurnedRf::Tracked {
-                                                        close_micros,
-                                                        wake_micros,
-                                                        track_micros,
-                                                        conversions,
-                                                    },
-                                                    Some(pass),
-                                                )
-                                            },
-                                        )
-                                    }
-                                    Err(failure) => Err(failure),
-                                }
-                            }
-                        };
-                        let (open, rf, clocked, reset, pass) = match rf {
-                            Ok((open, rf, pass)) => (
-                                open,
-                                rf,
-                                WifiClocked::from_running(access, clocks_on),
-                                reset,
-                                pass,
-                            ),
-                            Err((phase, index)) => {
-                                turns.access = Some((access, clocks_on));
-                                failed!(Receiving::Stopped, phase, index)
-                            }
-                        };
-                        (open, rf, clocked, reset, pass)
+                        }
                     };
+                    let (open, rf, clocked, reset, pass) = match rf {
+                        Ok((open, rf, pass)) => (
+                            open,
+                            rf,
+                            WifiClocked::from_running(access, clocks_on),
+                            reset,
+                            pass,
+                        ),
+                        Err((phase, index)) => {
+                            turns.access = Some((access, clocks_on));
+                            failed!(Receiving::Stopped, phase, index)
+                        }
+                    };
+                    (open, rf, clocked, reset, pass)
+                };
                 // The turn's pass, answered by `LastPass`: the turn's own
                 // answer has no room left in a frame.
                 last_pass = pass;

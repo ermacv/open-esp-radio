@@ -415,6 +415,10 @@ pub enum BroughtUp {
         register_polls: u32,
         /// The bring-up's channel selection, in microseconds.
         channel_micros: u32,
+        /// TRIAL (tasks/650): the cache's counts over the registration and
+        /// the channel selection.
+        register_cache: Option<CacheWindow>,
+        channel_cache: Option<CacheWindow>,
         /// The DAC the first temperature read after the registration found
         /// on the bus; absent when the bring-up observed none.
         temperature_dac: Option<u8>,
@@ -583,6 +587,20 @@ pub struct Waits {
     pub yields: Wait,
     /// The polls of readiness made with no wait.
     pub polls: ReadinessPolls,
+}
+
+/// TRIAL (tasks/650 part 1): the L1 cache's counts over one window, data
+/// bus 0 and instruction bus 0.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct CacheWindow {
+    pub dbus_hits: u32,
+    pub dbus_misses: u32,
+    pub dbus_conflicts: u32,
+    pub dbus_next_level_reads: u32,
+    pub dbus_next_level_writes: u32,
+    pub ibus_hits: u32,
+    pub ibus_misses: u32,
+    pub overflowed: bool,
 }
 
 /// The power detector's conversions of a tracking pass, each read from the
@@ -1331,6 +1349,8 @@ pub enum TurnedRf {
         wake_micros: u32,
         track_micros: u32,
         conversions: Conversions,
+        /// TRIAL (tasks/650): the cache's counts over the pass.
+        track_cache: Option<CacheWindow>,
     },
 }
 
