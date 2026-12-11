@@ -57,7 +57,9 @@ mod pair;
     reason = "the two probes share the radio module, each reading its own part: the receive phase is the receive ring's"
 )]
 mod radio;
-#[cfg(any(target_arch = "riscv32", test))]
+// The receive ring's seat word: the receiver reads it on the chip
+// (`#[path]`); the sender compiles it for its host tests alone.
+#[cfg(test)]
 mod seat;
 #[cfg(target_arch = "riscv32")]
 mod usb;
