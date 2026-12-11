@@ -84,6 +84,9 @@ enum Comparison {
     /// the ROM) run to its return, given ESP-IDF's default `init_data` and
     /// a zeroed `cal_data`.
     Registration,
+    /// The ROM's `phy_dcode_cal_init` from the registration's memory,
+    /// against our `dcode` after our registration.
+    Dcode,
     /// The library's `phy_close_rf` run from the memory the registration
     /// left, against our `execute_rf_close_with_hal` after our
     /// registration.
@@ -115,6 +118,7 @@ impl Comparison {
     const fn family(&self) -> Option<after::Family> {
         match self {
             Self::PbusClear | Self::Registration => None,
+            Self::Dcode => Some(after::Family::Dcode),
             Self::Close => Some(after::Family::Close),
             Self::Channel => Some(after::Family::Channel),
             Self::Pass => Some(after::Family::Pass),
@@ -164,6 +168,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
         match cli.comparison {
             Comparison::PbusClear => "pbus-clear",
             Comparison::Registration => "registration",
+            Comparison::Dcode => "dcode",
             Comparison::Close => "close",
             Comparison::Channel => "channel",
             Comparison::Pass => "pass",
@@ -201,6 +206,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             Ok((out, report::code(verdict)))
         }
         Comparison::Registration
+        | Comparison::Dcode
         | Comparison::Close
         | Comparison::Channel
         | Comparison::Pass

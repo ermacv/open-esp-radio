@@ -10,7 +10,7 @@ use oer_chips_esp32s31_hal::radio::{
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
     PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop, TxDc, calibration, channel,
-    execute_rf_close_with_hal, pass,
+    dcode, execute_rf_close_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{PhyParamTrackingPolicy, i2c},
@@ -105,6 +105,8 @@ pub enum Family {
     Pass,
     /// `phy_txdc_cal_init` against `tx_dc`, Wi-Fi's graph.
     TxDc,
+    /// The ROM's `phy_dcode_cal_init` against `dcode`.
+    Dcode,
     /// The tracking's children, as `phy_param_track_tot` calls them:
     /// `phy_rfpll_cap_track_new` against `rfpll`.
     TrackRfpll,
@@ -124,6 +126,7 @@ impl Family {
             Self::Channel => "phy_chip_set_chan",
             Self::Pass => "phy_param_track_tot",
             Self::TxDc => "phy_txdc_cal_init",
+            Self::Dcode => "phy_dcode_cal_init",
             Self::TrackRfpll => "phy_rfpll_cap_track_new",
             Self::TrackWifiI2c => "phy_tx_i2c_track",
             Self::TrackTxPower => "phy_wifi_track_tx_power_new",
@@ -138,6 +141,7 @@ impl Family {
             Self::Channel => "oer_chips_esp32s31_radio_phy::channel",
             Self::Pass => "oer_chips_esp32s31_radio_phy::pass",
             Self::TxDc => "oer_chips_esp32s31_radio_phy::tx_dc",
+            Self::Dcode => "oer_chips_esp32s31_radio_phy::dcode",
             Self::TrackRfpll => "oer_chips_esp32s31_radio_phy::rfpll",
             Self::TrackWifiI2c => "oer_chips_esp32s31_radio_phy::tracking::i2c::track",
             Self::TrackTxPower => "oer_chips_esp32s31_radio_phy::tx_power",
@@ -190,7 +194,7 @@ impl Family {
                 (A3, Argument::Value(0)),
             ],
             Self::TrackRfpll => &[(Reg::A0, PHY_PARAM_9)],
-            Self::TrackWifiI2c => &[],
+            Self::TrackWifiI2c | Self::Dcode => &[],
             Self::TrackTxPower => &[(Reg::A0, Argument::Value(1)), (Reg::A1, PHY_PARAM_9)],
             Self::TrackCalibration => &[
                 (Reg::A0, PHY_PARAM_9),
@@ -258,6 +262,19 @@ impl Family {
                         format!("corrected {corrected}, grant edges {:?}", grant.edges)
                     })
                     .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
+                )
+            }
+            Self::Dcode => {
+                let mut record = PhyRecord::Clean;
+                Some(
+                    dcode::<RomShortDelay, _>(
+                        counter,
+                        hardware,
+                        &mut record,
+                        WaitSite::BasebandDcode,
+                    )
+                    .map(|outcome| format!("{outcome:?}"))
+                    .map_err(|fault| format!("{fault:?}, record {record:?}")),
                 )
             }
             Self::TrackWifiI2c => Some(

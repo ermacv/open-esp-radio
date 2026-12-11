@@ -13,9 +13,10 @@
 //! publishes the eight codes into the state.
 
 mod procedure;
+pub use procedure::dcode;
+pub(crate) use procedure::reset_ckgen;
 #[cfg(test)]
 pub(crate) use procedure::{DCODE_BOUND, RESET_CKGEN_BOUND};
-pub(crate) use procedure::{dcode, reset_ckgen};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyDcodeOutcome {

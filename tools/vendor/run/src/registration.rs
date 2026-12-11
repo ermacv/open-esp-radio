@@ -127,7 +127,7 @@ pub type Devices = PhyDevices<AsWritten, Settled>;
 /// Wi-Fi baseband enabled, the analog devices settled ([`Settled`]), the frequency
 /// synthesizer ready at the first read after each software start, as the
 /// HAL's model of it says a ready synthesizer reads.
-fn devices() -> Devices {
+pub fn devices() -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,

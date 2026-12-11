@@ -60,7 +60,8 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
 /// `base`, kept alive by `entry`: each name provided at its address, each
 /// of `outside` provided after them, the library's code, constants and
 /// data placed from `base` in that order (with `families` beside the
-/// toolchain's), and its notes and unwind tables discarded.
+/// toolchain's), and its comments, unwind tables and GNU property notes
+/// discarded.
 ///
 /// # Errors
 ///
@@ -108,7 +109,7 @@ pub fn script<'n>(
   .symtab 0 : {{ *(.symtab) }}
   .strtab 0 : {{ *(.strtab) }}
   .shstrtab 0 : {{ *(.shstrtab) }}
-  /DISCARD/ : {{ *(.comment) *(.eh_frame) }}
+  /DISCARD/ : {{ *(.comment) *(.eh_frame) *(.note.gnu.property) }}
 }}\n"
     ));
     Ok(out)
@@ -283,6 +284,12 @@ mod tests {
             ]
         );
         assert!(script.contains("ENTRY(entry)\n"));
+        // What the evaluator does not read is discarded, the GNU property
+        // note among it: `--orphan-handling=error` refuses a section the
+        // script does not name.
+        assert!(
+            script.contains("  /DISCARD/ : { *(.comment) *(.eh_frame) *(.note.gnu.property) }\n")
+        );
         assert!(script.contains("  . = 0x2f000000;\n  .text : "));
     }
 
