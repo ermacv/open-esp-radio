@@ -79,6 +79,8 @@ oer_protocols_hil_protocol::messages! {
     endpoint RestoreFields = "radio-pair/restore-fields" => RestoreTable;
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
+    endpoint BringUpTracked = "radio-pair/bring-up-tracked" => TrackedUp;
+    topic TrackedUp = "radio-pair/tracked-up";
     topic LastPassed = "radio-pair/last-passed";
 }
 
@@ -910,6 +912,20 @@ pub struct CaseEnds {
     pub other: u32,
 }
 
+/// TRIAL (tasks/648, measure branch): [`BringUp`], then one forced tracking
+/// pass with RF open before the MAC's preparation and the ring's start,
+/// its CPU cycles read at its two ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BringUpTracked;
+
+/// The answer to [`BringUpTracked`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrackedUp {
+    Up { cycles: u32, pass: TrackingPass },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
 /// Ask for the tracking pass the receiver's last turn ran, if it ran one.
 /// The turn's own answer has no room left in a frame for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1594,6 +1610,7 @@ oer_protocols_hil_agent::service! {
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
+        BringUpTracked(BringUpTracked) => command bring_up_tracked,
     }
 }
 

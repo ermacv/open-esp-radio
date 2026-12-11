@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 14] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -76,6 +76,12 @@ const CASES: [Case; 13] = [
     Case {
         name: "case-c",
         run: case_c,
+    },
+    // TRIAL (tasks/648): alone, the receiver not brought up before it and the
+    // sender never: ten forced passes, each right after its registration.
+    Case {
+        name: "r6-alone",
+        run: r6_alone,
     },
     Case {
         name: "stop",
@@ -657,6 +663,32 @@ fn turns(
     keep(cx, RECEIVER, &format!("{name}-turns"), &turns);
     keep(cx, RECEIVER, &format!("{name}-passes"), &passes);
     counters(cx, RECEIVER, &format!("counters-{name}"))
+}
+
+/// TRIAL (tasks/648): ten lives, each a bring-up with one forced pass
+/// before the MAC's preparation, then the take-down from RF open.
+fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut passes = Vec::new();
+    let mut downs = Vec::new();
+    for _ in 0..TRACKED_TURNS {
+        let up = cx
+            .device(RECEIVER)?
+            .call(service::BringUpTracked, BRING_UP)?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push(up);
+        if !ok {
+            break;
+        }
+        downs.push(cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?);
+    }
+    keep(cx, RECEIVER, "r6-alone-passes", &passes);
+    keep(cx, RECEIVER, "r6-alone-downs", &downs);
+    Ok(())
 }
 
 /// Case C's rounds on the sender while the receiver serves R1 to R6; each
