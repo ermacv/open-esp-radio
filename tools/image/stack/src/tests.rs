@@ -223,6 +223,29 @@ pub(crate) struct Symbol {
 
 const RODATA: u32 = 0x2000;
 
+/// The set the tests' images declare: the one their code was decoded by
+/// before images were read by the set they declare.
+pub(crate) const DECLARED: &str = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt";
+
+/// The bytes of a `.riscv.attributes` section declaring `isa`
+/// (`Tag_RISCV_arch`), as LLVM writes it: the format's version `A`, the
+/// vendor sub-section's length and `riscv`, then `Tag_File` with its length
+/// and the tag.
+pub(crate) fn attributes(isa: &str) -> Vec<u8> {
+    let mut tags = vec![5];
+    tags.extend_from_slice(isa.as_bytes());
+    tags.push(0);
+    let mut file = vec![1];
+    file.extend_from_slice(&u32::try_from(tags.len() + 5).unwrap().to_le_bytes());
+    file.extend_from_slice(&tags);
+    let mut vendor = b"riscv\0".to_vec();
+    vendor.extend_from_slice(&file);
+    let mut data = vec![b'A'];
+    data.extend_from_slice(&u32::try_from(vendor.len() + 4).unwrap().to_le_bytes());
+    data.extend_from_slice(&vendor);
+    data
+}
+
 /// A static RV32 executable with one loaded `.text` holding the symbols in
 /// order from `TEXT`, a symbol table and `.stack_sizes`.
 pub(crate) fn executable(symbols: &[Symbol]) -> Vec<u8> {
@@ -250,6 +273,31 @@ fn placed(
     sized: bool,
     labelled: bool,
 ) -> Vec<u8> {
+    placed_declaring(
+        text_base,
+        symbols,
+        rodata_words,
+        sized,
+        labelled,
+        Some(DECLARED),
+    )
+}
+
+/// [`executable`] declaring `isa`, or none: its attributes section is then
+/// of another type, which declares nothing.
+fn declaring(isa: Option<&str>, symbols: &[Symbol]) -> Vec<u8> {
+    placed_declaring(TEXT, symbols, &[], false, false, isa)
+}
+
+/// [`placed`] declaring `isa`, or none.
+fn placed_declaring(
+    text_base: u32,
+    symbols: &[Symbol],
+    rodata_words: &[u32],
+    sized: bool,
+    labelled: bool,
+    isa: Option<&str>,
+) -> Vec<u8> {
     let mut objects = Vec::new();
     if labelled {
         objects.push((".LJTI0_0", 0, 0));
@@ -262,7 +310,7 @@ fn placed(
     } else {
         Vec::new()
     };
-    built(
+    recorded(
         text_base,
         symbols,
         &Rodata {
@@ -270,6 +318,8 @@ fn placed(
             relocated: &relocated,
             objects: &objects,
         },
+        None,
+        isa,
     )
 }
 
@@ -284,16 +334,17 @@ struct Rodata<'a> {
 
 /// An executable of `symbols` at `text_base` and `rodata`.
 fn built(text_base: u32, symbols: &[Symbol], rodata: &Rodata<'_>) -> Vec<u8> {
-    recorded(text_base, symbols, rodata, None)
+    recorded(text_base, symbols, rodata, None, Some(DECLARED))
 }
 
 /// [`built`] whose `.stack_sizes` holds `records` instead of the symbols'
-/// frames, when given.
+/// frames, when given, declaring `isa`, or none.
 fn recorded(
     text_base: u32,
     symbols: &[Symbol],
     rodata: &Rodata<'_>,
     records: Option<&[u8]>,
+    isa: Option<&str>,
 ) -> Vec<u8> {
     let rodata_words = rodata.words;
     let objects = rodata.objects;
@@ -349,7 +400,12 @@ fn recorded(
         symtab.push(0);
         symtab.extend_from_slice(&(if data { 6u16 } else { 1 }).to_le_bytes()); // .rodata or .text
     }
-    let shstrtab = b"\0.text\0.stack_sizes\0.symtab\0.strtab\0.shstrtab\0.rodata\0.rela.rodata\0";
+    let shstrtab =
+        b"\0.text\0.stack_sizes\0.symtab\0.strtab\0.shstrtab\0.rodata\0.rela.rodata\0.riscv.attributes\0";
+    let attributes = attributes(isa.unwrap_or_default());
+    // SHT_RISCV_ATTRIBUTES where the image declares a set, SHT_PROGBITS
+    // where it declares none.
+    let attributes_type = if isa.is_some() { 0x7000_0003 } else { 1 };
     // Layout: ELF header, one program header, then the section contents.
     let mut out = vec![0u8; 52 + 2 * 32];
     let place = |out: &mut Vec<u8>, bytes: &[u8]| {
@@ -367,6 +423,7 @@ fn recorded(
     let shstrtab_offset = place(&mut out, shstrtab);
     let rodata_offset = place(&mut out, &rodata);
     let rela_offset = place(&mut out, &rela);
+    let attributes_offset = place(&mut out, &attributes);
     while !out.len().is_multiple_of(4) {
         out.push(0);
     }
@@ -428,6 +485,19 @@ fn recorded(
         ),
         // SHT_RELA with SHF_INFO_LINK for .rodata (6), symbols in .symtab (3).
         header(54, 4, 0x40, 0, rela_offset, rela.len() as u32, 3, 6, 4, 12),
+        // SHT_RISCV_ATTRIBUTES: the set the image declares.
+        header(
+            67,
+            attributes_type,
+            0,
+            0,
+            attributes_offset,
+            attributes.len() as u32,
+            0,
+            0,
+            1,
+            0,
+        ),
     ];
     for fields in headers {
         for field in fields {
@@ -442,7 +512,7 @@ fn recorded(
     for word in [1u32, text_base, 52, sections, 0] {
         elf.extend_from_slice(&word.to_le_bytes());
     }
-    for half in [52u16, 32, 2, 40, 8, 5] {
+    for half in [52u16, 32, 2, 40, 9, 5] {
         elf.extend_from_slice(&half.to_le_bytes());
     }
     // PT_LOAD of .text, readable and executable.
@@ -1197,7 +1267,7 @@ fn leaf_recorded(size: &[u8]) -> Vec<u8> {
         relocated: &[],
         objects: &[],
     };
-    recorded(TEXT, &[leaf(None)], &rodata, Some(&records))
+    recorded(TEXT, &[leaf(None)], &rodata, Some(&records), Some(DECLARED))
 }
 
 #[test]
@@ -3785,4 +3855,49 @@ fn a_jump_through_another_register_without_a_known_table_leaves_its_site_open() 
     let bound = analyze(&image, &[], &[]).unwrap().bound(TEXT).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(bound.unresolved, [(TEXT, Reason::IndirectJump)]);
+}
+
+#[test]
+fn an_image_that_declares_no_set_is_refused() {
+    let image = declaring(
+        None,
+        &[Symbol {
+            name: "root",
+            words: vec![SP_DOWN_16, SP_UP_16, RET],
+            frame: Some(16),
+        }],
+    );
+    let refused = analyze(&image, &[], &[]).expect_err("no set to decode it by");
+    assert_eq!(refused.code, ErrorCode::Incompatible);
+    assert_eq!(
+        refused.message,
+        crate::set::SetRefusal::Undeclared.to_string()
+    );
+}
+
+#[test]
+fn an_encoding_outside_the_declared_set_is_a_hole_of_its_own_with_what_it_needs() {
+    // `mul a0, a0, a1`: M's, which an image of the base alone does not
+    // declare.
+    const MUL_A0_A0_A1: u32 = 0x02b5_0533;
+    let root = || Symbol {
+        name: "root",
+        words: vec![SP_DOWN_16, SAVE_RA, MUL_A0_A0_A1, LOAD_RA, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let analysis = analyze(&declaring(Some("rv32i"), &[root()]), &[], &[]).unwrap();
+    let bound = analysis.bound(TEXT).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(
+        bound.unresolved,
+        [(
+            TEXT + 8,
+            Reason::OutsideSet {
+                needs: oer_tools_analysis_riscv_decode::Extension::M.set()
+            }
+        )]
+    );
+    // Declared, the same code is no finding.
+    let declared = analyze(&declaring(Some("rv32im"), &[root()]), &[], &[]).unwrap();
+    assert_eq!(declared.bound(TEXT).unwrap().bytes, Some(16));
 }

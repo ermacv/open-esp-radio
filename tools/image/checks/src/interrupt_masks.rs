@@ -5,7 +5,7 @@
 //! The CSR numbers are the architecture's, from `oer-portable-riscv` (its
 //! `SOURCE:` lines): `mstatus` and the CLIC's `mintthresh`.
 
-use oer_tools_analysis_riscv_decode::DECODED;
+use oer_tools_analysis_riscv_decode::Extensions;
 use std::fmt::Write as _;
 
 use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Instruction, Operand, Reg};
@@ -101,12 +101,12 @@ impl Site {
 /// Zicsr encoding, so it accesses no CSR. One longer than 32 bits ends
 /// the scan with a row of its own, so that the report says what it did not
 /// read.
-pub(crate) fn scan(address: u32, code: &[u8]) -> Vec<Site> {
+pub(crate) fn scan(address: u32, code: &[u8], set: Extensions) -> Vec<Site> {
     let mut sites = Vec::new();
     let mut at = 0_usize;
     while let Some(bytes @ &[_, ..]) = code.get(at..) {
         let here = address.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
-        let decoded = oer_tools_analysis_riscv_decode::decode(bytes, DECODED);
+        let decoded = oer_tools_analysis_riscv_decode::decode(bytes, set);
         let Some(length) =
             decoded.map_or_else(|refusal| refusal.length(), |decoded| Some(decoded.length()))
         else {
@@ -139,6 +139,7 @@ pub(crate) fn scan(address: u32, code: &[u8]) -> Vec<Site> {
 /// address, with the function that holds it; or that there is none.
 pub fn report(image: &Image) -> Result<String> {
     let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
+    let set = oer_tools_image_stack::set::of_file(elf.contents())?;
     let mut rows = Vec::new();
     for function in &image.functions {
         let section = elf.section(function.section)?;
@@ -156,7 +157,7 @@ pub fn report(image: &Image) -> Result<String> {
             .cloned()
             .unwrap_or_else(|| format!("{:#010x}", function.address));
         rows.extend(
-            scan(function.address, code)
+            scan(function.address, code, set)
                 .into_iter()
                 .map(|site| (site, name.clone())),
         );

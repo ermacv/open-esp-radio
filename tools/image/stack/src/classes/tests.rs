@@ -545,7 +545,8 @@ fn relocated() -> Vec<u8> {
         rela.extend_from_slice(&(index << 8 | kind.0).to_le_bytes());
         rela.extend_from_slice(&0u32.to_le_bytes());
     }
-    let shstrtab = b"\0.text\0.symtab\0.strtab\0.shstrtab\0.rela.text\0";
+    let shstrtab = b"\0.text\0.symtab\0.strtab\0.shstrtab\0.rela.text\0.riscv.attributes\0";
+    let attributes = crate::tests::attributes(crate::tests::DECLARED);
     let mut out = vec![0u8; 52 + 32];
     let mut place = |bytes: &[u8]| {
         while !out.len().is_multiple_of(4) {
@@ -560,11 +561,12 @@ fn relocated() -> Vec<u8> {
     let strtab_at = place(names);
     let shstrtab_at = place(shstrtab);
     let rela_at = place(&rela);
+    let attributes_at = place(&attributes);
     while !out.len().is_multiple_of(4) {
         out.push(0);
     }
     let sections = out.len() as u32;
-    let headers: [[u32; 10]; 6] = [
+    let headers: [[u32; 10]; 7] = [
         [0; 10],
         [1, 1, 6, BASE, text_at, text.len() as u32, 0, 0, 4, 0],
         [7, 2, 0, 0, symtab_at, symtab.len() as u32, 3, 2, 4, 16],
@@ -572,6 +574,19 @@ fn relocated() -> Vec<u8> {
         [23, 3, 0, 0, shstrtab_at, shstrtab.len() as u32, 0, 0, 1, 0],
         // SHT_RELA with SHF_INFO_LINK for .text (1), symbols in .symtab (2).
         [33, 4, 0x40, 0, rela_at, rela.len() as u32, 2, 1, 4, 12],
+        // SHT_RISCV_ATTRIBUTES: the set the image declares.
+        [
+            44,
+            0x7000_0003,
+            0,
+            0,
+            attributes_at,
+            attributes.len() as u32,
+            0,
+            0,
+            1,
+            0,
+        ],
     ];
     for fields in headers {
         for field in fields {
@@ -586,7 +601,7 @@ fn relocated() -> Vec<u8> {
     for word in [1u32, BASE, 52, sections, 0] {
         elf.extend_from_slice(&word.to_le_bytes());
     }
-    for half in [52u16, 32, 1, 40, 6, 4] {
+    for half in [52u16, 32, 1, 40, 7, 4] {
         elf.extend_from_slice(&half.to_le_bytes());
     }
     let length = text.len() as u32;

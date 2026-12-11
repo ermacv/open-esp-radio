@@ -4,7 +4,7 @@ use crate::TransferKind;
 use oer_tools_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
-use oer_tools_analysis_riscv_decode::DECODED;
+use oer_tools_analysis_riscv_decode::Extensions;
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::ProgramView;
@@ -420,7 +420,7 @@ pub(crate) type Observe<'a> =
 /// base, a load or a CSR read replaces it) touches no stack of this
 /// function's. The function's stack is handed back by the load: what it used
 /// before the load is its depth, and where the exit goes is not claimed.
-fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
+fn hands_back(code: &[u8], start: u32, first: u64, set: Extensions) -> bool {
     use oer_tools_analysis_riscv_decode::{
         Access, AccessKind, Flow, Memory, Reg, Register, decode,
     };
@@ -433,7 +433,7 @@ fn hands_back(code: &[u8], start: u32, first: u64) -> bool {
     };
     let mut loaded = false;
     while let Some(bytes) = code.get(offset..) {
-        let Ok(decoded) = decode(bytes, DECODED) else {
+        let Ok(decoded) = decode(bytes, set) else {
             return false;
         };
         let instruction = decoded.instruction();
@@ -481,6 +481,7 @@ pub(crate) fn observing<R>(
     body: impl FnOnce(&mut Observe<'_>, &mut Work) -> Result<R>,
 ) -> Result<R> {
     let file = image.file();
+    let set = crate::set::of_image(image)?;
     let view = ProgramView::new(image.bytes(), file, ConstantMemory::default(), control)?
         .map_err(crate::outside_profile)?;
     let mut observe = |function: &Function,
@@ -534,7 +535,7 @@ pub(crate) fn observing<R>(
         // what it used before the load.
         let dynamic = observer
             .dynamic
-            .is_some_and(|first| !hands_back(code, function.address, first));
+            .is_some_and(|first| !hands_back(code, function.address, first, set));
         let complete = summary.coverage.decoding
             && observer.open_graph.closed()
             && observer.unexpanded.is_empty()

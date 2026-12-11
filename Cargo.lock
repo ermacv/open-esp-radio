@@ -2699,6 +2699,7 @@ version = "0.1.0"
 dependencies = [
  "object",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
 ]
 
@@ -2781,7 +2782,6 @@ dependencies = [
  "oer-portable-riscv-isa",
  "oer-portable-wire",
  "oer-tools-analysis-elf",
- "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-program",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",

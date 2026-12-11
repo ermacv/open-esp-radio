@@ -1,6 +1,11 @@
 use super::*;
 use oer_tools_analysis_riscv_decode::DECODED;
 
+/// A scan by the decoder's whole set, as these tests' code needs.
+fn scan_set(address: u32, code: &[u8]) -> Vec<Site> {
+    scan(address, code, DECODED)
+}
+
 /// Little-endian words of 32-bit instructions.
 fn code(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
@@ -30,7 +35,7 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
     // Two functions: one clears MIE, clears bits by a register and writes
     // mstatus whole, one writes the threshold; each also reads its CSR, which
     // is no mask.
-    let first = scan(
+    let first = scan_set(
         0x4000_0000,
         &code(&[
             NOP,
@@ -42,7 +47,7 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
             WRITE_MSTATUS,
         ]),
     );
-    let second = scan(0x4000_0100, &code(&[READ_THRESHOLD, WRITE_THRESHOLD]));
+    let second = scan_set(0x4000_0100, &code(&[READ_THRESHOLD, WRITE_THRESHOLD]));
     assert_eq!(
         first
             .iter()
@@ -87,7 +92,7 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
 
 #[test]
 fn an_image_without_a_mask_says_so() {
-    assert!(scan(0, &code(&[NOP, READ_MSTATUS, READ_THRESHOLD])).is_empty());
+    assert!(scan_set(0, &code(&[NOP, READ_MSTATUS, READ_THRESHOLD])).is_empty());
     assert!(render(&[]).ends_with("none\n"));
 }
 
@@ -104,7 +109,7 @@ fn a_mask_write_after_a_refused_word_is_reported() {
         None,
         "the fixture's first word is one the decoder refuses"
     );
-    let sites = scan(0x4000_0000, &code);
+    let sites = scan_set(0x4000_0000, &code);
     assert_eq!(
         sites
             .iter()
@@ -120,7 +125,7 @@ fn a_parcel_longer_than_32_bits_ends_the_scan_with_a_row_of_its_own() {
     // the scan cannot place.
     let mut bytes = vec![0x1f, 0x00, 0x00, 0x00];
     bytes.extend(code(&[CLEAR_MIE]));
-    let sites = scan(
+    let sites = scan_set(
         0x4000_0000,
         &code(&[CLEAR_MIE])
             .into_iter()
@@ -166,5 +171,5 @@ fn a_decoded_instruction_is_stepped_whole_and_no_row_comes_from_inside_it() {
         Some(Some(Mask::ClearsMie)),
         "read from inside, a mask write"
     );
-    assert!(scan(0x4000_0000, &bytes).is_empty());
+    assert!(scan_set(0x4000_0000, &bytes).is_empty());
 }

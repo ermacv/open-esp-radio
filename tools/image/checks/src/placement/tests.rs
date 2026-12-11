@@ -46,7 +46,12 @@ fn swapping() -> Vec<Symbols> {
 
 fn audit_entries(bytes: &[u8]) -> Result<()> {
     let elf = oer_tools_analysis_elf::Executable::read(bytes).unwrap();
-    audit_stack_swap_entries(&elf, &elf.addresses(), &swapping())
+    audit_stack_swap_entries(
+        &elf,
+        &elf.addresses(),
+        &swapping(),
+        oer_tools_analysis_riscv_decode::DECODED,
+    )
 }
 
 #[test]

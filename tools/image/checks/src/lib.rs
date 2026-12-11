@@ -427,6 +427,9 @@ impl Gates {
                 Ok(image)
             }) {
                 Ok(image) => {
+                    outcome
+                        .warnings
+                        .extend(image.not_decoded_warning("runtime"));
                     // These are memory-safety prerequisites, independent of optional
                     // product/diagnostic checks and their reporting policy.
                     let cores = crate::stack::cores::audit_runtime(&image, input.policy, profile)?;
@@ -792,6 +795,9 @@ impl Gates {
             rom_summaries: image.analysis.summaries.iter().cloned().collect(),
             ..CheckOutcome::default()
         };
+        outcome
+            .warnings
+            .extend(image.not_decoded_warning("bootstrap"));
         if self.frames {
             self.frames_of(&image, input, CheckedElf::Bootstrap, &mut outcome);
         }

@@ -9,7 +9,6 @@
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 use oer_chips_family_facts::{InterruptContract, Memory, Placement, Presence, Region, Symbols};
-use oer_tools_analysis_riscv_decode::DECODED;
 use std::{collections::BTreeMap, fs, path::Path};
 
 /// The region name of the mask ROM's code in an interrupt handler rule.
@@ -115,6 +114,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
     let (memory, placement) = (contract.memory, contract.placement);
     let bytes = fs::read(elf)?;
     let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes)?;
+    let set = oer_tools_image_stack::set::of_file(elf.contents())?;
     let symbols = elf.addresses();
     let symbol = |name: &str| -> Result<u64> {
         symbols
@@ -254,7 +254,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
         )
         .into());
     }
-    audit_stack_swap_entries(&elf, &symbols, &placement.stack_swap)?;
+    audit_stack_swap_entries(&elf, &symbols, &placement.stack_swap, set)?;
     report.push_str("result=PASS\n");
     Ok(report)
 }
@@ -343,6 +343,7 @@ fn audit_stack_swap_entries(
     elf: &oer_tools_analysis_elf::Executable<'_>,
     symbols: &BTreeMap<&str, u64>,
     entries: &[Symbols],
+    set: oer_tools_analysis_riscv_decode::Extensions,
 ) -> Result<()> {
     use oer_portable_riscv::machine::MSCRATCH;
     use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Operand, Reg};
@@ -358,7 +359,7 @@ fn audit_stack_swap_entries(
         let instruction = section
             .data
             .get(at..)
-            .and_then(|bytes| oer_tools_analysis_riscv_decode::decode(bytes, DECODED).ok())
+            .and_then(|bytes| oer_tools_analysis_riscv_decode::decode(bytes, set).ok())
             .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
             .ok_or_else(|| format!("the code has no instruction for `{name}`"))?;
         let swaps = instruction.csr()

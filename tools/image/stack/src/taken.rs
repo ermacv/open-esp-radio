@@ -24,7 +24,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use oer_tools_analysis_riscv_decode::Extensions;
 pub use oer_tools_image_taken::{
     Bodiless, BodilessKind, Call, Class, Edge, Forging, Form, Generation, LIST_SCHEMA, Read,
     Refusal, Retyping, SIDECAR_SCHEMA, Target, list_path,
@@ -35,25 +34,6 @@ use serde::{Deserialize, Serialize};
 use crate::archive::{self, Prebuilt};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-/// What code built for the bare-metal RV32 `rust_target` may hold, by the
-/// letters of its name (`riscv32imafc` holds `rv32imafc`), as the decoder
-/// decodes them: the set of the toolchain's prebuilt archives.
-pub fn target_set(rust_target: &str) -> Result<Extensions> {
-    let letters = rust_target
-        .strip_prefix("riscv32")
-        .and_then(|rest| rest.strip_suffix("-unknown-none-elf"))
-        .ok_or_else(|| format!("`{rust_target}` is no bare-metal RV32 target"))?;
-    let isa = format!("rv32{letters}");
-    match oer_tools_analysis_riscv_decode::FileSet::read(Some(&isa))
-        .map_err(|error| format!("the letters of `{rust_target}`: {error:?}"))?
-    {
-        oer_tools_analysis_riscv_decode::FileSet::Declared(declared) => Ok(declared.set),
-        oer_tools_analysis_riscv_decode::FileSet::Undeclared => {
-            Err(format!("`{rust_target}` declares no set").into())
-        }
-    }
-}
 
 /// Whether a unit's facts are in the fact.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -210,8 +190,8 @@ fn sidecar(
 }
 
 /// The fact of the link whose list is `list`, read through `files`, with
-/// the archives read for `extensions`.
-pub fn assemble(list: &Path, files: &impl Files, extensions: Extensions) -> Result<Fact> {
+/// the archives, each object read by the set it declares.
+pub fn assemble(list: &Path, files: &impl Files) -> Result<Fact> {
     let parsed = files
         .read(list)
         .map_err(|error| error.to_string())
@@ -264,17 +244,12 @@ pub fn assemble(list: &Path, files: &impl Files, extensions: Extensions) -> Resu
             },
         }
     }
-    merge(units, &sidecars, &archives, extensions)
+    merge(units, &sidecars, &archives)
 }
 
 /// The fact of the units' `sidecars`, whose toolchain archives are
 /// `archives` (`(crate, bytes)`).
-fn merge(
-    units: Vec<Unit>,
-    sidecars: &[Sidecar],
-    archives: &[(String, Vec<u8>)],
-    extensions: Extensions,
-) -> Result<Fact> {
+fn merge(units: Vec<Unit>, sidecars: &[Sidecar], archives: &[(String, Vec<u8>)]) -> Result<Fact> {
     let mut instances: BTreeMap<String, Generation> = BTreeMap::new();
     let mut bodiless: BTreeMap<String, BodilessKind> = BTreeMap::new();
     let mut edges = BTreeSet::new();
@@ -306,7 +281,7 @@ fn merge(
     }
     // A callee some unit read has a body.
     bodiless.retain(|symbol, _| !instances.contains_key(symbol));
-    let prebuilt = archive::read(archives, &bodiless.keys().cloned().collect(), extensions)?;
+    let prebuilt = archive::read(archives, &bodiless.keys().cloned().collect())?;
     Ok(Fact {
         units,
         instances: instances

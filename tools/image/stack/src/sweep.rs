@@ -7,16 +7,9 @@ use oer_tools_analysis_riscv_decode::{
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, StackAccess, TableJump, Target,
     Trap, Undecoded, decode, list_registers,
 };
-use oer_tools_analysis_riscv_decode::{DECODED, Extension};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeSet;
-
-/// What the sweep decodes: the decoder's whole set, and Zcmt so that a
-/// table jump is named and refused (`table_jump`). Images are compiled
-/// with Zcmt in their set (the image pipeline's README, "The harts'
-/// extensions").
-const IMAGE_SET: Extensions = DECODED.union(Extension::Zcmt.set());
 
 /// The refusal of a Zcmt table jump at `pc` in a function's code: no
 /// image sets up `jvt`, and the analysis does not read its table.
@@ -280,12 +273,12 @@ fn fact(
 
 /// The direct branch and jump targets inside the function: where paths merge,
 /// so no register fact survives.
-fn merges(bytes: &[u8], start: u32, end: u32) -> BTreeSet<u32> {
+fn merges(bytes: &[u8], start: u32, end: u32, set: Extensions) -> BTreeSet<u32> {
     let mut targets = BTreeSet::new();
     let mut offset = 0usize;
     while offset < bytes.len() {
         let pc = start + offset as u32;
-        let (instruction, length) = match decode(&bytes[offset..], IMAGE_SET) {
+        let (instruction, length) = match decode(&bytes[offset..], set) {
             Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
             // An encoding outside the decoder's set has its length in its
             // low bits; past one longer than 32 bits nothing is read, and
@@ -420,6 +413,10 @@ pub(crate) struct Swept {
     /// Encodings the decoder refuses that are not known to carry no
     /// transfer, by site: each may hide a callee.
     pub undecoded: Vec<u32>,
+    /// Encodings the decoder knows whose extensions (`needs`) the image
+    /// does not declare, by site: each may hide a callee, and none belongs
+    /// in the image.
+    pub outside_set: Vec<(u32, Extensions)>,
     /// Calls that link `t0` (x5), the alternate link register of millicode
     /// such as `__riscv_save_N`, by site in ascending order.
     pub alternate_links: Vec<u32>,
@@ -480,6 +477,9 @@ pub(crate) fn transfers(
     control: &mut Work,
 ) -> Result<Swept> {
     let bytes = function_bytes(image.file(), function)?;
+    // The image's declared set: a Zcmt table jump in it is named and
+    // refused (`table_jump`).
+    let set = crate::set::of_image(image)?;
     let (start, end) = (function.address, function.address + function.size);
     let outside = |target: u32| target < start || target >= end;
     let mut transfers = Vec::new();
@@ -488,13 +488,14 @@ pub(crate) fn transfers(
     let mut offset = 0usize;
     let mut previous: Option<(Reg, u32)> = None;
     let mut writes = [None::<Write>; 32];
-    let merges = merges(bytes, start, end);
+    let merges = merges(bytes, start, end, set);
     let mut facts = [None::<Fact>; 32];
     let mut loads = [None::<Load>; 32];
     let mut level_drops = Vec::new();
     let mut trap_state_writes = Vec::new();
     let mut float_sites = Vec::new();
     let mut undecoded = Vec::new();
+    let mut outside_set = Vec::new();
     let mut alternate_links = Vec::new();
     let mut returns = Vec::new();
     let mut writes_t0 = false;
@@ -505,15 +506,25 @@ pub(crate) fn transfers(
             facts = [None; 32];
             loads = [None; 32];
         }
-        let (instruction, length) = match decode(&bytes[offset..], IMAGE_SET) {
+        let (instruction, length) = match decode(&bytes[offset..], set) {
             Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
             Err(Undecoded::TableJump(jump)) => return Err(table_jump(pc, jump)),
+            // An encoding the decoder knows of extensions the image does
+            // not declare: assembly, or code built with other flags. Its own
+            // finding, beside the undecoded; the sweep cannot see it either.
+            Err(Undecoded::NotSelected { length, needs }) => {
+                outside_set.push((pc, needs));
+                offset += length.bytes();
+                previous = None;
+                facts = [None; 32];
+                loads = [None; 32];
+                continue;
+            }
             Err(
                 refusal @ (Undecoded::Empty
                 | Undecoded::Truncated { .. }
                 | Undecoded::LongerThan32Bits
-                | Undecoded::Outside { .. }
-                | Undecoded::NotSelected { .. }),
+                | Undecoded::Outside { .. }),
             ) => {
                 // An encoding outside the decoder's set has its length in its low
                 // bits. `wfi` carries no direct transfer; any other may be a
@@ -777,6 +788,7 @@ pub(crate) fn transfers(
         trap_state_writes,
         float_sites,
         undecoded,
+        outside_set,
         alternate_links,
         returns,
         writes_t0,

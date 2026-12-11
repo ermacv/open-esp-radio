@@ -5,13 +5,14 @@ use object::write::{
     SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope};
-use oer_tools_analysis_riscv_decode::Extension;
 use oer_tools_image_taken::{Linked, List, Sidecar, Source};
 
 /// A relocatable RV32 object: `outlined` (`mv a7, a5; jr t0`) and `caller`
-/// (`auipc t0; jalr t0, t0` to it under `R_RISCV_CALL_PLT`, then `ret`).
+/// (`auipc t0; jalr t0, t0` to it under `R_RISCV_CALL_PLT`, then `ret`),
+/// declaring `rv32imac`.
 fn archive() -> Vec<u8> {
     let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    crate::archive::tests::declare(&mut writer, "rv32imac");
     let text = writer.section_id(StandardSection::Text);
     let mut ids = Vec::new();
     let mut offset = 0u64;
@@ -205,12 +206,7 @@ fn link() -> Held {
 }
 
 fn fact_of(held: &Held) -> Fact {
-    assemble(
-        Path::new(LIST),
-        held,
-        target_set("riscv32imac-unknown-none-elf").unwrap(),
-    )
-    .unwrap()
+    assemble(Path::new(LIST), held).unwrap()
 }
 
 fn symbols<'a>(names: impl Iterator<Item = &'a String>) -> Vec<&'a str> {
@@ -383,26 +379,4 @@ fn a_fact_reads_back_as_it_was_written() {
     let fact = fact_of(&link());
     let again: Fact = serde_json::from_slice(&serde_json::to_vec(&fact).unwrap()).unwrap();
     assert_eq!(again, fact);
-}
-
-#[test]
-fn the_targets_set_is_its_letters_alone() {
-    let set = target_set("riscv32imafc-unknown-none-elf").unwrap();
-    for held in [Extension::M, Extension::A, Extension::F, Extension::C] {
-        assert!(set.contains(held));
-    }
-    for beyond in [Extension::Zcb, Extension::Zcmp, Extension::Zba] {
-        assert!(!set.contains(beyond));
-    }
-    assert!(
-        target_set("riscv32imac-unknown-none-elf")
-            .unwrap()
-            .contains(Extension::C)
-    );
-    assert!(
-        !target_set("riscv32imac-unknown-none-elf")
-            .unwrap()
-            .contains(Extension::F)
-    );
-    assert!(target_set("thumbv7em-none-eabi").is_err());
 }

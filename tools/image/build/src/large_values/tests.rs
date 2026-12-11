@@ -137,8 +137,6 @@ fn collector(manifest: &Path, release: &Path, intermediates: &Path) -> Collector
         intermediates: intermediates.into(),
         driver_id: "current".into(),
         limit: 4096,
-        extensions: oer_tools_image_stack::taken::target_set("riscv32imac-unknown-none-elf")
-            .unwrap(),
     }
 }
 

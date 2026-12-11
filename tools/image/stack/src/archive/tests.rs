@@ -6,7 +6,9 @@ use object::write::{
 use object::{
     Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind as Kind, SymbolScope,
 };
-use oer_tools_analysis_riscv_decode::{Extension, RV32IMAC};
+/// The set the tests' objects declare unless a test names another: the one
+/// their code was read by before objects declared their own.
+const DECLARED: &str = "rv32imafc";
 
 const MV_A7_A5: u32 = 0x0007_8893;
 const JR_T0: u32 = 0x0002_8067;
@@ -20,9 +22,47 @@ const LI_T0_1: u32 = 0x0010_0293;
 
 /// A relocatable RV32 object whose `.text` holds `functions` in order, each
 /// `(name, words)`, and `calls`: a `R_RISCV_CALL_PLT` at word `word` of
-/// function `from` naming function `to`.
+/// function `from` naming function `to`; it declares [`DECLARED`].
 fn object(functions: &[(&str, &[u32])], calls: &[(&str, usize, &str)]) -> Vec<u8> {
+    object_declaring(functions, calls, Some(DECLARED))
+}
+
+/// `Tag_RISCV_arch` `isa` in the object's build attributes, as LLVM writes
+/// them.
+pub(crate) fn declare(writer: &mut Writer<'_>, isa: &str) {
+    let mut tags = vec![5];
+    tags.extend_from_slice(isa.as_bytes());
+    tags.push(0);
+    let mut file = vec![1];
+    file.extend_from_slice(&u32::try_from(tags.len() + 5).unwrap().to_le_bytes());
+    file.extend_from_slice(&tags);
+    let mut vendor = b"riscv\0".to_vec();
+    vendor.extend_from_slice(&file);
+    let mut data = vec![b'A'];
+    data.extend_from_slice(&u32::try_from(vendor.len() + 4).unwrap().to_le_bytes());
+    data.extend_from_slice(&vendor);
+    let section = writer.add_section(
+        Vec::new(),
+        b".riscv.attributes".to_vec(),
+        object::SectionKind::Other,
+    );
+    writer.section_mut(section).flags = object::SectionFlags::Elf {
+        sh_type: object::elf::SHT_RISCV_ATTRIBUTES,
+        sh_flags: object::elf::SectionFlags(0),
+    };
+    writer.append_section_data(section, &data, 1);
+}
+
+/// As [`object`], declaring `isa`, or none.
+fn object_declaring(
+    functions: &[(&str, &[u32])],
+    calls: &[(&str, usize, &str)],
+    isa: Option<&str>,
+) -> Vec<u8> {
     let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    if let Some(isa) = isa {
+        declare(&mut writer, isa);
+    }
     let text = writer.section_id(StandardSection::Text);
     let mut ids = BTreeMap::new();
     let mut starts = BTreeMap::new();
@@ -86,7 +126,6 @@ fn read_of(wanted: &[&str]) -> Prebuilt {
     read(
         &[("core".to_owned(), fixture())],
         &wanted.iter().map(|name| (*name).to_owned()).collect(),
-        RV32IMAC.union(Extension::F.set()),
     )
     .unwrap()
 }
@@ -183,7 +222,6 @@ fn an_indirect_jump_is_a_site_and_an_exit_and_its_entries_are_not_read() {
     let prebuilt = read(
         &[("core".to_owned(), object(&[("jumper_out", &[JR_T1])], &[]))],
         &["jumper_out".to_owned()].into(),
-        RV32IMAC,
     )
     .unwrap();
     let jumper = function(&prebuilt, "jumper_out");
@@ -200,16 +238,20 @@ fn an_indirect_jump_is_a_site_and_an_exit_and_its_entries_are_not_read() {
 }
 
 #[test]
-fn an_offset_outside_the_targets_set_is_unread_from_there() {
-    // `mul` is M's: a set without it cannot read the second instruction.
+fn an_offset_outside_the_object_s_declared_set_is_unread_from_there() {
+    // `mul` is M's: an object that declares the base alone cannot read the
+    // second instruction.
     const MUL_A0_A0_A1: u32 = 0x02b5_0533;
     let prebuilt = read(
         &[(
             "core".to_owned(),
-            object(&[("multiplies", &[MV_A7_A5, MUL_A0_A0_A1, RET])], &[]),
+            object_declaring(
+                &[("multiplies", &[MV_A7_A5, MUL_A0_A0_A1, RET])],
+                &[],
+                Some("rv32i"),
+            ),
         )],
         &["multiplies".to_owned()].into(),
-        Extensions::EMPTY,
     )
     .unwrap();
     let read = function(&prebuilt, "multiplies");
@@ -228,7 +270,6 @@ fn a_jump_through_another_register_is_an_indirect_site_of_the_function() {
             object(&[("through_a1", &[JUMP_A1])], &[]),
         )],
         &["through_a1".to_owned()].into(),
-        RV32IMAC,
     )
     .unwrap();
     let read = function(&prebuilt, "through_a1");
@@ -251,7 +292,7 @@ fn a_linked_executable_is_no_prebuilt_code() {
     image[16..18].copy_from_slice(&2u16.to_le_bytes());
     let wanted = ["outlined".to_owned()].into_iter().collect();
     let refusal = |bytes: Vec<u8>| {
-        read(&[("core".to_owned(), bytes)], &wanted, RV32IMAC)
+        read(&[("core".to_owned(), bytes)], &wanted)
             .err()
             .map(|error| error.to_string())
             .unwrap_or_default()
@@ -276,5 +317,20 @@ fn a_linked_executable_is_no_prebuilt_code() {
     }
     assert!(refusal(archive).contains("no relocatable object"));
     // The relocatable fixture, alone or not, is read.
-    assert!(read(&[("core".to_owned(), fixture())], &wanted, RV32IMAC).is_ok());
+    assert!(read(&[("core".to_owned(), fixture())], &wanted).is_ok());
+}
+
+#[test]
+fn an_object_that_declares_no_set_has_no_instruction_read() {
+    let prebuilt = read(
+        &[(
+            "core".to_owned(),
+            object_declaring(&[("undeclared", &[MV_A7_A5, RET])], &[], None),
+        )],
+        &["undeclared".to_owned()].into(),
+    )
+    .unwrap();
+    let read = function(&prebuilt, "undeclared");
+    assert_eq!(read.undecoded, [0]);
+    assert_eq!(read.instructions, 0);
 }

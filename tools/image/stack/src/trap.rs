@@ -40,7 +40,6 @@ use crate::image::Function;
 use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
-use oer_tools_analysis_riscv_decode::DECODED;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
     Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,
@@ -156,6 +155,7 @@ fn check(
     control: &mut Work,
 ) -> Result<TrapEntry> {
     let (file, functions) = (image.file(), image.functions());
+    let set = crate::set::of_image(image)?;
     let name = |address: u32| {
         functions
             .iter()
@@ -195,7 +195,7 @@ fn check(
             }
             let pc = state.pc;
             let bytes = code(file, pc).ok_or_else(|| fail(pc, "leaves the code"))?;
-            let decoded = decode(bytes, DECODED).map_err(|_| fail(pc, "undecodable"))?;
+            let decoded = decode(bytes, set).map_err(|_| fail(pc, "undecodable"))?;
             let instruction = decoded.instruction();
             if instruction.flow() == Flow::TrapReturn(TrapReturn::Machine) {
                 match state.phase {
