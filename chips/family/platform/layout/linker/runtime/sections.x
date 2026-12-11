@@ -212,7 +212,7 @@ SECTIONS
     __runtime_psram_noinit_end = ABSOLUTE(.);
   } > PSRAM_RUNTIME
 
-  .bss ALIGN(__runtime_task_stacks_end, 64) (NOLOAD) :
+  .bss ALIGN(__runtime_psram_noinit_end, 64) (NOLOAD) :
   {
     __runtime_data_bss_start = ABSOLUTE(.);
     _bss_start = ABSOLUTE(.);

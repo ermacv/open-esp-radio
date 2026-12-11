@@ -117,7 +117,7 @@ psram-origin = 0x50000000
 # (lp_reserved_seg at 0x2E008000 - RESERVE_RTC_MEM).
 retained = { origin = 0x2e000000, length = 0x8000 }
 # The runtime's task stacks lie in PSRAM.
-task-stacks = "psram"
+task-stacks = "sram"
 
 # What each region is. The internal SRAM is instruction and data RAM at one
 # address and the radio's DMA window; LP RAM is executable and outside that
