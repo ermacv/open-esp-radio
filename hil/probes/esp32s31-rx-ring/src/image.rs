@@ -1167,6 +1167,13 @@ pub(crate) enum Answer {
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
     TrackedUp(service::TrackedUp),
+    PbusLooped(service::PbusLooped),
+}
+
+impl From<service::PbusLooped> for Answer {
+    fn from(answer: service::PbusLooped) -> Self {
+        Self::PbusLooped(answer)
+    }
 }
 
 impl From<service::TrackedUp> for Answer {
@@ -1316,6 +1323,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
             Self::TrackedUp(answer) => frame.write(answer),
+            Self::PbusLooped(answer) => frame.write(answer),
         }
     }
 }
@@ -1861,6 +1869,7 @@ fn refuse(
         ReceiverCommand::BringUpTracked(_) => {
             answer(identity, service::TrackedUp::Refused(refusal));
         }
+        ReceiverCommand::PbusLoop(_) => answer(identity, service::PbusLooped::Refused(refusal)),
     }
 }
 
@@ -2201,8 +2210,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     let (bring, tracked) = loop {
         let (request, id) = inbox.next().await;
         match request {
-            ReceiverCommand::BringUp(_) => break (id, false),
-            ReceiverCommand::BringUpTracked(_) => break (id, true),
+            ReceiverCommand::BringUp(_) => break (id, None),
+            ReceiverCommand::BringUpTracked(request) => break (id, Some(request.threshold)),
             ReceiverCommand::LevelWait(request) => {
                 answer(id, level_wait(timer, cycles, request).await);
             }
@@ -2255,10 +2264,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         } = brought;
         // TRIAL (tasks/648): one forced pass with RF open before the MAC's
         // preparation and the ring's start, its cycles at its two ends.
-        let (open, alone) = if tracked {
+        let (open, alone) = if let Some(threshold) = tracked {
             let dac = crate::radio::FirstDac::default();
             let first = cycles.sample();
-            let ran = apart!(track_now(open, timer, &dac, service::PassThreshold::Zero));
+            let ran = apart!(track_now(open, timer, &dac, threshold));
             let spent = cycles.sample().wrapping_sub(first);
             let (open, _micros, _conversions, pass) = ran?;
             (open, Some((spent, pass)))
@@ -2336,7 +2345,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
-            if tracked {
+            if tracked.is_some() {
                 answer(
                     bring,
                     service::TrackedUp::Failed(service::Failure { phase, index }),
@@ -2627,6 +2636,15 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             }
             ReceiverCommand::BringUpTracked(_) => {
                 answer(id, service::TrackedUp::Refused(Refusal::AlreadyUp));
+            }
+            ReceiverCommand::PbusLoop(request) => {
+                let looped = match &mut receiving {
+                    Receiving::Up { open, .. } => service::PbusLooped::Looped {
+                        cycles: oer_chips_esp32s31_radio_phy::trial_force_loop(open, request.count),
+                    },
+                    Receiving::Stopped => service::PbusLooped::Refused(Refusal::Down),
+                };
+                answer(id, looped);
             }
             ReceiverCommand::LastPass(_) => answer(
                 id,
@@ -3032,7 +3050,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::LevelRestart(_)
                     | ReceiverCommand::RestoreFields(_)
                     | ReceiverCommand::LastPass(_)
-                    | ReceiverCommand::BringUpTracked(_) => {}
+                    | ReceiverCommand::BringUpTracked(_)
+                    | ReceiverCommand::PbusLoop(_) => {}
                 }
             }
         }

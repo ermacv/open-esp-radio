@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 14] = [
+const CASES: [Case; 15] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -76,6 +76,12 @@ const CASES: [Case; 14] = [
     Case {
         name: "case-c",
         run: case_c,
+    },
+    // TRIAL (tasks/648): the harness's cost: a light pass after the bring-up
+    // and 1 000 PBUS force tests, three lives.
+    Case {
+        name: "harness-cost",
+        run: harness_cost,
     },
     // TRIAL (tasks/648): alone, the receiver not brought up before it and the
     // sender never: ten forced passes, each right after its registration.
@@ -665,15 +671,51 @@ fn turns(
     counters(cx, RECEIVER, &format!("counters-{name}"))
 }
 
+/// TRIAL (tasks/648): three lives, each a bring-up with one light pass
+/// (the vendor's threshold), 1 000 PBUS force tests, and the take-down.
+fn harness_cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut passes = Vec::new();
+    let mut loops = Vec::new();
+    for _ in 0..3 {
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Vendor,
+            },
+            BRING_UP,
+        )?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push(up);
+        if !ok {
+            break;
+        }
+        loops.push(
+            cx.device(RECEIVER)?
+                .call(service::PbusLoop { count: 1_000 }, STEP)?,
+        );
+        cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?;
+    }
+    keep(cx, RECEIVER, "harness-passes", &passes);
+    keep(cx, RECEIVER, "harness-loops", &loops);
+    Ok(())
+}
+
 /// TRIAL (tasks/648): ten lives, each a bring-up with one forced pass
 /// before the MAC's preparation, then the take-down from RF open.
 fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut passes = Vec::new();
     let mut downs = Vec::new();
     for _ in 0..TRACKED_TURNS {
-        let up = cx
-            .device(RECEIVER)?
-            .call(service::BringUpTracked, BRING_UP)?;
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Zero,
+            },
+            BRING_UP,
+        )?;
         let ok = matches!(up, service::TrackedUp::Up { .. });
         passes.push(up);
         if !ok {
