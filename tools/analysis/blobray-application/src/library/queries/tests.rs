@@ -18,7 +18,7 @@ fn object(instruction: u32, size: u64) -> Executable {
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
-    Executable::new(object.write().unwrap())
+    crate::sets::synthetic(object.write().unwrap())
 }
 
 #[test]
@@ -28,7 +28,6 @@ fn operation_work_failure_returns_no_resource_marked_report() {
     let error = register_accesses(
         &[object(0x0000_8067, 4)],
         Assumptions {
-            undeclared: crate::sets::read_as_every(),
             ..Assumptions::default()
         },
         &[],
@@ -47,16 +46,15 @@ fn operation_work_failure_returns_no_resource_marked_report() {
 #[test]
 fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically() {
     let inputs = [
-        object(0x0000_8067, 4),                         // ret: complete
-        object(0, 4),                                   // undecodable instruction: partial
-        object(0x0000_8067, 0),                         // no extent: blocked
-        Executable::new(b"unsupported input".to_vec()), // explicit container/object gaps
+        object(0x0000_8067, 4),                                // ret: complete
+        object(0, 4),                                          // undecodable instruction: partial
+        object(0x0000_8067, 0),                                // no extent: blocked
+        crate::sets::synthetic(b"unsupported input".to_vec()), // explicit container/object gaps
     ];
     let symbols = ["missing".into()];
     for call_summaries in [false, true] {
         let assumptions = Assumptions {
             call_summaries,
-            undeclared: crate::sets::read_as_every(),
             ..Assumptions::default()
         };
         let mut blocks = [0; 3];

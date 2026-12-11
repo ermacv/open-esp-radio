@@ -1027,12 +1027,11 @@ mod tests {
     /// or its error.
     fn attempt(old: Vec<u8>, new: Vec<u8>, call_summaries: bool) -> Result<MmioDiff> {
         mmio_diff(
-            &[Executable::new(old)],
-            &[Executable::new(new)],
+            &[crate::sets::synthetic(old)],
+            &[crate::sets::synthetic(new)],
             crate::library::Assumptions {
                 abi: Some(oer_tools_analysis_riscv_model::CallAbi::RiscvInteger),
                 call_summaries,
-                undeclared: crate::sets::read_as_every(),
                 ..crate::library::Assumptions::default()
             },
             &[ImageRegion {

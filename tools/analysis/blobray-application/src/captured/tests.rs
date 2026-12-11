@@ -41,7 +41,7 @@ fn archive() -> Executable {
             bytes.push(b'\n');
         }
     }
-    Executable::new(bytes)
+    crate::sets::synthetic(bytes)
 }
 
 /// The analysis within a work limit of `limit`: its result, the gaps it
@@ -52,7 +52,6 @@ fn analyze(limit: u64) -> Run {
     let result = analyze_library(
         &[archive()],
         Assumptions {
-            undeclared: crate::sets::read_as_every(),
             ..Assumptions::default()
         },
         &crate::sets::Riscv,

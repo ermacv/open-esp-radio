@@ -59,18 +59,14 @@ pub enum Needs {
     Undefined,
 }
 
-/// The sets of `inputs`' files, a file that declares none read as
-/// `undeclared` names.
+/// The sets of `inputs`' files, a file that declares none read as its
+/// input says ([`Executable::undeclared`]).
 ///
 /// # Errors
 ///
 /// A file does not read, its declaration does not read, or it declares
-/// none and `undeclared` refuses it; the work is spent.
-pub fn instruction_sets(
-    inputs: &[Executable],
-    undeclared: Undeclared<'_>,
-    control: &mut Work,
-) -> Result<Vec<InputSets>> {
+/// none and its input refuses it; the work is spent.
+pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec<InputSets>> {
     let mut sets = Vec::with_capacity(inputs.len());
     for (index, executable) in inputs.iter().enumerate() {
         let input = index as u64;
@@ -88,7 +84,7 @@ pub fn instruction_sets(
                         Some(member.name.clone()),
                         member.object.contents(),
                         &|_, offset| Ok(offset),
-                        undeclared,
+                        executable.undeclared(),
                         &name,
                         control,
                     )?);
@@ -100,7 +96,7 @@ pub fn instruction_sets(
                     None,
                     object.contents(),
                     &|_, offset| Ok(offset),
-                    undeclared,
+                    executable.undeclared(),
                     &name,
                     control,
                 )?);
@@ -117,7 +113,7 @@ pub fn instruction_sets(
                     None,
                     image.contents(),
                     &address,
-                    undeclared,
+                    executable.undeclared(),
                     &name,
                     control,
                 )?);
@@ -134,7 +130,7 @@ fn file_sets(
     member: Option<String>,
     file: &Contents<'_>,
     address: &dyn Fn(usize, u64) -> Result<u64>,
-    undeclared: Undeclared<'_>,
+    undeclared: &Undeclared,
     file_name: &dyn Fn() -> String,
     control: &mut Work,
 ) -> Result<FileSets> {

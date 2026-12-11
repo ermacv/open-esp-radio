@@ -84,16 +84,15 @@ fn archive(members: &[(&str, Vec<u8>)]) -> Vec<u8> {
     archive
 }
 
-fn sets(bytes: Vec<u8>, undeclared: Undeclared<'_>) -> Result<Vec<InputSets>> {
+fn sets(bytes: Vec<u8>, undeclared: Undeclared) -> Result<Vec<InputSets>> {
     instruction_sets(
-        &[Executable::new(bytes)],
-        undeclared,
+        &[Executable::reading(bytes, undeclared)],
         &mut Work::new(u64::MAX),
     )
 }
 
 /// The one file of the one input.
-fn one(bytes: Vec<u8>, undeclared: Undeclared<'_>) -> FileSets {
+fn one(bytes: Vec<u8>, undeclared: Undeclared) -> FileSets {
     let mut inputs = sets(bytes, undeclared).unwrap();
     assert_eq!(inputs.len(), 1);
     let mut files = inputs.remove(0).files;
@@ -195,4 +194,51 @@ fn an_encoding_no_extension_defines_is_undefined() {
 fn the_declared_names_the_decoder_does_not_decode_are_listed() {
     let file = one(object(&[RET], Some("rv32imc_zcmt1p0")), Undeclared::Refused);
     assert_eq!(file.not_decoded, ["zcmt"]);
+}
+
+#[test]
+fn two_undeclared_inputs_are_each_read_by_their_own_set_in_one_run() {
+    let float = [ADDI, FCVT, RET];
+    let inputs = instruction_sets(
+        &[
+            Executable::reading(
+                object(&float, None),
+                crate::sets::undeclared(Some("rv32imc")).unwrap(),
+            ),
+            Executable::reading(
+                object(&float, None),
+                crate::sets::undeclared(Some("rv32imfc")).unwrap(),
+            ),
+            Executable::new(object(&float, Some("rv32imafc"))),
+        ],
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
+    let outside: Vec<_> = inputs
+        .iter()
+        .map(|input| (input.input, input.files[0].outside.clone()))
+        .collect();
+    assert_eq!(outside, [(0, vec![fcvt_at(4)]), (1, vec![]), (2, vec![])]);
+}
+
+#[test]
+fn an_undeclared_input_beside_one_read_as_a_set_is_refused_naming_it() {
+    let error = instruction_sets(
+        &[
+            Executable::reading(
+                object(&[ADDI, RET], None),
+                crate::sets::undeclared(Some("rv32imc")).unwrap(),
+            ),
+            Executable::new(object(&[ADDI, RET], None)),
+        ],
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Incompatible);
+    assert!(
+        error
+            .message
+            .starts_with("input 1 declares no architecture"),
+        "{error}"
+    );
 }

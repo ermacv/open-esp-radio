@@ -361,7 +361,7 @@ pub(super) fn analyze(
                     return Ok(());
                 }
             };
-            let set = crate::sets::set_of(prepared.contents(), assumptions.undeclared, &|| {
+            let set = crate::sets::set_of(prepared.contents(), executable.undeclared(), &|| {
                 crate::sets::object_name(input, member.name)
             })?;
             let decoder = decoders.decoder(set);

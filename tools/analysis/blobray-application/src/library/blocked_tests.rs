@@ -54,7 +54,6 @@ fn outcomes(inputs: &[Executable], call_summaries: bool) -> (Result<AnalysisLimi
         inputs,
         Assumptions {
             call_summaries,
-            undeclared: crate::sets::read_as_every(),
             ..Assumptions::default()
         },
         &crate::sets::Riscv,
@@ -83,7 +82,7 @@ fn a_functions_own_block_is_reported_with_its_reason_and_the_run_goes_on() {
         .write()
         .unwrap();
     for call_summaries in [false, true] {
-        let (result, seen) = outcomes(&[Executable::new(bytes.clone())], call_summaries);
+        let (result, seen) = outcomes(&[crate::sets::synthetic(bytes.clone())], call_summaries);
         result.expect("the run goes on");
         assert_eq!(
             seen,
@@ -103,7 +102,7 @@ fn an_object_outside_the_profile_blocks_each_function_with_its_reason() {
         .write()
         .unwrap();
     for call_summaries in [false, true] {
-        let (result, seen) = outcomes(&[Executable::new(bytes.clone())], call_summaries);
+        let (result, seen) = outcomes(&[crate::sets::synthetic(bytes.clone())], call_summaries);
         result.expect("the run goes on");
         let rv32e = Some(FunctionBlock::Object(OutsideProfile::Rv32e));
         assert_eq!(
@@ -154,7 +153,7 @@ fn an_input_fault_inside_a_function_ends_the_run_and_blocks_nothing() {
     let r_type = bytes[info];
     bytes[info..info + 4].copy_from_slice(&((0xffff << 8) | u32::from(r_type)).to_le_bytes());
     for call_summaries in [false, true] {
-        let (result, seen) = outcomes(&[Executable::new(bytes.clone())], call_summaries);
+        let (result, seen) = outcomes(&[crate::sets::synthetic(bytes.clone())], call_summaries);
         let error = result.expect_err("the input's fault ends the run");
         assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
         assert_eq!(error.message, "relocation target outside symbol table");
@@ -176,7 +175,7 @@ fn a_shared_object_is_a_gap_and_the_run_goes_on() {
     // selected.
     bytes[16..18].copy_from_slice(&3_u16.to_le_bytes());
     let other = object(&[RET], &[(b"third", 0, 4)], 0).0.write().unwrap();
-    let inputs = [Executable::new(bytes), Executable::new(other)];
+    let inputs = [crate::sets::synthetic(bytes), crate::sets::synthetic(other)];
     for call_summaries in [false, true] {
         let (result, seen) = outcomes(&inputs, call_summaries);
         result.expect("the run goes on");
@@ -190,7 +189,6 @@ fn a_shared_object_is_a_gap_and_the_run_goes_on() {
             &inputs,
             Assumptions {
                 call_summaries,
-                undeclared: crate::sets::read_as_every(),
                 ..Assumptions::default()
             },
             &crate::sets::Riscv,
@@ -222,7 +220,7 @@ fn a_function_below_its_section_blocks_itself_and_the_run_goes_on() {
         false,
     );
     for call_summaries in [false, true] {
-        let (result, seen) = outcomes(&[Executable::new(bytes.clone())], call_summaries);
+        let (result, seen) = outcomes(&[crate::sets::synthetic(bytes.clone())], call_summaries);
         result.expect("the run goes on");
         assert_eq!(
             seen,

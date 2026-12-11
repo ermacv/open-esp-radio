@@ -192,7 +192,7 @@ fn analyze_without_summaries(
                 assumptions.functions,
                 assumptions.pointer_chains,
                 &NoSummaries,
-                assumptions.undeclared,
+                executable.undeclared(),
                 decoders,
                 c,
                 visit,
@@ -368,9 +368,6 @@ pub struct Assumptions<'a> {
     /// The caller's declarations of constant words and ranges, read before
     /// the file's bytes: its claim, checked only against the stores seen.
     pub declarations: &'a [Declaration],
-    /// How an input that declares no architecture is read
-    /// ([`crate::sets`]).
-    pub undeclared: crate::sets::Undeclared<'a>,
 }
 
 impl<'a> Assumptions<'a> {
@@ -541,7 +538,7 @@ fn analyze_object(
     names: &[String],
     pointer_chains: bool,
     returns: &dyn CallSummaries,
-    undeclared: crate::sets::Undeclared<'_>,
+    undeclared: &crate::sets::Undeclared,
     decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     visit: &mut Visit<'_>,

@@ -66,7 +66,7 @@ fn fixture() -> Executable {
             )
             .expect("call relocation");
     }
-    Executable::new(object.write().expect("synthetic object"))
+    crate::sets::synthetic(object.write().expect("synthetic object"))
 }
 
 /// The decoders of the files, each counting the words it decodes.
@@ -138,7 +138,6 @@ fn records(
             functions: names,
             abi: Some(CallAbi::RiscvInteger),
             call_summaries: summaries,
-            undeclared: crate::sets::read_as_every(),
             ..Assumptions::default()
         },
         decoder,
@@ -231,7 +230,9 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
-    let inputs = [Executable::new(object.write().expect("symbolic fixture"))];
+    let inputs = [crate::sets::synthetic(
+        object.write().expect("symbolic fixture"),
+    )];
     let mut reports = Vec::new();
     for symbolic_stores in [false, true] {
         let mut observations = Vec::new();
@@ -239,7 +240,6 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
             &inputs,
             Assumptions {
                 symbolic_stores,
-                undeclared: crate::sets::read_as_every(),
                 ..Default::default()
             },
             &[],
