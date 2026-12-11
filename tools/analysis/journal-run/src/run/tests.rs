@@ -11,11 +11,13 @@ const CODE: u32 = 0x4000_0100;
 const HELD: Calls<'static> = Calls {
     hold: Some(HOLD),
     answered: &[],
+    marked: None,
 };
 /// No call taken.
 const NOTHING: Calls<'static> = Calls {
     hold: None,
     answered: &[],
+    marked: None,
 };
 /// An answered function's address in these tests, and its answer.
 const ANSWERED: (u32, u32) = (0x4000_2000, 40);
@@ -203,6 +205,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
         Calls {
             hold: Some(HOLD),
             answered: &[ANSWERED],
+            marked: None,
         },
     );
     let mut registers = Registers::new();
@@ -375,6 +378,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     let (ran, second) = run_after(
         &image,
         (CODE, &[(Reg::A0, DATA), (Reg::A1, 0x1234), a2]),
+        &[],
         (SECOND, |memory: &Memory| {
             // The arguments are read from the memory the first left.
             given.set(memory.read(DATA, 4));
@@ -408,6 +412,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     let (ran, second) = run_after(
         &image,
         (CODE, &[(Reg::A0, 0x7000_0000), (Reg::A1, 1), a2]),
+        &[],
         (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
         NOTHING,
         &stopped,
@@ -418,4 +423,127 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
         ran.ended
     );
     assert!(second.is_none());
+}
+
+#[test]
+fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_second() {
+    use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
+
+    const DATA: u32 = 0x3000_0200;
+    const BETWEEN: u32 = CODE + 0x20;
+    const SECOND: u32 = CODE + 0x40;
+    const OUT: Region = Region::new("out", 0x6100_0000, 0x10);
+    const RET: u32 = 0x0000_8067;
+    // `sw a1, offset(a2)` and `lw a1, 0(a0)`.
+    let store_at_a2 = |offset: u32| (offset << 7) | (11 << 20) | (12 << 15) | (0b010 << 12) | 0x23;
+    let load_a1 = (10 << 15) | (0b010 << 12) | (11 << 7) | 0x03;
+    // The first keeps `a1` in RAM; the entry between overwrites it there;
+    // the second reads it back and tells the block.
+    let mut code: Vec<u32> = vec![store_at_a0(Reg::A1, 0), RET];
+    code.resize(0x8, 0);
+    code.extend([store_at_a0(Reg::A1, 0), RET]);
+    code.resize(0x10, 0);
+    code.extend([load_a1, store_at_a2(0), RET]);
+    let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let memory = Memory::new(vec![
+        Segment::new(CODE, Contents::Code(bytes)),
+        Segment::stack(0x3000_0000, 0x100),
+        Segment::new(DATA, Contents::Data(vec![0; 4])),
+    ])
+    .unwrap();
+    let image = Image::of(memory, 0x3000_0100);
+    let a2 = (Reg::constant::<12>(), 0x6100_0000);
+    let first: (u32, &[(Reg, u32)]) = (CODE, &[(Reg::A0, DATA), (Reg::A1, 0x1234)]);
+
+    let mut log = JournalLog::marked(AsWritten);
+    log.block(OUT, 0);
+    let between: &[(u32, &[(Reg, u32)])] = &[(BETWEEN, &[(Reg::A0, DATA), (Reg::A1, 0x5678)])];
+    let (ran, second) = run_after(
+        &image,
+        first,
+        between,
+        (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
+        NOTHING,
+        &log,
+    );
+    assert!(
+        matches!(ran.ended, Ended::Returned { .. }),
+        "{:?}",
+        ran.ended
+    );
+    let second = second.expect("the first returned");
+    assert!(
+        matches!(second.run.ended, Ended::Returned { .. }),
+        "{:?}",
+        second.run.ended
+    );
+    // The second read what the entry between left, not the first's.
+    assert_eq!(log.word(OUT, 0), Some(0x5678));
+    assert_eq!(second.begins, 0);
+
+    // An entry between that stops is the second; the second does not run.
+    let mut stopped = JournalLog::marked(AsWritten);
+    stopped.block(OUT, 0);
+    let failing: &[(u32, &[(Reg, u32)])] = &[(BETWEEN, &[(Reg::A0, 0x7000_0000), (Reg::A1, 1)])];
+    let (ran, second) = run_after(
+        &image,
+        first,
+        failing,
+        (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
+        NOTHING,
+        &stopped,
+    );
+    assert!(
+        matches!(ran.ended, Ended::Returned { .. }),
+        "{:?}",
+        ran.ended
+    );
+    let second = second.expect("the first returned");
+    assert!(
+        matches!(second.run.ended, Ended::Stopped { .. }),
+        "{:?}",
+        second.run.ended
+    );
+    assert_eq!(stopped.entries(), []);
+}
+
+#[test]
+fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_not() {
+    const PARENT: (u32, u32) = (0x4000_3000, 0x4000_3100);
+    const CHILD: u32 = 0x4000_4000;
+    const GRANDCHILD: u32 = 0x4000_5000;
+    let log = log();
+    let mut bus = JournalBus::new(
+        &log,
+        Calls {
+            hold: Some(HOLD),
+            answered: &[],
+            marked: Some(PARENT),
+        },
+    );
+    let mut registers = Registers::new();
+    // The parent calls its child: the link a return into the parent.
+    registers.set(Reg::RA, PARENT.0 + 0x10);
+    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    // The child's own jump keeps the link: no second mark.
+    assert_eq!(bus.call(CHILD + 0x20, &mut registers), Called::NotTaken);
+    // The child's call links a return into the child: not the parent's.
+    registers.set(Reg::RA, CHILD + 0x24);
+    assert_eq!(bus.call(GRANDCHILD, &mut registers), Called::NotTaken);
+    // The grandchild returns into the child, the child into the parent.
+    assert_eq!(bus.call(CHILD + 0x24, &mut registers), Called::NotTaken);
+    registers.set(Reg::RA, PARENT.0 + 0x10);
+    assert_eq!(bus.call(PARENT.0 + 0x10, &mut registers), Called::NotTaken);
+    // The same call site again, after the return: a second call, marked.
+    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    // A call outside the parent is not marked.
+    registers.set(Reg::RA, CODE);
+    assert_eq!(bus.call(GRANDCHILD, &mut registers), Called::NotTaken);
+    assert_eq!(
+        log.entries(),
+        [
+            Entry::Mark(Mark::Called(CHILD)),
+            Entry::Mark(Mark::Called(CHILD))
+        ]
+    );
 }

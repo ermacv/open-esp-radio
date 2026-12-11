@@ -95,6 +95,10 @@ pub struct Calls<'c> {
     pub hold: Option<u32>,
     /// Each address whose call returns, with the value it gives in `a0`.
     pub answered: &'c [(u32, u32)],
+    /// The extent (its first address and the one past its end) of the
+    /// function whose own calls are marked ([`Mark::Called`]): a call whose
+    /// return address lies in it.
+    pub marked: Option<(u32, u32)>,
 }
 
 /// The run's bus onto a journal.
@@ -112,6 +116,9 @@ struct JournalBus<'l, A: Answers> {
     /// The address each run of entries was made from, with the index of
     /// the entry it begins at; the report names its function.
     labels: Vec<(usize, u32)>,
+    /// The return into the marked function of the call last marked, while
+    /// no transfer went back into that function.
+    marked_return: Option<u32>,
 }
 
 impl<'l, A: Answers> JournalBus<'l, A> {
@@ -124,6 +131,7 @@ impl<'l, A: Answers> JournalBus<'l, A> {
             samples: 0,
             waited: None,
             labels: Vec::new(),
+            marked_return: None,
         }
     }
 
@@ -204,6 +212,22 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
     }
 
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
+        if let Some((start, end)) = self.calls.marked {
+            // The bus sees every transfer, its link written: a call of the
+            // marked function links a return into it and leaves it; the
+            // callee's own jumps keep that return, and its calls link
+            // another. A transfer back into the function ends the callee.
+            match registers.get(Reg::RA) {
+                _ if (start..end).contains(&target) => self.marked_return = None,
+                Some(back) if (start..end).contains(&back) && self.marked_return != Some(back) => {
+                    self.marked_return = Some(back);
+                    self.flush();
+                    self.waited = None;
+                    self.mark(Mark::Called(target));
+                }
+                _ => {}
+            }
+        }
         if let Some(&(_, answer)) = self.calls.answered.iter().find(|&&(at, _)| at == target) {
             registers.set(Reg::A0, answer);
             return Called::Taken;
@@ -255,23 +279,34 @@ pub struct Second {
 }
 
 /// Run `first` of `image` (its address and its arguments), then, once it
-/// returned, `second` from the memory it left, on the one `log`, whose
-/// models keep what the first wrote: the second's address, and its
-/// arguments as `arguments` reads them from that memory (an argument it
-/// cannot read is left unset). Each entry starts with the stack's top and
-/// the callee-saved registers as [`run`] gives them. No second run where
-/// the first did not return.
+/// returned, each of `between` in order and `second`, from the memory the
+/// one before left, on the one `log`, whose models keep what the entries
+/// before wrote: the second's address, and its arguments as `arguments`
+/// reads them from that memory (an argument it cannot read is left unset).
+/// Each entry starts with the stack's top and the callee-saved registers as
+/// [`run`] gives them. No second run where the first did not return; an
+/// entry of `between` that does not return is the second, which does not
+/// run.
 pub fn run_after<A: Answers>(
     image: &Image,
     first: (u32, &[(Reg, u32)]),
+    between: &[(u32, &[(Reg, u32)])],
     (second, arguments): (u32, impl FnOnce(&Memory) -> Vec<(Reg, u32)>),
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
 ) -> (Run, Option<Second>) {
-    let (ran, memory) = run_on(image, image.memory.clone(), first, calls, log);
+    let (ran, mut memory) = run_on(image, image.memory.clone(), first, calls, log);
     let Ended::Returned { .. } = ran.ended else {
         return (ran, None);
     };
+    for &entry in between {
+        let begins = log.entries().len();
+        let (then, left) = run_on(image, memory, entry, calls, log);
+        let Ended::Returned { .. } = then.ended else {
+            return (ran, Some(Second { run: then, begins }));
+        };
+        memory = left;
+    }
     let begins = log.entries().len();
     let arguments = arguments(&memory);
     let (then, _) = run_on(image, memory, (second, &arguments), calls, log);

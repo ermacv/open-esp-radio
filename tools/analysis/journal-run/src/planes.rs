@@ -52,6 +52,10 @@ pub enum Mark {
     /// that changed nothing, answered and counted, not recorded: the
     /// samples of a wait.
     Samples(u32),
+    /// The machine: the function whose calls the run marks called the one
+    /// at this address. It asks nothing of time and is no access: it names
+    /// where a procedure begins.
+    Called(u32),
 }
 
 /// How a wait ended.
@@ -123,6 +127,8 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             // A poll's start places the settle before it; it asks nothing
             // of time itself.
             Entry::Mark(Mark::PollBegan) => at.saturating_add(1),
+            // A call names a procedure's start; it asks nothing of time.
+            Entry::Mark(Mark::Called(_)) => at.saturating_add(1),
             // A poll found ready at its first read with no settle before
             // it shows no wait, as a machine's read no repeat follows.
             Entry::Mark(Mark::Polled { reads, ready: true }) if reads <= 1 => at.saturating_add(1),

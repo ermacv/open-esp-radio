@@ -25,6 +25,7 @@ mod after;
 mod init_data;
 mod ours;
 mod pbus_clear;
+mod procedures;
 mod registration;
 mod report;
 
@@ -97,6 +98,10 @@ enum Comparison {
     /// The library's `phy_param_track_tot` from the registration's memory,
     /// against our `pass` after our registration.
     Pass,
+    /// The library's `phy_param_track_tot` after `phy_track_temp_debug(2,
+    /// 0)`, against our `pass` with the same debug policy: both calibration
+    /// branches due.
+    PassForced,
     /// The library's `phy_txdc_cal_init` from the registration's memory,
     /// against our `tx_dc` after our registration.
     TxDc,
@@ -122,6 +127,7 @@ impl Comparison {
             Self::Close => Some(after::Family::Close),
             Self::Channel => Some(after::Family::Channel),
             Self::Pass => Some(after::Family::Pass),
+            Self::PassForced => Some(after::Family::PassForced),
             Self::TxDc => Some(after::Family::TxDc),
             Self::TrackRfpll => Some(after::Family::TrackRfpll),
             Self::TrackWifiI2c => Some(after::Family::TrackWifiI2c),
@@ -172,6 +178,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             Comparison::Close => "close",
             Comparison::Channel => "channel",
             Comparison::Pass => "pass",
+            Comparison::PassForced => "pass-forced",
             Comparison::TxDc => "tx-dc",
             Comparison::TrackRfpll => "track-rfpll",
             Comparison::TrackWifiI2c => "track-wifi-i2c",
@@ -210,6 +217,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
         | Comparison::Close
         | Comparison::Channel
         | Comparison::Pass
+        | Comparison::PassForced
         | Comparison::TxDc
         | Comparison::TrackRfpll
         | Comparison::TrackWifiI2c
@@ -263,6 +271,16 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                     registration::compare(&image, entry, image.function(HOLD))
                 }
                 Some(family) => {
+                    let mut between = Vec::new();
+                    for &(function, arguments) in family.between() {
+                        let at = image
+                            .function(function)
+                            .ok_or_else(|| format!("the image has no `{function}`"))?;
+                        out.push_str(&format!(
+                            "  then   {function} @ {at:#010x}, arguments {arguments:?}\n"
+                        ));
+                        between.push((at, arguments));
+                    }
                     let then = image
                         .function(family.function())
                         .ok_or_else(|| format!("the image has no `{}`", family.function()))?;
@@ -273,7 +291,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                         registration::PROCEDURE,
                         family.procedure()
                     ));
-                    after::compare(&image, entry, then, family, image.function(HOLD))
+                    after::compare(&image, entry, &between, then, family, image.function(HOLD))
                 }
             };
             let verdict = report::registration(&mut out, &compared, &names);

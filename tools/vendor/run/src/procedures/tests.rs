@@ -1,0 +1,115 @@
+use super::*;
+use oer_tools_test_journal::Width;
+
+const BLOCK: Region = Region::new("fe", 0x2010_0000, 0x100);
+const CHILD: u32 = 0x2f00_4000;
+const OTHER: u32 = 0x2f00_5000;
+
+fn access(direction: Direction, offset: usize, value: u32) -> Entry<Mark> {
+    Entry::Access(Access {
+        region: BLOCK,
+        offset,
+        width: Width::Word,
+        direction,
+        value,
+    })
+}
+
+fn write(offset: usize, value: u32) -> Entry<Mark> {
+    access(Direction::Write, offset, value)
+}
+
+fn read(offset: usize) -> Entry<Mark> {
+    access(Direction::Read, offset, 0)
+}
+
+fn ready() -> Entry<Mark> {
+    Entry::Mark(Mark::Polled {
+        reads: 1,
+        ready: true,
+    })
+}
+
+/// The vendor's record: a write before the parent's first call; its child
+/// reads, writes, holds 1 µs and reads the polled word; its other child
+/// writes after a hold of 2 µs and reads the word once more.
+fn vendor() -> Vec<Entry<Mark>> {
+    vec![
+        write(0x0, 1),
+        Entry::Mark(Mark::Called(CHILD)),
+        read(0x4),
+        write(0x4, 2),
+        Entry::Mark(Mark::Hold(1)),
+        read(0x8),
+        write(0x8, 3),
+        Entry::Mark(Mark::Called(OTHER)),
+        Entry::Mark(Mark::Hold(2)),
+        write(0xc, 4),
+        read(0x8),
+    ]
+}
+
+/// Ours, the same writes: its poll of the word bounded by a settle of 20
+/// µs, its holds settles.
+fn ours() -> Vec<Entry<Mark>> {
+    vec![
+        write(0x0, 1),
+        read(0x4),
+        write(0x4, 2),
+        Entry::Mark(Mark::Settle(1)),
+        Entry::Mark(Mark::PollBegan),
+        Entry::Mark(Mark::Settle(20)),
+        read(0x8),
+        ready(),
+        write(0x8, 3),
+        Entry::Mark(Mark::Settle(2)),
+        write(0xc, 4),
+        read(0x8),
+    ]
+}
+
+#[test]
+fn each_entry_is_the_procedure_of_the_write_after_it() {
+    let Procedures::Split(split) = split(&ours(), &vendor()) else {
+        panic!("the writes are the same");
+    };
+    assert_eq!(
+        split.iter().map(|p| p.called).collect::<Vec<_>>(),
+        [None, Some(CHILD), Some(OTHER)]
+    );
+    let [before, child, other] = &split[..] else {
+        panic!("three procedures");
+    };
+    assert_eq!((before.ours.writes, before.vendor.writes), (1, 1));
+    // The child: two writes, its reads, our one poll and its read of the
+    // polled word, the hold of 1 µs on each side.
+    assert_eq!((child.ours.writes, child.vendor.writes), (2, 2));
+    assert_eq!((child.ours.reads, child.vendor.reads), (2, 2));
+    assert_eq!((child.ours.polls, child.vendor.polls), (1, 0));
+    assert_eq!(
+        (child.ours.polled_word_reads, child.vendor.polled_word_reads),
+        (1, 1)
+    );
+    assert_eq!(child.ours.holds, BTreeMap::from([(1, 1)]));
+    assert_eq!(child.vendor.holds, child.ours.holds);
+    // The other: the hold of 2 µs before its write, and the read after the
+    // last write, which is the last procedure's.
+    assert_eq!(other.ours.holds, BTreeMap::from([(2, 1)]));
+    assert_eq!(other.vendor.holds, other.ours.holds);
+    assert_eq!(
+        (other.ours.polled_word_reads, other.vendor.polled_word_reads),
+        (1, 1)
+    );
+    assert_eq!((other.ours.held(), other.vendor.held()), (2, 2));
+}
+
+#[test]
+fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
+    let mut ours = ours();
+    ours[2] = write(0x4, 9);
+    assert_eq!(split(&ours, &vendor()), Procedures::WritesPart(1));
+    // Writes that part after the last start do not.
+    let mut ours = self::ours();
+    ours[10] = write(0xc, 9);
+    assert!(matches!(split(&ours, &vendor()), Procedures::Split(_)));
+}
