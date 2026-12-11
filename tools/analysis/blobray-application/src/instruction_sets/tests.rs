@@ -87,6 +87,7 @@ fn archive(members: &[(&str, Vec<u8>)]) -> Vec<u8> {
 fn sets(bytes: Vec<u8>, undeclared: Undeclared) -> Result<Vec<InputSets>> {
     instruction_sets(
         &[Executable::reading(bytes, undeclared)],
+        Counting::Unread,
         &mut Work::new(u64::MAX),
     )
 }
@@ -225,6 +226,7 @@ fn two_undeclared_inputs_are_each_read_by_their_own_set_in_one_run() {
             ),
             Executable::new(object(&float, Some("rv32imafc"))),
         ],
+        Counting::Unread,
         &mut Work::new(u64::MAX),
     )
     .unwrap();
@@ -345,4 +347,53 @@ fn an_input_with_no_counted_file_has_no_census() {
             undefined: vec![],
         })
     );
+}
+
+#[test]
+fn every_undeclared_file_is_counted_beside_its_set_on_request() {
+    // Read as rv32imfc, the code needs rv32im: the set is wider than the
+    // code, which the census beside it shows.
+    let inputs = instruction_sets(
+        &[
+            Executable::reading(
+                object(&[ADDI, MUL, RET], None),
+                crate::sets::undeclared(Some("rv32imfc")).unwrap(),
+            ),
+            Executable::new(object(&[MUL, FCVT, RET], Some("rv32imafc"))),
+        ],
+        Counting::EveryUndeclared,
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
+    assert_eq!(
+        inputs[0].files[0].read,
+        Read::SetAndCensus { outside: vec![] }
+    );
+    assert_eq!(
+        inputs[0].census,
+        Some(Census {
+            smallest: "rv32im".into(),
+            extensions: vec![Need {
+                extension: "m".into(),
+                encodings: 1,
+                first: vec![site(None, 4, MUL)],
+            }],
+            undefined: vec![],
+        })
+    );
+    // A declared file is never counted.
+    assert_eq!(inputs[1].files[0].read, Read::Set { outside: vec![] });
+    assert_eq!(inputs[1].census, None);
+    // Without the request, the file read by its set is not counted.
+    let unread = instruction_sets(
+        &[Executable::reading(
+            object(&[ADDI, MUL, RET], None),
+            crate::sets::undeclared(Some("rv32imfc")).unwrap(),
+        )],
+        Counting::Unread,
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
+    assert_eq!(unread[0].files[0].read, Read::Set { outside: vec![] });
+    assert_eq!(unread[0].census, None);
 }

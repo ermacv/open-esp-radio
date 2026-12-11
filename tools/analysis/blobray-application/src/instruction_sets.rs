@@ -92,6 +92,20 @@ pub enum Read {
     Set { outside: Vec<Outside> },
     /// It declares none and is given none: counted in its input's census.
     Census,
+    /// It declares none and is read by the set its input is given, each
+    /// encoding outside it listed, and counted in its input's census too
+    /// ([`Counting::EveryUndeclared`]).
+    SetAndCensus { outside: Vec<Outside> },
+}
+
+/// Which undeclared files a run counts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Counting {
+    /// Those its input gives no set.
+    Unread,
+    /// Every one, those read by a given set too: the census beside the
+    /// set, which shows a set wider than the code needs.
+    EveryUndeclared,
 }
 
 /// An encoding of a function that the set the file is read by does not
@@ -121,13 +135,18 @@ pub enum Needs {
 
 /// The sets of `inputs`' files, a file that declares none read as its
 /// input says ([`Executable::undeclared`]), or counted where its input
-/// gives no set.
+/// gives no set; with [`Counting::EveryUndeclared`], counted beside the set
+/// too.
 ///
 /// # Errors
 ///
 /// A file does not read or its declaration does not read; the work is
 /// spent.
-pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec<InputSets>> {
+pub fn instruction_sets(
+    inputs: &[Executable],
+    counting: Counting,
+    control: &mut Work,
+) -> Result<Vec<InputSets>> {
     let mut sets = Vec::with_capacity(inputs.len());
     for (index, executable) in inputs.iter().enumerate() {
         let input = index as u64;
@@ -148,6 +167,7 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
                         &|_, offset| Ok(offset),
                         executable.undeclared(),
                         &name,
+                        counting,
                         &mut book,
                         control,
                     )?);
@@ -161,6 +181,7 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
                     &|_, offset| Ok(offset),
                     executable.undeclared(),
                     &name,
+                    counting,
                     &mut book,
                     control,
                 )?);
@@ -179,13 +200,17 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
                     &address,
                     executable.undeclared(),
                     &name,
+                    counting,
                     &mut book,
                     control,
                 )?);
             }
         }
         // A census of an input none of whose files was counted is none.
-        let counted = files.iter().any(|file| file.read == Read::Census);
+        let counted = files.iter().any(|file| match file.read {
+            Read::Census | Read::SetAndCensus { .. } => true,
+            Read::Set { .. } => false,
+        });
         sets.push(InputSets {
             input,
             files,
@@ -203,6 +228,7 @@ fn file_sets(
     address: &dyn Fn(usize, u64) -> Result<u64>,
     undeclared: &Undeclared,
     file_name: &dyn Fn() -> String,
+    counting: Counting,
     book: &mut Book,
     control: &mut Work,
 ) -> Result<FileSets> {
@@ -237,6 +263,12 @@ fn file_sets(
             ));
         }
     };
+    // Whether its code is counted: a file that declares none, given no set,
+    // or given one where the run counts every such file.
+    let counted = match (declared, set, counting) {
+        (None, None, _) | (None, Some(_), Counting::EveryUndeclared) => true,
+        (Some(_), _, _) | (None, Some(_), Counting::Unread) => false,
+    };
     let mut outside = Vec::new();
     for symbol in file.symbols() {
         let Place::InSection { section, offset } = symbol.place else {
@@ -256,16 +288,15 @@ fn file_sets(
         let Some(code) = header.data.get(start..end) else {
             continue;
         };
-        sweep(
-            code,
-            set.unwrap_or(Extensions::EMPTY),
-            &mut |at, encoding, length, needs, c| {
-                c.checkpoint(1)?;
-                let address = address(section, offset.wrapping_add(at as u64))?;
-                match set {
-                    Some(_) => outside.push(Outside {
+        if let Some(set) = set {
+            sweep(
+                code,
+                set,
+                &mut |at, encoding, length, needs, c| {
+                    c.checkpoint(1)?;
+                    outside.push(Outside {
                         function: symbol.name.to_owned(),
-                        address,
+                        address: address(section, offset.wrapping_add(at as u64))?,
                         encoding,
                         length,
                         needs: match needs {
@@ -274,30 +305,42 @@ fn file_sets(
                             },
                             Found::Undefined => Needs::Undefined,
                         },
-                    }),
-                    None => book.count(
+                    });
+                    Ok(())
+                },
+                control,
+            )?;
+        }
+        if counted {
+            sweep(
+                code,
+                Extensions::EMPTY,
+                &mut |at, encoding, length, needs, c| {
+                    c.checkpoint(1)?;
+                    book.count(
                         needs,
                         Site {
                             member: member.clone(),
                             function: symbol.name.to_owned(),
-                            address,
+                            address: address(section, offset.wrapping_add(at as u64))?,
                             encoding,
                             length,
                         },
-                    ),
-                }
-                Ok(())
-            },
-            control,
-        )?;
+                    );
+                    Ok(())
+                },
+                control,
+            )?;
+        }
     }
     Ok(FileSets {
         member,
         declared: declared.map(str::to_owned),
         not_decoded,
-        read: match set {
-            Some(_) => Read::Set { outside },
-            None => Read::Census,
+        read: match (set, counted) {
+            (Some(_), false) => Read::Set { outside },
+            (Some(_), true) => Read::SetAndCensus { outside },
+            (None, _) => Read::Census,
         },
     })
 }

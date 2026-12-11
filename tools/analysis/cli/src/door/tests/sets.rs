@@ -260,3 +260,25 @@ fn an_isa_other_than_the_binding_s_is_refused_naming_both() {
     assert!(error.contains("--isa phy=rv32imfc"), "{error}");
     assert!(error.contains("binding reads it as rv32imc"), "{error}");
 }
+
+#[test]
+fn a_census_beside_the_set_counts_a_file_read_by_it() {
+    let bytes = undeclared_float();
+    let output = blobray_bound(
+        &["instruction-sets", "--input", "phy=phy.o", "--census"],
+        &[("phy.o", &bytes)],
+        &[("phy", "rv32imc")],
+    );
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "phy: undeclared, read as rv32imc, counted\n  \
+         outside: 0x00000004 f: 0xd0057553 needs f\n\
+         phy: census, the smallest set: --isa phy=rv32if\n  \
+         f: 1 encodings; first: phy::f 0x00000004 0xd0057553\n"
+    );
+}
