@@ -148,6 +148,10 @@ pub struct Artifact {
     /// for a firmware build output, below the repository root.
     pub path: String,
     pub origin: Origin,
+    /// The ISA string an artifact that declares no architecture
+    /// (`Tag_RISCV_arch`) is read by, as its record states it with the
+    /// measurement it was taken from; none for one that declares its own.
+    pub isa: Option<String>,
 }
 
 impl Artifact {
@@ -207,6 +211,8 @@ struct ArtifactFile {
     path: String,
     /// The pinned SHA-256 of a fetched artifact; a firmware output has none.
     sha256: Option<String>,
+    /// The ISA string an artifact that declares no architecture is read by.
+    isa: Option<String>,
 }
 
 impl SourceFile {
@@ -280,6 +286,7 @@ impl Manifest {
                 id: row.id,
                 path: row.path,
                 origin,
+                isa: row.isa,
             });
         }
         Ok(Self {
@@ -452,6 +459,15 @@ mod tests {
             assert!(error.contains("has no vendor artifact pins"), "{error}");
             assert!(error.ends_with("chips with pins: peer"), "{error}");
         }
+    }
+
+    #[test]
+    fn an_artifact_s_record_names_the_set_it_is_read_by_or_none() {
+        let git = "kind = \"git\"";
+        let named = manifest(git, "sha256 = \"00\"\nisa = \"rv32imc\"").unwrap();
+        assert_eq!(named.artifact("a").unwrap().isa.as_deref(), Some("rv32imc"));
+        let unnamed = manifest(git, "sha256 = \"00\"").unwrap();
+        assert_eq!(unnamed.artifact("a").unwrap().isa, None);
     }
 
     #[test]

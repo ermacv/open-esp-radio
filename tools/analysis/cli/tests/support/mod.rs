@@ -6,6 +6,24 @@ use object::{
     write::{Object, Relocation, Symbol, SymbolSection},
 };
 
+/// How the tests read their synthetic objects, which declare no
+/// architecture: as one that declares every name the decoder decodes.
+#[allow(dead_code)]
+pub fn read_as_every() -> oer_tools_analysis_blobray_application::sets::Undeclared {
+    oer_tools_analysis_blobray_application::sets::undeclared(Some(
+        "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+    ))
+    .unwrap()
+}
+
+/// An input of synthetic objects, read as [`read_as_every`] reads them.
+#[allow(dead_code)]
+pub fn synthetic(
+    bytes: impl Into<std::sync::Arc<[u8]>>,
+) -> oer_tools_analysis_blobray_application::in_process::Executable {
+    oer_tools_analysis_blobray_application::in_process::Executable::reading(bytes, read_as_every())
+}
+
 #[allow(dead_code)]
 pub fn elf() -> Vec<u8> {
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);

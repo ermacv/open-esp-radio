@@ -2,7 +2,6 @@
 //! No ELF/symbol walk and no private PC-relative pairing algorithm live here.
 use oer_tools_analysis_elf::Target;
 use oer_tools_analysis_riscv_analysis::PreparedReferences;
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::Role;
@@ -24,6 +23,7 @@ pub(super) fn visit(
     control: &mut Work,
     visitor: &mut Visitor<'_>,
 ) -> Result<()> {
+    let isa = crate::set::decoder(image)?;
     let uses = image.address_uses();
     control.checkpoint(uses.len() as u64)?;
     if !uses.iter().any(|use_| use_.role == Role::PcRelativeLow) {
@@ -121,7 +121,7 @@ pub(super) fn visit(
                     .saturating_mul(u64::from(usize::BITS - raw.len().leading_zeros())),
             )?;
             raw.sort_unstable_by_key(|raw| (raw.offset, raw.index));
-            let references = PreparedReferences::new(&raw, section as u32, &RiscvDecoder, control)?;
+            let references = PreparedReferences::new(&raw, section as u32, &isa, control)?;
             for (index, raw) in references.iter().enumerate() {
                 control.checkpoint(1)?;
                 if oer_tools_analysis_riscv_program::rv32::kind(raw.relocation_type).role

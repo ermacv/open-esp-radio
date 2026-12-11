@@ -173,7 +173,7 @@ fn strings_object() -> Vec<u8> {
 /// A library of the call-results fixture, an object of register accesses
 /// and the strings object.
 fn library() -> Executable {
-    Executable::new(support::archive(
+    support::synthetic(support::archive(
         &[
             (
                 b"calls.o",
@@ -192,7 +192,7 @@ fn library() -> Executable {
 /// The same library without the register accesses: what `mmio-diff`
 /// compares the library with.
 fn older_library() -> Executable {
-    Executable::new(support::archive(
+    support::synthetic(support::archive(
         &[
             (
                 b"calls.o",
@@ -206,21 +206,18 @@ fn older_library() -> Executable {
 
 /// A linked image.
 fn image() -> Executable {
-    Executable::new(include_bytes!("fixtures/linked_rom.elf").as_slice())
+    support::synthetic(include_bytes!("fixtures/linked_rom.elf").as_slice())
 }
 
-const SUMMARIES: Assumptions<'static> = Assumptions {
-    functions: &[],
-    symbolic_stores: true,
-    pointer_chains: false,
-    abi: None,
-    call_summaries: true,
-    signatures: None,
-    call_results: &[],
-    read_only: &[],
-    declarations: &[],
-};
-
+/// Call summaries over the libraries, whose synthetic members declare no
+/// architecture.
+fn summaries() -> Assumptions<'static> {
+    Assumptions {
+        symbolic_stores: true,
+        call_summaries: true,
+        ..Assumptions::default()
+    }
+}
 #[test]
 fn the_swept_limits_are_every_limit_or_the_ends_and_the_powers_between() {
     assert_eq!(swept(3), [0, 1, 2, 3]);
@@ -357,13 +354,19 @@ fn a_library_analysis_is_refused_below_its_cost_and_whole_from_it() {
     println!(
         "{}",
         sweep("library analysis", |limit| {
-            budget::analyze_library(&libraries, Assumptions::default(), limit)
+            budget::analyze_library(
+                &libraries,
+                Assumptions {
+                    ..Assumptions::default()
+                },
+                limit,
+            )
         })
     );
     println!(
         "{}",
         sweep("library analysis with call summaries", |limit| {
-            budget::analyze_library(&libraries, SUMMARIES, limit)
+            budget::analyze_library(&libraries, summaries(), limit)
         })
     );
 }
@@ -374,7 +377,7 @@ fn register_accesses_are_refused_below_their_cost_and_whole_from_it() {
     println!(
         "{}",
         sweep("register accesses", |limit| {
-            budget::register_accesses(&libraries, SUMMARIES, &[], limit)
+            budget::register_accesses(&libraries, summaries(), &[], limit)
         })
     );
 }
@@ -385,20 +388,20 @@ fn the_queries_are_refused_below_their_cost_and_whole_from_it() {
     println!(
         "{}",
         sweep("field accesses", |limit| {
-            budget::field_accesses(&libraries, SUMMARIES, 0, None, limit)
+            budget::field_accesses(&libraries, summaries(), 0, None, limit)
         })
     );
     let callees = ["read_word".to_owned()];
     println!(
         "{}",
         sweep("call arguments", |limit| {
-            budget::call_arguments(&libraries, SUMMARIES, &callees, limit)
+            budget::call_arguments(&libraries, summaries(), &callees, limit)
         })
     );
     println!(
         "{}",
         sweep("callers", |limit| {
-            budget::callers(&libraries, SUMMARIES, &callees, limit)
+            budget::callers(&libraries, summaries(), &callees, limit)
         })
     );
 }
@@ -415,7 +418,7 @@ fn a_comparison_of_two_libraries_is_refused_below_its_cost_and_whole_from_it() {
     println!(
         "{}",
         sweep("mmio diff", |limit| {
-            budget::mmio_diff(&old, &new, SUMMARIES, &every, limit)
+            budget::mmio_diff(&old, &new, summaries(), &every, limit)
         })
     );
 }

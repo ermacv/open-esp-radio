@@ -105,6 +105,17 @@ pub mod stack;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+/// The set of a file that declares every name the decoder decodes.
+#[cfg(test)]
+pub(crate) fn every_decoded() -> oer_tools_analysis_riscv_decode::Extensions {
+    match oer_tools_analysis_riscv_decode::FileSet::read(Some(
+        "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+    )) {
+        Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) => declared.set,
+        other => panic!("the tests' string declares a set: {other:?}"),
+    }
+}
+
 use std::{collections::BTreeSet, path::Path};
 
 use crate::interrupts::Required;

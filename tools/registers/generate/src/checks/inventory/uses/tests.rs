@@ -127,6 +127,7 @@ fn inputs() -> [Input; 1] {
     [Input {
         role: "fixture".into(),
         sha256: ArtifactId::of_bytes(b"synthetic"),
+        isa: None,
     }]
 }
 
@@ -254,6 +255,37 @@ fn the_reproduce_command_names_the_profile_and_the_chips_signatures() {
         .unwrap();
     assert!(
         command.contains(" --analysis-profile register-inventory --max-work-units 1000000000 --signatures chips/fixture/vendor/facts/idf-function-signatures.toml "),
+        "{command}"
+    );
+    assert!(!command.contains("--isa"), "{command}");
+    // Each input that declares no architecture is read by its record's set.
+    let mut read_as = check_records(&[], &declaration(None, 1)).unwrap();
+    read_as.corpus.inputs = vec![
+        Input {
+            role: "phy".into(),
+            sha256: ArtifactId::of_bytes(b"phy"),
+            isa: Some("rv32imc".into()),
+        },
+        Input {
+            role: "ble".into(),
+            sha256: ArtifactId::of_bytes(b"ble"),
+            isa: Some("rv32imfc".into()),
+        },
+        Input {
+            role: "pp".into(),
+            sha256: ArtifactId::of_bytes(b"pp"),
+            isa: None,
+        },
+    ];
+    let text = read_as.render("fixture");
+    let command = text
+        .lines()
+        .find(|line| line.contains("Reproduce JSON"))
+        .unwrap();
+    assert!(
+        command.contains(
+            " --input phy=pin:fixture/phy --isa phy=rv32imc --input ble=pin:fixture/ble --isa ble=rv32imfc --input pp=pin:fixture/pp "
+        ),
         "{command}"
     );
 }
@@ -850,6 +882,7 @@ fn records_received_one_at_a_time_match_the_same_ordered_list() {
         Input {
             role: "second".into(),
             sha256: ArtifactId::of_bytes(b"second"),
+            isa: None,
         },
     ];
     let (regions, declared) = (regions(), declaration(Some(0), 0));

@@ -3,7 +3,7 @@ use super::locations::Locations;
 use super::{Field, TypeFacts};
 use crate::Analysis;
 use oer_tools_analysis_riscv_decode::IntegerOp;
-use oer_tools_analysis_riscv_lift::{RiscvDecoder, is_base_instruction};
+use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::TargetValue};
 use oer_tools_analysis_riscv_program::rv32::Role;
@@ -466,19 +466,20 @@ fn code_use(
                 .binary_search_by_key(&site, |f| f.address)
                 .is_ok()
     };
+    let isa = crate::set::decoder(image)?;
     let code = crate::image::function_bytes(image.file(), owner)?;
     let bytes_at = |site: u32| code.get(site.wrapping_sub(owner.address) as usize..);
     let Some(bytes) = bytes_at(high.site) else {
         unknown!(UnsupportedMaterialization, high.site);
     };
-    let Some(first) = RiscvDecoder.decode(bytes) else {
+    let Some(first) = isa.decode(bytes) else {
         unknown!(UnsupportedMaterialization, high.site);
     };
     let SemanticOp::Upper {
         dest: high_register,
         value,
         pc_relative,
-    } = RiscvDecoder.lift(bytes).operation()
+    } = isa.lift(bytes).operation()
     else {
         unknown!(UnsupportedMaterialization, high.site);
     };
@@ -498,16 +499,16 @@ fn code_use(
         let Some(bytes) = bytes_at(site) else {
             unknown!(UnsupportedMaterialization, site);
         };
-        let Some(decoded) = RiscvDecoder.decode(bytes) else {
+        let Some(decoded) = isa.decode(bytes) else {
             unknown!(UnsupportedMaterialization, site);
         };
-        if !is_base_instruction(bytes) || site + u32::from(decoded.length) > low.site {
+        if !isa.is_base(bytes) || site + u32::from(decoded.length) > low.site {
             unknown!(UnsupportedMaterialization, site);
         }
         if decoded.flow != InstructionFlow::Next {
             unknown!(ControlFlow, site);
         }
-        let op = RiscvDecoder.lift(bytes).operation();
+        let op = isa.lift(bytes).operation();
         if op.destination_register() == Some(high_register) {
             unknown!(RegisterClobbered, site);
         }
@@ -522,13 +523,13 @@ fn code_use(
     let Some(bytes) = bytes_at(low.site) else {
         unknown!(UnsupportedMaterialization, low.site);
     };
-    let Some(second) = RiscvDecoder.decode(bytes) else {
+    let Some(second) = isa.decode(bytes) else {
         unknown!(UnsupportedMaterialization, low.site);
     };
-    let op = RiscvDecoder.lift(bytes).operation();
+    let op = isa.lift(bytes).operation();
     if pc_relative
         && low_reference.is_none_or(|reference| {
-            RiscvDecoder.value_relocation(reference, op) != ValueRelocation::LowerPcRelative
+            isa.value_relocation(reference, op) != ValueRelocation::LowerPcRelative
         })
     {
         unknown!(UnsupportedMaterialization, low.site);
@@ -554,8 +555,11 @@ fn code_use(
         unknown!(UnsupportedMaterialization, low.site);
     }
     let end = lifetime(
-        code,
-        owner.address,
+        Code {
+            isa,
+            bytes: code,
+            address: owner.address,
+        },
         &incoming,
         low.site + u32::from(second.length),
         register,
@@ -607,16 +611,26 @@ pub(super) struct LifetimeStore {
     pub(super) displacement: i32,
 }
 
-/// Walk the straight-line lifetime of `register` in `code` (entered at
-/// `address`) from `site`. Each word store of it through another base is
+/// A function's code, its entry address and the decoder of its image.
+#[derive(Clone, Copy)]
+pub(super) struct Code<'c> {
+    pub(super) isa: RiscvDecoder,
+    pub(super) bytes: &'c [u8],
+    pub(super) address: u32,
+}
+
+/// Walk the straight-line lifetime of `register` in `code` from `site`. Each word store of it through another base is
 /// offered to `store`, which refuses it with `false` (an unknown write); any
 /// other read escapes. An `incoming` site, an undecodable or non-base
 /// instruction, or control flow ends the proof. The location queries walk
 /// the same lifetime with no incoming site and every store accepted, so
 /// they reach every store this walk can reach.
 pub(super) fn lifetime(
-    code: &[u8],
-    address: u32,
+    Code {
+        isa,
+        bytes: code,
+        address,
+    }: Code<'_>,
     incoming: &dyn Fn(u32) -> bool,
     mut site: u32,
     register: u8,
@@ -631,14 +645,14 @@ pub(super) fn lifetime(
         if incoming(site) {
             return Ok(Lifetime::Unknown(UnknownUse::IncomingPath, site));
         }
-        let Some(decoded) = RiscvDecoder.decode(bytes) else {
+        let Some(decoded) = isa.decode(bytes) else {
             return Ok(Lifetime::Unknown(UnknownUse::IncompleteLifetime, site));
         };
-        if !is_base_instruction(bytes) || decoded.flow != InstructionFlow::Next {
+        if !isa.is_base(bytes) || decoded.flow != InstructionFlow::Next {
             return Ok(Lifetime::Unknown(UnknownUse::ControlFlow, site));
         }
         let next = site.wrapping_add(u32::from(decoded.length));
-        let op = RiscvDecoder.lift(bytes).operation();
+        let op = isa.lift(bytes).operation();
         if op.reads_register(register) {
             match op {
                 SemanticOp::Memory {

@@ -312,6 +312,15 @@ pub struct MmioDiffDocument {
 /// Schema of the `symbols` document (`{"schema":2,"inputs":[...],"symbols":[...]}`).
 pub const SYMBOLS_SCHEMA: u32 = 2;
 
+/// The set each file of the inputs is read by, and its encodings outside
+/// it.
+#[derive(Clone, Debug, Serialize)]
+pub struct InstructionSetsDocument {
+    pub analysis_resources: oer_tools_analysis_riscv_model::AnalysisResources,
+    pub inputs: Vec<RegisterAccessInput>,
+    pub sets: Vec<oer_tools_analysis_blobray_application::instruction_sets::InputSets>,
+}
+
 /// The defined function and data symbols of the inputs.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

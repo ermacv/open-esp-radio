@@ -34,7 +34,6 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
-use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_application::library::{
     Assumptions, LibraryOutcome, analyze_library,
 };
@@ -127,12 +126,15 @@ impl Analysis {
 
 /// The analysis of `entry`, the one function of a library holding `object`.
 fn analyze_with(object: Vec<u8>, control: &mut Work) -> Result<Analysis> {
-    let library = Executable::new(support::archive(&[(b"entry.o", &object)], false));
+    let library = support::synthetic(support::archive(&[(b"entry.o", &object)], false));
     let mut found = None;
     analyze_library(
         &[library],
-        Assumptions::default(),
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        // The synthetic objects declare no architecture.
+        Assumptions {
+            ..Assumptions::default()
+        },
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         control,
         &mut |outcome, _| {
             match outcome {

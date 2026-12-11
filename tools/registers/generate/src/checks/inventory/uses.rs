@@ -79,6 +79,9 @@ pub struct AddressLimit {
 pub struct Input {
     pub role: String,
     pub sha256: ArtifactId,
+    /// The ISA string its record reads it by where it declares no
+    /// architecture.
+    pub isa: Option<String>,
 }
 
 /// The inputs and assumptions of the same in-process analysis as its summary.
@@ -281,6 +284,9 @@ impl Report {
                 " --input {}=pin:{chip}/{}",
                 input.role, input.role
             ));
+            if let Some(isa) = &input.isa {
+                command.push_str(&format!(" --isa {}={isa}", input.role));
+            }
         }
         for range in &summary.ranges {
             command.push_str(&format!(" --range {:#x}:{:#x}", range.start, range.length));

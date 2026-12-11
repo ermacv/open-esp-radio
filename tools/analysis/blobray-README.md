@@ -21,6 +21,7 @@ Real input needs your own identified binaries.
 | Task | Interface | Reference |
 | --- | --- | --- |
 | List symbols and strings | `blobray symbols`, `blobray strings` | [Symbols and strings](cli/reference/inventory/README.md#symbols-and-strings) |
+| Check the set each file is read by | `blobray instruction-sets` | [Instruction sets](cli/reference/inventory/README.md#instruction-sets) |
 | Inspect inputs | `oer_tools_analysis_blobray_application::captured::inventory` | [Inventory](cli/reference/inventory/README.md#inventory) |
 | Investigate code | `blobray function-records`, `blobray field-accesses`, `blobray callers`, `oer_tools_analysis_blobray_application::library::analyze_library` | [Function analysis](cli/reference/analysis/README.md#function-analysis-contract) |
 | Investigate call arguments | `blobray call-arguments` | [Call arguments](cli/reference/analysis/README.md#call-arguments) |

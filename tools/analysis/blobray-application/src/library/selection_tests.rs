@@ -4,7 +4,6 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -67,20 +66,38 @@ fn fixture() -> Executable {
             )
             .expect("call relocation");
     }
-    Executable::new(object.write().expect("synthetic object"))
+    crate::sets::synthetic(object.write().expect("synthetic object"))
 }
 
+/// The decoders of the files, each counting the words it decodes.
 #[derive(Default)]
 struct Decoder(RefCell<BTreeSet<u32>>);
-impl FunctionDecoder for Decoder {
+impl crate::sets::Decoders for Decoder {
+    fn decoder(
+        &self,
+        set: oer_tools_analysis_riscv_decode::Extensions,
+    ) -> Box<dyn FunctionSemantics + '_> {
+        Box::new(Counted {
+            seen: &self.0,
+            isa: oer_tools_analysis_riscv_lift::RiscvDecoder::new(set),
+        })
+    }
+}
+
+/// One file's decoder, counting the words it decodes.
+struct Counted<'c> {
+    seen: &'c RefCell<BTreeSet<u32>>,
+    isa: oer_tools_analysis_riscv_lift::RiscvDecoder,
+}
+impl FunctionDecoder for Counted<'_> {
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
         if let Some(word) = bytes.get(..4).and_then(|bytes| bytes.try_into().ok()) {
-            self.0.borrow_mut().insert(u32::from_le_bytes(word));
+            self.seen.borrow_mut().insert(u32::from_le_bytes(word));
         }
-        RiscvDecoder.decode(bytes)
+        self.isa.decode(bytes)
     }
     fn unsupported_flow(&self, bytes: &[u8]) -> UnsupportedFlow {
-        RiscvDecoder.unsupported_flow(bytes)
+        self.isa.unsupported_flow(bytes)
     }
     fn reference(
         &self,
@@ -89,19 +106,22 @@ impl FunctionDecoder for Decoder {
         section: u32,
         c: &mut Work,
     ) -> Result<NormalizedReference> {
-        RiscvDecoder.reference(relocation, all, section, c)
+        self.isa.reference(relocation, all, section, c)
     }
 }
-impl FunctionSemantics for Decoder {
+impl FunctionSemantics for Counted<'_> {
     fn lift(&self, bytes: &[u8]) -> Lifted {
-        RiscvDecoder.lift(bytes)
+        self.isa.lift(bytes)
+    }
+    fn unfollowed_reads(&self, bytes: &[u8]) -> u32 {
+        self.isa.unfollowed_reads(bytes)
     }
     fn value_relocation(
         &self,
         relocation: &FunctionRelocation,
         operation: SemanticOp,
     ) -> ValueRelocation {
-        RiscvDecoder.value_relocation(relocation, operation)
+        self.isa.value_relocation(relocation, operation)
     }
 }
 
@@ -210,7 +230,9 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
-    let inputs = [Executable::new(object.write().expect("symbolic fixture"))];
+    let inputs = [crate::sets::synthetic(
+        object.write().expect("symbolic fixture"),
+    )];
     let mut reports = Vec::new();
     for symbolic_stores in [false, true] {
         let mut observations = Vec::new();
@@ -221,7 +243,7 @@ fn symbolic_store_provenance_is_opt_in_and_preserves_the_same_word() {
                 ..Default::default()
             },
             &[],
-            &RiscvDecoder,
+            &crate::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |r, _| {
                 observations.push(r.clone());

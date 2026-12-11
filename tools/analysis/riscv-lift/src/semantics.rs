@@ -11,7 +11,7 @@ impl FunctionSemantics for RiscvDecoder {
             left,
             right,
             ..
-        } = decode_instruction(bytes)?.0.flow()
+        } = self.instruction(bytes)?.0.flow()
         else {
             return None;
         };
@@ -22,8 +22,28 @@ impl FunctionSemantics for RiscvDecoder {
         ))
     }
 
+    fn unfollowed_reads(&self, bytes: &[u8]) -> u32 {
+        match self.instruction(bytes) {
+            // A CSR access's source, and an F operation's integer operands
+            // (an F load's or store's base is an address, which the model
+            // reads): the integer registers the model does not follow.
+            // `x0` is never among them.
+            Some((instruction, _))
+                if instruction.csr().is_some()
+                    || (instruction.extension() == Some(Extension::F)
+                        && instruction.memory() == Memory::None) =>
+            {
+                instruction.reads().integers().fold(0, |mask, register| {
+                    mask | 1u32.wrapping_shl(u32::from(register.number()))
+                })
+            }
+            _ if self.lift(bytes).operation() == SemanticOp::Unsupported => !1,
+            _ => 0,
+        }
+    }
+
     fn lift(&self, bytes: &[u8]) -> Lifted {
-        let Some((instruction, _)) = decode_instruction(bytes) else {
+        let Some((instruction, _)) = self.instruction(bytes) else {
             return Lifted::one(SemanticOp::Unsupported);
         };
         let flow = instruction.flow();

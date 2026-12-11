@@ -1,8 +1,8 @@
-use crate::DECODED;
+use crate::EVERY_FORM;
 use crate::*;
 
 fn instruction(bytes: &[u8]) -> Instruction {
-    match decode(bytes, DECODED) {
+    match decode(bytes, EVERY_FORM) {
         Ok(decoded) => decoded.instruction(),
         Err(undecoded) => panic!("{bytes:02x?} does not decode: {undecoded:?}"),
     }
@@ -23,7 +23,7 @@ const STACK_FORMS: &[(u16, &str)] = &[
 #[test]
 fn stack_forms_decode_as_the_assembler_wrote_them() {
     for (half, text) in STACK_FORMS {
-        let decoded = decode(&half.to_le_bytes(), DECODED).unwrap();
+        let decoded = decode(&half.to_le_bytes(), EVERY_FORM).unwrap();
         let (instruction, width) = (decoded.instruction(), decoded.length().bytes());
         assert_eq!(instruction.to_string(), *text);
         assert_eq!(width, 2);
@@ -44,8 +44,8 @@ fn stack_forms_decode_as_the_assembler_wrote_them() {
         [20, 19, 18, 9, 8, 1]
     );
     // Zcmt table jumps and a register list below {ra} are not decoded.
-    assert!(decode(&0xa002u16.to_le_bytes(), DECODED).is_err());
-    assert!(decode(&0xb832u16.to_le_bytes(), DECODED).is_err());
+    assert!(decode(&0xa002u16.to_le_bytes(), EVERY_FORM).is_err());
+    assert!(decode(&0xb832u16.to_le_bytes(), EVERY_FORM).is_err());
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn integer_forms_decode_to_their_operations() {
     for (word, expected) in words {
         assert_eq!(instruction(&word.to_le_bytes()), *expected, "{word:#010x}");
         assert_eq!(
-            decode(&word.to_le_bytes(), DECODED)
+            decode(&word.to_le_bytes(), EVERY_FORM)
                 .unwrap()
                 .length()
                 .bytes(),
@@ -156,7 +156,7 @@ fn integer_forms_decode_to_their_operations() {
     for (half, expected) in halves {
         let bytes = half.to_le_bytes();
         assert_eq!(instruction(&bytes), *expected, "{half:#06x}");
-        assert_eq!(decode(&bytes, DECODED).unwrap().length().bytes(), 2);
+        assert_eq!(decode(&bytes, EVERY_FORM).unwrap().length().bytes(), 2);
     }
 }
 
@@ -213,6 +213,6 @@ fn zcb_memory_forms_decode_to_loads_and_stores() {
             Instruction::I(*expected),
             "{half:#06x}"
         );
-        assert_eq!(decode(&bytes, DECODED).unwrap().length().bytes(), 2);
+        assert_eq!(decode(&bytes, EVERY_FORM).unwrap().length().bytes(), 2);
     }
 }

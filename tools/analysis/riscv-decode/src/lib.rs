@@ -128,15 +128,17 @@ oer_portable_bounded::members! {
 /// set.
 pub type Extensions = Set<Extension>;
 
-/// RV32IMAC.
-pub const RV32IMAC: Extensions = Extension::M
+/// The tests' RV32IMAC.
+#[cfg(test)]
+const IMAC: Extensions = Extension::M
     .set()
     .union(Extension::A.set())
     .union(Extension::C.set());
 
-/// Every extension this crate decodes:
+/// The tests' set of every extension this crate decodes:
 /// `rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp` without Zcmt.
-pub const DECODED: Extensions = RV32IMAC
+#[cfg(test)]
+const EVERY_FORM: Extensions = IMAC
     .union(Extension::F.set())
     .union(Extension::Zicsr.set())
     .union(Extension::Zifencei.set())

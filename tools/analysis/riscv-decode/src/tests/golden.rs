@@ -7,12 +7,12 @@
 //! LLVM) and the digests are this decoder's own output: a change to either
 //! is a change of what the decoder gives its consumers.
 
-use crate::DECODED;
+use crate::EVERY_FORM;
 use crate::decode;
 
 /// The width and text of the instruction at the start of `bytes`.
 fn text(bytes: &[u8]) -> Option<(usize, String)> {
-    decode(bytes, DECODED)
+    decode(bytes, EVERY_FORM)
         .ok()
         .map(|decoded| (decoded.length().bytes(), decoded.instruction().to_string()))
 }
@@ -378,7 +378,7 @@ const EMPTY: Digest = Digest {
 
 /// `digest` continued with what `bytes` decode to, or that they do not.
 fn decoded(digest: Digest, bytes: &[u8]) -> Digest {
-    let (text, structure) = match decode(bytes, DECODED) {
+    let (text, structure) = match decode(bytes, EVERY_FORM) {
         Ok(decoded) => {
             let (instruction, width) = (decoded.instruction(), decoded.length().bytes());
             (

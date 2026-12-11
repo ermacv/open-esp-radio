@@ -77,6 +77,7 @@ pub(super) fn capture(
     let mut inputs = Vec::new();
     let mut names = BTreeSet::new();
     let mut defined = BTreeSet::new();
+    let mut undeclared = Vec::new();
     for pin in oer_tools_pins_artifacts::artifacts::pinned(&ctx.root, chip)? {
         if pin.firmware {
             continue;
@@ -86,7 +87,7 @@ pub(super) fn capture(
             continue;
         }
         inputs.push(Input {
-            role: pin.id,
+            role: pin.id.clone(),
             sha256: oer_tools_os_durable::sha256_bytes(&bytes),
         });
         // An archive's members, or the one file of either kind (a pinned
@@ -128,6 +129,9 @@ pub(super) fn capture(
             oer_tools_analysis_elf::File::Object(object) => read(object.contents()),
             oer_tools_analysis_elf::File::Executable(image) => read(image.contents()),
         }
+        if let Some(isa) = pin.isa {
+            undeclared.push((pin.id, isa));
+        }
     }
     if inputs.is_empty() || names.is_empty() {
         return Err(format!("no pinned binary/function corpus for {chip}").into());
@@ -156,6 +160,10 @@ pub(super) fn capture(
         command
             .arg("--input")
             .arg(format!("{}=pin:{chip}/{}", input.role, input.role));
+    }
+    // An input that declares no architecture is read by its record's set.
+    for (role, isa) in &undeclared {
+        command.arg("--isa").arg(format!("{role}={isa}"));
     }
     for name in &names {
         command.arg("--symbol").arg(name);

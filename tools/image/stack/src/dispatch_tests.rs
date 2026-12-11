@@ -306,7 +306,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
                 entries: &ReadOnlyTables { image: facts },
                 section: function.section as u32,
             },
-            &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder,
+            &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder(crate::tests::declared_decoder()),
             &mut Work::new(u64::MAX),
             &mut records,
             None,

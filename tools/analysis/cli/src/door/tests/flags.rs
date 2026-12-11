@@ -87,7 +87,16 @@ fn fixture() -> Vec<u8> {
 /// `blobray --format json COMMAND --input fixture=fixture.o REST`.
 fn blobray(arguments: &[&str]) -> super::Output {
     let (name, rest) = arguments.split_first().expect("a command");
-    let mut words = vec!["--format", "json", name, "--input", "fixture=fixture.o"];
+    // The synthetic object declares no architecture.
+    let mut words = vec![
+        "--format",
+        "json",
+        name,
+        "--input",
+        "fixture=fixture.o",
+        "--isa",
+        "fixture=rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+    ];
     words.extend(rest);
     super::blobray(&words, &[("fixture.o", &fixture())])
 }

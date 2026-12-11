@@ -30,6 +30,9 @@ pub struct AnalyzedFunction<'a> {
     pub semantics: SemanticSummary,
     /// Ordered tables or complete target sets the analysis followed.
     pub jump_tables: &'a [JumpDispatch],
+    /// The decoder of the function's file, made for the set the file is
+    /// read by.
+    pub decoder: &'a dyn FunctionSemantics,
     /// The shared callee port used for these final records.
     pub summaries: &'a dyn CallSummaries,
     pub conflicts: &'a [SignatureConflict],
@@ -110,7 +113,7 @@ type Visit<'v> = dyn FnMut(LibraryOutcome<'_>, &mut Work) -> Result<()> + 'v;
 pub fn analyze_library(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<AnalysisLimited> {
@@ -137,7 +140,7 @@ pub fn analyze_library(
             inputs,
             assumptions,
             &catalog,
-            decoder,
+            decoders,
             control,
             &mut |outcome, c| {
                 if let LibraryOutcome::Analyzed(a) = &outcome {
@@ -160,7 +163,7 @@ pub fn analyze_library(
         }
         Ok(limited)
     } else {
-        analyze_without_summaries(inputs, assumptions, decoder, control, &mut counted_visit)?;
+        analyze_without_summaries(inputs, assumptions, decoders, control, &mut counted_visit)?;
         Ok(limited)
     }
 }
@@ -168,7 +171,7 @@ pub fn analyze_library(
 fn analyze_without_summaries(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
@@ -189,7 +192,8 @@ fn analyze_without_summaries(
                 assumptions.functions,
                 assumptions.pointer_chains,
                 &NoSummaries,
-                decoder,
+                executable.undeclared(),
+                decoders,
                 c,
                 visit,
             )
@@ -534,7 +538,8 @@ fn analyze_object(
     names: &[String],
     pointer_chains: bool,
     returns: &dyn CallSummaries,
-    decoder: &dyn FunctionSemantics,
+    undeclared: &crate::sets::Undeclared,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
@@ -623,6 +628,10 @@ fn analyze_object(
         constants,
         control,
         |prepared, c| {
+            let set = crate::sets::set_of(prepared.contents(), undeclared, &|| {
+                crate::sets::object_name(input, defined)
+            })?;
+            let decoder = decoders.decoder(set);
             let bytes = prepared.bytes();
             let mut unreadable = |error: Error, c: &mut Work| {
                 if error.code != ErrorCode::Integrity {
@@ -679,7 +688,7 @@ fn analyze_object(
                     pointer_chains,
                     returns,
                     tables,
-                    decoder,
+                    &*decoder,
                     c,
                     &mut sink,
                 );
@@ -693,6 +702,7 @@ fn analyze_object(
                             coverage: summary.coverage,
                             semantics: summary.semantics,
                             jump_tables: &found.tables,
+                            decoder: &*decoder,
                             summaries: returns,
                             conflicts: &[],
                             rom_signature_diagnostics: &[],
@@ -774,7 +784,7 @@ pub fn register_accesses(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     ranges: &[ImageRegion],
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     emit: &mut dyn FnMut(&RegisterAccess, &mut Work) -> Result<()>,
 ) -> Result<(RegisterAccessSummary, AnalysisLimited)> {
@@ -878,7 +888,7 @@ pub fn register_accesses(
             let facts = function_facts(analyzed.function, analyzed.records, c)?;
             let mut reads = crate::registers::ReadObservations::new(
                 &facts,
-                decoder,
+                analyzed.decoder,
                 ranges,
                 assumptions.abi,
                 &callees,
@@ -973,9 +983,9 @@ pub fn register_accesses(
     };
     assumptions.validate()?;
     if assumptions.call_summaries {
-        summaries::analyze(inputs, assumptions, &callees, decoder, control, &mut visit)?;
+        summaries::analyze(inputs, assumptions, &callees, decoders, control, &mut visit)?;
     } else {
-        analyze_without_summaries(inputs, assumptions, decoder, control, &mut visit)?;
+        analyze_without_summaries(inputs, assumptions, decoders, control, &mut visit)?;
     }
     let mut limited = AnalysisLimited::default();
     for input in input_limits {
@@ -1067,6 +1077,7 @@ mod tests {
             function: &function,
             member: None,
             records,
+            decoder: &crate::sets::every_decoder(),
             coverage,
             semantics: SemanticSummary {
                 complete,

@@ -55,11 +55,23 @@ struct Assumptions {
     /// stay symbolic, so the analysis takes more memory and work.
     #[arg(long)]
     pointer_chains: bool,
+    /// Read the files of the input ROLE that declare no architecture
+    /// (`Tag_RISCV_arch`) as this ISA string declares (`rv32imc`); a file
+    /// that declares one, each archive member apart, is read by its own.
+    /// Repeat for other inputs; a file of an input without it that
+    /// declares none is refused.
+    #[arg(long = "isa", value_name = "ROLE=ISA", value_parser = parse_role_isa)]
+    isa: Vec<RoleIsa>,
 }
 
 impl Assumptions {
-    fn analysis(&self) -> app::library::Assumptions<'_> {
-        app::library::Assumptions {
+    /// The application's assumptions.
+    ///
+    /// # Errors
+    ///
+    /// None today: the signature is the callers' one.
+    fn analysis(&self) -> Result<app::library::Assumptions<'_>> {
+        Ok(app::library::Assumptions {
             functions: &[],
             symbolic_stores: false,
             pointer_chains: self.pointer_chains,
@@ -69,7 +81,7 @@ impl Assumptions {
             call_results: &[],
             read_only: &self.read_only,
             declarations: &[],
-        }
+        })
     }
 }
 
@@ -203,6 +215,24 @@ enum Command<B: Binding> {
         #[command(flatten)]
         limits: InProcessOptions,
     },
+    /// Name, for each file of captured inputs (each archive member), the
+    /// architecture it declares, the declared names the decoder does not
+    /// decode, and each encoding of its functions outside the set it is
+    /// read by, with its place and function.
+    InstructionSets {
+        /// Repeat; a file names its input by ROLE.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
+        /// Read the files of the input ROLE that declare no architecture
+        /// (`Tag_RISCV_arch`) as this ISA string declares (`rv32imc`); a
+        /// file that declares one is read by its own. Repeat for other
+        /// inputs; a file of an input without it that declares none is
+        /// refused.
+        #[arg(long = "isa", value_name = "ROLE=ISA", value_parser = parse_role_isa)]
+        isa: Vec<RoleIsa>,
+        #[command(flatten)]
+        limits: InProcessOptions,
+    },
     /// List the defined function and data symbols of captured inputs with
     /// member, section, address, size and their `ROLE[member]::name` citation.
     Symbols {
@@ -313,6 +343,7 @@ impl<B: Binding> Command<B> {
                 )]
             }
             Command::FieldAccesses { .. }
+            | Command::InstructionSets { .. }
             | Command::MmioDiff { .. }
             | Command::Symbols { .. }
             | Command::Strings { .. } => Vec::new(),
@@ -510,7 +541,7 @@ fn run<B: Binding>(
                 .collect::<Result<Vec<_>>>()?;
             let filter = app::access_groups::AccessFilter { words, functions };
             register_accesses(
-                parse_inputs(files, inputs)?,
+                parse_inputs(files, inputs, &assumptions.isa)?,
                 RegisterQuery {
                     named: &named,
                     ranges,
@@ -521,7 +552,7 @@ fn run<B: Binding>(
                     functions: &analyzed,
                     call_results: &call_results,
                     symbolic_stores,
-                    ..assumptions.analysis()
+                    ..assumptions.analysis()?
                 },
                 limits,
                 files,
@@ -534,10 +565,10 @@ fn run<B: Binding>(
             assumptions,
             limits,
         } => function_records(
-            parse_inputs(files, inputs)?,
+            parse_inputs(files, inputs, &assumptions.isa)?,
             &named,
             functions,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -549,10 +580,10 @@ fn run<B: Binding>(
             assumptions,
             limits,
         } => field_accesses(
-            parse_inputs(files, inputs)?,
+            parse_inputs(files, inputs, &assumptions.isa)?,
             offset,
             width,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -563,10 +594,10 @@ fn run<B: Binding>(
             assumptions,
             limits,
         } => callers(
-            parse_inputs(files, inputs)?,
+            parse_inputs(files, inputs, &assumptions.isa)?,
             &named,
             symbols,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -577,10 +608,10 @@ fn run<B: Binding>(
             assumptions,
             limits,
         } => call_arguments(
-            parse_inputs(files, inputs)?,
+            parse_inputs(files, inputs, &assumptions.isa)?,
             &named,
             symbols,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -599,10 +630,10 @@ fn run<B: Binding>(
                 constant_words.into_iter().chain(constant_bytes).collect();
             let analysis = app::library::Assumptions {
                 declarations: &declarations,
-                ..assumptions.analysis()
+                ..assumptions.analysis()?
             };
             parameter_origins(
-                parse_inputs(files, inputs)?,
+                parse_inputs(files, inputs, &assumptions.isa)?,
                 &named,
                 Question {
                     symbol,
@@ -621,11 +652,26 @@ fn run<B: Binding>(
             ranges,
             assumptions,
             limits,
-        } => mmio_diff(
-            parse_inputs(files, old)?,
-            parse_inputs(files, new)?,
-            ranges,
-            assumptions.analysis(),
+        } => {
+            let old = given(files, old, &assumptions.isa)?;
+            let new = given(files, new, &assumptions.isa)?;
+            every_role_named(&assumptions.isa, &[&old, &new])?;
+            mmio_diff(
+                old,
+                new,
+                ranges,
+                assumptions.analysis()?,
+                limits,
+                files,
+                Answer { format, sink },
+            )
+        }
+        Command::InstructionSets {
+            inputs,
+            isa,
+            limits,
+        } => instruction_sets(
+            parse_inputs(files, inputs, &isa)?,
             limits,
             files,
             Answer { format, sink },
@@ -635,7 +681,7 @@ fn run<B: Binding>(
             pattern,
             limits,
         } => symbols(
-            parse_inputs(files, inputs)?,
+            parse_inputs(files, inputs, &[])?,
             pattern,
             limits,
             files,
@@ -647,7 +693,7 @@ fn run<B: Binding>(
             min_length,
             limits,
         } => strings(
-            parse_inputs(files, inputs)?,
+            parse_inputs(files, inputs, &[])?,
             object,
             min_length,
             limits,
@@ -660,7 +706,7 @@ fn run<B: Binding>(
 /// Analyze the libraries `inputs` name in this process and print every
 /// access of the field at `offset` (of `width` bytes, when given).
 fn field_accesses(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     offset: i64,
     width: Option<u8>,
     assumptions: app::library::Assumptions<'_>,
@@ -674,7 +720,7 @@ fn field_accesses(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
@@ -685,7 +731,7 @@ fn field_accesses(
         assumptions,
         offset,
         width,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &app::sets::Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -785,7 +831,7 @@ fn field_accesses(
 /// Analyze the libraries `inputs` name in this process and print the complete
 /// records of the functions `names` names.
 fn function_records(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     named: &[app::names::Named],
     names: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
@@ -799,7 +845,7 @@ fn function_records(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
@@ -836,7 +882,7 @@ fn function_records(
             functions: &names,
             ..assumptions
         },
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &app::sets::Riscv,
         &mut control,
         &mut |outcome, _| {
             match outcome {
@@ -951,8 +997,8 @@ fn function_records(
 
 /// Compare the MMIO behavior of the builds `old` and `new` names.
 fn mmio_diff(
-    old: Vec<Input>,
-    new: Vec<Input>,
+    old: Vec<Given>,
+    new: Vec<Given>,
     ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
@@ -960,13 +1006,13 @@ fn mmio_diff(
     answer: Answer<'_, impl Write>,
 ) -> Result<ExitCode> {
     let Answer { format, sink } = answer;
-    let mut read = |inputs: Vec<Input>| -> Result<(Vec<Input>, Vec<app::in_process::Executable>)> {
+    let mut read = |inputs: Vec<Given>| -> Result<(Vec<Given>, Vec<app::in_process::Executable>)> {
         let executables = inputs
             .iter()
             .map(|input| {
-                files
-                    .read(&input.path)
-                    .map(app::in_process::Executable::new)
+                files.read(&input.path).map(|bytes| {
+                    app::in_process::Executable::reading(bytes, input.undeclared.clone())
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         Ok((inputs, executables))
@@ -979,7 +1025,7 @@ fn mmio_diff(
         &new,
         assumptions,
         &ranges,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &app::sets::Riscv,
         &mut control,
     )?;
     let mut out = std::io::BufWriter::new(sink);
@@ -1010,7 +1056,7 @@ fn mmio_diff(
 
 /// List the symbols of `inputs`, optionally those `pattern` selects.
 fn symbols(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     pattern: Option<String>,
     limits: InProcessOptions,
     files: &mut impl Files,
@@ -1022,7 +1068,7 @@ fn symbols(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
@@ -1068,9 +1114,98 @@ fn symbols(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Name the set each file of `inputs` is read by and its encodings outside
+/// it; a file that declares none is read as `isa`, or refused.
+fn instruction_sets(
+    inputs: Vec<Given>,
+    limits: InProcessOptions,
+    files: &mut impl Files,
+    answer: Answer<'_, impl Write>,
+) -> Result<ExitCode> {
+    let Answer { format, sink } = answer;
+    let executables = inputs
+        .iter()
+        .map(|input| {
+            files
+                .read(&input.path)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut control = limits.control();
+    let sets = app::instruction_sets::instruction_sets(&executables, &mut control)?;
+    let mut out = std::io::BufWriter::new(sink);
+    match format {
+        Format::Json => {
+            let document = crate::wire::InstructionSetsDocument {
+                analysis_resources: limits.resources(&control, AnalysisLimited::default()),
+                inputs: described(&inputs, &executables),
+                sets,
+            };
+            serde_json::to_writer(&mut out, &document).map_err(json_error)?;
+            writeln!(out).map_err(io_error)?;
+        }
+        Format::Human => {
+            for (input, set) in inputs.iter().zip(&sets) {
+                for file in &set.files {
+                    out.write_all(
+                        instruction_sets_human(&input.role, &input.undeclared, file).as_bytes(),
+                    )
+                    .map_err(io_error)?;
+                }
+            }
+        }
+    }
+    out.flush().map_err(io_error)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// One file of the input `role` as `instruction-sets` prints it: the set
+/// it declares, or the one its input reads it as (`undeclared`), the
+/// declared names the decoder does not decode and each encoding outside its
+/// set.
+fn instruction_sets_human(
+    role: &str,
+    undeclared: &app::sets::Undeclared,
+    file: &app::instruction_sets::FileSets,
+) -> String {
+    let mut text = match &file.member {
+        Some(member) => format!("{role}[{member}]: "),
+        None => format!("{role}: "),
+    };
+    match (&file.declared, undeclared) {
+        (Some(declared), _) => text.push_str(&format!("declared {declared}\n")),
+        (None, app::sets::Undeclared::ReadAs { written, .. }) => {
+            text.push_str(&format!("undeclared, read as {written}\n"));
+        }
+        // A file that declares none is refused without `--isa`: no answer
+        // holds it.
+        (None, app::sets::Undeclared::Refused) => text.push_str("undeclared\n"),
+    }
+    if !file.not_decoded.is_empty() {
+        text.push_str(&format!("  not decoded: {}\n", file.not_decoded.join(", ")));
+    }
+    for outside in &file.outside {
+        let needs = match &outside.needs {
+            app::instruction_sets::Needs::Extensions { names } => {
+                format!("needs {}", names.join(", "))
+            }
+            app::instruction_sets::Needs::Undefined => "undefined".to_owned(),
+        };
+        let width = usize::from(outside.length) * 2;
+        text.push_str(&format!(
+            "  outside: {:#010x} {}: {:#0w$x} {needs}\n",
+            outside.address,
+            outside.function,
+            outside.encoding,
+            w = width + 2,
+        ));
+    }
+    text
+}
+
 /// List the strings of the read-only data sections of `inputs`.
 fn strings(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     member: Option<String>,
     minimum: std::num::NonZeroUsize,
     limits: InProcessOptions,
@@ -1083,7 +1218,7 @@ fn strings(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
@@ -1121,7 +1256,7 @@ fn strings(
 
 /// Each input's role and content identity.
 fn described(
-    inputs: &[Input],
+    inputs: &[Given],
     executables: &[app::in_process::Executable],
 ) -> Vec<crate::wire::RegisterAccessInput> {
     inputs
@@ -1243,10 +1378,93 @@ pub trait Inputs<B>: Files {
 }
 
 /// The inputs `bindings` name, each resolved by `files` in turn.
-fn parse_inputs<B>(files: &mut impl Inputs<B>, bindings: Vec<B>) -> Result<Vec<Input>> {
+/// One `--isa ROLE=ISA`: the input it names and the ISA string.
+#[derive(Clone, Debug)]
+struct RoleIsa {
+    role: String,
+    isa: String,
+}
+
+fn parse_role_isa(text: &str) -> std::result::Result<RoleIsa, String> {
+    let (role, isa) = text
+        .split_once('=')
+        .ok_or_else(|| String::from("expected ROLE=ISA"))?;
+    Ok(RoleIsa {
+        role: role.to_owned(),
+        isa: isa.to_owned(),
+    })
+}
+
+/// One input as a command reads it: its role, its file, and how its files
+/// that declare no architecture are read (its `--isa`).
+struct Given {
+    role: String,
+    path: PathBuf,
+    undeclared: app::sets::Undeclared,
+}
+
+/// The inputs `bindings` name, each with the `--isa` of its role among
+/// `isa`; every `--isa` names one of them.
+///
+/// # Errors
+///
+/// As [`given`]; `InvalidRequest`: an `--isa` names a role no input has.
+fn parse_inputs<B>(
+    files: &mut impl Inputs<B>,
+    bindings: Vec<B>,
+    isa: &[RoleIsa],
+) -> Result<Vec<Given>> {
+    let inputs = given(files, bindings, isa)?;
+    every_role_named(isa, &[&inputs])?;
+    Ok(inputs)
+}
+
+/// Refuse an `--isa` whose role none of `inputs` has.
+///
+/// # Errors
+///
+/// `InvalidRequest`, naming the role.
+fn every_role_named(isa: &[RoleIsa], inputs: &[&[Given]]) -> Result<()> {
+    match isa.iter().find(|named| {
+        !inputs
+            .iter()
+            .any(|list| list.iter().any(|input| input.role == named.role))
+    }) {
+        Some(named) => Err(invalid(&format!(
+            "--isa {}={}: no input has the role {}",
+            named.role, named.isa, named.role
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The inputs `bindings` name, each with the `--isa` of its role among
+/// `isa`, or refused without one.
+///
+/// # Errors
+///
+/// A binding does not resolve; `InvalidRequest`: an `--isa` names a role
+/// twice, or a string that is no RV32I ISA string.
+fn given<B>(files: &mut impl Inputs<B>, bindings: Vec<B>, isa: &[RoleIsa]) -> Result<Vec<Given>> {
+    for (index, named) in isa.iter().enumerate() {
+        if isa[..index]
+            .iter()
+            .any(|earlier| earlier.role == named.role)
+        {
+            return Err(invalid(&format!("--isa names {} twice", named.role)));
+        }
+    }
     bindings
         .into_iter()
-        .map(|binding| files.resolve(binding))
+        .map(|binding| {
+            let Input { role, path } = files.resolve(binding)?;
+            let read_as = isa.iter().find(|named| named.role == role);
+            Ok(Given {
+                undeclared: app::sets::undeclared(read_as.map(|named| named.isa.as_str()))?,
+                role,
+                path,
+            })
+        })
         .collect()
 }
 
@@ -1336,7 +1554,7 @@ struct RegisterQuery<'a> {
 }
 
 fn register_accesses(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     query: RegisterQuery<'_>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
@@ -1349,7 +1567,7 @@ fn register_accesses(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let roles: Vec<&str> = inputs.iter().map(|input| input.role.as_str()).collect();
@@ -1443,7 +1661,7 @@ fn register_accesses_document(
         executables,
         assumptions,
         &ranges,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &app::sets::Riscv,
         &mut control,
         &mut |record, _| {
             if !filter.keeps(record) {
@@ -1577,7 +1795,7 @@ fn register_accesses_document(
 /// Analyze the inputs in this process and print the argument registers at
 /// every call site of a function `symbols` names.
 fn call_arguments(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     named: &[app::names::Named],
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
@@ -1591,7 +1809,7 @@ fn call_arguments(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
@@ -1608,7 +1826,7 @@ fn call_arguments(
         &executables,
         assumptions,
         &symbols,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &app::sets::Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -1708,7 +1926,7 @@ struct Question {
 /// Analyze the libraries `inputs` name in this process and print every
 /// origin of one parameter of one function.
 fn parameter_origins(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     named: &[app::names::Named],
     question: Question,
     assumptions: app::library::Assumptions<'_>,
@@ -1727,7 +1945,7 @@ fn parameter_origins(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
@@ -1748,7 +1966,7 @@ fn parameter_origins(
             parameter,
             stores: with_stores,
         },
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &app::sets::Riscv,
         &mut control,
     )?;
     let mut out = std::io::BufWriter::new(sink);
@@ -1823,7 +2041,7 @@ fn parameter_origins(
 /// Analyze the libraries `inputs` name in this process and print every
 /// reference their functions make to a symbol `symbols` names.
 fn callers(
-    inputs: Vec<Input>,
+    inputs: Vec<Given>,
     named: &[app::names::Named],
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
@@ -1837,7 +2055,7 @@ fn callers(
         .map(|input| {
             files
                 .read(&input.path)
-                .map(app::in_process::Executable::new)
+                .map(|bytes| app::in_process::Executable::reading(bytes, input.undeclared.clone()))
         })
         .collect::<Result<Vec<_>>>()?;
     let mut control = limits.control();
@@ -1849,7 +2067,7 @@ fn callers(
         &executables,
         assumptions,
         &symbols,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &app::sets::Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -2184,7 +2402,13 @@ mod cli_tests {
                 flags: object::SymbolFlags::None,
             });
         }
-        app::in_process::Executable::new(object.write().unwrap())
+        // It declares no architecture: it is read as declaring every name
+        // the decoder decodes.
+        app::in_process::Executable::reading(
+            object.write().unwrap(),
+            app::sets::undeclared(Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"))
+                .expect("an RV32I string"),
+        )
     }
 
     /// The `register-accesses` document over [`two_loads`] with a budget of
@@ -2217,7 +2441,7 @@ mod cli_tests {
                 filter: app::access_groups::AccessFilter::default(),
                 group_by: None,
             },
-            assumptions.analysis(),
+            assumptions.analysis().expect("the assumptions"),
             &limits,
             Answer {
                 format,
@@ -2250,7 +2474,7 @@ mod cli_tests {
             &[two_loads()],
             app::library::Assumptions::default(),
             &[],
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &app::sets::Riscv,
             &mut oer_tools_analysis_riscv_model::Work::new(low),
             &mut |_, _| {
                 records += 1;

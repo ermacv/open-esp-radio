@@ -119,6 +119,9 @@ pub struct OperationResources {
 pub struct Input {
     pub id: String,
     pub bytes: Vec<u8>,
+    /// How its files that declare no architecture are read: by its
+    /// record's set, or refused.
+    pub undeclared: oer_tools_analysis_blobray_application::sets::Undeclared,
 }
 
 /// The copies each function name has in `inputs`, as
@@ -227,7 +230,7 @@ fn members(
 ) -> Result<BTreeMap<oer_tools_analysis_riscv_model::ObjectId, String>> {
     let mut control = budget.control();
     let inventory = oer_tools_analysis_blobray_application::captured::inventory(
-        &Executable::new(input.bytes.clone()),
+        &Executable::reading(input.bytes.clone(), input.undeclared.clone()),
         &mut control,
     )?;
     resources.borrow_mut().push(OperationResources {
@@ -405,7 +408,6 @@ pub fn compare(
 ) -> Result<Report> {
     let resources = std::cell::RefCell::new(Vec::new());
     let library_copies = copies(libraries)?;
-    let decoder = oer_tools_analysis_riscv_lift::RiscvDecoder;
     let named_gaps =
         |inputs: &[&Input], gaps: Vec<MmioGap>| -> Result<BTreeSet<(String, Option<String>)>> {
             let mut named = BTreeSet::new();
@@ -429,9 +431,12 @@ pub fn compare(
         let mut control = budget.control();
         let (diff, limited): (MmioDiff, _) =
             oer_tools_analysis_blobray_application::mmio_diff::mmio_diff(
-                &[Executable::new(old.bytes.clone())],
+                &[Executable::reading(
+                    old.bytes.clone(),
+                    old.undeclared.clone(),
+                )],
                 &new.iter()
-                    .map(|i| Executable::new(i.bytes.clone()))
+                    .map(|i| Executable::reading(i.bytes.clone(), i.undeclared.clone()))
                     .collect::<Vec<_>>(),
                 Assumptions {
                     functions: &[],
@@ -445,7 +450,7 @@ pub fn compare(
                     declarations: &[],
                 },
                 windows,
-                &decoder,
+                &oer_tools_analysis_blobray_application::sets::Riscv,
                 &mut control,
             )?;
         resources.borrow_mut().push(OperationResources {
@@ -625,9 +630,14 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
         if !oer_tools_analysis_elf::is_binary(&bytes) {
             continue;
         }
+        // An artifact that declares no architecture is read by its
+        // record's set.
         let input = Input {
-            id: artifact.id,
+            id: artifact.id.clone(),
             bytes,
+            undeclared: oer_tools_analysis_blobray_application::sets::undeclared(
+                artifact.isa.as_deref(),
+            )?,
         };
         let executable = linked(&input.bytes)
             .map_err(|error| format!("{}: {error}", artifact.path.display()))?;

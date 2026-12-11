@@ -11,6 +11,12 @@ artifact in the host-wide store (`$OER_VENDOR_CACHE`, default `open-esp-radio/ve
 user's XDG cache directory, through `oer-tools-os-durable`, linked from each
 checkout's `target/vendor`), and fetches and verifies what is missing.
 
+An artifact that declares no architecture (`Tag_RISCV_arch`) names in its
+record the ISA string its code is read by (`isa = "rv32imc"`), with the
+measurement it was taken from as its `SOURCE:`; `Pinned::isa` carries it,
+and the project commands pass it to Blobray for that artifact's input
+(`--isa ROLE=ISA`).
+
 It reads chip profiles and facts through `oer-tools-chip-profile` and
 `oer-chips-family-facts`, and uses `serde`, `toml` and the host process and
 durable-file libraries.

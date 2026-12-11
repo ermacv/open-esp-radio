@@ -15,6 +15,7 @@ mod support;
 mod callers;
 mod contracts;
 mod flags;
+mod sets;
 
 /// Inputs held in memory by path: a path that holds none is refused as the
 /// host refuses it (`ENOENT`).

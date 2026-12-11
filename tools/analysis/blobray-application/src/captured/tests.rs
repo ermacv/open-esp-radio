@@ -41,7 +41,7 @@ fn archive() -> Executable {
             bytes.push(b'\n');
         }
     }
-    Executable::new(bytes)
+    crate::sets::synthetic(bytes)
 }
 
 /// The analysis within a work limit of `limit`: its result, the gaps it
@@ -51,8 +51,10 @@ fn analyze(limit: u64) -> Run {
     let mut gaps = 0;
     let result = analyze_library(
         &[archive()],
-        Assumptions::default(),
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        Assumptions {
+            ..Assumptions::default()
+        },
+        &crate::sets::Riscv,
         &mut control,
         &mut |outcome, _| {
             if matches!(outcome, LibraryOutcome::Gap { .. }) {

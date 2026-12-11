@@ -16,7 +16,6 @@ oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
 oer-tools-registers-model = { path = "../../registers/model" }
-oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
 oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
 oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 oer-tools-os-process = { path = "../../os/process" }

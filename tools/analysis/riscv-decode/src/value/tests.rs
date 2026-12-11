@@ -1,8 +1,8 @@
 use super::*;
-use crate::{DECODED, Extension, Instruction, decode};
+use crate::{EVERY_FORM, Extension, Instruction, decode};
 
 fn instruction(bytes: &[u8]) -> Instruction {
-    decode(bytes, DECODED).unwrap().instruction()
+    decode(bytes, EVERY_FORM).unwrap().instruction()
 }
 
 fn word(word: u32) -> Instruction {

@@ -254,6 +254,8 @@ impl Summaries {
 
 struct Object<'a> {
     prepared: PreparedObject<'a>,
+    /// The decoder of the object's file, made for the set it is read by.
+    decoder: Box<dyn FunctionSemantics + 'a>,
     references: Vec<(u32, PreparedReferences)>,
     object_tables: Option<ObjectTables<'a>>,
     image_facts: Option<ImageFacts<'a>>,
@@ -267,7 +269,7 @@ pub(super) fn analyze(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     catalog: &Callees,
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     c: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
@@ -359,6 +361,10 @@ pub(super) fn analyze(
                     return Ok(());
                 }
             };
+            let set = crate::sets::set_of(prepared.contents(), executable.undeclared(), &|| {
+                crate::sets::object_name(input, member.name)
+            })?;
+            let decoder = decoders.decoder(set);
             let mut object_tables = None;
             let mut image_facts = None;
             let facts_result = match prepared.kind() {
@@ -379,6 +385,7 @@ pub(super) fn analyze(
             let defined: Option<Rc<[u8]>> = member.name.map(Rc::from);
             objects.push(Object {
                 prepared,
+                decoder,
                 references: Vec::new(),
                 object_tables,
                 image_facts,
@@ -400,16 +407,7 @@ pub(super) fn analyze(
                     member: defined.clone(),
                 });
                 if assumptions.functions.is_empty() {
-                    discover(
-                        &mut table,
-                        &mut objects,
-                        id,
-                        assumptions,
-                        catalog,
-                        decoder,
-                        c,
-                        visit,
-                    )?;
+                    discover(&mut table, &mut objects, id, assumptions, catalog, c, visit)?;
                 }
             }
             Ok(())
@@ -451,16 +449,7 @@ pub(super) fn analyze(
         let mut cursor = 0;
         while let Some(id) = pending.get(cursor).copied() {
             cursor += 1;
-            discover(
-                &mut table,
-                &mut objects,
-                id,
-                assumptions,
-                catalog,
-                decoder,
-                c,
-                visit,
-            )?;
+            discover(&mut table, &mut objects, id, assumptions, catalog, c, visit)?;
             for edge in 0..table.entry(id)?.edges.len() {
                 let target = table
                     .entry(id)?
@@ -555,7 +544,6 @@ pub(super) fn analyze(
                         function,
                         assumptions,
                         &scoped,
-                        decoder,
                         &mut limits,
                         c,
                     )? {
@@ -589,7 +577,7 @@ pub(super) fn analyze(
                                         &scoped,
                                         rom_signature,
                                         &links,
-                                        decoder,
+                                        &*objects.get(object).ok_or_else(invariant)?.decoder,
                                         &mut raw_conflicts,
                                         &mut entry_complete,
                                         &mut limits,
@@ -601,7 +589,7 @@ pub(super) fn analyze(
                                         &scoped,
                                         rom_signature,
                                         &links,
-                                        decoder,
+                                        &*objects.get(object).ok_or_else(invariant)?.decoder,
                                         &mut raw_conflicts,
                                         &mut entry_complete,
                                         &mut limits,
@@ -627,7 +615,7 @@ pub(super) fn analyze(
                                         &scoped,
                                         &links,
                                         entries,
-                                        decoder,
+                                        &*objects.get(object).ok_or_else(invariant)?.decoder,
                                         &mut raw_conflicts,
                                         &mut limits,
                                         c,
@@ -665,7 +653,6 @@ pub(super) fn analyze(
                                     function,
                                     assumptions,
                                     &scoped,
-                                    decoder,
                                     &mut limits,
                                     c,
                                 )? {
@@ -694,7 +681,7 @@ pub(super) fn analyze(
                                         &scoped,
                                         None,
                                         &links,
-                                        decoder,
+                                        &*objects.get(object).ok_or_else(invariant)?.decoder,
                                         &mut raw_conflicts,
                                         &mut None,
                                         &mut limits,
@@ -821,6 +808,7 @@ pub(super) fn analyze(
                                 coverage: summary.coverage,
                                 semantics: summary.semantics,
                                 jump_tables: &found.tables,
+                                decoder: &*objects.get(object).ok_or_else(invariant)?.decoder,
                                 summaries: &scoped,
                                 conflicts: &conflicts,
                                 rom_signature_diagnostics: &rom_diagnostics,
@@ -864,7 +852,6 @@ fn discover<'a>(
     id: usize,
     assumptions: Assumptions<'_>,
     catalog: &Callees,
-    decoder: &dyn FunctionSemantics,
     c: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<()> {
@@ -886,7 +873,6 @@ fn discover<'a>(
         &function,
         assumptions,
         &NoSummaries,
-        decoder,
         &mut limits,
         c,
     )? {
@@ -938,7 +924,6 @@ fn research<'a>(
     function: &LibraryFunction,
     assumptions: Assumptions<'_>,
     summaries: &dyn CallSummaries,
-    decoder: &dyn FunctionSemantics,
     limits: &mut FunctionLimits,
     c: &mut Work,
 ) -> Result<std::result::Result<Researched<'a>, FunctionBlock>> {
@@ -968,7 +953,7 @@ fn research<'a>(
         assumptions.pointer_chains,
         summaries,
         tables,
-        decoder,
+        &*object.decoder,
         c,
         &mut sink,
     )?;
@@ -1368,7 +1353,7 @@ mod tests {
         };
         let links = CallLinks::new(&facts, &function, &catalog, &mut setup)?;
         let mut conflicts = Vec::new();
-        let decoder = oer_tools_analysis_riscv_lift::RiscvDecoder;
+        let decoder = crate::sets::every_decoder();
         if auditing {
             audit(
                 &facts,

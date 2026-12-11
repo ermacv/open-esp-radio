@@ -417,9 +417,10 @@ the FP register file is not modeled.
 
 ### Structural decoding
 
-Decoder policy 1 uses `oer-tools-analysis-riscv-decode` through an independently injected RV32 decoder.
-It supports the RV32IMAC encodings, the backend's Zba/Zbb/Zbs, Zcb, Zcmp and
-single-precision F forms, and records unsupported encodings as gaps.
+Decoder policy 1 uses `oer-tools-analysis-riscv-decode` through an independently injected RV32 decoder,
+made for each file by the set it is read by ([instruction sets](../inventory/README.md#instruction-sets)).
+It decodes, of that set, the RV32IMAC encodings, the backend's Zba/Zbb/Zbs, Zcb, Zcmp and
+single-precision F forms, and records an encoding outside the set as a gap.
 Printed instruction text is versioned with that decoder, not a parsing interface;
 bytes, offsets and typed flow are the structural interface. Calls use ABI link
 registers x1/x5; the decoder marks returns (a `jalr` through `ra` or `t0` at

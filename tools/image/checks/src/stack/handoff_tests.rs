@@ -1,6 +1,5 @@
 use super::*;
 use crate::stack::handoff::*;
-use oer_tools_analysis_riscv_decode::DECODED;
 
 const AUIPC_SP_TO_RODATA: u32 = 0x0000_1117; // auipc sp, 0x1000
 const AUIPC_SP: u32 = 0x0000_0117; // auipc sp, 0
@@ -32,7 +31,14 @@ fn scan(code: Vec<Code>, entry: &str, top: u32) -> std::result::Result<(), Strin
     let bytes = executable(&code, &[]);
     let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
     let address = elf.address(entry).unwrap() as u32;
-    installs_stack_pointer(&elf, DECODED, address, top, 0, &mut Default::default())
+    installs_stack_pointer(
+        &elf,
+        crate::every_decoded(),
+        address,
+        top,
+        0,
+        &mut Default::default(),
+    )
 }
 
 #[test]
@@ -186,7 +192,7 @@ fn jump_target(words: Vec<u32>, site: u32) -> Option<u32> {
     let function = oer_tools_analysis_riscv_program::code::functions(&elf)
         .unwrap()
         .remove(0);
-    constant_jump_target(&elf, DECODED, &function, site)
+    constant_jump_target(&elf, crate::every_decoded(), &function, site)
 }
 
 #[test]
@@ -286,7 +292,7 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
     assert_eq!(code.len(), 12);
     assert_eq!(code[..4], LUI_T1_0X50014000.to_le_bytes());
     assert_eq!(
-        constant_jump_target(&elf, DECODED, &function, TEXT + 8),
+        constant_jump_target(&elf, crate::every_decoded(), &function, TEXT + 8),
         Some(0x5001_3d00)
     );
     // An address no section holds has no bytes, without a panic.

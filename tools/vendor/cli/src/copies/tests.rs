@@ -40,10 +40,16 @@ fn object(functions: &[(&str, &[u32])]) -> Vec<u8> {
     object.write().unwrap()
 }
 
+/// An input of synthetic objects, which declare no architecture: they are
+/// read as declaring every name the decoder decodes.
 fn input(id: &str, bytes: Vec<u8>) -> Input {
     Input {
         id: id.to_owned(),
         bytes,
+        undeclared: oer_tools_analysis_blobray_application::sets::undeclared(Some(
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+        ))
+        .unwrap(),
     }
 }
 

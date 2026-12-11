@@ -107,15 +107,27 @@ fn object(alternative: bool, displacement: i32, between: Option<u32>) -> Vec<u8>
     object.write().expect("fixture ELF")
 }
 
+/// An input of the synthetic objects, which declare no architecture: they
+/// are read as declaring every name the decoder decodes.
+fn synthetic(bytes: Vec<u8>) -> Executable {
+    Executable::reading(
+        bytes,
+        oer_tools_analysis_blobray_application::sets::undeclared(Some(
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+        ))
+        .expect("the string declares a set"),
+    )
+}
+
 #[test]
 fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
     for (alternative, displacement) in [(false, 0), (true, 0), (false, -8), (true, -8), (false, 8)]
     {
         let mut outcomes = Vec::new();
         analyze_library(
-            &[Executable::new(object(alternative, displacement, None))],
+            &[synthetic(object(alternative, displacement, None))],
             Assumptions::default(),
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(analyzed) = outcome {
@@ -225,9 +237,9 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
 fn dispatches(between: u32) -> (Vec<JumpDispatch>, usize) {
     let mut found = None;
     analyze_library(
-        &[Executable::new(object(false, 0, Some(between)))],
+        &[synthetic(object(false, 0, Some(between)))],
         Assumptions::default(),
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |outcome, _| {
             // A blocked function leaves `found` empty, which the caller refuses.

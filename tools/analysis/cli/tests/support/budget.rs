@@ -34,9 +34,8 @@ fn ran<T>(limit: u64, operation: impl FnOnce(&mut Work) -> Result<T, Error>) -> 
     }
 }
 
-/// The decoder every library operation is given.
-const DECODER: &oer_tools_analysis_riscv_lift::RiscvDecoder =
-    &oer_tools_analysis_riscv_lift::RiscvDecoder;
+const DECODER: &oer_tools_analysis_blobray_application::sets::Riscv =
+    &oer_tools_analysis_blobray_application::sets::Riscv;
 
 pub fn inventory(executable: &Executable, limit: u64) -> Ran<ArtifactInventory> {
     ran(limit, |control| captured::inventory(executable, control))

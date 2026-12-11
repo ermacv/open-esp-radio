@@ -266,6 +266,9 @@ pub struct Pinned {
     /// Built from a tracked firmware recipe rather than fetched from a
     /// vendor source.
     pub firmware: bool,
+    /// The ISA string its record reads it by when it declares no
+    /// architecture ([`crate::Artifact::isa`]).
+    pub isa: Option<String>,
 }
 
 /// Every pinned artifact of `chip` at its verified path; fails when one is
@@ -415,6 +418,7 @@ fn resolve_manifest(fs: &dyn FileSystem, root: &Path, manifest: &Manifest) -> Re
             source: artifact.source().to_owned(),
             path,
             firmware,
+            isa: artifact.isa.clone(),
         });
     }
     Ok(resolved)
@@ -569,6 +573,7 @@ mod tests {
                 },
                 sha256: "h".to_owned(),
             },
+            isa: None,
         };
         let all = || vec![artifact("rom"), artifact("phy")];
         assert_eq!(selected(all(), &[]).unwrap().len(), 2);

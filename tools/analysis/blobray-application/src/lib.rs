@@ -75,12 +75,14 @@ pub mod data;
 pub mod declarations;
 pub mod field;
 pub mod in_process;
+pub mod instruction_sets;
 pub mod library;
 pub mod mmio_diff;
 pub mod names;
 pub mod parameter_origins;
 pub mod references;
 mod registers;
+pub mod sets;
 pub mod symbols;
 
 pub mod signatures;
