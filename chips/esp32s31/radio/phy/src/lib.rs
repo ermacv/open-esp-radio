@@ -156,6 +156,7 @@ mod journal_runs;
 // (`tools/vendor/run`), each opened by the comparison that runs
 // it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
 // PHY's state right (or the HAL's journal in a test) is lent.
+pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::pbus::pbus_clear;
 // Value results of registration children that protocol reports and hardware
 // evidence carry. The transitions that produce them stay crate-private.

@@ -8,9 +8,9 @@
 //! from the host-wide store; its report goes in a pull request, as a stand
 //! file does, and is no gate. The exit code of a comparison: 0 both planes
 //! the same in every case, 1 a plane differs, 2 a side stopped before its
-//! end or the tool could not run. The registration's: 0 the run stopped
-//! (its result: what it read that nothing defines), 1 it returned, 2 it
-//! could not be run.
+//! end or the tool could not run. The registration's: 0 it returned, 1 it
+//! returned with callee-saved registers changed, 2 it stopped before its
+//! return or could not be run.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -21,6 +21,7 @@
     )
 )]
 
+mod init_data;
 mod ours;
 mod pbus_clear;
 mod registration;
@@ -79,8 +80,8 @@ enum Comparison {
     /// `pbus_clear`.
     PbusClear,
     /// The library's `register_chipv7_phy` (pinned `libphy.a` linked over
-    /// the ROM) run until its first stop: what it reads that nothing
-    /// defines.
+    /// the ROM) run to its return, given ESP-IDF's default `init_data` and
+    /// a zeroed `cal_data`.
     Registration,
 }
 
@@ -169,8 +170,14 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                 "  link   {} (script and image, not in git)\n",
                 directory.display()
             ));
-            let image = Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
+            let (init_path, init_pin) = pinned(&checkout.root, init_data::ARTIFACT)?;
+            out.push_str(&init_pin);
+            let source = String::from_utf8(read(&init_path)?)
+                .map_err(|_| format!("{}: not UTF-8", init_path.display()))?;
+            let table = init_data::table(&source)?;
+            let mut image = Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
                 .map_err(|error| error.to_string())?;
+            registration::give(&mut image, table).map_err(|error| error.to_string())?;
             out.push_str(&format!(
                 "  image  sections not placed: {}\n",
                 image.skipped.join(", ")

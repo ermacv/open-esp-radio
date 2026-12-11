@@ -118,7 +118,7 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
 }
 
 /// A registration's run that ended as `ended`, its last access made at
-/// CODE, with one delay.
+/// CODE, with two delays.
 fn ran(ended: run::Ended) -> registration::Ran {
     registration::Ran {
         run: run::Run {
@@ -126,7 +126,7 @@ fn ran(ended: run::Ended) -> registration::Ran {
             labels: vec![(0, CODE)],
         },
         accesses: 3,
-        delays: vec![2],
+        delays: vec![2, 5],
         samples: 1,
     }
 }
@@ -157,10 +157,10 @@ const fn unmapped(address: u32) -> run::Ended {
 fn each_ending_of_the_registration_is_its_own_and_printed_as_it_ended() {
     let (out, ending) = registered(returned());
     assert_eq!(ending, Ending::Returned);
-    assert_eq!(ending.code(), 1);
+    assert_eq!(ending.code(), 0);
     assert_eq!(
         out,
-        "  models 3 accesses on the journal, the last made in vendor_fn; delays [2] µs; 1 samples of a wait\n  ends   returned in 10 steps, sp and s0-s11 as given\n"
+        "  models 3 accesses on the journal, the last made in vendor_fn; 2 delays, 7 µs in all; 1 samples of a wait\n  ends   returned in 10 steps, sp and s0-s11 as given\n"
     );
     let (out, ending) = registered(run::Ended::Clobbered {
         steps: 10,
@@ -173,7 +173,7 @@ fn each_ending_of_the_registration_is_its_own_and_printed_as_it_ended() {
     assert_eq!((ending, ending.code()), (Ending::Clobbered, 1));
     assert!(out.contains("  ends   returned in 10 steps with callee-saved registers changed: "));
     let (out, ending) = registered(stopped(Stop::Budget));
-    assert_eq!((ending, ending.code()), (Ending::Stopped, 0));
+    assert_eq!((ending, ending.code()), (Ending::Stopped, 2));
     assert!(out.ends_with("  ends   stopped at 0x40000100 in vendor_fn after 7 steps: Budget\n"));
     assert!(!out.contains("reads"));
     let (out, ending) = registered(run::Ended::Unmade);

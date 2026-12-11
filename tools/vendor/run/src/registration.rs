@@ -1,16 +1,24 @@
 //! The registration's entry: the library's `register_chipv7_phy` run over
-//! the ROM until its first stop, on the journal over the PHY's models. No
-//! side of ours: what the run reaches that nothing defines is the input of
-//! the calibration area's task (`tasks/603`, pull request 3), and no model
-//! is written for it here.
+//! the ROM, on the journal over the PHY's models, given ESP-IDF's default
+//! `init_data` and a zeroed `cal_data`. No side of ours: its result is how
+//! the run ended.
 
 use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{PbusScript, PhyDevices, WifiBaseband},
+    devices::{
+        AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
+        HostScript, PbusScript, PhyDevices, WifiBaseband,
+    },
+    i2c::{Address, analog_i2c},
     registers::journal::{HostIdle, RadioMemories},
 };
-use oer_tools_analysis_journal_run::{image::Image, planes::Mark, run};
-use oer_tools_analysis_riscv_execute::Reg;
-use oer_tools_test_journal::{AsWritten, Entry, JournalLog};
+use oer_chips_esp32s31_pac::instances;
+use oer_tools_analysis_journal_run::{
+    image::{Image, LoadError},
+    planes::Mark,
+    run,
+};
+use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
+use oer_tools_test_journal::{AsWritten, Entry, JournalLog, Region};
 
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
@@ -23,11 +31,26 @@ pub const OUTSIDE: [(&str, u32); 3] = [
     ("rtc_clk_xtal_freq_get", 0xfffe_0020),
 ];
 
-/// The address given as `init_data`: no segment holds it, so the first
-/// read of the table stops the run at its offset.
+/// `rtc_clk_xtal_freq_get`'s answer: the crystal's frequency in MHz, as
+/// `soc_xtal_freq_t` names it.
+///
+/// SOURCE: the HAL's `XTAL_HZ` (ESP-IDF 4d80c1b2
+/// `soc/esp32s31/include/soc/clk_tree_defs.h:126`, `SOC_XTAL_FREQ_40M =
+/// 40`, the enum's value in MHz).
+const XTAL_MHZ: u32 = oer_chips_esp32s31_hal::system::boot::XTAL_HZ / 1_000_000;
+
+/// The calls of [`OUTSIDE`] the run answers: `rtc_clk_xtal_freq_get`.
+const ANSWERED: [(u32, u32); 1] = [(OUTSIDE[2].1, XTAL_MHZ)];
+
+/// The address given as `init_data`, where the table lies as constants.
 pub const INIT_DATA: u32 = 0xfffc_0000;
-/// The address given as `cal_data`, as `init_data`.
+/// The address given as `cal_data`, where its zeroed bytes lie as data.
 pub const CAL_DATA: u32 = 0xfffc_8000;
+/// `cal_data`'s length.
+///
+/// SOURCE: ESP-IDF `components/esp_phy/include/esp_phy_init.h`,
+/// `esp_phy_calibration_data_t`: `version[4]`, `mac[6]`, `opaque[1894]`.
+pub const CAL_DATA_BYTES: usize = 4 + 6 + 1894;
 /// The bytes after each of the two addresses a stop is named by.
 const ARGUMENT_BYTES: u32 = 0x8000;
 /// `cal_mode`: a full calibration.
@@ -48,13 +71,82 @@ pub const ARGUMENTS: [(Reg, u32); 3] = [
     (Reg::constant::<12>(), PHY_RF_CAL_FULL),
 ];
 
-/// The models: PBUS idle at its first read, the Wi-Fi baseband enabled.
-const fn devices() -> PhyDevices<AsWritten> {
-    PhyDevices::new(
+/// The analog registers as written, but two reads that end a wait, each
+/// read as the hardware reads it once ready:
+///
+/// - the SDM's sample reads stable, the analog supply settled. SOURCE: rev0
+///   ROM `phy_wait_i2c_sdm_stable` samples the byte until it reads the PHY
+///   crate's `PHY_I2C_SDM_STABLE_VALUE`, or until the MAC's microsecond
+///   counter has moved 9 999 µs, a counter the models do not move: without
+///   this answer the wait has no end;
+/// - the RFPLL charge pump's status reads locked, its result field as
+///   written. SOURCE: rev0 ROM `phy_rfpll_chgp_cal` reads the lock status
+///   up to 100 times, 20 µs apart, and prints when it never sees it
+///   (`CHARGE_PUMP_LOCK_ATTEMPTS` in the PHY crate).
+pub struct Settled(AnalogAsWritten);
+
+impl AnalogSpace for Settled {
+    fn written(&self, address: Address, byte: u8, now: u32) {
+        self.0.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: u32) -> u8 {
+        use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
+        let byte = self.0.answer(address, now);
+        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
+            oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
+        } else if address == ADDRESS {
+            CHARGE_PUMP_LOCK_STATUS
+                .place(1)
+                .map_or(byte, |locked| locked.apply(byte))
+        } else {
+            byte
+        }
+    }
+}
+
+/// The eFuse block, which `phy_get_mac_addr` reads for the station's MAC
+/// address: on the journal, reading zero, a block never programmed. The
+/// address is a per-chip value; the run keeps what it read and compares
+/// nothing that follows from it.
+const EFUSE: Region = Region::new("efuse", instances::efuse::BASE, instances::efuse::SIZE);
+
+/// The models' type.
+pub type Devices = PhyDevices<AsWritten, Settled>;
+
+/// The models: PBUS and the analog master idle at their first read, the
+/// Wi-Fi baseband enabled, the analog devices settled ([`Settled`]), the frequency
+/// synthesizer ready at the first read after each software start, as the
+/// HAL's model of it says a ready synthesizer reads.
+fn devices() -> Devices {
+    let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            Settled(AnalogAsWritten::new(0)),
+        ),
         AsWritten,
-    )
+    );
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices
+}
+
+/// `image` given the two tables: `init_data` as constants, `cal_data`
+/// zeroed as data, a full calibration's input with no data kept before.
+///
+/// # Errors
+///
+/// A table shares an address with the image.
+pub fn give(image: &mut Image, init_data: [u8; crate::init_data::LENGTH]) -> Result<(), LoadError> {
+    image.give(Segment::new(
+        INIT_DATA,
+        Contents::ReadOnly(init_data.to_vec()),
+    ))?;
+    image.give(Segment::new(
+        CAL_DATA,
+        Contents::Data(vec![0; CAL_DATA_BYTES]),
+    ))
 }
 
 /// What an address the run stopped at is.
@@ -105,13 +197,13 @@ pub enum Ending {
 }
 
 impl Ending {
-    /// Its exit code: 0 stopped (this comparison's result), 1 returned, 2
-    /// not run.
+    /// Its exit code: 0 returned, 1 returned with callee-saved registers
+    /// changed, 2 stopped or not run.
     pub const fn code(self) -> u8 {
         match self {
-            Self::Stopped => 0,
-            Self::Returned | Self::Clobbered => 1,
-            Self::Unmade => 2,
+            Self::Returned => 0,
+            Self::Clobbered => 1,
+            Self::Stopped | Self::Unmade => 2,
         }
     }
 }
@@ -133,7 +225,17 @@ pub struct Ran {
 pub fn run(image: &Image, entry: u32, hold: Option<u32>) -> Ran {
     let mut log = JournalLog::marked(devices());
     let _placed: RadioMemories = RadioMemories::new(&mut log, 0);
-    let run = run::run(image, entry, &ARGUMENTS, hold, &log);
+    let _efuse = log.block(EFUSE, 0);
+    let run = run::run(
+        image,
+        entry,
+        &ARGUMENTS,
+        run::Calls {
+            hold,
+            answered: &ANSWERED,
+        },
+        &log,
+    );
     let entries = log.entries();
     let accesses = entries
         .iter()
@@ -161,6 +263,39 @@ pub fn run(image: &Image, entry: u32, hold: Option<u32>) -> Ran {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settled_devices_answer_stable_and_locked_and_the_rest_as_written() {
+        use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
+        let space = Settled(AnalogAsWritten::new(0));
+        let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
+        assert_eq!(
+            space.answer(sdm, 0),
+            oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
+        );
+        space.written(sdm, 0x11, 0);
+        assert_eq!(
+            space.answer(sdm, 1),
+            oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
+            "a write does not unsettle the sample"
+        );
+        // The lock status: its lock bit set, every other bit as written.
+        let unlocked = CHARGE_PUMP_LOCK_STATUS
+            .place(0)
+            .expect("one bit")
+            .apply(0xff);
+        space.written(ADDRESS, unlocked, 0);
+        assert_eq!(space.answer(ADDRESS, 0), 0xff);
+        space.written(ADDRESS, 0, 0);
+        assert_eq!(
+            space.answer(ADDRESS, 0),
+            CHARGE_PUMP_LOCK_STATUS.place(1).expect("one bit").apply(0)
+        );
+        // Another address reads as written.
+        let other = analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS;
+        space.written(other, 0x2a, 0);
+        assert_eq!(space.answer(other, 0), 0x2a);
+    }
 
     #[test]
     fn a_stop_s_address_is_named_by_what_the_run_was_given() {

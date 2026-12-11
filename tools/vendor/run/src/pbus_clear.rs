@@ -96,7 +96,16 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Comp
     let mut vendor_log = JournalLog::marked(devices(case));
     // The same memories as ours, which the vendor's bus reaches by address.
     let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
-    let vendor = run::run(image, entry, &[], hold, &vendor_log);
+    let vendor = run::run(
+        image,
+        entry,
+        &[],
+        run::Calls {
+            hold,
+            answered: &[],
+        },
+        &vendor_log,
+    );
     Compared {
         case,
         ours,

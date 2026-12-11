@@ -310,6 +310,20 @@ impl Image {
         })
     }
 
+    /// The image with `segment` beside its own: what a run is given, such
+    /// as a table its arguments point to.
+    ///
+    /// # Errors
+    ///
+    /// The segment shares an address with the image or runs past the
+    /// address space.
+    pub fn give(&mut self, segment: Segment) -> Result<(), LoadError> {
+        let mut segments = self.memory.segments().to_vec();
+        segments.push(segment);
+        self.memory = Memory::new(segments).map_err(LoadError::Layout)?;
+        Ok(())
+    }
+
     /// An image of `memory` alone, its stack's top at `stack_top` and no
     /// function named: a test's hand-built image.
     #[cfg(test)]
@@ -449,5 +463,24 @@ mod tests {
             place(".symtab", false, SectionKind::SymbolTable, &[]),
             Place::Skipped
         ));
+    }
+
+    #[test]
+    fn a_segment_given_beside_the_image_is_read_and_one_over_it_is_refused() {
+        let memory = Memory::new(vec![Segment::new(0x100, Contents::Data(vec![0; 4]))]).unwrap();
+        let mut image = Image::of(memory, 0x100);
+        image
+            .give(Segment::new(0x200, Contents::ReadOnly(vec![7, 8])))
+            .unwrap();
+        assert_eq!(image.memory.read(0x200, 2), Some(vec![7, 8]));
+        assert_eq!(image.memory.read(0x100, 1), Some(vec![0]));
+        assert_eq!(
+            image.give(Segment::new(0x102, Contents::Data(vec![1; 4]))),
+            Err(LoadError::Layout(Layout::Overlap {
+                first: 0x100,
+                second: 0x102
+            }))
+        );
+        assert_eq!(image.memory.segments().len(), 2);
     }
 }
