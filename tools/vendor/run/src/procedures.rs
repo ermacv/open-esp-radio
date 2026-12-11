@@ -72,13 +72,13 @@ fn write(entry: &Entry<Mark>) -> Option<(Region, usize, u32)> {
 /// For each entry, the number of writes before the next write at or after
 /// it: the index of the write that entry belongs with.
 fn next_write(entries: &[Entry<Mark>]) -> Vec<usize> {
-    let mut writes = 0;
+    let mut writes: usize = 0;
     entries
         .iter()
         .map(|entry| {
             let at = writes;
             if write(entry).is_some() {
-                writes += 1;
+                writes = writes.saturating_add(1);
             }
             at
         })
@@ -120,14 +120,16 @@ fn tally(entries: &[Entry<Mark>], starts: &[usize], words: &[(Region, usize)]) -
             continue;
         };
         match entry {
-            Entry::Access(access) if access.direction == Direction::Write => tally.writes += 1,
+            Entry::Access(access) if access.direction == Direction::Write => {
+                tally.writes = tally.writes.saturating_add(1)
+            }
             Entry::Access(access) => {
-                tally.reads += 1;
+                tally.reads = tally.reads.saturating_add(1);
                 if words.contains(&(access.region, access.offset)) {
-                    tally.polled_word_reads += 1;
+                    tally.polled_word_reads = tally.polled_word_reads.saturating_add(1);
                 }
             }
-            Entry::Mark(Mark::PollBegan) => tally.polls += 1,
+            Entry::Mark(Mark::PollBegan) => tally.polls = tally.polls.saturating_add(1),
             Entry::Mark(_) => {}
         }
     }
@@ -136,9 +138,12 @@ fn tally(entries: &[Entry<Mark>], starts: &[usize], words: &[(Region, usize)]) -
             continue;
         };
         match viewed.entry {
-            Planed::Time(Time::Hold(micros)) => *tally.holds.entry(micros).or_default() += 1,
+            Planed::Time(Time::Hold(micros)) => {
+                let count = tally.holds.entry(micros).or_default();
+                *count = count.saturating_add(1);
+            }
             Planed::Time(Time::Wait { .. }) => {
-                tally.waits += 1;
+                tally.waits = tally.waits.saturating_add(1);
                 tally.samples = tally.samples.saturating_add(viewed.samples);
             }
             Planed::Time(_) | Planed::Access(_) => {}
@@ -154,14 +159,14 @@ pub fn split(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> Procedures {
     // its call's mark.
     let mut starts = vec![0];
     let mut called = vec![None];
-    let mut writes = 0;
+    let mut writes: usize = 0;
     for entry in vendor {
         match entry {
             Entry::Mark(Mark::Called(target)) => {
                 starts.push(writes);
                 called.push(Some(*target));
             }
-            entry if write(entry).is_some() => writes += 1,
+            entry if write(entry).is_some() => writes = writes.saturating_add(1),
             _ => {}
         }
     }

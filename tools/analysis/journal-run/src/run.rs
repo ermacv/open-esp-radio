@@ -217,17 +217,15 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
             // marked function links a return into it and leaves it; the
             // callee's own jumps keep that return, and its calls link
             // another. A transfer back into the function ends the callee.
-            let back = registers.get(Reg::RA);
-            if (start..end).contains(&target) {
-                self.marked_return = None;
-            } else if let Some(back) = back
-                && (start..end).contains(&back)
-                && self.marked_return != Some(back)
-            {
-                self.marked_return = Some(back);
-                self.flush();
-                self.waited = None;
-                self.mark(Mark::Called(target));
+            match registers.get(Reg::RA) {
+                _ if (start..end).contains(&target) => self.marked_return = None,
+                Some(back) if (start..end).contains(&back) && self.marked_return != Some(back) => {
+                    self.marked_return = Some(back);
+                    self.flush();
+                    self.waited = None;
+                    self.mark(Mark::Called(target));
+                }
+                _ => {}
             }
         }
         if let Some(&(_, answer)) = self.calls.answered.iter().find(|&&(at, _)| at == target) {
