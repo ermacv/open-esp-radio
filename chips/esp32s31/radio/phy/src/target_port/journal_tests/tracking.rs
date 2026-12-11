@@ -1496,6 +1496,7 @@ fn vendor_rfpll<A: Answers>(
 /// reference.
 #[test]
 fn the_rfpll_corrects_in_the_vendor_order() {
+    use oer_portable_clock::Clock;
     let mut ours = None;
     let mut vendor = None;
     let difference = oer_tools_test_journal::compare_runs(
@@ -1505,9 +1506,10 @@ fn the_rfpll_corrects_in_the_vendor_order() {
                 log,
                 rfpll_due,
                 async |timer, hardware, grant, state| {
-                    crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                    let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
                         timer, hardware, grant, state, DUE,
-                    )
+                    );
+                    (answer, timer.now())
                 },
             ));
         },
@@ -1515,7 +1517,9 @@ fn the_rfpll_corrects_in_the_vendor_order() {
             vendor = Some(over(
                 log,
                 rfpll_due,
-                async |timer, hardware, grant, state| vendor_rfpll(timer, hardware, grant, state),
+                async |timer, hardware, grant, state| {
+                    (vendor_rfpll(timer, hardware, grant, state), timer.now())
+                },
             ));
         },
     );
@@ -1523,10 +1527,13 @@ fn the_rfpll_corrects_in_the_vendor_order() {
     let (Some(ours), Some(vendor)) = (ours, vendor) else {
         panic!("both ran")
     };
-    assert_eq!(ours.answer, Ok(true));
+    let ((answer, ended), (delta, vendor_ended)) = (ours.answer, vendor.answer);
+    assert_eq!(answer, Ok(true));
+    // The settles too: the journal holds no time, the run's end does.
+    assert_eq!(ended, vendor_ended);
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(ours.edges.len(), 2);
-    assert_eq!(vendor.answer, Ok(-1), "the memory's correction ran");
+    assert_eq!(delta, Ok(-1), "the memory's correction ran");
     assert_eq!(
         ours.state
             .rfpll_tracking_request(None)
