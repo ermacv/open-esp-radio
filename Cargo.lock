@@ -2706,6 +2706,10 @@ dependencies = [
 [[package]]
 name = "oer-tools-analysis-search-replay"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "oer-tools-chip-profile"

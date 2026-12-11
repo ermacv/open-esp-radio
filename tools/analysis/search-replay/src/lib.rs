@@ -28,9 +28,12 @@
     )
 )]
 
+pub mod board;
 pub mod compare;
 pub mod golden;
 pub mod parabola;
+pub mod record;
+pub mod replay;
 pub mod step;
 pub mod synthetic;
 
@@ -67,9 +70,10 @@ impl Component {
     }
 }
 
-/// The power read at a word, as a search averages it.
+/// The power read at a word, as a search averages it, while the search
+/// moves `component`.
 pub trait Measure {
-    fn measure(&mut self, word: Word) -> u16;
+    fn measure(&mut self, component: Component, word: Word) -> u16;
 }
 
 /// A measurement that counts what is asked of it.
@@ -88,9 +92,9 @@ impl<'m, M: Measure> Counted<'m, M> {
 }
 
 impl<M: Measure> Measure for Counted<'_, M> {
-    fn measure(&mut self, word: Word) -> u16 {
+    fn measure(&mut self, component: Component, word: Word) -> u16 {
         self.measurements = self.measurements.saturating_add(1);
-        self.measure.measure(word)
+        self.measure.measure(component, word)
     }
 }
 

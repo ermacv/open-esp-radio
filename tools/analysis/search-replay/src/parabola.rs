@@ -17,6 +17,11 @@ pub enum Points {
 }
 
 impl Points {
+    /// How many points a fit measures.
+    pub const fn count(self) -> usize {
+        self.offsets().len()
+    }
+
     /// The offsets of the points, in units of the spacing.
     const fn offsets(self) -> &'static [i32] {
         match self {
@@ -59,7 +64,7 @@ fn fit(
         let mut readings = Vec::new();
         for &offset in points.offsets() {
             let code = code_at(centre, offset, spacing);
-            let power = measure.measure(component.with(working, code));
+            let power = measure.measure(component, component.with(working, code));
             least = least.min((power, code));
             readings.push((offset, i64::from(power)));
         }

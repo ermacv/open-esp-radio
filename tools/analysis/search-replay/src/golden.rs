@@ -23,9 +23,9 @@ pub fn search(measure: &mut impl Measure, start: Word, reach: u16) -> Word {
         let centre = component.of(start);
         let mut read = BTreeMap::new();
         let mut power = |code: u16, measure: &mut _| -> u16 {
-            *read
-                .entry(code)
-                .or_insert_with(|| Measure::measure(measure, component.with(working, code)))
+            *read.entry(code).or_insert_with(|| {
+                Measure::measure(measure, component, component.with(working, code))
+            })
         };
         let mut low = centre.saturating_sub(reach);
         let mut high = centre.saturating_add(reach);

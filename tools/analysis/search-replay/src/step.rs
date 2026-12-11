@@ -38,10 +38,14 @@ pub fn scan(measure: &mut impl Measure, start: Word) -> Word {
         let mut up = STEP;
         let mut down = STEP;
         for _ in 0..PRECHECKS {
-            let positive =
-                measure.measure(component.with(working, base.wrapping_add(u16::from(up))));
-            let negative =
-                measure.measure(component.with(working, base.wrapping_sub(u16::from(down))));
+            let positive = measure.measure(
+                component,
+                component.with(working, base.wrapping_add(u16::from(up))),
+            );
+            let negative = measure.measure(
+                component,
+                component.with(working, base.wrapping_sub(u16::from(down))),
+            );
             if negative.wrapping_add(IMBALANCE) < positive {
                 up = up.wrapping_sub(NARROWING);
             } else if negative > positive.wrapping_add(IMBALANCE) {
@@ -64,7 +68,7 @@ pub fn scan(measure: &mut impl Measure, start: Word) -> Word {
                         .wrapping_sub(u16::from(offset))
                 };
                 working = component.with(working, code);
-                let sample = measure.measure(working);
+                let sample = measure.measure(component, working);
                 samples.push(sample);
                 least = least.min(sample);
                 if (offset >= LEAST_POINTS && sample > least.wrapping_add(RISE))

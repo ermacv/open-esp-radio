@@ -2,7 +2,7 @@
 //! distance from it, read through noise as a search reads a power: the
 //! mean of two conversions, each with its own noise.
 
-use crate::{Measure, Word};
+use crate::{Component, Measure, Word};
 
 /// A quadratic bowl with noise.
 pub struct Bowl {
@@ -64,7 +64,9 @@ impl Bowl {
 }
 
 impl Measure for Bowl {
-    fn measure(&mut self, word: Word) -> u16 {
+    /// A bowl is one surface: its power does not depend on which
+    /// component a search moves.
+    fn measure(&mut self, _: Component, word: Word) -> u16 {
         let power = self.power(word);
         let first = power.saturating_add(self.noise()).max(0);
         let second = power.saturating_add(self.noise()).max(0);
