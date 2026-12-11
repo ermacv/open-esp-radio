@@ -3349,7 +3349,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-radio-phy",
  "oer-portable-mmio",
  "oer-portable-settle",

@@ -11,7 +11,6 @@ use oer_chips_esp32s31_hal::radio::phy::{
     i2c::{Address, analog_i2c},
     registers::journal::{HostIdle, RadioMemories},
 };
-use oer_chips_esp32s31_pac::instances;
 use oer_tools_analysis_journal_run::{
     image::{Image, LoadError},
     planes::Mark,
@@ -109,7 +108,7 @@ impl AnalogSpace for Settled {
 /// address: on the journal, reading zero, a block never programmed. The
 /// address is a per-chip value; the run keeps what it read and compares
 /// nothing that follows from it.
-const EFUSE: Region = Region::new("efuse", instances::efuse::BASE, instances::efuse::SIZE);
+const EFUSE: Region = oer_chips_esp32s31_hal::regions::efuse::REGION;
 
 /// The models' type.
 pub type Devices = PhyDevices<AsWritten, Settled>;
