@@ -81,7 +81,8 @@ encoding, as `--isa` and a pin's record take it; each extension with its
 number of encodings and its first sites (member, function, place,
 encoding); and each undefined encoding apart. The census draws no
 conclusion: an extension a few encodings need, in a function where data may
-lie, is the reader's to judge by its count. The JSON document
+lie, is the reader's to judge by its count. A Zcmt table jump read by the base alone
+is no instruction the decoder names: the census counts it as undefined. The JSON document
 (`{"analysis_resources":{...},"inputs":[...],"sets":[...]}`) gives the same:
 `declared` null for a file that declares none, `read` either the set's
 encodings outside it or `census`, and each input's `census` or null.
