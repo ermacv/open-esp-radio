@@ -21,12 +21,16 @@ use std::{
 
 /// Every pinned vendor binary of `chip`, in pin order. Firmware outputs are
 /// applications linked from these binaries, and sources are not code.
-/// The pinned vendor binaries of `chip`, and the ISA string their records
+/// The pinned vendor binaries of a chip, and the ISA string their records
 /// read one that declares no architecture by.
-fn inputs(
-    ctx: &Checkout,
-    chip: &str,
-) -> Result<(Vec<inventory::uses::Input>, Vec<Executable>, Option<String>)> {
+struct Binaries {
+    inputs: Vec<inventory::uses::Input>,
+    executables: Vec<Executable>,
+    isa: Option<String>,
+}
+
+/// The pinned vendor binaries of `chip`.
+fn inputs(ctx: &Checkout, chip: &str) -> Result<Binaries> {
     let mut inputs = Vec::new();
     let mut executables = Vec::new();
     let mut kept = Vec::new();
@@ -50,20 +54,27 @@ fn inputs(
         return Err(format!("no pinned vendor binary for {chip}").into());
     }
     let isa = oer_tools_pins_artifacts::artifacts::undeclared_isa(&kept)?.map(str::to_owned);
-    Ok((inputs, executables, isa))
+    Ok(Binaries {
+        inputs,
+        executables,
+        isa,
+    })
 }
 
 /// Analyze typed accesses and fold them into words as each record arrives.
 fn accesses(
     chip: &str,
     signatures: &oer_tools_analysis_blobray_application::signatures::Signatures,
-    inputs: &[inventory::uses::Input],
-    executables: &[Executable],
+    binaries: &Binaries,
     regions: &[Region],
     declared: &std::collections::BTreeMap<u32, inventory::DeclaredWord>,
     arrays: &[Vec<u32>],
-    isa: Option<&str>,
 ) -> Result<(inventory::uses::Report, AnalysisResources)> {
+    let Binaries {
+        inputs,
+        executables,
+        isa,
+    } = binaries;
     eprintln!(
         "register-inventory: analyzing every function of {} vendor binaries",
         inputs.len()
@@ -81,7 +92,7 @@ fn accesses(
         read_only: &[],
         declarations: &[],
         call_results: &[],
-        undeclared: oer_tools_analysis_blobray_application::sets::undeclared(isa)?,
+        undeclared: oer_tools_analysis_blobray_application::sets::undeclared(isa.as_deref())?,
     };
     let ranges: Vec<_> = regions
         .iter()
@@ -124,7 +135,7 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
     oer_tools_pins_artifacts::artifacts::project::Project::new(&ctx.root, chip)?;
     let directory = output.unwrap_or_else(|| ctx.root.join("target/register-inventory").join(chip));
     fs::create_dir_all(&directory)?;
-    let (inputs, executables, isa) = inputs(ctx, chip)?;
+    let binaries = inputs(ctx, chip)?;
     let (registers, regions) = inventory::model(&ctx.root, chip)?;
     let signatures = oer_tools_analysis_blobray_application::signatures::Signatures::parse(
         &fs::read_to_string(ctx.root.join(inventory::uses::signatures_file(chip)))?,
@@ -132,12 +143,10 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
     let (mut report, resources) = accesses(
         chip,
         &signatures,
-        &inputs,
-        &executables,
+        &binaries,
         &regions,
         &inventory::declared_words(&registers),
         &inventory::arrays(&registers),
-        isa.as_deref(),
     )?;
     let cited: BTreeSet<inventory::Function> =
         oer_tools_pins_artifacts::provenance::registered(&ctx.root, chip)?

@@ -31,7 +31,14 @@ fn scan(code: Vec<Code>, entry: &str, top: u32) -> std::result::Result<(), Strin
     let bytes = executable(&code, &[]);
     let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
     let address = elf.address(entry).unwrap() as u32;
-    installs_stack_pointer(&elf, crate::every_decoded(), address, top, 0, &mut Default::default())
+    installs_stack_pointer(
+        &elf,
+        crate::every_decoded(),
+        address,
+        top,
+        0,
+        &mut Default::default(),
+    )
 }
 
 #[test]

@@ -13,7 +13,7 @@ pub fn read_as_every() -> oer_tools_analysis_blobray_application::sets::Undeclar
     oer_tools_analysis_blobray_application::sets::undeclared(Some(
         "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
     ))
-    .expect("the string declares a set")
+    .unwrap()
 }
 
 #[allow(dead_code)]
