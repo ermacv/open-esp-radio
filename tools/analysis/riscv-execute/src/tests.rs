@@ -1865,6 +1865,13 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             ),
         ),
         (
+            // A wait stops by name: no interrupt comes on this machine.
+            "wfi",
+            0x1050_0073_u32.to_le_bytes().to_vec(),
+            &[],
+            (CODE, Stop::Wfi, 0),
+        ),
+        (
             "a register nobody set",
             encode(&[Instruction::I(Base::Add {
                 dest: A0,

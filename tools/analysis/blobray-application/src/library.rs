@@ -13,6 +13,8 @@ mod queries;
 #[cfg(test)]
 mod selection_tests;
 mod summaries;
+#[cfg(test)]
+mod wait_tests;
 pub use queries::{
     CallerResult, CallersSummary, FieldSummary, FunctionResult, ParameterOrigins,
     ParameterQuestion, QuerySummary, call_arguments, callers, field_accesses, parameter_origins,

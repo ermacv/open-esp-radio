@@ -33,7 +33,12 @@ impl Files for HostFiles {
 }
 
 impl Inputs<PathBinding> for HostFiles {
+    /// A path names no set: its input is read by `--isa`, or counted.
     fn resolve(&mut self, PathBinding { role, path }: PathBinding) -> Result<Input> {
-        Ok(Input { role, path })
+        Ok(Input {
+            role,
+            path,
+            isa: None,
+        })
     }
 }

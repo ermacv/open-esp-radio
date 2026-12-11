@@ -75,17 +75,25 @@ impl RiscvDecoder {
     /// when they lift to supported integer operations. This classification
     /// does not imply that all semantic effects are known.
     pub fn is_base(self, bytes: &[u8]) -> bool {
-        // `unimp` and a trap return are of no extension either: their flows
-        // tell them from the base.
-        self.instruction(bytes).is_some_and(|(instruction, _)| {
-            matches!(
-                instruction.extension(),
-                None | Some(Extension::M | Extension::A)
-            ) && !matches!(
-                instruction.flow(),
-                Flow::Trap(Trap::Illegal) | Flow::TrapReturn(_)
-            )
-        })
+        // `unimp`, a trap return and `wfi` are of no extension either: they
+        // are named apart from the base.
+        self.instruction(bytes)
+            .is_some_and(|(instruction, _)| match instruction {
+                Instruction::Unimp | Instruction::TrapReturn(_) | Instruction::Wfi => false,
+                Instruction::I(_)
+                | Instruction::M(_)
+                | Instruction::A(_)
+                | Instruction::F(_)
+                | Instruction::Zicsr(_)
+                | Instruction::Zba(_)
+                | Instruction::Zbb(_)
+                | Instruction::Zbs(_)
+                | Instruction::Zcmp(_)
+                | Instruction::Zifencei => matches!(
+                    instruction.extension(),
+                    None | Some(Extension::M | Extension::A)
+                ),
+            })
     }
 }
 
@@ -93,12 +101,10 @@ impl FunctionDecoder for RiscvDecoder {
     fn unsupported_flow(&self, bytes: &[u8]) -> UnsupportedFlow {
         // ISA structure only, not CSR/privileged execution support. Zicsr:
         // https://docs.riscv.org/reference/isa/unpriv/zicsr.html
-        // The trap returns are decoded ([`InstructionFlow::TrapReturn`]).
+        // The trap returns and `wfi` are decoded.
         if let Ok(raw) = <[u8; 4]>::try_from(bytes) {
             let word = u32::from_le_bytes(raw);
-            if word == 0x10500073
-                || ((word & 0x7f) == 0x73 && matches!((word >> 12) & 7, 1 | 2 | 3 | 5 | 6 | 7))
-            {
+            if (word & 0x7f) == 0x73 && matches!((word >> 12) & 7, 1 | 2 | 3 | 5 | 6 | 7) {
                 return UnsupportedFlow::NonControl;
             }
             if matches!(
@@ -395,7 +401,7 @@ mod semantics;
 /// The structural decoder can identify a non-control instruction even when
 /// its integer effects are unsupported. Visit its continuation, with every
 /// value killed by `Unsupported`, rather than silently losing an incoming
-/// edge (for example the executor loop's `wfi`).
+/// edge (for example a CSR access outside the file's set).
 pub struct StructuralRiscvDecoder(pub RiscvDecoder);
 impl FunctionDecoder for StructuralRiscvDecoder {
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {

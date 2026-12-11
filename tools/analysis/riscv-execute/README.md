@@ -72,6 +72,9 @@ Nothing is guessed. The run stops at:
   length);
 - `ecall` and `ebreak` (`Trap`), whose meaning is a trap, which this machine,
   one hart, does not have;
+- a trap return (`TrapReturn`), with no privileged state to return to;
+- `wfi` (`Wfi`), by name: a wait for an interrupt, which this machine has
+  none of, so it does not go on as if one came;
 - the step budget.
 
 `fence` changes nothing: one hart's bus sees each access in program order.

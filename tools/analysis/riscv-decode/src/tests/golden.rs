@@ -477,8 +477,8 @@ const MAJORS_HELD: [Digest; 10] = [
         structure: 0x18b8_2e47_ba1a_e405,
     },
     Digest {
-        text: 0x1916_86ae_781c_1cc2,
-        structure: 0xd851_cc93_b734_e412,
+        text: 0xd0c7_21ab_65fc_7a0e,
+        structure: 0x4e9d_7356_2f0d_fa9e,
     },
     Digest {
         text: 0x1f1f_5a84_c386_e8b3,

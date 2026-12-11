@@ -35,6 +35,9 @@ pub struct Census {
     /// The smallest set that reads every counted encoding, as `--isa` and
     /// a pin's record write it.
     pub smallest: String,
+    /// The names of the set the input is given that the smallest set does
+    /// not hold: none needs them. None where it is given none, or none wider.
+    pub unneeded: Vec<String>,
     /// Each extension an encoding needs, in the decoder's order.
     pub extensions: Vec<Need>,
     /// Each encoding no extension the decoder decodes defines.
@@ -92,6 +95,9 @@ pub enum Read {
     Set { outside: Vec<Outside> },
     /// It declares none and is given none: counted in its input's census.
     Census,
+    /// It declares none and is read by the set its input is given, each
+    /// encoding outside it listed, and counted in its input's census too.
+    SetAndCensus { outside: Vec<Outside> },
 }
 
 /// An encoding of a function that the set the file is read by does not
@@ -121,7 +127,8 @@ pub enum Needs {
 
 /// The sets of `inputs`' files, a file that declares none read as its
 /// input says ([`Executable::undeclared`]), or counted where its input
-/// gives no set.
+/// gives no set. Every file that declares none is counted, beside the set
+/// its input gives it where it is given one.
 ///
 /// # Errors
 ///
@@ -185,11 +192,18 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
             }
         }
         // A census of an input none of whose files was counted is none.
-        let counted = files.iter().any(|file| file.read == Read::Census);
+        let counted = files.iter().any(|file| match file.read {
+            Read::Census | Read::SetAndCensus { .. } => true,
+            Read::Set { .. } => false,
+        });
         sets.push(InputSets {
             input,
             files,
-            census: counted.then(|| book.census()),
+            census: if counted {
+                Some(book.census(executable.undeclared())?)
+            } else {
+                None
+            },
         });
     }
     Ok(sets)
@@ -237,6 +251,9 @@ fn file_sets(
             ));
         }
     };
+    // Its code is counted where it declares no set, whatever set it is
+    // read by; a declared file is not.
+    let counted = declared.is_none();
     let mut outside = Vec::new();
     for symbol in file.symbols() {
         let Place::InSection { section, offset } = symbol.place else {
@@ -256,16 +273,15 @@ fn file_sets(
         let Some(code) = header.data.get(start..end) else {
             continue;
         };
-        sweep(
-            code,
-            set.unwrap_or(Extensions::EMPTY),
-            &mut |at, encoding, length, needs, c| {
-                c.checkpoint(1)?;
-                let address = address(section, offset.wrapping_add(at as u64))?;
-                match set {
-                    Some(_) => outside.push(Outside {
+        if let Some(set) = set {
+            sweep(
+                code,
+                set,
+                &mut |at, encoding, length, needs, c| {
+                    c.checkpoint(1)?;
+                    outside.push(Outside {
                         function: symbol.name.to_owned(),
-                        address,
+                        address: address(section, offset.wrapping_add(at as u64))?,
                         encoding,
                         length,
                         needs: match needs {
@@ -274,30 +290,42 @@ fn file_sets(
                             },
                             Found::Undefined => Needs::Undefined,
                         },
-                    }),
-                    None => book.count(
+                    });
+                    Ok(())
+                },
+                control,
+            )?;
+        }
+        if counted {
+            sweep(
+                code,
+                Extensions::EMPTY,
+                &mut |at, encoding, length, needs, c| {
+                    c.checkpoint(1)?;
+                    book.count(
                         needs,
                         Site {
                             member: member.clone(),
                             function: symbol.name.to_owned(),
-                            address,
+                            address: address(section, offset.wrapping_add(at as u64))?,
                             encoding,
                             length,
                         },
-                    ),
-                }
-                Ok(())
-            },
-            control,
-        )?;
+                    );
+                    Ok(())
+                },
+                control,
+            )?;
+        }
     }
     Ok(FileSets {
         member,
         declared: declared.map(str::to_owned),
         not_decoded,
-        read: match set {
-            Some(_) => Read::Set { outside },
-            None => Read::Census,
+        read: match (set, counted) {
+            (Some(_), false) => Read::Set { outside },
+            (Some(_), true) => Read::SetAndCensus { outside },
+            (None, _) => Read::Census,
         },
     })
 }
@@ -335,12 +363,36 @@ impl Book {
         }
     }
 
-    fn census(self) -> Census {
+    /// The census, with the names of the set `undeclared` gives that the
+    /// smallest set does not hold.
+    ///
+    /// # Errors
+    ///
+    /// `Invariant`: the smallest set's string does not read back (the
+    /// decoder's `IsaString` test holds that it does).
+    fn census(self, undeclared: &Undeclared) -> Result<Census> {
         let smallest = self.needs.keys().fold(Extensions::EMPTY, |set, extension| {
             set.union(extension.set())
         });
-        Census {
-            smallest: IsaString(smallest).to_string(),
+        let written = IsaString(smallest).to_string();
+        // The smallest set as its string reads back, with what its names
+        // imply (F's Zicsr): a given name it holds is needed.
+        let read_back = match FileSet::read(Some(&written)) {
+            Ok(FileSet::Declared(declared)) => declared.set,
+            Ok(FileSet::Undeclared) | Err(_) => {
+                return Err(Error::new(
+                    ErrorCode::Invariant,
+                    format!("the census's set {written} does not read back"),
+                ));
+            }
+        };
+        let unneeded = match undeclared {
+            Undeclared::ReadAs { set, .. } => names(set.without(read_back)),
+            Undeclared::Refused => Vec::new(),
+        };
+        Ok(Census {
+            smallest: written,
+            unneeded,
             extensions: self
                 .needs
                 .into_iter()
@@ -351,7 +403,7 @@ impl Book {
                 })
                 .collect(),
             undefined: self.undefined,
-        }
+        })
     }
 }
 

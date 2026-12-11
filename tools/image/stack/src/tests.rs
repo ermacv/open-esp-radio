@@ -1209,7 +1209,8 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
         assert_eq!(bound.partial, 16);
         assert_eq!(bound.unresolved, [(TEXT + 8, Reason::Undecoded)]);
     }
-    // The words known to transfer no control keep the number.
+    // Decoded words that transfer no control keep the number: `wfi` is the
+    // decoder's, as `fence.i` and `mret` are.
     for word in [WFI, FENCE_I, MRET] {
         let bound = analyze(&holding(word), &[], &[])
             .unwrap()

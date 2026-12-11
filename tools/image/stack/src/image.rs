@@ -422,7 +422,7 @@ pub(crate) type Observe<'a> =
 /// before the load is its depth, and where the exit goes is not claimed.
 fn hands_back(code: &[u8], start: u32, first: u64, set: Extensions) -> bool {
     use oer_tools_analysis_riscv_decode::{
-        Access, AccessKind, Flow, Memory, Reg, Register, decode,
+        Access, AccessKind, Flow, Instruction, Memory, Reg, Register, decode,
     };
     let sp = Reg::SP;
     let Some(mut offset) = first
@@ -454,6 +454,9 @@ fn hands_back(code: &[u8], start: u32, first: u64, set: Extensions) -> bool {
                 // over: not this way out.
                 Flow::Return { .. } => return memory == Memory::None,
                 Flow::Next => match instruction {
+                    // A wait goes on at the next instruction: no part of
+                    // the way out.
+                    Instruction::Wfi => return false,
                     _ if instruction.csr().is_some() => {}
                     // A base access (in `Next`, the forms of no extension
                     // are the base's) away from the stack handed over.

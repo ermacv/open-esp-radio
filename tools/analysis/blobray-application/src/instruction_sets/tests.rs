@@ -139,7 +139,7 @@ fn a_file_that_declares_the_extension_has_none_outside() {
 }
 
 #[test]
-fn an_undeclared_file_given_a_set_is_read_by_it() {
+fn an_undeclared_file_given_a_set_is_read_by_it_and_counted() {
     let file = one(
         object(&[ADDI, FCVT, RET], None),
         crate::sets::undeclared(Some("rv32imc")).unwrap(),
@@ -147,7 +147,7 @@ fn an_undeclared_file_given_a_set_is_read_by_it() {
     assert_eq!(file.declared, None);
     assert_eq!(
         file.read,
-        Read::Set {
+        Read::SetAndCensus {
             outside: vec![fcvt_at(4)]
         }
     );
@@ -237,11 +237,11 @@ fn two_undeclared_inputs_are_each_read_by_their_own_set_in_one_run() {
         [
             (
                 0,
-                Read::Set {
+                Read::SetAndCensus {
                     outside: vec![fcvt_at(4)]
                 }
             ),
-            (1, Read::Set { outside: vec![] }),
+            (1, Read::SetAndCensus { outside: vec![] }),
             (2, Read::Set { outside: vec![] }),
         ]
     );
@@ -270,6 +270,7 @@ fn an_undeclared_file_given_no_set_is_counted_by_the_base() {
         input.census,
         Some(Census {
             smallest: "rv32imf".into(),
+            unneeded: vec![],
             extensions: vec![
                 Need {
                     extension: "m".into(),
@@ -326,23 +327,70 @@ fn a_census_sums_the_counted_members_and_names_each_site_s_member() {
 }
 
 #[test]
-fn an_input_with_no_counted_file_has_no_census() {
+fn a_declared_input_has_no_census_and_an_undeclared_one_always_has() {
     let declared = sets(object(&[MUL, RET], Some("rv32im")), Undeclared::Refused).unwrap();
     assert_eq!(declared[0].census, None);
-    let given = sets(
-        object(&[MUL, RET], None),
-        crate::sets::undeclared(Some("rv32im")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(given[0].census, None);
     // A counted file of the base alone needs nothing.
     let base = sets(object(&[ADDI, RET], None), Undeclared::Refused).unwrap();
     assert_eq!(
         base[0].census,
         Some(Census {
             smallest: "rv32i".into(),
+            unneeded: vec![],
             extensions: vec![],
             undefined: vec![],
         })
     );
+}
+
+#[test]
+fn a_given_set_wider_than_the_code_names_what_no_encoding_needs() {
+    // Read as rv32imafc, the code (32-bit words alone) needs rv32im: A, F,
+    // C and the Zicsr F implies are given and needed by none.
+    let inputs = instruction_sets(
+        &[
+            Executable::reading(
+                object(&[ADDI, MUL, RET], None),
+                crate::sets::undeclared(Some("rv32imafc")).unwrap(),
+            ),
+            Executable::new(object(&[MUL, FCVT, RET], Some("rv32imafc"))),
+        ],
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
+    assert_eq!(
+        inputs[0].files[0].read,
+        Read::SetAndCensus { outside: vec![] }
+    );
+    assert_eq!(
+        inputs[0].census,
+        Some(Census {
+            smallest: "rv32im".into(),
+            unneeded: vec!["a".into(), "f".into(), "c".into(), "zicsr".into()],
+            extensions: vec![Need {
+                extension: "m".into(),
+                encodings: 1,
+                first: vec![site(None, 4, MUL)],
+            }],
+            undefined: vec![],
+        })
+    );
+    // A declared file is not counted.
+    assert_eq!(inputs[1].files[0].read, Read::Set { outside: vec![] });
+    assert_eq!(inputs[1].census, None);
+}
+
+#[test]
+fn a_given_set_the_code_needs_whole_names_nothing_unneeded() {
+    // `rv32imf` is what F's encoding and M's need; the Zicsr F implies
+    // is held by the smallest set as it reads back.
+    let input = sets(
+        object(&[MUL, FCVT, RET], None),
+        crate::sets::undeclared(Some("rv32imf")).unwrap(),
+    )
+    .unwrap()
+    .remove(0);
+    let census = input.census.unwrap();
+    assert_eq!(census.smallest, "rv32imf");
+    assert_eq!(census.unneeded, Vec::<String>::new());
 }

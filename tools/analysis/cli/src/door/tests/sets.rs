@@ -46,7 +46,10 @@ fn an_undeclared_file_is_read_as_the_isa_given_and_its_float_named() {
     );
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
-        "phy: undeclared, read as rv32imc\n  outside: 0x00000004 f: 0xd0057553 needs f\n"
+        "phy: undeclared, read as rv32imc\n  outside: 0x00000004 f: 0xd0057553 needs f\n\
+         phy: census, the smallest set: --isa phy=rv32if\n  \
+         given and needed by no encoding: m, c\n  \
+         f: 1 encodings; first: phy::f 0x00000004 0xd0057553\n"
     );
     let json = blobray(
         &[
@@ -71,7 +74,7 @@ fn an_undeclared_file_is_read_as_the_isa_given_and_its_float_named() {
                 "member": null,
                 "declared": null,
                 "not_decoded": [],
-                "read": {"kind": "set", "outside": [{
+                "read": {"kind": "set-and-census", "outside": [{
                     "function": "f",
                     "address": 4,
                     "encoding": 0xd005_7553u32,
@@ -79,7 +82,22 @@ fn an_undeclared_file_is_read_as_the_isa_given_and_its_float_named() {
                     "needs": {"kind": "extensions", "names": ["f"]},
                 }]},
             }],
-            "census": null,
+            "census": {
+                "smallest": "rv32if",
+                "unneeded": ["m", "c"],
+                "extensions": [{
+                    "extension": "f",
+                    "encodings": 1,
+                    "first": [{
+                        "member": null,
+                        "function": "f",
+                        "address": 4,
+                        "encoding": 0xd005_7553u32,
+                        "length": 4,
+                    }],
+                }],
+                "undefined": [],
+            },
         }])
     );
     assert_eq!(document["inputs"][0]["role"], "phy");
@@ -176,7 +194,13 @@ fn two_undeclared_inputs_are_read_by_their_own_sets_in_one_run() {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "phy: undeclared, read as rv32imc\n  outside: 0x00000004 f: 0xd0057553 needs f\n\
-         ble: undeclared, read as rv32imfc\n"
+         phy: census, the smallest set: --isa phy=rv32if\n  \
+         given and needed by no encoding: m, c\n  \
+         f: 1 encodings; first: phy::f 0x00000004 0xd0057553\n\
+         ble: undeclared, read as rv32imfc\n\
+         ble: census, the smallest set: --isa ble=rv32if\n  \
+         given and needed by no encoding: m, c\n  \
+         f: 1 encodings; first: ble::f 0x00000004 0xd0057553\n"
     );
 }
 
@@ -220,7 +244,10 @@ fn a_binding_that_names_a_set_reads_its_input_by_it() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "phy: undeclared, read as rv32imc\n  outside: 0x00000004 f: 0xd0057553 needs f\n"
+        "phy: undeclared, read as rv32imc\n  outside: 0x00000004 f: 0xd0057553 needs f\n\
+         phy: census, the smallest set: --isa phy=rv32if\n  \
+         given and needed by no encoding: m, c\n  \
+         f: 1 encodings; first: phy::f 0x00000004 0xd0057553\n"
     );
     // The same string given again is the same reading.
     let again = blobray_bound(

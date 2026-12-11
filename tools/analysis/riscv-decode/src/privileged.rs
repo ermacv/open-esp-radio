@@ -1,5 +1,5 @@
-//! The returns from a trap: privileged instructions, which need no
-//! unprivileged extension.
+//! The privileged instructions this crate decodes, which need no
+//! unprivileged extension: the returns from a trap, and `wfi`.
 use crate::{Extensions, Instruction};
 use core::fmt;
 
@@ -14,19 +14,22 @@ pub enum TrapReturn {
     Debug,
 }
 
-/// The trap return `word` encodes, if it is one.
+/// The privileged instruction `word` encodes, if it is one.
 ///
 /// SOURCE: the privileged ISA, "Trap-Return Instructions": MRET and SRET
 /// are SYSTEM with funct3 PRIV and rd and rs1 zero, funct12 0x302 and
-/// 0x102; the debug specification, "Debug Mode": DRET is funct12 0x7b2.
+/// 0x102; the debug specification, "Debug Mode": DRET is funct12 0x7b2;
+/// the privileged ISA, "Wait for Interrupt": WFI is SYSTEM with funct3
+/// PRIV, funct12 0x105 and rd and rs1 zero.
 pub(crate) fn word(word: u32) -> Option<(Instruction, Extensions)> {
-    let trap_return = match word {
-        0x3020_0073 => TrapReturn::Machine,
-        0x1020_0073 => TrapReturn::Supervisor,
-        0x7b20_0073 => TrapReturn::Debug,
+    let instruction = match word {
+        0x3020_0073 => Instruction::TrapReturn(TrapReturn::Machine),
+        0x1020_0073 => Instruction::TrapReturn(TrapReturn::Supervisor),
+        0x7b20_0073 => Instruction::TrapReturn(TrapReturn::Debug),
+        0x1050_0073 => Instruction::Wfi,
         _ => return None,
     };
-    Some((Instruction::TrapReturn(trap_return), Extensions::EMPTY))
+    Some((instruction, Extensions::EMPTY))
 }
 
 impl fmt::Display for TrapReturn {

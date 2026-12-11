@@ -1176,31 +1176,26 @@ fn instruction_sets_human(
         Some(member) => format!("{role}[{member}]: "),
         None => format!("{role}: "),
     };
-    let outside = match (&file.declared, undeclared, &file.read) {
-        (Some(declared), _, app::instruction_sets::Read::Set { outside }) => {
-            text.push_str(&format!("declared {declared}\n"));
-            outside.as_slice()
-        }
-        (
-            None,
-            app::sets::Undeclared::ReadAs { written, .. },
-            app::instruction_sets::Read::Set { outside },
-        ) => {
-            text.push_str(&format!("undeclared, read as {written}\n"));
-            outside.as_slice()
-        }
-        // Counted: its encodings are in its input's census.
-        (_, _, app::instruction_sets::Read::Census) => {
+    // The encodings outside the set the file is read by; a file counted
+    // alone has none, and every undeclared file is in its input's census.
+    let outside = match &file.read {
+        app::instruction_sets::Read::Set { outside }
+        | app::instruction_sets::Read::SetAndCensus { outside } => outside.as_slice(),
+        app::instruction_sets::Read::Census => &[][..],
+    };
+    match (&file.declared, undeclared, &file.read) {
+        (Some(declared), _, _) => text.push_str(&format!("declared {declared}\n")),
+        // Counted alone: its encodings are in its input's census.
+        (None, _, app::instruction_sets::Read::Census) => {
             text.push_str("undeclared, counted\n");
-            &[]
+        }
+        (None, app::sets::Undeclared::ReadAs { written, .. }, _) => {
+            text.push_str(&format!("undeclared, read as {written}\n"));
         }
         // The application reads a file by a set exactly where it declares
         // one or its input is given one.
-        (None, app::sets::Undeclared::Refused, app::instruction_sets::Read::Set { outside }) => {
-            text.push_str("undeclared\n");
-            outside.as_slice()
-        }
-    };
+        (None, app::sets::Undeclared::Refused, _) => text.push_str("undeclared\n"),
+    }
     if !file.not_decoded.is_empty() {
         text.push_str(&format!("  not decoded: {}\n", file.not_decoded.join(", ")));
     }
@@ -1239,6 +1234,13 @@ fn census_human(role: &str, census: &app::instruction_sets::Census) -> String {
         "{role}: census, the smallest set: --isa {role}={}\n",
         census.smallest
     );
+    // A given set wider than the code: the names no encoding needs.
+    if !census.unneeded.is_empty() {
+        text.push_str(&format!(
+            "  given and needed by no encoding: {}\n",
+            census.unneeded.join(", ")
+        ));
+    }
     for need in &census.extensions {
         text.push_str(&format!(
             "  {}: {} encodings; first: {}\n",
