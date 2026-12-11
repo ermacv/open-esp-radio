@@ -2137,7 +2137,7 @@ mod tests {
 
     #[test]
     fn an_address_of_one_scaled_index_is_an_indexed_progression() {
-        // coex_hw_timer_set: `(index + 0x2010f40) << 4`.
+        // A shifted index: `(index + 0x2010f40) << 4`.
         assert_eq!(
             indexed(vec![
                 argument(10),
@@ -2151,7 +2151,7 @@ mod tests {
                 count: None,
             })
         );
-        // mac_tx_set_mplen: a descending queue vector, `index * -0x7c + base`.
+        // A descending vector: `index * -0x7c + base`.
         assert_eq!(
             indexed(vec![
                 argument(11),
