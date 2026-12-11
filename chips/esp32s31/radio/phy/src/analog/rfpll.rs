@@ -20,7 +20,7 @@ use oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode;
 mod procedure;
 #[cfg(test)]
 pub(crate) use procedure::{
-    FREQUENCY_READY_SAMPLES, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND,
+    FREQUENCY_READY_SAMPLES, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND, TRACK_CAP_BOUND,
 };
 pub(crate) use procedure::{
     TableFrequency, set_frequency, set_table_frequency, table_frequency, track_cap,

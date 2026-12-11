@@ -47,6 +47,15 @@ use crate::{
     state::PhyState,
 };
 
+/// The channel's longest stretch nested in a caller's pair (the common
+/// branch's restore): its enter selects nothing and its leave forces
+/// again, one force of the three of [`LONGEST_STRETCH`].
+#[cfg(test)]
+pub(crate) const NESTED_STRETCH: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        LONGEST_STRETCH.as_micros() - 2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros(),
+    );
+
 /// The channel's longest stretch, the whole channel, its settles and
 /// samples at their bounds, at the outermost depth (its force's set-up,
 /// its nested pair's force again and its release, 2 µs each): the

@@ -48,6 +48,14 @@ impl PhyWifiI2cTrackingBand {
     }
 }
 
+/// The longest the band waits: its two field writes, four observation
+/// settles each.
+#[cfg(test)]
+pub(crate) const WIFI_I2C_BAND_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        2 * crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
+    );
+
 /// `phy_tx_i2c_track` as one plain function: the band of the state's
 /// temperature; on a change, the band's two fields written, then the band
 /// written in the state. Whether the band changed.
