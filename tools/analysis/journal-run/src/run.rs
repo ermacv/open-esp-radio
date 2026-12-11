@@ -212,6 +212,9 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
     }
 
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
+        CALLS.with(|calls| {
+            *calls.borrow_mut().entry(target).or_insert(0) += 1;
+        });
         if let Some((start, end)) = self.calls.marked {
             // The bus sees every transfer, its link written: a call of the
             // marked function links a return into it and leaves it; the
@@ -271,6 +274,18 @@ pub fn run<A: Answers>(
     run_on(image, image.memory.clone(), (entry, arguments), calls, log).0
 }
 
+thread_local! {
+    /// TRIAL (tasks/648, not for a PR): every call's target, counted, since
+    /// the second entry of [`run_after`] began.
+    static CALLS: core::cell::RefCell<std::collections::BTreeMap<u32, u64>> =
+        const { core::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// TRIAL (tasks/648): the calls counted, by target.
+pub fn calls_counted() -> std::collections::BTreeMap<u32, u64> {
+    CALLS.with(|calls| calls.borrow().clone())
+}
+
 /// The second of two entries run in one machine.
 pub struct Second {
     pub run: Run,
@@ -308,6 +323,7 @@ pub fn run_after<A: Answers>(
         memory = left;
     }
     let begins = log.entries().len();
+    CALLS.with(|calls| calls.borrow_mut().clear());
     let arguments = arguments(&memory);
     let (then, _) = run_on(image, memory, (second, &arguments), calls, log);
     (ran, Some(Second { run: then, begins }))

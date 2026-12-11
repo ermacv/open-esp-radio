@@ -436,6 +436,7 @@ pub(crate) fn tx_gain_memory_entry(
 /// the PAC-owned gain-memory encoder and publisher. There is no allocation,
 /// wait, indirect call, hidden state, raw pointer, or hardware-dependent loop
 /// exit.
+#[cfg_attr(not(test), expect(dead_code, reason = "tasks/648 trial"))]
 pub(crate) fn publish_phy_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
     bank: bool,
@@ -447,6 +448,31 @@ pub(crate) fn publish_phy_tx_gain_memory(
     let mut entry = Some(TxGainEntry::FIRST);
     while let Some(at) = entry {
         memory::program_gain_memory_entry(registers, tx_gain_memory_entry(image, memory_base, at));
+        entry = at.next();
+    }
+}
+
+/// TRIAL (tasks/648): [`publish_phy_tx_gain_memory`], each entry priced
+/// on `counter`.
+pub(crate) fn publish_phy_tx_gain_memory_timed<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    bank: bool,
+    image: &crate::channel::PhyWifiTxGainImage,
+) {
+    use oer_chips_esp32s31_hal::radio::phy::memory;
+    let hardware_base = memory::read_table_memory_base_index(registers);
+    let memory_base = hardware_base.wrapping_add(if bank { 32 } else { 0 });
+    let mut entry = Some(TxGainEntry::FIRST);
+    while let Some(at) = entry {
+        crate::executor::wait::timed(counter, crate::executor::wait::Op::GainMemory, || {
+            memory::program_gain_memory_entry(
+                registers,
+                tx_gain_memory_entry(image, memory_base, at),
+            );
+        });
         entry = at.next();
     }
 }

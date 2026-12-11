@@ -47,7 +47,41 @@ impl<A: Answers> SettleCounter for Counting<'_, A> {
     }
 }
 
+thread_local! {
+    /// TRIAL (tasks/648, not for a PR): our operations counted by kind.
+    static OPS: Cell<[u64; 5]> = const { Cell::new([0; 5]) };
+}
+
+/// TRIAL (tasks/648): clear the operations' counts.
+pub fn clear_ops() {
+    OPS.with(|ops| ops.set([0; 5]));
+}
+
+/// TRIAL (tasks/648): force tests, estimates, SAR conversions, bus
+/// transactions and gain memory entries counted since the last clear.
+pub fn ops() -> [u64; 5] {
+    OPS.with(Cell::get)
+}
+
 impl<A: Answers> WaitTally for Counting<'_, A> {
+    fn op(&self, op: oer_chips_esp32s31_radio_phy::executor::wait::Op, _cycles: u32) {
+        use oer_chips_esp32s31_radio_phy::executor::wait::Op;
+        let index = match op {
+            Op::Force => 0,
+            Op::Estimate => 1,
+            Op::Sar => 2,
+            Op::Bus => 3,
+            Op::GainMemory => 4,
+        };
+        OPS.with(|ops| {
+            let mut counts = ops.get();
+            if let Some(count) = counts.get_mut(index) {
+                *count += 1;
+            }
+            ops.set(counts);
+        });
+    }
+
     /// It counts, so that each poll's end is told.
     const COUNTS: bool = true;
 

@@ -438,6 +438,7 @@ pub fn compare(
                 Some(Ok(())) => {
                     begins = ours_log.entries().len();
                     ours_start = registration::state(&ours_log);
+                    crate::ours::clear_ops();
                     family.ours(&counter, hardware, &mut state)
                 }
                 Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),

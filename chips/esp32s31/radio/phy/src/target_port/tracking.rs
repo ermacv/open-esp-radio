@@ -770,7 +770,7 @@ where
     // state's places, the new rows among them, and published whole.
     let image =
         state.wifi_tracking_gain_image(state.current_wifi_channel(), state.wifi_tx_gain_base());
-    crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
+    crate::hardware::publish_phy_tx_gain_memory_timed(counter, registers, false, &image);
     if let Some(force) = PhyForceTxRxDepth::OUTERMOST.nested().leave() {
         crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
     }

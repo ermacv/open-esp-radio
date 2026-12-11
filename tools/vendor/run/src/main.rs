@@ -296,6 +296,35 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             };
             let verdict = report::registration(&mut out, &compared, &names);
             out.push_str(&format!("verdict {verdict:?}\n"));
+            // TRIAL (tasks/648): calls by function on the models.
+            let calls = oer_tools_analysis_journal_run::run::calls_counted();
+            for name in [
+                "phy_dcode_cal_init",
+                "phy_set_rx_gain_table",
+                "phy_txdc_cal_pwdet_init",
+                "phy_wifi_set_tx_gain_new",
+                "phy_pbus_force_test",
+                "phy_dc_iq_est",
+                "phy_rxdc_est_min",
+                "phy_pwdet_tone_start",
+                "phy_get_tone_sar_dout_",
+                "phy_i2c_readReg",
+                "phy_i2c_writeReg",
+                "phy_i2c_readReg_Mask",
+                "phy_i2c_writeReg_Mask",
+                "phy_write_gain_mem",
+                "phy_chip_i2c_readReg_org",
+                "phy_chip_i2c_readReg",
+                "phy_chip_i2c_writeReg",
+            ] {
+                let at = image.function(name);
+                let count = at.and_then(|at| calls.get(&at).copied());
+                out.push_str(&format!("calls {name} at {at:x?}: {count:?}\n"));
+            }
+            out.push_str(&format!(
+                "ours ops force/estimate/sar/bus/gain_mem: {:?}\n",
+                crate::ours::ops()
+            ));
             Ok((out, report::code(verdict)))
         }
     }
