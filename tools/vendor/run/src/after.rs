@@ -25,7 +25,7 @@ use oer_tools_analysis_riscv_execute::{Memory, Reg};
 
 use crate::{
     ours::{Counting, to_end},
-    registration::{self, Compared, Devices, POLLS},
+    registration::{self, Compared, Devices, POLLS, State},
 };
 
 /// An argument of a second entry, as the vendor's own call gives it.
@@ -361,6 +361,7 @@ pub fn compare(
 ) -> Compared {
     let (ours_log, memories) = registration::journal();
     let mut begins = 0;
+    let mut ours_start = State::default();
     let ours = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
@@ -368,6 +369,7 @@ pub fn compare(
             match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
                 Some(Ok(())) => {
                     begins = ours_log.entries().len();
+                    ours_start = registration::state(&ours_log);
                     family.ours(&counter, hardware, &mut state)
                 }
                 Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),
@@ -378,10 +380,14 @@ pub fn compare(
         })
     };
     let (vendor_log, _memories) = registration::journal();
+    let mut vendor_start = State::default();
     let (first, second) = run::run_after(
         image,
         (registration, &registration::ARGUMENTS),
         (entry, |memory: &Memory| {
+            // Called between the two entries: the state the second starts
+            // from.
+            vendor_start = registration::state(&vendor_log);
             resolve(|name| image.object(name), memory, family.arguments())
         }),
         registration::calls(hold),
@@ -397,8 +403,10 @@ pub fn compare(
     Compared {
         ours,
         ours_view: after(ours_log.entries(), begins),
+        ours_state: (ours_start, registration::state(&ours_log)),
         vendor,
         vendor_view: after(vendor_log.entries(), vendor_begins),
+        vendor_state: (vendor_start, registration::state(&vendor_log)),
     }
 }
 

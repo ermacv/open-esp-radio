@@ -51,8 +51,15 @@ impl<A: Answers> WaitTally for Counting<'_, A> {
     /// It counts, so that each poll's end is told.
     const COUNTS: bool = true;
 
-    fn waited(&self, _kind: Waited, asked_micros: u64, _taken_micros: u64) {
-        self.log.mark(Mark::Timer(asked_micros));
+    /// A wait on the timer is marked; a spun settle is not, its settle
+    /// already marked at its first sample, and a yield asks nothing.
+    fn waited(&self, kind: Waited, asked_micros: u64, _taken_micros: u64) {
+        match kind {
+            Waited::SettleSpun | Waited::Yield => {}
+            Waited::SettleTimed | Waited::Completion | Waited::BusBusy => {
+                self.log.mark(Mark::Timer(asked_micros));
+            }
+        }
     }
 
     fn polled(&self, _kind: Polled, reads: u32, ready: bool, _taken_micros: u64) {
@@ -116,6 +123,9 @@ mod tests {
         counter.cycles(limit(1));
         counter.polled(Polled::PbusForceTest, 3, true, 0);
         counter.waited(Waited::Completion, 50, 50);
+        // A spun settle and a yield leave no second mark.
+        counter.waited(Waited::SettleSpun, 2, 2);
+        counter.waited(Waited::Yield, 0, 0);
         assert_eq!(
             log.entries(),
             [

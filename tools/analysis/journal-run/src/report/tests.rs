@@ -218,3 +218,32 @@ fn only_the_places_that_differ_are_counted_and_printed() {
          \x20     b      hold 5 µs\n"
     );
 }
+
+#[test]
+fn the_time_plane_is_compared_until_the_accesses_part_and_the_rest_counted() {
+    let side = |view| Side {
+        label: "one",
+        view,
+        functions: None,
+    };
+    // Equal up to the second write, which differs; after it each side
+    // holds differently: not compared.
+    let first = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(1)),
+        write(2),
+        Entry::Mark(Mark::Hold(5)),
+    ]);
+    let second = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(1)),
+        write(3),
+        Entry::Mark(Mark::Hold(7)),
+    ]);
+    let (verdict, out) = printed(side(&first), side(&second));
+    assert_eq!(verdict, Verdict::Differs);
+    assert!(
+        out.contains("  time     same (1 places; 1 after the accesses part, not compared)\n"),
+        "{out}"
+    );
+}

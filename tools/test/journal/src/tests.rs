@@ -512,3 +512,18 @@ fn each_run_compared_has_a_time_of_its_own() {
     assert_eq!(difference, None);
     assert_eq!(*seen.borrow(), [5, 0]);
 }
+
+#[test]
+fn the_memories_are_given_as_the_run_left_them() {
+    let (mut log, memory) = log(AsWritten, 0x55);
+    log.block(Region::new("other", 0x6000_2000, 8), 0);
+    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
+    block.write::<4>(0x1234_5678);
+    assert_eq!(
+        log.memories(),
+        [
+            (REGION, alloc::vec![0x55, 0x1234_5678, 0x55, 0x55]),
+            (Region::new("other", 0x6000_2000, 8), alloc::vec![0, 0]),
+        ]
+    );
+}

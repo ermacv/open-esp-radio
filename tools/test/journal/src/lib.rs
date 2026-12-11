@@ -351,6 +351,19 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         label
     }
 
+    /// Every memory with its words as they stand: the state the run left.
+    pub fn memories(&self) -> Vec<(Region, Vec<u32>)> {
+        self.memories
+            .iter()
+            .map(|memory| {
+                (
+                    memory.region,
+                    memory.words.iter().map(|word| word.value.get()).collect(),
+                )
+            })
+            .collect()
+    }
+
     /// The word at byte `offset` of the memory of `region`, as written so
     /// far.
     pub fn word(&self, region: Region, offset: usize) -> Option<u32> {

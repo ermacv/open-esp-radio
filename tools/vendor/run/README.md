@@ -48,7 +48,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 | Plane | Holds | Compared |
 | --- | --- | --- |
 | Accesses | every write; every read that is not a sample of a wait | exactly: order and values, to the first access where they part |
-| Time | a hold (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it: every place where they differ is printed |
+| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it, up to the access where the accesses part: a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one; every place where they differ is printed, and the places after the parting are counted, not compared |
 
 - A wait's first read is an access; each read after it is a sample, counted
   and printed, never compared.
@@ -56,7 +56,20 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
   settle no poll ends is a hold.
 - The vendor's: a read followed by repeats of the same word is a wait
   without a bound; a read found ready at once shows no wait.
+- A word found ready at its first read shows no wait on either side: a
+  poll of one read that ended ready is its access alone, as a machine's
+  read no repeat follows.
 - A mark no rule places is kept as itself and compared.
+
+## The state
+
+Each side's models are read at its entry's start and at its end: every
+journal memory's words (the MMIO registers as the run left them) and every
+analog register written behind the bus with its last byte. A word or a
+register either side changed between its start and its end is compared by
+its value at the end; what neither entry changed, the state each inherited
+(a second entry's registration), is not. A state that differs makes the
+verdict differ.
 
 ## The report and its exit code
 

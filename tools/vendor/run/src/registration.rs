@@ -92,7 +92,7 @@ pub const ARGUMENTS: [(Reg, u32); 3] = [
 ///   written. SOURCE: rev0 ROM `phy_rfpll_chgp_cal` reads the lock status
 ///   up to 100 times, 20 µs apart, and prints when it never sees it
 ///   (`CHARGE_PUMP_LOCK_ATTEMPTS` in the PHY crate).
-pub struct Settled(AnalogAsWritten);
+pub struct Settled(pub AnalogAsWritten);
 
 impl AnalogSpace for Settled {
     fn written(&self, address: Address, byte: u8, now: u32) {
@@ -200,8 +200,37 @@ pub struct Compared {
     /// Our side's end; none where the journal could not hold the blocks.
     pub ours: Result<OursEnded, HostTooSmall>,
     pub ours_view: Vec<Viewed>,
+    /// Our models' state at the entry's start and at its end.
+    pub ours_state: (State, State),
     pub vendor: run::Run,
     pub vendor_view: Vec<Viewed>,
+    /// The vendor's models' state at the entry's start and at its end.
+    pub vendor_state: (State, State),
+}
+
+/// What a side's models hold at its end: each journal memory's words (the
+/// MMIO registers as the run left them) and each analog register written
+/// behind the bus, with its last byte.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct State {
+    pub memories: Vec<(Region, Vec<u32>)>,
+    pub analog: Vec<(Address, u8)>,
+}
+
+/// The state `log`'s models hold.
+pub fn state(log: &JournalLog<Devices, Mark>) -> State {
+    State {
+        memories: log.memories(),
+        analog: log.answers().analog.space().0.written_bytes(),
+    }
+}
+
+/// The state of `log`'s models over the analog register file alone.
+pub fn state_as_written(log: &JournalLog<PhyDevices<AsWritten>, Mark>) -> State {
+    State {
+        memories: log.memories(),
+        analog: log.answers().analog.space().written_bytes(),
+    }
 }
 
 /// The polls a future of ours is given to end: every wait of ours ends at
@@ -247,6 +276,7 @@ pub const fn calls(hold: Option<u32>) -> run::Calls<'static> {
 /// each call to `hold` taken as `ets_delay_us`.
 pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
     let (ours_log, memories) = journal();
+    let ours_start = state(&ours_log);
     let ours = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
@@ -259,12 +289,15 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
         })
     };
     let (vendor_log, _memories) = journal();
+    let vendor_start = state(&vendor_log);
     let vendor = run::run(image, entry, &ARGUMENTS, calls(hold), &vendor_log);
     Compared {
         ours,
         ours_view: planes::view(&ours_log.entries()),
+        ours_state: (ours_start, state(&ours_log)),
         vendor,
         vendor_view: planes::view(&vendor_log.entries()),
+        vendor_state: (vendor_start, state(&vendor_log)),
     }
 }
 

@@ -23,7 +23,10 @@ use oer_tools_analysis_journal_run::{
 };
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
-use crate::ours::Counting;
+use crate::{
+    ours::Counting,
+    registration::{State, state_as_written},
+};
 
 /// The vendor's function.
 pub const FUNCTION: &str = "phy_pbus_clear_reg";
@@ -75,8 +78,12 @@ pub struct Compared {
     /// not hold the blocks.
     pub ours: Result<(Result<(), PhyFault>, PhyRecord), HostTooSmall>,
     pub ours_view: Vec<Viewed>,
+    /// Our models' state at the start and at the end.
+    pub ours_state: (State, State),
     pub vendor: run::Run,
     pub vendor_view: Vec<Viewed>,
+    /// The vendor's models' state at the start and at the end.
+    pub vendor_state: (State, State),
 }
 
 /// Run `case` on both sides: ours, then the vendor's from `entry` of
@@ -84,6 +91,7 @@ pub struct Compared {
 pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Compared {
     let mut ours_log = JournalLog::marked(devices(case));
     let memories = RadioMemories::new(&mut ours_log, 0);
+    let ours_start = state_as_written(&ours_log);
     let ours = {
         let log = &ours_log;
         let counter = Counting::new(log);
@@ -96,6 +104,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Comp
     let mut vendor_log = JournalLog::marked(devices(case));
     // The same memories as ours, which the vendor's bus reaches by address.
     let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
+    let vendor_start = state_as_written(&vendor_log);
     let vendor = run::run(
         image,
         entry,
@@ -110,7 +119,9 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Comp
         case,
         ours,
         ours_view: planes::view(&ours_log.entries()),
+        ours_state: (ours_start, state_as_written(&ours_log)),
         vendor,
         vendor_view: planes::view(&vendor_log.entries()),
+        vendor_state: (vendor_start, state_as_written(&vendor_log)),
     }
 }

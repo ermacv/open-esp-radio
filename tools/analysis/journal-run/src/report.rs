@@ -185,15 +185,32 @@ fn times<'n>(
     out: &mut String,
     (first, second): (Side<'_>, Side<'_>),
     names: &impl Fn(u32) -> Option<&'n str>,
+    parting: Option<planes::Parting>,
 ) -> bool {
-    let places = planes::time_places(first.view, second.view);
+    // A place is keyed by the accesses before it: past the access where
+    // the sides part, a key names different code on each side.
+    let (places, after_parting): (Vec<planes::Place>, Vec<planes::Place>) =
+        planes::time_places(first.view, second.view)
+            .into_iter()
+            .partition(|place| parting.is_none_or(|parting| place.after <= parting.index));
+    let not_compared = if after_parting.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; {} after the accesses part, not compared",
+            after_parting.len()
+        )
+    };
     let differing: Vec<&planes::Place> = places.iter().filter(|place| !place.same()).collect();
     if differing.is_empty() {
-        out.push_str(&format!("  time     same ({} places)\n", places.len()));
+        out.push_str(&format!(
+            "  time     same ({} places{not_compared})\n",
+            places.len()
+        ));
         return true;
     }
     out.push_str(&format!(
-        "  time     differs at {} of {} places\n",
+        "  time     differs at {} of {} places{not_compared}\n",
         differing.len(),
         places.len()
     ));
@@ -222,7 +239,7 @@ pub fn planes<'n>(
 ) -> Verdict {
     let parting = planes::first_parting(first.view, second.view);
     accesses(out, (first, second), names, parting);
-    let same_time = times(out, (first, second), names);
+    let same_time = times(out, (first, second), names, parting);
     if parting.is_some() || !same_time {
         Verdict::Differs
     } else {
