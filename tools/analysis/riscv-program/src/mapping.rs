@@ -26,6 +26,13 @@ fn kind(name: &[u8]) -> std::result::Result<Option<bool>, MappingBeyondRv32> {
         Ok(None)
     }
 }
+/// Whether `name` is a mapping symbol: `$d` or `$x`, alone or qualified,
+/// one naming an ISA beyond RV32 among them. Any other name is a symbol's,
+/// whatever its first character.
+pub fn is_mapping_symbol(name: &[u8]) -> bool {
+    !matches!(kind(name), Ok(None))
+}
+
 /// A mapping symbol of the section names an ISA beyond RV32: its code is
 /// outside the profile the analysis decodes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -156,6 +163,27 @@ mod tests {
             .unwrap()
             .index;
         (bytes, index)
+    }
+
+    #[test]
+    fn a_mapping_symbol_is_d_or_x_alone_or_qualified() {
+        for name in [
+            &b"$d"[..],
+            b"$d.1",
+            b"$x",
+            b"$x.2",
+            b"$xrv32imac",
+            b"$xrv64i",
+        ] {
+            assert!(is_mapping_symbol(name), "{}", String::from_utf8_lossy(name));
+        }
+        for name in [&b"$"[..], b"$custom", b"$dx", b"$xyz", b"x", b""] {
+            assert!(
+                !is_mapping_symbol(name),
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
     }
 
     #[test]

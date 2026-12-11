@@ -334,3 +334,35 @@ fn an_object_that_declares_no_set_has_no_instruction_read() {
     assert_eq!(read.undecoded, [0]);
     assert_eq!(read.instructions, 0);
 }
+
+#[test]
+fn a_relocation_is_a_call_a_transfer_or_an_address_by_its_role() {
+    use oer_tools_analysis_riscv_program::rv32;
+    for r_type in [rv32::R_RISCV_CALL.0, rv32::R_RISCV_CALL_PLT.0] {
+        assert!(is_call(r_type) && is_transfer(r_type) && !is_address(r_type));
+    }
+    for r_type in [
+        rv32::R_RISCV_JAL.0,
+        rv32::R_RISCV_RVC_JUMP.0,
+        rv32::R_RISCV_BRANCH.0,
+        rv32::R_RISCV_RVC_BRANCH.0,
+    ] {
+        assert!(!is_call(r_type) && is_transfer(r_type) && !is_address(r_type));
+    }
+    for r_type in [
+        rv32::R_RISCV_HI20.0,
+        rv32::R_RISCV_PCREL_HI20.0,
+        rv32::R_RISCV_32.0,
+    ] {
+        assert!(!is_transfer(r_type) && is_address(r_type));
+    }
+    // The low parts complete an address; they do not make one.
+    for r_type in [
+        rv32::R_RISCV_LO12_I.0,
+        rv32::R_RISCV_PCREL_LO12_I.0,
+        rv32::R_RISCV_RELAX.0,
+        rv32::R_RISCV_NONE.0,
+    ] {
+        assert!(!is_transfer(r_type) && !is_address(r_type));
+    }
+}

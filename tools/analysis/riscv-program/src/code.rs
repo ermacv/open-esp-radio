@@ -111,7 +111,10 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
         if !s.defined || !(s.kind == SymbolKind::Text || untyped_entry) {
             continue;
         }
-        if s.name.is_empty() || s.name.starts_with('$') || s.name.starts_with(".L") {
+        if s.name.is_empty()
+            || crate::mapping::is_mapping_symbol(s.name.as_bytes())
+            || s.name.starts_with(".L")
+        {
             continue;
         }
         let Some(section) = s.section else { continue };

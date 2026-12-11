@@ -303,15 +303,14 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
 
     const STACK_TOP: u32 = 0x3000_0100;
     const SAVED_AT: Region = Region::new("saved", 0x6100_0000, 0x40);
-    // The function stores `ra` and each saved register, in `SAVED`'s order,
+    // The function stores `ra` and each saved register, in `saved()`'s order,
     // to the block `a0` points to, then returns: what it stores is what
     // the set-up gave it before its first instruction.
     let mut code = vec![store_at_a0(Reg::RA, 0)];
     code.extend(
-        SAVED
-            .iter()
+        saved()
             .zip((4_u32..).step_by(4))
-            .map(|(&register, offset)| store_at_a0(register, offset)),
+            .map(|(register, offset)| store_at_a0(register, offset)),
     );
     // `ret`: `jalr x0, 0(ra)`.
     code.push(0x0000_8067);
@@ -332,8 +331,7 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
     );
     assert_eq!(log.word(SAVED_AT, 0), Some(SENTINEL), "ra");
     assert_eq!(log.word(SAVED_AT, 4), Some(STACK_TOP), "sp");
-    let marks: Vec<(u8, Option<u32>)> = SAVED
-        .iter()
+    let marks: Vec<(u8, Option<u32>)> = saved()
         .zip((4_usize..).step_by(4))
         .skip(1)
         .map(|(register, offset)| (register.number(), log.word(SAVED_AT, offset)))
