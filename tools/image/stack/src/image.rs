@@ -491,8 +491,7 @@ pub(crate) fn observing<R>(
                        control: &mut Work|
      -> Result<Observation> {
         let code = function_bytes(file, function)?;
-        let references =
-            PreparedReferences::new(&[], function.section as u32, &isa, control)?;
+        let references = PreparedReferences::new(&[], function.section as u32, &isa, control)?;
         let mut observer = Observer {
             deepest: 0,
             shallowest: 0,

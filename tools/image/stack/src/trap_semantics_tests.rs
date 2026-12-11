@@ -18,7 +18,10 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
         let mut bytes = trap;
         bytes.extend_from_slice(&RET.to_le_bytes());
         assert_eq!(
-            crate::tests::declared_decoder().decode(&bytes).unwrap().flow,
+            crate::tests::declared_decoder()
+                .decode(&bytes)
+                .unwrap()
+                .flow,
             InstructionFlow::Trap
         );
         for traps in [TrapSemantics::Unknown, TrapSemantics::Terminal] {
@@ -81,12 +84,18 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
     }
     for word in [0x0010_0073u32, 0x0000_0073] {
         assert_eq!(
-            crate::tests::declared_decoder().decode(&word.to_le_bytes()).unwrap().flow,
+            crate::tests::declared_decoder()
+                .decode(&word.to_le_bytes())
+                .unwrap()
+                .flow,
             InstructionFlow::Stop
         );
     }
     assert_eq!(
-        crate::tests::declared_decoder().decode(&[1, 0]).unwrap().flow,
+        crate::tests::declared_decoder()
+            .decode(&[1, 0])
+            .unwrap()
+            .flow,
         InstructionFlow::Next
     );
 }

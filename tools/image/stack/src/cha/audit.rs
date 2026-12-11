@@ -616,6 +616,7 @@ pub(super) struct LifetimeStore {
 /// instruction, or control flow ends the proof. The location queries walk
 /// the same lifetime with no incoming site and every store accepted, so
 /// they reach every store this walk can reach.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lifetime(
     isa: RiscvDecoder,
     code: &[u8],

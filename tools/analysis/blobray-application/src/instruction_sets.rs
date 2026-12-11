@@ -209,16 +209,15 @@ fn file_sets(
     })
 }
 
+/// What a sweep gives each encoding outside the set: its offset, the
+/// encoding, its length in bytes and what it needs.
+type Found<'f> = dyn FnMut(usize, u32, u8, Needs, &mut Work) -> Result<()> + 'f;
+
 /// Decode `code` from its start, one instruction after another, within
 /// `set`, and give `found` each encoding outside it: its offset, the
 /// encoding, its length in bytes and what it needs. An encoding whose
 /// length the code does not hold ends the sweep.
-fn sweep(
-    code: &[u8],
-    set: Extensions,
-    found: &mut dyn FnMut(usize, u32, u8, Needs, &mut Work) -> Result<()>,
-    control: &mut Work,
-) -> Result<()> {
+fn sweep(code: &[u8], set: Extensions, found: &mut Found<'_>, control: &mut Work) -> Result<()> {
     let mut at = 0;
     while let Some(bytes) = code.get(at..).filter(|bytes| !bytes.is_empty()) {
         control.checkpoint(1)?;

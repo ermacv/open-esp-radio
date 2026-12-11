@@ -7,10 +7,15 @@ archive path or loader capability. Unsupported encodings remain
 explicit gaps. Relocation types are classified by the one RV32 relocation
 table of [`oer-tools-analysis-elf`](../elf/README.md) (`rv32::kind`), never a local list.
 
-Decoding belongs to [`oer-tools-analysis-riscv-decode`](../riscv-decode/README.md),
-selected with every extension it decodes: of code built for
-`rv32imafc_zba_zbb_zbs_zcb_zcmp_zcmt` with Zicsr, only the Zcmt table jumps
-stay undecoded. Integer and Zcb memory forms lift to single operations;
+Decoding belongs to [`oer-tools-analysis-riscv-decode`](../riscv-decode/README.md).
+`RiscvDecoder::new` takes the set of the file it reads, the one the file
+declares or the one its caller names for a file that declares none: an
+encoding outside it is no instruction, so it lifts to `Unsupported`. Of code
+built for `rv32imafc_zba_zbb_zbs_zcb_zcmp_zcmt` with Zicsr, read by its own
+set, only the Zcmt table jumps stay undecoded. `unfollowed_reads` is the
+mask of integer registers an instruction reads that its lifted operation
+does not follow: a CSR access's source and an F operation's integer
+operands, every register but `x0` for an instruction it does not lift. Integer and Zcb memory forms lift to single operations;
 `IntegerOp::evaluate` in the model is the one concrete definition the
 analyses share. A Zcmp form lifts to the steps its specification performs,
 each a plain operation: a push stores the listed registers from `s11` down to

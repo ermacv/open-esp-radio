@@ -49,3 +49,25 @@ offset; text is printable ASCII, tab, newline, carriage return and bytes above
 non-UTF-8 string stays exact. A run without its terminator is not reported.
 Both JSON documents are schema 2 (`{"schema":2,"analysis_resources":{...},"inputs":[...],"symbols":[...]}`,
 `{"schema":2,"analysis_resources":{...},"inputs":[...],"strings":[...]}`).
+
+### Instruction sets
+
+Every operation that decodes code reads each file by its own set: an ELF
+file, and each archive member apart, by the architecture it declares
+(`Tag_RISCV_arch`). A file that declares none is read as `--isa` names
+(`--isa rv32imc`), and without it the run is refused, naming the file. An
+encoding outside a file's set is no instruction of it. A project command
+passes the `--isa` of its pinned artifacts' records.
+
+```console
+blobray instruction-sets --input lib=/path/to/lib.a --isa rv32imc
+```
+
+`instruction-sets` prints, for each file, the architecture it declares, or
+`undeclared, read as` the `--isa` string; the declared names the decoder
+does not decode; and each encoding of its functions outside its set, with
+its place (the offset in its section in an object, the address in an
+executable), its function, the encoding and the extensions it needs, or
+`undefined` where no extension the decoder decodes defines it. The JSON
+document (`{"analysis_resources":{...},"inputs":[...],"sets":[...]}`) gives
+the same per file, with `declared` null for a file that declares none.

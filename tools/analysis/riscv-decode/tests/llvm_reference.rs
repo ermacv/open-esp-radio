@@ -29,12 +29,11 @@ use oer_tools_analysis_riscv_decode::{Extensions, FileSet, decode};
 
 /// Every name the decoder decodes, as a file declares them.
 fn decoded() -> Extensions {
-    let Ok(FileSet::Declared(declared)) =
-        FileSet::read(Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"))
-    else {
-        panic!("the string declares a set");
-    };
-    declared.set
+    match FileSet::read(Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp")) {
+        Ok(FileSet::Declared(declared)) => Some(declared.set),
+        Ok(FileSet::Undeclared) | Err(_) => None,
+    }
+    .expect("the string declares a set")
 }
 #[path = "support/objdump.rs"]
 mod objdump;
