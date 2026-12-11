@@ -555,9 +555,11 @@ fn code_use(
         unknown!(UnsupportedMaterialization, low.site);
     }
     let end = lifetime(
-        isa,
-        code,
-        owner.address,
+        Code {
+            isa,
+            bytes: code,
+            address: owner.address,
+        },
         &incoming,
         low.site + u32::from(second.length),
         register,
@@ -609,18 +611,26 @@ pub(super) struct LifetimeStore {
     pub(super) displacement: i32,
 }
 
-/// Walk, decoded by `isa`, the straight-line lifetime of `register` in `code` (entered at
-/// `address`) from `site`. Each word store of it through another base is
+/// A function's code, its entry address and the decoder of its image.
+#[derive(Clone, Copy)]
+pub(super) struct Code<'c> {
+    pub(super) isa: RiscvDecoder,
+    pub(super) bytes: &'c [u8],
+    pub(super) address: u32,
+}
+
+/// Walk the straight-line lifetime of `register` in `code` from `site`. Each word store of it through another base is
 /// offered to `store`, which refuses it with `false` (an unknown write); any
 /// other read escapes. An `incoming` site, an undecodable or non-base
 /// instruction, or control flow ends the proof. The location queries walk
 /// the same lifetime with no incoming site and every store accepted, so
 /// they reach every store this walk can reach.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lifetime(
-    isa: RiscvDecoder,
-    code: &[u8],
-    address: u32,
+    Code {
+        isa,
+        bytes: code,
+        address,
+    }: Code<'_>,
     incoming: &dyn Fn(u32) -> bool,
     mut site: u32,
     register: u8,

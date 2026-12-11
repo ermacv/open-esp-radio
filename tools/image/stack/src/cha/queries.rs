@@ -5,7 +5,7 @@
 //!
 //! The rule is a superset of the consumer's own conditions: a store the
 //! consumer skips still adds its PC.
-use super::audit::lifetime;
+use super::audit::{Code, lifetime};
 use crate::dwarf::locations::LocationQueries;
 use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::*;
@@ -60,9 +60,11 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
                 continue;
             }
             lifetime(
-                isa,
-                code,
-                owner.address,
+                Code {
+                    isa,
+                    bytes: code,
+                    address: owner.address,
+                },
                 &|_| false,
                 site.wrapping_add(u32::from(decoded.length)),
                 dest,
