@@ -11,7 +11,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
     });
     assert_eq!(
         state.rfpll_tracking_request(None),
-        crate::tracking::rfpll::thermal::Request {
+        crate::tracking::rfpll::Request {
             current_temperature: 20,
             reference_temperature: 20,
             threshold_override: None,
@@ -25,26 +25,11 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         next_dac: 4,
         found_dac: 4,
     });
-    state.commit_rfpll_tracking(crate::tracking::rfpll::thermal::Outcome {
-        reference_temperature: 99,
-        correction: None,
-    });
     assert_eq!(
         state.rfpll_tracking_request(Some(7)).reference_temperature,
         20
     );
-
-    state.commit_rfpll_tracking(crate::tracking::rfpll::thermal::Outcome {
-        reference_temperature: 25,
-        correction: Some(crate::tracking::rfpll::Outcome {
-            search: crate::tracking::rfpll::search::Outcome {
-                initial_cap: 100,
-                selected_cap: 100,
-                accepted_samples: 0,
-            },
-            memory: None,
-        }),
-    });
+    state.commit_rfpll_tracking(25);
     assert_eq!(state.rfpll_tracking_request(None).reference_temperature, 25);
 }
 

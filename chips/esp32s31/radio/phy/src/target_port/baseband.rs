@@ -135,7 +135,7 @@ pub(super) async fn baseband<D, T, R, O>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
     O: PhyTargetObserver,
 {
     registers.enable_phy_calibration_clock();
@@ -198,7 +198,7 @@ pub(super) async fn transmit<D, T, R>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
 {
     let (results, record) = state.tx_results_and_record();
     let done =
@@ -232,7 +232,7 @@ async fn bluetooth<D, T, R>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
 {
     let mut transition = state.bluetooth_tx_gain_init_transition(
         // Nested in the registration's force-TX/RX pair.
@@ -296,7 +296,7 @@ pub(super) fn receive<D, T, R>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
         completer.timer,
@@ -365,7 +365,7 @@ pub(super) fn channel<D, T, R, O>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
     O: PhyTargetObserver,
 {
     super::channel::channel::<D, _, _, _>(

@@ -47,7 +47,7 @@ pub(super) async fn execute_registration<P, R, D, O>(
     TargetRegistrationWitness,
 )
 where
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
@@ -73,7 +73,7 @@ pub(super) async fn register_state<P, R, D, O>(
     observer: O,
 ) -> Result<Registration, PhyRegisterFailed>
 where
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {

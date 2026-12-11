@@ -119,6 +119,8 @@ pub enum WaitSite {
     TxIqTemperature,
     /// The close's temperature read.
     CloseTemperature,
+    /// A bus call of a tracking pass's RFPLL capacitor search.
+    TrackingRfpll,
 }
 
 /// The transaction whose wait ran out.

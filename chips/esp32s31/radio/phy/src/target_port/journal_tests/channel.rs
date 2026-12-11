@@ -19,7 +19,6 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 use crate::{
     PhyConfig, PhyState, RomShortDelay,
     analog::pbus::PhyForceTxRxDepth,
-    calibration::cold::PhyColdI2cRequest,
     channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, Tuned},
     record::WaitSite,
     target_port::{NoopPhyTargetObserver, channel::channel},
@@ -102,63 +101,17 @@ fn program<A: Answers>(
     .0
 }
 
-/// How the vendor order runs the TX capacitance's two bus transactions:
-/// whole, as the program does (`analog::i2c::write_byte`/`read_byte`), or
-/// as the channel ran them before (the cold transaction, each busy start
-/// and completion edge a microsecond on the timer).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Transactions {
-    Whole,
-    Cold,
-}
-
-/// The cold transaction of `request`, as the channel ran it before: the
-/// byte read, zero for a write, none when its edges ran out.
-async fn cold<A: Answers>(
-    timer: &super::Stepping<'_>,
-    hardware: &mut Hardware<'_, '_, A>,
-    request: PhyColdI2cRequest,
-) -> Option<u8> {
-    use crate::calibration::cold::{PhyColdI2cAction, PhyColdI2cOutcome, PhyColdI2cTransaction};
-    use crate::executor::wait::{Kind, delay};
-    let mut transaction = PhyColdI2cTransaction::new(request);
-    for _ in 0..crate::HARDWARE_EDGE_LIMIT {
-        match transaction.action() {
-            PhyColdI2cAction::StartRead { .. } | PhyColdI2cAction::StartWrite { .. } => {
-                if transaction.start_target(hardware).is_err() {
-                    delay::<RomShortDelay, _>(timer, Kind::BusBusy, 1)
-                        .await
-                        .ok()?;
-                }
-            }
-            PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-            | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                delay::<RomShortDelay, _>(timer, Kind::Completion, 1)
-                    .await
-                    .ok()?;
-                transaction.observe_target_edge(hardware).ok()?;
-            }
-            PhyColdI2cAction::Complete(PhyColdI2cOutcome::Read { value, .. }) => {
-                return Some(value);
-            }
-            PhyColdI2cAction::Complete(PhyColdI2cOutcome::Written { .. }) => return Some(0),
-        }
-    }
-    None
-}
-
 /// One of the TX capacitance's two transactions, `byte` written when it
-/// is some, read when none, as `transactions` says.
-async fn tx_cap<A: Answers>(
+/// is some, read when none.
+fn tx_cap<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
-    transactions: Transactions,
     byte: Option<u8>,
 ) -> Result<(), Failure> {
     const TX_CAP: crate::analog::i2c::Byte = routed_byte!(TX_CAP_ADDRESS);
-    match (transactions, byte) {
-        (Transactions::Whole, Some(value)) => crate::analog::i2c::write_byte(
+    match byte {
+        Some(value) => crate::analog::i2c::write_byte(
             timer,
             hardware,
             TX_CAP,
@@ -167,7 +120,7 @@ async fn tx_cap<A: Answers>(
             WaitSite::ChannelTxCap,
         )
         .map_err(Failure::TxCap),
-        (Transactions::Whole, None) => crate::analog::i2c::read_byte(
+        None => crate::analog::i2c::read_byte(
             timer,
             hardware,
             TX_CAP,
@@ -176,16 +129,6 @@ async fn tx_cap<A: Answers>(
         )
         .map(|_| ())
         .map_err(Failure::TxCap),
-        (Transactions::Cold, byte) => {
-            let request = match byte {
-                Some(value) => PhyColdI2cRequest::write_byte(TX_CAP_ADDRESS, value),
-                None => PhyColdI2cRequest::read_byte(TX_CAP_ADDRESS),
-            };
-            cold(timer, hardware, request)
-                .await
-                .map(|_| ())
-                .ok_or(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
-        }
     }
 }
 
@@ -205,7 +148,6 @@ async fn vendor_order<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
     depth: PhyForceTxRxDepth,
-    transactions: Transactions,
 ) -> Result<(), Failure> {
     use oer_chips_esp32s31_hal::radio::phy::{agc, frequency, i2c};
     let validated = REQUEST.validate(false)?;
@@ -235,14 +177,14 @@ async fn vendor_order<A: Answers>(
         agc::configure_rx_compensation(hardware);
         let capacitance =
             crate::channel::tx_cap_value(11, state.tx_results().capacitance().capacitance);
-        tx_cap(timer, hardware, state, transactions, Some(capacitance)).await?;
+        tx_cap(timer, hardware, state, Some(capacitance))?;
         frequency::configure_nrx_frequency(hardware, 2_462);
         let image = crate::channel::wifi_tx_gain_image(state.tx_results(), 11, 0);
         crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
         if let Some(force) = depth.nested().leave() {
             crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
         }
-        tx_cap(timer, hardware, state, transactions, None).await?;
+        tx_cap(timer, hardware, state, None)?;
         // The analog registers read as written: the byte read back is the
         // one the write put there, which the command memory takes.
         frequency::publish_tx_cap(hardware, capacitance);
@@ -272,7 +214,7 @@ fn compared(
         |log| answers(&program(log, depth).map(|_| ())),
         |log| {
             let (answer, _) = over(log, async |timer, hardware, state| {
-                vendor_order(timer, hardware, state, depth, Transactions::Whole).await
+                vendor_order(timer, hardware, state, depth).await
             });
             answers(&answer);
         },
@@ -585,26 +527,6 @@ fn the_whole_channel_is_its_one_stretch_within_its_bound() {
         "{last_sample}"
     );
     assert!(at_once < last_sample, "{at_once} {last_sample}");
-}
-
-/// The whole transactions make the same journal as the cold ones the
-/// channel ran before, over a bus idle at once: the program's trace is
-/// the vendor order's with the cold transactions, at every depth.
-#[test]
-fn the_journal_is_the_same_before_and_after_the_whole_transactions() {
-    for depth in DEPTHS {
-        let difference = oer_tools_test_journal::compare_runs(
-            ready,
-            |log| assert!(program(log, depth).is_ok()),
-            |log| {
-                let (answer, _) = over(log, async |timer, hardware, state| {
-                    vendor_order(timer, hardware, state, depth, Transactions::Cold).await
-                });
-                assert_eq!(answer, Ok(()));
-            },
-        );
-        assert_eq!(difference, None, "{depth:?}");
-    }
 }
 
 /// Each fault's site in the record is the channel's own: the temperature's,

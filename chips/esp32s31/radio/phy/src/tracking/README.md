@@ -50,7 +50,7 @@ radio's registers and grant; completing one child does not release it.
 | [Power compensation](power.rs), its procedure [`tx_power`](../target_port/tracking.rs) | Computes a temperature decision; a changed gain base is written into the state, then Wi-Fi's gain is published under the BBPLL calibration, the grant protect and the forced TX/RX. | The state's gain base and tracking temperature are written at the vendor's point, before the publication. An unchanged decision does not publish gain. Live gain publication atomicity is not qualified. |
 | [Wi-Fi I2C tracking](i2c.rs) | A temperature-band change executes two field writes, each one whole analog-bus transaction whose four waits are each an observation settle of its own. | The new band is written into the state only after both writes. No band change means no writes. The analog bus must have one transaction owner. Safe overlap with active TX/RX is not established. |
 | [Temperature sampling](../analog/temperature.rs) | Reads PHY-I2C range and sensor code; may also write a new range. This is not an unconditional read-only operation. | The sensor transition carries matching completions. Concurrent sensor/range access is not qualified. |
-| [Current measured RFPLL correction](rfpll/README.md) | Bounded capacitor search, signed correction of the installed frequency-memory table, and current baseband-mode entry/restoration. Production runs it as the RFPLL child of the parameter-tracking graph. | Registered tracking selects the thermal predicate. Compiled comparisons cover command/memory effects and vendor-policy boundaries; timing and physical range limits remain unqualified. |
+| [RFPLL correction](rfpll/README.md) | One plain function: the thermal gate, then the grant and the hardware frequency control off as levels around the bounded capacitor search and, for a non-zero delta, the frequency memory's signed correction. Production runs it as the RFPLL child of the pass. | Journal tests hold the vendor's order, the take-downs after a failed search and the gate; timing and physical range limits remain unqualified. |
 | [Common calibration](calibration.rs) | A temperature threshold selects DCODE, RX-gain calibration and channel restoration. | The branch restores MAC baseband and TX gain compensation before committing the common reference or entering the transmit branch. |
 | [Shared TX calibration](calibration.rs) | A shared TX threshold selects software frequency control, forced gain/TX-RX state, TXDC/PWDET and Wi-Fi's gain publication. | The graph restores its baseband/control and gain-compensation state. This is not proof that every protocol's MAC, key, TSF or DMA context is unchanged. No selected branch means no hardware actions in this child. |
 
@@ -124,9 +124,8 @@ protection separately, as does RFPLL. The pinned `libcoexist.a` (`fa152b3b`)
 provides strong hooks that request/release an event through the coex timer
 engine. OER follows those brackets: each calibration branch runs inside a
 grant scope (set at its set-up; at its take-down the TX gain compensation
-restored, then the request released), the RFPLL transition emits
-`SetGrantProtect` at the vendor's positions, and both go through
-`PhyGrantProtectPort`. The radio domain lends one
+restored, then the request released), the RFPLL and the TX power run inside
+one at the vendor's positions, and all go through `PhyGrantProtectPort`. The radio domain lends one
 `PhyGrantProtect` request beside the shared PHY, so
 the request is programmed in every configuration, including Wi-Fi alone. The
 hooks do not themselves wait for a grant acknowledgement or prove MAC/DMA
@@ -157,10 +156,7 @@ operations.
 
 ## Timing observations
 
-[Observation](observation.rs) keeps the step engine's timings
-(`EngineTiming`, the RFPLL commands' `RfpllEngineTrace`) and the
-operations' names; the engine fills them when its caller lends a place, and
-no caller in the build does. The PHY keeps no recorder of its own: a measurement is an event under `oer_trace`
+The PHY keeps no recorder of its own: a measurement is an event under `oer_trace`
 with its reader in a probe, added in one change with it. Default observers
 require no clock or storage.
 

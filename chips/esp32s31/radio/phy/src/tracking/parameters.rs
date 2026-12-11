@@ -8,8 +8,6 @@
 //! incomplete hardware execution ends the pass with its error, and the
 //! PHY's core, dropped with it, takes the PHY down.
 
-use core::fmt;
-
 /// Driver-owned projections consumed by the outer tracking function.
 ///
 /// `tracking_inhibited` is the OR of the two vendor guard bytes. Collapsing
@@ -91,57 +89,6 @@ pub struct PhyParamTrackingOutcome {
     pub wifi_i2c_changed: bool,
     pub tx_power: TxPowerProgress,
     pub calibration: CalibrationProgress,
-}
-
-/// The pass's RFPLL-cap child over the live state: [`Self::commit`] writes
-/// its terminal outcome into the state once it has restored hardware
-/// frequency control.
-pub struct PhyParamTrackingRfpllTransition<'state> {
-    child: super::rfpll::thermal::Transition,
-    state: &'state mut crate::state::PhyState,
-}
-
-impl fmt::Debug for PhyParamTrackingRfpllTransition<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("PhyParamTrackingRfpllTransition")
-            .field("action", &self.child.action())
-            .finish_non_exhaustive()
-    }
-}
-
-impl<'state> PhyParamTrackingRfpllTransition<'state> {
-    pub(crate) fn new(
-        policy: PhyParamTrackingPolicy,
-        state: &'state mut crate::state::PhyState,
-    ) -> Self {
-        Self {
-            child: super::rfpll::thermal::Transition::new(
-                state.rfpll_tracking_request(policy.rfpll_cap_tracking_threshold),
-            ),
-            state,
-        }
-    }
-
-    #[inline(always)]
-    pub const fn action(&self) -> super::rfpll::thermal::Action {
-        self.child.action()
-    }
-
-    pub(crate) fn transition_mut(&mut self) -> &mut super::rfpll::thermal::Transition {
-        &mut self.child
-    }
-
-    /// Write the terminal outcome into the state: whether a capacitance
-    /// correction ran and wrote a new reference temperature. An incomplete
-    /// child is returned unchanged.
-    pub fn commit(self) -> Result<bool, Self> {
-        let super::rfpll::thermal::Action::Complete(outcome) = self.child.action() else {
-            return Err(self);
-        };
-        self.state.commit_rfpll_tracking(outcome);
-        Ok(outcome.correction.is_some())
-    }
 }
 
 #[cfg(test)]

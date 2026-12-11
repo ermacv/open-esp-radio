@@ -262,6 +262,85 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
     }
 }
 
+/// `phy_rfpll_cap_track_new` as one plain function: whether the capacitor's
+/// correction ran.
+///
+/// The decision is `tracking::rfpll::Request::is_due` (the temperature's
+/// distance from the RFPLL's reference against the threshold). When due,
+/// the levels, each taken down once on every way out: the grant protect ⊃
+/// the hardware frequency control off (`phy_dis_hw_set_freq_new`: the
+/// calibration mode, its 2 µs, the boundary observed) ⊃ the capacitor's
+/// search (`phy_rfpll_cap_init_cal_track`) and, for a non-zero delta, the
+/// frequency memory's correction (`phy_pll_cap_mem_update`). After the
+/// take-downs (`phy_en_hw_set_freq_new`, `phy_release_grant_protect`) the
+/// temperature becomes the RFPLL's reference.
+///
+/// SOURCE: libphy `phy_rfpll_cap_track_new` and
+/// `phy_rfpll_cap_correct_track` (Blobray `function-records`, pin
+/// `esp32s31/libphy`). No wait leaves through the timer: the settles are
+/// 2 µs and 5 µs, each bus wait an observation settle of its own.
+///
+/// # Errors
+///
+/// The grant's request, or the bus's fault on a wait that ran out (its
+/// site in the record), after the take-downs of the levels it had opened;
+/// the reference stays the one before.
+pub(crate) fn rfpll<D, K, R, G>(
+    counter: &K,
+    registers: &mut R,
+    grant: &mut G,
+    state: &mut PhyState,
+    threshold: Option<u8>,
+) -> Result<bool, PhyTargetPortError>
+where
+    D: PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyContext,
+    G: PhyGrantProtectPort,
+{
+    let request = state.rfpll_tracking_request(threshold);
+    if !request.is_due() {
+        return Ok(false);
+    }
+    within(
+        Protected { registers, grant },
+        |protected: &mut Protected<'_, '_, R, G>| {
+            within(
+                HardwareFrequencyOff {
+                    registers: &mut *protected.registers,
+                },
+                |frequency: &mut HardwareFrequencyOff<'_, R>| {
+                    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+                    oer_chips_esp32s31_hal::radio::phy::frequency::observe_software_frequency_boundary(
+                        frequency.registers,
+                    );
+                    let search = crate::analog::rfpll::track_cap::<D, _>(
+                        counter,
+                        frequency.registers,
+                        state.record_mut(),
+                        WaitSite::TrackingRfpll,
+                    )?;
+                    if search.delta() != 0 {
+                        crate::analog::frequency::cap_memory(
+                            frequency.registers,
+                            crate::analog::frequency::PhyFrequencyCapMemoryRequest {
+                                correction:
+                                    crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
+                                        search.delta(),
+                                    ),
+                                current_channel: request.current_channel,
+                            },
+                        );
+                    }
+                    Ok::<(), PhyTargetPortError>(())
+                },
+            )
+        },
+    )?;
+    state.commit_rfpll_tracking(request.current_temperature);
+    Ok(true)
+}
+
 /// `phy_wifi_track_tx_power_new` → `phy_txpwr_cal_track_new` for Wi-Fi as
 /// one plain function: whether the gain base changed and was published.
 ///

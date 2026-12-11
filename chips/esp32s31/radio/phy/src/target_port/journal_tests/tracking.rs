@@ -860,7 +860,6 @@ fn pass<A: Answers>(
             state,
             policy,
         )
-        .await
     })
 }
 
@@ -889,7 +888,6 @@ async fn vendor_pass(
     policy: crate::tracking::parameters::PhyParamTrackingPolicy,
     commands: &mut std::vec::Vec<(Child, usize)>,
 ) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child> {
-    use crate::tracking::parameters::PhyParamTrackingRfpllTransition;
     let mut outcome = crate::tracking::parameters::PhyParamTrackingOutcome {
         tracking_inhibited: policy.tracking_inhibited,
         rfpll_corrected: false,
@@ -905,15 +903,14 @@ async fn vendor_pass(
     };
     if policy.rfpll_cap_tracking_enabled {
         before(Child::Rfpll, grant);
-        outcome.rfpll_corrected =
-            crate::target_port::TargetCompleter::<RomShortDelay, _>::new(timer)
-                .run_param_rfpll(
-                    PhyParamTrackingRfpllTransition::new(policy, state),
-                    hardware,
-                    grant,
-                )
-                .await
-                .map_err(|_| Child::Rfpll)?;
+        outcome.rfpll_corrected = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+            timer,
+            hardware,
+            grant,
+            state,
+            policy.rfpll_cap_tracking_threshold,
+        )
+        .map_err(|_| Child::Rfpll)?;
     }
     before(Child::WifiI2c, grant);
     outcome.wifi_i2c_changed =
@@ -1404,5 +1401,215 @@ fn a_refused_grant_takes_down_the_bbpll_calibration() {
         power_gain_base(&ours.state),
         ours.state.tx_power_tracking_parameters().wifi_gain_base,
         "the decision still asks for the change"
+    );
+}
+
+/// The RFPLL's analog bytes of a correction: the lock seen at once, the
+/// calibrated capacitor 100, and a search that accepts 100, 97 and 101,
+/// so the selected code is 99, one below.
+fn correcting(address: crate::analog::i2c::Address, earlier: u32) -> Option<u8> {
+    crate::analog::rfpll::journal_tests::Synthesizer {
+        lock: crate::analog::rfpll::journal_tests::Lock::SeenAt(0),
+        calibrated: 100,
+        statuses: &[0, 1, 2, 0, 1, 0, 2, 2],
+        then: 3,
+    }
+    .byte(address, earlier)
+}
+
+type RfpllSpace = crate::analog::rfpll::journal_tests::CountedSpace<
+    fn(crate::analog::i2c::Address, u32) -> Option<u8>,
+>;
+
+/// The models of an RFPLL correction: the analog hosts as `script` says
+/// over [`correcting`]'s bytes, PBUS idle, the baseband enabled, every
+/// other word (the frequency memory among them) as written.
+fn rfpll_models(script: HostScript) -> PhyDevices<AsWritten, RfpllSpace> {
+    PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            script,
+            crate::analog::rfpll::journal_tests::CountedSpace::new(
+                correcting as fn(crate::analog::i2c::Address, u32) -> Option<u8>,
+            ),
+        ),
+        AsWritten,
+    )
+}
+
+fn rfpll_ready() -> PhyDevices<AsWritten, RfpllSpace> {
+    rfpll_models(HostScript::Idle(HostIdle::AtFirstRead))
+}
+
+/// A state tuned to [`TUNED`] at 40 degrees, the RFPLL's reference at 0.
+fn rfpll_due(state: &mut PhyState) {
+    fresh(state);
+    state.apply_temperature_outcome(at(40));
+}
+
+/// `phy_rfpll_cap_track_new` → `phy_rfpll_cap_correct_track` written out
+/// (SOURCE: libphy, Blobray `function-records`, pin `esp32s31/libphy`):
+/// the grant; `phy_dis_hw_set_freq_new` (the calibration mode, 2 µs, the
+/// boundary observed); `phy_rfpll_cap_init_cal_track` (its own order is
+/// `analog::rfpll`'s tests'); for a non-zero delta
+/// `phy_pll_cap_mem_update`; `phy_en_hw_set_freq_new`; the grant
+/// released. The search's delta, or its fault after the two take-downs.
+fn vendor_rfpll<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    grant: &mut Grant<'_, A>,
+    state: &mut PhyState,
+) -> Result<i16, crate::fault::PhyFault> {
+    use oer_chips_esp32s31_hal::radio::phy::frequency;
+    grant.set_grant_protect(true).expect("the grant is free");
+    frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
+    RomShortDelay::settle(timer, crate::executor::wait::SETTLE_TWO_MICROS);
+    frequency::observe_software_frequency_boundary(hardware);
+    let search = crate::analog::rfpll::track_cap::<RomShortDelay, _>(
+        timer,
+        hardware,
+        state.record_mut(),
+        WaitSite::TrackingRfpll,
+    );
+    if let Ok(search) = search
+        && search.delta() != 0
+    {
+        let _memory = crate::analog::frequency::cap_memory(
+            hardware,
+            crate::analog::frequency::PhyFrequencyCapMemoryRequest {
+                correction: crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
+                    search.delta(),
+                ),
+                current_channel: state.current_wifi_channel(),
+            },
+        );
+    }
+    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+    grant.set_grant_protect(false).expect("the grant is held");
+    search.map(|search| search.delta())
+}
+
+/// The RFPLL's correction is the vendor's order written out, the grant's
+/// two edges where that order puts them, the frequency memory corrected by
+/// the search's delta, and the temperature it ran at the RFPLL's new
+/// reference.
+#[test]
+fn the_rfpll_corrects_in_the_vendor_order() {
+    let mut ours = None;
+    let mut vendor = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        rfpll_ready,
+        |log| {
+            ours = Some(over(
+                log,
+                rfpll_due,
+                async |timer, hardware, grant, state| {
+                    crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                        timer, hardware, grant, state, DUE,
+                    )
+                },
+            ));
+        },
+        |log| {
+            vendor = Some(over(
+                log,
+                rfpll_due,
+                async |timer, hardware, grant, state| vendor_rfpll(timer, hardware, grant, state),
+            ));
+        },
+    );
+    assert_eq!(difference, None);
+    let (Some(ours), Some(vendor)) = (ours, vendor) else {
+        panic!("both ran")
+    };
+    assert_eq!(ours.answer, Ok(true));
+    assert_eq!(ours.edges, vendor.edges);
+    assert_eq!(ours.edges.len(), 2);
+    assert_eq!(vendor.answer, Ok(-1), "the memory's correction ran");
+    assert_eq!(
+        ours.state
+            .rfpll_tracking_request(None)
+            .reference_temperature,
+        40
+    );
+    assert_eq!(*ours.state.record(), crate::record::PhyRecord::Clean);
+}
+
+/// A temperature within the threshold of the reference is no work: the
+/// RFPLL reaches no hardware, asks no grant and keeps its reference.
+#[test]
+fn an_rfpll_not_due_touches_no_hardware() {
+    let ran = over(
+        &mut JournalLog::new(rfpll_ready()),
+        |state| {
+            fresh(state);
+            state.apply_temperature_outcome(at(29));
+        },
+        async |timer, hardware, grant, state| {
+            let accesses = grant.log.accesses().len();
+            let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                timer, hardware, grant, state, THRESHOLD,
+            );
+            (answer, grant.log.accesses().len() - accesses)
+        },
+    );
+    assert_eq!(ran.answer, (Ok(false), 0));
+    assert_eq!(ran.edges, []);
+    assert_eq!(
+        ran.state.rfpll_tracking_request(None).reference_temperature,
+        0
+    );
+}
+
+/// A bus wait that runs out in the search ends the RFPLL with the bus's
+/// fault after the take-downs, the hardware frequency control's and then
+/// the grant's, as the vendor's order with the search failed; the record
+/// names the RFPLL's site and the reference stays the one before.
+#[test]
+fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
+    let stuck = || rfpll_models(HostScript::StuckFrom(0));
+    let mut ours = None;
+    let mut vendor = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        stuck,
+        |log| {
+            ours = Some(over(
+                log,
+                rfpll_due,
+                async |timer, hardware, grant, state| {
+                    crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                        timer, hardware, grant, state, DUE,
+                    )
+                },
+            ));
+        },
+        |log| {
+            vendor = Some(over(
+                log,
+                rfpll_due,
+                async |timer, hardware, grant, state| vendor_rfpll(timer, hardware, grant, state),
+            ));
+        },
+    );
+    assert_eq!(difference, None);
+    let (Some(ours), Some(vendor)) = (ours, vendor) else {
+        panic!("both ran")
+    };
+    assert_eq!(vendor.answer, Err(crate::fault::PhyFault::AnalogBus));
+    assert_eq!(ours.answer, Err(PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(ours.edges, vendor.edges);
+    let [(true, _), (false, _)] = ours.edges[..] else {
+        panic!("the grant asked and released: {:?}", ours.edges)
+    };
+    assert_eq!(
+        ours.state.record().last().map(|last| last.site),
+        Some(WaitSite::TrackingRfpll)
+    );
+    assert_eq!(
+        ours.state
+            .rfpll_tracking_request(None)
+            .reference_temperature,
+        0
     );
 }

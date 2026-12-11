@@ -190,10 +190,6 @@ pub async fn complete_final_i2c<D: PhyShortDelay>(
                     .into_completion()
                     .map_err(|_| PhyTargetPortError::UnexpectedBinding);
             }
-            PhyColdI2cAction::StartWrite { .. }
-            | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                return Err(PhyTargetPortError::UnexpectedBinding);
-            }
         }
     }
     Ok(binding.into_deadline_completion())

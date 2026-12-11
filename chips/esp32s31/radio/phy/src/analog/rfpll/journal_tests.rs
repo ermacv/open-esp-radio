@@ -20,7 +20,7 @@ use std::{collections::BTreeMap, vec::Vec};
 use super::{
     CAP_SEARCH_SAMPLES_PER_DIRECTION, FREQUENCY_READY_SAMPLES, LOCK_ATTEMPTS, RfpllCapacitorCode,
     RfpllFrequencyOutcome, RfpllFrequencyRequest, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND,
-    TableFrequency, set_frequency, set_table_frequency, table_frequency,
+    TableFrequency, set_frequency, set_table_frequency, table_frequency, track_cap,
 };
 use crate::{
     RomShortDelay,
@@ -942,4 +942,189 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
         |log| marked(log, vendor_direct),
     );
     assert_eq!(difference, None);
+}
+
+/// `phy_rfpll_cap_init_cal_track` written out as the bus's operations over
+/// the analog bytes of [`Synthesizer::SHORT`] (SOURCE: libphy, Blobray
+/// `function-records`, pin `esp32s31/libphy`): `phy_read_pll_cap` (the
+/// low byte, then the ninth bit from the lock's byte), the search's
+/// enable, each candidate's low byte and ninth bit, 5 µs, its status; the
+/// final code, and no settle after it.
+fn vendor_track<A: oer_tools_test_journal::Answers>(
+    counter: &crate::journal_runs::Marking<'_, A>,
+    hardware: &mut MarkedOver<'_, '_, A>,
+) {
+    use crate::journal_runs::{poll, settle};
+    use analog_i2c::rfpll::{
+        calibrated_capacitor_low, capacitor_high::CAPACITOR_HIGH, capacitor_low,
+        capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
+        capacitor_search_status::CAPACITOR_SEARCH_STATUS, lock_status::CALIBRATED_CAPACITOR_HIGH,
+    };
+    use oer_chips_esp32s31_hal::{
+        peripherals::analog_bus::{self, routed, routed_field},
+        radio::phy::registers::analog_master,
+    };
+    let field = |hardware: &mut MarkedOver<'_, '_, A>, written, value| {
+        analog_bus::write_field(
+            analog_master(hardware),
+            routed_field(written)
+                .expect("a host serves the block")
+                .place(value)
+                .expect("within the field"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    let read = |hardware: &mut MarkedOver<'_, '_, A>, read| {
+        let _byte = analog_bus::read_field(
+            analog_master(hardware),
+            routed_field(read).expect("a host serves the block"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    let low = |hardware: &mut MarkedOver<'_, '_, A>, value| {
+        analog_bus::write_byte(
+            analog_master(hardware),
+            routed(capacitor_low::ADDRESS).expect("a host serves the block"),
+            value,
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+    };
+    counter.label("phy_read_pll_cap: the low byte, then the ninth bit");
+    let _low = analog_bus::read_byte(
+        analog_master(hardware),
+        routed(calibrated_capacitor_low::ADDRESS).expect("a host serves the block"),
+        poll(counter, OBSERVATION),
+    )
+    .expect("the bus is idle");
+    read(hardware, CALIBRATED_CAPACITOR_HIGH);
+    counter.label("phy_rfpll_cap_init_cal_track: the search");
+    field(hardware, CAPACITOR_SEARCH_ENABLE, 1);
+    for candidate in [0xfe, 0xfd, 0xff] {
+        low(hardware, candidate);
+        field(hardware, CAPACITOR_HIGH, 1);
+        settle(counter, 5);
+        read(hardware, CAPACITOR_SEARCH_STATUS);
+    }
+    counter.label("phy_rfpll_cap_init_cal_track: the final code, no settle");
+    low(hardware, 0xfe);
+    field(hardware, CAPACITOR_HIGH, 1);
+}
+
+/// The tracking's search is the vendor's order: the direct search's
+/// without the lock's poll before it and without the settle after its
+/// final code.
+#[test]
+fn the_tracking_search_s_order_is_the_vendor_s() {
+    use crate::journal_runs::{Mark, Marking};
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::bus_view;
+    use oer_tools_test_journal::compare_runs_by;
+    type Short = Devices<CountedSpace<fn(Address, u32) -> Option<u8>>>;
+    type Log = JournalLog<Short, Mark>;
+    fn short(address: Address, earlier: u32) -> Option<u8> {
+        Synthesizer::SHORT.byte(address, earlier)
+    }
+    fn make() -> Short {
+        models(
+            AT_ONCE,
+            CountedSpace::new(short as fn(Address, u32) -> Option<u8>),
+        )
+    }
+    let searched = Cell::new(None);
+    let difference = compare_runs_by(
+        make,
+        bus_view,
+        |log: &mut Log| {
+            let memories = RadioMemories::new(log, 0);
+            let log = &*log;
+            let counter = Marking::new(log);
+            let mut record = PhyRecord::Clean;
+            let search = with_hardware(log, memories, |hardware| {
+                track_cap::<RomShortDelay, _>(&counter, hardware, &mut record, SITE)
+            })
+            .expect("each memory holds its block's window");
+            searched.set(Some((search, record)));
+        },
+        |log: &mut Log| {
+            let memories = RadioMemories::new(log, 0);
+            let log = &*log;
+            let counter = Marking::new(log);
+            with_hardware(log, memories, |hardware| vendor_track(&counter, hardware))
+                .expect("each memory holds its block's window");
+        },
+    );
+    assert_eq!(difference, None);
+    let Some((Ok(search), record)) = searched.take() else {
+        panic!("the search ended done")
+    };
+    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(search.initial_cap, 0x1fe);
+    assert_eq!(search.selected_cap, 0x1fe);
+    assert_eq!(search.accepted_samples, 0);
+    assert_eq!(search.delta(), 0);
+}
+
+/// The tracking's search averages the codes it accepted, as the direct
+/// one: down from the initial code and up from the one above it, the
+/// selected code programmed last; its delta is the selected code's
+/// distance from the initial one.
+#[test]
+fn the_tracking_search_selects_the_mean_of_the_accepted() {
+    let mut log = JournalLog::new(
+        Synthesizer {
+            lock: Lock::SeenAt(0),
+            calibrated: 100,
+            statuses: &[0, 1, 2, 0, 1, 0, 2, 2],
+            then: 3,
+        }
+        .models(AT_ONCE),
+    );
+    let memories = RadioMemories::new(&mut log, 0);
+    let mut record = PhyRecord::Clean;
+    let search = {
+        let log = &log;
+        with_hardware(log, memories, |hardware| {
+            track_cap::<RomShortDelay, _>(log.time(), hardware, &mut record, SITE)
+        })
+        .expect("each memory holds its block's window")
+    }
+    .expect("done");
+    let mut codes = programmed(&bus_commands(&log.accesses()));
+    assert_eq!(codes.pop(), Some(search.selected_cap));
+    assert_eq!(codes, [100, 99, 98, 97, 96, 101, 102, 103]);
+    assert_eq!(search.initial_cap, 100);
+    assert_eq!(search.accepted_samples, 3);
+    assert_eq!(search.selected_cap, (100 + 97 + 101) / 3);
+    assert_eq!(search.delta(), -1);
+    // No lock read: the tracking's search reads the lock's byte once, for
+    // the initial code's ninth bit.
+    assert_eq!(status_byte_reads(&bus_commands(&log.accesses())), 1);
+}
+
+/// A bus wait that runs out in the tracking's search ends it with the
+/// bus's fault, its byte and the site given in the record.
+#[test]
+fn a_tracking_search_that_runs_out_is_recorded_at_its_site() {
+    let mut log = JournalLog::new(Synthesizer::SHORT.models(HostScript::StuckFrom(0)));
+    let memories = RadioMemories::new(&mut log, 0);
+    let mut record = PhyRecord::Clean;
+    let search = {
+        let log = &log;
+        with_hardware(log, memories, |hardware| {
+            track_cap::<RomShortDelay, _>(
+                log.time(),
+                hardware,
+                &mut record,
+                WaitSite::TrackingRfpll,
+            )
+        })
+        .expect("each memory holds its block's window")
+    };
+    assert_eq!(search, Err(PhyFault::AnalogBus));
+    assert_eq!(
+        record.last().map(|last| last.site),
+        Some(WaitSite::TrackingRfpll)
+    );
 }

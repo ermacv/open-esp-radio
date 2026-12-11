@@ -16,8 +16,6 @@ mod baseband;
 pub mod calibration;
 pub(crate) mod channel;
 mod pass;
-pub mod rfpll;
-mod step;
 mod tracking;
 
 use crate::{
@@ -42,7 +40,7 @@ use crate::{
         PhyTargetPortError, complete_bluetooth_i2c, complete_final_i2c, read_i2c_direct,
         write_i2c_direct,
     },
-    tracking::parameters::{PhyParamTrackingOutcome, PhyParamTrackingRfpllTransition},
+    tracking::parameters::PhyParamTrackingOutcome,
 };
 
 mod owner;
@@ -245,7 +243,7 @@ impl<
     async fn complete_bluetooth_tx_power(
         &self,
         binding: PhyBluetoothTxPowerExternalBinding,
-        registers: &mut (impl SharedPhyContext + crate::executor::step::Registers),
+        registers: &mut impl SharedPhyContext,
         record: &mut PhyRecord,
     ) -> Result<PhyBluetoothTxPowerCompletion, PhyTargetPortError> {
         match binding {
@@ -312,7 +310,7 @@ impl<
     async fn complete_bluetooth_tx_gain(
         &self,
         binding: PhyBluetoothTxGainInitExternalBinding,
-        registers: &mut (impl SharedPhyContext + crate::executor::step::Registers),
+        registers: &mut impl SharedPhyContext,
         record: &mut PhyRecord,
     ) -> Result<PhyBluetoothTxGainInitCompletion, PhyTargetPortError> {
         match binding {
@@ -431,7 +429,7 @@ impl<
     async fn complete_rf(
         &self,
         binding: PhyColdExternalBinding,
-        registers: &mut (impl SharedPhyContext + crate::executor::step::Registers),
+        registers: &mut impl SharedPhyContext,
         record: &mut PhyRecord,
     ) -> Result<PhyRfInitPrefixCompletion, PhyTargetPortError> {
         match binding {
@@ -559,36 +557,6 @@ impl<
             }
         }
     }
-
-    async fn run_param_rfpll<'a>(
-        &'a self,
-        mut child: PhyParamTrackingRfpllTransition<'a>,
-        registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
-        grant: &'a mut impl PhyGrantProtectPort,
-    ) -> Result<bool, PhyTargetPortError> {
-        rfpll::envelope::<D, _>(self.timer, child.transition_mut(), registers, grant)?;
-        if let Some(correction) = child.transition_mut().correction_mut() {
-            {
-                use crate::executor::step::{Job, drive, rfpll::Cursor};
-                let mut job = Job::rfpll(Cursor::Correction(correction), self.timer.now())
-                    .map_err(step::port_error)?;
-                drive::<D, _, _>(&mut job, registers, self.timer, None, None)
-                    .await
-                    .map_err(step::port_error)?;
-            }
-            child
-                .transition_mut()
-                .finish_correction()
-                .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-            rfpll::envelope::<D, _>(self.timer, child.transition_mut(), registers, grant)?;
-        }
-        let crate::tracking::rfpll::thermal::Action::Complete(_) = child.action() else {
-            return Err(PhyTargetPortError::UnexpectedBinding);
-        };
-        child
-            .commit()
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)
-    }
 }
 
 impl<'a, P, R, D, T, O> TargetPhyRegisterPort<'a, P, R, D, T, O> {
@@ -612,7 +580,7 @@ impl<'a, P, R, D, T, O> TargetPhyRegisterPort<'a, P, R, D, T, O> {
 
 impl<
     P,
-    R: PhyInitializationAccess + crate::executor::step::Registers,
+    R: PhyInitializationAccess,
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
     O: PhyTargetObserver,

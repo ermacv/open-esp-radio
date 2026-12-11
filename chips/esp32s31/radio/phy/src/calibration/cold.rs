@@ -8,7 +8,7 @@ use crate::analog::{
     crystal_duty::XtalDutyCalibrationParameters,
     frequency::PhyChannelFrequencyInitRequest,
     i2c::{
-        Address, Field, FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
+        Address, FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
         PhyRfInitPrefixCompletion, PhyRfInitPrefixOutcome, PhyRfInitPrefixRead,
         PhyRfInitPrefixTransition, PhyRfInitPrefixTransitionError,
     },
@@ -80,14 +80,11 @@ impl ColdResults {
         self.xtal_duty
     }
 }
-use oer_chips_esp32s31_hal::radio::phy::i2c::Placed;
-
+/// The one transaction registration's cold path asks of the bus: a byte
+/// read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyColdI2cRequest {
     ReadByte { address: Address },
-    ReadField { field: Field },
-    WriteByte { address: Address, value: u8 },
-    WriteField { value: Placed },
 }
 
 impl PhyColdI2cRequest {
@@ -95,23 +92,9 @@ impl PhyColdI2cRequest {
         Self::ReadByte { address }
     }
 
-    pub const fn read_field(field: Field) -> Self {
-        Self::ReadField { field }
-    }
-
-    pub const fn write_byte(address: Address, value: u8) -> Self {
-        Self::WriteByte { address, value }
-    }
-
-    pub const fn write_field(value: Placed) -> Self {
-        Self::WriteField { value }
-    }
-
     pub const fn address(self) -> Address {
         match self {
-            Self::ReadByte { address } | Self::WriteByte { address, .. } => address,
-            Self::ReadField { field } => field.address(),
-            Self::WriteField { value } => value.address(),
+            Self::ReadByte { address } => address,
         }
     }
 }
@@ -120,15 +103,12 @@ impl PhyColdI2cRequest {
 pub enum PhyColdI2cAction {
     StartRead { address: Address },
     AwaitReadCompletionEdge { address: Address },
-    StartWrite { address: Address, value: u8 },
-    AwaitWriteCompletionEdge { address: Address },
     Complete(PhyColdI2cOutcome),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyColdI2cOutcome {
     Read { address: Address, value: u8 },
-    Written { address: Address },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -154,15 +134,13 @@ pub enum PhyColdI2cError {
 enum PhyColdI2cPhase {
     StartRead,
     AwaitRead,
-    StartWrite(u8),
-    AwaitWrite,
     Complete(PhyColdI2cOutcome),
 }
 
-/// One nonblocking PHY-I2C transaction, including masked read/modify/write.
+/// One nonblocking PHY-I2C byte read.
 ///
 /// Start and completion are different states.  Observing `Busy` after an
-/// externally delivered edge leaves the state at `Await*` and returns
+/// externally delivered edge leaves the state at `AwaitRead` and returns
 /// [`PhyColdI2cObservation::StillPending`]; it does not spin, retry, register a
 /// waker, or request an executor poll.  A separate owner must provide either a
 /// later hardware edge or a deadline.
@@ -174,13 +152,10 @@ pub struct PhyColdI2cTransaction {
 
 impl PhyColdI2cTransaction {
     pub const fn new(request: PhyColdI2cRequest) -> Self {
-        let phase = match request {
-            PhyColdI2cRequest::ReadByte { .. }
-            | PhyColdI2cRequest::ReadField { .. }
-            | PhyColdI2cRequest::WriteField { .. } => PhyColdI2cPhase::StartRead,
-            PhyColdI2cRequest::WriteByte { value, .. } => PhyColdI2cPhase::StartWrite(value),
-        };
-        Self { request, phase }
+        Self {
+            request,
+            phase: PhyColdI2cPhase::StartRead,
+        }
     }
 
     #[inline]
@@ -189,8 +164,6 @@ impl PhyColdI2cTransaction {
         match self.phase {
             PhyColdI2cPhase::StartRead => PhyColdI2cAction::StartRead { address },
             PhyColdI2cPhase::AwaitRead => PhyColdI2cAction::AwaitReadCompletionEdge { address },
-            PhyColdI2cPhase::StartWrite(value) => PhyColdI2cAction::StartWrite { address, value },
-            PhyColdI2cPhase::AwaitWrite => PhyColdI2cAction::AwaitWriteCompletionEdge { address },
             PhyColdI2cPhase::Complete(outcome) => PhyColdI2cAction::Complete(outcome),
         }
     }
@@ -200,14 +173,6 @@ impl PhyColdI2cTransaction {
             return Err(self.phase_error());
         }
         self.phase = PhyColdI2cPhase::AwaitRead;
-        Ok(())
-    }
-
-    pub fn write_started(&mut self) -> Result<(), PhyColdI2cError> {
-        if !matches!(self.phase, PhyColdI2cPhase::StartWrite(_)) {
-            return Err(self.phase_error());
-        }
-        self.phase = PhyColdI2cPhase::AwaitWrite;
         Ok(())
     }
 
@@ -223,43 +188,9 @@ impl PhyColdI2cTransaction {
             Err(PhyI2cError::Busy) => return Ok(PhyColdI2cObservation::StillPending),
             Err(PhyI2cError::UnroutedAddress) => return Err(PhyColdI2cError::UnroutedAddress),
         };
-
         let address = self.request.address();
-        self.phase = match self.request {
-            PhyColdI2cRequest::ReadByte { .. } => {
-                PhyColdI2cPhase::Complete(PhyColdI2cOutcome::Read { address, value })
-            }
-            PhyColdI2cRequest::ReadField { field } => {
-                PhyColdI2cPhase::Complete(PhyColdI2cOutcome::Read {
-                    address,
-                    value: field.extract(value),
-                })
-            }
-            PhyColdI2cRequest::WriteField { value: field_value } => {
-                PhyColdI2cPhase::StartWrite(field_value.apply(value))
-            }
-            PhyColdI2cRequest::WriteByte { .. } => return Err(PhyColdI2cError::WrongEdge),
-        };
+        self.phase = PhyColdI2cPhase::Complete(PhyColdI2cOutcome::Read { address, value });
         Ok(PhyColdI2cObservation::EdgeConsumed)
-    }
-
-    pub fn observe_write_result(
-        &mut self,
-        result: Result<(), PhyI2cError>,
-    ) -> Result<PhyColdI2cObservation, PhyColdI2cError> {
-        if self.phase != PhyColdI2cPhase::AwaitWrite {
-            return Err(self.phase_error());
-        }
-        match result {
-            Ok(()) => {
-                self.phase = PhyColdI2cPhase::Complete(PhyColdI2cOutcome::Written {
-                    address: self.request.address(),
-                });
-                Ok(PhyColdI2cObservation::EdgeConsumed)
-            }
-            Err(PhyI2cError::Busy) => Ok(PhyColdI2cObservation::StillPending),
-            Err(PhyI2cError::UnroutedAddress) => Err(PhyColdI2cError::UnroutedAddress),
-        }
     }
 
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
@@ -274,17 +205,8 @@ impl PhyColdI2cTransaction {
                 })?;
                 self.read_started()
             }
-            PhyColdI2cAction::StartWrite { address, value } => {
-                crate::serial::try_start_write(platform, address, value).map_err(|error| {
-                    match error {
-                        PhyI2cError::Busy => PhyColdI2cError::BusyAtStart,
-                        PhyI2cError::UnroutedAddress => PhyColdI2cError::UnroutedAddress,
-                    }
-                })?;
-                self.write_started()
-            }
             PhyColdI2cAction::Complete(_) => Err(PhyColdI2cError::AlreadyComplete),
-            _ => Err(PhyColdI2cError::WrongEdge),
+            PhyColdI2cAction::AwaitReadCompletionEdge { .. } => Err(PhyColdI2cError::WrongEdge),
         }
     }
 
@@ -297,11 +219,8 @@ impl PhyColdI2cTransaction {
             PhyColdI2cAction::AwaitReadCompletionEdge { address } => {
                 self.observe_read_result(crate::serial::try_finish_read(platform, address))
             }
-            PhyColdI2cAction::AwaitWriteCompletionEdge { address } => {
-                self.observe_write_result(crate::serial::try_finish_write(platform, address))
-            }
             PhyColdI2cAction::Complete(_) => Err(PhyColdI2cError::AlreadyComplete),
-            _ => Err(PhyColdI2cError::WrongEdge),
+            PhyColdI2cAction::StartRead { .. } => Err(PhyColdI2cError::WrongEdge),
         }
     }
 

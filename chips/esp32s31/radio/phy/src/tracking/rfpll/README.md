@@ -1,158 +1,87 @@
-# Runtime RFPLL correction
+# RFPLL capacitor correction
 
-This component owns the finite measured capacitor search and conditional
-frequency-memory update. Its source reference is `phy_rfpll_cap_init_cal_track`
-and `phy_rfpll_cap_correct_track` of the pinned esp-phy-lib `libphy.a`
-(`chips/esp32s31/vendor/artifacts.toml`).
-
-`search::Search` issues helper operations and accepts their completions. It
-keeps requested capacitor values separate from the helper's programmed value:
-`phy_write_pll_cap` clamps negative signed inputs, while the search accumulates
-the original unsigned candidate. The sum wraps at 16 bits. A status accepting
-no candidate restores the initial requested value and returns a zero delta;
-this is not proof of RFPLL lock.
+The RFPLL child of the tracking pass is one plain function,
+[`target_port::tracking::rfpll`](../../target_port/tracking.rs). Its source
+reference is `phy_rfpll_cap_track_new` and `phy_rfpll_cap_correct_track` of
+the pinned esp-phy-lib `libphy.a` (`chips/esp32s31/vendor/artifacts.toml`).
+This module keeps the decision alone: [`Request`](../rfpll.rs), the
+temperature, the RFPLL's reference, the channel and the debug policy's
+threshold.
 
 ```mermaid
 flowchart TD
-    read[Read initial capacitor] --> enable[Enable capacitor search]
-    enable --> down[Search downward: initial minus offset]
-    down --> up[Search upward: initial plus one plus offset]
-    up --> select[Mean accepted candidates; initial value if none]
-    select --> write[Program selected capacitor]
-    write --> delta{Signed delta is nonzero?}
-    delta -- Yes --> memory[Update all 85 frequency-memory entries]
-    memory --> restore[Restore current channel index]
-    restore --> done[Return correction outcome]
-    delta -- No --> done
+    gate{Temperature moved by the threshold?} -- No --> skip[No hardware, reference kept]
+    gate -- Yes --> grant[Grant protect]
+    grant --> off[Hardware frequency control off: calibration mode, 2 µs, boundary observed]
+    off --> search[Capacitor search]
+    search --> delta{Delta non-zero?}
+    delta -- Yes --> memory[Correct the 85 frequency-memory entries, restore the channel index]
+    delta -- No --> on
+    memory --> on[Hardware frequency control on: idle mode]
+    on --> release[Grant released]
+    release --> commit[Temperature becomes the reference]
 ```
 
-Each direction permits at most thirty status samples and ends early after two
-direction-specific boundary observations. The observations need not be
-consecutive. Every candidate status read occurs at least five microseconds after its
-completed capacitor write. The final write has no additional search settle.
-`Correction` consumes the search outcome and updates the existing frequency
-memory with the measured signed delta, which is not restricted to ±2.
+## The gate
 
-The memory child uses the layout installed by OER's cold initialization:
-85 entries, base 32, stride 7. Vendor code reads that layout from hardware;
-OER retains it as part of its initialization contract. Replacing that layout
-requires changing the memory child as well. The adjustment retains the full
-signed intermediate before splitting data and write mode for the typed PAC.
-In particular, underflow can propagate into the mode byte, as in ROM. Matching
-that behavior does not qualify an out-of-range correction on physical RF.
+The vendor admits work when the absolute difference between the signed
+current and reference temperatures is **at least** the threshold. Debug bit
+zero selects the caller's byte-sized override; a zero override admits even an
+unchanged temperature. The default is 15 sensor units. The difference is
+evaluated without wrapping it back into a signed 16-bit temperature. A
+skipped invocation reaches no hardware and keeps the reference.
 
-The target adapter uses the existing typed I2C bindings, direct bounded status
-polling and frequency-memory operations. The required 2-µs minimum
-entry settle uses the short machine-cycle delay backend. The admitted
-transaction uses the private P2 transport engine. Complete I2C bus commands are checkpoints:
-the two initial reads, low-byte write and both commands of masked high-bit
-writes can retain their partial helper state. The quiet route admits another
-checkpoint while `should_yield` is false and the local batch is below 900 µs.
-Admission checks ready work and the current task poll's elapsed time; it uses
-the shared 50 µs atom / 1 ms poll contracts, without measuring or interrupting
-an overlong atom. Per-command tracing yields after each checkpoint. Partial
-reads and the typed masked transaction remain retained under the exclusive
-analog owner. An `Instant` stamped after the last write measures the
-five-microsecond minimum: the next poll reads status immediately
-if it has elapsed, otherwise the short machine-cycle delay supplies only the
-remainder. Each setup operation and the final write also has a checkpoint
-under the same batch budget. The memory's correction is one atom
-([`analog::frequency::cap_memory`](../../analog/frequency/procedure.rs)): its
-85 entries, each read and written in place, then the channel index's
-restoration, with no wait between them. These voluntary yields construct no timer. Grant protection and software frequency control remain
-held across them; failure or cancellation cannot publish restoration.
-The Driver shares its outlined clock conversion with the command adapter.
-RFPLL uses its own command/settle timestamps; the generic deadline timestamp
-and unobserved voluntary-yield timestamps are omitted. Required phase timestamps
-are unchanged; the final poll timestamp includes dispatch, hardware, model and
-observer work.
-The finite edge limits do not establish a wall-clock bound.
+## The levels
 
-The direct frequency of the registration and of the calibrations
-([`analog::rfpll::set_frequency`](../../analog/rfpll/procedure.rs)) is a
-plain function, not this engine: each of its analog-bus commands is one
-whole transaction in one 20 µs window, and its delays are spun named
-settles. The thermal
-entry/restoration envelope is synchronous around the single correction await;
-semantic commit remains after hardware restoration and grant release. The caller must
-already hold exclusive physical PHY access. This child does not acquire a
-coexistence grant, disable hardware frequency updates, change thermal reference
-state, or authorize traffic to resume after failure; the thermal transition
-around it does the first two.
-
-`thermal::Transition` owns the temperature gate, the grant-protect bracket,
-measured correction and current frequency-control envelope. As
-`phy_rfpll_cap_track_new` does, it requests grant protection only after the
-temperature gate admits work and withdraws it after hardware frequency
-control is restored. `target_port::rfpll::track` executes it.
-`maintain` requests unconditional work through that same transition, using a
-zero threshold for diagnostic callers; it does not duplicate the envelope:
-
-```mermaid
-sequenceDiagram
-    participant Owner as Exclusive physical owner
-    participant PHY as RFPLL maintenance
-    participant HAL as Typed HAL / PAC
-    Owner->>PHY: maintain(current_channel)
-    PHY->>HAL: Select software frequency control (baseband mode 2)
-    PHY->>PHY: Await 2 microseconds
-    PHY->>HAL: Read SDM counter, then I2C-number control
-    PHY->>PHY: Search and conditional memory correction
-    alt Successful correction
-        PHY->>HAL: Restore hardware frequency control (baseband mode 0)
-        PHY-->>Owner: Correction outcome
-    else Hardware failure
-        PHY-->>Owner: Error, no restoration write
-        Note over Owner: The core, dropped with the error, takes the PHY down
-    end
-```
+The grant protect and the hardware frequency control are levels
+(`scope::within`): each is taken down on every way out, the frequency
+control's first and the grant's last. The hardware frequency control's
+set-up selects the baseband's calibration mode and its take-down the idle
+mode, as `phy_dis_hw_set_freq_new` and `phy_en_hw_set_freq_new` do; the
+take-down writes the known mode and restores no saved one.
 
 The current archive uses the low two bits of `FREQUENCY_PARAMETER_1_STATUS`
 at `0x20100028`; the ROM helpers instead change the disable bit of
-`FREQUENCY_CONTROL` at `0x2010001c`. These operations are not interchangeable.
-The existing baseband-mode accessor implements the new register update while
-preserving all other bits. Success selects mode zero, as the vendor does;
-it does not restore an arbitrary saved mode. Once started, `maintain` must not
-be cancelled. On error its caller remains responsible for fault containment.
+`FREQUENCY_CONTROL` at `0x2010001c`. These operations are not
+interchangeable.
 
-## Parent boundary and coverage
+## The search
 
-The current archive initializes the parent's RFPLL-enable byte to one and its
-tracking child uses a default delta of 15 sensor units. That initializer is not
-a proof that no linked component later changes the policy. The grant acquire
-and release symbols in this archive are weak no-op definitions; the pinned
-coexistence archive supplies the strong request/release that OER follows.
-Vendor comparison of the PHY archive alone uses `WeakPhyGrantProtect`.
+[`analog::rfpll::track_cap`](../../analog/rfpll/procedure.rs) is
+`phy_rfpll_cap_init_cal_track`: the initial code read, the search's enable,
+each candidate written, its 5 µs settle and its status, downward from the
+initial code and upward from the one above it, each direction at most thirty
+samples and ended by two boundary observations, which need not be
+consecutive. The selected code is the mean of the accepted candidates, or
+the initial code if none was accepted, and is written last with no settle
+after it. Each bus call is one analog-bus transaction, each wait an
+observation settle of its own. A wait that runs out ends the search with
+`PhyFault::AnalogBus`, its site `WaitSite::TrackingRfpll` in the record; the
+levels are taken down and the reference stays the one before.
 
-The current vendor child admits work when the absolute difference between
-signed current and reference temperatures is **at least** the threshold and
-its shared busy flag is clear. Debug bit zero selects the caller's byte-sized
-override; a zero override admits even an unchanged temperature. Debug bit one
-alone does not replace the RFPLL threshold. The difference is evaluated without
-wrapping it back into a signed 16-bit temperature.
+The memory's correction
+([`analog::frequency::cap_memory`](../../analog/frequency/procedure.rs)) runs
+for a non-zero delta: its 85 entries, each read and written in place, then
+the channel index's restoration, with no wait. It uses the layout installed
+by OER's cold initialization: 85 entries, base 32, stride 7. The adjustment
+retains the full signed intermediate before splitting data and write mode
+for the typed PAC; underflow can propagate into the mode byte, as in ROM.
+Matching that behavior does not qualify an out-of-range correction on
+physical RF.
 
-After a completed correction, including a zero correction with no accepted
-capacitor samples, vendor updates its reference to the current temperature and
-sets the RFPLL result flag. This indicates that the procedure ran, not that
-lock was achieved. A skipped invocation preserves the reference and result
-flags. Vendor publishes the reference and result flag before restoring hardware
-frequency control, then clears busy. OER's registered parent must retain its
-existing rule that semantic
-completion cannot be published before checked physical restoration.
+## The reference
 
-The outer RFPLL action lowers to this current thermal child. Its owner keeps
-an exclusive borrow of `PhyState`; it cannot mint the outer completion token
-until the child consumes hardware-control restoration. Only consuming this
-terminal owner commits the reference temperature. Skip completion preserves
-the previous reference. Errors before restoration cannot publish a successful
-outer completion. The vendor busy flag is represented by physical admission
-and exclusive ownership, not a second mutable lock inside this algorithm.
+After a completed correction, including a zero delta with no accepted
+samples, the temperature becomes the reference. This says the procedure ran,
+not that lock was achieved. The vendor publishes the reference before
+restoring the hardware frequency control; OER writes it after both
+take-downs, so a failed correction publishes nothing.
 
-Registered policy enables this thermal predicate. Host tests cover bounded
-search termination, arithmetic boundaries, completion order and channel-index
-restoration. Compiled comparisons cover ordered effects and requested delays
-for the installed layout under modeled inputs; they do not qualify physical
-RF behavior, elapsed time or linked coexistence grants.
+## Coverage
 
-Production runs this child only inside the periodic parameter-tracking graph,
-under its normal thermal predicate; no protocol selects it alone.
+Journal tests hold the vendor's order written out, with the grant's two
+edges, the memory's correction and the new reference; the gate's skip with
+no access; and a search that runs out, with the take-downs and the record's
+site. The search's own order, its mean and its fault are held beside it in
+`analog::rfpll`. They do not qualify physical RF behavior or linked
+coexistence grants.

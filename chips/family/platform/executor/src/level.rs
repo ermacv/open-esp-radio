@@ -305,9 +305,7 @@ fn level_waker<W: Wakes>(data: *const ()) -> Waker {
 ///
 /// It reads the hart at run time (`Wakes::level_hart`) because a waker
 /// carries only its word: a `Waker` is `Send`, so it holds no proof. It
-/// lives with the futures inside a level task that await through a waker:
-/// in the pair, the PHY interpreter's self-wakes
-/// (`radio/phy/src/executor/step.rs`).
+/// lives with the futures inside a level task that await through a waker.
 pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // SAFETY: `data` is even, so it is no task's word: only `level_waker`
     // makes a waker of this kind, from `LevelPlace::wake_data` of a bound
