@@ -45,6 +45,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "link.h"
+#include "split.h"
 #include "lwip/priv/tcpip_priv.h"
 #include "lwip/sockets.h"
 #include "lwip/stats.h"
@@ -1047,13 +1048,17 @@ static void command_regs(void)
     reply_ok("REGS");
 }
 
-/* `START <channel>`: start the station without a network, HT only, 40 MHz
- * with the secondary channel below, on `channel`, power save off: the radio
- * running as JOIN starts it, for `REGS`. */
+/* `START <channel> <width>`: start the station without a network, HT only,
+ * on `channel`, power save off: the radio running as JOIN starts it, for
+ * `REGS` and `TRACK`. `width` is 20 (channel 1-13, no secondary) or 40
+ * (channel 5-13, the secondary channel below). */
 static void command_start(char **argv, int argc)
 {
     unsigned long channel;
-    if (argc != 2 || !parse_unsigned(argv[1], 13, &channel) || channel < 5) {
+    unsigned long width;
+    if (argc != 3 || !parse_unsigned(argv[1], 13, &channel) || channel < 1 ||
+        !parse_unsigned(argv[2], 40, &width) || !(width == 20 || width == 40) ||
+        (width == 40 && channel < 5)) {
         reply_error("START", "invalid");
         return;
     }
@@ -1072,7 +1077,8 @@ static void command_start(char **argv, int argc)
         reply_esp_error("START", "set_protocol", error);
         return;
     }
-    if ((error = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW40)) != ESP_OK) {
+    if ((error = esp_wifi_set_bandwidth(WIFI_IF_STA, width == 40 ? WIFI_BW40 : WIFI_BW20)) !=
+        ESP_OK) {
         reply_esp_error("START", "set_bandwidth", error);
         return;
     }
@@ -1080,7 +1086,9 @@ static void command_start(char **argv, int argc)
         reply_esp_error("START", "set_ps", error);
         return;
     }
-    if ((error = esp_wifi_set_channel((uint8_t)channel, WIFI_SECOND_CHAN_BELOW)) != ESP_OK) {
+    if ((error = esp_wifi_set_channel((uint8_t)channel, width == 40 ? WIFI_SECOND_CHAN_BELOW
+                                                                     : WIFI_SECOND_CHAN_NONE)) !=
+        ESP_OK) {
         reply_esp_error("START", "set_channel", error);
         return;
     }
@@ -1231,6 +1239,7 @@ static void command_track(char **argv, int argc)
         phy_param[TRACK_THRESHOLD] = 0;
         phy_param[TRACK_DEBUG] |= TRACK_DEBUG_THRESHOLD;
     }
+    split_clear();
     const int64_t began = esp_timer_get_time();
     const esp_cpu_cycle_count_t first = esp_cpu_get_cycle_count();
     phy_param_track_tot(true, false);
@@ -1253,6 +1262,7 @@ static void command_track(char **argv, int argc)
            (uint32_t)(last - first), ended - began,
            (taken.flag & TRACK_RFPLL) != 0, (taken.flag & TRACK_WIFI_POWER) != 0,
            (taken.flag & TRACK_RXCAL) != 0, (taken.flag & TRACK_TXCAL) != 0, taken.temp_curr);
+    split_print();
     reply_ok("TRACK");
 }
 
