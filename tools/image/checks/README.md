@@ -226,7 +226,23 @@ caller names the panic check's roots whose bound reaches its caller, and
 each root has its totals (sites, constant sites and bytes, variable sites);
 `-` collects the sites no root reaches. `runtime-copies.json`
 (`copies::Copies`) holds every site with its return address, its caller's
-code range, its source and roots, and the copy entries' code ranges. The report decides nothing and fails no build.
+code range, its source and roots, and the copy entries' code ranges.
+
+Each site carries two marks. **Repeated**: the site lies in a loop of
+its function's own control-flow graph (`FunctionFacts::edges`, asked by
+`FunctionFacts::loop_head`), or a caller on a way from a root calls
+towards it from inside a loop of that caller's graph; the nearest such
+loop is named by its function, its head and the calls between it and the
+site. The calls are the stack analysis' own: its resolved transfers and
+the resolutions of the others. A function on the way with an indirect
+jump the analysis did not follow makes the mark "unknown" where no loop
+is found nearer. **Hot**: the site's function or such a caller lies in
+the hot code, the sections `.hot.text` and `.hot.<N>.text` by their
+addresses. The repeated and hot sites of a constant size of at least
+64 bytes, and the variable ones, are listed one by one; the JSON carries
+both marks on every site. How often a site runs is not known statically:
+a mark says where it may repeat. The report decides nothing and fails no
+build.
 
 The S31 accesses flash and PSRAM through separate MSPI controllers: a flash
 operation does not disable the PSRAM cache. Placement follows this hardware

@@ -116,6 +116,7 @@ pub(crate) fn facts(address: u32, size: u32) -> FunctionFacts {
         alternate_links: Vec::new(),
         alternate_return: None,
         keeps_sp: false,
+        edges: Vec::new(),
     }
 }
 

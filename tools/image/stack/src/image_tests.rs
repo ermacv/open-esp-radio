@@ -11,6 +11,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
         site_registers: BTreeMap::new(),
         transfers: Vec::new(),
         predecessors: BTreeMap::new(),
+        edges: Vec::new(),
         open_graph: OpenGraph::default(),
     };
     for record in records {
@@ -27,6 +28,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
         site_depths: observer.site_depths,
         site_registers: observer.site_registers,
         predecessors: observer.predecessors,
+        edges: observer.edges,
         open_graph: observer.open_graph,
     }
 }

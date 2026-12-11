@@ -62,6 +62,7 @@ fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
         alternate_links: Vec::new(),
         alternate_return: None,
         keeps_sp: false,
+        edges: Vec::new(),
     }
 }
 

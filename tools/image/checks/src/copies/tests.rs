@@ -77,7 +77,7 @@ fn constant_and_variable_copies_are_reported_by_size_and_caller() {
         },
     ];
     let image = image(&program, &[]);
-    let sites = sites(&image.analysis, &image.names);
+    let sites = sites(&image, &[], None);
     let sizes: Vec<(String, Option<u32>)> = sites
         .iter()
         .map(|site| {
@@ -148,7 +148,7 @@ fn two_roots() -> (Image, Vec<Root>) {
 #[test]
 fn each_site_and_each_root_s_totals_name_the_roots_that_reach_it() {
     let (image, roots) = two_roots();
-    let sites = sites(&image.analysis, &image.names);
+    let sites = sites(&image, &[], Some(&roots));
     assert_eq!(sites.len(), 3);
     let report = render(
         &sites,
@@ -177,7 +177,7 @@ fn each_site_and_each_root_s_totals_name_the_roots_that_reach_it() {
 #[test]
 fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
     let (image, roots) = two_roots();
-    let sites = sites(&image.analysis, &image.names);
+    let sites = sites(&image, &[], Some(&roots));
     let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots)).unwrap();
     assert_eq!(copies.schema, SCHEMA);
     assert_eq!(
@@ -259,7 +259,7 @@ fn a_copy_entry_behind_an_alias_that_sorts_first_is_still_one() {
     ));
     // The case: the report's label is the alias, not the entry's name.
     assert_eq!(image.names.label(SMALL), Some("aaa_shared_body"));
-    let sites = sites(&image.analysis, &image.names);
+    let sites = sites(&image, &[], None);
     assert_eq!(
         sites
             .iter()
@@ -267,4 +267,214 @@ fn a_copy_entry_behind_an_alias_that_sorts_first_is_still_one() {
             .collect::<Vec<_>>(),
         [(LARGE, SMALL, Some(64))]
     );
+}
+
+/// `bne a0, zero` at `from` to `to`.
+fn bne_a0(from: u32, to: u32) -> u32 {
+    let offset = to.wrapping_sub(from);
+    let bit = |n: u32| (offset >> n) & 1;
+    (bit(12) << 31)
+        | (((offset >> 5) & 0x3f) << 25)
+        | (10 << 15)
+        | (1 << 12)
+        | (((offset >> 1) & 0xf) << 8)
+        | (bit(11) << 7)
+        | 0x63
+}
+
+/// `jalr zero, 0(a0)`: a jump to where the caller's first argument points.
+const JUMP_A0: u32 = (10 << 15) | 0x67;
+
+fn memcpy() -> Code {
+    Code {
+        name: "compiler_builtins::mem::memcpy",
+        words: vec![RET],
+        frame: Some(0),
+    }
+}
+
+/// A function of 28 bytes at `at` that calls `target` at `at + 8` while
+/// `a0` is not zero.
+fn looping(name: &'static str, at: u32, target: u32) -> Code {
+    Code {
+        name,
+        words: vec![
+            SP_DOWN_16,
+            SAVE_RA,
+            call(at + 8, target),
+            bne_a0(at + 12, at + 8),
+            LOAD_RA,
+            SP_UP_16,
+            RET,
+        ],
+        frame: Some(16),
+    }
+}
+
+/// The one site's marks of `program`, the hot code being `hot`.
+fn marks(program: &[Code], hot: &[(u32, u32)]) -> (Repeated, Option<Hot>) {
+    let image = image(program, &[]);
+    let sites = sites(&image, hot, None);
+    let [site] = &sites[..] else {
+        panic!("one site: {sites:?}")
+    };
+    (site.repeated, site.hot)
+}
+
+#[test]
+fn a_copy_in_a_loop_of_its_own_function_is_repeated_there() {
+    // 300 bytes copied at +12, while `a0` is not zero (+16 back to +12).
+    let program = [
+        Code {
+            name: "book",
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                li_a2(300),
+                call(TEXT + 12, TEXT + 32),
+                bne_a0(TEXT + 16, TEXT + 12),
+                LOAD_RA,
+                SP_UP_16,
+                RET,
+            ],
+            frame: Some(16),
+        },
+        memcpy(),
+    ];
+    assert_eq!(
+        marks(&program, &[]),
+        (
+            Repeated::Yes {
+                function: TEXT,
+                head: TEXT + 12,
+                calls: 0
+            },
+            None
+        )
+    );
+}
+
+#[test]
+fn a_copy_called_from_a_loop_two_calls_above_names_that_loop() {
+    const WAIT: u32 = TEXT;
+    const POLL: u32 = WAIT + 28;
+    const BOOK: u32 = POLL + 24;
+    const MEMCPY: u32 = BOOK + 28;
+    let program = [
+        looping("wait", WAIT, POLL),
+        root_code("poll", POLL, BOOK),
+        caller("book", BOOK, li_a2(300), MEMCPY),
+        memcpy(),
+    ];
+    assert_eq!(
+        marks(&program, &[]).0,
+        Repeated::Yes {
+            function: WAIT,
+            head: WAIT + 8,
+            calls: 2
+        }
+    );
+    // Hot: the nearest function in the hot code, here the middle one.
+    assert_eq!(
+        marks(&program, &[(POLL, BOOK)]).1,
+        Some(Hot {
+            function: POLL,
+            calls: 1
+        })
+    );
+    assert_eq!(
+        marks(&program, &[(BOOK, MEMCPY)]).1,
+        Some(Hot {
+            function: BOOK,
+            calls: 0
+        })
+    );
+}
+
+#[test]
+fn a_copy_reached_only_outside_loops_is_not_repeated() {
+    const ROOT: u32 = TEXT;
+    const BOOK: u32 = ROOT + 24;
+    const MEMCPY: u32 = BOOK + 28;
+    let program = [
+        root_code("once", ROOT, BOOK),
+        caller("book", BOOK, li_a2(300), MEMCPY),
+        memcpy(),
+    ];
+    assert_eq!(marks(&program, &[]), (Repeated::No, None));
+}
+
+#[test]
+fn a_way_through_a_jump_not_followed_is_unknown_not_no() {
+    // `dispatch` calls `book`, then jumps where `a0` points: its graph
+    // may lack the edge that closes a loop around the call.
+    const DISPATCH: u32 = TEXT;
+    const BOOK: u32 = DISPATCH + 24;
+    const MEMCPY: u32 = BOOK + 28;
+    let program = [
+        Code {
+            name: "dispatch",
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                call(DISPATCH + 8, BOOK),
+                LOAD_RA,
+                SP_UP_16,
+                JUMP_A0,
+            ],
+            frame: Some(16),
+        },
+        caller("book", BOOK, li_a2(300), MEMCPY),
+        memcpy(),
+    ];
+    assert_eq!(
+        marks(&program, &[]).0,
+        Repeated::Unknown {
+            function: DISPATCH,
+            calls: 1
+        }
+    );
+}
+
+#[test]
+fn the_report_lists_repeated_and_hot_copies_whatever_their_size_from_64_bytes() {
+    const WAIT: u32 = TEXT;
+    const SMALL_BOOK: u32 = WAIT + 28;
+    const MEMCPY: u32 = SMALL_BOOK + 28;
+    let program = [
+        looping("wait", WAIT, SMALL_BOOK),
+        caller("small_book", SMALL_BOOK, li_a2(300), MEMCPY),
+        memcpy(),
+    ];
+    let image = image(&program, &[]);
+    let sites = sites(&image, &[], None);
+    let report = render(&sites, &image.names, &Nowhere, Path::new("/root"), None);
+    assert!(
+        report.contains("300\t0x00001028\tsmall_book\tloop wait@0x00001008 +1\t-\t?\t"),
+        "{report}"
+    );
+    let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), None).unwrap();
+    let json = serde_json::to_value(&copies.sites[0]).unwrap();
+    assert_eq!(
+        (&json["repeated"], &json["hot"]),
+        (
+            &serde_json::json!({ "kind": "yes", "function": WAIT, "head": WAIT + 8, "calls": 1 }),
+            &serde_json::Value::Null
+        )
+    );
+}
+
+#[test]
+fn the_hot_code_is_the_hot_sections_by_name() {
+    for (name, hot) in [
+        (".hot.text", true),
+        (".hot.1.text", true),
+        (".hot.12.text", true),
+        (".hot.text.end", false),
+        (".hot..text", false),
+        (".hot.a.text", false),
+        (".text", false),
+    ] {
+        assert_eq!(hot_section(name), hot, "{name}");
+    }
 }

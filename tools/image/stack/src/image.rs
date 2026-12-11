@@ -209,6 +209,9 @@ pub(crate) struct Observation {
     /// The exact integer registers at each transfer the analysis reached.
     pub site_registers: BTreeMap<u32, [Option<u32>; 32]>,
     pub predecessors: BTreeMap<u32, Vec<u32>>,
+    /// The function's own control flow: each edge from an instruction to
+    /// one inside the function, a call's excepted ([`FunctionFacts::edges`]).
+    pub edges: Vec<(u32, u32)>,
     pub(crate) open_graph: OpenGraph,
 }
 
@@ -296,6 +299,7 @@ struct Observer {
     site_registers: BTreeMap<u32, [Option<u32>; 32]>,
     transfers: Vec<(u32, u32, TransferKind)>,
     predecessors: BTreeMap<u32, Vec<u32>>,
+    edges: Vec<(u32, u32)>,
     open_graph: OpenGraph,
 }
 
@@ -307,7 +311,7 @@ impl FunctionSink for Observer {
                 from,
                 target,
                 external,
-                ..
+                relation,
             } => {
                 if let Some(target) = target
                     && !external
@@ -315,6 +319,11 @@ impl FunctionSink for Observer {
                     let incoming = self.predecessors.entry(*target as u32).or_default();
                     if !incoming.contains(&(*from as u32)) {
                         incoming.push(*from as u32);
+                    }
+                    // A call into the function itself enters it anew; it
+                    // closes no path of this invocation.
+                    if *relation != EdgeKind::Call {
+                        self.edges.push((*from as u32, *target as u32));
                     }
                 }
             }
@@ -505,6 +514,7 @@ pub(crate) fn observing<R>(
             site_registers: BTreeMap::new(),
             transfers: Vec::new(),
             predecessors: BTreeMap::new(),
+            edges: Vec::new(),
             open_graph: OpenGraph::default(),
         };
         let (summary, followed) = research_following_tables(
@@ -561,6 +571,12 @@ pub(crate) fn observing<R>(
             site_depths: observer.site_depths,
             site_registers: observer.site_registers,
             predecessors: observer.predecessors,
+            edges: {
+                let mut edges = observer.edges;
+                edges.sort_unstable();
+                edges.dedup();
+                edges
+            },
             open_graph: observer.open_graph,
         })
     };
