@@ -541,3 +541,33 @@ fn cached_paths_start_at_either_root_and_choose_the_shortest_route() {
     assert_eq!(paths[&shared], [other, shared]);
     assert_eq!(paths[&exclusive], [other, exclusive]);
 }
+
+#[test]
+fn panic_code_behind_an_alias_that_sorts_first_is_still_panic_code() {
+    let stacks = partial(0);
+    let caller = stacks.contract.memory.sram.origin() + 0x1000;
+    let panic = caller + 0x100;
+    let mut calling = facts(caller, 32);
+    calling.transfers = vec![transfer(caller, Some(panic))];
+    let analysis = Analysis {
+        traps: Default::default(),
+        functions: BTreeMap::from([(caller, calling), (panic, facts(panic, 4))]),
+        code: Vec::new(),
+        summaries: BTreeSet::new(),
+    };
+    let names: crate::stack::Names = [
+        (caller, "sample::handler".to_owned()),
+        (panic, "aaa_shared_body".to_owned()),
+        (panic, "core::panicking::panic".to_owned()),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(names.label(panic), Some("aaa_shared_body"));
+    let code = handler_code(
+        &analysis,
+        &BTreeSet::from([caller, panic]),
+        &names,
+        &stacks.contract.memory,
+    );
+    assert_eq!(code.panics, [(caller, panic)]);
+}

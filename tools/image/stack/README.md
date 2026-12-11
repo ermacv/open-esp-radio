@@ -132,6 +132,36 @@ lists them under "compiler facts' refusals".
   archive) are counted by kind in the stack report; no code exists for
   them to read.
 
+## A compiler's jump table
+
+A table the compiler labels (`.LJTI`) closes its function's graph: its
+words become the dispatch's targets.
+
+**Trusted** (a premise about the compiler, of the kind of the psABI's
+preserved registers): **a jump table the compiler emitted is read only by
+the dispatch of its own function**, and the address the function makes of
+it goes to that dispatch alone. No source expression names such a table;
+only the compiler can read it. Which site's address reaches which dispatch
+is not checked: a base the compiler hoists out of a loop reaches its
+dispatch across merges of paths. The premise is a precondition of every
+bound, not an `Assumption` a bound names.
+
+**Checked** ([`jump_tables`](src/jump_tables.rs)), from the image. A table
+that fails any of these refuses every bound (`JumpTable`), naming what
+failed:
+
+- its words are the image's read-only words, each an address inside one
+  function, the same for every word;
+- every relocation that makes an address inside the table (not a hint,
+  nor the low part completing a high part) lies in that function;
+- the sweep read every instruction of that function: no encoding it does
+  not decode, none outside the image's set;
+- that function has a dispatch through the table whose base is exactly
+  its address: a constant of the sweep's linear facts
+  (`FunctionFacts::jump_tables`) or the value analysis's exact register at
+  the dispatch (`FunctionFacts::table_bases`). A dispatch whose base
+  neither knows is a hole of its own.
+
 ## The toolchain's archives
 
 `archive::read` reads the functions an image's code reaches without a body

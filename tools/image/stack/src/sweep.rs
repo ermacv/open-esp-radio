@@ -58,6 +58,18 @@ pub enum TableBase {
     Register(u8),
 }
 
+/// A dispatch through a compiler's jump table (a `.LJTI` label) at a
+/// constant address the sweep's linear facts give: what the jump-table
+/// check ([`crate::jump_tables`]) reads, beside the value analysis's exact
+/// bases ([`crate::FunctionFacts::table_bases`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableDispatch {
+    /// The indirect jump or call.
+    pub site: u32,
+    /// The table's start.
+    pub table: u32,
+}
+
 /// One call or out-of-function jump.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Transfer {
@@ -394,6 +406,8 @@ pub(crate) struct Swept {
     pub jumps: Vec<(u32, Vec<u32>)>,
     /// Indirect calls and jumps whose targets a table of known entries gives.
     pub tables: Vec<u32>,
+    /// Those through a compiler's jump table at a constant address, by site.
+    pub compiler_tables: Vec<TableDispatch>,
     /// Instructions that can lower the interrupt level, by site.
     pub level_drops: Vec<(u32, LevelDrop)>,
     /// Writes of the state a trap return restores the level from, or of
@@ -478,6 +492,7 @@ pub(crate) fn transfers(
     let mut transfers = Vec::new();
     let mut jumps = Vec::new();
     let mut tables = Vec::new();
+    let mut compiler_tables = Vec::new();
     let mut offset = 0usize;
     let mut previous: Option<(Reg, u32)> = None;
     let mut writes = [None::<Write>; 32];
@@ -629,7 +644,10 @@ pub(crate) fn transfers(
                         entries,
                     }) if displacement.as_i32() == 0 => {
                         match crate::image::jump_table(image, table, control)? {
-                            Some(entries) => Some(entries),
+                            Some(entries) => {
+                                compiler_tables.push(TableDispatch { site: pc, table });
+                                Some(entries)
+                            }
                             None => match entries {
                                 Some(entries) => {
                                     crate::image::words(image, table, u64::from(entries), control)?
@@ -771,6 +789,7 @@ pub(crate) fn transfers(
         transfers,
         jumps,
         tables,
+        compiler_tables,
         level_drops,
         trap_state_writes,
         float_sites,

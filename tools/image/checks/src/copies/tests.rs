@@ -240,3 +240,31 @@ fn an_instruction_longer_than_32_bits_has_no_length() {
     assert_eq!(instruction_length(&elf, TEXT + 4), Some(4));
     assert_eq!(instruction_length(&elf, TEXT + 8), Some(2));
 }
+
+#[test]
+fn a_copy_entry_behind_an_alias_that_sorts_first_is_still_one() {
+    let program = [
+        caller("oer_driver::poll", LARGE, li_a2(64), SMALL),
+        Code {
+            name: "compiler_builtins::mem::memcpy",
+            words: vec![RET],
+            frame: Some(0),
+        },
+    ];
+    let image = crate::stack::tests::from_bytes(crate::stack::tests::executable_with_aliases(
+        TEXT,
+        &program,
+        &[],
+        &[("aaa_shared_body", "compiler_builtins::mem::memcpy")],
+    ));
+    // The case: the report's label is the alias, not the entry's name.
+    assert_eq!(image.names.label(SMALL), Some("aaa_shared_body"));
+    let sites = sites(&image.analysis, &image.names);
+    assert_eq!(
+        sites
+            .iter()
+            .map(|site| (site.caller, site.entry, site.bytes))
+            .collect::<Vec<_>>(),
+        [(LARGE, SMALL, Some(64))]
+    );
+}
