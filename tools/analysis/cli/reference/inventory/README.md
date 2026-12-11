@@ -60,7 +60,9 @@ inputs of different sets share a run; without it an analysis is refused,
 naming the file and the census below. An `--isa` whose role no input has,
 or that names a role twice, is refused. No value means "any set". An encoding outside a file's set is no instruction of it. A
 project command passes each pinned artifact's record's set to that
-artifact's input.
+artifact's input; `cargo blobray` does so for an input bound as
+`ROLE=pin:CHIP/ID`, and an `--isa` for that role naming another string is
+refused, naming both.
 
 ```console
 blobray instruction-sets --input lib=/path/to/lib.a --isa lib=rv32imc

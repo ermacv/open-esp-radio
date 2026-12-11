@@ -1331,6 +1331,10 @@ fn invalid(message: &str) -> Error {
 pub struct Input {
     pub role: String,
     pub path: PathBuf,
+    /// The ISA string the binding itself names for the input's files that
+    /// declare no architecture (a pinned artifact's record); none where it
+    /// names none, and `--isa ROLE=ISA` may.
+    pub isa: Option<String>,
 }
 
 /// What one `--input` names, as the grammar parses it: `ROLE=` and the
@@ -1488,13 +1492,14 @@ fn every_role_named(isa: &[RoleIsa], inputs: &[&[Given]]) -> Result<()> {
     }
 }
 
-/// The inputs `bindings` name, each with the `--isa` of its role among
-/// `isa`, or refused without one.
+/// The inputs `bindings` name, each read by the set its binding names or
+/// the `--isa` of its role among `isa`, or refused without one.
 ///
 /// # Errors
 ///
 /// A binding does not resolve; `InvalidRequest`: an `--isa` names a role
-/// twice, or a string that is no RV32I ISA string.
+/// twice, names another string than the input's binding, or a string that
+/// is no RV32I ISA string.
 fn given<B>(files: &mut impl Inputs<B>, bindings: Vec<B>, isa: &[RoleIsa]) -> Result<Vec<Given>> {
     for (index, named) in isa.iter().enumerate() {
         if isa[..index]
@@ -1507,10 +1512,26 @@ fn given<B>(files: &mut impl Inputs<B>, bindings: Vec<B>, isa: &[RoleIsa]) -> Re
     bindings
         .into_iter()
         .map(|binding| {
-            let Input { role, path } = files.resolve(binding)?;
-            let read_as = isa.iter().find(|named| named.role == role);
+            let Input {
+                role,
+                path,
+                isa: bound,
+            } = files.resolve(binding)?;
+            let given = isa
+                .iter()
+                .find(|named| named.role == role)
+                .map(|named| named.isa.as_str());
+            let read_as = match (bound.as_deref(), given) {
+                (Some(bound), Some(given)) if bound != given => {
+                    return Err(invalid(&format!(
+                        "--isa {role}={given}: the input's binding reads it as {bound}"
+                    )));
+                }
+                (Some(isa), _) | (None, Some(isa)) => Some(isa),
+                (None, None) => None,
+            };
             Ok(Given {
-                undeclared: app::sets::undeclared(read_as.map(|named| named.isa.as_str()))?,
+                undeclared: app::sets::undeclared(read_as)?,
                 role,
                 path,
             })

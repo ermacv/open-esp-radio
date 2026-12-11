@@ -204,3 +204,59 @@ fn an_isa_is_refused_for_a_role_no_input_has_or_named_twice() {
         assert!(error.contains(expected), "{error}");
     }
 }
+
+#[test]
+fn a_binding_that_names_a_set_reads_its_input_by_it() {
+    let bytes = undeclared_float();
+    let output = blobray_bound(
+        &["instruction-sets", "--input", "phy=phy.o"],
+        &[("phy.o", &bytes)],
+        &[("phy", "rv32imc")],
+    );
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "phy: undeclared, read as rv32imc\n  outside: 0x00000004 f: 0xd0057553 needs f\n"
+    );
+    // The same string given again is the same reading.
+    let again = blobray_bound(
+        &[
+            "instruction-sets",
+            "--input",
+            "phy=phy.o",
+            "--isa",
+            "phy=rv32imc",
+        ],
+        &[("phy.o", &bytes)],
+        &[("phy", "rv32imc")],
+    );
+    assert!(
+        again.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+}
+
+#[test]
+fn an_isa_other_than_the_binding_s_is_refused_naming_both() {
+    let bytes = undeclared_float();
+    let output = blobray_bound(
+        &[
+            "instruction-sets",
+            "--input",
+            "phy=phy.o",
+            "--isa",
+            "phy=rv32imfc",
+        ],
+        &[("phy.o", &bytes)],
+        &[("phy", "rv32imc")],
+    );
+    assert!(!output.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("--isa phy=rv32imfc"), "{error}");
+    assert!(error.contains("binding reads it as rv32imc"), "{error}");
+}
