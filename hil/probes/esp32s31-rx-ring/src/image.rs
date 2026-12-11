@@ -1166,6 +1166,13 @@ pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
+    TrackedUp(service::TrackedUp),
+}
+
+impl From<service::TrackedUp> for Answer {
+    fn from(answer: service::TrackedUp) -> Self {
+        Self::TrackedUp(answer)
+    }
 }
 
 impl From<service::LastPassed> for Answer {
@@ -1308,6 +1315,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
+            Self::TrackedUp(answer) => frame.write(answer),
         }
     }
 }
@@ -1850,6 +1858,9 @@ fn refuse(
             answer(identity, service::RestoreTable::Refused(refusal));
         }
         ReceiverCommand::LastPass(_) => answer(identity, service::LastPassed::Refused(refusal)),
+        ReceiverCommand::BringUpTracked(_) => {
+            answer(identity, service::TrackedUp::Refused(refusal));
+        }
     }
 }
 
@@ -2187,10 +2198,11 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         fields,
     } = session;
     let hart = own.hart();
-    let bring = loop {
+    let (bring, tracked) = loop {
         let (request, id) = inbox.next().await;
         match request {
-            ReceiverCommand::BringUp(_) => break id,
+            ReceiverCommand::BringUp(_) => break (id, false),
+            ReceiverCommand::BringUpTracked(_) => break (id, true),
             ReceiverCommand::LevelWait(request) => {
                 answer(id, level_wait(timer, cycles, request).await);
             }
@@ -2241,6 +2253,18 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             station,
             held,
         } = brought;
+        // TRIAL (tasks/648): one forced pass with RF open before the MAC's
+        // preparation and the ring's start, its cycles at its two ends.
+        let (open, alone) = if tracked {
+            let dac = crate::radio::FirstDac::default();
+            let first = cycles.sample();
+            let ran = apart!(track_now(open, timer, &dac, service::PassThreshold::Zero));
+            let spent = cycles.sample().wrapping_sub(first);
+            let (open, _micros, _conversions, pass) = ran?;
+            (open, Some((spent, pass)))
+        } else {
+            (open, None)
+        };
         let mut open = open;
         let reset =
             open.radio()
@@ -2281,6 +2305,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 register_polls,
                 channel_micros,
                 temperature_dac,
+                alone,
             ),
             access,
             clocks_on,
@@ -2296,7 +2321,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         ))
     };
     let (
-        (mut open, register_micros, register_polls, channel_micros, temperature_dac),
+        (mut open, register_micros, register_polls, channel_micros, temperature_dac, alone),
         access,
         clocks_on,
         ring,
@@ -2311,25 +2336,36 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
-            answer(
-                bring,
-                service::BroughtUp::Failed(service::Failure { phase, index }),
-            );
+            if tracked {
+                answer(
+                    bring,
+                    service::TrackedUp::Failed(service::Failure { phase, index }),
+                );
+            } else {
+                answer(
+                    bring,
+                    service::BroughtUp::Failed(service::Failure { phase, index }),
+                );
+            }
             return Err(Down);
         }
     };
-    answer(
-        bring,
-        service::BroughtUp::Up {
-            station,
-            ap,
-            register_micros,
-            register_polls,
-            channel_micros,
-            temperature_dac,
-            record: phy_record_of(open.state().record()),
-        },
-    );
+    if let Some((cycles, pass)) = alone {
+        answer(bring, service::TrackedUp::Up { cycles, pass });
+    } else {
+        answer(
+            bring,
+            service::BroughtUp::Up {
+                station,
+                ap,
+                register_micros,
+                register_polls,
+                channel_micros,
+                temperature_dac,
+                record: phy_record_of(open.state().record()),
+            },
+        );
+    }
     let up = pair::up(reset, &mut open);
     // The port's start: the keeper started with the published ring, then
     // the MAC bank's mask published.
@@ -2588,6 +2624,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         keeper: at,
                     },
                 }));
+            }
+            ReceiverCommand::BringUpTracked(_) => {
+                answer(id, service::TrackedUp::Refused(Refusal::AlreadyUp));
             }
             ReceiverCommand::LastPass(_) => answer(
                 id,
@@ -2992,7 +3031,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::LevelWait(_)
                     | ReceiverCommand::LevelRestart(_)
                     | ReceiverCommand::RestoreFields(_)
-                    | ReceiverCommand::LastPass(_) => {}
+                    | ReceiverCommand::LastPass(_)
+                    | ReceiverCommand::BringUpTracked(_) => {}
                 }
             }
         }
