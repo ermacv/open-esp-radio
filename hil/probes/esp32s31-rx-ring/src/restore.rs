@@ -98,10 +98,10 @@ impl BringUpObserver for Book {
         open.set_calibration_threshold(
             oer_chips_esp32s31_radio_phy::CalibrationThreshold::Diagnostic(0),
         );
-        let tracked = crate::radio::apart!(oer_chips_esp32s31_radio_phy::track(
+        let tracked = oer_chips_esp32s31_radio_phy::track(
             open,
-            oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver
-        ));
+            oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver,
+        );
         let (mut open, outcome) = tracked.map_err(|_| (crate::radio::phase::MAINTAIN, 1))?;
         open.set_calibration_threshold(oer_chips_esp32s31_radio_phy::CalibrationThreshold::Vendor);
         self.keep(
