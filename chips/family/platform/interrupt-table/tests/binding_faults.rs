@@ -1,8 +1,22 @@
-//! Each injected fault owns its own entry, allocation and counter.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::unwrap_in_result,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
+//! Each injected fault owns its own entry, allocation and counter. An
+//! occupied handler cell, which only the crate reaches, is its own test
+//! (`src/tests.rs`).
 use oer_chips_family_platform_interrupt_table::{
-    BindError, BindFault, BindFaultCode, BindFaultKind, Controller, Entry, Error, Router,
+    BindFaultCode, Controller, Entry, Error, LineExpectation, LineObservation, Quarantined, Router,
 };
-use oer_portable_riscv::clic::{Control, LevelBits, LineState};
+use oer_portable_riscv::clic::{Control, LevelBits};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -22,36 +36,35 @@ impl<const SOURCE: u16> oer_chips_family_platform_interrupt_table::InterruptSour
 {
     const SOURCE: u16 = SOURCE;
 }
-pub struct Pair {
-    _owner: Owned<3>,
-}
-impl oer_chips_family_platform_interrupt_table::InterruptSources for Pair {
-    const SOURCES: &'static [u16] = &[3, 7];
-}
 fn on_owned<const SOURCE: u16>(_: &mut Owned<SOURCE>) {}
-fn on_pair(_: &mut Pair) {}
+/// A level task's part: no source.
+pub struct OwnedTask(Arc<AtomicUsize>);
+impl Drop for OwnedTask {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+impl oer_chips_family_platform_interrupt_table::InterruptSources for OwnedTask {
+    const SOURCES: &'static [u16] = &[];
+}
+fn on_task(_: &mut OwnedTask) {}
 oer_chips_family_platform_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [];
-    contexts { hardware: 1; }
+    contexts { hardware: 1; keeper: 3; }
     storage: StorageToken = Owned<0> => on_owned::<0>, line 20, context hardware, hart 0, Hardware;
-    handler: HandlerToken = Owned<1> => on_owned::<1>, line 21, context hardware, hart 0, Hardware;
-    line: LineToken = Owned<2> => on_owned::<2>, line 22, context hardware, hart 0, Hardware;
-    route: RouteToken = Pair => on_pair, line 23, context hardware, hart 0, Hardware;
+    task: TaskToken = OwnedTask => on_task, line 22, context keeper, hart 0, LevelTask;
 }
 
-#[derive(Clone, Copy)]
-enum Refuse {
-    Line,
-    Route,
-}
+/// The fake controller, shared with the test that reads its writes.
 struct Injected {
     inner: Arc<Mutex<FakeController>>,
-    refusal: Option<Refuse>,
 }
 impl Controller for Injected {
-    const SOURCES: u16 = FakeController::SOURCES;
-    const LINES: u8 = FakeController::LINES;
+    type Source = u16;
+    type Line = u8;
+    const SOURCES: &'static [u16] = FakeController::SOURCES;
+    const LINES: &'static [u8] = FakeController::LINES;
     const LEVEL_BITS: LevelBits = FakeController::LEVEL_BITS;
     fn hart(&self) -> u8 {
         self.inner.lock().unwrap().hart()
@@ -59,39 +72,38 @@ impl Controller for Injected {
     fn verify_configuration(&self) -> Result<(), Error> {
         self.inner.lock().unwrap().verify_configuration()
     }
-    fn route(&mut self, source: u16, line: u8) -> Result<(), Error> {
-        if matches!(self.refusal, Some(Refuse::Route)) && source == 7 {
-            return Err(Error::WrongHart {
-                hart: 0,
-                current: u8::MAX,
-            });
-        }
+    fn route(&mut self, source: u16, line: u8) {
         self.inner.lock().unwrap().route(source, line)
     }
-    fn silence(&mut self, source: u16) -> Result<(), Error> {
+    fn silence(&mut self, source: u16) {
         self.inner.lock().unwrap().silence(source)
     }
     fn routed(&self, source: u16) -> Option<u8> {
         self.inner.lock().unwrap().routed(source)
     }
-    fn set_line(&mut self, line: u8, state: LineState) -> Result<(), Error> {
-        if matches!(self.refusal, Some(Refuse::Line)) && line == 22 && state.enabled {
-            return Err(Error::NoSuchLine { line });
-        }
-        self.inner.lock().unwrap().set_line(line, state)
+    fn bind(&mut self, line: u8, control: Control) {
+        self.inner.lock().unwrap().bind(line, control)
     }
-    fn line(&self, line: u8) -> LineState {
-        self.inner.lock().unwrap().line(line)
+    fn bind_task(&mut self, line: u8, control: Control) {
+        self.inner.lock().unwrap().bind_task(line, control)
+    }
+    fn disable(&mut self, line: u8) {
+        self.inner.lock().unwrap().disable(line)
+    }
+    fn check(&self, line: u8, expected: LineExpectation) -> Result<(), LineObservation> {
+        self.inner.lock().unwrap().check(line, expected)
     }
 }
-fn router(refusal: Option<Refuse>) -> (Router<Injected, 0>, Arc<Mutex<FakeController>>) {
+fn router() -> (
+    Router<Injected, 0, InterruptTable>,
+    Arc<Mutex<FakeController>>,
+) {
     let inner = Arc::new(Mutex::new(FakeController::new(0)));
-    let router = Router::<_, 0>::install(
+    let router = Router::<_, 0, _>::install(
         Injected {
             inner: Arc::clone(&inner),
-            refusal,
         },
-        INTERRUPT_TABLE,
+        InterruptTable,
     )
     .unwrap();
     inner.lock().unwrap().writes.clear();
@@ -101,120 +113,37 @@ fn drops() -> Arc<AtomicUsize> {
     Arc::new(AtomicUsize::new(0))
 }
 fn fault<E: Entry>(
-    result: Result<oer_chips_family_platform_interrupt_table::Bound<E>, BindError<E>>,
-) -> BindError<E> {
-    let error = result.unwrap_err();
-    assert!(matches!(error, BindError::Fault(_)), "{error:?}");
-    error
+    result: Result<oer_chips_family_platform_interrupt_table::Bound<E>, Quarantined<E>>,
+) -> Quarantined<E> {
+    result.unwrap_err()
 }
 
 #[test]
 fn each_failed_binding_retains_owners_and_stops_before_later_writes() {
     let tokens = Interrupts::take().unwrap();
-    let (mut router, observed) = router(None);
+    let (mut router, observed) = router();
     assert!(observed.lock().unwrap().writes.is_empty());
 
     let _claimed = StorageToken::storage().try_uninit().unwrap();
     let storage_drops = drops();
     let error = fault(router.bind(tokens.storage, Owned(Arc::clone(&storage_drops))));
+    assert_eq!((error.fault.line, error.fault.hart), (20, 0));
     assert_eq!(
-        error.diagnostic(),
-        (BindFaultCode::StorageClaimed, [20 << 16, 0, 0, 0])
+        error.fault.diagnostic(),
+        (BindFaultCode::StorageClaimed, [20, 0, 0, 0])
     );
-    drop(error);
     assert_eq!(storage_drops.load(Ordering::Relaxed), 0);
     assert!(observed.lock().unwrap().writes.is_empty());
 
-    let previous_drops = drops();
-    let previous = Box::leak(Box::new(Owned(Arc::clone(&previous_drops))));
-    let _installed = HandlerToken::cell().install(previous).ok().unwrap();
-    let handler_drops = drops();
-    let error = fault(router.bind(tokens.handler, Owned(Arc::clone(&handler_drops))));
+    // A level task's entry is named as any entry: by its line and hart.
+    let _claimed = TaskToken::storage().try_uninit().unwrap();
+    let task_drops = drops();
+    let error = fault(router.bind(tokens.task, OwnedTask(Arc::clone(&task_drops))));
+    assert_eq!((error.fault.line, error.fault.hart), (22, 0));
     assert_eq!(
-        error.diagnostic(),
-        (BindFaultCode::HandlerOccupied, [(21 << 16) | 1, 0, 0, 0])
+        error.fault.diagnostic(),
+        (BindFaultCode::StorageClaimed, [22, 0, 0, 0])
     );
-    drop(error);
-    assert_eq!(handler_drops.load(Ordering::Relaxed), 0);
-    assert_eq!(previous_drops.load(Ordering::Relaxed), 0);
-    assert!(HandlerToken::cell().with(|_| ()).is_some());
-    assert_eq!(observed.lock().unwrap().routed(1), None);
+    assert_eq!(task_drops.load(Ordering::Relaxed), 0);
     assert!(observed.lock().unwrap().writes.is_empty());
-
-    let (mut router, observed) = router_with(Refuse::Line);
-    let line_drops = drops();
-    let error = fault(router.bind(tokens.line, Owned(Arc::clone(&line_drops))));
-    assert_eq!(
-        error.diagnostic(),
-        (BindFaultCode::LineRefused, [(22 << 16) | 2, 9, 22, 0])
-    );
-    drop(error);
-    assert_eq!(line_drops.load(Ordering::Relaxed), 0);
-    assert_eq!(observed.lock().unwrap().routed(2), None);
-    assert!(observed.lock().unwrap().writes.is_empty());
-
-    let (mut router, observed) = router_with(Refuse::Route);
-    let route_drops = drops();
-    let error = fault(router.bind(
-        tokens.route,
-        Pair {
-            _owner: Owned(Arc::clone(&route_drops)),
-        },
-    ));
-    assert_eq!(
-        error.diagnostic(),
-        (BindFaultCode::RouteRefused, [(23 << 16) | 7, 4, 0, 255])
-    );
-    drop(error);
-    assert_eq!(route_drops.load(Ordering::Relaxed), 0);
-    assert_eq!(
-        observed.lock().unwrap().routed(3),
-        Some(23),
-        "the preceding route remains owned"
-    );
-    assert_eq!(
-        observed.lock().unwrap().routed(7),
-        None,
-        "the failed route was not published"
-    );
-    assert_eq!(
-        observed.lock().unwrap().writes.len(),
-        2,
-        "line and first route only"
-    );
-}
-
-fn router_with(refusal: Refuse) -> (Router<Injected, 0>, Arc<Mutex<FakeController>>) {
-    // Installation writes line 22 too, so enable the failure only on a bound line.
-    router(Some(refusal))
-}
-
-#[test]
-fn diagnostic_keeps_both_line_states_and_full_entry_identity() {
-    let state = LineState {
-        enabled: true,
-        vectored: false,
-        trigger: oer_portable_riscv::clic::Trigger::NegativeEdge,
-        control: Control::from_bits(0xfe),
-    };
-    let expected = LineState {
-        enabled: false,
-        vectored: true,
-        trigger: oer_portable_riscv::clic::Trigger::NegativeLevel,
-        control: Control::from_bits(0xfd),
-    };
-    let fault = BindFault {
-        source: u16::MAX,
-        line: u8::MAX,
-        hart: u8::MAX,
-        kind: BindFaultKind::LineRefused(Error::WrongLine {
-            line: 254,
-            state,
-            expected,
-        }),
-    };
-    assert_eq!(
-        fault.diagnostic(),
-        (BindFaultCode::LineRefused, [u32::MAX, 7, 254, 0xfd0a_fe0d])
-    );
 }

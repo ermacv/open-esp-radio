@@ -1,56 +1,9 @@
 use super::*;
-use crate::tests::{compiled, every_pc_debug, ledger, typed_debug, with_facts};
+use crate::tests::{every_pc_debug, fixture, ledger, typed_debug, with_facts};
 use crate::{Analysis, StorageEvidence, UnknownUse};
 use oer_tools_analysis_elf::rv32::{self, Role};
 use oer_tools_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
-
-const PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-use core::hint::black_box;
-#[repr(C)]
-pub struct Wanted { marker: u32, run: fn(u32) -> u32 }
-#[repr(C)]
-pub struct Stored { run: fn(u16) -> u16 }
-#[unsafe(no_mangle)]
-#[inline(never)]
-pub fn different(value: u16) -> u16 { black_box(value.wrapping_add(2)) }
-#[inline(never)]
-fn target(value: u32) -> u32 { black_box(value.wrapping_add(1)) }
-#[unsafe(no_mangle)]
-pub static mut CALLBACKS: Wanted = Wanted { marker: 7, run: target };
-#[unsafe(no_mangle)]
-pub static OTHER: fn(u16) -> u16 = different;
-#[unsafe(no_mangle)]
-#[inline(never)]
-pub extern "C" fn install(stored: &mut Stored) {
-    unsafe { core::arch::asm!(
-        ".option push", ".option norelax",
-        "2: auipc t0, %pcrel_hi({function})",
-        "addi t0, t0, %pcrel_lo(2b)",
-        "sw t0, 0({storage})",
-        "li t0, 0",
-        ".option pop",
-        function = sym different, storage = in(reg) stored,
-        out("t0") _, options(nostack)
-    ); }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(value: u32, callbacks: &Wanted) -> u32 {
-    (callbacks.run)(value).wrapping_add(callbacks.marker)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn global(value: u32) -> u32 {
-    (unsafe { core::ptr::read_volatile(core::ptr::addr_of!(CALLBACKS.run)) })(value)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(stored: &mut Stored) {
-    install(stored); black_box(&OTHER); black_box(global as extern "C" fn(u32) -> u32);
-}
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! { loop {} }
-"#;
 
 fn named(analysis: &Analysis, name: &str) -> u32 {
     analysis
@@ -95,9 +48,8 @@ fn with_audit_of(
     .unwrap();
 }
 
-fn assert_both(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
+fn assert_global(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
     let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let typed = typed_function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
     let site = |name| {
         analysis.functions[&named(analysis, name)]
             .transfers
@@ -107,8 +59,6 @@ fn assert_both(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candid
             .site
     };
     let global = global.get(site("global")).expect("global field");
-    let typed = typed.get(site("_start")).expect("local field");
-    assert_eq!(global.targets, typed.targets);
     assert_eq!(
         global.targets.contains(&named(analysis, "different")),
         candidate
@@ -117,7 +67,7 @@ fn assert_both(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candid
 
 #[test]
 fn a_pc_relative_address_reaches_a_typed_word_store() {
-    let elf = compiled(PROGRAM);
+    let elf = fixture("pcrel-program");
     with_audit(&elf, |image, analysis, audit| {
         let function = named(analysis, "different");
         let pair = audit
@@ -149,27 +99,16 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
             assert_eq!(proof.stores.len(), 1);
             assert!(proof.barrier.is_none());
         }
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
 
-/// Everything the audit and both resolvers answer, in one comparable form.
-fn answers(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>) -> String {
+/// Everything the audit and the resolver answer, in one comparable form.
+fn answers(audit: &FunctionPointerAudit<'_, '_>) -> String {
     let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let typed = typed_function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let mut loads = Vec::new();
-    for facts in analysis.functions.values() {
-        for load in facts.target_loads.values().flatten() {
-            loads.push(
-                audit
-                    .load_field(facts.function.address, load.site, &mut || Ok(()))
-                    .unwrap(),
-            );
-        }
-    }
     format!(
-        "{:?}\n{:?}\n{global:?}\n{typed:?}\n{loads:?}",
+        "{:?}\n{:?}\n{global:?}",
         audit.uses().collect::<Vec<_>>(),
         audit.pc_relative_uses()
     )
@@ -177,14 +116,8 @@ fn answers(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>) -> String 
 
 #[test]
 fn a_store_through_a_moved_base_keeps_the_location_of_its_alias() {
-    let source = PROGRAM
-        .replace(
-            "\"sw t0, 0({storage})\",",
-            "\"mv t1, {storage}\", \"sw t0, 0(t1)\",",
-        )
-        .replace("out(\"t0\") _,", "out(\"t0\") _, out(\"t1\") _,");
-    assert_ne!(source, PROGRAM);
-    let elf = compiled(&source);
+    // The store goes through `t1`, a copy of the storage's base.
+    let elf = fixture("pcrel-moved-base");
     let (_, types) = typed_debug(&elf);
     let mut filtered = String::new();
     with_audit_of(&elf, &types, |_, analysis, audit| {
@@ -213,12 +146,12 @@ fn a_store_through_a_moved_base_keeps_the_location_of_its_alias() {
                 .flatten()
                 .any(|location| { location.start <= store.site && store.site < location.end })
         );
-        filtered = answers(analysis, audit);
+        filtered = answers(audit);
         Ok(())
     });
     let (_, every) = every_pc_debug(&elf);
-    with_audit_of(&elf, &every, |_, analysis, audit| {
-        assert_eq!(answers(analysis, audit), filtered);
+    with_audit_of(&elf, &every, |_, _, audit| {
+        assert_eq!(answers(audit), filtered);
         Ok(())
     });
 }
@@ -246,7 +179,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
             file.relocations(s.index)
                 .ok()?
                 .find(|r| {
-                    r.r_type == rv32::R_RISCV_PCREL_HI20
+                    r.r_type == rv32::R_RISCV_PCREL_HI20.0
                         && r.target == oer_tools_analysis_elf::Target::Symbol(function.index)
                 })
                 .map(|r| (s, r))
@@ -256,7 +189,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
         .relocations(section.index)
         .unwrap()
         .find(|r| {
-            r.r_type == rv32::R_RISCV_PCREL_LO12_I
+            r.r_type == rv32::R_RISCV_PCREL_LO12_I.0
                 && match r.target {
                     oer_tools_analysis_elf::Target::Symbol(index) => {
                         file.symbol_at(index).unwrap().address == high.at
@@ -353,23 +286,21 @@ fn assert_barrier(elf: &[u8], reason: UnknownUse) {
                 .any(|u| matches!(u.evidence, StorageEvidence::Typed(_))),
             "known static storage must remain alongside the unknown use"
         );
-        assert_both(analysis, audit, true);
+        assert_global(analysis, audit, true);
         Ok(())
     });
 }
 
 #[test]
 fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
-    let source = PROGRAM.replace("\"addi t0, t0, %pcrel_lo(2b)\",", "\"3: auipc t1, %pcrel_hi({other})\",\n\"addi t1, t1, %pcrel_lo(3b)\",\n\"addi t0, t0, %pcrel_lo(2b)\",")
-        .replace("function = sym different,", "other = sym OTHER, function = sym different,")
-        .replace("out(\"t0\") _,", "out(\"t0\") _, out(\"t1\") _,");
-    let mut elf = compiled(&source);
+    // A second pair, of `OTHER`, between the first pair's two halves.
+    let mut elf = fixture("pcrel-label-identity");
     let p = pair_bytes(&elf);
     let other_label = {
         let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
         file.relocations(p.section)
             .unwrap()
-            .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I)
+            .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I.0)
             .find_map(|r| match r.target {
                 oer_tools_analysis_elf::Target::Symbol(index) if index != p.label => Some(index),
                 _ => None,
@@ -394,19 +325,19 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
                 > image.address_uses()[p.high.unwrap()].relocation.at + 4
         );
         assert_eq!(p.target, Some(function));
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
 
 #[test]
 fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callback() {
-    let original = compiled(PROGRAM);
+    let original = fixture("pcrel-program");
     let p = pair_bytes(&original);
     for variant in 0..5 {
         let mut elf = original.clone();
         match variant {
-            0 => elf[p.high + 4] = rv32::R_RISCV_NONE as u8,
+            0 => elf[p.high + 4] = rv32::R_RISCV_NONE.0 as u8,
             1 => {
                 let copy = elf[p.high..p.high + 12].to_vec();
                 elf[p.spare..p.spare + 12].copy_from_slice(&copy);
@@ -421,7 +352,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 set_u32(
                     &mut elf,
                     p.low + 4,
-                    (wrong as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I,
+                    (wrong as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I.0,
                 );
             }
             3 => {
@@ -444,7 +375,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 audit.uses().all(|(function, _)| function != owner),
                 "an AUIPC label is not an address use of its containing function"
             );
-            assert_both(analysis, audit, true);
+            assert_global(analysis, audit, true);
             Ok(())
         });
     }
@@ -452,25 +383,17 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
 
 #[test]
 fn overwritten_upper_values_and_incoming_bypass_paths_remain_unknown() {
-    let overwritten = PROGRAM.replace(
-        "\"addi t0, t0, %pcrel_lo(2b)\",",
-        "\"li t0, 0\", \"addi t0, t0, %pcrel_lo(2b)\",",
-    );
-    assert_barrier(&compiled(&overwritten), UnknownUse::RegisterClobbered);
-    for destination in ["addi t0, t0, %pcrel_lo(2b)", "sw t0, 0({storage})"] {
-        let source = PROGRAM
-            .replace("\"2: auipc", "\"beqz {storage}, 4f\", \"2: auipc")
-            .replace(
-                &format!("\"{destination}\""),
-                &format!("\"4: {destination}\""),
-            );
-        assert_barrier(&compiled(&source), UnknownUse::IncomingPath);
+    // `t0` cleared between the pair's halves.
+    assert_barrier(&fixture("pcrel-overwritten"), UnknownUse::RegisterClobbered);
+    // A branch around the upper half to the lower half, or to the store.
+    for name in ["pcrel-bypass-low", "pcrel-bypass-store"] {
+        assert_barrier(&fixture(name), UnknownUse::IncomingPath);
     }
 }
 
 #[test]
 fn wrong_base_registers_do_not_inherit_a_correctly_normalized_pair() {
-    let mut elf = compiled(PROGRAM);
+    let mut elf = fixture("pcrel-program");
     let p = pair_bytes(&elf);
     let low = get_u32(&elf, p.low_word);
     set_u32(&mut elf, p.low_word, (low & !(31 << 15)) | (6 << 15));
@@ -479,7 +402,7 @@ fn wrong_base_registers_do_not_inherit_a_correctly_normalized_pair() {
 
 #[test]
 fn addends_and_interior_symbols_keep_the_original_function_possible() {
-    let original = compiled(PROGRAM);
+    let original = fixture("pcrel-program");
     let p = pair_bytes(&original);
     let mut addend = original.clone();
     set_u32(&mut addend, p.high + 8, 2);
@@ -513,7 +436,7 @@ fn addends_and_interior_symbols_keep_the_original_function_possible() {
     set_u32(
         &mut interior,
         p.high + 4,
-        (index as u32) << 8 | rv32::R_RISCV_PCREL_HI20,
+        (index as u32) << 8 | rv32::R_RISCV_PCREL_HI20.0,
     );
     set_materialized_target(&mut interior, &p, p.target + 2);
     assert_barrier(&interior, UnknownUse::NonExactAddress);
@@ -521,13 +444,10 @@ fn addends_and_interior_symbols_keep_the_original_function_possible() {
 
 #[test]
 fn an_unknown_store_or_another_unknown_use_blocks_both_resolvers_exclusion() {
-    let unknown_store = PROGRAM.replace("sw t0, 0({storage})", "sw t0, 4({storage})");
-    assert_barrier(&compiled(&unknown_store), UnknownUse::UnknownWrite);
-    let another_use = PROGRAM.replace(
-        "install(stored);",
-        "install(stored); black_box(different as *const () as usize);",
-    );
-    with_audit(&compiled(&another_use), |_, analysis, audit| {
+    // The store misses the storage's slot by 4 bytes.
+    assert_barrier(&fixture("pcrel-unknown-store"), UnknownUse::UnknownWrite);
+    // The function's address is also used as a number.
+    with_audit(&fixture("pcrel-another-use"), |_, analysis, audit| {
         let function = named(analysis, "different");
         let p = audit
             .pc_relative_uses()
@@ -547,15 +467,16 @@ fn an_unknown_store_or_another_unknown_use_blocks_both_resolvers_exclusion() {
             uses.iter()
                 .any(|u| matches!(u.evidence, StorageEvidence::Unknown(_)))
         );
-        assert_both(analysis, audit, true);
+        assert_global(analysis, audit, true);
         Ok(())
     });
 }
 
 #[test]
 fn equal_numeric_addresses_in_distinct_elfs_cannot_share_pair_or_type_facts() {
-    let first = compiled(PROGRAM);
-    let second = compiled(&PROGRAM.replace("marker: 7", "marker: 8"));
+    let first = fixture("pcrel-program");
+    // The same program with another marker value.
+    let second = fixture("pcrel-marker-8");
     assert_eq!(pair_bytes(&first).high_site, pair_bytes(&second).high_site);
     let (_, types) = typed_debug(&first);
     with_facts(&second, |image| {
@@ -576,25 +497,25 @@ fn equal_numeric_addresses_in_distinct_elfs_cannot_share_pair_or_type_facts() {
     })
     .unwrap();
     with_audit(&second, |_, analysis, audit| {
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
 
 #[test]
 fn normalization_alone_does_not_prove_other_lowering_forms_or_dead_values() {
-    let store_low = PROGRAM.replace("addi t0, t0, %pcrel_lo(2b)", "sw zero, %pcrel_lo(2b)(t0)");
+    // The lower half is a store, not an `addi`.
     assert_barrier(
-        &compiled(&store_low),
+        &fixture("pcrel-store-low"),
         UnknownUse::UnsupportedMaterialization,
     );
-    let dead = PROGRAM.replace("sw t0, 0({storage})", "nop # {storage}");
-    assert_barrier(&compiled(&dead), UnknownUse::NoStorage);
+    // The materialized address is never stored.
+    assert_barrier(&fixture("pcrel-dead-value"), UnknownUse::NoStorage);
 }
 
 #[test]
 fn normalization_and_proof_temporary_storage_obey_resource_limits() {
-    let elf = compiled(PROGRAM);
+    let elf = fixture("pcrel-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
         let analysis = crate::analyze(
@@ -626,7 +547,7 @@ fn normalization_and_proof_temporary_storage_obey_resource_limits() {
                         checkpoints += 1;
                         if checkpoints == stop {
                             Err(oer_tools_analysis_riscv_model::Error::new(
-                                ErrorCode::Cancelled,
+                                ErrorCode::TimedOut,
                                 "cancelled",
                             ))
                         } else {
@@ -635,7 +556,7 @@ fn normalization_and_proof_temporary_storage_obey_resource_limits() {
                     })
                     .err()
                     .expect("cancelled audit");
-                assert_eq!(error.code, ErrorCode::Cancelled);
+                assert_eq!(error.code, ErrorCode::TimedOut);
             }
             assert_eq!(memory.used(), 0);
         }

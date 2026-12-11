@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{AgcRegisters, PhyPlacement};
-use oer_portable_mmio::Bits;
+use oer_chips_esp32s31_pac::Bits;
 
 /// Complete rev0 ROM `phy_reg_update_new` saturation-gain image.
 ///
@@ -23,11 +23,6 @@ const RX_GAIN_TABLE_FINAL_LIMIT_MAXIMUM: u8 = 0x4c;
 ///
 /// SOURCE: ROM_REV0_PHY_AGC.
 const PARAMETER_120_OFFSET: u8 = 0x50;
-
-/// A seven-bit gain index from a byte, as the vendor's `& 0x7f` keeps it.
-const fn gain_index(value: u8) -> Bits<7> {
-    Bits::truncate(value as u32)
-}
 
 /// Apply all fourteen internal MMIO edges of `phy_bb_agc_reg_update`.
 pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
@@ -66,34 +61,28 @@ pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     });
 }
 
-/// Select the complete rev0 ROM AGC enable or disable sequence.
-pub fn set_enabled<P: PhyPlacement>(agc: &mut AgcRegisters<P>, enabled: bool) {
-    if !enabled {
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_agc_antenna_control(|w| {
-            w.set_bit_29_opaque(true);
-        });
-        return;
-    }
+/// Apply complete rev0 ROM `phy_disable_agc`.
+pub fn disable<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_agc_antenna_control(|w| {
+        w.set_bit_29_opaque(true);
+    });
+}
+
+/// Apply complete rev0 ROM `phy_enable_agc`.
+pub fn enable<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
+    use oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable;
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_antenna_control(|w| {
         w.set_bit_29_opaque(false);
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_enable(if true {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled
-        } else {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled
-        });
+        w.set_forced_gain_enable(ForcedGainEnable::Enabled);
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_enable(if false {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled
-        } else {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled
-        });
+        w.set_forced_gain_enable(ForcedGainEnable::Disabled);
     });
 }
 
@@ -129,11 +118,9 @@ pub fn configure_pbus_work_mode_pulse<P: PhyPlacement>(agc: &mut AgcRegisters<P>
     });
     // SOURCE: ROM_REV0_PHY_PBUS, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_enable(if true {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled
-        } else {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled
-        });
+        w.set_forced_gain_enable(
+            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled,
+        );
     });
 }
 
@@ -141,11 +128,9 @@ pub fn configure_pbus_work_mode_pulse<P: PhyPlacement>(agc: &mut AgcRegisters<P>
 pub fn clear_pbus_work_mode_pulse<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_PBUS, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_enable(if false {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled
-        } else {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled
-        });
+        w.set_forced_gain_enable(
+            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled,
+        );
     });
 }
 
@@ -158,15 +143,15 @@ pub fn initialize_registers<P: PhyPlacement>(
     parameter_121: u8,
     parameter_120: u8,
 ) {
-    let limit = gain_index(parameter_121.wrapping_sub(1));
+    let limit = parameter_121.wrapping_sub(1);
     agc.wifi_bb.modify_rx_gain_limit_control(|w| {
-        w.set_initial_gain_index(limit);
+        w.set_rx_initial_gain_index_low_bits(limit);
     });
     agc.wifi_bb.modify_agc_gain_limit_low(|w| {
-        w.set_initial_gain_index(limit);
+        w.set_agc_initial_gain_index_low_bits(limit);
     });
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_wifi_max_gain_index(gain_index(parameter_121));
+        w.set_wifi_max_gain_index_low_bits(parameter_121);
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_saturation_control(|w| {
@@ -184,19 +169,15 @@ pub fn initialize_registers<P: PhyPlacement>(
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_enable(if true {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled
-        } else {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled
-        });
+        w.set_forced_gain_enable(
+            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled,
+        );
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_enable(if false {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled
-        } else {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled
-        });
+        w.set_forced_gain_enable(
+            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled,
+        );
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_init_high_control(|w| {
@@ -221,34 +202,38 @@ pub fn configure_antenna<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     });
 }
 
-/// Apply either complete branch of rev0 ROM `phy_rfrx_sat_rst`.
-pub fn configure_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>, enabled: bool) {
+/// Apply the enabling branch of complete rev0 ROM `phy_rfrx_sat_rst`.
+pub fn enable_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     agc.wifi_bb.initialize_rf_rx_saturation_config();
-    if enabled {
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_agc_saturation_control(|w| {
-            w.set_bit_19_opaque(true)
-                .set_bit_24_opaque(true)
-                .set_bit_28_opaque(true)
-                .set_bits_30_31_opaque(Bits::constant::<0x3>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_agc_saturation_control(|w| {
-            w.set_bits_0_18_opaque(Bits::constant::<0x800>());
-        });
-    } else {
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_agc_saturation_control(|w| {
-            w.set_bit_19_opaque(false)
-                .set_bit_24_opaque(false)
-                .set_bit_28_opaque(false)
-                .set_bits_30_31_opaque(Bits::constant::<0x0>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_agc_saturation_control(|w| {
-            w.set_bits_0_18_opaque(Bits::constant::<0x400>());
-        });
-    }
+
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_agc_saturation_control(|w| {
+        w.set_bit_19_opaque(true)
+            .set_bit_24_opaque(true)
+            .set_bit_28_opaque(true)
+            .set_bits_30_31_opaque(Bits::constant::<0x3>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_agc_saturation_control(|w| {
+        w.set_bits_0_18_opaque(Bits::constant::<0x800>());
+    });
+}
+
+/// Apply the disabling branch of complete rev0 ROM `phy_rfrx_sat_rst`.
+pub fn disable_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
+    agc.wifi_bb.initialize_rf_rx_saturation_config();
+
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_agc_saturation_control(|w| {
+        w.set_bit_19_opaque(false)
+            .set_bit_24_opaque(false)
+            .set_bit_28_opaque(false)
+            .set_bits_30_31_opaque(Bits::constant::<0x0>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_agc_saturation_control(|w| {
+        w.set_bits_0_18_opaque(Bits::constant::<0x400>());
+    });
 }
 
 /// Publish both final RX-gain limits through separate fresh RMWs.
@@ -258,15 +243,15 @@ pub fn configure_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>, en
 /// [`RX_GAIN_TABLE_FINAL_LIMIT_MAXIMUM`], each kept to seven bits.
 pub fn configure_rx_gain_limits<P: PhyPlacement>(agc: &mut AgcRegisters<P>, wifi_last_index: u8) {
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_wifi_max_gain_index(gain_index(wifi_last_index));
+        w.set_wifi_max_gain_index_low_bits(wifi_last_index);
     });
-    let limit = gain_index(if wifi_last_index < RX_GAIN_TABLE_FINAL_LIMIT_MAXIMUM {
+    let limit = if wifi_last_index < RX_GAIN_TABLE_FINAL_LIMIT_MAXIMUM {
         wifi_last_index
     } else {
         RX_GAIN_TABLE_FINAL_LIMIT_MAXIMUM
-    });
+    };
     agc.wifi_bb.modify_rx_gain_limit_control(|w| {
-        w.set_initial_gain_index(limit);
+        w.set_rx_initial_gain_index_low_bits(limit);
     });
 }
 
@@ -278,18 +263,6 @@ pub fn set_saturation_gain<P: PhyPlacement>(agc: &mut AgcRegisters<P>, value: u3
     agc.wifi_bb.write_saturation_gain_high(|w| {
         w.set_value(value);
     });
-}
-
-/// Apply the complete pinned `phy_set_ftm_en` one-bit image.
-pub fn set_ftm_enabled<P: PhyPlacement>(agc: &mut AgcRegisters<P>, enabled: bool) {
-    agc.wifi_bb.modify_ftm_control(|w| {
-        w.set_enable(enabled);
-    });
-}
-
-/// Read back the single field owned by `phy_set_ftm_en`.
-pub fn ftm_enabled<P: PhyPlacement>(agc: &AgcRegisters<P>) -> bool {
-    agc.wifi_bb.read_ftm_control().enable()
 }
 
 /// Apply `phy_reg_update_new` while preserving the independently owned FTM
@@ -314,76 +287,58 @@ pub fn update_post_initialization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     });
 }
 
-/// Apply either complete branch of rev0 ROM `phy_rx_11b_opt`.
-pub fn configure_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>, enabled: bool) {
-    if enabled {
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-            w.set_bits_16_21_opaque(Bits::constant::<0x3f>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-            w.set_bits_8_13_opaque(Bits::constant::<0x21>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-            w.set_bits_10_15_opaque(Bits::constant::<0x21>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-            w.set_bits_0_3_opaque(Bits::constant::<0x3>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-            w.set_bits_12_15_opaque(Bits::constant::<0x9>());
-        });
-    } else {
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-            w.set_bits_16_21_opaque(Bits::constant::<0x3e>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-            w.set_bits_8_13_opaque(Bits::constant::<0x18>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-            w.set_bits_10_15_opaque(Bits::constant::<0x18>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-            w.set_bits_0_3_opaque(Bits::constant::<0x4>());
-        });
-        // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
-        agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
-            w.set_bits_12_15_opaque(Bits::constant::<0x6>());
-        });
-    }
+/// Apply the enabling branch of complete rev0 ROM `phy_rx_11b_opt`.
+pub fn enable_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+        w.set_bits_16_21_opaque(Bits::constant::<0x3f>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+        w.set_bits_8_13_opaque(Bits::constant::<0x21>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+        w.set_bits_10_15_opaque(Bits::constant::<0x21>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+        w.set_bits_0_3_opaque(Bits::constant::<0x3>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
+        w.set_bits_12_15_opaque(Bits::constant::<0x9>());
+    });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_11b_window_control(|w| {
         w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
     });
 }
 
-/// Apply complete rev0 ROM `phy_force_rx_gain`.
-pub fn configure_forced_rx_gain<P: PhyPlacement>(
-    agc: &mut AgcRegisters<P>,
-    enabled: bool,
-    gain: crate::types::ForcedRxGain,
-) {
-    agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_index(gain_byte(gain));
+/// Apply the disabling branch of complete rev0 ROM `phy_rx_11b_opt`.
+pub fn disable_rx_11b_optimization<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+        w.set_bits_16_21_opaque(Bits::constant::<0x3e>());
     });
-    agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_forced_gain_enable(if enabled {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Enabled
-        } else {
-            oer_chips_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable::Disabled
-        });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
+        w.set_bits_8_13_opaque(Bits::constant::<0x18>());
     });
-}
-
-/// The forced gain's byte.
-const fn gain_byte(gain: crate::types::ForcedRxGain) -> u8 {
-    gain.get().to_le_bytes()[0]
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+        w.set_bits_10_15_opaque(Bits::constant::<0x18>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
+        w.set_bits_0_3_opaque(Bits::constant::<0x4>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb_brx.modify_rx_11b_mode_control(|w| {
+        w.set_bits_12_15_opaque(Bits::constant::<0x6>());
+    });
+    // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
+    agc.wifi_bb.modify_rx_11b_window_control(|w| {
+        w.set_bits_0_8_opaque(Bits::constant::<0x1c8>());
+    });
 }

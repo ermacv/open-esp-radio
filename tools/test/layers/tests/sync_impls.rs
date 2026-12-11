@@ -1,25 +1,40 @@
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "test code: a test may panic"
+)]
 //! Unsafe Sync/Send implementations belong to the memory core.
 use std::{
     collections::BTreeMap,
+    io,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 // Exact lexical counts, including tests: remove or reduce an entry when its
 // implementations move to oer-portable-memory. No new exceptions belong here.
 const EXCEPTIONS: &[(&str, usize)] = &[
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_storage.rs",
-        1,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_storage/buffers.rs",
-        1,
-    ),
     ("chips/family/platform/executor/src/task.rs", 1),
     // The waker cell's home: sharing it is the crate's whole purpose.
     ("portable/waker/src/lib.rs", 1),
+    // The hand-over's queue, moved from oer-portable-memory with its one
+    // implementation: its slots are shared by its two ends.
+    ("portable/hand-over/src/queue.rs", 1),
+    // The level task's place, moved from oer-portable-memory to its one
+    // reader: its line's entry and its owner enter it at disjoint times.
+    ("chips/family/platform/executor/src/level/place.rs", 1),
+    // The handler cell, moved from oer-portable-memory to the interrupt
+    // table: the cell hands its value to the handler's context.
+    (
+        "chips/family/platform/interrupt-table/src/handler_cell.rs",
+        2,
+    ),
 ];
 
 fn sync_or_send_trait<'a>(tokens: impl Iterator<Item = &'a TokenTree>) -> bool {
@@ -69,13 +84,22 @@ fn implementations(tokens: TokenStream) -> usize {
     count
 }
 
-fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(directory).expect("source tree is readable") {
-        let entry = entry.expect("source entry is readable");
-        let path = entry.path();
-        if path.is_dir() {
-            if !["target", ".git"].contains(&entry.file_name().to_string_lossy().as_ref()) {
-                sources(&path, files);
+/// What `path` names, through a symbolic link; `None` where nothing answers.
+fn kind(fs: &dyn FileSystem, path: &Path) -> Option<Kind> {
+    fs.metadata(path).ok().map(|metadata| metadata.kind)
+}
+
+fn read_to_string(fs: &dyn FileSystem, path: &Path) -> io::Result<String> {
+    String::from_utf8(fs.read(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
+    for name in fs.read_dir(directory).expect("source tree is readable") {
+        let path = directory.join(&name);
+        if kind(fs, &path) == Some(Kind::Directory) {
+            if !["target", ".git"].contains(&name.to_string_lossy().as_ref()) {
+                sources(fs, &path, files);
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
@@ -83,21 +107,23 @@ fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-fn violations(root: &Path, exceptions: &[(&str, usize)]) -> Vec<String> {
+/// The unsafe `Sync` and `Send` implementations of the tree `fs` holds below
+/// `root` that `exceptions` does not list exactly.
+fn violations(fs: &dyn FileSystem, root: &Path, exceptions: &[(&str, usize)]) -> Vec<String> {
     let mut files = Vec::new();
-    sources(root, &mut files);
+    sources(fs, root, &mut files);
     let mut actual = BTreeMap::new();
     for path in files {
         let owner = path
             .ancestors()
             .skip(1)
-            .find(|directory| directory.join("Cargo.toml").is_file())
+            .find(|directory| kind(fs, &directory.join("Cargo.toml")) == Some(Kind::File))
             .expect("each source has a package manifest");
         if owner.strip_prefix(root).expect("package is below root") == Path::new("portable/memory")
         {
             continue;
         }
-        let text = std::fs::read_to_string(&path).expect("source is readable");
+        let text = read_to_string(fs, &path).expect("source is readable");
         if !text.contains("unsafe") {
             continue;
         }
@@ -123,99 +149,107 @@ fn violations(root: &Path, exceptions: &[(&str, usize)]) -> Vec<String> {
     violations
 }
 
-fn assert_sync_impl_boundary(root: &Path, exceptions: &[(&str, usize)]) {
+fn assert_sync_impl_boundary(fs: &dyn FileSystem, root: &Path, exceptions: &[(&str, usize)]) {
     assert_eq!(
-        violations(root, exceptions),
+        violations(fs, root, exceptions),
         Vec::<String>::new(),
         "unsafe Sync/Send implementation ownership"
     );
 }
 
-fn fixture(package: &str, file: &str, source: &str) -> tempfile::TempDir {
-    let root = tempfile::tempdir().expect("temporary source tree");
-    std::fs::write(root.path().join("Cargo.toml"), "[workspace]\n").expect("workspace manifest");
-    let package = root.path().join(package);
-    std::fs::create_dir_all(&package).expect("fixture package");
-    std::fs::write(package.join("Cargo.toml"), "[package]\nname = 'fixture'\n")
-        .expect("fixture manifest");
-    let path = package.join(file);
-    std::fs::create_dir_all(path.parent().expect("source directory")).expect("fixture directory");
-    std::fs::write(path, source).expect("fixture source");
-    root
+/// The synthetic tree's root.
+const TREE: &str = "/tree";
+
+/// A workspace of one package at `package` whose `file` holds `source`.
+fn fixture(package: &str, file: &str, source: &str) -> Memory {
+    let fs = Memory::new();
+    let root = Path::new(TREE);
+    fs.put(&root.join("Cargo.toml"), b"[workspace]\n")
+        .expect("workspace manifest");
+    let package = root.join(package);
+    fs.put(
+        &package.join("Cargo.toml"),
+        b"[package]\nname = 'fixture'\n",
+    )
+    .expect("fixture manifest");
+    fs.put(&package.join(file), source.as_bytes())
+        .expect("fixture source");
+    fs
 }
 
 #[test]
 fn unsafe_sync_and_send_impls_stay_in_oer_memory() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    assert_sync_impl_boundary(&root, EXCEPTIONS);
+    assert_sync_impl_boundary(&Host, &root, EXCEPTIONS);
 }
 
 #[test]
 #[should_panic(expected = "unsafe Sync/Send implementation ownership")]
 fn a_new_crate_with_unsafe_sync_is_rejected_even_below_the_unsafe_boundary() {
-    let root = fixture(
+    let fs = fixture(
         "hil/probes/unreviewed",
         "src/lib.rs",
         "struct Cell; unsafe impl Sync for Cell {}",
     );
-    assert_sync_impl_boundary(root.path(), &[]);
+    assert_sync_impl_boundary(&fs, Path::new(TREE), &[]);
 }
 
 #[test]
 fn exception_counts_must_match_including_removed_files_and_zero_entries() {
     let file = "chips/family/platform/interrupt-table/src/signal.rs";
-    let root = fixture(
+    let fs = fixture(
         "chips/family/platform/interrupt-table",
         "src/signal.rs",
         "struct Cell; unsafe impl Sync for Cell {}",
     );
-    assert_sync_impl_boundary(root.path(), &[(file, 1)]);
+    assert_sync_impl_boundary(&fs, Path::new(TREE), &[(file, 1)]);
     for expected in [0, 2] {
         assert_eq!(
-            violations(root.path(), &[(file, expected)]),
+            violations(&fs, Path::new(TREE), &[(file, expected)]),
             [format!(
                 "{file}: expected {expected} unsafe Sync/Send impls, found 1"
             )]
         );
     }
-    std::fs::write(root.path().join(file), "struct Cell;").expect("remove implementation");
+    fs.put(&Path::new(TREE).join(file), b"struct Cell;")
+        .expect("remove implementation");
     assert_eq!(
-        violations(root.path(), &[(file, 1)]),
+        violations(&fs, Path::new(TREE), &[(file, 1)]),
         [format!(
             "{file}: expected 1 unsafe Sync/Send impls, found 0"
         )]
     );
-    std::fs::remove_file(root.path().join(file)).expect("remove source");
+    fs.remove_file(&Path::new(TREE).join(file))
+        .expect("remove source");
     assert_eq!(
-        violations(root.path(), &[(file, 1)]),
+        violations(&fs, Path::new(TREE), &[(file, 1)]),
         [format!(
             "{file}: expected 1 unsafe Sync/Send impls, found 0"
         )]
     );
-    assert!(!violations(root.path(), &[(file, 0)]).is_empty());
+    assert!(!violations(&fs, Path::new(TREE), &[(file, 0)]).is_empty());
 }
 
 #[test]
 fn an_exception_does_not_allow_more_impls_or_another_file() {
     let file = "chips/family/platform/interrupt-table/src/signal.rs";
-    let root = fixture(
+    let fs = fixture(
         "chips/family/platform/interrupt-table",
         "src/signal.rs",
         "struct Cell; unsafe impl Sync for Cell {} unsafe impl Send for Cell {}",
     );
     assert_eq!(
-        violations(root.path(), &[(file, 1)]),
+        violations(&fs, Path::new(TREE), &[(file, 1)]),
         [format!(
             "{file}: expected 1 unsafe Sync/Send impls, found 2"
         )]
     );
-    std::fs::rename(
-        root.path().join(file),
-        root.path()
-            .join("chips/family/platform/interrupt-table/src/other.rs"),
+    fs.rename(
+        &Path::new(TREE).join(file),
+        &Path::new(TREE).join("chips/family/platform/interrupt-table/src/other.rs"),
     )
     .expect("move source");
-    assert_eq!(violations(root.path(), &[(file, 2)]).len(), 2);
+    assert_eq!(violations(&fs, Path::new(TREE), &[(file, 2)]).len(), 2);
 }
 
 #[test]
@@ -226,9 +260,9 @@ fn memory_ownership_does_not_extend_to_other_packages_even_in_tests() {
         "portable/memory/nested",
     ] {
         for file in ["src/lib.rs", "tests/sharing.rs"] {
-            let root = fixture(package, file, "struct Cell; unsafe impl Send for Cell {}");
+            let fs = fixture(package, file, "struct Cell; unsafe impl Send for Cell {}");
             assert_eq!(
-                violations(root.path(), &[]).is_empty(),
+                violations(&fs, Path::new(TREE), &[]).is_empty(),
                 package == "portable/memory"
             );
         }

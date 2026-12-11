@@ -72,10 +72,16 @@ impl Event for Activity {
 }
 impl core::fmt::Display for Activity {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let phase = match self.phase {
+            Phase::WorkStart => "WorkStart",
+            Phase::WorkEnd => "WorkEnd",
+            Phase::IdleStart => "IdleStart",
+            Phase::IdleEnd => "IdleEnd",
+        };
         write!(
             f,
-            "executor {} hart {} level {} {:?} at_us={}",
-            self.executor, self.hart, self.level, self.phase, self.at_micros
+            "executor {} hart {} level {} {phase} at_us={}",
+            self.executor, self.hart, self.level, self.at_micros
         )
     }
 }

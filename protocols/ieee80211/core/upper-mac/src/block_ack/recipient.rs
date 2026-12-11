@@ -6,31 +6,74 @@
 use super::{RxReorderBuffer, RxReorderError, RxReorderMpdu, RxReorderRelease};
 use core::num::NonZeroU64;
 use oer_portable_time::{Duration, Instant};
+use oer_protocols_ieee80211_wire::management::DialogToken;
+use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
-    block_ack::frame::{ADDBA_ACTION_BODY_LEN, BlockAckAction, encode_addba_response},
+    block_ack::frame::{
+        ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckPolicy, BlockAckWindow, BufferSize,
+        encode_addba_response,
+    },
     sequence::SequenceNumber,
-    status::status_code,
-    tsf::time_units_micros,
+    status::StatusCode,
+    tsf::TimeUnits,
 };
+
+/// The window a request of no Buffer Size gets, and the widest this
+/// recipient grants: the HT default of 64 positions (IEEE Std 802.11-2020,
+/// 9.4.1.14; Linux mac80211 `agg-rx.c` `__ieee80211_start_rx_ba_session`).
+const DEFAULT_WINDOW: BlockAckWindow = BlockAckWindow::constant::<64>();
 
 /// IEEE 802.11 ADDBA response status, separate from a local parsing error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u16)]
 pub enum AddbaStatus {
-    Success = status_code::SUCCESS,
-    RequestDeclined = status_code::REQUEST_DECLINED,
-    InvalidParameters = status_code::INVALID_PARAMETERS,
+    Success,
+    RequestDeclined,
+    InvalidParameters,
+}
+
+impl AddbaStatus {
+    /// The Status Code that says it.
+    pub const fn code(self) -> StatusCode {
+        match self {
+            Self::Success => StatusCode::SUCCESS,
+            Self::RequestDeclined => StatusCode::REQUEST_DECLINED,
+            Self::InvalidParameters => StatusCode::INVALID_PARAMETERS,
+        }
+    }
+}
+
+/// The A-MSDU Supported subfield of a Block Ack Parameter Set (IEEE Std
+/// 802.11-2020, 9.4.1.14): whether A-MSDUs may go under the agreement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Amsdu {
+    Permitted,
+    NotPermitted,
+}
+
+/// Whether the backend delivers an MPDU carrying an A-MSDU inside an
+/// A-MPDU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AmsduInAmpdu {
+    Delivered,
+    NotDelivered,
+}
+
+/// Whether a hardware bank is free for a new agreement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BankRoom {
+    Free,
+    Exhausted,
 }
 
 /// Fixed fields of one parsed ADDBA Request, without another action variant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RxAddbaRequest {
-    dialog_token: u8,
-    tid: u8,
-    immediate: bool,
-    amsdu: bool,
-    window: u16,
-    timeout_tu: u16,
+    dialog_token: DialogToken,
+    tid: Tid,
+    policy: BlockAckPolicy,
+    amsdu: Amsdu,
+    window: BufferSize,
+    timeout: TimeUnits,
     starting_sequence: SequenceNumber,
 }
 
@@ -39,19 +82,20 @@ impl RxAddbaRequest {
         match action {
             BlockAckAction::AddbaRequest {
                 dialog_token,
-                tid,
-                immediate,
-                amsdu,
-                window,
-                timeout_tu,
+                parameters,
+                timeout,
                 starting_sequence,
             } => Some(Self {
                 dialog_token,
-                tid,
-                immediate,
-                amsdu,
-                window,
-                timeout_tu,
+                tid: parameters.tid(),
+                policy: parameters.policy(),
+                amsdu: if parameters.amsdu() {
+                    Amsdu::Permitted
+                } else {
+                    Amsdu::NotPermitted
+                },
+                window: parameters.buffer_size(),
+                timeout,
                 starting_sequence,
             }),
             _ => None,
@@ -59,13 +103,12 @@ impl RxAddbaRequest {
     }
 
     /// The TID the request names.
-    pub const fn tid(&self) -> u8 {
+    pub const fn tid(&self) -> Tid {
         self.tid
     }
 
-    /// The Buffer Size the request asks for, as received: zero asks the
-    /// recipient to choose.
-    pub const fn window(&self) -> u16 {
+    /// The Buffer Size the request asks for, as received.
+    pub const fn window(&self) -> BufferSize {
         self.window
     }
 }
@@ -73,35 +116,58 @@ impl RxAddbaRequest {
 /// A response to one parsed request; refusal retains its dialog and TID.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AddbaResponse {
-    pub dialog_token: u8,
+    pub dialog_token: DialogToken,
     pub status: AddbaStatus,
-    pub tid: u8,
-    pub window: u16,
-    pub timeout_tu: u16,
+    pub tid: Tid,
+    pub window: BufferSize,
+    pub timeout: TimeUnits,
     pub amsdu: bool,
 }
 
 impl AddbaResponse {
-    pub fn encode(self) -> Option<[u8; ADDBA_ACTION_BODY_LEN]> {
+    pub const fn encode(self) -> [u8; ADDBA_ACTION_BODY_LEN] {
         encode_addba_response(
             self.dialog_token,
-            self.status as u16,
+            self.status.code(),
             self.tid,
             self.window,
-            self.timeout_tu,
-            self.amsdu,
+            self.timeout,
+            if self.amsdu {
+                oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported
+            } else {
+                oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::NotSupported
+            },
         )
-        .ok()
     }
 }
 
 /// Validated recipient parameters, before any hardware publication.
 pub struct RxBlockAckNegotiation {
-    response: AddbaResponse,
+    dialog_token: DialogToken,
+    tid: Tid,
+    window: BlockAckWindow,
+    timeout: TimeUnits,
+    amsdu: bool,
     starting_sequence: SequenceNumber,
-    requested_window: u16,
-    requested_amsdu: bool,
-    inactivity: Option<NonZeroU64>,
+    requested_window: BufferSize,
+    requested_amsdu: Amsdu,
+    inactivity: Inactivity,
+}
+
+/// The agreement's inactivity deadline (Block Ack Timeout): off when the
+/// agreement names no timeout, or at a nonzero microsecond instant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Inactivity {
+    Off,
+    At(NonZeroU64),
+}
+
+/// The reorder gap's wait: idle while no hole is open, or until a nonzero
+/// microsecond instant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GapWait {
+    Idle,
+    Until(NonZeroU64),
 }
 
 impl RxBlockAckNegotiation {
@@ -113,56 +179,61 @@ impl RxBlockAckNegotiation {
     /// agreement only when the request asks and the backend delivers them.
     pub fn request(
         request: RxAddbaRequest,
-        maximum_tid: u8,
-        amsdu_in_ampdu: bool,
+        maximum_tid: Tid,
+        amsdu_in_ampdu: AmsduInAmpdu,
         capacity: u16,
-        bank_available: bool,
+        bank: BankRoom,
         now: Instant,
     ) -> Result<Self, AddbaResponse> {
         let RxAddbaRequest {
             dialog_token,
             tid,
-            immediate,
+            policy,
             amsdu,
             window,
-            timeout_tu,
+            timeout,
             starting_sequence,
         } = request;
-        let mut response = AddbaResponse {
+        let response = AddbaResponse {
             dialog_token,
             status: AddbaStatus::RequestDeclined,
             tid,
             window,
-            timeout_tu,
+            timeout,
             amsdu: false,
         };
-        if window > 1023 {
-            response.status = AddbaStatus::InvalidParameters;
+        // The retained frames bound the window: none is no agreement.
+        let Some(retained) = BlockAckWindow::new(capacity.min(DEFAULT_WINDOW.get())) else {
+            return Err(response);
+        };
+        if policy == BlockAckPolicy::Delayed || tid > maximum_tid || bank == BankRoom::Exhausted {
             return Err(response);
         }
-        if !immediate || tid > maximum_tid || capacity == 0 || !bank_available {
-            return Err(response);
-        }
-        let inactivity = if timeout_tu == 0 {
-            None
+        let inactivity = if timeout == TimeUnits::ZERO {
+            Inactivity::Off
         } else {
             let Some(deadline) = now
-                .checked_add(inactivity_duration(timeout_tu))
+                .checked_add(inactivity_duration(timeout))
                 .and_then(|at| NonZeroU64::new(at.as_micros()))
             else {
                 return Err(response);
             };
-            Some(deadline)
+            Inactivity::At(deadline)
         };
-        response.status = AddbaStatus::Success;
         // Buffer Size zero asks for the HT default of 64 positions.
         // IEEE 802.11 ADDBA Parameter Set; Linux mac80211 agg-rx.c
         // __ieee80211_start_rx_ba_session applies the same default before
         // bounding it by the receiver's actual storage capacity.
-        response.window = if window == 0 { 64 } else { window }.min(capacity).min(64);
-        response.amsdu = amsdu && amsdu_in_ampdu;
+        let asked = match window {
+            BufferSize::Unnamed => DEFAULT_WINDOW,
+            BufferSize::Window(window) => window,
+        };
         Ok(Self {
-            response,
+            dialog_token,
+            tid,
+            window: asked.at_most(DEFAULT_WINDOW).at_most(retained),
+            timeout,
+            amsdu: amsdu == Amsdu::Permitted && amsdu_in_ampdu == AmsduInAmpdu::Delivered,
             starting_sequence,
             requested_window: window,
             requested_amsdu: amsdu,
@@ -170,8 +241,21 @@ impl RxBlockAckNegotiation {
         })
     }
 
+    /// The accepting response.
     pub const fn response(&self) -> AddbaResponse {
-        self.response
+        AddbaResponse {
+            dialog_token: self.dialog_token,
+            status: AddbaStatus::Success,
+            tid: self.tid,
+            window: BufferSize::Window(self.window),
+            timeout: self.timeout,
+            amsdu: self.amsdu,
+        }
+    }
+
+    /// The window the agreement takes.
+    pub const fn window(&self) -> BlockAckWindow {
+        self.window
     }
 
     pub const fn starting_sequence(&self) -> SequenceNumber {
@@ -190,14 +274,14 @@ pub enum RxBlockAckError {
 pub struct RxBlockAckSession<A, const WINDOW: usize, const SLOTS: usize> {
     agreement: A,
     reorder: RxReorderBuffer<WINDOW, SLOTS>,
-    inactivity: Option<NonZeroU64>,
-    gap: Option<NonZeroU64>,
+    inactivity: Inactivity,
+    gap: GapWait,
     starting_sequence: SequenceNumber,
-    requested_window: u16,
-    requested_amsdu: bool,
-    timeout_tu: u16,
-    tid: u8,
-    dialog_token: u8,
+    requested_window: BufferSize,
+    requested_amsdu: Amsdu,
+    timeout: TimeUnits,
+    tid: Tid,
+    dialog_token: DialogToken,
     amsdu: bool,
 }
 
@@ -207,33 +291,33 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
         negotiation: RxBlockAckNegotiation,
         agreement: A,
     ) -> Result<Self, (A, RxReorderError)> {
-        match RxReorderBuffer::new(negotiation.starting_sequence, negotiation.response.window) {
+        match RxReorderBuffer::new(negotiation.starting_sequence, negotiation.window) {
             Ok(reorder) => Ok(Self {
                 agreement,
                 reorder,
                 inactivity: negotiation.inactivity,
-                gap: None,
+                gap: GapWait::Idle,
                 starting_sequence: negotiation.starting_sequence,
                 requested_window: negotiation.requested_window,
                 requested_amsdu: negotiation.requested_amsdu,
-                timeout_tu: negotiation.response.timeout_tu,
-                tid: negotiation.response.tid,
-                dialog_token: negotiation.response.dialog_token,
-                amsdu: negotiation.response.amsdu,
+                timeout: negotiation.timeout,
+                tid: negotiation.tid,
+                dialog_token: negotiation.dialog_token,
+                amsdu: negotiation.amsdu,
             }),
             Err(reason) => Err((agreement, reason)),
         }
     }
 
-    pub const fn tid(&self) -> u8 {
+    pub const fn tid(&self) -> Tid {
         self.tid
     }
 
-    pub fn window(&self) -> u16 {
+    pub fn window(&self) -> BlockAckWindow {
         self.reorder.window()
     }
 
-    pub const fn dialog_token(&self) -> u8 {
+    pub const fn dialog_token(&self) -> DialogToken {
         self.dialog_token
     }
 
@@ -243,10 +327,10 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
         if request.tid != self.tid || request.dialog_token != self.dialog_token {
             return None;
         }
-        let identical = request.immediate
+        let identical = request.policy == BlockAckPolicy::Immediate
             && request.amsdu == self.requested_amsdu
             && request.window == self.requested_window
-            && request.timeout_tu == self.timeout_tu
+            && request.timeout == self.timeout
             && request.starting_sequence == self.starting_sequence;
         Some(if identical {
             self.response()
@@ -256,7 +340,7 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
                 status: AddbaStatus::RequestDeclined,
                 tid: request.tid,
                 window: request.window,
-                timeout_tu: request.timeout_tu,
+                timeout: request.timeout,
                 amsdu: false,
             }
         })
@@ -267,8 +351,8 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
             dialog_token: self.dialog_token,
             status: AddbaStatus::Success,
             tid: self.tid,
-            window: self.reorder.window(),
-            timeout_tu: self.timeout_tu,
+            window: BufferSize::Window(self.reorder.window()),
+            timeout: self.timeout,
             amsdu: self.amsdu,
         }
     }
@@ -276,21 +360,39 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
     pub fn deadline(&self) -> Option<Instant> {
         // Both deadlines are nonzero microsecond instants; the sooner wins.
         match (self.inactivity, self.gap) {
-            (Some(inactivity), Some(gap)) => Some(Instant::from_micros(inactivity.min(gap).get())),
-            (Some(deadline), None) | (None, Some(deadline)) => {
+            (Inactivity::At(inactivity), GapWait::Until(gap)) => {
+                Some(Instant::from_micros(inactivity.min(gap).get()))
+            }
+            (Inactivity::At(deadline), GapWait::Idle)
+            | (Inactivity::Off, GapWait::Until(deadline)) => {
                 Some(Instant::from_micros(deadline.get()))
             }
-            (None, None) => None,
+            (Inactivity::Off, GapWait::Idle) => None,
         }
     }
 
     pub fn expired(&self, now: Instant) -> bool {
-        self.inactivity
-            .is_some_and(|deadline| now.as_micros() >= deadline.get())
+        match self.inactivity {
+            Inactivity::Off => false,
+            Inactivity::At(deadline) => now.as_micros() >= deadline.get(),
+        }
+    }
+
+    /// Whether an MPDU of `sequence` would be retained, not released at
+    /// once: it does not close the window's hole.
+    ///
+    /// # Errors
+    ///
+    /// The sequence is a buffered duplicate.
+    pub fn retains(&self, sequence: SequenceNumber) -> Result<bool, RxReorderError> {
+        self.reorder.retains_on_ingest(sequence)
     }
 
     pub fn peer_delba(&self, action: BlockAckAction) -> bool {
-        matches!(action, BlockAckAction::Delba { tid, initiator: true, .. } if tid == self.tid)
+        matches!(
+            action,
+            BlockAckAction::Delba { tid, initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator, .. } if tid == self.tid
+        )
     }
 
     /// Take the common in-order MPDU without a release list: `true` when
@@ -335,9 +437,11 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
     /// The same hole keeps its original deadline under later RX traffic.
     fn update_gap(&mut self, next: NonZeroU64) {
         if self.reorder.occupied() == 0 {
-            self.gap = None;
+            self.gap = GapWait::Idle;
+        } else if self.gap == GapWait::Idle {
+            self.gap = GapWait::Until(next);
         } else {
-            self.gap.get_or_insert(next);
+            // A gap already waits: it keeps its deadline.
         }
     }
 
@@ -346,15 +450,14 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
         now: Instant,
         gap_timeout: Duration,
     ) -> Result<Option<RxReorderRelease<WINDOW>>, RxBlockAckError> {
-        if self
-            .gap
-            .is_none_or(|deadline| now.as_micros() < deadline.get())
-        {
-            return Ok(None);
+        match self.gap {
+            GapWait::Idle => return Ok(None),
+            GapWait::Until(deadline) if now.as_micros() < deadline.get() => return Ok(None),
+            GapWait::Until(_) => {}
         }
         let next = gap_deadline(now, gap_timeout)?;
         let released = self.reorder.expire_gap();
-        self.gap = None;
+        self.gap = GapWait::Idle;
         self.update_gap(next);
         Ok(Some(released))
     }
@@ -372,7 +475,7 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
         let released = self.reorder.move_window_to(starting_sequence);
         self.inactivity = inactivity;
         if released.is_some() {
-            self.gap = None;
+            self.gap = GapWait::Idle;
             self.update_gap(next);
         }
         Ok(released)
@@ -383,13 +486,13 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
         (self.agreement, self.reorder.stop())
     }
 
-    fn next_inactivity(&self, now: Instant) -> Result<Option<NonZeroU64>, RxBlockAckError> {
-        if self.timeout_tu == 0 {
-            Ok(None)
+    fn next_inactivity(&self, now: Instant) -> Result<Inactivity, RxBlockAckError> {
+        if self.timeout == TimeUnits::ZERO {
+            Ok(Inactivity::Off)
         } else {
-            now.checked_add(inactivity_duration(self.timeout_tu))
+            now.checked_add(inactivity_duration(self.timeout))
                 .and_then(|at| NonZeroU64::new(at.as_micros()))
-                .map(Some)
+                .map(Inactivity::At)
                 .ok_or(RxBlockAckError::DeadlineOverflow)
         }
     }
@@ -407,8 +510,10 @@ fn gap_deadline(now: Instant, timeout: Duration) -> Result<NonZeroU64, RxBlockAc
         .ok_or(RxBlockAckError::DeadlineOverflow)
 }
 
-fn inactivity_duration(timeout_tu: u16) -> Duration {
-    Duration::from_micros(time_units_micros(timeout_tu))
+/// The inactivity timeout on the station's own clock: the recipient counts
+/// it on the image's monotonic time (IEEE Std 802.11-2020 10.25.6.4).
+fn inactivity_duration(timeout: TimeUnits) -> Duration {
+    timeout.span::<oer_portable_time::Monotonic>()
 }
 
 #[cfg(test)]

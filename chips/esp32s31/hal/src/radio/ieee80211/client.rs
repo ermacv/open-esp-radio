@@ -1,12 +1,12 @@
 //! Wi-Fi as a client of the shared radio domain.
 //!
 //! The concurrent split hands Wi-Fi its MAC partition (its interrupt banks
-//! belong to the radio interrupt handler, which the root hands them to);
-//! common radio power, the modem clocks and every shared register stay with
-//! the radio domain. These owners follow ESP-IDF's bring-up: common power, then
-//! `modem_clock_module_enable(PERIPH_WIFI_MODULE)`, then the Wi-Fi
-//! initialized status that keeps the Wi-Fi clocks enabled while Wi-Fi is
-//! initialized. Each stage proves only its own step; MAC, PHY and RF
+//! are the root's to hand out: the MAC bank's events to its handler, its
+//! enable word to the receive port);
+//! the modem clocks and every shared register stay with the radio domain.
+//! These owners follow ESP-IDF's bring-up: Wi-Fi's power-up (its power gate,
+//! its low-power clock, its block's reset), then
+//! `modem_clock_module_enable(PERIPH_WIFI_MODULE)`. Each stage proves only its own step; MAC, PHY and RF
 //! readiness are later stages.
 //!
 //! A clocked client borrows its capabilities with the radio domain: the
@@ -17,20 +17,12 @@
 //! task-side [`RadioAccess`]; [`WifiClocked::from_running`] takes a stopped
 //! runtime epoch back.
 
-use crate::power::PlatformClockBackend;
-#[cfg(test)]
 use crate::radio::ieee80211::channel::RadioChannelHal;
-
-use core::fmt;
 
 use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
 
 use crate::{
-    power::radio::ClockPort,
-    radio::domain::{
-        CoexAbsent, CommonPower, CommonPowerExitFailure, CommonRadioPowerError, ModemClockError,
-        PlatformClockProvider, RadioDomain, WifiClient,
-    },
+    radio::domain::{CoexAbsent, RadioDomain, WifiMember},
     radio::ieee80211::{
         mac::{WifiMacColdHal, WifiMacHal},
         station_wake::StationWakeState,
@@ -39,23 +31,11 @@ use crate::{
     system::root::WifiPartition,
 };
 
-/// The Wi-Fi-specific cold reset is unavailable to common power's port.
-pub(crate) trait WifiPowerPort: ClockPort {
-    fn pulse_wifi_baseband_and_mac_reset(&mut self);
-}
-
-impl WifiPowerPort for crate::radio::phy::RadioPhyRegisters {
-    fn pulse_wifi_baseband_and_mac_reset(&mut self) {
-        self.set_wifi_baseband_and_mac_reset(true);
-        self.set_wifi_baseband_and_mac_reset(false);
-    }
-}
-
-/// The Wi-Fi MAC register set and the RX walker's registers. The MAC's
-/// interrupt banks belong to the radio interrupt handler, not the client.
+/// The Wi-Fi MAC register set. The MAC's interrupt banks are handed out by
+/// the root, and the receive walker's registers belong to the receive
+/// ring's parts ([`WifiCold::from_partition`]).
 struct WifiClientRegisters {
     mac: WifiRadioRegisters,
-    rx_dma: WifiRxDmaRegisters,
 }
 
 /// Unpowered Wi-Fi client holding its partition.
@@ -66,8 +46,8 @@ pub struct WifiCold {
     registers: WifiClientRegisters,
 }
 
-/// Wi-Fi client inside common radio power; its module clocks are off.
-#[must_use = "the powered Wi-Fi client must leave common power"]
+/// Wi-Fi client powered up; its module clocks are off.
+#[must_use = "the powered Wi-Fi client is powered down to become cold again"]
 pub struct WifiPowered {
     registers: WifiClientRegisters,
 }
@@ -76,9 +56,23 @@ pub struct WifiPowered {
 #[must_use = "the clocked Wi-Fi client must disable its clocks"]
 pub struct WifiClocked {
     registers: WifiClientRegisters,
-    initialized: bool,
     station_wake: StationWakeState,
     clocks: WifiClocksOn,
+}
+
+/// The proof that the client was clocked and its MAC block not reset since:
+/// what the block's first reset takes (`RadioDomain::reset_wifi_mac_block`).
+/// One a clocking: `WifiPowered::enable_clocks` gives it. Every later reset is
+/// one after a stop (`reset_stopped_wifi_mac_block`), so a reset under a
+/// running MAC cannot be written.
+///
+/// ```compile_fail,E0451
+/// use oer_chips_esp32s31_hal::radio::ieee80211::client::MacFirstReset;
+/// let _made = MacFirstReset { _private: () };
+/// ```
+#[must_use = "the block's first reset takes it"]
+pub struct MacFirstReset {
+    pub(crate) _private: (),
 }
 
 /// Proof that the Wi-Fi module clocks are enabled.
@@ -89,7 +83,7 @@ pub struct WifiClocked {
 /// therefore proves its clocks to the shared PHY while its registers belong
 /// to its datapath.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocksOn;
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<WifiClocksOn>();
@@ -99,163 +93,78 @@ pub struct WifiClocksOn {
     _private: (),
 }
 
-/// Failed Wi-Fi lifecycle transition retaining the unchanged owner.
-#[must_use = "a failed Wi-Fi transition still owns the partition"]
-pub struct WifiTransitionFailure<Owner, Error> {
-    owner: Owner,
-    error: Error,
-}
-
-impl<Owner, Error: Copy> WifiTransitionFailure<Owner, Error> {
-    pub const fn error(&self) -> Error {
-        self.error
-    }
-
-    /// Recover the owner. After [`ModemClockError::Poisoned`] no further
-    /// modem clock change succeeds until reset.
-    pub fn into_owner(self) -> Owner {
-        self.owner
-    }
-}
-
-impl<Owner, Error: fmt::Debug> fmt::Debug for WifiTransitionFailure<Owner, Error> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("WifiTransitionFailure")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
-    }
-}
-
 impl WifiCold {
-    /// Take the partition of a concurrent split. This performs no MMIO.
-    pub fn from_partition(partition: WifiPartition) -> Self {
+    /// Take the partition of a concurrent split: the client, and the receive
+    /// walker's registers by value, which the receive ring's parts hold
+    /// (`RxRingParts`). This performs no MMIO.
+    pub fn from_partition(partition: WifiPartition) -> (Self, WifiRxDmaRegisters) {
         let (mac, rx_dma) = partition.into_parts();
-        Self {
-            registers: WifiClientRegisters {
-                mac: WifiRadioRegisters::new(mac),
-                rx_dma,
+        (
+            Self {
+                registers: WifiClientRegisters {
+                    mac: WifiRadioRegisters::new(mac),
+                },
             },
-        }
+            rx_dma,
+        )
     }
 
-    /// Return the partition. This performs no MMIO.
-    pub fn into_partition(self) -> WifiPartition {
-        let WifiClientRegisters { mac, rx_dma } = self.registers;
+    /// Return the partition, with the walker's registers. This performs no
+    /// MMIO.
+    pub fn into_partition(self, rx_dma: WifiRxDmaRegisters) -> WifiPartition {
+        let WifiClientRegisters { mac } = self.registers;
         WifiPartition::from_parts(mac.into_partition(), rx_dma)
     }
 
-    /// Enter Wi-Fi after PHY calibration: its first entry pulses its BB+MAC
-    /// reset, then enters common power. Later Wi-Fi entries retain the MAC
-    /// window. Other protocol clients do not perform this reset.
-    ///
-    /// # Errors
-    ///
-    /// The client already holds power, or the first client's sequence failed
-    /// a read-back checkpoint; the unchanged owner is returned.
-    pub fn power_up<B: PlatformClockBackend, T>(
-        self,
-        radio: &mut RadioDomain<B, T>,
-        clocks: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<
-        (WifiPowered, CommonPower<WifiClient>),
-        WifiTransitionFailure<Self, CommonRadioPowerError>,
-    > {
-        match radio.enter_wifi_power(&self.registers.mac, clocks) {
-            Ok(power) => Ok((
-                WifiPowered {
-                    registers: self.registers,
-                },
-                power,
-            )),
-            Err(error) => Err(WifiTransitionFailure { owner: self, error }),
+    /// Power Wi-Fi up, after the PHY's registration: its power gate opens
+    /// first, its low-power clock is selected, and its baseband and MAC are
+    /// reset, as at every power-up. Nothing
+    /// else: every field the radio's modules share is the modem clock
+    /// accounting's. This cannot refuse.
+    pub fn power_up(self, radio: &mut RadioDomain) -> WifiPowered {
+        radio.power_up_wifi(&self.registers.mac);
+        WifiPowered {
+            registers: self.registers,
         }
     }
 }
 
 impl WifiPowered {
-    /// Leave common radio power, outside coexistence (`coex`); the last
-    /// client restores the cold baseline.
-    ///
-    /// # Errors
-    ///
-    /// The baseline did not read back; the client stays entered and keeps
-    /// its owner and proof.
-    #[allow(
-        clippy::type_complexity,
-        reason = "the failure returns the owner beside its power proof"
-    )]
-    pub fn power_down<B: PlatformClockBackend, T>(
-        self,
-        radio: &mut RadioDomain<B, T>,
-        power: CommonPower<WifiClient>,
-        coex: &CoexAbsent<WifiClient>,
-    ) -> Result<
-        WifiCold,
-        WifiTransitionFailure<(Self, CommonPower<WifiClient>), CommonRadioPowerError>,
-    > {
-        match radio.exit_common_power(&self.registers.mac, power, coex) {
-            Ok(()) => Ok(WifiCold {
-                registers: self.registers,
-            }),
-            Err(CommonPowerExitFailure { power, error }) => Err(WifiTransitionFailure {
-                owner: (self, power),
-                error,
-            }),
+    /// Power Wi-Fi down, outside coexistence (`coex`): its low-power clock
+    /// is deselected to its reset values, and its power gate closes last.
+    /// This cannot refuse.
+    pub fn power_down(self, radio: &mut RadioDomain, _coex: &CoexAbsent<WifiMember>) -> WifiCold {
+        radio.power_down_wifi(&self.registers.mac);
+        WifiCold {
+            registers: self.registers,
         }
     }
 
-    /// Enable the Wi-Fi module clocks through the shared planner:
+    /// Enable the Wi-Fi module clocks through the modem clock accounting:
     /// `modem_clock_module_enable(PERIPH_WIFI_MODULE)`. Only dependencies no
-    /// other client holds are switched on.
-    ///
-    /// # Errors
-    ///
-    /// The planner rejected the request before any access, or a platform
-    /// request failed and poisoned the modem clocks.
-    pub fn enable_clocks<B: PlatformClockBackend, T>(
-        self,
-        radio: &mut RadioDomain<B, T>,
-        platform: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<WifiClocked, WifiTransitionFailure<Self, ModemClockError>> {
-        match radio.enable_modem_clocks(&self.registers.mac, platform) {
-            Ok(()) => Ok(WifiClocked {
+    /// other module holds are switched on. This consumes the one powered
+    /// Wi-Fi owner, so the hold it makes is Wi-Fi's one.
+    pub fn enable_clocks(self, radio: &mut RadioDomain) -> (WifiClocked, MacFirstReset) {
+        radio.enable_wifi_clocks(&self.registers.mac);
+        (
+            WifiClocked {
                 registers: self.registers,
-                initialized: false,
                 station_wake: StationWakeState::default(),
                 clocks: WifiClocksOn { _private: () },
-            }),
-            Err(error) => Err(WifiTransitionFailure { owner: self, error }),
-        }
+            },
+            MacFirstReset { _private: () },
+        )
     }
 }
 
 impl WifiClocked {
-    /// Mark Wi-Fi initialized (`esp_wifi_init` success) or no longer
-    /// initialized (`esp_wifi_deinit`), as `modem_clock_configure_wifi_status`
-    /// does.
-    ///
-    /// # Errors
-    ///
-    /// The modem clocks are poisoned.
-    pub fn set_initialized<B: PlatformClockBackend, T>(
-        &mut self,
-        radio: &mut RadioDomain<B, T>,
-        initialized: bool,
-    ) -> Result<(), ModemClockError> {
-        radio.set_wifi_initialized(&self.registers.mac, initialized)?;
-        self.initialized = initialized;
-        Ok(())
-    }
-
     /// A clocked owner over a host-test partition, without MMIO and without
     /// claiming any clock state.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
     #[doc(hidden)]
     pub fn for_host_test(cold: WifiCold) -> Self {
         Self {
             registers: cold.registers,
-            initialized: false,
             station_wake: StationWakeState::default(),
             clocks: WifiClocksOn { _private: () },
         }
@@ -266,31 +175,15 @@ impl WifiClocked {
         &self.clocks
     }
 
-    /// Whether Wi-Fi is marked initialized.
-    pub const fn initialized(&self) -> bool {
-        self.initialized
-    }
-
-    /// Pulse the Wi-Fi MAC reset, as
-    /// `modem_clock_module_mac_reset(PERIPH_WIFI_MODULE)` does through
-    /// `modem_syscon_ll_reset_wifimac`.
-    pub fn reset_mac<B: PlatformClockBackend, T>(&mut self, radio: &mut RadioDomain<B, T>) {
-        let phy = radio.registers_mut().radio_phy_mut();
-        phy.set_wifi_mac_reset(true);
-        phy.set_wifi_mac_reset(false);
-    }
-
-    /// Borrow the cold MAC HAL for one transaction, with the shared radio
-    /// owner borrowed from the radio domain.
-    ///
-    /// Clock and modem-source configuration of the exclusive route are
-    /// no-ops here: the radio domain enabled the Wi-Fi module clocks already.
-    pub fn cold_mac_hal<'hal, B: PlatformClockBackend, T>(
-        &'hal mut self,
-        radio: &'hal mut RadioDomain<B, T>,
-    ) -> WifiMacColdHal<'hal> {
-        let WifiClientRegisters { mac, rx_dma } = &mut self.registers;
-        WifiMacColdHal::from_leased(mac, rx_dma, radio.registers_mut())
+    /// Borrow the cold MAC HAL over the Wi-Fi partition, with the walker's
+    /// registers lent for the preparation's two `RX_CONTROL` edges, for the
+    /// cold preparation that follows the block's reset (`initialize_wifi_mac`
+    /// takes that reset's proof).
+    pub fn cold_mac_hal<'a>(
+        &'a mut self,
+        rx_dma: &'a mut WifiRxDmaRegisters,
+    ) -> WifiMacColdHal<'a> {
+        WifiMacColdHal::from_partition(&mut self.registers.mac, rx_dma)
     }
 
     /// Borrow the runtime MAC HAL over the MAC alone.
@@ -298,39 +191,29 @@ impl WifiClocked {
         WifiMacHal::from_mac(&mut self.registers.mac)
     }
 
-    /// Borrow the channel HAL for one channel transaction, with the shared
-    /// PHY borrowed from the radio domain.
-    #[cfg(test)]
-    pub fn channel_hal<'hal, B: PlatformClockBackend, P, T>(
+    /// Lend one channel operation its registers: this client's MAC, the
+    /// platform and the shared PHY borrowed from the radio domain, to the
+    /// holder of the PHY's right, as `phy_hardware` and `phy_loan` are.
+    pub fn channel_hal<'hal, P>(
         &'hal mut self,
         platform: &'hal mut P,
-        radio: &'hal mut RadioDomain<B, T>,
+        radio: &'hal mut crate::radio::domain::RadioDomain,
+        _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> RadioChannelHal<'hal, P> {
         let (phy, restore) = radio.phy_parts_mut();
         RadioChannelHal::from_leased(platform, &mut self.registers.mac, phy, restore)
     }
 
-    /// Consume PHY custody for one channel operation, borrowing its MAC and platform.
-    pub fn channel_transaction<'hal, B: PlatformClockBackend, P, T>(
-        &'hal mut self,
-        platform: &'hal mut P,
-        radio: crate::radio::domain::transaction::RadioTransaction<B, T>,
-    ) -> crate::radio::ieee80211::channel::ChannelTransaction<'hal, B, P, T> {
-        crate::radio::ieee80211::channel::ChannelTransaction::new(
-            radio,
-            &mut self.registers.mac,
-            platform,
-        )
-    }
-
-    /// Complete the one-way transition after cold MAC setup: the task-side
-    /// runtime owner and the proof that the clocks stay on. The MAC's
+    /// Split the clocked client into the task-side runtime owner and the
+    /// proof that the clocks stay on. The taking makes this split before the
+    /// MAC's reset, to lend the proof to it, and joins the two again
+    /// ([`Self::from_running`]) for the cold preparation. The MAC's
     /// interrupts stay masked until the radio interrupt handler activates
     /// them. This performs no MMIO.
     pub fn into_running(self) -> (RadioAccess, WifiClocksOn) {
-        let WifiClientRegisters { mac, rx_dma } = self.registers;
+        let WifiClientRegisters { mac } = self.registers;
         (
-            RadioAccess::from_clocked(mac, rx_dma, self.station_wake, self.initialized),
+            RadioAccess::from_clocked(mac, self.station_wake),
             self.clocks,
         )
     }
@@ -342,87 +225,26 @@ impl WifiClocked {
     /// the MAC's interrupt epoch. This performs no MMIO; the Wi-Fi clocks
     /// stay enabled.
     pub fn from_running(runtime: RadioAccess, clocks: WifiClocksOn) -> Self {
-        let (mac, rx_dma, station_wake, initialized) = runtime.into_clocked_parts();
+        let (mac, station_wake) = runtime.into_clocked_parts();
         Self {
-            registers: WifiClientRegisters { mac, rx_dma },
-            initialized,
+            registers: WifiClientRegisters { mac },
             station_wake,
             clocks,
         }
     }
 
-    /// End this stopped installation's clock obligation exactly once.
-    ///
-    /// The caller has recovered the task owner into this value. Any failed clock release, whether a physical failure
-    /// or the shared modem planner's internal refusal (`Rejected`,
-    /// `NotEnabled`), returns stopped custody and an unreleased, poisoned
-    /// obligation; neither can restart or retry it.
-    /// The shared modem planner's recovery policy remains separate, unfinished
-    /// work. Its internal refusal is never exposed as a retryable Wi-Fi state.
-    #[allow(
-        clippy::result_large_err,
-        reason = "failure must retain both stopped registers and the clock obligation"
-    )]
-    pub fn release_clocks<B: PlatformClockBackend, T>(
-        mut self,
-        radio: &mut RadioDomain<B, T>,
-    ) -> Result<ClockReleased, (StoppedInstallation, ClockPoisoned)> {
-        let release = self
-            .set_initialized(radio, false)
-            .and_then(|()| radio.disable_modem_clocks(&self.registers.mac));
-        self.finish_clock_release(release)
-    }
-
-    fn finish_clock_release(
-        self,
-        release: Result<(), ModemClockError>,
-    ) -> Result<ClockReleased, (StoppedInstallation, ClockPoisoned)> {
-        match release {
-            Ok(()) => {
-                let WifiClocksOn { _private: () } = self.clocks;
-                Ok(ClockReleased {
-                    powered: WifiPowered {
-                        registers: self.registers,
-                    },
-                })
-            }
-            Err(_release_failure) => Err((
-                StoppedInstallation {
-                    _registers: self.registers,
-                    _station_wake: self.station_wake,
-                },
-                ClockPoisoned {
-                    _obligation: self.clocks,
-                },
-            )),
+    /// Release the Wi-Fi module clocks of this stopped client: Wi-Fi is
+    /// marked no longer initialized (`esp_wifi_deinit`), then
+    /// `modem_clock_module_disable(PERIPH_WIFI_MODULE)` switches off only
+    /// the dependencies no other module holds. The caller has recovered the
+    /// task owner into this value; its hold is the release's.
+    pub fn release_clocks(self, radio: &mut RadioDomain) -> WifiPowered {
+        radio.release_wifi_clocks(&self.registers.mac);
+        let WifiClocksOn { _private: () } = self.clocks;
+        WifiPowered {
+            registers: self.registers,
         }
     }
-}
-
-/// Successful consumption of one Wi-Fi module-clock obligation.
-#[must_use = "the powered owner must still leave common power"]
-pub struct ClockReleased {
-    powered: WifiPowered,
-}
-impl ClockReleased {
-    pub fn into_powered(self) -> WifiPowered {
-        self.powered
-    }
-}
-
-/// Register custody retained after a failed release; it cannot become running.
-#[must_use = "stopped custody remains installed until reset"]
-pub struct StoppedInstallation {
-    _registers: WifiClientRegisters,
-    _station_wake: StationWakeState,
-}
-
-/// The exact unresolved obligation, retained by value after any failed clock
-/// release, physical or a planner refusal.
-/// It has no release/retry method and cannot manufacture a fresh ClocksOn.
-#[must_use = "poison does not discharge the clock obligation"]
-pub struct ClockPoisoned {
-    _obligation: WifiClocksOn,
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Direct I²C completion within the existing observation settle.
 
 use crate::calibration::cold::PhyColdI2cAction;
-use oer_portable_time::Clock;
+use oer_portable_clock::Clock;
 
 /// Accept the terminal state in the same attempt that consumes its hardware
 /// edge. A software-only terminal dispatch must not lose an already observed
@@ -11,7 +11,7 @@ use oer_portable_time::Clock;
 /// `phy_chip_i2c_writeReg` return the result once the busy observation clears;
 /// there is no further hardware wait after that successful observation.
 #[inline]
-pub(crate) fn complete<S, E, C: Clock + ?Sized>(
+pub(crate) fn complete<S, E, C: Clock + ?Sized + oer_portable_settle::SettleCounter>(
     clock: &C,
     state: &mut S,
     action: impl Fn(&S) -> PhyColdI2cAction,

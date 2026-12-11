@@ -31,22 +31,27 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
         [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
         [0x6c, 0x12, 0x24, 0x48],
     ),
-    HtLocalCapabilities::new(0x100c, 0x03, 0xff, 0x01),
+    HtLocalCapabilities::new(
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        0x03,
+        0xff,
+        0x01,
+    ),
     match WmmParameters::new(
         4,
-        false,
+        oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
         [WmmAcParameters {
             admission_control_mandatory: false,
             aifsn: oer_portable_wire::U8::constant::<3>(),
             ecw_min: oer_portable_wire::U8::constant::<4>(),
             ecw_max: oer_portable_wire::U8::constant::<10>(),
-            txop_limit_units_32_us: 0,
+            txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(0),
         }; 4],
     ) {
         Some(value) => value,
         None => panic!("the WMM parameters fit their fields"),
     },
-    0x0421,
+    oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x21, 0x04]),
 ) {
     Some(value) => value,
     None => panic!("the advertisement leaves Privacy to the security mode"),
@@ -91,7 +96,11 @@ fn engine<'s>(
     let service = AccessPointService::<Association>::new(
         AP,
         pmk,
-        RsnGtk::new(GroupKeyId::new(1).unwrap(), true, &[0x55; 16]),
+        RsnGtk::new(
+            GroupKeyId::new(1).unwrap(),
+            oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
+            &[0x55; 16],
+        ),
         3,
         AccessPointClientLimit::new(2).unwrap(),
         AccessPointInactiveTimeout::default(),
@@ -104,7 +113,7 @@ fn engine<'s>(
         AP,
         &Ssid::new(SSID).unwrap(),
         channel(),
-        100,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         2,
         SequenceNumber::ZERO,
         ApSecurityPolicy::Wpa2Personal,
@@ -277,10 +286,10 @@ fn an_rsn_association_starts_the_handshake_and_its_eapol_reaches_the_authenticat
     // A From-DS data frame to the peer with the EAPOL EtherType.
     assert_eq!(output[1] & 0x03, 0x02);
     assert_eq!(output[4..10], PEER);
-    assert_eq!(output[30..32], EAPOL_ETHER_TYPE.to_be_bytes());
+    assert_eq!(output[30..32], EtherType::EAPOL.octets());
     // The peer's EAPOL comes to the authenticator; its other data does not
     // reach the network before it is authorized.
-    let eapol = uplink(EAPOL_ETHER_TYPE, &[1, 3, 0, 0]);
+    let eapol = uplink(EtherType::EAPOL.value(), &[1, 3, 0, 0]);
     assert_eq!(
         engine
             .receive(
@@ -325,13 +334,13 @@ fn the_network_reaches_only_an_authorized_peer_and_the_group() {
     associate(&mut engine);
     assert_eq!(
         engine
-            .plan_msdu(PEER, AP, 0x0800, WmmUserPriority::UP0)
+            .plan_msdu(PEER, AP, EtherType::new(0x0800), WmmUserPriority::UP0)
             .unwrap(),
         None,
         "the peer is not authorized"
     );
     let group = engine
-        .plan_msdu([0xff; 6], AP, 0x0806, WmmUserPriority::UP6)
+        .plan_msdu([0xff; 6], AP, EtherType::new(0x0806), WmmUserPriority::UP6)
         .unwrap()
         .unwrap();
     assert_eq!(group.kind(), ApFrameKind::Group);
@@ -367,7 +376,7 @@ fn an_in_place_write_that_does_not_fit_draws_no_sequence_number() {
     let (mut storage, mut beacon) = (AccessPointPeerStorage::new(), [0; AP_BEACON_CAPACITY]);
     let mut engine = engine(&mut storage, &mut beacon);
     let group = engine
-        .plan_msdu([0xff; 6], AP, 0x0800, WmmUserPriority::UP0)
+        .plan_msdu([0xff; 6], AP, EtherType::new(0x0800), WmmUserPriority::UP0)
         .unwrap()
         .unwrap();
     let mut region = [0; 64];
@@ -419,6 +428,59 @@ fn the_beacon_follows_the_tsf_from_its_restart() {
     assert_eq!(engine.next_beacon(), None);
 }
 
+/// A retried Open System request of a peer that went on keeps its state;
+/// a new one, and the retry of a peer that only authenticated, authenticate
+/// again.
+#[test]
+fn only_a_retry_of_a_peer_that_went_on_keeps_its_state() {
+    for (associated, retried, kept) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let (mut storage, mut beacon) = (AccessPointPeerStorage::new(), [0; AP_BEACON_CAPACITY]);
+        let mut engine = engine(&mut storage, &mut beacon);
+        let mut output = [0; 512];
+        let mut send = |engine: &mut ApEngine<'_, Association>, frame: &[u8], now| {
+            engine
+                .receive(
+                    frame,
+                    Integrity::Unverified,
+                    at(now),
+                    Some([7; 32]),
+                    1,
+                    &mut output,
+                )
+                .unwrap();
+        };
+        if associated {
+            associate(&mut engine);
+        } else {
+            send(&mut engine, &authentication(), 1);
+        }
+        let before = engine
+            .service()
+            .peer_status(PEER)
+            .unwrap()
+            .association_identity();
+        let mut request = authentication();
+        if retried {
+            request[1] |= 0x08;
+        }
+        send(&mut engine, &request, 3);
+        let after = engine.service().peer_status(PEER).unwrap();
+        assert_eq!(
+            after.association_identity() == before,
+            kept,
+            "{associated} {retried}"
+        );
+        if !kept {
+            assert_eq!(after.phase, ApPeerPhase::Authenticated);
+        }
+    }
+}
+
 #[test]
 fn a_departing_peer_is_forgotten() {
     let (mut storage, mut beacon) = (AccessPointPeerStorage::new(), [0; AP_BEACON_CAPACITY]);
@@ -444,15 +506,17 @@ fn a_departing_peer_is_forgotten() {
 
 mod handshake {
     use super::*;
-    use oer_protocols_ieee80211_core_security_cipher::aes::SoftwareAes128;
+    use oer_portable_aes_software::SoftwareAes128;
     use oer_protocols_ieee80211_core_security_rsn::{
         Ptk, PtkContext,
         frames::{OwnedAssociationSecurityIes, OwnedRsnIe, RsnTxFrame},
     };
     use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber};
 
-    const ANONCE: [u8; 32] = [7; 32];
-    const SNONCE: [u8; 32] = [8; 32];
+    const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]);
+    const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]);
 
     fn ptk() -> Ptk {
         let mut derivation =
@@ -466,8 +530,8 @@ mod handshake {
         pmk.derive_ptk(
             oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
             PtkContext {
-                authenticator_address: AP,
-                supplicant_address: PEER,
+                authenticator_address: Eui48::new(AP),
+                supplicant_address: Eui48::new(PEER),
                 authenticator_nonce: ANONCE,
                 supplicant_nonce: SNONCE,
             },
@@ -479,12 +543,11 @@ mod handshake {
         let ies = OwnedAssociationSecurityIes::<128>::try_copy(&rsn_ie, &[]).unwrap();
         RsnTxFrame::<512>::message2_with_security_ies(
             oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-            AP,
-            replay,
+            Eui48::new(AP),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
             SNONCE,
             &ies,
         )
-        .unwrap()
         .authenticate(&ptk(), &mut SoftwareAes128)
         .unwrap()
         .as_bytes()
@@ -494,10 +557,9 @@ mod handshake {
     fn message4(replay: u64) -> std::vec::Vec<u8> {
         RsnTxFrame::<512>::message4(
             oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-            AP,
-            replay,
+            Eui48::new(AP),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
         )
-        .unwrap()
         .authenticate(&ptk(), &mut SoftwareAes128)
         .unwrap()
         .as_bytes()
@@ -523,7 +585,7 @@ mod handshake {
 
     fn replay_counter(transmit: ApEapolTransmit<AP_EAPOL_CAPACITY>) -> u64 {
         let (frame, _) = transmit.into_parts();
-        frame.key_frame().unwrap().replay_counter()
+        frame.key_frame().unwrap().replay_counter().get()
     }
 
     #[test]
@@ -532,8 +594,14 @@ mod handshake {
         let mut engine = engine(&mut storage, &mut beacon);
         associate(&mut engine);
         let (message1, context) = engine.begin_wpa2(PEER).unwrap().into_parts();
-        let replay1 = message1.key_frame().unwrap().replay_counter();
-        engine.eapol_sent(context, true, at(10)).unwrap();
+        let replay1 = message1.key_frame().unwrap().replay_counter().get();
+        engine
+            .eapol_sent(
+                context,
+                oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+                at(10),
+            )
+            .unwrap();
         let group = group_key();
 
         // A verified Message 2 asks for the key first and holds Message 3.
@@ -544,18 +612,26 @@ mod handshake {
         };
         assert_eq!(peer, PEER);
         let (key, address) = engine.pairwise_key(PEER).unwrap();
-        assert_eq!(address.get(), PEER);
+        assert_eq!(address.get(), Eui48::new(PEER));
         assert_eq!(
             key.as_bytes(),
-            oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(ptk().temporal_key())
-                .as_bytes()
+            oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(
+                ptk().temporal_key().as_bytes()
+            )
+            .as_bytes()
         );
         // The port stays closed before the key is in.
         assert!(engine.authorize(PEER, at(11)).is_err());
         engine.pairwise_installed(PEER).unwrap();
         let (message3, context) = message3.into_parts();
-        let replay3 = message3.key_frame().unwrap().replay_counter();
-        engine.eapol_sent(context, true, at(12)).unwrap();
+        let replay3 = message3.key_frame().unwrap().replay_counter().get();
+        engine
+            .eapol_sent(
+                context,
+                oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+                at(12),
+            )
+            .unwrap();
 
         // The repeated Message 2 of the same PTK installs nothing again.
         assert!(!matches!(
@@ -591,7 +667,7 @@ mod handshake {
             ApReceived::Nothing
         );
         let eapol = message4(replay_retry);
-        let frame = protected_uplink(EAPOL_ETHER_TYPE, &eapol, 2);
+        let frame = protected_uplink(EtherType::EAPOL.value(), &eapol, 2);
         let ApReceived::Eapol { body, .. } = engine
             .receive(
                 &frame,
@@ -611,6 +687,20 @@ mod handshake {
             ApEapol::Authorize { peer: PEER }
         ));
         engine.authorize(PEER, at(16)).unwrap();
+        // Clear data is not the authorized peer's in a protected BSS.
+        assert_eq!(
+            engine
+                .receive(
+                    &uplink(0x0800, &[0x45]),
+                    Integrity::Unverified,
+                    at(17),
+                    None,
+                    0,
+                    &mut output
+                )
+                .unwrap(),
+            ApReceived::Nothing
+        );
         let data = protected_uplink(0x0800, &[0x45], 3);
         assert!(matches!(
             engine
@@ -646,4 +736,88 @@ fn a_frame_s_queue_is_its_authorized_peer_s_or_the_group_s() {
         None,
         "associated, not authorized"
     );
+}
+
+#[test]
+fn the_network_takes_what_is_for_the_access_point_or_a_group() {
+    let (mut storage, mut beacon) = (AccessPointPeerStorage::new(), [0; AP_BEACON_CAPACITY]);
+    let engine = engine(&mut storage, &mut beacon);
+    for (destination, delivered) in [
+        (AP, true),
+        ([0xff; 6], true),
+        ([1, 0, 0x5e, 0, 0, 1], true),
+        ([2, 0, 0, 0, 0, 3], false),
+    ] {
+        let msdu = ApMsdu {
+            destination,
+            source: PEER,
+            ether_type: EtherType::new(0x0800),
+            payload: &[],
+        };
+        assert_eq!(engine.delivers(&msdu), delivered, "{destination:?}");
+    }
+}
+
+/// An open BSS starts no handshake and passes the clear data of its peer.
+#[test]
+fn an_open_bss_passes_clear_data_without_a_handshake() {
+    let (mut storage, mut beacon) = (AccessPointPeerStorage::new(), [0; AP_BEACON_CAPACITY]);
+    let service = AccessPointService::<Association>::new_open(
+        AP,
+        AccessPointClientLimit::new(2).unwrap(),
+        AccessPointInactiveTimeout::default(),
+        storage.lend(),
+    )
+    .unwrap();
+    let beacon = ApBeacon::new(
+        &mut beacon,
+        &ADVERTISEMENT,
+        AP,
+        &Ssid::new(SSID).unwrap(),
+        channel(),
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
+        2,
+        SequenceNumber::ZERO,
+        ApSecurityPolicy::Open,
+    )
+    .unwrap();
+    let mut engine = ApEngine::new(
+        service,
+        beacon,
+        ADVERTISEMENT,
+        channel(),
+        GroupKeyId::new(1).unwrap(),
+    );
+    let mut output = [0; 512];
+    let mut open = association_request();
+    // Capability Information without Privacy, and no RSN element.
+    open[24] &= !0x10;
+    open.truncate(open.len() - SUPPLICANT_RSN.len());
+    for request in [authentication(), open] {
+        let received = engine
+            .receive(
+                &request,
+                Integrity::Unverified,
+                at(1),
+                Some([7; 32]),
+                1,
+                &mut output,
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                received,
+                ApReceived::Respond {
+                    after: ApAfter::Nothing,
+                    ..
+                }
+            ),
+            "{received:?}"
+        );
+    }
+    let data = uplink(0x0800, &[0x45]);
+    let received = engine
+        .receive(&data, Integrity::Unverified, at(2), None, 0, &mut output)
+        .unwrap();
+    assert!(matches!(received, ApReceived::Msdu(_)), "{received:?}");
 }

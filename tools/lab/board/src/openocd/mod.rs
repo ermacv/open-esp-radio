@@ -1,27 +1,25 @@
 //! The one OpenOCD of the stand: located in the ESP-IDF tools of the shared
-//! cache, it resets a chip through its builtin USB-JTAG, reads a halted
-//! hart's registers and programs flash.
+//! cache, it resets a chip through its builtin USB-JTAG and reads a halted
+//! hart's registers and words.
 //!
 //! A USB Serial/JTAG reset restarts only the HP system, and some chips then
 //! misbehave (see `docs/hardware-errata.md`).
-//! OpenOCD reaches the same USB device's JTAG interface, writes flash through
-//! its flasher stub and resets the CPU through the debug module, which none of
-//! those faults affect. A board is named by its MAC (`adapter serial`).
+//! OpenOCD reaches the same USB device's JTAG interface and resets the CPU
+//! through the debug module, which none of those faults affect. A board is named by its MAC (`adapter serial`).
 
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
 
-/// Longest an OpenOCD flash may take; programming several megabytes over
-/// USB JTAG takes about a minute.
-const PROGRAM_TIMEOUT: Duration = Duration::from_secs(600);
 /// Longest a reset may take.
 pub const RESET_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The OpenOCD build that reaches a chip's builtin USB-JTAG.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The OpenOCD build that reaches a chip's builtin USB-JTAG, started under
+/// `parent`.
+#[derive(Clone, Debug)]
 pub struct Openocd {
+    parent: oer_tools_os_process::Parent,
     pub program: PathBuf,
     pub scripts: PathBuf,
 }
@@ -29,29 +27,46 @@ pub struct Openocd {
 impl Openocd {
     /// The newest OpenOCD of the ESP-IDF tools in the shared cache, which any
     /// ESP-IDF catalog build installs.
-    pub fn locate() -> crate::Result<Self> {
-        Self::locate_in(&oer_tools_os_durable::xdg::esp_idf_cache()?.join("idf-tools"))
+    pub fn locate(parent: oer_tools_os_process::Parent) -> crate::Result<Self> {
+        Self::locate_in(
+            &oer_tools_os_durable::Host,
+            parent,
+            &oer_tools_os_durable::xdg::esp_idf_cache()?.join("idf-tools"),
+        )
     }
 
-    fn locate_in(idf_tools: &Path) -> crate::Result<Self> {
+    /// [`Openocd::locate`] in the ESP-IDF tools `idf_tools` of `fs`.
+    fn locate_in(
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        parent: oer_tools_os_process::Parent,
+        idf_tools: &Path,
+    ) -> crate::Result<Self> {
         let tools = idf_tools.join("tools/openocd-esp32");
-        let mut versions = std::fs::read_dir(&tools)
-            .map_err(|_| {
-                format!(
-                    "no OpenOCD in {}; build any ESP-IDF catalog image once (`cargo fw idf \
-                     build IMAGE`) to install the tools",
-                    tools.display()
-                )
-            })?
-            .flatten()
-            .map(|entry| entry.path().join("openocd-esp32"))
-            .filter(|root| root.join("bin/openocd").is_file())
-            .collect::<Vec<_>>();
+        let entries = crate::host::entries_if_present(fs, &tools)?.ok_or_else(|| {
+            format!(
+                "no OpenOCD in {}; build any ESP-IDF catalog image once (`cargo fw idf \
+                 build IMAGE`) to install the tools",
+                tools.display()
+            )
+        })?;
+        let mut versions = Vec::new();
+        for entry in entries {
+            let root = tools.join(entry).join("openocd-esp32");
+            // A version without the program is not a build; one that cannot
+            // be read refuses.
+            let program = root.join("bin/openocd");
+            if crate::host::present(&program, fs.metadata(&program))?
+                .is_some_and(|program| program.kind == oer_tools_os_durable::Kind::File)
+            {
+                versions.push(root);
+            }
+        }
         versions.sort();
         let root = versions
             .pop()
             .ok_or("the ESP-IDF tools hold no OpenOCD build")?;
         Ok(Self {
+            parent,
             program: root.join("bin/openocd"),
             scripts: root.join("share/openocd/scripts"),
         })
@@ -116,9 +131,9 @@ impl Openocd {
         registers: &[&str],
         timeout: Duration,
     ) -> crate::Result<Vec<(String, u32)>> {
-        let mut command = oer_tools_os_process::command(&self.program);
+        let mut command = oer_tools_os_process::Program::new(&self.program);
         command.args(self.register_arguments(chip, mac, registers));
-        let output = oer_tools_os_process::output(&mut command, Some(timeout))?;
+        let output = oer_tools_os_process::output(self.parent, &mut command, timeout)?;
         let log = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         let values = parse_registers(&log, registers);
@@ -158,9 +173,9 @@ impl Openocd {
         address: u32,
         timeout: Duration,
     ) -> crate::Result<u32> {
-        let mut command = oer_tools_os_process::command(&self.program);
+        let mut command = oer_tools_os_process::Program::new(&self.program);
         command.args(self.word_arguments(chip, mac, address));
-        let output = oer_tools_os_process::output(&mut command, Some(timeout))?;
+        let output = oer_tools_os_process::output(self.parent, &mut command, timeout)?;
         let log = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         parse_word(&log, address).ok_or_else(|| {
@@ -173,44 +188,14 @@ impl Openocd {
         })
     }
 
-    /// The arguments that write `files` (flash offset, file), verify each
-    /// and reset the CPU after the last.
-    pub fn program_arguments(
-        &self,
-        chip: &str,
-        mac: &str,
-        files: &[(u32, PathBuf)],
-    ) -> Vec<String> {
-        let mut arguments = self.board(chip, mac);
-        for (index, (offset, file)) in files.iter().enumerate() {
-            let last = index + 1 == files.len();
-            arguments.push(String::from("-c"));
-            arguments.push(format!(
-                "program_esp {} {offset:#x} verify{}",
-                file.display(),
-                if last { " reset exit" } else { "" }
-            ));
-        }
-        arguments
-    }
-
-    /// Write `files` to the board and reset it into the application.
-    pub fn program(&self, chip: &str, mac: &str, files: &[(u32, PathBuf)]) -> crate::Result<()> {
-        if files.is_empty() {
-            return Err("nothing to flash".into());
-        }
-        self.run(&self.program_arguments(chip, mac, files), PROGRAM_TIMEOUT)
-            .map(drop)
-    }
-
     /// Run OpenOCD with `arguments`, terminating it after `timeout`: a debug
     /// session on a wedged target can block forever, even against `SIGTERM`.
     /// Its log is shown only when it fails.
     fn run(&self, arguments: &[String], timeout: Duration) -> crate::Result<std::process::Output> {
-        let mut command = oer_tools_os_process::command(&self.program);
+        let mut command = oer_tools_os_process::Program::new(&self.program);
         command.args(arguments);
         let output =
-            oer_tools_os_process::output(&mut command, Some(timeout)).map_err(|error| {
+            oer_tools_os_process::output(self.parent, &mut command, timeout).map_err(|error| {
                 if error.is::<oer_tools_os_process::owned::DeadlineExceeded>() {
                     format!(
                         "OpenOCD did not finish within {}s and was stopped",
@@ -276,33 +261,10 @@ mod tests {
 
     fn openocd() -> Openocd {
         Openocd {
+            parent: oer_tools_os_process::Parent::test_owner(),
             program: "openocd".into(),
             scripts: "/scripts".into(),
         }
-    }
-
-    #[test]
-    fn every_file_is_verified_and_only_the_last_resets() {
-        let arguments = openocd().program_arguments(
-            "chip-b",
-            "02:00:00:00:25:64",
-            &[(0x2000, "boot.bin".into()), (0x10000, "app.bin".into())],
-        );
-        assert_eq!(
-            arguments,
-            [
-                "-s",
-                "/scripts",
-                "-f",
-                "board/chip-b-builtin.cfg",
-                "-c",
-                "adapter serial 02:00:00:00:25:64",
-                "-c",
-                "program_esp boot.bin 0x2000 verify",
-                "-c",
-                "program_esp app.bin 0x10000 verify reset exit",
-            ]
-        );
     }
 
     #[test]
@@ -374,21 +336,67 @@ mod tests {
         assert!(commands.ends_with("resume; shutdown") && !commands.contains("reset"));
     }
 
+    /// Where the made-up ESP-IDF tools lie.
+    const IDF_TOOLS: &str = "/cache/esp-idf/idf-tools";
+
     #[test]
     fn the_newest_openocd_of_the_idf_tools_is_located() {
-        let tools = tempfile::tempdir().unwrap();
-        assert!(Openocd::locate_in(tools.path()).is_err());
-        for version in ["v0.12.0-esp32-20240318", "v0.12.0-esp32-20250707"] {
+        let fs = oer_tools_os_durable::Memory::new();
+        let tools = Path::new(IDF_TOOLS);
+        let locate = || Openocd::locate_in(&fs, oer_tools_os_process::Parent::test_owner(), tools);
+        assert!(locate().is_err());
+        for version in [
+            "v0.12.0-esp32-20250707",
+            "v0.12.0-esp32-20240318",
+            "v0.11.0-esp32-20991231",
+        ] {
             let root = tools
-                .path()
                 .join("tools/openocd-esp32")
                 .join(version)
                 .join("openocd-esp32");
-            std::fs::create_dir_all(root.join("bin")).unwrap();
-            std::fs::write(root.join("bin/openocd"), "").unwrap();
+            fs.put(&root.join("bin/openocd"), b"").unwrap();
         }
-        let located = Openocd::locate_in(tools.path()).unwrap();
-        assert!(located.program.to_string_lossy().contains("20250707"));
+        // A version without the program is not a build.
+        fs.put(
+            &tools.join("tools/openocd-esp32/v0.13.0-esp32-20260101/openocd-esp32/README"),
+            b"",
+        )
+        .unwrap();
+        let located = locate().unwrap();
+        assert!(
+            located
+                .program
+                .to_string_lossy()
+                .contains("v0.12.0-esp32-20250707")
+        );
         assert!(located.scripts.ends_with("share/openocd/scripts"));
+    }
+
+    #[test]
+    fn idf_tools_that_cannot_be_read_are_no_missing_openocd() {
+        let tools = Path::new(IDF_TOOLS);
+        let locate = |fs: &oer_tools_os_durable::Memory| {
+            Openocd::locate_in(fs, oer_tools_os_process::Parent::test_owner(), tools)
+                .unwrap_err()
+                .to_string()
+        };
+        // Absent: the tools are not installed.
+        let fs = oer_tools_os_durable::Memory::new();
+        assert!(locate(&fs).contains("no OpenOCD in"));
+        // Not a directory, or a build whose program cannot be read: the
+        // refusal names the path, not the install.
+        let versions = tools.join("tools/openocd-esp32");
+        fs.put(&versions, b"").unwrap();
+        let refusal = locate(&fs);
+        assert!(refusal.contains("could not be read"), "{refusal}");
+        let fs = oer_tools_os_durable::Memory::new();
+        let bin = versions.join("v0.12.0-esp32-20250707/openocd-esp32/bin");
+        fs.symlink(&bin.join("openocd"), &bin.join("openocd"))
+            .unwrap();
+        let refusal = locate(&fs);
+        assert!(
+            refusal.contains("bin/openocd could not be read"),
+            "{refusal}"
+        );
     }
 }

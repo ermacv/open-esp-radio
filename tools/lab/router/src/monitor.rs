@@ -684,9 +684,14 @@ pub mod ssh {
 
         fn wait_exit<C: Clock>(&mut self, clock: &C, until: C::Instant) -> Result<String> {
             let within = clock.remaining(until);
-            let waited = self.child.wait_timeout(Some(within));
+            let waited = self
+                .child
+                .wait_until(oer_tools_os_process::deadline::Deadline::after(
+                    std::time::Instant::now(),
+                    within,
+                ));
             if waited.is_err() {
-                let _ = self.child.kill();
+                let _ = self.child.stop();
             }
             // The stream stops its reader whatever the source does.
             let read = self.stream.close(clock, until);

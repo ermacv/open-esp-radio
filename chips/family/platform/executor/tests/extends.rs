@@ -1,10 +1,21 @@
 #![cfg(not(target_os = "none"))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 // `Extends` is a safe trait any crate may implement; the rights it converts
 // check their executor where they convert, at monomorphization, which a
 // metadata-only UI check cannot observe.
 #[test]
 fn a_right_converts_only_to_a_set_of_its_own_executor() {
+    use oer_tools_test_ui_cases::BuildIn;
     use std::{fs, path::Path, process::Command};
 
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -32,8 +43,7 @@ fn a_right_converts_only_to_a_set_of_its_own_executor() {
         let result = Command::new("cargo")
             .args(["build", "--offline", "--lib", "--manifest-path"])
             .arg(scratch.path().join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(scratch.path().join("build"))
+            .build_in(&scratch.path().join("build"))
             .output()
             .expect("pinned compiler");
         fs::write(scratch.path().join(format!("{mode}.log")), &result.stderr)

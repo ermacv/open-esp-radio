@@ -1,6 +1,9 @@
 //! Protected QoS A-MSDU sizing and encoding from borrowed MSDUs.
 
-use super::*;
+use super::{
+    Bssid, CCMP_HEADER_LEN, DataInterfaceRole, HT_AMSDU_BASELINE_MAX_LEN, OwnAddress, PeerQos,
+    QosAckPolicy, SequenceNumber, StationFrameError, WmmUserPriority, plan_data_encapsulation,
+};
 use crate::data::MsduParts;
 
 /// One protected QoS A-MSDU prepared for backend CCMP encryption.
@@ -16,10 +19,10 @@ use crate::data::MsduParts;
 /// The smaller standard A-MSDU length used by the current bounded encoder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaProtectedAmsduFrame<'a> {
-    pub source: [u8; 6],
-    pub bssid: [u8; 6],
+    pub source: OwnAddress,
+    pub bssid: Bssid,
     pub sequence_number: SequenceNumber,
-    pub user_priority: u8,
+    pub user_priority: WmmUserPriority,
     pub ccmp_header: [u8; CCMP_HEADER_LEN],
     pub msdus: &'a [MsduParts<'a>],
 }
@@ -67,26 +70,24 @@ impl<'a> StaProtectedAmsduFrame<'a> {
         ),
         StationFrameError,
     > {
-        validate_peer(self.bssid)?;
-        let priority = WmmUserPriority::new(self.user_priority)
-            .ok_or(StationFrameError::UserPriorityOutOfRange)?;
+        let priority = self.user_priority;
         let Some(first) = self.msdus.first().copied() else {
             return Err(StationFrameError::NoAmsduFrames);
         };
         let mut plan = plan_data_encapsulation(
             DataInterfaceRole::Station,
-            self.bssid,
-            self.source,
+            self.bssid.get(),
+            self.source.get(),
             first.header(),
             priority,
-            true,
-            false,
+            PeerQos::Qos,
+            QosAckPolicy::Normal,
         );
-        plan.set_protected(true);
-        plan.set_amsdu(true);
+        plan.set_protected();
+        plan.set_amsdu();
         crate::encoding::write_array::<22, _, _>(
             &mut plan.header,
-            &self.sequence_number.sequence_control().to_le_bytes(),
+            &self.sequence_number.sequence_control().to_bytes(),
         );
         let body = crate::encoding::AmsduBody::checked(self.msdus, HT_AMSDU_BASELINE_MAX_LEN)
             .map_err(amsdu_error)?;

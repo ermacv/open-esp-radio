@@ -19,11 +19,9 @@
 //! [`Station::link_returned`]) with everything the station needs to number
 //! its frames again.
 //!
-//! The pairwise key's transmit half has one owner of its packet numbers:
-//! the holder keeps it after the link came back, and numbers the station's
-//! protected frames under it ([`FrameNumber::Keyed`]) until the station asks
-//! for it back before its removal ([`LinkAction::ReturnKey`],
-//! [`Station::key_returned`]).
+//! The pairwise key is the engine's: the station hands over whether the
+//! link is protected, never the key, and the engine draws the packet number
+//! of every protected frame.
 //!
 //! Before its ADDBA Request names a TID's starting Sequence Number, the
 //! station asks the holder for the TID's next number
@@ -32,50 +30,45 @@
 //! again, so the number the request names is the next data MPDU's.
 //!
 //! A group key's replay lane is switched only by that key's installation
-//! terminal: the holder applies the terminal to its replay epoch
-//! ([`LinkHandover::group_terminal`]) before it hands the terminal to the
+//! end: the holder applies the end to its replay epoch
+//! ([`LinkHandover::group_terminal`]) before it hands the end to the
 //! station.
 //!
 //! [`Station::eapol`]: crate::machine::Station::eapol
 //! [`Station::receive`]: crate::machine::Station::receive
 //! [`Station::link_returned`]: crate::machine::Station::link_returned
-//! [`Station::key_returned`]: crate::machine::Station::key_returned
 //! [`Station::tx_sequence`]: crate::machine::Station::tx_sequence
 
-use oer_protocols_ieee80211_contracts_port::{
-    Ieee80211Capabilities, LayoutError, RxMetadata, TxBufferClass, TxBufferMemory,
-};
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{
-    CcmpRxReplayEpoch, CcmpTxPacketNumber, InstalledCcmpTxKey,
-};
+use oer_protocols_ieee802_wire::EtherType;
+use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, RxMetadata, StorageTooShort};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayEpoch;
 use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::eapol::PAE_GROUP_ADDRESS;
-use oer_protocols_ieee80211_wire::ethertype::ETHER_TYPE_EAPOL;
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, MacHeader};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::security::LinkProtection;
 pub use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_port::PoolPath;
 
 use crate::data::MsduDelivery;
-use crate::data::plane::{DataLink, TxWindow};
 use crate::epoch::LinkEpoch;
 use crate::machine::{
-    EapolProtection, StaEapol, StaFrame, StaInput, StaReceived, StaRxError, StaTokens, StaTransmit,
-    TxRefusal, sta_frame,
+    EapolProtection, StaCallbacks, StaEapol, StaFrame, StaInput, StaKeyOutcome, StaReceived,
+    StaRxError, StaTransmit, StaTypes, Station, TxRefusal, sta_frame,
 };
 use crate::receive::{Received, sort};
+use oer_protocols_ieee80211_core_datapath::numbers::{LinkSpace, TxNumbers};
+use oer_protocols_ieee80211_core_datapath::plane::{DataLink, TxWindow};
 
-/// The space a station frame's Sequence Number comes from.
+/// Whether a lent link carries data: from its handover it is held until
+/// the station releases it ([`LinkAction::Release`]), and held again at
+/// each [`LinkAction::Hold`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LinkSpace {
-    /// The station's own space: its management frames, its non-QoS data
-    /// and EAPOL, and every data MPDU of a non-QoS BSS.
-    Station,
-    /// A TID's space of a QoS BSS, which the data of that TID shares.
-    Tid(WmmUserPriority),
+pub enum Carriage {
+    Carries,
+    Held,
 }
 
 /// Who numbers a station frame.
@@ -93,154 +86,71 @@ pub enum FrameNumber {
         /// It goes under the link's pairwise key.
         protected: bool,
     },
-    /// The station numbered it after the link came back, and it goes under
-    /// the link's pairwise key, which the holder still keeps: the holder
-    /// draws its CCMP packet number as it submits it.
-    Keyed,
 }
 
-/// A pairwise key whose transmit packet numbers the link draws from.
-pub trait TxKey {
-    /// The key's transmit packet numbers.
-    fn packet_numbers(&self) -> &CcmpTxPacketNumber;
+/// Number one station frame of the link from `numbers`: a frame the
+/// station left to the link ([`FrameNumber::Link`]) takes the next Sequence
+/// Number of its space, written into its MAC header in its buffer and into
+/// its frame description; any other frame stays as the station wrote it.
+/// The number is taken whether or not the frame goes later, as the
+/// station's own numbering does. Its packet number is the caller's to draw
+/// from the link's key ([`LinkHandover::key`]), once its rate is known.
+///
+/// # Errors
+///
+/// A TID's space on a non-QoS BSS ([`TxRefusal::LinkChanged`]), or a
+/// buffer whose memory or header no longer holds the frame
+/// ([`TxRefusal::Layout`]).
+pub fn number<K: Ieee80211Capabilities>(
+    numbers: &mut TxNumbers,
+    transmit: &mut StaTransmit<'_, K>,
+) -> Result<(), TxRefusal> {
+    number_frame(
+        numbers,
+        transmit.number,
+        &mut transmit.frame,
+        transmit.bytes,
+        transmit.plan,
+    )
 }
 
-impl<K> TxKey for InstalledCcmpTxKey<K> {
-    fn packet_numbers(&self) -> &CcmpTxPacketNumber {
-        InstalledCcmpTxKey::packet_numbers(self)
-    }
+/// Number one station frame of the link from its parts, as [`number`]
+/// does for a whole transmission: the frame's description `frame`, the
+/// `bytes` holding it, its rate `plan` and who numbers it (`number`).
+///
+/// # Errors
+///
+/// As [`number`].
+pub fn number_frame<K: Ieee80211Capabilities>(
+    numbers: &mut TxNumbers,
+    number: FrameNumber,
+    frame: &mut StaFrame<K>,
+    bytes: &mut [u8],
+    plan: crate::machine::StaRatePlan,
+) -> Result<(), TxRefusal> {
+    let FrameNumber::Link { space, .. } = number else {
+        // The station numbered it.
+        return Ok(());
+    };
+    let sequence = numbers.take(space).ok_or(TxRefusal::LinkChanged)?;
+    renumber(frame, bytes, plan, sequence)
 }
 
-/// The link's transmit numbers: the station's own sequence space, each
-/// TID's space on a QoS BSS and the pairwise key `P` of a protected link,
-/// whose packet numbers every protected MPDU of the link draws from.
-pub struct TxNumbers<P> {
-    station: SequenceCounter,
-    tids: Option<[SequenceCounter; 8]>,
-    key: Option<P>,
-}
-
-impl<P> TxNumbers<P> {
-    pub(crate) const fn new(
-        station: SequenceCounter,
-        tids: Option<[SequenceCounter; 8]>,
-        key: Option<P>,
-    ) -> Self {
-        Self { station, tids, key }
-    }
-
-    /// Whether the link is a QoS BSS's: a sequence space per TID.
-    pub const fn qos(&self) -> bool {
-        self.tids.is_some()
-    }
-
-    /// The link's pairwise key; `None` on an open link.
-    pub const fn key(&self) -> Option<&P> {
-        self.key.as_ref()
-    }
-
-    /// The next Sequence Number of data of `tid`: its TID's on a QoS BSS,
-    /// the station's own otherwise.
-    pub fn next(&self, tid: WmmUserPriority) -> SequenceNumber {
-        match &self.tids {
-            Some(tids) => tid.select(tids).peek(),
-            None => self.station.peek(),
-        }
-    }
-
-    /// The counter data of `tid` takes its numbers from, and the key its
-    /// packet numbers come from.
-    pub(crate) fn data_and_key(
-        &mut self,
-        tid: WmmUserPriority,
-    ) -> (&mut SequenceCounter, Option<&P>) {
-        let counter = match &mut self.tids {
-            Some(tids) => tid.select_mut(tids),
-            None => &mut self.station,
-        };
-        (counter, self.key.as_ref())
-    }
-
-    /// The counter of `space`; `None` for a TID of a non-QoS BSS.
-    fn space(&mut self, space: LinkSpace) -> Option<&mut SequenceCounter> {
-        match (space, &mut self.tids) {
-            (LinkSpace::Station, _) => Some(&mut self.station),
-            (LinkSpace::Tid(tid), Some(tids)) => Some(tid.select_mut(tids)),
-            (LinkSpace::Tid(_), None) => None,
-        }
-    }
-
-    /// Number one station frame of the link: a frame the station left to
-    /// the link ([`FrameNumber::Link`]) takes the next Sequence Number of
-    /// its space, written into its MAC header in its buffer and into its
-    /// frame description; any other frame stays as the station wrote it.
-    /// The number is taken whether or not the frame goes later, as the
-    /// station's own numbering does. Its packet number is the caller's to
-    /// draw from [`Self::key`], once its rate is known.
-    ///
-    /// # Errors
-    ///
-    /// A TID's space on a non-QoS BSS ([`TxRefusal::LinkChanged`]), or a
-    /// buffer whose memory or header no longer holds the frame
-    /// ([`TxRefusal::Layout`]).
-    pub fn number<T: StaTokens, K: Ieee80211Capabilities>(
-        &mut self,
-        transmit: &mut StaTransmit<'_, T, K>,
-    ) -> Result<(), TxRefusal> {
-        self.number_frame(
-            transmit.number,
-            &mut transmit.frame,
-            &mut transmit.buffer,
-            transmit.plan,
-        )
-    }
-
-    /// Number one station frame of the link from its parts, as
-    /// [`Self::number`] does for a whole transmission: the frame's
-    /// description `frame`, the `buffer` holding it, its rate `plan` and who
-    /// numbers it (`number`).
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::number`].
-    pub fn number_frame<K: Ieee80211Capabilities, C: TxBufferClass>(
-        &mut self,
-        number: FrameNumber,
-        frame: &mut StaFrame<K, C>,
-        buffer: &mut impl TxBufferMemory,
-        plan: crate::machine::StaRatePlan,
-    ) -> Result<(), TxRefusal> {
-        let FrameNumber::Link { space, .. } = number else {
-            // The station numbered it.
-            return Ok(());
-        };
-        let sequence = self.space(space).ok_or(TxRefusal::LinkChanged)?.take();
-        renumber(frame, buffer, plan, sequence)
-    }
-
-    pub(crate) fn into_parts(self) -> (SequenceCounter, Option<[SequenceCounter; 8]>, Option<P>) {
-        (self.station, self.tids, self.key)
-    }
-}
-
-/// Write `sequence` into the Sequence Control of the frame `buffer` holds
+/// Write `sequence` into the Sequence Control of the frame `bytes` hold
 /// and describe the frame again from its bytes.
-fn renumber<K: Ieee80211Capabilities, C: TxBufferClass>(
-    frame: &mut StaFrame<K, C>,
-    buffer: &mut impl TxBufferMemory,
+fn renumber<K: Ieee80211Capabilities>(
+    frame: &mut StaFrame<K>,
+    bytes: &mut [u8],
     plan: crate::machine::StaRatePlan,
     sequence: SequenceNumber,
 ) -> Result<(), TxRefusal> {
     let length = match frame {
-        StaFrame::Individual(frame) => frame.frame().len().get(),
-        StaFrame::Group(frame) => frame.frame().len().get(),
+        StaFrame::Individual(frame) => frame.len().get(),
+        StaFrame::Group(frame) => frame.len().get(),
         // A control frame has no Sequence Control.
         StaFrame::BlockAckRequest { .. } => return Ok(()),
     };
-    let short = TxRefusal::Layout(LayoutError::StorageTooShort);
-    let bytes = buffer
-        .bytes_mut()
-        .map_err(|_| TxRefusal::Layout(LayoutError::BufferUnavailable))?;
+    let short = TxRefusal::Layout(StorageTooShort);
     let bytes = bytes.get_mut(..length).ok_or(short)?;
     let header = MacHeader::decode(bytes)
         .ok_or(short)?
@@ -256,7 +166,7 @@ fn renumber<K: Ieee80211Capabilities, C: TxBufferClass>(
 pub struct RxLink {
     address: OwnAddress,
     bssid: Bssid,
-    protected: bool,
+    protection: LinkProtection,
     replay: Option<CcmpRxReplayEpoch>,
     /// The station's RSN failed on an EAPOL frame of the link: the link
     /// gives no more data until it returns.
@@ -267,13 +177,13 @@ impl RxLink {
     pub(crate) const fn new(
         address: OwnAddress,
         bssid: Bssid,
-        protected: bool,
+        protection: LinkProtection,
         replay: Option<CcmpRxReplayEpoch>,
     ) -> Self {
         Self {
             address,
             bssid,
-            protected,
+            protection,
             replay,
             faulted: false,
         }
@@ -286,17 +196,17 @@ impl RxLink {
 
     /// Admit one received data frame of the link at `integrity`: the
     /// replay check passes it once, then each MSDU goes on, EAPOL to
-    /// `eapol` and data to `deliver` while the link `carries` data. A frame
+    /// `eapol` and data to `deliver` while the link carries data. A frame
     /// refused for a typed reason keeps the MSDUs delivered before it.
-    pub(crate) fn receive<'f>(
+    pub(crate) fn receive<'f, S>(
         &mut self,
         header: DecodedHeader<'f>,
         frame: &'f [u8],
         integrity: Integrity,
-        carries: bool,
+        carriage: Carriage,
         mut deliver: impl FnMut(MsduDelivery<'f>),
-        mut eapol: impl FnMut(&'f [u8], EapolProtection) -> Result<StaEapol, StaRxError>,
-    ) -> Result<StaReceived, StaRxError> {
+        mut eapol: impl FnMut(&'f [u8], EapolProtection) -> Result<StaEapol, StaRxError<S>>,
+    ) -> Result<StaReceived, StaRxError<S>> {
         let admitted = AdmittedData::admit(
             header,
             self.address,
@@ -305,7 +215,7 @@ impl RxLink {
             self.replay.as_mut(),
         )?;
         let mut received = StaReceived::Data;
-        for msdu in msdus(&admitted, self.address, self.protected)? {
+        for msdu in msdus(&admitted, self.address, self.protection)? {
             match msdu? {
                 None => {}
                 Some(LinkMsdu::Eapol {
@@ -318,7 +228,7 @@ impl RxLink {
                     received = StaReceived::Input;
                 }
                 Some(LinkMsdu::Data(parts)) => {
-                    if !carries || self.faulted {
+                    if carriage == Carriage::Held || self.faulted {
                         return Err(RxDropReason::NotConnected.into());
                     }
                     deliver(MsduDelivery::locate(frame, parts).ok_or(RxDropReason::Payload)?);
@@ -353,18 +263,19 @@ pub(crate) enum LinkMsdu<'f> {
 }
 
 /// The MSDUs of `admitted`, a frame to the station at `address` of a link
-/// the profile protects or not (`protected`): an unprotected EAPOL frame of
+/// the profile protects or not (`protection`): an unprotected EAPOL frame of
 /// a protected link that names neither the station nor the PAE group goes
 /// nowhere (`None`), and unprotected data of a protected link is refused.
-pub(crate) fn msdus<'f>(
+pub(crate) fn msdus<'f, S>(
     admitted: &AdmittedData<'f>,
     address: OwnAddress,
-    protected: bool,
-) -> Result<impl Iterator<Item = Result<Option<LinkMsdu<'f>>, StaRxError>> + 'f, StaRxError> {
+    protection: LinkProtection,
+) -> Result<impl Iterator<Item = Result<Option<LinkMsdu<'f>>, StaRxError<S>>> + 'f, StaRxError<S>> {
     let frame_protected = admitted.protected();
+    let protected = protection == LinkProtection::Ccmp;
     Ok(admitted.msdus()?.map(move |parts| {
         let parts = parts?;
-        if parts.ether_type == ETHER_TYPE_EAPOL {
+        if parts.ether_type == EtherType::EAPOL {
             if protected
                 && !frame_protected
                 && parts.destination != address.get()
@@ -390,58 +301,94 @@ pub(crate) fn msdus<'f>(
 
 /// What the link's holder did with a received frame.
 #[derive(Debug, Eq, PartialEq)]
-pub enum LinkRx {
+pub enum LinkRx<S> {
     /// It is not a data frame of the link: the station takes it
     /// ([`Station::receive`](crate::machine::Station::receive)).
     Station,
     /// The link took it: what it was to the station, or why it was refused.
-    Taken(Result<StaReceived, StaRxError>),
+    Taken(Result<StaReceived, StaRxError<S>>),
 }
 
 /// The link a station hands over at connect: its connection, the data
 /// plane's state of it (`None` for a BSSID the station sends no data to),
 /// its transmit numbers and its receive admission. The holder keeps it
 /// until the station asks for it back ([`Self::into_return`]).
-pub struct LinkHandover<'id, Path: PoolPath, P> {
-    epoch: LinkEpoch<'id, Path>,
+pub struct LinkHandover<P> {
+    epoch: LinkEpoch,
     data: Option<DataLink>,
-    numbers: TxNumbers<P>,
+    numbers: TxNumbers,
+    /// The holder's pairwise key, whose packet numbers the link's protected
+    /// frames draw; `None` on an open connection.
+    key: Option<P>,
     rx: RxLink,
-    /// The link carries data now, as the station last said.
-    carries: bool,
+    /// Whether the link carries data now, as the station last said.
+    carriage: Carriage,
 }
 
-impl<'id, Path: PoolPath, P> LinkHandover<'id, Path, P> {
+impl LinkHandover<()> {
     pub(crate) const fn new(
-        epoch: LinkEpoch<'id, Path>,
+        epoch: LinkEpoch,
         data: Option<DataLink>,
-        numbers: TxNumbers<P>,
+        numbers: TxNumbers,
         rx: RxLink,
     ) -> Self {
         Self {
             epoch,
             data,
             numbers,
+            key: None,
             rx,
-            carries: false,
+            carriage: Carriage::Held,
         }
     }
 
+    /// The link with the holder's pairwise `key`, which numbers its
+    /// protected frames: the station hands over none, the key is the
+    /// engine's. A link of an open connection takes `None`.
+    pub fn with_key<P>(self, key: Option<P>) -> LinkHandover<P> {
+        let Self {
+            epoch,
+            data,
+            numbers,
+            key: _none,
+            rx,
+            carriage,
+        } = self;
+        // The station hands over no key.
+        LinkHandover {
+            epoch,
+            data,
+            numbers,
+            key,
+            rx,
+            carriage,
+        }
+    }
+
+    /// Whether the link is protected: its holder adds its pairwise key
+    /// ([`Self::with_key`]).
+    pub const fn protection(&self) -> LinkProtection {
+        self.rx.protection
+    }
+}
+
+impl<P> LinkHandover<P> {
     /// The connection the link belongs to.
-    pub const fn epoch(&self) -> LinkEpoch<'id, Path> {
+    pub const fn epoch(&self) -> LinkEpoch {
         self.epoch
     }
 
     /// Whether the link carries data now: it is held from its handover to
     /// the station's first [`LinkAction::Release`], and from each
     /// [`LinkAction::Hold`] to the next release.
-    pub const fn carries(&self) -> bool {
-        self.carries
+    pub const fn carriage(&self) -> Carriage {
+        self.carriage
     }
 
-    /// Take a [`LinkAction::Hold`] or [`LinkAction::Release`].
-    pub fn hold(&mut self, hold: bool) {
-        self.carries = !hold;
+    /// Take a [`LinkAction::Hold`] ([`Carriage::Held`]) or
+    /// [`LinkAction::Release`] ([`Carriage::Carries`]).
+    pub fn carry(&mut self, carriage: Carriage) {
+        self.carriage = carriage;
     }
 
     /// The data plane's state of the link, until the holder hands it to its
@@ -469,13 +416,23 @@ impl<'id, Path: PoolPath, P> LinkHandover<'id, Path, P> {
     }
 
     /// The link's transmit numbers.
-    pub const fn numbers(&self) -> &TxNumbers<P> {
+    pub const fn numbers(&self) -> &TxNumbers {
         &self.numbers
     }
 
     /// The link's transmit numbers, to number a frame from.
-    pub fn numbers_mut(&mut self) -> &mut TxNumbers<P> {
+    pub fn numbers_mut(&mut self) -> &mut TxNumbers {
         &mut self.numbers
+    }
+
+    /// The holder's pairwise key; `None` on an open connection.
+    pub const fn key(&self) -> Option<&P> {
+        self.key.as_ref()
+    }
+
+    /// The numbers and the key together, to draw a data MPDU's from.
+    pub fn numbers_and_key(&mut self) -> (&mut TxNumbers, Option<&mut P>) {
+        (&mut self.numbers, self.key.as_mut())
     }
 
     /// The link's receive admission.
@@ -498,13 +455,13 @@ impl<'id, Path: PoolPath, P> LinkHandover<'id, Path, P> {
     /// `header` is the frame's MAC header as its receive buffer decoded it
     /// ([`RxBuffer::header`](oer_protocols_ieee80211_contracts_port::RxBuffer::header)),
     /// `None` for one that does not decode, which is the station's.
-    pub fn receive<'f, M: RxMetadata>(
+    pub fn receive<'f, M: RxMetadata, S>(
         &mut self,
         header: Option<DecodedHeader<'f>>,
         meta: &M,
         deliver: impl FnMut(MsduDelivery<'f>),
-        eapol: impl FnMut(&'f [u8], EapolProtection) -> Result<StaEapol, StaRxError>,
-    ) -> LinkRx {
+        eapol: impl FnMut(&'f [u8], EapolProtection) -> Result<StaEapol, StaRxError<S>>,
+    ) -> LinkRx<S> {
         let header = match header.map(sort) {
             Some(Received::Data(header)) => header,
             Some(Received::Management(_)) | None => return LinkRx::Station,
@@ -514,37 +471,40 @@ impl<'id, Path: PoolPath, P> LinkHandover<'id, Path, P> {
             header,
             frame,
             crate::data::integrity(meta.common()),
-            self.carries,
+            self.carriage,
             deliver,
             eapol,
         ))
     }
 
-    /// Apply a group key's terminal to the link's replay epoch before the
-    /// station takes it: an installation, replacement or selection of the
-    /// link's connection switches its key ID's replay lane to the new key
-    /// (the old installation keeps its lane for the station), a replacement
-    /// of another key ID ends that ID's lane, and the removal of an active
-    /// key ends its lane. Any other input is left as it is.
-    pub fn group_terminal<T: StaTokens<EpochPath = Path>, K>(
+    /// Apply a group key operation's end to the link's replay epoch before
+    /// the station takes it: an installation, replacement or selection of
+    /// the link's connection switches its key ID's replay lane to the new
+    /// key (the old installation keeps its lane for the station), a
+    /// replacement of another key ID ends that ID's lane, and the removal of
+    /// an active key ends its lane. An installation, replacement or selection
+    /// that expired switches nothing. Any other input is left as it is.
+    pub fn group_terminal<T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>(
         &mut self,
-        input: &mut StaInput<'id, T, K>,
+        station: &mut Station<'_, T, K, C>,
+        input: &StaInput<'_, T, K>,
     ) {
-        let lane = match input {
-            StaInput::GroupKeyInstalled { pending, .. } => GroupLane::Installed(pending),
-            StaInput::GroupKeySelected { pending, .. } => GroupLane::Selected(pending),
-            StaInput::GroupKeyReplaced { pending, .. } => GroupLane::Replaced(pending),
-            StaInput::GroupKeyRemoved { pending, .. } => GroupLane::Removed(pending),
-            _ => return,
+        let StaInput::GroupKeyEnded { place, outcome } = input else {
+            return;
         };
-        self.group_lane(lane);
+        match station.group_lane(*place) {
+            // A removal ends its lane however it ended.
+            Some(lane @ GroupLane::Removed(_)) => self.group_lane(lane),
+            // An installation that expired took no lane.
+            Some(lane) if *outcome == StaKeyOutcome::Done => self.group_lane(lane),
+            _ => {}
+        }
     }
 
-    /// Apply the terminal of the group change `lane` names to the link's
-    /// replay epoch, as [`Self::group_terminal`] does for the station's
-    /// input: the pending token of the change, before it goes back to the
-    /// station with its terminal.
-    pub fn group_lane(&mut self, lane: GroupLane<'_, 'id, Path>) {
+    /// Apply the end of the group change `lane` names to the link's replay
+    /// epoch, as [`Self::group_terminal`] does for the station's input: the
+    /// station's record of the change, before the station takes its end.
+    pub(crate) fn group_lane(&mut self, lane: GroupLane<'_>) {
         let Some(replay) = self.rx.replay.as_mut() else {
             return;
         };
@@ -583,44 +543,43 @@ impl<'id, Path: PoolPath, P> LinkHandover<'id, Path, P> {
 
     /// An open link of the connection `sequence` for a host test of its
     /// holder: own `address`, `bssid`, the profile's protection
-    /// (`protected`), QoS sequence spaces when `qos`, the pairwise `key`
-    /// its protected frames draw packet numbers from, and the data plane's
-    /// state of it.
+    /// (`protection`), QoS sequence spaces for a `qos` peer, the holder's
+    /// pairwise `key`, and the data plane's state of it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(
         sequence: u64,
         address: OwnAddress,
         bssid: Bssid,
-        protected: bool,
-        qos: bool,
+        protection: LinkProtection,
+        qos: oer_protocols_ieee80211_wire::data::PeerQos,
         key: Option<P>,
         data: Option<DataLink>,
     ) -> Self {
-        Self::new(
-            LinkEpoch::for_test(sequence),
+        Self {
+            epoch: LinkEpoch::for_test(sequence),
             data,
-            TxNumbers::new(
+            numbers: TxNumbers::new(
                 SequenceCounter::new(SequenceNumber::ZERO),
-                qos.then_some([SequenceCounter::new(SequenceNumber::ZERO); 8]),
-                key,
+                (qos == oer_protocols_ieee80211_wire::data::PeerQos::Qos)
+                    .then_some([SequenceCounter::new(SequenceNumber::ZERO); 8]),
             ),
-            RxLink::new(address, bssid, protected, None),
-        )
+            key,
+            rx: RxLink::new(address, bssid, protection, None),
+            carriage: Carriage::Held,
+        }
     }
 
     /// Give the link back to the station: what it needs to number its
-    /// frames again. The holder keeps the pairwise key, the one owner of its
-    /// packet numbers, until the station asks for it
-    /// ([`LinkAction::ReturnKey`]).
+    /// frames again. The holder keeps its key.
     pub fn into_return(self) -> (LinkReturn, Option<P>) {
-        let (station, tids, key) = self.numbers.into_parts();
+        let (station, tids) = self.numbers.into_parts();
         (
             LinkReturn {
                 station,
                 tids,
                 rx: self.rx,
             },
-            key,
+            self.key,
         )
     }
 }
@@ -634,17 +593,17 @@ pub struct LinkReturn {
     pub(crate) rx: RxLink,
 }
 
-/// The pending token of one group key change whose terminal the link's
+/// The station's record of one group key change whose end the link's
 /// holder applies to the link's replay epoch ([`LinkHandover::group_lane`]).
-pub enum GroupLane<'a, 'id, Path: PoolPath> {
+pub(crate) enum GroupLane<'a> {
     /// An installation.
-    Installed(&'a mut crate::machine::PendingGroupKey<'id, Path>),
+    Installed(&'a mut crate::machine::PendingGroupKey),
     /// A selection of a retained installation.
-    Selected(&'a mut crate::machine::PendingGroupSelection<'id, Path>),
+    Selected(&'a mut crate::machine::PendingGroupSelection),
     /// A replacement.
-    Replaced(&'a mut crate::machine::PendingGroupReplacement<'id, Path>),
+    Replaced(&'a mut crate::machine::PendingGroupReplacement),
     /// A removal.
-    Removed(&'a crate::machine::PendingGroupRemoval<'id, Path>),
+    Removed(&'a crate::machine::PendingGroupRemoval),
 }
 
 /// What the station tells its link's holder.
@@ -652,10 +611,10 @@ pub enum GroupLane<'a, 'id, Path: PoolPath> {
     clippy::large_enum_variant,
     reason = "the link moves by value from the station to its holder once per connection; the station has no allocator"
 )]
-pub enum LinkAction<'id, Path: PoolPath, P> {
+pub enum LinkAction {
     /// Take the link: from now on the holder numbers the link's frames and
     /// admits its data. It carries no data before a [`Self::Release`].
-    HandOver(LinkHandover<'id, Path, P>),
+    HandOver(LinkHandover<()>),
     /// The link carries no data for now: the station sleeps, is away on
     /// another channel or its keys are not confirmed yet.
     Hold,
@@ -675,10 +634,6 @@ pub enum LinkAction<'id, Path: PoolPath, P> {
     /// take no more data of `tid` until the station's ADDBA Request of it
     /// comes or the next [`Self::Release`].
     Sequence(WmmUserPriority),
-    /// Give the pairwise key kept after the link came back
-    /// ([`Station::key_returned`](crate::machine::Station::key_returned)):
-    /// the station removes it next.
-    ReturnKey,
 }
 
 #[cfg(test)]

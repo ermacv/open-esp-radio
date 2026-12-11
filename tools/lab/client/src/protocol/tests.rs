@@ -52,77 +52,30 @@ fn a_truncated_or_unknown_frame_is_an_error() {
 }
 
 #[test]
-fn a_station_profile_without_a_width_is_twenty_megahertz() {
-    let older = r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":13}"#;
-    let operation: RouterOperation = serde_json::from_str(older).unwrap();
-    assert!(matches!(
-        operation,
-        RouterOperation::ApplyStationProfile {
-            width: RouterChannelWidth::Ht20,
-            ..
-        }
-    ));
-}
-
-#[test]
-fn the_he20_station_profile_is_its_own_width() {
-    let text = r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"width":"he20"}"#;
-    let operation: RouterOperation = serde_json::from_str(text).unwrap();
-    assert!(matches!(
-        operation,
-        RouterOperation::ApplyStationProfile {
-            width: RouterChannelWidth::He20,
-            ..
-        }
-    ));
-    assert!(
-        serde_json::to_string(&operation)
-            .unwrap()
-            .contains(r#""width":"he20""#)
-    );
-}
-
-#[test]
-fn a_station_link_names_its_station() {
-    let operation = RouterOperation::StationLink {
-        mac: "02:00:00:00:00:01".to_owned(),
+fn a_flash_names_no_way_to_the_board() {
+    let operation = Operation::Flash {
+        board: "s31-a".to_owned(),
+        bundle: "/bundles/probe".to_owned(),
+        image: ImageIdentity {
+            name: "probe".to_owned(),
+            sha256: "4c1b".to_owned(),
+            commit: None,
+            dirty: None,
+            origin: "test".to_owned(),
+        },
+        owner: "ann".to_owned(),
+        skip_carried: true,
     };
-    let text = serde_json::to_string(&operation).unwrap();
+    let mut json = serde_json::to_value(&operation).unwrap();
+    assert_eq!(json["operation"], "flash");
+    assert!(json.get("via").is_none(), "{json}");
     assert_eq!(
-        text,
-        r#"{"router":"station-link","mac":"02:00:00:00:00:01"}"#
-    );
-    assert_eq!(
-        serde_json::from_str::<RouterOperation>(&text).unwrap(),
+        serde_json::from_value::<Operation>(json.clone()).unwrap(),
         operation
     );
-}
-
-#[test]
-fn an_airtime_limit_names_its_category_and_both_limits() {
-    let operation = RouterOperation::SetAirtimeLimit {
-        ac: RouterAccessCategory::Be,
-        low_us: 5000,
-        high_us: 18000,
-        station: None,
-    };
-    let text = serde_json::to_string(&operation).unwrap();
-    assert_eq!(
-        text,
-        r#"{"router":"set-airtime-limit","ac":"be","low_us":5000,"high_us":18000}"#
-    );
-    assert_eq!(
-        serde_json::from_str::<RouterOperation>(&text).unwrap(),
-        operation
-    );
-    let read: RouterOperation = serde_json::from_str(r#"{"router":"airtime-limits"}"#).unwrap();
-    assert_eq!(read, RouterOperation::AirtimeLimits { mac: None });
-    assert!(
-        serde_json::from_str::<RouterOperation>(
-            r#"{"router":"set-airtime-limit","ac":"be","low_us":5000}"#
-        )
-        .is_err()
-    );
+    // The request of protocol 5 named its way: it is no request of this one.
+    json["via"] = serde_json::json!("usb");
+    assert!(serde_json::from_value::<Operation>(json).is_err());
 }
 
 #[test]
@@ -130,7 +83,7 @@ fn a_flash_into_console_crosses_the_wire_as_its_own_operation() {
     let operation = Operation::FlashConsole {
         board: "s31-a".to_owned(),
         bundle: "/bundles/probe".to_owned(),
-        image: oer_tools_lab_arbiter::journal::ImageIdentity {
+        image: ImageIdentity {
             name: "esp32s31-beacon-stamp".to_owned(),
             sha256: "4c1b".to_owned(),
             commit: Some("2583c01c7".to_owned()),

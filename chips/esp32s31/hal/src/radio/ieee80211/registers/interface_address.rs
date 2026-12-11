@@ -1,9 +1,10 @@
 //! The MAC receive-interface address pairs.
 
+use crate::radio::ieee80211::registers::interface_index;
 use oer_chips_esp32s31_pac::wifi_mac::WifiMacInterfaceAddress;
 use oer_portable_mmio::Placement;
 
-use super::{MacInterface, MacPlacement, WifiRadioRegisters, bits};
+use super::{MacInterface, MacPlacement, WifiRadioRegisters};
 
 /// `hal_mac_set_addr`'s three hardware operations, in its order.
 ///
@@ -20,18 +21,22 @@ fn program<P: Placement>(
     interface: MacInterface,
     address: [u8; 6],
 ) {
-    let index = interface.index();
+    let index = interface_index(interface);
     let [a0, a1, a2, a3, a4, a5] = address;
     block.modify_address_low(index, |w| {
         w.set_bytes_0_3(u32::from_le_bytes([a0, a1, a2, a3]));
     });
     block.modify_address_high(index, |w| {
         w.set_bytes_4_5(u16::from_le_bytes([a4, a5]))
-            .set_rx_policy_enable(false)
-            .set_bits_17_31_opaque(bits(0));
+            .set_rx_policy_enable(
+                oer_chips_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Disabled,
+            )
+            .set_bits_17_31_opaque(oer_chips_esp32s31_pac::Bits::constant::<0>());
     });
     block.modify_address_high(index, |w| {
-        w.set_rx_policy_enable(true);
+        w.set_rx_policy_enable(
+            oer_chips_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled,
+        );
     });
 }
 

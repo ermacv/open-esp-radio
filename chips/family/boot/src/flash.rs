@@ -39,7 +39,7 @@
 //! sweep) and `esp-hal/src/flash/tuning.rs:6-53` (`page_count`,
 //! `select_window`, ported here).
 
-use oer_portable_time::Clock;
+use oer_portable_clock::Clock;
 
 use crate::{
     Access, BootFailure, Busy,
@@ -65,47 +65,11 @@ pub enum FlashReadMode {
     SlowRead,
 }
 
-/// One read command: its opcode, the bits of its address phase (the
-/// address and any continuous-mode bits sent with it) and its dummy cycles.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FlashReadCommand {
-    pub opcode: u8,
-    pub address_bits: u8,
-    pub dummy_cycles: u8,
-}
-
-/// The read command of every read mode.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FlashReadCommands {
-    pub qio: FlashReadCommand,
-    pub dio: FlashReadCommand,
-    pub qout: FlashReadCommand,
-    pub dout: FlashReadCommand,
-    pub fast_read: FlashReadCommand,
-    pub slow_read: FlashReadCommand,
-}
-
-impl FlashReadCommands {
-    /// The command of `mode`.
-    pub const fn get(&self, mode: FlashReadMode) -> FlashReadCommand {
-        match mode {
-            FlashReadMode::Qio => self.qio,
-            FlashReadMode::Dio => self.dio,
-            FlashReadMode::Qout => self.qout,
-            FlashReadMode::Dout => self.dout,
-            FlashReadMode::FastRead => self.fast_read,
-            FlashReadMode::SlowRead => self.slow_read,
-        }
-    }
-}
-
 /// What the boot knows of its flash.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FlashGeometry {
     /// The flash's bytes.
     pub capacity: u32,
-    /// The read command of each read mode.
-    pub commands: FlashReadCommands,
 }
 
 /// The SPI1 user command port's words a read uses.
@@ -115,11 +79,16 @@ pub trait FlashCommandRegisters {
     /// Whether the controller sends continuous-mode bits from its status
     /// word; the boot's read sends them in the address phase instead.
     fn mode_bits_from_status(&self, access: Access<'_>) -> bool;
-    /// Set the command, address and dummy phases of `command`, with an
-    /// input phase and no output phase.
-    fn configure_read(&mut self, access: Access<'_>, command: FlashReadCommand);
-    /// Set the next command's address and input length in bytes.
-    fn set_transfer(&mut self, access: Access<'_>, address: u32, bytes: u32);
+    /// Set the command, address and dummy phases of `mode`'s read command,
+    /// which the chip's port holds, with an input phase and no output phase.
+    fn configure_read(&mut self, access: Access<'_>, mode: FlashReadMode);
+    /// Set the next command's address and its input of `last + 1` words.
+    fn set_transfer(
+        &mut self,
+        access: Access<'_>,
+        address: u32,
+        last: oer_portable_bounded::Index<CHUNK_WORDS>,
+    );
     /// Start the user command, or [`Busy`] while one runs.
     fn start(&mut self, access: Access<'_>) -> Result<(), Busy>;
     /// Whether any command of the command word still runs: the user
@@ -208,15 +177,17 @@ where
     // No phase of a running command changes: the whole command word is
     // idle before the read configures it.
     deadline.poll(wait, || (!registers.busy(Access::new())).then_some(()))?;
-    registers.configure_read(Access::new(), flash.commands.get(mode));
+    registers.configure_read(Access::new(), mode);
     let mut chunk_address = address;
     let mut words = destination.iter_mut();
-    while words.len() != 0 {
-        let chunk_bytes = u32::try_from(words.len().min(CHUNK_WORDS))
-            .ok()
-            .and_then(|words| words.checked_mul(4))
-            .ok_or(FlashFailure::OutsideFlash)?;
-        registers.set_transfer(Access::new(), chunk_address, chunk_bytes);
+    // The loop runs while the chunk's last word is a word of a chunk: with
+    // no word left the number wraps past every index, and the read ends.
+    while let Ok(last) = oer_portable_bounded::Index::<CHUNK_WORDS>::new(
+        words.len().min(CHUNK_WORDS).wrapping_sub(1),
+    ) {
+        // `last + 1` words of four bytes, at most `4 · CHUNK_WORDS`.
+        let chunk_bytes = last.to_u32().wrapping_add(1).wrapping_mul(4);
+        registers.set_transfer(Access::new(), chunk_address, last);
         deadline.poll(wait, || registers.start(Access::new()).ok())?;
         deadline.poll(wait, || (!registers.busy(Access::new())).then_some(()))?;
         let data = registers.data(Access::new());
@@ -509,7 +480,7 @@ where
 
 /// The candidates' reads, fetch suspended on entry; on return `suspended`
 /// holds the suspension if one is in force.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "one sweep over the owners, the references and its waits"
 )]

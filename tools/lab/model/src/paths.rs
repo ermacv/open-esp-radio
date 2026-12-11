@@ -3,7 +3,7 @@
 //!
 //! - the stand file: [`crate::path`];
 //! - the arbiter's state (queue, holders, history, board journal):
-//!   `open-esp-radio/arbiter` in `$XDG_CACHE_HOME` (else `~/.cache`), or
+//!   `open-esp-radio/arbiter` in `$XDG_STATE_HOME` (else `~/.local/state`), or
 //!   `$OER_STAND_ARBITER_DIR`, which tests and a nested private arbiter use;
 //! - the LAB service's socket: `open-esp-radio/lab.sock` in
 //!   `$XDG_RUNTIME_DIR` (else the cache base), or `$OER_LAB_SOCKET`.
@@ -16,6 +16,9 @@ pub use crate::STAND_FILE_ENV;
 
 /// Overrides the arbiter's state directory, for tests and a nested arbiter.
 pub const ARBITER_ENV: &str = "OER_STAND_ARBITER_DIR";
+
+/// The variables that place [`arbiter`], in the order it reads them.
+pub const ARBITER_VARIABLES: [&str; 3] = [ARBITER_ENV, Base::State.variable(), "HOME"];
 
 fn environment(name: &str) -> Option<OsString> {
     std::env::var_os(name)
@@ -45,12 +48,7 @@ fn socket_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result<PathB
 }
 
 fn arbiter_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result<PathBuf> {
-    Ok(overridable_in(
-        ARBITER_ENV,
-        Base::State,
-        "arbiter",
-        variable,
-    )?)
+    overridable_in(ARBITER_ENV, Base::State, "arbiter", variable)
 }
 
 #[cfg(test)]
@@ -64,6 +62,14 @@ mod tests {
             "XDG_STATE_HOME" => Some("/state".into()),
             "HOME" => Some("/home/u".into()),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn each_variable_named_as_placing_the_arbiter_moves_it() {
+        for name in ARBITER_VARIABLES {
+            let moved = arbiter_in(|asked: &str| (asked == name).then(|| "/moved".into())).unwrap();
+            assert!(moved.starts_with("/moved"), "{name}");
         }
     }
 

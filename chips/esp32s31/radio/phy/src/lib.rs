@@ -1,47 +1,65 @@
+#![expect(
+    clippy::fn_params_excessive_bools,
+    clippy::struct_excessive_bools,
+    reason = "the PHY's procedures in the one-loop form"
+)]
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the PHY's procedures as programs"
+)]
+#![expect(
+    clippy::cast_possible_wrap,
+    reason = "the PHY's procedures as programs"
+)]
+#![expect(clippy::cast_sign_loss, reason = "the PHY's procedures as programs")]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::todo, clippy::unimplemented)]
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
 #![deny(clippy::mem_forget)]
-// The registration and tracking graphs run only through the chip target
-// ports, which exist only for `riscv32`. Host builds type-check the graphs and
-// their hardware bindings, and tests drive the models, but nothing on the host
-// calls every binding. Dead code is enforced by the chip build.
 #![cfg_attr(
-    not(target_arch = "riscv32"),
+    test,
     allow(
-        dead_code,
-        unused_imports,
-        reason = "host builds type-check the graphs that only chip target ports drive"
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::else_if_without_else,
+        clippy::panic_in_result_fn,
+        clippy::unwrap_in_result,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::panic,
+    reason = "the PHY's procedures as programs"
 )]
 
 //! Source-only ESP32-S31 shared RF/PHY ownership frontier.
 //!
 //! This crate turns a cold radio owner into a registered calibration epoch,
-//! admits protocol clients, performs client-specific maintenance, and closes
-//! or retains the shared RF domain. It deliberately has no dependency on
+//! tracks it, and closes RF while the registration stays. It deliberately has no dependency on
 //! `esp-wifi-sys`, vendor archives, or a radio/Wi-Fi ROM ABI. PAC ownership and
 //! semantic register access come from the HAL; protocol roles and executors
 //! live above this layer.
 //!
-//! Start with [`PhyConfig`] and the registration state machine. Every
-//! protocol shares one PHY domain through the radio domain:
-//! [`register_concurrent_phy`] registers it for the first client, and
-//! [`wifi_client`], [`bluetooth_client`] and [`ieee802154_client`] join and
-//! leave it. Releasing a non-final client keeps the domain powered; only the
-//! final-client close path closes RF.
+//! Start with [`PhyConfig`] and the registration state machine. The PHY has
+//! one owner ([`owner`]): it holds the place of the PHY's
+//! state, which a registration fills, and the proof of RF open or closed.
 //!
 //! # Ownership and cancellation
 //!
 //! Registration, tracking, RF close, and retained wake are hardware
-//! transactions. Preparation errors that expose an owner are retryable only
-//! through that returned owner. Failures after a physical transition retain a
-//! poisoned/fail-stop owner instead of claiming recovery. Concurrent lifecycle
-//! and tracking futures consume the radio domain and return it with their
-//! typed result. Dropping them, including before the first poll, quarantines
-//! the owned transaction and records a named fault before reset.
+//! transactions. A failure returns its leaf cause and has consumed its proof
+//! of RF. The lifecycle and tracking futures consume the radio domain and
+//! return it with their typed result. A failure, or a future let go before
+//! its end, drops the PHY's core, whose destructor takes the PHY down
+//! ([`owner`]): the take-down asks the restore slot what it owed and writes
+//! it back.
 //!
 //! Timing types identify raw ticks, microseconds, or absolute deadlines at
 //! their owning API. [`HARDWARE_EDGE_LIMIT`] is an observation-attempt limit,
@@ -52,58 +70,118 @@
 #[cfg(test)]
 extern crate std;
 
+/// `$value` placed in the analog field `$field`, checked at build: a value
+/// that does not fit the field refuses to compile.
+macro_rules! placed {
+    ($field:expr, $value:expr) => {
+        const {
+            match $field.place($value) {
+                Some(value) => value,
+                None => panic!("the constant fits its analog field"),
+            }
+        }
+    };
+}
+
+/// `$value` in `$field` on its routed byte, built at compile time: a field
+/// of a block no host serves, or a value wider than its field, fails the
+/// build.
+macro_rules! routed {
+    ($field:expr, $value:expr) => {
+        const {
+            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field($field) {
+                Some(field) => match field.place($value) {
+                    Some(value) => value,
+                    None => panic!("the constant fits its analog field"),
+                },
+                None => panic!("a host serves the field's block"),
+            }
+        }
+    };
+}
+
+/// The byte `$address` as the analog bus routes it, built at compile time:
+/// a byte of a block no host serves fails the build.
+macro_rules! routed_byte {
+    ($address:expr) => {
+        const {
+            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed($address) {
+                Some(byte) => byte,
+                None => panic!("a host serves the byte's block"),
+            }
+        }
+    };
+}
+
+/// `$field` on its routed byte, built at compile time: a field of a block
+/// no host serves fails the build.
+macro_rules! routed_field {
+    ($field:expr) => {
+        const {
+            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field($field) {
+                Some(field) => field,
+                None => panic!("a host serves the field's block"),
+            }
+        }
+    };
+}
+
 pub mod executor;
-pub mod sar_pilot;
 pub mod serial;
-#[cfg(target_arch = "riscv32")]
 mod target_executor;
-#[cfg(target_arch = "riscv32")]
 mod target_port;
 
 mod analog;
 mod calibration;
 mod channel;
 mod hardware;
-#[cfg(any(target_arch = "riscv32", test))]
 mod lifecycle;
 mod ordinal;
 mod rx;
+mod scope;
 pub mod state;
 pub mod tracking;
 mod tx;
 
-pub mod bluetooth_client;
-pub mod concurrent;
 mod diagnostic_path;
-pub mod domain;
-pub mod ieee802154_client;
+pub mod fault;
+pub mod owner;
+pub mod record;
+
 mod size_limits;
-pub mod wifi_client;
+
+#[cfg(test)]
+mod journal_runs;
 
 /// Vendor RF-calibration version stamped into calibration caches.
 pub use analog::rfpll::phy_get_rf_cal_version;
+// The procedures a reader outside the crate runs against the vendor's own
+// (`tools/analysis/vendor-run`), each opened by the consumer that compares
+// it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
+// PHY's state right (or the HAL's journal in a test) is lent.
+pub use analog::pbus::pbus_clear;
 // Value results of registration children that protocol reports and hardware
 // evidence carry. The transitions that produce them stay crate-private.
 #[cfg(oer_trace)]
 pub use calibration::registration::{
-    FrequencyCalibrationDiagnostics, ReadyWaitDiagnostics, RfCalibrationDiagnostics,
-    RfpllCalibrationPoint,
+    FrequencyCalibrationDiagnostics, RfCalibrationDiagnostics, RfpllCalibrationPoint,
 };
 pub use calibration::registration::{
     PhyCalibrationIdentity, PhyCalibrationPath, PhyRegisterBindingError, PhyRegisterFailure,
-    PhyRegisterOutcome, PhyRegisterStage, RegisteredPhyState,
+    PhyRegisterOutcome, PhyRegisterStage,
 };
 pub use executor::{PhyCalibrationTrackingRunError, PhyParamTrackingRunError, PhyRegisterRunError};
 pub use state::{
-    PHY_CALIBRATION_SNAPSHOT_SCHEMA, PhyBluetoothCalibration, PhyCalibrationCache,
-    PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState, PhyWifiCalibration,
+    CalibrationThreshold, PHY_CALIBRATION_SNAPSHOT_SCHEMA, PhyBluetoothCalibration,
+    PhyCalibrationCache, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
+    PhyWifiCalibration,
 };
 pub use tx::power::{PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
     analog::{
         dcode::PhyDcodeOutcome, pbus::PhyPbusClearOutcome, temperature::PhyTemperatureOutcome,
     },
-    channel::PhyChipChannelFailure,
+    channel::{PhyChipChannelFailure, PhyChipChannelOutcome},
     rx::{
         gain::PhyRxGainInitOutcome,
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},
@@ -115,25 +193,16 @@ pub use {
 /// checks of typed timeout paths. This is not a microsecond duration: direct
 /// readiness sampling and timer-backed bus retries have different costs.
 pub const HARDWARE_EDGE_LIMIT: u16 = 10_000;
-#[cfg(target_arch = "riscv32")]
 pub use executor::wait::PhyShortDelay;
-#[cfg(target_arch = "riscv32")]
 pub use target_executor::PhyTargetPortError;
-#[cfg(target_arch = "riscv32")]
 pub use target_executor::RomShortDelay;
-#[cfg(target_arch = "riscv32")]
 pub use target_port::{
-    ConcurrentPhyRegisterFailure, ConcurrentPhyRegistration, ConcurrentPhyTrackingError,
-    ConcurrentRfError, ConcurrentTrackingTick, ConcurrentWifiChannelError, close_concurrent_rf,
-    maintain_concurrent_phy, register_concurrent_phy, select_concurrent_wifi_channel,
-    switch_concurrent_wifi_channel, track_concurrent_phy, wake_concurrent_rf,
+    ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
+    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
+    switch_channel, track, wake,
 };
-#[cfg(target_arch = "riscv32")]
 pub use target_port::{
-    NoopPhyTargetObserver, PhyDomainRegisterFailure, PhyDomainRegistered, PhyGrantProtectPort,
-    PhyParamTrackingPortError, PhyRegisterConfig, PhyRfBoundary, PhyTargetObserver,
-    PhyTargetPortCounters, TargetPhyParamTrackingError, TargetPhyRegisterError,
+    NoopPhyTargetObserver, PhyGrantProtectPort, PhyParamTrackingPortError, PhyRegisterConfig,
+    PhyRegisterFailed, PhyRfBoundary, PhyTargetObserver, PhyTargetPortCounters,
+    TargetPhyParamTrackingError, TargetPhyRegisterError,
 };
-
-#[cfg(test)]
-mod test_clocks;

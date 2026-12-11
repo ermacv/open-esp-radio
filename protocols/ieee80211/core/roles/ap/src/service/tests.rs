@@ -1,16 +1,25 @@
+/// Key data a test helper made: its bytes.
+struct KeyBytes(std::vec::Vec<u8>);
+
+impl KeyBytes {
+    fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// Unwrap `wrapped` under `kek` in the software engine, as a station would.
 fn software_key_unwrap(
-    kek: &[u8; 16],
+    kek: &oer_protocols_ieee80211_core_security_rsn::Kek,
     wrapped: &[u8],
-) -> Result<RsnKeyData, oer_portable_crypto::KeyUnwrapError> {
-    oer_portable_crypto::block::unwrap_now(
+) -> Result<KeyBytes, oer_portable_crypto::rfc3394::KeyUnwrapError<core::convert::Infallible>> {
+    let mut buffer = RsnKeyData::new();
+    let wrapped = buffer.wrapped(wrapped).unwrap();
+    oer_portable_crypto::rfc3394::unwrap(
         &mut SoftwareAes128,
-        oer_portable_crypto::KeyUnwrapRequest::new(
-            oer_portable_crypto::Aes128Key::copy_from(kek),
-            RsnKeyData::try_copy(wrapped).unwrap(),
-        ),
+        &oer_portable_crypto::Aes128Key::copy_from(kek.as_bytes()),
+        wrapped,
     )
-    .into_plaintext()
+    .map(|plaintext| KeyBytes(plaintext.to_vec()))
 }
 
 /// A GTK whose only owner is software, numbered as the installed group key
@@ -52,7 +61,12 @@ fn gtk_numbers() -> oer_protocols_ieee80211_core_upper_mac::ccmp::InstalledCcmpT
 }
 
 const TEST_HT_CAPABILITIES: oer_protocols_ieee80211_wire::ht::HtLocalCapabilities =
-    oer_protocols_ieee80211_wire::ht::HtLocalCapabilities::new(0x100c, 0x03, 0xff, 0x01);
+    oer_protocols_ieee80211_wire::ht::HtLocalCapabilities::new(
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        0x03,
+        0xff,
+        0x01,
+    );
 
 mod handshake_retry;
 mod storage;
@@ -60,13 +74,14 @@ mod transmit;
 
 use super::*;
 use crate::security_policy::AP_WPA2_PERSONAL_RSN_ELEMENT;
-use oer_protocols_ieee80211_core_security_cipher::aes::{RsnKeyData, SoftwareAes128};
+use oer_portable_aes_software::SoftwareAes128;
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyMessage, OwnedEapolFrame, PtkContext, RsnInterface,
     frames::{OwnedAssociationSecurityIes, OwnedRsnIe, RsnGtk, RsnTxFrame, parse_gtk_key_data},
-    state::{RsnApAction, RsnTicket},
 };
-use oer_protocols_ieee80211_wire::status::status_code;
+use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::{
     channel::Ghz2_4Channel,
     ht::{ht_capability_ie, ht_peer_capabilities},
@@ -91,21 +106,25 @@ fn association_security_with_rsnxe<'a>(
     rsnxe: Option<&'a [u8]>,
 ) -> ApAssociationSecurityObservation<'a> {
     ApAssociationSecurityObservation {
-        privacy: true,
-        rsn_ie: Some(rsn_ie),
-        rsn_ie_count: 1,
-        rsnxe,
-        rsnxe_count: u8::from(rsnxe.is_some()),
-        legacy_wpa_present: false,
-        malformed_elements: false,
+        capability: oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+            [0; 2],
+        )
+        .with_privacy(true),
+        rsn_ie: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Once(rsn_ie),
+        rsnxe: match rsnxe {
+            Some(rsnxe) => oer_protocols_ieee80211_wire::scan::ElementOccurrence::Once(rsnxe),
+            None => oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        },
+        legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+        information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
     }
 }
 
 fn signed_message2(
     rsn_ie: &[u8],
     rsnxe: &[u8],
-    authenticator_nonce: [u8; 32],
-    supplicant_nonce: [u8; 32],
+    authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+    supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
 ) -> OwnedEapolFrame<512> {
     let ptk = {
         let mut derivation =
@@ -120,8 +139,8 @@ fn signed_message2(
     .derive_ptk(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
         PtkContext {
-            authenticator_address: AP,
-            supplicant_address: PEER,
+            authenticator_address: Eui48::new(AP),
+            supplicant_address: Eui48::new(PEER),
             authenticator_nonce,
             supplicant_nonce,
         },
@@ -130,15 +149,19 @@ fn signed_message2(
     let security_ies = OwnedAssociationSecurityIes::<128>::try_copy(&rsn_ie, rsnxe).unwrap();
     let message2 = RsnTxFrame::<512>::message2_with_security_ies(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        9,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9),
         supplicant_nonce,
         &security_ies,
     )
-    .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    OwnedEapolFrame::try_copy(RsnInterface::AccessPoint, PEER, message2.as_bytes()).unwrap()
+    OwnedEapolFrame::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        message2.as_bytes(),
+    )
+    .unwrap()
 }
 
 fn corrupt_mic(frame: OwnedEapolFrame<512>) -> OwnedEapolFrame<512> {
@@ -146,28 +169,33 @@ fn corrupt_mic(frame: OwnedEapolFrame<512>) -> OwnedEapolFrame<512> {
     let length = frame.as_bytes().len();
     bytes[..length].copy_from_slice(frame.as_bytes());
     bytes[81] ^= 1;
-    OwnedEapolFrame::try_copy(RsnInterface::AccessPoint, PEER, &bytes[..length]).unwrap()
+    OwnedEapolFrame::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        &bytes[..length],
+    )
+    .unwrap()
 }
 
 fn ht_capabilities() -> ApAssociationCapabilities {
     ApAssociationCapabilities {
         maximum_legacy_rate_500kbps: 108,
-        short_preamble: true,
+        preamble: oer_protocols_ieee80211_wire::phy::DsssPreamble::Short,
         ht: ht_peer_capabilities(&ht_capability_ie(
             TEST_HT_CAPABILITIES,
             oer_protocols_ieee80211_wire::channel::Channel::from_ghz2_4_channel(
                 Ghz2_4Channel::mhz20(6).unwrap(),
             ),
         )),
-        qos_supported: true,
+        qos: oer_protocols_ieee80211_wire::data::PeerQos::Qos,
     }
 }
 
 const LEGACY_CAPABILITIES: ApAssociationCapabilities = ApAssociationCapabilities {
     maximum_legacy_rate_500kbps: 108,
-    short_preamble: true,
+    preamble: oer_protocols_ieee80211_wire::phy::DsssPreamble::Short,
     ht: None,
-    qos_supported: false,
+    qos: oer_protocols_ieee80211_wire::data::PeerQos::NonQos,
 };
 
 fn service(
@@ -189,7 +217,7 @@ fn service(
         },
         RsnGtk::new(
             oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-            true,
+            oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
             &[0x55; 16],
         ),
         TEST_GTK_GENERATION,
@@ -210,7 +238,7 @@ fn runtime_limit_is_enforced_before_hardware_moves() {
             .unwrap(),
         ApMlmeAction::AuthenticationResponse {
             peer: PEER,
-            status: status_code::SUCCESS,
+            status: StatusCode::SUCCESS,
         }
     );
     assert_eq!(
@@ -219,7 +247,7 @@ fn runtime_limit_is_enforced_before_hardware_moves() {
             .unwrap(),
         ApMlmeAction::AuthenticationResponse {
             peer: OTHER,
-            status: status_code::SUCCESS,
+            status: StatusCode::SUCCESS,
         }
     );
     let third = [0x02, 0, 0, 0, 0, 4];
@@ -229,13 +257,16 @@ fn runtime_limit_is_enforced_before_hardware_moves() {
             .unwrap(),
         ApMlmeAction::AuthenticationResponse {
             peer: third,
-            status: status_code::DENIED_NO_MORE_STAS,
+            status: StatusCode::DENIED_NO_MORE_STAS,
         }
     );
     assert_eq!(service.associated_count(), 0);
     assert_eq!(service.peers().count(), 2);
-    assert_eq!(service.peer_status(PEER).unwrap().association_id, 1);
-    assert_eq!(service.peer_status(OTHER).unwrap().association_id, 2);
+    assert_eq!(service.peer_status(PEER).unwrap().association_id.value(), 1);
+    assert_eq!(
+        service.peer_status(OTHER).unwrap().association_id.value(),
+        2
+    );
 }
 
 #[test]
@@ -250,30 +281,33 @@ fn qos_sequence_spaces_are_independent_for_each_peer_and_tid() {
         .unwrap();
 
     assert_eq!(
-        service.next_qos_sequence(PEER, 0),
+        service.next_qos_sequence(PEER, WmmUserPriority::UP0),
         Some(SequenceNumber::new(0).unwrap())
     );
     assert_eq!(
-        service.next_qos_sequence(PEER, 0),
+        service.next_qos_sequence(PEER, WmmUserPriority::UP0),
         Some(SequenceNumber::new(1).unwrap())
     );
     assert_eq!(
-        service.current_qos_sequence(PEER, 0),
+        service.current_qos_sequence(PEER, WmmUserPriority::UP0),
         Some(SequenceNumber::new(2).unwrap())
     );
     assert_eq!(
-        service.current_qos_sequence(OTHER, 0),
+        service.current_qos_sequence(OTHER, WmmUserPriority::UP0),
         Some(SequenceNumber::new(0).unwrap())
     );
     assert_eq!(
-        service.next_qos_sequence(OTHER, 0),
+        service.next_qos_sequence(OTHER, WmmUserPriority::UP0),
         Some(SequenceNumber::new(0).unwrap())
     );
     assert_eq!(
-        service.current_qos_sequence(PEER, 1),
+        service.current_qos_sequence(PEER, WmmUserPriority::UP1),
         Some(SequenceNumber::new(0).unwrap())
     );
-    assert_eq!(service.next_qos_sequence([0xff; 6], 0), None);
+    assert_eq!(
+        service.next_qos_sequence([0xff; 6], WmmUserPriority::UP0),
+        None
+    );
 }
 
 #[test]
@@ -308,13 +342,13 @@ fn buffered_downlink_identity_cannot_cross_same_address_reassociation() {
         )
         .unwrap();
     let open_security = ApAssociationSecurityObservation {
-        privacy: false,
-        rsn_ie: None,
-        rsn_ie_count: 0,
-        rsnxe: None,
-        rsnxe_count: 0,
-        legacy_wpa_present: false,
-        malformed_elements: false,
+        capability: oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+            [0; 2],
+        ),
+        rsn_ie: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        rsnxe: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+        information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
     };
 
     service
@@ -330,17 +364,34 @@ fn buffered_downlink_identity_cannot_cross_same_address_reassociation() {
         .unwrap();
     service
         .observe_power_save(
-            ApPowerSaveObservation::Sleeping { peer: PEER },
+            ApPowerSaveObservation::Sleeping {
+                peer: Eui48::new(PEER),
+            },
             oer_portable_time::Instant::from_micros(2),
         )
         .unwrap();
     let first = service.admit_downlink(PEER).unwrap();
     assert_eq!(first.disposition(), ApDownlinkDisposition::Buffer);
     service.commit_buffered_unicast(first.identity()).unwrap();
-    let release = service
-        .begin_buffered_unicast_release(first.identity())
+    assert!(service.association_is_current(first.identity()));
+    assert_eq!(
+        service.bound_authorized_peer_status(first.identity()),
+        service.peer_status(PEER)
+    );
+    let poll = |association_id: u16| ApPowerSaveObservation::PsPoll {
+        peer: Eui48::new(PEER),
+        association_id: AssociationId::new(association_id).unwrap().field(),
+    };
+    assert_eq!(
+        service.observe_power_save(poll(2), oer_portable_time::Instant::from_micros(2)),
+        Err(ApServiceError::AssociationIdMismatch)
+    );
+    let ApPowerSaveAction::ReleaseOne(release) = service
+        .observe_power_save(poll(1), oer_portable_time::Instant::from_micros(2))
         .unwrap()
-        .unwrap();
+    else {
+        panic!("a PS-Poll of the peer's own AID releases one frame");
+    };
 
     service.remove_peer(PEER).unwrap();
     service
@@ -369,7 +420,7 @@ fn buffered_downlink_identity_cannot_cross_same_address_reassociation() {
         "an old queue owner must not bind to the reused AID and MAC"
     );
     assert_eq!(
-        service.complete_buffered_unicast_release(release, false),
+        service.complete_buffered_unicast_release(release, crate::BufferedEnd::Returned),
         Err(ApServiceError::AssociationIdMismatch),
         "an affine release from the old epoch must fail closed"
     );
@@ -397,13 +448,14 @@ fn bound_power_state_matches_general_semantics_and_rejects_slot_reuse() {
         .associate_open(
             PEER,
             ApAssociationSecurityObservation {
-                privacy: false,
-                rsn_ie: None,
-                rsn_ie_count: 0,
-                rsnxe: None,
-                rsnxe_count: 0,
-                legacy_wpa_present: false,
-                malformed_elements: false,
+                capability:
+                    oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+                        [0; 2],
+                    ),
+                rsn_ie: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+                rsnxe: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+                legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+                information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
             },
             LEGACY_CAPABILITIES,
             oer_portable_time::Instant::from_micros(1_000),
@@ -481,13 +533,14 @@ fn admitted_data_activity_is_coalesced_but_pm_edges_are_immediate() {
         .associate_open(
             PEER,
             ApAssociationSecurityObservation {
-                privacy: false,
-                rsn_ie: None,
-                rsn_ie_count: 0,
-                rsnxe: None,
-                rsnxe_count: 0,
-                legacy_wpa_present: false,
-                malformed_elements: false,
+                capability:
+                    oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+                        [0; 2],
+                    ),
+                rsn_ie: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+                rsnxe: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+                legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+                information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
             },
             LEGACY_CAPABILITIES,
             oer_portable_time::Instant::from_micros(1_000),
@@ -625,7 +678,7 @@ fn associated_activity_refreshes_the_configured_inactivity_frontier() {
             },
             RsnGtk::new(
                 oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-                true,
+                oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
                 &[0x55; 16],
             ),
             TEST_GTK_GENERATION,
@@ -695,8 +748,8 @@ fn association_owns_a_bounded_wpa2_state() {
             .unwrap(),
         ApMlmeAction::AssociationResponse {
             peer: PEER,
-            status: status_code::SUCCESS,
-            association_id: Some(1),
+            status: StatusCode::SUCCESS,
+            association_id: AssociationId::new(1),
         }
     );
     assert_eq!(
@@ -715,11 +768,16 @@ fn association_owns_a_bounded_wpa2_state() {
         service.begin_wpa2(PEER).unwrap(),
         ApMlmeAction::BeginWpa2 { peer: PEER }
     );
-    assert!(matches!(
-        service.wpa2(PEER).unwrap().message1(false).unwrap(),
-        RsnApAction::Transmit(_)
-    ));
-    let _ticket_type_is_owned: Option<RsnTicket> = None;
+    let (message1, _) = service.begin_wpa2_frame::<512>(PEER).unwrap().into_parts();
+    assert_eq!(
+        message1.key_frame().unwrap().message(),
+        EapolKeyMessage::PairwiseMessage1
+    );
+    // The handshake started once: Message 1 is not built again.
+    assert_eq!(
+        service.begin_wpa2_frame::<512>(PEER).err(),
+        Some(ApWpa2Error::Service(ApServiceError::WrongPeerPhase))
+    );
 }
 
 #[test]
@@ -736,9 +794,9 @@ fn association_rejects_a_peer_without_a_common_legacy_rate() {
                 association_security(&WPA2_RSN),
                 ApAssociationCapabilities {
                     maximum_legacy_rate_500kbps: 0,
-                    short_preamble: true,
+                    preamble: oer_protocols_ieee80211_wire::phy::DsssPreamble::Short,
                     ht: None,
-                    qos_supported: false,
+                    qos: oer_protocols_ieee80211_wire::data::PeerQos::NonQos,
                 },
                 [7; 32],
                 9,
@@ -747,7 +805,7 @@ fn association_rejects_a_peer_without_a_common_legacy_rate() {
             .unwrap(),
         ApMlmeAction::AssociationResponse {
             peer: PEER,
-            status: status_code::DENIED_RATES,
+            status: StatusCode::DENIED_RATES,
             association_id: None,
         }
     );
@@ -759,8 +817,10 @@ fn association_rejects_a_peer_without_a_common_legacy_rate() {
 
 #[test]
 fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
-    const ANONCE: [u8; 32] = [7; 32];
-    const SNONCE: [u8; 32] = [8; 32];
+    const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]);
+    const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]);
 
     let mut storage = AccessPointPeerStorage::new();
     let mut service = service(&mut storage);
@@ -774,7 +834,7 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
             PEER,
             association_security(&SUPPLICANT_RSN),
             ht_capabilities(),
-            ANONCE,
+            *ANONCE.octets(),
             9,
             oer_portable_time::Instant::from_micros(1),
         )
@@ -788,7 +848,7 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
     service
         .observe_wpa2_transmit(
             message1_context,
-            true,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
             oer_portable_time::Instant::from_micros(10),
         )
         .unwrap();
@@ -805,14 +865,14 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
     else {
         panic!("Message 1 response timeout must retransmit")
     };
-    assert_eq!(*retried_message1.frame().peer(), PEER);
+    assert_eq!(retried_message1.frame().peer().octets(), PEER);
     assert!(retried_message1.frame().retransmission());
     // The retransmission takes the next replay counter; only the counter
     // differs from the original.
     let retried_key = retried_message1.frame().key_frame().unwrap();
-    assert_eq!(message1.key_frame().unwrap().replay_counter(), 9);
-    assert_eq!(retried_key.replay_counter(), 10);
-    assert_eq!(retried_key.nonce(), &ANONCE);
+    assert_eq!(message1.key_frame().unwrap().replay_counter().get(), 9);
+    assert_eq!(retried_key.replay_counter().get(), 10);
+    assert_eq!(retried_key.nonce(), ANONCE);
 
     let ptk = {
         let mut derivation =
@@ -827,8 +887,8 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
     .derive_ptk(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
         PtkContext {
-            authenticator_address: AP,
-            supplicant_address: PEER,
+            authenticator_address: Eui48::new(AP),
+            supplicant_address: Eui48::new(PEER),
             authenticator_nonce: ANONCE,
             supplicant_nonce: SNONCE,
         },
@@ -837,17 +897,20 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
     // Message 2 echoes the retransmitted Message 1's counter.
     let message2 = RsnTxFrame::<512>::message2(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        10,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(10),
         SNONCE,
         &rsn,
     )
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let message2 =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, message2.as_bytes())
-            .unwrap();
+    let message2 = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        message2.as_bytes(),
+    )
+    .unwrap();
     let ApWpa2Progress::Transmit(message3) =
         service.on_eapol(PEER, message2, &gtk_numbers()).unwrap()
     else {
@@ -862,8 +925,8 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
         message3
             .key_frame()
             .unwrap()
-            .verify_mic(&ptk, &mut SoftwareAes128)
-            .unwrap()
+            .check_mic(&ptk, &mut SoftwareAes128)
+            .is_ok()
     );
     let plaintext = software_key_unwrap(ptk.kek(), message3.key_frame().unwrap().key_data())
         .expect("AP wrapped its Message 3 key data");
@@ -872,7 +935,7 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
             plaintext.as_bytes(),
             &AP_WPA2_PERSONAL_RSN_ELEMENT,
             &[],
-            false
+            None
         )
         .is_ok()
     );
@@ -880,7 +943,7 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
     service
         .observe_wpa2_transmit(
             message3_context,
-            true,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
             oer_portable_time::Instant::from_micros(2_000_000),
         )
         .unwrap();
@@ -897,33 +960,36 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
     else {
         panic!("Message 3 response timeout must retransmit")
     };
-    assert_eq!(*retried_message3.frame().peer(), PEER);
+    assert_eq!(retried_message3.frame().peer().octets(), PEER);
     assert!(retried_message3.frame().retransmission());
-    assert_eq!(message3.key_frame().unwrap().replay_counter(), 11);
+    assert_eq!(message3.key_frame().unwrap().replay_counter().get(), 11);
     assert_eq!(
         retried_message3
             .frame()
             .key_frame()
             .unwrap()
-            .replay_counter(),
+            .replay_counter()
+            .get(),
         12
     );
     assert!(matches!(
-        parse_gtk_key_data(plaintext.as_bytes(), &SUPPLICANT_RSN, &[], false),
+        parse_gtk_key_data(plaintext.as_bytes(), &SUPPLICANT_RSN, &[], None),
         Err(RsnFrameError::RsnIeMismatch)
     ));
 
     let message4 = RsnTxFrame::<512>::message4(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        12,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(12),
     )
-    .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let message4 =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, message4.as_bytes())
-            .unwrap();
+    let message4 = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        message4.as_bytes(),
+    )
+    .unwrap();
     assert!(matches!(
         service.on_eapol(PEER, message4, &gtk_numbers()).unwrap(),
         ApWpa2Progress::AuthorizePeer
@@ -945,8 +1011,10 @@ fn complete_four_way_handshake_retains_ptk_until_hardware_authorization() {
 
 #[test]
 fn message2_must_echo_the_exact_association_rsn() {
-    const ANONCE: [u8; 32] = [7; 32];
-    const SNONCE: [u8; 32] = [8; 32];
+    const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]);
+    const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]);
 
     let mut storage = AccessPointPeerStorage::new();
     let mut service = service(&mut storage);
@@ -958,7 +1026,7 @@ fn message2_must_echo_the_exact_association_rsn() {
             PEER,
             association_security(&SUPPLICANT_RSN),
             ht_capabilities(),
-            ANONCE,
+            *ANONCE.octets(),
             9,
             oer_portable_time::Instant::from_micros(1),
         )
@@ -976,14 +1044,25 @@ fn message2_must_echo_the_exact_association_rsn() {
             .unwrap(),
         ApWpa2Progress::DeauthenticatePeer
     ));
-    assert_eq!(service.wpa2(PEER).unwrap().phase(), RsnApPhase::Failed);
+    // The ended handshake is dropped: nothing of it answers.
     assert!(service.pending_ptk(PEER).is_err());
+    assert!(!service.wpa2_authorized(PEER).unwrap());
+    assert!(matches!(
+        service.on_eapol(
+            PEER,
+            signed_message2(&SUPPLICANT_RSN, &[], ANONCE, SNONCE),
+            &gtk_numbers()
+        ),
+        Err(ApWpa2Error::Service(ApServiceError::WrongPeerPhase))
+    ));
 }
 
 #[test]
 fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
-    const ANONCE: [u8; 32] = [7; 32];
-    const SNONCE: [u8; 32] = [8; 32];
+    const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]);
+    const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]);
 
     let mut storage = AccessPointPeerStorage::new();
     let mut service = service(&mut storage);
@@ -995,7 +1074,7 @@ fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
             PEER,
             association_security(&SUPPLICANT_RSN),
             ht_capabilities(),
-            ANONCE,
+            *ANONCE.octets(),
             9,
             oer_portable_time::Instant::from_micros(1),
         )
@@ -1006,13 +1085,12 @@ fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
 
     let replay_mismatch = RsnTxFrame::<512>::message4(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        77,
-    )
-    .unwrap();
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(77),
+    );
     let replay_mismatch = OwnedEapolFrame::<512>::try_copy(
         RsnInterface::AccessPoint,
-        PEER,
+        Eui48::new(PEER),
         replay_mismatch.as_bytes(),
     )
     .unwrap();
@@ -1025,14 +1103,17 @@ fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
 
     let unsupported = RsnTxFrame::<512>::message1(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        9,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9),
         ANONCE,
     )
     .unwrap();
-    let unsupported =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, unsupported.as_bytes())
-            .unwrap();
+    let unsupported = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        unsupported.as_bytes(),
+    )
+    .unwrap();
     assert!(matches!(
         service.on_eapol(PEER, unsupported, &gtk_numbers()).unwrap(),
         ApWpa2Progress::None
@@ -1045,10 +1126,7 @@ fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
         service.on_eapol(PEER, forged_m2, &gtk_numbers()).unwrap(),
         ApWpa2Progress::None
     ));
-    assert_eq!(
-        service.wpa2(PEER).unwrap().phase(),
-        RsnApPhase::AwaitingMessage2
-    );
+    // Message 2 is still awaited: no PTK.
     assert!(service.pending_ptk(PEER).is_err());
     assert_eq!(
         service.peer_status(PEER).unwrap().deadline,
@@ -1061,10 +1139,9 @@ fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
         service.on_eapol(PEER, valid_m2, &gtk_numbers()).unwrap(),
         ApWpa2Progress::Transmit(_)
     ));
-    assert_eq!(
-        service.wpa2(PEER).unwrap().phase(),
-        RsnApPhase::AwaitingMessage4
-    );
+    // Message 4 is awaited: the PTK exists and the peer is not authorized.
+    assert!(service.pending_ptk(PEER).is_ok());
+    assert!(!service.wpa2_authorized(PEER).unwrap());
 
     // Neither forged nor even MIC-valid duplicate M2 directly elicits a
     // fresh M3. The finite authenticator retry timer owns retransmission.
@@ -1089,31 +1166,33 @@ fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
     .derive_ptk(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
         PtkContext {
-            authenticator_address: AP,
-            supplicant_address: PEER,
+            authenticator_address: Eui48::new(AP),
+            supplicant_address: Eui48::new(PEER),
             authenticator_nonce: ANONCE,
             supplicant_nonce: SNONCE,
         },
     );
     let valid_m4 = RsnTxFrame::<512>::message4(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        10,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(10),
     )
-    .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let valid_m4 =
-        OwnedEapolFrame::try_copy(RsnInterface::AccessPoint, PEER, valid_m4.as_bytes()).unwrap();
+    let valid_m4 = OwnedEapolFrame::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        valid_m4.as_bytes(),
+    )
+    .unwrap();
     let forged_m4 = corrupt_mic(valid_m4.clone());
     assert!(matches!(
         service.on_eapol(PEER, forged_m4, &gtk_numbers()).unwrap(),
         ApWpa2Progress::None
     ));
-    assert_eq!(
-        service.wpa2(PEER).unwrap().phase(),
-        RsnApPhase::AwaitingMessage4
-    );
+    // Message 4 is awaited: the PTK exists and the peer is not authorized.
+    assert!(service.pending_ptk(PEER).is_ok());
+    assert!(!service.wpa2_authorized(PEER).unwrap());
     assert!(matches!(
         service.on_eapol(PEER, valid_m4, &gtk_numbers()).unwrap(),
         ApWpa2Progress::AuthorizePeer
@@ -1122,8 +1201,10 @@ fn unauthenticated_eapol_cannot_poison_or_refresh_a_securing_peer() {
 
 #[test]
 fn message2_must_echo_the_exact_association_rsnxe() {
-    const ANONCE: [u8; 32] = [7; 32];
-    const SNONCE: [u8; 32] = [8; 32];
+    const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]);
+    const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]);
     const RSNXE: [u8; 3] = [0xf4, 1, 0x20];
 
     let mut rejected_storage = AccessPointPeerStorage::new();
@@ -1136,7 +1217,7 @@ fn message2_must_echo_the_exact_association_rsnxe() {
             PEER,
             association_security_with_rsnxe(&SUPPLICANT_RSN, Some(&RSNXE)),
             ht_capabilities(),
-            ANONCE,
+            *ANONCE.octets(),
             9,
             oer_portable_time::Instant::from_micros(1),
         )
@@ -1164,7 +1245,7 @@ fn message2_must_echo_the_exact_association_rsnxe() {
             PEER,
             association_security_with_rsnxe(&SUPPLICANT_RSN, Some(&RSNXE)),
             ht_capabilities(),
-            ANONCE,
+            *ANONCE.octets(),
             9,
             oer_portable_time::Instant::from_micros(1),
         )
@@ -1202,7 +1283,11 @@ fn exhausted_pairwise_update_count_closes_the_peer() {
         .unwrap();
     let (_message1, context) = service.begin_wpa2_frame::<512>(PEER).unwrap().into_parts();
     service
-        .observe_wpa2_transmit(context, true, oer_portable_time::Instant::from_micros(0))
+        .observe_wpa2_transmit(
+            context,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+            oer_portable_time::Instant::from_micros(0),
+        )
         .unwrap();
 
     for deadline in [1_000_000, 2_000_000, 3_000_000] {
@@ -1210,7 +1295,7 @@ fn exhausted_pairwise_update_count_closes_the_peer() {
             service
                 .take_due_wpa2_retry::<512, _>(oer_portable_time::Instant::from_micros(deadline), &gtk_numbers())
                 .unwrap(),
-            ApWpa2RetryProgress::Transmit(frame) if *frame.frame().peer() == PEER
+            ApWpa2RetryProgress::Transmit(frame) if frame.frame().peer().octets() == PEER
         ));
     }
     assert!(matches!(
@@ -1251,7 +1336,7 @@ fn invalid_rsn_does_not_open_the_controlled_port() {
         ),
         Ok(ApMlmeAction::AssociationResponse {
             peer: PEER,
-            status: status_code::INVALID_ELEMENT,
+            status: StatusCode::INVALID_ELEMENT,
             association_id: None,
         })
     );
@@ -1297,7 +1382,7 @@ fn all_fifteen_aids_are_stable_and_reused_after_removal() {
             },
             RsnGtk::new(
                 oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-                true,
+                oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
                 &[0x55; 16],
             ),
             TEST_GTK_GENERATION,
@@ -1314,11 +1399,11 @@ fn all_fifteen_aids_are_stable_and_reused_after_removal() {
                 .unwrap(),
             ApMlmeAction::AuthenticationResponse {
                 peer,
-                status: status_code::SUCCESS,
+                status: StatusCode::SUCCESS,
             }
         );
         assert_eq!(
-            service.peer_status(peer).unwrap().association_id,
+            service.peer_status(peer).unwrap().association_id.value(),
             u16::from(suffix)
         );
         assert!(matches!(
@@ -1333,7 +1418,7 @@ fn all_fifteen_aids_are_stable_and_reused_after_removal() {
                 )
                 .unwrap(),
             ApMlmeAction::AssociationResponse {
-                status: status_code::SUCCESS,
+                status: StatusCode::SUCCESS,
                 association_id: Some(_),
                 ..
             }
@@ -1347,7 +1432,7 @@ fn all_fifteen_aids_are_stable_and_reused_after_removal() {
             .unwrap(),
         ApMlmeAction::AuthenticationResponse {
             peer: overflow,
-            status: status_code::DENIED_NO_MORE_STAS,
+            status: StatusCode::DENIED_NO_MORE_STAS,
         }
     );
     let released = [0x02, 0, 0, 0, 1, 7];
@@ -1358,10 +1443,17 @@ fn all_fifteen_aids_are_stable_and_reused_after_removal() {
             .unwrap(),
         ApMlmeAction::AuthenticationResponse {
             peer: overflow,
-            status: status_code::SUCCESS,
+            status: StatusCode::SUCCESS,
         }
     );
-    assert_eq!(service.peer_status(overflow).unwrap().association_id, 7);
+    assert_eq!(
+        service
+            .peer_status(overflow)
+            .unwrap()
+            .association_id
+            .value(),
+        7
+    );
 }
 
 #[test]
@@ -1449,12 +1541,16 @@ fn tx_block_ack_is_owned_by_the_exact_authorized_ht_peer() {
     assert!(offer(&mut service, OTHER, 101).is_none());
     let response = BlockAckAction::AddbaResponse {
         dialog_token: request.dialog_token,
-        status: 0,
-        tid: AP_TX_BLOCK_ACK_TID,
-        immediate: true,
-        amsdu: false,
-        window: AP_TX_BLOCK_ACK_WINDOW,
-        timeout_tu: 0,
+        status: oer_protocols_ieee80211_wire::status::StatusCode::SUCCESS,
+        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        parameters: oer_protocols_ieee80211_wire::block_ack::frame::AddbaParameters::new(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckPolicy::Immediate,
+            oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::NotSupported,
+            AP_TX_BLOCK_ACK_TID.tid(),
+            oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Window(
+                AP_TX_BLOCK_ACK_WINDOW,
+            ),
+        ),
     };
     assert!(matches!(
         service.on_tx_block_ack_action(PEER, response),
@@ -1484,7 +1580,7 @@ fn tx_block_ack_is_owned_by_the_exact_authorized_ht_peer() {
     assert!(service.peer_status(OTHER).unwrap().tx_block_ack.is_none());
     assert_eq!(
         service.operational_tx_block_ack_window(PEER),
-        Some(AP_TX_BLOCK_ACK_WINDOW)
+        Some(AP_TX_BLOCK_ACK_WINDOW.get())
     );
     assert_eq!(service.operational_tx_block_ack_window(OTHER), None);
     assert!(service.has_operational_tx_block_ack());
@@ -1493,9 +1589,10 @@ fn tx_block_ack_is_owned_by_the_exact_authorized_ht_peer() {
         .on_tx_block_ack_action(
             PEER,
             BlockAckAction::Delba {
-                tid: AP_TX_BLOCK_ACK_TID,
-                initiator: true,
-                reason: 37,
+                tid: AP_TX_BLOCK_ACK_TID.tid(),
+                initiator:
+                    oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator,
+                reason: oer_protocols_ieee80211_wire::status::ReasonCode::new(37),
             },
         )
         .unwrap();
@@ -1505,7 +1602,7 @@ fn tx_block_ack_is_owned_by_the_exact_authorized_ht_peer() {
     );
     assert_eq!(
         service.operational_tx_block_ack_window(PEER),
-        Some(AP_TX_BLOCK_ACK_WINDOW)
+        Some(AP_TX_BLOCK_ACK_WINDOW.get())
     );
     assert_eq!(service.operational_tx_block_ack_window(OTHER), None);
     assert!(service.has_operational_tx_block_ack());
@@ -1514,9 +1611,25 @@ fn tx_block_ack_is_owned_by_the_exact_authorized_ht_peer() {
         .on_tx_block_ack_action(
             PEER,
             BlockAckAction::Delba {
-                tid: AP_TX_BLOCK_ACK_TID,
-                initiator: false,
-                reason: 37,
+                tid: WmmUserPriority::UP5.tid(),
+                initiator:
+                    oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Recipient,
+                reason: oer_protocols_ieee80211_wire::status::ReasonCode::new(37),
+            },
+        )
+        .unwrap();
+    assert!(
+        service.peer_status(PEER).unwrap().tx_block_ack.is_some(),
+        "another TID's DELBA ends nothing"
+    );
+    service
+        .on_tx_block_ack_action(
+            PEER,
+            BlockAckAction::Delba {
+                tid: AP_TX_BLOCK_ACK_TID.tid(),
+                initiator:
+                    oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Recipient,
+                reason: oer_protocols_ieee80211_wire::status::ReasonCode::new(37),
             },
         )
         .unwrap();
@@ -1527,12 +1640,16 @@ fn tx_block_ack_is_owned_by_the_exact_authorized_ht_peer() {
     let request = offer(&mut service, PEER, 200).unwrap();
     let response = BlockAckAction::AddbaResponse {
         dialog_token: request.dialog_token,
-        status: 0,
-        tid: AP_TX_BLOCK_ACK_TID,
-        immediate: true,
-        amsdu: true,
-        window: AP_TX_BLOCK_ACK_WINDOW,
-        timeout_tu: 0,
+        status: oer_protocols_ieee80211_wire::status::StatusCode::SUCCESS,
+        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        parameters: oer_protocols_ieee80211_wire::block_ack::frame::AddbaParameters::new(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckPolicy::Immediate,
+            oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported,
+            AP_TX_BLOCK_ACK_TID.tid(),
+            oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Window(
+                AP_TX_BLOCK_ACK_WINDOW,
+            ),
+        ),
     };
     service.on_tx_block_ack_action(PEER, response).unwrap();
     assert!(
@@ -1576,12 +1693,16 @@ fn addba_response_after_the_negotiation_timeout_is_dropped_as_stale() {
     assert_eq!(service.next_tx_block_ack_deadline(), None);
     let late = BlockAckAction::AddbaResponse {
         dialog_token: request.dialog_token,
-        status: 0,
-        tid: AP_TX_BLOCK_ACK_TID,
-        immediate: true,
-        amsdu: false,
-        window: AP_TX_BLOCK_ACK_WINDOW,
-        timeout_tu: 0,
+        status: oer_protocols_ieee80211_wire::status::StatusCode::SUCCESS,
+        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        parameters: oer_protocols_ieee80211_wire::block_ack::frame::AddbaParameters::new(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckPolicy::Immediate,
+            oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::NotSupported,
+            AP_TX_BLOCK_ACK_TID.tid(),
+            oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Window(
+                AP_TX_BLOCK_ACK_WINDOW,
+            ),
+        ),
     };
     assert_eq!(service.on_tx_block_ack_action(PEER, late), Ok(None));
     assert_eq!(service.operational_tx_block_ack_window(PEER), None);
@@ -1668,16 +1789,20 @@ fn an_unanswered_or_unsent_offer_is_retried_after_the_interval_while_attempts_re
     // The peer declines: no attempt follows, whatever the time.
     let declined = BlockAckAction::AddbaResponse {
         dialog_token: third.dialog_token,
-        status: 37,
-        tid: AP_TX_BLOCK_ACK_TID,
-        immediate: true,
-        amsdu: false,
-        window: 0,
-        timeout_tu: 0,
+        status: oer_protocols_ieee80211_wire::status::StatusCode::REQUEST_DECLINED,
+        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        parameters: oer_protocols_ieee80211_wire::block_ack::frame::AddbaParameters::new(
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckPolicy::Immediate,
+            oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::NotSupported,
+            AP_TX_BLOCK_ACK_TID.tid(),
+            oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Unnamed,
+        ),
     };
     assert_eq!(
         service.on_tx_block_ack_action(PEER, declined),
-        Ok(Some(TxBlockAckResponse::Rejected(37)))
+        Ok(Some(TxBlockAckResponse::Rejected(
+            oer_protocols_ieee80211_wire::status::StatusCode::REQUEST_DECLINED
+        )))
     );
     assert_eq!(
         service.take_tx_block_ack_offer(PEER, at(u64::MAX / 2)),
@@ -1702,19 +1827,22 @@ fn bss_protection_follows_associated_erp_ht_and_preamble_membership() {
         )
         .unwrap();
     let open = ApAssociationSecurityObservation {
-        privacy: false,
-        rsn_ie: None,
-        rsn_ie_count: 0,
-        rsnxe: None,
-        rsnxe_count: 0,
-        legacy_wpa_present: false,
-        malformed_elements: false,
+        capability: oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+            [0; 2],
+        ),
+        rsn_ie: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        rsnxe: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+        information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
     };
     // An authenticated 11b station is not yet a BSS member.
     service
         .authenticate_open(OTHER, oer_portable_time::Instant::from_micros(0))
         .unwrap();
-    assert_eq!(service.bss_protection(true), ApBssProtection::default());
+    assert_eq!(
+        service.bss_protection(oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above),
+        ApBssProtection::default()
+    );
 
     // A 20-MHz-only, non-greenfield HT peer in a 40-MHz BSS.
     service
@@ -1733,7 +1861,7 @@ fn bss_protection_follows_associated_erp_ht_and_preamble_membership() {
         non_greenfield_present: true,
     };
     assert_eq!(
-        service.bss_protection(true),
+        service.bss_protection(oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above),
         ApBssProtection {
             non_erp_present: false,
             erp: ErpProtection::NONE,
@@ -1741,7 +1869,10 @@ fn bss_protection_follows_associated_erp_ht_and_preamble_membership() {
         }
     );
     assert_eq!(
-        service.bss_protection(false).ht.mode,
+        service
+            .bss_protection(oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20)
+            .ht
+            .mode,
         HtProtectionMode::None
     );
 
@@ -1753,16 +1884,24 @@ fn bss_protection_follows_associated_erp_ht_and_preamble_membership() {
             open,
             ApAssociationCapabilities {
                 maximum_legacy_rate_500kbps: 22,
-                short_preamble: false,
+                preamble: oer_protocols_ieee80211_wire::phy::DsssPreamble::Long,
                 ht: None,
-                qos_supported: false,
+                qos: oer_protocols_ieee80211_wire::data::PeerQos::NonQos,
             },
             oer_portable_time::Instant::from_micros(3),
         )
         .unwrap();
-    let mixed = service.bss_protection(true);
+    let mixed =
+        service.bss_protection(oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above);
     assert!(mixed.non_erp_present);
-    assert_eq!(mixed.erp, ErpProtection::new(true, true));
+    assert_eq!(
+        mixed.erp,
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(true)
+        )
+    );
     assert_eq!(mixed.erp_information(), 0x07);
     assert_eq!(mixed.ht.mode, HtProtectionMode::NonHtMixed);
 }
@@ -1787,7 +1926,7 @@ fn a_station_resuming_a_pmksa_is_refused_by_an_access_point_without_a_cache() {
             },
             RsnGtk::new(
                 oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-                true,
+                oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
                 &[0x55; 16],
             ),
             TEST_GTK_GENERATION,
@@ -1826,11 +1965,15 @@ fn wpa3_service(
         AP,
         RsnGtk::new(
             oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-            true,
+            oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
             &[0x55; 16],
         ),
         TEST_GTK_GENERATION,
-        RsnIgtk::new(4, [0; 6], &[0x66; 16]).unwrap(),
+        RsnIgtk::new(
+            oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
+            [0; 6],
+            &[0x66; 16],
+        ),
         AccessPointClientLimit::new(2).unwrap(),
         AccessPointInactiveTimeout::default(),
         storage.lend(),
@@ -1847,7 +1990,7 @@ fn sae_station_rsn_with_pmkid(pmkid: [u8; 16]) -> [u8; 40] {
     rsn
 }
 
-fn association_status(action: ApMlmeAction) -> u16 {
+fn association_status(action: ApMlmeAction) -> StatusCode {
     let ApMlmeAction::AssociationResponse { status, .. } = action else {
         panic!("association answers with a response");
     };
@@ -1856,41 +1999,47 @@ fn association_status(action: ApMlmeAction) -> u16 {
 
 #[test]
 fn a_wpa3_handshake_uses_the_sae_pmk_and_delivers_the_igtk() {
-    const ANONCE: [u8; 32] = [7; 32];
-    const SNONCE: [u8; 32] = [8; 32];
+    const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]);
+    const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]);
     let mut storage = AccessPointPeerStorage::new();
     let mut service = wpa3_service(&mut storage);
     assert_eq!(
         service.authenticate_sae(
             PEER,
             Pmk::from_bytes(SAE_PMK),
-            SAE_PMKID,
+            oer_protocols_ieee80211_wire::security::Pmkid::from_octets(SAE_PMKID),
             oer_portable_time::Instant::from_micros(0)
         ),
-        Ok(status_code::SUCCESS)
+        Ok(StatusCode::SUCCESS)
     );
     let action = service
         .associate_rsn(
             PEER,
             association_security(&SAE_STATION_RSN),
             ht_capabilities(),
-            ANONCE,
+            *ANONCE.octets(),
             9,
             oer_portable_time::Instant::from_micros(1),
         )
         .unwrap();
-    assert_eq!(association_status(action), status_code::SUCCESS);
+    assert_eq!(association_status(action), StatusCode::SUCCESS);
     let message1 = service.begin_wpa2_frame::<512>(PEER).unwrap();
     let (_frame, context) = message1.into_parts();
     service
-        .observe_wpa2_transmit(context, true, oer_portable_time::Instant::from_micros(2))
+        .observe_wpa2_transmit(
+            context,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+            oer_portable_time::Instant::from_micros(2),
+        )
         .unwrap();
 
     let ptk = Pmk::from_bytes(SAE_PMK).derive_ptk(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Sae,
         PtkContext {
-            authenticator_address: AP,
-            supplicant_address: PEER,
+            authenticator_address: Eui48::new(AP),
+            supplicant_address: Eui48::new(PEER),
             authenticator_nonce: ANONCE,
             supplicant_nonce: SNONCE,
         },
@@ -1898,17 +2047,20 @@ fn a_wpa3_handshake_uses_the_sae_pmk_and_delivers_the_igtk() {
     let rsn = OwnedRsnIe::<64>::try_copy(&SAE_STATION_RSN).unwrap();
     let message2 = RsnTxFrame::<512>::message2(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Sae,
-        AP,
-        9,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9),
         SNONCE,
         &rsn,
     )
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let message2 =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, message2.as_bytes())
-            .unwrap();
+    let message2 = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        message2.as_bytes(),
+    )
+    .unwrap();
     let ApWpa2Progress::Transmit(message3) =
         service.on_eapol(PEER, message2, &gtk_numbers()).unwrap()
     else {
@@ -1919,8 +2071,8 @@ fn a_wpa3_handshake_uses_the_sae_pmk_and_delivers_the_igtk() {
         message3
             .key_frame()
             .unwrap()
-            .verify_mic(&ptk, &mut SoftwareAes128)
-            .unwrap()
+            .check_mic(&ptk, &mut SoftwareAes128)
+            .is_ok()
     );
     let plaintext = software_key_unwrap(ptk.kek(), message3.key_frame().unwrap().key_data())
         .expect("AP wrapped its Message 3 key data");
@@ -1928,14 +2080,14 @@ fn a_wpa3_handshake_uses_the_sae_pmk_and_delivers_the_igtk() {
         plaintext.as_bytes(),
         &crate::security_policy::AP_WPA3_PERSONAL_RSN_ELEMENT,
         &crate::security_policy::AP_SAE_H2E_RSNX_ELEMENT,
-        true,
+        Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
     )
     .unwrap();
-    assert_eq!(keys.igtk.unwrap().key(), &[0x66; 16]);
+    assert_eq!(keys.igtk.unwrap().key().as_bytes(), &[0x66; 16]);
     service
         .observe_wpa2_transmit(
             message3_context,
-            true,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
             oer_portable_time::Instant::from_micros(3),
         )
         .unwrap();
@@ -1970,11 +2122,11 @@ fn a_wpa3_association_resumes_only_a_known_pmkid() {
         .unwrap();
     assert_eq!(
         associate(&mut service, &SAE_STATION_RSN),
-        status_code::INVALID_PMKID
+        StatusCode::INVALID_PMKID
     );
     assert_eq!(
         associate(&mut service, &sae_station_rsn_with_pmkid(SAE_PMKID)),
-        status_code::INVALID_PMKID
+        StatusCode::INVALID_PMKID
     );
 
     // An SAE exchange caches the association; Open System then resumes it.
@@ -1982,7 +2134,7 @@ fn a_wpa3_association_resumes_only_a_known_pmkid() {
         .authenticate_sae(
             PEER,
             Pmk::from_bytes(SAE_PMK),
-            SAE_PMKID,
+            oer_protocols_ieee80211_wire::security::Pmkid::from_octets(SAE_PMKID),
             oer_portable_time::Instant::from_micros(0),
         )
         .unwrap();
@@ -1991,11 +2143,11 @@ fn a_wpa3_association_resumes_only_a_known_pmkid() {
         .unwrap();
     assert_eq!(
         associate(&mut service, &sae_station_rsn_with_pmkid([0x11; 16])),
-        status_code::INVALID_PMKID
+        StatusCode::INVALID_PMKID
     );
     assert_eq!(
         associate(&mut service, &sae_station_rsn_with_pmkid(SAE_PMKID)),
-        status_code::SUCCESS
+        StatusCode::SUCCESS
     );
 }
 
@@ -2007,7 +2159,7 @@ fn a_wpa3_access_point_refuses_psk_and_stations_without_protection() {
         .authenticate_sae(
             PEER,
             Pmk::from_bytes(SAE_PMK),
-            SAE_PMKID,
+            oer_protocols_ieee80211_wire::security::Pmkid::from_octets(SAE_PMKID),
             oer_portable_time::Instant::from_micros(0),
         )
         .unwrap();
@@ -2036,7 +2188,7 @@ fn a_wpa3_access_point_refuses_psk_and_stations_without_protection() {
                 )
                 .unwrap()
         ),
-        status_code::INVALID_ELEMENT
+        StatusCode::INVALID_ELEMENT
     );
 }
 
@@ -2048,7 +2200,12 @@ fn begin_management_handshake(
 ) -> (Ptk, ApEapolTransmit<512>) {
     let now = oer_portable_time::Instant::from_micros(1);
     service
-        .authenticate_sae(peer, Pmk::from_bytes(SAE_PMK), SAE_PMKID, now)
+        .authenticate_sae(
+            peer,
+            Pmk::from_bytes(SAE_PMK),
+            oer_protocols_ieee80211_wire::security::Pmkid::from_octets(SAE_PMKID),
+            now,
+        )
         .unwrap();
     let action = service
         .associate_rsn(
@@ -2062,30 +2219,33 @@ fn begin_management_handshake(
         .unwrap();
     // Message 1 is built; Message 2 answers it.
     let _message1 = service.begin_wpa2_frame::<512>(peer).unwrap();
-    assert_eq!(association_status(action), status_code::SUCCESS);
+    assert_eq!(association_status(action), StatusCode::SUCCESS);
     let ptk = Pmk::from_bytes(SAE_PMK).derive_ptk(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Sae,
         PtkContext {
-            authenticator_address: AP,
-            supplicant_address: peer,
-            authenticator_nonce: [7; 32],
-            supplicant_nonce: [8; 32],
+            authenticator_address: Eui48::new(AP),
+            supplicant_address: Eui48::new(peer),
+            authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]),
+            supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]),
         },
     );
     let rsn = OwnedRsnIe::<64>::try_copy(&SAE_STATION_RSN).unwrap();
     let message2 = RsnTxFrame::<512>::message2(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Sae,
-        AP,
-        9,
-        [8; 32],
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9),
+        oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]),
         &rsn,
     )
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let message2 =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, peer, message2.as_bytes())
-            .unwrap();
+    let message2 = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(peer),
+        message2.as_bytes(),
+    )
+    .unwrap();
     let ApWpa2Progress::Transmit(message3) =
         service.on_eapol(peer, message2, &gtk_numbers()).unwrap()
     else {
@@ -2110,15 +2270,17 @@ fn authorize_management_peer(
     let now = oer_portable_time::Instant::from_micros(1);
     let message4 = RsnTxFrame::<512>::message4(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Sae,
-        AP,
-        10,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(10),
     )
-    .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let message4 =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, peer, message4.as_bytes())
-            .unwrap();
+    let message4 = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(peer),
+        message4.as_bytes(),
+    )
+    .unwrap();
     assert!(matches!(
         service.on_eapol(peer, message4, &gtk_numbers()).unwrap(),
         ApWpa2Progress::AuthorizePeer
@@ -2181,7 +2343,10 @@ fn management_replay_and_policy_rejections_leave_activity_unchanged() {
     assert_eq!(
         service.receive_management(PEER, Kind::Action, &query, proof(7)),
         ApManagementRx::Accepted(ApManagementAction::SaQueryResponse {
-            transaction: [0x12, 0x34]
+            transaction:
+                oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction::from_bytes(
+                    [0x12, 0x34]
+                )
         })
     );
     assert!(matches!(
@@ -2238,8 +2403,8 @@ fn the_bss_owns_one_monotonic_bip_frontier_and_refuses_invalid_group_frames() {
     let mut first = [0; 64];
     let len = ApManagementFrame {
         subtype: ApManagementSubtype::Action,
-        access_point: AP,
-        peer: [0xff; 6],
+        access_point: Eui48::new(AP),
+        peer: Eui48::new([0xff; 6]),
         sequence_number: SequenceNumber::ZERO,
         body: &[0, 4, 37, 3, 0, 6, 3],
     }
@@ -2251,6 +2416,15 @@ fn the_bss_owns_one_monotonic_bip_frontier_and_refuses_invalid_group_frames() {
         service.protect_group_management(&mut invalid, len),
         Err(ApGroupManagementError::InvalidFrame)
     );
+    // Another BSSID, and an individual receiver.
+    for (at, bit) in [(16, 2), (4, 1)] {
+        let mut invalid = first;
+        invalid[at] ^= bit;
+        assert_eq!(
+            service.protect_group_management(&mut invalid, len),
+            Err(ApGroupManagementError::InvalidFrame)
+        );
+    }
     let mut second = first;
     let protected = service.protect_group_management(&mut first, len).unwrap();
     assert_eq!(
@@ -2277,7 +2451,7 @@ fn the_bss_owns_one_monotonic_bip_frontier_and_refuses_invalid_group_frames() {
         plaintext.as_bytes(),
         &crate::security_policy::AP_WPA3_PERSONAL_RSN_ELEMENT,
         &crate::security_policy::AP_SAE_H2E_RSNX_ELEMENT,
-        true,
+        Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
     )
     .unwrap();
     let delivered = keys.igtk.unwrap();
@@ -2290,7 +2464,7 @@ fn the_bss_owns_one_monotonic_bip_frontier_and_refuses_invalid_group_frames() {
     service
         .observe_wpa2_transmit(
             message3_context,
-            true,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
             oer_portable_time::Instant::from_micros(10),
         )
         .unwrap();
@@ -2310,12 +2484,12 @@ fn the_bss_owns_one_monotonic_bip_frontier_and_refuses_invalid_group_frames() {
     else {
         panic!("Message 3 response timeout must retransmit");
     };
-    assert_eq!(*repeated.frame().peer(), PEER);
+    assert_eq!(repeated.frame().peer().octets(), PEER);
     assert!(repeated.frame().retransmission());
     let repeated_key = repeated.frame().key_frame().unwrap();
     assert_eq!(
-        repeated_key.replay_counter(),
-        message3.key_frame().unwrap().replay_counter() + 1
+        repeated_key.replay_counter().get(),
+        message3.key_frame().unwrap().replay_counter().get() + 1
     );
     let repeated_plaintext = software_key_unwrap(ptk.kek(), repeated_key.key_data()).unwrap();
     assert_eq!(repeated_plaintext.as_bytes(), plaintext.as_bytes());
@@ -2336,7 +2510,7 @@ fn non_spp_ap_explicitly_refuses_required_clients_for_each_scope() {
             ),
         ] {
             let mut rsn = WPA2_RSN;
-            rsn[20..22].copy_from_slice(&capability.rsn_bits().to_le_bytes());
+            rsn[20..22].copy_from_slice(&capability.rsn_capabilities().to_bytes());
             let observed = admit_association_security::<S>(
                 ApSecurityPolicy::Wpa2Personal,
                 association_security(&rsn),
@@ -2377,7 +2551,7 @@ fn interface_scoped_ap_sends_refusal_for_required_spp_without_admitting_peer() {
             },
             RsnGtk::new(
                 oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
-                true,
+                oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
                 &[0x55; 16],
             ),
             TEST_GTK_GENERATION,
@@ -2387,7 +2561,7 @@ fn interface_scoped_ap_sends_refusal_for_required_spp_without_admitting_peer() {
         )
         .unwrap();
         let mut rsn = WPA2_RSN;
-        rsn[20..22].copy_from_slice(&capability.rsn_bits().to_le_bytes());
+        rsn[20..22].copy_from_slice(&capability.rsn_capabilities().to_bytes());
         assert_eq!(
             service.associate_rsn(
                 PEER,
@@ -2417,7 +2591,7 @@ fn interface_scoped_ap_sends_refusal_for_required_spp_without_admitting_peer() {
                 action,
                 ApMlmeAction::AssociationResponse {
                     peer: PEER,
-                    status: status_code::INVALID_ELEMENT,
+                    status: StatusCode::INVALID_ELEMENT,
                     association_id: None
                 }
             );
@@ -2431,8 +2605,8 @@ fn interface_scoped_ap_sends_refusal_for_required_spp_without_admitting_peer() {
                 action,
                 ApMlmeAction::AssociationResponse {
                     peer: PEER,
-                    status: status_code::SUCCESS,
-                    association_id: Some(1)
+                    status: StatusCode::SUCCESS,
+                    association_id: AssociationId::new(1)
                 }
             );
             assert_eq!(service.associated_count(), 1);
@@ -2467,14 +2641,18 @@ fn an_inconsistent_bip_owner_returns_no_management_key_without_mutating_the_fram
     use oer_protocols_ieee80211_wire::ap::{ApManagementFrame, ApManagementSubtype};
     let mut storage = AccessPointPeerStorage::new();
     let mut service = service(&mut storage);
-    let igtk = RsnIgtk::new(4, [0; 6], &[3; 16]).unwrap();
+    let igtk = RsnIgtk::new(
+        oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
+        [0; 6],
+        &[3; 16],
+    );
     service.group_management =
         Some(oer_protocols_ieee80211_core_security_rsn::bip::BipTransmitter::new(&igtk));
     let mut frame = [0; 64];
     let length = ApManagementFrame {
         subtype: ApManagementSubtype::Action,
-        access_point: AP,
-        peer: [0xff; 6],
+        access_point: Eui48::new(AP),
+        peer: Eui48::new([0xff; 6]),
         sequence_number: SequenceNumber::ZERO,
         body: &[0, 4],
     }
@@ -2502,18 +2680,13 @@ fn group_management_reports_ipn_exhaustion_and_keeps_the_announced_frontier() {
     let AccessPointSecurityMaterial::Wpa3Personal { igtk, .. } = &mut service.security else {
         panic!("fixture must have an IGTK");
     };
-    *igtk = RsnIgtk::new(
-        igtk.key_id(),
-        [0xfe, 0xff, 0xff, 0xff, 0xff, 0xff],
-        igtk.key(),
-    )
-    .unwrap();
+    igtk.set_packet_number([0xfe, 0xff, 0xff, 0xff, 0xff, 0xff]);
     service.group_management = Some(BipTransmitter::new(igtk));
     let mut frame = [0; 64];
     let length = ApManagementFrame {
         subtype: ApManagementSubtype::Action,
-        access_point: AP,
-        peer: [0xff; 6],
+        access_point: Eui48::new(AP),
+        peer: Eui48::new([0xff; 6]),
         sequence_number: SequenceNumber::ZERO,
         body: &[0, 4],
     }
@@ -2532,5 +2705,216 @@ fn group_management_reports_ipn_exhaustion_and_keeps_the_announced_frontier() {
         );
         assert_eq!(frame, saved);
         assert_eq!(service.igtk().unwrap().packet_number(), [0xff; 6]);
+    }
+}
+
+/// What a WPA2 BSS and an Open BSS answer a request whose security
+/// elements carry `fault`: `INVALID_ELEMENT`, no association identifier,
+/// and the peer still only authenticated.
+fn refused_on_both_bss_kinds(
+    fault: impl Fn(ApAssociationSecurityObservation<'_>) -> ApAssociationSecurityObservation<'_>,
+) {
+    let refused = ApMlmeAction::AssociationResponse {
+        peer: PEER,
+        status: StatusCode::INVALID_ELEMENT,
+        association_id: None,
+    };
+    let mut storage = AccessPointPeerStorage::new();
+    let mut rsn = service(&mut storage);
+    rsn.authenticate_open(PEER, oer_portable_time::Instant::from_micros(0))
+        .unwrap();
+    assert_eq!(
+        rsn.associate_rsn(
+            PEER,
+            fault(association_security(&WPA2_RSN)),
+            ht_capabilities(),
+            [7; 32],
+            9,
+            oer_portable_time::Instant::from_micros(1),
+        ),
+        Ok(refused),
+        "the WPA2 BSS"
+    );
+    assert_eq!(rsn.associated_count(), 0);
+    assert_eq!(
+        rsn.peer_status(PEER).map(|status| status.phase),
+        Some(ApPeerPhase::Authenticated)
+    );
+
+    let mut storage = AccessPointPeerStorage::new();
+    let mut open =
+        AccessPointService::<oer_protocols_ieee80211_wire::security::spp::Association>::new_open(
+            AP,
+            AccessPointClientLimit::new(1).unwrap(),
+            AccessPointInactiveTimeout::default(),
+            storage.lend(),
+        )
+        .unwrap();
+    open.authenticate_open(PEER, oer_portable_time::Instant::from_micros(0))
+        .unwrap();
+    let open_security = ApAssociationSecurityObservation {
+        capability: oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+            [0; 2],
+        ),
+        rsn_ie: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        rsnxe: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+        information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
+    };
+    assert_eq!(
+        open.associate_open(
+            PEER,
+            fault(open_security),
+            LEGACY_CAPABILITIES,
+            oer_portable_time::Instant::from_micros(1),
+        ),
+        Ok(refused),
+        "the Open BSS"
+    );
+    assert_eq!(open.associated_count(), 0);
+    assert_eq!(
+        open.peer_status(PEER).map(|status| status.phase),
+        Some(ApPeerPhase::Authenticated)
+    );
+}
+
+#[test]
+fn a_request_carrying_the_legacy_wpa_element_is_an_invalid_element_and_makes_no_peer() {
+    refused_on_both_bss_kinds(|security| ApAssociationSecurityObservation {
+        legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Present,
+        ..security
+    });
+}
+
+#[test]
+fn a_request_whose_element_list_is_cut_short_is_an_invalid_element_and_makes_no_peer() {
+    refused_on_both_bss_kinds(|security| ApAssociationSecurityObservation {
+        information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Truncated,
+        ..security
+    });
+}
+
+/// A buffered unicast completion counts only against the release in flight:
+/// with none out it changes nothing; the one out ends by its `BufferedEnd`,
+/// a delivered frame leaving the queue and a returned one staying.
+#[test]
+fn a_buffered_unicast_completion_counts_only_against_the_release_in_flight() {
+    let mut storage = AccessPointPeerStorage::new();
+    let mut service =
+        AccessPointService::<oer_protocols_ieee80211_wire::security::spp::Association>::new_open(
+            AP,
+            AccessPointClientLimit::new(2).unwrap(),
+            AccessPointInactiveTimeout::new(10).unwrap(),
+            storage.lend(),
+        )
+        .unwrap();
+    let open_security = ApAssociationSecurityObservation {
+        capability: oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+            [0; 2],
+        ),
+        rsn_ie: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        rsnxe: oer_protocols_ieee80211_wire::scan::ElementOccurrence::Absent,
+        legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+        information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
+    };
+    service
+        .authenticate_open(PEER, oer_portable_time::Instant::from_micros(0))
+        .unwrap();
+    service
+        .associate_open(
+            PEER,
+            open_security,
+            LEGACY_CAPABILITIES,
+            oer_portable_time::Instant::from_micros(1),
+        )
+        .unwrap();
+    service
+        .observe_power_save(
+            ApPowerSaveObservation::Sleeping {
+                peer: Eui48::new(PEER),
+            },
+            oer_portable_time::Instant::from_micros(2),
+        )
+        .unwrap();
+    let admitted = service.admit_downlink(PEER).unwrap();
+    let identity = admitted.identity();
+    service.commit_buffered_unicast(identity).unwrap();
+    service.commit_buffered_unicast(identity).unwrap();
+    let status = |service: &AccessPointService<'_, _>| {
+        let status = service.peer_status(PEER).unwrap();
+        (status.buffered_unicast_frames, status.buffered_release)
+    };
+    assert_eq!(status(&service), (2, BufferedRelease::Idle));
+
+    // None in flight: a completion changes nothing.
+    let stray = ApBufferedUnicastRelease {
+        identity,
+        more_data: true,
+    };
+    assert_eq!(
+        service.complete_buffered_unicast_release(stray, BufferedEnd::Delivered),
+        Err(ApServiceError::StaleBufferedRelease)
+    );
+    assert_eq!(status(&service), (2, BufferedRelease::Idle));
+
+    // A returned frame stays queued; the release ends.
+    let release = service
+        .begin_buffered_unicast_release(identity)
+        .unwrap()
+        .unwrap();
+    assert_eq!(status(&service), (2, BufferedRelease::InFlight));
+    assert_eq!(
+        service.complete_buffered_unicast_release(release, BufferedEnd::Returned),
+        Ok(2)
+    );
+    assert_eq!(status(&service), (2, BufferedRelease::Idle));
+
+    // A delivered frame leaves the queue; the release ends.
+    let release = service
+        .begin_buffered_unicast_release(identity)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        service.complete_buffered_unicast_release(release, BufferedEnd::Delivered),
+        Ok(1)
+    );
+    assert_eq!(status(&service), (1, BufferedRelease::Idle));
+}
+
+/// An Open BSS refuses an association request carrying an RSN element or
+/// an RSN Extension element, each alone.
+#[test]
+fn an_open_bss_refuses_each_security_element_alone() {
+    use oer_protocols_ieee80211_wire::scan::ElementOccurrence;
+    let open = ApAssociationSecurityObservation {
+        capability: oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes(
+            [0; 2],
+        ),
+        rsn_ie: ElementOccurrence::Absent,
+        rsnxe: ElementOccurrence::Absent,
+        legacy_wpa: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+        information_elements: oer_protocols_ieee80211_wire::scan::ElementList::Complete,
+    };
+    let admit = |security| {
+        admit_association_security::<oer_protocols_ieee80211_wire::security::spp::Interface>(
+            ApSecurityPolicy::Open,
+            security,
+        )
+    };
+    assert_eq!(admit(open), Ok(AssociationSecurity::Open));
+    for security in [
+        ApAssociationSecurityObservation {
+            rsn_ie: ElementOccurrence::Once(&WPA2_RSN),
+            ..open
+        },
+        ApAssociationSecurityObservation {
+            rsnxe: ElementOccurrence::Once(&[244, 1, 0x20]),
+            ..open
+        },
+    ] {
+        assert_eq!(
+            admit(security),
+            Err(ApAssociationSecurityError::InvalidElements)
+        );
     }
 }

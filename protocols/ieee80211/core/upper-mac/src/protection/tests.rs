@@ -1,3 +1,4 @@
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::phy::{FecCoding, HeGiLtf, HeMcs, HtMcs, HtRate, SpatialStreams};
 
 use super::*;
@@ -35,7 +36,7 @@ fn basic(rates: ([u8; 8], [u8; 4])) -> BasicRates {
 }
 
 fn policy(erp: ErpProtection, ht: HtProtectionMode, basic_rates: BasicRates) -> ProtectionPolicy {
-    let mut policy = ProtectionPolicy::new(Some(RtsLengthThreshold::new(2346)));
+    let mut policy = ProtectionPolicy::new(RtsThreshold::At(RtsLengthThreshold::new(2346)));
     policy.install_bss(BssProtection {
         erp,
         ht,
@@ -47,7 +48,14 @@ fn policy(erp: ErpProtection, ht: HtProtectionMode, basic_rates: BasicRates) -> 
 }
 
 fn ht(mcs: u8, bandwidth: PpduBandwidth) -> PhyRate {
-    PhyRate::Ht(HtRate::new(HtMcs::new(mcs).unwrap(), bandwidth, false).unwrap())
+    PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(mcs).unwrap(),
+            bandwidth,
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
+        )
+        .unwrap(),
+    )
 }
 
 fn he(mcs: u8) -> HeRate {
@@ -57,7 +65,7 @@ fn he(mcs: u8) -> HeRate {
         PpduBandwidth::Mhz20,
         HeGiLtf::Ltf2xGi800Ns,
         FecCoding::Bcc,
-        false,
+        oer_protocols_ieee80211_wire::phy::Dcm::NotUsed,
     )
     .unwrap()
 }
@@ -89,7 +97,7 @@ fn erp_protection_sends_cts_to_self_at_a_dsss_rate_for_every_receiver() {
         basic(DSSS_BASIC),
     );
     for receiver in [TxReceiver::Individual, TxReceiver::Group] {
-        let decision = policy.select(mpdu(OFDM24, receiver, 100), &ProtectEveryHeTxop);
+        let decision = policy.select(mpdu(OFDM24, receiver, 100), &Budget(0));
         assert_eq!(
             decision.protection,
             Protection::CtsToSelf { rate: CCK11_SHORT }
@@ -103,7 +111,7 @@ fn erp_protection_sends_cts_to_self_at_a_dsss_rate_for_every_receiver() {
     let dsss = PhyRate::Legacy(CCK11_SHORT);
     assert_eq!(
         policy
-            .select(mpdu(dsss, TxReceiver::Individual, 100), &ProtectEveryHeTxop)
+            .select(mpdu(dsss, TxReceiver::Individual, 100), &Budget(0))
             .protection,
         Protection::None
     );
@@ -120,7 +128,7 @@ fn barker_preamble_mode_keeps_dsss_control_frames_long() {
         barker
             .select(
                 mpdu(PhyRate::Legacy(LegacyRate::Ofdm54M), TxReceiver::Group, 100),
-                &ProtectEveryHeTxop
+                &Budget(0)
             )
             .protection,
         Protection::CtsToSelf {
@@ -137,7 +145,7 @@ fn ht_protection_uses_rts_for_individual_and_cts_to_self_for_group_receivers() {
         basic(OFDM_BASIC),
     );
     let rate = ht(7, PpduBandwidth::Mhz40);
-    let unicast = policy.select(mpdu(rate, TxReceiver::Individual, 100), &ProtectEveryHeTxop);
+    let unicast = policy.select(mpdu(rate, TxReceiver::Individual, 100), &Budget(0));
     assert_eq!(
         unicast.protection,
         Protection::RtsCts {
@@ -152,7 +160,7 @@ fn ht_protection_uses_rts_for_individual_and_cts_to_self_for_group_receivers() {
     );
     assert_eq!(
         policy
-            .select(mpdu(rate, TxReceiver::Group, 100), &ProtectEveryHeTxop)
+            .select(mpdu(rate, TxReceiver::Group, 100), &Budget(0))
             .protection,
         Protection::CtsToSelf {
             rate: LegacyRate::Ofdm24M
@@ -168,7 +176,7 @@ fn ht_protection_uses_rts_for_individual_and_cts_to_self_for_group_receivers() {
         twenty
             .select(
                 mpdu(ht(7, PpduBandwidth::Mhz20), TxReceiver::Individual, 100),
-                &ProtectEveryHeTxop
+                &Budget(0)
             )
             .protection,
         Protection::None
@@ -201,7 +209,11 @@ fn control_rate_is_the_fastest_basic_rate_not_faster_than_the_data_rate() {
     );
     // ERP without a DSSS basic rate: the ERP mandatory DSSS rates.
     let erp = self::policy(
-        ErpProtection::new(true, false),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(false),
+        ),
         HtProtectionMode::None,
         basic(OFDM_BASIC),
     );
@@ -229,7 +241,11 @@ fn every_basic_set_selects_the_required_control_rate() {
                 BasicRates::ERP_MANDATORY
             };
             let policy = policy(
-                ErpProtection::new(dsss_only, false),
+                ErpProtection::new(
+                    oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                        .with_use_protection(dsss_only)
+                        .with_barker(false),
+                ),
                 HtProtectionMode::None,
                 selected,
             );
@@ -262,9 +278,9 @@ fn every_basic_set_selects_the_required_control_rate() {
 
 #[test]
 fn the_length_threshold_protects_only_long_individual_mpdus() {
-    let policy = ProtectionPolicy::new(Some(RtsLengthThreshold::new(2346)));
+    let policy = ProtectionPolicy::new(RtsThreshold::At(RtsLengthThreshold::new(2346)));
     let rate = PhyRate::Legacy(LegacyRate::Ofdm54M);
-    let select = |ppdu| policy.select(ppdu, &ProtectEveryHeTxop);
+    let select = |ppdu| policy.select(ppdu, &Budget(0));
     assert_eq!(
         select(mpdu(rate, TxReceiver::Individual, 2346)).protection,
         Protection::None
@@ -298,7 +314,7 @@ fn the_he_txop_budget_protects_individual_he_ppdus_above_it() {
     let mut bss = policy.bss();
     bss.he_txop_rts_threshold = HeTxopDurationRtsThreshold::new(64);
     policy.install_bss(bss);
-    policy.set_rts_length_threshold(None);
+    policy.set_rts_threshold(RtsThreshold::Off);
     let rate = PhyRate::He(he(7));
     let budget = Budget(1_000);
     assert_eq!(
@@ -319,7 +335,7 @@ fn the_he_txop_budget_protects_individual_he_ppdus_above_it() {
     // Without an estimate every individual HE PPDU is protected.
     assert!(matches!(
         policy
-            .select(mpdu(rate, TxReceiver::Individual, 1), &ProtectEveryHeTxop)
+            .select(mpdu(rate, TxReceiver::Individual, 1), &Budget(0))
             .protection,
         Protection::RtsCts { .. }
     ));
@@ -330,17 +346,24 @@ fn the_he_txop_budget_protects_individual_he_ppdus_above_it() {
 #[test]
 fn leaving_the_bss_keeps_only_the_local_length_threshold() {
     let mut policy = policy(
-        ErpProtection::new(true, true),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(true),
+        ),
         HtProtectionMode::NonHtMixed,
         basic(DSSS_BASIC),
     );
     policy.clear_bss();
     assert_eq!(policy.bss(), BssProtection::UNPROTECTED);
     assert_eq!(
-        policy.rts_length_threshold(),
-        Some(RtsLengthThreshold::new(2346))
+        policy.rts_threshold(),
+        RtsThreshold::At(RtsLengthThreshold::new(2346))
     );
-    assert_eq!(TxReceiver::from_address1(&[0xff; 6]), TxReceiver::Group);
+    assert_eq!(
+        TxReceiver::from_address1(Eui48::new([0xff; 6])),
+        TxReceiver::Group
+    );
 }
 
 #[test]
@@ -370,7 +393,7 @@ fn every_he_txop_is_protected_while_the_bss_advertises_a_threshold() {
         policy
             .select(
                 ampdu(PhyRate::He(he(7)), TxReceiver::Individual, 1),
-                &ProtectEveryHeTxop
+                &Budget(0)
             )
             .protection,
         protection
@@ -379,5 +402,27 @@ fn every_he_txop_is_protected_while_the_bss_advertises_a_threshold() {
     assert_eq!(
         policy.every_he_txop_protection(ht(7, PpduBandwidth::Mhz20)),
         Protection::None
+    );
+}
+
+/// Turning the local threshold off ends the length rule.
+#[test]
+fn a_threshold_turned_off_protects_no_long_mpdu() {
+    let mut policy = policy(
+        ErpProtection::NONE,
+        HtProtectionMode::None,
+        basic(OFDM_BASIC),
+    );
+    let budget = Budget(u16::MAX);
+    let long = mpdu(OFDM24, TxReceiver::Individual, 2_347);
+    assert_eq!(
+        policy.select(long, &budget).reasons,
+        TxProtectionReasons::LENGTH
+    );
+    policy.set_rts_threshold(RtsThreshold::Off);
+    assert_eq!(policy.rts_threshold(), RtsThreshold::Off);
+    assert_eq!(
+        policy.select(long, &budget).reasons,
+        TxProtectionReasons::default()
     );
 }

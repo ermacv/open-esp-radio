@@ -15,12 +15,11 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 /// sequence beyond either side of the window stays unacknowledged, so a
 /// stale report cannot release newer traffic.
 pub const fn acknowledges(report: BlockAckReport, sequence: SequenceNumber) -> bool {
-    let distance = crate::sequence::forward_distance(report.start_sequence, sequence);
+    let distance = report.start_sequence.forward_distance(sequence);
     if distance < BlockAckReport::BITMAP_BITS {
         report.bitmap & (1_u64 << distance) != 0
     } else {
-        crate::sequence::forward_distance(sequence, report.start_sequence)
-            <= BlockAckReport::BITMAP_BITS
+        sequence.forward_distance(report.start_sequence) <= BlockAckReport::BITMAP_BITS
     }
 }
 
@@ -31,29 +30,28 @@ pub mod reorder;
 pub mod session;
 
 pub use banks::{
-    AddbaOutcome, AgreementStop, Parked, RX_BLOCK_ACK_WINDOW, ReorderCause, ReplyPlace,
-    RxBlockAckCapacity, RxBlockAckEvent, RxBlockAckPort, RxBlockAckRefused, RxBlockAckReplyBody,
-    RxBlockAckStorage, RxBlockAckTypes, RxBlockAckView, RxDisposition,
+    AddbaOutcome, AgreementStop, BankCommand, BankTicket, BanksBusy, RX_BLOCK_ACK_WINDOW,
+    ReorderCause, ReplyPlace, RetainRoom, RxAgreements, RxBlockAckCapacity, RxBlockAckEvent,
+    RxBlockAckRefused, RxBlockAckReplyBody, RxBlockAckStorage, RxBlockAckTypes, RxBlockAckView,
+    RxDisposition, RxView, WindowFits,
 };
 pub use originator::{
     DialogTokenSequence, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckOriginator, TxBlockAckOriginatorConfig,
     TxBlockAckOriginatorError, TxBlockAckOriginatorPolicy, TxBlockAckOriginatorResponse,
-    TxBlockAckResponseDisposition, TxBlockAckRetry, next_nonzero_dialog_token,
+    TxBlockAckResponseDisposition, TxBlockAckRetry,
 };
 pub use recipient::{
-    AddbaResponse, AddbaStatus, RxAddbaRequest, RxBlockAckError, RxBlockAckNegotiation,
-    RxBlockAckSession,
+    AddbaResponse, AddbaStatus, Amsdu, AmsduInAmpdu, BankRoom, RxAddbaRequest, RxBlockAckError,
+    RxBlockAckNegotiation, RxBlockAckSession,
 };
 pub use reorder::{
-    MAX_RX_REORDER_WINDOW, RxReorderBuffer, RxReorderError, RxReorderMpdu, RxReorderRelease,
+    MAX_RX_REORDER_WINDOW, Received, ResyncStart, RxReorderBuffer, RxReorderError, RxReorderMpdu,
+    RxReorderRelease,
 };
 pub use session::{
     AddbaRequest, MAX_TX_BLOCK_ACK_WINDOW, OperationalTxBlockAck, TxBlockAckAlarm,
-    TxBlockAckConfig, TxBlockAckDialogToken, TxBlockAckError, TxBlockAckResponse,
-    TxBlockAckSession,
+    TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
 };
-
-pub mod batch;
 
 #[cfg(test)]
 mod tests;

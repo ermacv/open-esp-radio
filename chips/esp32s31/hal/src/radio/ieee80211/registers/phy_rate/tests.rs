@@ -16,19 +16,32 @@ fn noise_floor_decodes_like_the_rom_and_the_blob() {
 #[test]
 fn low_rate_path_switches_all_three_edges() {
     let mut memory = HostWords::filled(0);
-    memory.owners().registers.configure_phy_low_rate(true);
+    memory
+        .owners()
+        .registers
+        .configure_phy_low_rate(crate::types::PhyLowRate::Enabled);
     {
         let owners = memory.owners();
-        assert!(owners.registers.phy_low_rate_enabled());
         let rate = &owners.registers.mac.wifi_phy_rate_oracle_wifi_bb_brx;
-        assert!(
-            rate.read_low_rate_primary_control()
-                .low_rate_enable_second()
+        assert_eq!(
+            rate.read_low_rate_primary_control().low_rate_enable_first(),
+            crate::types::PhyLowRate::Enabled
         );
-        assert!(rate.read_low_rate_secondary_control().low_rate_enable());
+        assert_eq!(
+            rate.read_low_rate_primary_control()
+                .low_rate_enable_second(),
+            crate::types::PhyLowRate::Enabled
+        );
+        assert_eq!(
+            rate.read_low_rate_secondary_control().low_rate_enable(),
+            crate::types::PhyLowRate::Enabled
+        );
     }
     let enabled = memory.clone();
-    memory.owners().registers.configure_phy_low_rate(false);
+    memory
+        .owners()
+        .registers
+        .configure_phy_low_rate(crate::types::PhyLowRate::Disabled);
     assert_eq!(enabled.changes(&memory).len(), 2);
     assert_eq!(memory, HostWords::filled(0));
 }

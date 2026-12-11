@@ -1,15 +1,3 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 //! The one volatile register-access core under the generated register code.
 //!
 //! The register generator renders typed register blocks that hold a
@@ -23,7 +11,7 @@
 //!   whose other words another owner writes, each reach only their own
 //!   words. Every read and write names its word as a const generic, checked
 //!   against the list when it is monomorphized; a runtime array index is an
-//!   [`Index`], made only by a checked constructor.
+//!   [`Index`] (`oer-portable-bounded`), made only by a checked constructor.
 //! - **Where a block lives.** A block of device registers is made only by
 //!   [`assume_owned`], the one `unsafe` promise a chip's PAC root makes, for
 //!   the whole set of blocks it owns at once ([`Claim`]: a block or a tuple of
@@ -45,18 +33,24 @@
 //!   strobes and one-field registers stored whole) is written through
 //!   `&self` with [`Block::write_shared`]; at a [`Fixed`] address it is
 //!   `Sync`, so one owner in a `static` serves every execution context.
+//! - **Field values** are the PAC's own type (`Bits` of the generated
+//!   root): a value is cut to a field only there.
 
 #![no_std]
+#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(
     test,
     allow(
-        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::disallowed_methods
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
+use oer_portable_bounded::Index;
 #[cfg(test)]
 extern crate std;
 
@@ -69,8 +63,15 @@ mod sealed {
     pub trait Sealed {
         /// The read-only handle a [`Reader`](super::Reader) keeps.
         type Reading: Reading;
-        /// The word at byte `offset` from the block's base.
-        fn word(&self, offset: usize) -> *mut u32;
+        /// One read of the word at byte `offset` from the block's base.
+        fn load(&self, offset: usize) -> u32;
+        /// One write of the word at byte `offset`.
+        fn store(&self, offset: usize, value: u32);
+        /// One read of the byte register at byte `offset`, zero-extended.
+        fn load_byte(&self, offset: usize) -> u32;
+        /// One write of the byte register at byte `offset`: `value`'s low
+        /// byte.
+        fn store_byte(&self, offset: usize, value: u32);
         /// A second handle on the same placement, for the parts of a split.
         fn duplicate(&self) -> Self;
         /// The placement as a read-only handle, which it is copied into.
@@ -79,8 +80,10 @@ mod sealed {
 
     /// A placement's read-only handle; private to this crate.
     pub trait Reading: Copy {
-        /// The word at byte `offset` from the block's base.
-        fn word(&self, offset: usize) -> *const u32;
+        /// One read of the word at byte `offset` from the block's base.
+        fn load(&self, offset: usize) -> u32;
+        /// One read of the byte register at byte `offset`, zero-extended.
+        fn load_byte(&self, offset: usize) -> u32;
     }
 
     /// The word lists of the parts of one division; private to this crate.
@@ -89,6 +92,8 @@ mod sealed {
         type Parts<P: super::Placement, R: super::Registers>;
         /// Each part's owned, observed and trigger words.
         const WORDS: &'static [super::PartWords];
+        /// Each part's owned and observed byte registers.
+        const BYTES: &'static [super::PartBytes];
         /// Make the parts over `place`.
         fn parts<P: super::Placement, R: super::Registers>(place: P) -> Self::Parts<P, R>;
     }
@@ -111,7 +116,7 @@ mod sealed {
 /// fixed-register claim or an exclusive, extent-checked host borrow.
 struct DeviceWord(*mut u32);
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the two volatile operations on checked register words"
 )]
@@ -135,6 +140,52 @@ impl DeviceWord {
     }
 }
 
+/// One byte register: a narrow (8-bit) register the model lays inside a
+/// 32-bit word, reached by a byte access of its own, so no other byte of
+/// the word is read or written.
+struct DeviceByte(*mut u8);
+
+impl DeviceByte {
+    /// The byte at byte `offset` of the block whose word at a byte offset
+    /// `word` gives: its word's address, and the byte's place in it (the
+    /// chip and the host are little-endian).
+    #[inline(always)]
+    fn at(word: impl FnOnce(usize) -> *mut u32, offset: usize) -> Self {
+        Self(word(offset & !3).cast::<u8>().wrapping_add(offset & 3))
+    }
+}
+
+#[expect(
+    unsafe_code,
+    reason = "the two volatile operations on checked register bytes"
+)]
+impl DeviceByte {
+    #[inline(always)]
+    fn load(self) -> u32 {
+        // SAFETY: the private callers check this byte register is one their
+        // Block, Part or Reader lists: a byte it holds or observes (`BYTES`,
+        // `OWNED_BYTES`, `OBSERVED_BYTES`), or a byte another claimed block
+        // holds that it only reads (`OBSERVED_SHARED_BYTES`: a shared block's
+        // byte that reads without a side effect), as for a word
+        // (`DeviceWord::load`); a byte has no alignment to keep. Fixed bytes
+        // satisfy assume_owned's device-register promise, which a read of a
+        // shared block's byte keeps: the shared block's stores are whole-byte
+        // device writes outside Rust memory. Host bytes lie inside the live
+        // borrow of the host words, whose extent covers all three lists.
+        u32::from(unsafe { self.0.read_volatile() })
+    }
+
+    #[inline(always)]
+    fn store(self, value: u32) {
+        // SAFETY: only Block and Part writers call this, for byte registers
+        // they own, as for a word (`DeviceWord::store`): a shared block's
+        // store through `&self` writes a whole byte it lists, as a shared
+        // word store does. The value's low byte is the register's whole
+        // value.
+        unsafe { self.0.write_volatile(value.to_le_bytes()[0]) }
+    }
+}
+
 /// Where a register block lives: device registers at a fixed address
 /// ([`Fixed`]) or host memory ([`Host`]). Only this crate implements it.
 pub trait Placement: sealed::Sealed {}
@@ -148,12 +199,33 @@ pub struct Fixed<const BASE: usize> {
     _owner: PhantomData<()>,
 }
 
+/// The device word at byte `offset` from `BASE`.
+#[inline(always)]
+fn fixed_word<const BASE: usize>(offset: usize) -> *mut u32 {
+    core::ptr::with_exposed_provenance_mut(BASE.wrapping_add(offset))
+}
+
 impl<const BASE: usize> sealed::Sealed for Fixed<BASE> {
     type Reading = FixedReading<BASE>;
 
     #[inline(always)]
-    fn word(&self, offset: usize) -> *mut u32 {
-        core::ptr::with_exposed_provenance_mut(BASE.wrapping_add(offset))
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(fixed_word::<BASE>(offset)).load()
+    }
+
+    #[inline(always)]
+    fn store(&self, offset: usize, value: u32) {
+        DeviceWord(fixed_word::<BASE>(offset)).store(value);
+    }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(fixed_word::<BASE>, offset).load()
+    }
+
+    #[inline(always)]
+    fn store_byte(&self, offset: usize, value: u32) {
+        DeviceByte::at(fixed_word::<BASE>, offset).store(value);
     }
 
     fn duplicate(&self) -> Self {
@@ -174,8 +246,13 @@ pub struct FixedReading<const BASE: usize>;
 
 impl<const BASE: usize> sealed::Reading for FixedReading<BASE> {
     #[inline(always)]
-    fn word(&self, offset: usize) -> *const u32 {
-        core::ptr::with_exposed_provenance(BASE.wrapping_add(offset))
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(fixed_word::<BASE>(offset)).load()
+    }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(fixed_word::<BASE>, offset).load()
     }
 }
 
@@ -191,8 +268,23 @@ impl<'a> sealed::Sealed for Host<'a> {
     type Reading = HostReading<'a>;
 
     #[inline(always)]
-    fn word(&self, offset: usize) -> *mut u32 {
-        self.base.as_ptr().wrapping_add(offset / 4)
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(host_word(self.base, offset)).load()
+    }
+
+    #[inline(always)]
+    fn store(&self, offset: usize, value: u32) {
+        DeviceWord(host_word(self.base, offset)).store(value);
+    }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(|word| host_word(self.base, word), offset).load()
+    }
+
+    #[inline(always)]
+    fn store_byte(&self, offset: usize, value: u32) {
+        DeviceByte::at(|word| host_word(self.base, word), offset).store(value);
     }
 
     fn duplicate(&self) -> Self {
@@ -220,9 +312,20 @@ pub struct HostReading<'a> {
 
 impl sealed::Reading for HostReading<'_> {
     #[inline(always)]
-    fn word(&self, offset: usize) -> *const u32 {
-        self.base.as_ptr().wrapping_add(offset / 4)
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(host_word(self.base, offset)).load()
     }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(|word| host_word(self.base, word), offset).load()
+    }
+}
+
+/// The host word at byte `offset` from `base`.
+#[inline(always)]
+fn host_word(base: NonNull<u32>, offset: usize) -> *mut u32 {
+    base.as_ptr().wrapping_add(offset / 4)
 }
 
 impl Placement for Host<'_> {}
@@ -234,12 +337,27 @@ pub trait Registers {
     type Sharing: Sharing;
     /// The block's words.
     const WORDS: &'static [usize];
+    /// The block's byte registers, as byte offsets, strictly ascending: each
+    /// a narrow (8-bit) register inside a word no entry of `WORDS` names, so
+    /// no byte is reached both as itself and through its word.
+    const BYTES: &'static [usize] = &[];
+    /// Byte registers of a shared block at the same base that the block's
+    /// parts only read, strictly ascending: no claim of this block (the
+    /// shared block claims them), in no word `WORDS` names and none of
+    /// `BYTES`. A placement's extent covers them.
+    const OBSERVED_SHARED_BYTES: &'static [usize] = &[];
 }
 
 /// The sealed sharing policy of a register block.
 pub trait Sharing: sealed::Sharing {}
 
 /// Sharing policies of generated register-word lists.
+mod volatile;
+pub use volatile::{read_volatile, write_volatile};
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod hook;
+
 pub mod sharing {
     use core::{cell::Cell, marker::PhantomData};
 
@@ -307,10 +425,19 @@ pub trait Claim: sealed::Claimed {}
 impl<const BASE: usize, R: Registers> sealed::Claimed for Block<Fixed<BASE>, R> {
     fn claimed(_promise: &sealed::Promise) -> Self {
         const {
-            if !(BASE.is_multiple_of(4) && !R::WORDS.is_empty() && ascending(R::WORDS)) {
+            if !(BASE.is_multiple_of(4)
+                && !(R::WORDS.is_empty() && R::BYTES.is_empty())
+                && ascending(R::WORDS))
+            {
                 panic!("a claimed block lists word-aligned words, strictly ascending");
             };
-            if !(match end(R::WORDS) {
+            if !(bytes_apart(R::BYTES, R::WORDS)) {
+                panic!("a block's bytes ascend and lie in no word it lists");
+            };
+            if !(shared_bytes_apart::<R>()) {
+                panic!("a block's observed shared bytes ascend and are none of its words or bytes");
+            };
+            if !(match block_end::<R>() {
                 Some(end) => BASE.checked_add(end).is_some(),
                 None => false,
             }) {
@@ -371,7 +498,7 @@ tuple_claims!(A, B, C, D, E, F, G, H);
 /// A hart-local word (each hart reaches its own copy at one address) is
 /// listed once per hart, and the block listing hart `h`'s copy is accessed
 /// only on hart `h`.
-#[allow(unsafe_code, reason = "the caller promises exclusive registers")]
+#[expect(unsafe_code, reason = "the caller promises exclusive registers")]
 pub unsafe fn assume_owned<C: Claim>() -> C {
     C::claimed(&sealed::Promise(()))
 }
@@ -406,7 +533,13 @@ impl<'a, R: Registers> Block<Host<'a>, R> {
             if !(ascending(R::WORDS)) {
                 panic!("a block lists word-aligned words, strictly ascending");
             };
-            match end(R::WORDS) {
+            if !(bytes_apart(R::BYTES, R::WORDS)) {
+                panic!("a block's bytes ascend and lie in no word it lists");
+            };
+            if !(shared_bytes_apart::<R>()) {
+                panic!("a block's observed shared bytes ascend and are none of its words or bytes");
+            };
+            match block_end::<R>() {
                 Some(end) => end,
                 None => panic!("a block's words lie inside the address space"),
             }
@@ -447,13 +580,50 @@ const fn ascending(mut list: &[usize]) -> bool {
     true
 }
 
-/// The byte just past the last word of an ascending `list`.
+/// Whether `bytes` ascend strictly and none lies in a word of `words`.
+const fn bytes_apart(mut bytes: &[usize], words: &[usize]) -> bool {
+    let mut previous: Option<usize> = None;
+    while let [byte, rest @ ..] = bytes {
+        if let Some(previous) = previous
+            && *byte <= previous
+        {
+            return false;
+        }
+        if listed(words, *byte & !3) {
+            return false;
+        }
+        previous = Some(*byte);
+        bytes = rest;
+    }
+    true
+}
+
+/// Whether `R`'s observed shared bytes ascend strictly, lie in no word it
+/// lists and are none of its own bytes.
+const fn shared_bytes_apart<R: Registers>() -> bool {
+    bytes_apart(R::OBSERVED_SHARED_BYTES, R::WORDS) && disjoint(R::OBSERVED_SHARED_BYTES, R::BYTES)
+}
+
+/// The byte just past `R`'s last word, byte register or observed shared
+/// byte: the extent a placement of the block covers.
+const fn block_end<R: Registers>() -> Option<usize> {
+    match (end(R::WORDS), end(R::BYTES), end(R::OBSERVED_SHARED_BYTES)) {
+        (Some(words), Some(bytes), Some(shared)) => {
+            let own = if words > bytes { words } else { bytes };
+            Some(if own > shared { own } else { shared })
+        }
+        _ => None,
+    }
+}
+
+/// The byte just past the word that holds the last entry of an ascending
+/// `list`: a word's offset, or a byte register's inside its word.
 ///
 /// It is evaluated only at compile time: a list whose last word ends past
 /// the address space fails the evaluation instead of wrapping.
 const fn end(list: &[usize]) -> Option<usize> {
     match list.last() {
-        Some(last) => last.checked_add(4),
+        Some(last) => (*last & !3).checked_add(4),
         None => Some(0),
     }
 }
@@ -507,7 +677,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists the word");
             }
         };
-        DeviceWord(self.place.word(OFFSET)).load()
+        self.place.load(OFFSET)
     }
 
     /// One volatile write of the whole word at byte `OFFSET`.
@@ -518,7 +688,67 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists the word");
             }
         };
-        DeviceWord(self.place.word(OFFSET)).store(value)
+        self.place.store(OFFSET, value)
+    }
+
+    /// One volatile read of the byte register at byte `OFFSET`, zero-extended:
+    /// a byte the block holds, or one of a shared block it observes.
+    #[inline(always)]
+    pub fn read_byte<const OFFSET: usize>(&self) -> u32 {
+        const {
+            if !(listed(R::BYTES, OFFSET) || listed(R::OBSERVED_SHARED_BYTES, OFFSET)) {
+                panic!("the block lists the byte");
+            }
+        };
+        self.place.load_byte(OFFSET)
+    }
+
+    /// One volatile write of the byte register at byte `OFFSET`: `value`'s
+    /// low byte.
+    #[inline(always)]
+    pub fn write_byte<const OFFSET: usize>(&mut self, value: u32) {
+        const {
+            if !(listed(R::BYTES, OFFSET)) {
+                panic!("the block lists the byte");
+            }
+        };
+        self.place.store_byte(OFFSET, value)
+    }
+
+    /// One volatile read of element `index` of the byte-register array at
+    /// `OFFSET`, zero-extended: bytes the block holds, or of a shared block
+    /// it observes.
+    #[inline(always)]
+    pub fn read_byte_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
+        &self,
+        index: Index<COUNT>,
+    ) -> u32 {
+        const {
+            if !(array_listed(R::BYTES, OFFSET, STRIDE, COUNT)
+                || array_listed(R::OBSERVED_SHARED_BYTES, OFFSET, STRIDE, COUNT))
+            {
+                panic!("the block lists every element");
+            };
+        };
+        self.place
+            .load_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
+    }
+
+    /// One volatile write of element `index` of the byte-register array at
+    /// `OFFSET`: `value`'s low byte.
+    #[inline(always)]
+    pub fn write_byte_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
+        &mut self,
+        index: Index<COUNT>,
+        value: u32,
+    ) {
+        const {
+            if !(array_listed(R::BYTES, OFFSET, STRIDE, COUNT)) {
+                panic!("the block lists every element");
+            };
+        };
+        self.place
+            .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
     /// One volatile read of element `index` of the word array at `OFFSET`.
@@ -532,11 +762,8 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists every element");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .load()
+        self.place
+            .load(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
     }
 
     /// One volatile write of element `index` of the word array at `OFFSET`.
@@ -551,11 +778,8 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists every element");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .store(value)
+        self.place
+            .store(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
     /// Divide the block into a part owning `A`'s words and one owning `B`'s.
@@ -587,6 +811,15 @@ impl<P: Placement, R: Registers> Block<P, R> {
                     "a shared trigger word is owned by no part and its parts' bits are disjoint"
                 );
             };
+            if !(bytes_listed(R::BYTES, D::BYTES)) {
+                panic!("the block lists every byte register of its parts");
+            };
+            if !(owned_bytes_disjoint(D::BYTES)) {
+                panic!("the parts of a block own disjoint byte registers");
+            };
+            if !(shared_bytes_listed(R::OBSERVED_SHARED_BYTES, D::BYTES)) {
+                panic!("the block lists every observed shared byte of its parts");
+            };
         };
         D::parts(self.place)
     }
@@ -597,6 +830,12 @@ impl<P: Placement, R: Registers> Block<P, R> {
         const {
             if !(all_listed(W::OWNED, R::WORDS) && all_listed(W::OBSERVED, R::WORDS)) {
                 panic!("the block lists every word of its reader");
+            };
+            if !(all_listed(W::OWNED_BYTES, R::BYTES) && all_listed(W::OBSERVED_BYTES, R::BYTES)) {
+                panic!("the block lists every byte register of its reader");
+            };
+            if !(all_listed(W::OBSERVED_SHARED_BYTES, R::OBSERVED_SHARED_BYTES)) {
+                panic!("the block lists every observed shared byte of its reader");
             };
         };
         Reader {
@@ -610,6 +849,10 @@ impl<P: Placement, R: Registers> Block<P, R> {
 /// shared write-trigger words with the part's bits.
 pub type PartWords = (&'static [usize], &'static [usize], &'static [(usize, u32)]);
 
+/// One part's byte-register lists, as a division checks them: owned and
+/// observed byte registers, and observed bytes of a shared block.
+pub type PartBytes = (&'static [usize], &'static [usize], &'static [usize]);
+
 /// The parts one [`Block::divide`] makes: a tuple of two to four [`Words`].
 pub trait Division: sealed::Divides {}
 
@@ -619,8 +862,10 @@ macro_rules! divisions {
             type Parts<P: Placement, R: Registers> = ($(Part<P, R, $part>,)+);
             const WORDS: &'static [PartWords] =
                 &[$(($part::OWNED, $part::OBSERVED, $part::TRIGGERS)),+];
+            const BYTES: &'static [PartBytes] =
+                &[$(($part::OWNED_BYTES, $part::OBSERVED_BYTES, $part::OBSERVED_SHARED_BYTES)),+];
 
-            #[allow(non_snake_case, reason = "one binding per part type")]
+            #[expect(non_snake_case, reason = "one binding per part type")]
             fn parts<P: Placement, R: Registers>(place: P) -> Self::Parts<P, R> {
                 $(let $part = Part {
                     place: place.duplicate(),
@@ -653,6 +898,43 @@ const fn parts_listed(block: &[usize], mut parts: &[PartWords]) -> bool {
                 return false;
             }
             list = others;
+        }
+        parts = rest;
+    }
+    true
+}
+
+/// Whether `block` lists every owned and observed byte register of `parts`.
+const fn bytes_listed(block: &[usize], mut parts: &[PartBytes]) -> bool {
+    while let [(owned, observed, _), rest @ ..] = parts {
+        if !all_listed(owned, block) || !all_listed(observed, block) {
+            return false;
+        }
+        parts = rest;
+    }
+    true
+}
+
+/// Whether no two of `parts` own the same byte register.
+const fn owned_bytes_disjoint(mut parts: &[PartBytes]) -> bool {
+    while let [(owned, ..), rest @ ..] = parts {
+        let mut others = rest;
+        while let [(other, ..), more @ ..] = others {
+            if !disjoint(owned, other) {
+                return false;
+            }
+            others = more;
+        }
+        parts = rest;
+    }
+    true
+}
+
+/// Whether `block` lists every observed shared byte of `parts`.
+const fn shared_bytes_listed(block: &[usize], mut parts: &[PartBytes]) -> bool {
+    while let [(_, _, shared), rest @ ..] = parts {
+        if !all_listed(shared, block) {
+            return false;
         }
         parts = rest;
     }
@@ -736,7 +1018,29 @@ impl<P: Placement, R: SharedRegisters> Block<P, R> {
                 panic!("the block lists the word");
             }
         };
-        DeviceWord(self.place.word(OFFSET)).store(value)
+        self.place.store(OFFSET, value)
+    }
+
+    /// One volatile store of element `index` of the byte-register array at
+    /// `OFFSET`, through a shared borrow: `value`'s low byte, the whole
+    /// byte, reading nothing back.
+    #[inline(always)]
+    pub fn write_byte_shared_indexed<
+        const OFFSET: usize,
+        const STRIDE: usize,
+        const COUNT: usize,
+    >(
+        &self,
+        index: Index<COUNT>,
+        value: u32,
+    ) {
+        const {
+            if !(array_listed(R::BYTES, OFFSET, STRIDE, COUNT)) {
+                panic!("the block lists every element");
+            };
+        };
+        self.place
+            .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 }
 
@@ -776,7 +1080,7 @@ impl<'a, R: Registers> Block<Host<'a>, R> {
     /// checked to lie over the same memory; parts of two blocks are refused
     /// and returned. Together they own every word of the block, checked at
     /// compile time.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the refusal returns both parts unchanged"
     )]
@@ -831,6 +1135,83 @@ pub trait Words {
     /// word whose written one starts an action and whose written zero does
     /// nothing, so each part stores its own bits with zero in every other.
     const TRIGGERS: &'static [(usize, u32)] = &[];
+    /// The byte registers the part reads and writes; no other part owns
+    /// them.
+    const OWNED_BYTES: &'static [usize] = &[];
+    /// The byte registers the part only reads.
+    const OBSERVED_BYTES: &'static [usize] = &[];
+    /// Byte registers a shared block at the same base holds, which the
+    /// part only reads (each reads without a side effect); its block lists
+    /// them in [`Registers::OBSERVED_SHARED_BYTES`]. The part never writes
+    /// one:
+    ///
+    /// ```
+    /// use oer_portable_bounded::Index;
+    /// use oer_portable_mmio::{Block, Host, Part, Registers, Words};
+    /// // A line's other bytes; a shared block holds its pending bytes.
+    /// struct Lines;
+    /// impl Registers for Lines {
+    ///     type Sharing = oer_portable_mmio::sharing::Owned;
+    ///     const WORDS: &'static [usize] = &[];
+    ///     const BYTES: &'static [usize] = &[1, 5];
+    ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// struct Router;
+    /// impl Words for Router {
+    ///     const OWNED: &'static [usize] = &[];
+    ///     const OBSERVED: &'static [usize] = &[];
+    ///     const OWNED_BYTES: &'static [usize] = &[1, 5];
+    ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// struct Observer;
+    /// impl Words for Observer {
+    ///     const OWNED: &'static [usize] = &[];
+    ///     const OBSERVED: &'static [usize] = &[];
+    ///     const OBSERVED_BYTES: &'static [usize] = &[1, 5];
+    ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// let mut memory = [0_u32; 2];
+    /// let block = Block::<Host<'_>, Lines>::host(&mut memory).unwrap();
+    /// let (mut router, observer) = block.split::<Router, Observer>();
+    /// // It reads a pending byte it observes and writes a byte it owns.
+    /// let pending = router.read_byte_indexed::<0, 4, 2>(Index::constant::<1>());
+    /// router.write_byte_indexed::<1, 4, 2>(Index::constant::<1>(), 1);
+    /// assert_eq!(pending | observer.read_byte::<4>(), 0);
+    /// ```
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_portable_bounded::Index;
+    /// use oer_portable_mmio::{Block, Host, Part, Registers, Words};
+    /// // A line's other bytes; a shared block holds its pending bytes.
+    /// struct Lines;
+    /// impl Registers for Lines {
+    ///     type Sharing = oer_portable_mmio::sharing::Owned;
+    ///     const WORDS: &'static [usize] = &[];
+    ///     const BYTES: &'static [usize] = &[1, 5];
+    ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// struct Router;
+    /// impl Words for Router {
+    ///     const OWNED: &'static [usize] = &[];
+    ///     const OBSERVED: &'static [usize] = &[];
+    ///     const OWNED_BYTES: &'static [usize] = &[1, 5];
+    ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// struct Observer;
+    /// impl Words for Observer {
+    ///     const OWNED: &'static [usize] = &[];
+    ///     const OBSERVED: &'static [usize] = &[];
+    ///     const OBSERVED_BYTES: &'static [usize] = &[1, 5];
+    ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// let mut memory = [0_u32; 2];
+    /// let block = Block::<Host<'_>, Lines>::host(&mut memory).unwrap();
+    /// let (mut router, observer) = block.split::<Router, Observer>();
+    /// // A pending byte is the shared block's: the part only reads it.
+    /// router.write_byte_indexed::<0, 4, 2>(Index::constant::<1>(), 1);
+    /// # let _ = observer;
+    /// ```
+    const OBSERVED_SHARED_BYTES: &'static [usize] = &[];
 }
 
 const fn contains(mut list: &[usize], word: usize) -> bool {
@@ -881,7 +1262,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part reads only the words it owns or observes");
             };
         };
-        DeviceWord(self.place.word(OFFSET)).load()
+        self.place.load(OFFSET)
     }
 
     /// One volatile write of a word the part owns.
@@ -892,7 +1273,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part writes only the words it owns");
             };
         };
-        DeviceWord(self.place.word(OFFSET)).store(value)
+        self.place.store(OFFSET, value)
     }
 
     /// One volatile read of an array element the part owns or observes.
@@ -908,11 +1289,8 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part reads only the arrays it owns or observes");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .load()
+        self.place
+            .load(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
     }
 
     /// One volatile write of an array element the part owns.
@@ -927,11 +1305,71 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part writes only the arrays it owns");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .store(value)
+        self.place
+            .store(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
+    }
+
+    /// One volatile read of a byte register the part owns or observes,
+    /// zero-extended.
+    #[inline(always)]
+    pub fn read_byte<const OFFSET: usize>(&self) -> u32 {
+        const {
+            if !(contains(W::OWNED_BYTES, OFFSET)
+                || contains(W::OBSERVED_BYTES, OFFSET)
+                || contains(W::OBSERVED_SHARED_BYTES, OFFSET))
+            {
+                panic!("a part reads only the bytes it owns or observes");
+            };
+        };
+        self.place.load_byte(OFFSET)
+    }
+
+    /// One volatile write of a byte register the part owns: `value`'s low
+    /// byte.
+    #[inline(always)]
+    pub fn write_byte<const OFFSET: usize>(&mut self, value: u32) {
+        const {
+            if !(contains(W::OWNED_BYTES, OFFSET)) {
+                panic!("a part writes only the bytes it owns");
+            };
+        };
+        self.place.store_byte(OFFSET, value)
+    }
+
+    /// One volatile read of an element of a byte-register array the part
+    /// owns or observes, zero-extended.
+    #[inline(always)]
+    pub fn read_byte_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
+        &self,
+        index: Index<COUNT>,
+    ) -> u32 {
+        const {
+            if !(array_listed(W::OWNED_BYTES, OFFSET, STRIDE, COUNT)
+                || array_listed(W::OBSERVED_BYTES, OFFSET, STRIDE, COUNT)
+                || array_listed(W::OBSERVED_SHARED_BYTES, OFFSET, STRIDE, COUNT))
+            {
+                panic!("a part reads only the arrays it owns or observes");
+            };
+        };
+        self.place
+            .load_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
+    }
+
+    /// One volatile write of an element of a byte-register array the part
+    /// owns: `value`'s low byte.
+    #[inline(always)]
+    pub fn write_byte_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
+        &mut self,
+        index: Index<COUNT>,
+        value: u32,
+    ) {
+        const {
+            if !(array_listed(W::OWNED_BYTES, OFFSET, STRIDE, COUNT)) {
+                panic!("a part writes only the arrays it owns");
+            };
+        };
+        self.place
+            .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
     /// One volatile store of the part's bits of the shared write-trigger
@@ -946,7 +1384,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
             };
             mask
         };
-        DeviceWord(self.place.word(OFFSET)).store(value & mask)
+        self.place.store(OFFSET, value & mask)
     }
 
     /// The part as a [`Reader`] of the words it owns and observes, giving
@@ -1004,7 +1442,43 @@ impl<P: Placement, R: Registers, W: Words> Reader<P, R, W> {
                 panic!("a reader reads only the words it lists");
             };
         };
-        DeviceWord(sealed::Reading::word(&self.place, OFFSET).cast_mut()).load()
+        sealed::Reading::load(&self.place, OFFSET)
+    }
+
+    /// One volatile read of a byte register the reader lists,
+    /// zero-extended.
+    #[inline(always)]
+    pub fn read_byte<const OFFSET: usize>(&self) -> u32 {
+        const {
+            if !(contains(W::OWNED_BYTES, OFFSET)
+                || contains(W::OBSERVED_BYTES, OFFSET)
+                || contains(W::OBSERVED_SHARED_BYTES, OFFSET))
+            {
+                panic!("a reader reads only the bytes it lists");
+            };
+        };
+        sealed::Reading::load_byte(&self.place, OFFSET)
+    }
+
+    /// One volatile read of an element of a byte-register array the reader
+    /// lists, zero-extended.
+    #[inline(always)]
+    pub fn read_byte_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
+        &self,
+        index: Index<COUNT>,
+    ) -> u32 {
+        const {
+            if !(array_listed(W::OWNED_BYTES, OFFSET, STRIDE, COUNT)
+                || array_listed(W::OBSERVED_BYTES, OFFSET, STRIDE, COUNT)
+                || array_listed(W::OBSERVED_SHARED_BYTES, OFFSET, STRIDE, COUNT))
+            {
+                panic!("a reader reads only the arrays it lists");
+            };
+        };
+        sealed::Reading::load_byte(
+            &self.place,
+            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
+        )
     }
 
     /// One volatile read of an array element the reader lists.
@@ -1020,14 +1494,10 @@ impl<P: Placement, R: Registers, W: Words> Reader<P, R, W> {
                 panic!("a reader reads only the arrays it lists");
             };
         };
-        DeviceWord(
-            sealed::Reading::word(
-                &self.place,
-                OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
-            )
-            .cast_mut(),
+        sealed::Reading::load(
+            &self.place,
+            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
         )
-        .load()
     }
 }
 
@@ -1066,14 +1536,22 @@ pub mod check {
         true
     }
 
-    /// Whether no two of `blocks` (each a base address and its ascending
-    /// word offsets) list the same absolute word.
-    pub const fn disjoint_blocks(blocks: &[(usize, &[usize])]) -> bool {
+    /// One claimed block, as the claims' check reads it: its base address,
+    /// its ascending word offsets and its ascending byte-register offsets.
+    pub type Claimed = (usize, &'static [usize], &'static [usize]);
+
+    /// Whether no two of `blocks` claim one absolute place: no word both
+    /// list, no byte register both list, and no word one lists that holds a
+    /// byte register the other lists. Two blocks share a word only as
+    /// disjoint byte registers of it. A byte a block only observes of a
+    /// shared block ([`Registers::OBSERVED_SHARED_BYTES`](super::Registers))
+    /// is no claim: its shared block lists it.
+    pub const fn disjoint_blocks(blocks: &[Claimed]) -> bool {
         let mut rest = blocks;
         while let [first, others @ ..] = rest {
             let mut tail = others;
             while let [second, more @ ..] = tail {
-                if !disjoint_words(*first, *second) {
+                if !disjoint_claims(*first, *second) {
                     return false;
                 }
                 tail = more;
@@ -1083,16 +1561,65 @@ pub mod check {
         true
     }
 
-    /// Whether two blocks' ascending word lists share no absolute word.
-    const fn disjoint_words(
-        (first_base, first): (usize, &[usize]),
-        (second_base, second): (usize, &[usize]),
+    /// Whether two claimed blocks claim no common place.
+    const fn disjoint_claims(
+        (first_base, first_words, first_bytes): Claimed,
+        (second_base, second_words, second_bytes): Claimed,
     ) -> bool {
-        let (mut left, mut right) = (first, second);
+        disjoint_places(
+            first_base,
+            first_words,
+            second_base,
+            second_words,
+            Place::Same,
+        ) && disjoint_places(
+            first_base,
+            first_bytes,
+            second_base,
+            second_bytes,
+            Place::Same,
+        ) && disjoint_places(
+            first_base,
+            first_words,
+            second_base,
+            second_bytes,
+            Place::Word,
+        ) && disjoint_places(
+            second_base,
+            second_words,
+            first_base,
+            first_bytes,
+            Place::Word,
+        )
+    }
+
+    /// How two places compare in [`disjoint_places`].
+    #[derive(Clone, Copy)]
+    enum Place {
+        /// Two words, or two bytes: the same absolute offset.
+        Same,
+        /// A word and a byte: the byte lies inside the word.
+        Word,
+    }
+
+    /// Whether no place of the ascending `left` (at `left_base`) meets one
+    /// of the ascending `right` (at `right_base`), as `place` compares them:
+    /// with [`Place::Word`], `right`'s bytes are compared by their words.
+    const fn disjoint_places(
+        left_base: usize,
+        left: &[usize],
+        right_base: usize,
+        right: &[usize],
+        place: Place,
+    ) -> bool {
+        let (mut left, mut right) = (left, right);
         while let ([a, left_rest @ ..], [b, right_rest @ ..]) = (left, right) {
-            let (Some(a), Some(b)) = (first_base.checked_add(*a), second_base.checked_add(*b))
-            else {
+            let (Some(a), Some(b)) = (left_base.checked_add(*a), right_base.checked_add(*b)) else {
                 return false;
+            };
+            let b = match place {
+                Place::Same => b,
+                Place::Word => b & !3,
             };
             if a == b {
                 return false;
@@ -1107,116 +1634,12 @@ pub mod check {
     }
 }
 
-/// An index below `COUNT`: an element of a register array.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct Index<const COUNT: usize>(usize);
-
-/// An index outside its array.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct IndexError {
-    /// The refused index.
-    pub index: usize,
-    /// The array's element count.
-    pub count: usize,
-}
-
-impl<const COUNT: usize> Index<COUNT> {
-    /// The index `index`, if it is below `COUNT`.
-    pub const fn new(index: usize) -> Result<Self, IndexError> {
-        if index < COUNT {
-            Ok(Self(index))
-        } else {
-            Err(IndexError {
-                index,
-                count: COUNT,
-            })
-        }
-    }
-
-    /// The index `I`, checked at compile time.
-    pub const fn constant<const I: usize>() -> Self {
-        const {
-            if !(I < COUNT) {
-                panic!("the index lies inside the array");
-            }
-        };
-        Self(I)
-    }
-
-    /// The index as a number below `COUNT`.
-    pub const fn get(self) -> usize {
-        self.0
-    }
-}
-
 /// A command start refused, writing nothing: a self-clearing bit of the
 /// command register still reads one, and a start would write zero over it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CommandBusy {
     /// The register's self-clearing bits that read one: what still runs.
     pub running: u32,
-}
-
-/// An unsigned value of exactly `WIDTH` bits: a field without a narrower
-/// domain.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct Bits<const WIDTH: u32>(u32);
-
-/// A value wider than its field.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ValueError {
-    /// The refused value.
-    pub value: u32,
-    /// The field's width in bits.
-    pub width: u32,
-}
-
-impl<const WIDTH: u32> Bits<WIDTH> {
-    /// The largest value.
-    pub const MAX: u32 = const {
-        if !(WIDTH >= 1 && WIDTH <= 32) {
-            panic!("a field is 1 to 32 bits wide");
-        };
-        u32::MAX.wrapping_shr(32_u32.wrapping_sub(WIDTH))
-    };
-
-    /// The value `value`, if it fits `WIDTH` bits.
-    pub const fn new(value: u32) -> Result<Self, ValueError> {
-        if value <= Self::MAX {
-            Ok(Self(value))
-        } else {
-            Err(ValueError {
-                value,
-                width: WIDTH,
-            })
-        }
-    }
-
-    /// The value `V`, checked at compile time.
-    pub const fn constant<const V: u32>() -> Self {
-        const {
-            if !(V <= Self::MAX) {
-                panic!("the value fits the field");
-            }
-        };
-        Self(V)
-    }
-
-    /// The low `WIDTH` bits of `value`: a field read back from its register.
-    pub const fn truncate(value: u32) -> Self {
-        Self(value & Self::MAX)
-    }
-
-    /// The value.
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
-
-impl<const WIDTH: u32> From<Bits<WIDTH>> for u32 {
-    fn from(bits: Bits<WIDTH>) -> Self {
-        bits.0
-    }
 }
 
 #[cfg(test)]

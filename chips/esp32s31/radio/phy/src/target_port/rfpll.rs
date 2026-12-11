@@ -2,8 +2,8 @@
 //!
 //! These entries require an already exclusive PHY borrow. They do not stop
 //! radio traffic, acquire a coex grant, or commit a tracking temperature.
-//! `maintain` includes the current frequency-control entry and restoration;
-//! `search` and `correct` are children requiring that boundary from the caller.
+//! [`envelope`] is the frequency-control entry and restoration around a
+//! correction, which the tracking's executor runs between them.
 //! Runtime execution polls I2C directly. The cooperative engine advances bus
 //! commands while no peer or poll guard requires a yield, retaining partial
 //! reads and masked writes between polls. It measures the
@@ -11,114 +11,18 @@
 //! supplies only any remaining settle. Memory entries retain a whole read/write.
 //! The entry settle remains 2 µs; direct I2C keeps its named 20-µs settle.
 
-#![allow(
-    private_bounds,
-    reason = "probe entries use the closed transport engine routes"
-)]
-
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use crate::{
-    analog::frequency::PhyFrequencyCapMemoryExternalBinding,
     executor::wait::PhyShortDelay,
     target_executor::PhyTargetPortError,
-    tracking::rfpll::{self, search::Action},
+    tracking::rfpll::{self},
 };
-
-/// Run the bounded search while retaining the caller's exclusive PHY borrow.
-/// A hardware failure leaves that borrow with the caller for fault containment;
-/// this entry does not imply that normal RF operation may resume.
-#[cfg(test)]
-pub async fn search<D: PhyShortDelay, C: oer_portable_cooperate::CooperativeTimer>(
-    clock: &C,
-    registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-) -> Result<rfpll::search::Outcome, PhyTargetPortError> {
-    use crate::executor::step::{Job, drive, rfpll::Cursor};
-    let mut search = rfpll::search::Search::new();
-    {
-        let mut job = Job::rfpll(Cursor::Search(&mut search), clock.now())
-            .map_err(super::step::port_error)?;
-        drive::<D, _, _>(&mut job, registers, clock, None, None, None)
-            .await
-            .map_err(super::step::port_error)?;
-    }
-    match search.action() {
-        Action::Complete(outcome) => Ok(outcome),
-        _ => Err(PhyTargetPortError::UnexpectedBinding),
-    }
-}
-
-/// Search, update every frequency-memory entry when the measured delta is
-/// nonzero, and restore the current channel index before returning success.
-#[cfg(test)]
-pub async fn correct<D: PhyShortDelay, C: oer_portable_cooperate::CooperativeTimer>(
-    clock: &C,
-    registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-    current_channel: u16,
-) -> Result<rfpll::Outcome, PhyTargetPortError> {
-    use crate::executor::step::{Job, drive, rfpll::Cursor};
-    let mut correction = rfpll::Correction::new(current_channel);
-    {
-        let mut job = Job::rfpll(Cursor::Correction(&mut correction), clock.now())
-            .map_err(super::step::port_error)?;
-        drive::<D, _, _>(&mut job, registers, clock, None, None, None)
-            .await
-            .map_err(super::step::port_error)?;
-    }
-    match correction.action() {
-        rfpll::Action::Complete(outcome) => Ok(outcome),
-        _ => Err(PhyTargetPortError::UnexpectedBinding),
-    }
-}
-
-/// Execute the current frequency-control envelope and measured correction.
-///
-/// The caller must already have stopped all RF clients and excluded hardware
-/// channel changes. Once started this future must run to its terminal result;
-/// a cancelled or failed transaction does not authorize normal RF operation.
-/// In particular, failure does not blindly re-enable hardware frequency changes.
-/// The caller retains the physical owner for fault containment.
-///
-/// Current `phy_dis_hw_set_freq_new` selects baseband mode two, delays two
-/// microseconds and observes the SDM counter and I2C-number word. Its paired
-/// enable selects mode zero. These are different from the ROM's frequency-
-/// disable bit; the existing typed baseband-mode accessor implements the new
-/// operations without duplicating the physical register's identity.
-#[cfg(test)]
-pub async fn maintain<D: PhyShortDelay, C: oer_portable_cooperate::CooperativeTimer>(
-    clock: &C,
-    registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-    current_channel: u16,
-) -> Result<rfpll::Outcome, PhyTargetPortError> {
-    let outcome = track::<D, _>(
-        clock,
-        registers,
-        rfpll::thermal::Request {
-            current_temperature: 0,
-            reference_temperature: 0,
-            current_channel,
-            threshold_override: Some(0),
-        },
-    )
-    .await?;
-    outcome
-        .correction
-        .ok_or(PhyTargetPortError::UnexpectedBinding)
-}
-
-#[inline(always)]
-pub(crate) fn complete_memory(
-    registers: &mut impl SharedPhyAccess,
-    action: crate::analog::frequency::PhyFrequencyCapMemoryAction,
-) -> Result<crate::analog::frequency::PhyFrequencyCapMemoryCompletion, PhyTargetPortError> {
-    let binding = PhyFrequencyCapMemoryExternalBinding::lower(action)
-        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    Ok(binding.execute_target(registers))
-}
 
 /// Synchronous entry/restoration around the sole correction await. It never
 /// executes a correction action or constructs an always-ready child future.
-pub(super) fn envelope<D: PhyShortDelay>(
+pub(super) fn envelope<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
+    counter: &K,
     child: &mut rfpll::thermal::Transition,
     registers: &mut impl SharedPhyAccess,
     grant: &mut impl super::PhyGrantProtectPort,
@@ -135,13 +39,14 @@ pub(super) fn envelope<D: PhyShortDelay>(
                 Completion::GrantProtectSet { enabled }
             }
             Action::SelectSoftwareControl => {
-                frequency::set_baseband_mode(registers, frequency::BasebandMode::Calibration);
+                frequency::set_baseband_mode(
+                    registers,
+                    oer_chips_esp32s31_hal::types::BasebandMode::Calibration,
+                );
                 Completion::SoftwareControlSelected
             }
             Action::Settle => {
-                if !D::settle_micros(2) {
-                    return Err(PhyTargetPortError::HardwareCapabilityUnavailable);
-                }
+                D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
                 Completion::Settled
             }
             Action::ObserveBoundary => {
@@ -149,7 +54,10 @@ pub(super) fn envelope<D: PhyShortDelay>(
                 Completion::BoundaryObserved
             }
             Action::RestoreHardwareControl => {
-                frequency::set_baseband_mode(registers, frequency::BasebandMode::Idle);
+                frequency::set_baseband_mode(
+                    registers,
+                    oer_chips_esp32s31_hal::types::BasebandMode::Idle,
+                );
                 Completion::HardwareControlRestored
             }
         };
@@ -157,85 +65,6 @@ pub(super) fn envelope<D: PhyShortDelay>(
             observer.tracking_operation(operation, event);
         }
         child
-            .advance(completion)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    }
-}
-
-/// Execute an admitted thermal transaction, retaining exclusive access across
-/// all waits. Success is available only after restoration (or a hardware-free
-/// skip). Error or cancellation requires the caller to contain the failed epoch.
-#[cfg(test)]
-pub async fn track<D: PhyShortDelay, C: oer_portable_cooperate::CooperativeTimer>(
-    clock: &C,
-    registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-    request: rfpll::thermal::Request,
-) -> Result<rfpll::thermal::Outcome, PhyTargetPortError> {
-    let mut child = rfpll::thermal::Transition::new(request);
-    envelope::<D>(
-        &mut child,
-        registers,
-        &mut super::WeakPhyGrantProtect,
-        &mut super::NoopPhyTargetObserver,
-    )?;
-    if let Some(correction) = child.correction_mut() {
-        {
-            use crate::executor::step::{Job, drive, rfpll::Cursor};
-            let mut job = Job::rfpll(Cursor::Correction(correction), clock.now())
-                .map_err(super::step::port_error)?;
-            drive::<D, _, _>(&mut job, registers, clock, None, None, None)
-                .await
-                .map_err(super::step::port_error)?;
-        }
-        child
-            .finish_correction()
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-        envelope::<D>(
-            &mut child,
-            registers,
-            &mut super::WeakPhyGrantProtect,
-            &mut super::NoopPhyTargetObserver,
-        )?;
-    }
-    match child.action() {
-        rfpll::thermal::Action::Complete(outcome) => Ok(outcome),
-        _ => Err(PhyTargetPortError::UnexpectedBinding),
-    }
-}
-
-/// Program the synthesizer directly (`RfpllFrequencyTransition::new`, the
-/// `phy_set_rfpll_freq` path of crystal-duty, IQ and Bluetooth calibration)
-/// through the production target executor. The outer error is an executor
-/// failure; the inner one is the transition's own fail-closed outcome.
-#[cfg(test)]
-pub async fn program<D: PhyShortDelay>(
-    timer: &impl oer_portable_cooperate::CooperativeTimer,
-    registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-    request: crate::analog::rfpll::RfpllFrequencyRequest,
-) -> Result<
-    Result<
-        crate::analog::rfpll::RfpllFrequencyOutcome,
-        crate::analog::rfpll::RfpllFrequencyFailure,
-    >,
-    PhyTargetPortError,
-> {
-    use crate::analog::rfpll::{
-        RfpllFrequencyAction as I2cAction, RfpllFrequencyExternalBinding, RfpllFrequencyTransition,
-    };
-    let mut transition = RfpllFrequencyTransition::new(request);
-    loop {
-        let action = transition.action();
-        match action {
-            I2cAction::Complete(outcome) => return Ok(Ok(outcome)),
-            I2cAction::Failed(failure) => return Ok(Err(failure)),
-            _ => {}
-        }
-        let binding = RfpllFrequencyExternalBinding::lower(action)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-        let completion = super::TargetCompleter::<D, _>::new(timer)
-            .complete_rfpll(binding, registers)
-            .await?;
-        transition
             .advance(completion)
             .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
     }

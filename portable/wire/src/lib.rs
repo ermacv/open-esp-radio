@@ -1,16 +1,16 @@
+#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::host_endian_bytes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 
 //! Allocation-free wire fields and byte cursors shared by radio protocols.
@@ -19,6 +19,7 @@
 //! integer represented in the declared byte order. Setters reject values that
 //! do not fit and retain every other bit, including reserved bits.
 
+mod code;
 mod value;
 pub use value::{PrefixLength, U8, U16, U32, U64};
 
@@ -60,10 +61,87 @@ pub enum Error {
 /// can follow the raw type, as `(from_raw, raw)`. Numeric and enum setters return
 /// `Result<Self, Error>`; a boolean setter is infallible. Parenthesized integer
 /// types, such as `(u16)`, return a width-proved [`U16`] from the getter and
-/// take that same type in an infallible setter. Invalid declarations
-/// (range, type width, byte order, implicit overlap) fail at compile time.
+/// take that same type in an infallible setter; such a field is narrower
+/// than its type. A field that is its type's whole width is written in
+/// braces, such as `{u16}`: its getter returns the primitive and its
+/// infallible setter takes it, and it builds only at exactly that width.
+///
+/// A closed enum names its width, as `enum Policy: u8 [1] { Delayed = 0,
+/// Immediate = 1 }`, and every value of that width exactly once: it has no
+/// `Reserved`, its `from_encoding` takes the width-proved value and is total,
+/// and its `encoding` returns one. As a parenthesized field of exactly its
+/// width, `(Policy)`, its getter and its setter are both infallible.
+///
+/// Invalid declarations (range, type width, byte order, implicit overlap, a
+/// closed enum's missing, repeated or too wide value, a field of another
+/// width than its closed enum) fail at compile time.
 #[macro_export]
 macro_rules! bitfield {
+    ($(#[$meta:meta])* $vis:vis enum $name:ident : $raw:ident [$width:literal] {
+        $($(#[$variant_meta:meta])* $variant:ident = $value:literal),+ $(,)?
+    }) => {
+        const _: () = {
+            if !($raw::MIN == 0 && $raw::BITS <= 64) {
+                panic!("wire enum requires an unsigned integer of at most 64 bits");
+            }
+            if !($width > 0 && $width <= $raw::BITS) {
+                panic!("closed wire enum width must fit its integer");
+            }
+            if !$crate::__private::names_every_value(&[$($value),+], $width) {
+                panic!("closed wire enum must name every value of its width once");
+            }
+        };
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        $vis enum $name {
+            $($(#[$variant_meta])* $variant,)+
+        }
+        impl $name {
+            /// The field width this enum fills, every value named.
+            pub const BITS: u32 = $width;
+            pub const fn from_encoding(value: $crate::bitfield!(@bounded $raw, $width)) -> Self {
+                $crate::bitfield!(@closed_decode value.get(); []; $($variant = $value,)+)
+            }
+            pub const fn encoding(self) -> $crate::bitfield!(@bounded $raw, $width) {
+                match self {
+                    $(Self::$variant => <$crate::bitfield!(@bounded $raw, $width)>::constant::<$value>(),)+
+                }
+            }
+            #[doc(hidden)]
+            pub const fn from_field<
+                const START: usize,
+                const END: usize,
+                const LITTLE: bool,
+                const N: usize,
+            >(
+                bytes: &[u8; N],
+            ) -> Self {
+                Self::from_encoding(<$crate::bitfield!(@bounded $raw, $width)>::from_field::<
+                    START, END, LITTLE, N
+                >(bytes))
+            }
+            #[doc(hidden)]
+            pub const fn to_field<
+                const START: usize,
+                const END: usize,
+                const LITTLE: bool,
+                const N: usize,
+            >(
+                self,
+                bytes: &mut [u8; N],
+            ) {
+                self.encoding().to_field::<START, END, LITTLE, N>(bytes);
+            }
+        }
+    };
+    // The declaration names every value of its width once, so the last
+    // name's arm takes the one value of that width no other arm takes.
+    (@closed_decode $value:expr; [$($arms:tt)*]; $variant:ident = $literal:literal, $($rest:tt)+) => {
+        $crate::bitfield!(@closed_decode $value; [$($arms)* $literal => Self::$variant,]; $($rest)+)
+    };
+    (@closed_decode $value:expr; [$($arms:tt)*]; $variant:ident = $literal:literal,) => {
+        match $value { $($arms)* _ => Self::$variant }
+    };
     ($(#[$meta:meta])* $vis:vis enum $name:ident : $raw:ident {
         $($(#[$variant_meta:meta])* $variant:ident = $value:literal),* $(,)?
     }) => {
@@ -95,8 +173,25 @@ macro_rules! bitfield {
             pub const fn $encode(self) -> $raw {
                 match self { $(Self::$variant => $value,)* Self::Reserved(raw) => raw }
             }
+            /// The value of a field's extracted bits, which the field's
+            /// geometry bounds to `$raw`'s width.
+            #[doc(hidden)]
+            pub const fn __from_wire(bits: u64) -> Self {
+                Self::$decode($crate::bitfield!(@narrow $raw, bits))
+            }
+            /// The encoding widened for insertion.
+            #[doc(hidden)]
+            pub const fn __to_wire(self) -> u64 {
+                $crate::bitfield!(@widen $raw, self.$encode())
+            }
         }
     };
+    // A conversion between a field's `u64` bits and its integer: `as` for a
+    // narrower integer, nothing for `u64` itself.
+    (@narrow u64, $bits:expr) => { $bits };
+    (@narrow $ty:ident, $bits:expr) => { $bits as $ty };
+    (@widen u64, $value:expr) => { $value };
+    (@widen $ty:ident, $value:expr) => { $value as u64 };
     ($(#[$meta:meta])* $vis:vis struct $name:ident [$size:literal] ($order:ident) {
         $($(#[$field_meta:meta])* $fvis:vis $get:ident, $set:ident : $ty:tt = $start:literal .. $end:literal $(, $view:ident)?;)*
     }) => {
@@ -166,7 +261,7 @@ macro_rules! bitfield {
             >(&self.0)
         }
         $vis const fn $set(mut self, value: $crate::bitfield!(@bounded $ty, {$end - $start})) -> Self {
-            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, value.get() as u64);
+            value.to_field::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0);
             self
         }
     };
@@ -174,18 +269,51 @@ macro_rules! bitfield {
     (@bounded u16, $width:expr) => { $crate::U16<$width> };
     (@bounded u32, $width:expr) => { $crate::U32<$width> };
     (@bounded u64, $width:expr) => { $crate::U64<$width> };
+    // A closed enum: its own `from_field` and `to_field` prove the width.
+    (@bounded $ty:ident, $width:expr) => { $ty };
+    // A width-proved integer is narrower than its type; the whole width is
+    // the braced form's.
+    (@width (u8), $width:expr) => { $crate::bitfield!(@narrower u8, $width) };
+    (@width (u16), $width:expr) => { $crate::bitfield!(@narrower u16, $width) };
+    (@width (u32), $width:expr) => { $crate::bitfield!(@narrower u32, $width) };
+    (@width (u64), $width:expr) => { $crate::bitfield!(@narrower u64, $width) };
+    (@narrower $ty:ident, $width:expr) => {
+        const { if !($width < $ty::BITS as usize) { panic!("a field of its integer's whole width is the braced form"); } }
+    };
     (@width ($ty:ident), $width:expr) => {
         const { if !($width <= $ty::BITS as usize) { panic!("wire field exceeds its integer width"); } }
+    };
+    (@width {$ty:ident}, $width:expr) => {
+        const {
+            if !($ty::MIN == 0 && $ty::BITS <= 64 && $width == $ty::BITS as usize) {
+                panic!("a whole wire field is its unsigned integer's whole width");
+            }
+        }
+    };
+    // A field that is its integer's whole width: every value fits.
+    (@field $(#[$meta:meta])* $vis:vis $get:ident, $set:ident: {$ty:ident},
+        $start:literal, $end:literal, $size:literal, $order:ident) => {
+        $(#[$meta])*
+        $vis const fn $get(self) -> $ty {
+            const { if !($start < $end && $end <= $size * 8 && $end - $start == $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
+            // The extraction returns exactly the type's bits: lossless.
+            $crate::bitfield!(@narrow $ty, $crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0))
+        }
+        $vis const fn $set(mut self, value: $ty) -> Self {
+            const { if !($start < $end && $end <= $size * 8 && $end - $start == $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
+            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, $crate::bitfield!(@widen $ty, value));
+            self
+        }
     };
     (@field $(#[$meta:meta])* $vis:vis $get:ident, $set:ident: [$ty:ident],
         $start:literal, $end:literal, $size:literal, $order:ident) => {
         $(#[$meta])*
         $vis const fn $get(self) -> $ty {
             const { if !($start < $end && $end <= $size * 8 && $end - $start <= 64) { panic!("invalid wire field geometry or value"); } }
-            $ty::from_encoding($crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0) as _)
+            $ty::__from_wire($crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0))
         }
         $vis const fn $set(mut self, value: $ty) -> Result<Self, $crate::Error> {
-            let raw = value.encoding() as u64;
+            let raw = value.__to_wire();
             if !$crate::__private::fits(raw, $end - $start) { return Err($crate::Error::ValueOutOfRange); }
             $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, raw);
             Ok(self)
@@ -196,12 +324,12 @@ macro_rules! bitfield {
         $(#[$meta])*
         $vis const fn $get(self) -> $ty {
             const { if !($start < $end && $end <= $size * 8 && $end - $start <= $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
-            $crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0) as $ty
+            $crate::bitfield!(@narrow $ty, $crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0))
         }
         $vis const fn $set(mut self, value: $ty) -> Result<Self, $crate::Error> {
             const { if !($start < $end && $end <= $size * 8 && $end - $start <= $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
-            if !$crate::__private::fits(value as u64, $end - $start) { return Err($crate::Error::ValueOutOfRange); }
-            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, value as u64);
+            if !$crate::__private::fits($crate::bitfield!(@widen $ty, value), $end - $start) { return Err($crate::Error::ValueOutOfRange); }
+            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, $crate::bitfield!(@widen $ty, value));
             Ok(self)
         }
     };
@@ -217,6 +345,29 @@ pub mod __private {
             let mut others = rest;
             while let Some((&(other_start, other_end, other_view), next)) = others.split_first() {
                 if !view && !other_view && start < other_end && other_start < end {
+                    return false;
+                }
+                others = next;
+            }
+            remaining = rest;
+        }
+        true
+    }
+
+    /// Whether `values` are distinct, each below `1 << width`, and as many
+    /// as the values of `width` bits: every value of that width named once.
+    pub const fn names_every_value(values: &[u64], width: u32) -> bool {
+        if width >= usize::BITS || values.len() != 1_usize << width {
+            return false;
+        }
+        let mut remaining = values;
+        while let Some((&value, rest)) = remaining.split_first() {
+            if value >> width != 0 {
+                return false;
+            }
+            let mut others = rest;
+            while let Some((&other, next)) = others.split_first() {
+                if other == value {
                     return false;
                 }
                 others = next;
@@ -379,6 +530,29 @@ mod tests;
 ///     }
 /// }
 /// ```
+/// ```compile_fail
+/// // A whole field is its type's whole width.
+/// oer_portable_wire::bitfield! { struct Narrow[2] (little) { value, with_value: {u16} = 0..15; } }
+/// ```
+/// ```compile_fail
+/// // A width-proved field of the whole width is the whole form's.
+/// oer_portable_wire::bitfield! { struct Proved[2] (little) { value, with_value: (u16) = 0..16; } }
+/// ```
+/// ```compile_fail
+/// // A closed enum names every value of its width.
+/// oer_portable_wire::bitfield! { enum Missing: u8 [2] { A = 0, B = 1, C = 2 } }
+/// ```
+/// ```compile_fail
+/// oer_portable_wire::bitfield! { enum Repeated: u8 [1] { A = 0, B = 0 } }
+/// ```
+/// ```compile_fail
+/// oer_portable_wire::bitfield! { enum Wide: u8 [1] { A = 0, B = 2 } }
+/// ```
+/// ```compile_fail
+/// oer_portable_wire::bitfield! { enum Bit: u8 [1] { A = 0, B = 1 } }
+/// oer_portable_wire::bitfield! { struct Wider[1] (little) { bit, with_bit: (Bit) = 0..2; } }
+/// let _ = Wider::from_bytes([0]).bit();
+/// ```
 #[cfg(doctest)]
 pub struct InvalidDeclarations;
 
@@ -391,7 +565,11 @@ pub struct InvalidDeclarations;
 /// let _ = oer_portable_wire::U8::<0>::new(0);
 /// ```
 /// ```compile_fail
-/// let _ = oer_portable_wire::U8::<9>::from_low_bits(0);
+/// let _ = oer_portable_wire::U8::<9>::constant::<0>();
+/// ```
+/// ```compile_fail,E0599
+/// // No constructor cuts a number to a width.
+/// let _ = oer_portable_wire::U8::<4>::from_low_bits(0);
 /// ```
 /// ```compile_fail
 /// let _ = oer_portable_wire::U16::<12>::ZERO.widen::<8>();

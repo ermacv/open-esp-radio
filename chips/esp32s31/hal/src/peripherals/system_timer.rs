@@ -12,7 +12,8 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_chips_family_drivers_system_timer::CounterLatch;
 use oer_chips_family_platform_port::{AlarmPart, Comparator, Comparators};
-use oer_portable_mmio::{Bits, Fixed, Index, InterruptSource, Placement};
+use oer_portable_bounded::Index;
+use oer_portable_mmio::{Fixed, InterruptSource, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -116,7 +117,7 @@ pub struct SystemTimer {
 
 impl SystemTimer {
     /// Split the root's system timer partition.
-    pub fn new(peripherals: SystemTimerPeripherals) -> Self {
+    pub(crate) fn new(peripherals: SystemTimerPeripherals) -> Self {
         let SystemTimerPeripherals {
             systimer,
             systimer_counter,
@@ -195,7 +196,7 @@ impl<P: Placement> CounterLatch for SystimerCounter<P> {
 /// `components/esp_hal_systimer/esp32s31/include/hal/systimer_ll.h:24-89`
 /// (`systimer_ll_enable_bus_clock`, `systimer_ll_reset_register`,
 /// `systimer_ll_enable_clock`).
-pub fn open_clock<P: Placement>(clock: &mut HpSysClkrstSystimer<P>) {
+pub(crate) fn open_clock<P: Placement>(clock: &mut HpSysClkrstSystimer<P>) {
     clock.modify_systimer_ctrl0(|w| {
         w.set_reg_systimer_apb_clk_en(true);
     });
@@ -212,12 +213,16 @@ pub fn open_clock<P: Placement>(clock: &mut HpSysClkrstSystimer<P>) {
 
 impl<P: Placement> SystimerComparators<P> {
     #[inline(always)]
-    fn set_enabled(&mut self, comparator: Comparator, enabled: bool) {
+    fn set_work(
+        &mut self,
+        comparator: Comparator,
+        work: oer_chips_esp32s31_pac::systimer::dictionaries::ComparatorWork,
+    ) {
         self.0.modify_conf(|conf| {
             match comparator {
-                Comparator::Zero => conf.set_target0_work_en(enabled),
-                Comparator::One => conf.set_target1_work_en(enabled),
-                Comparator::Two => conf.set_target2_work_en(enabled),
+                Comparator::Zero => conf.set_target0_work_en(work),
+                Comparator::One => conf.set_target1_work_en(work),
+                Comparator::Two => conf.set_target2_work_en(work),
             };
         });
     }
@@ -232,13 +237,22 @@ impl<P: Placement> Comparators for SystimerComparators<P> {
         self.0.modify_target_conf(index(comparator), |conf| {
             conf.set_period_mode(false).set_timer_unit_sel(false);
         });
-        self.set_enabled(comparator, false);
+        self.set_work(
+            comparator,
+            oer_chips_esp32s31_pac::systimer::dictionaries::ComparatorWork::Disabled,
+        );
         alarm.acknowledge();
         self.0.modify_int_ena(|enable| {
             match comparator {
-                Comparator::Zero => enable.set_target0_int_ena(true),
-                Comparator::One => enable.set_target1_int_ena(true),
-                Comparator::Two => enable.set_target2_int_ena(true),
+                Comparator::Zero => enable.set_target0_int_ena(
+                    oer_chips_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled,
+                ),
+                Comparator::One => enable.set_target1_int_ena(
+                    oer_chips_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled,
+                ),
+                Comparator::Two => enable.set_target2_int_ena(
+                    oer_chips_esp32s31_pac::systimer::dictionaries::ComparatorInterrupt::Enabled,
+                ),
             };
         });
     }
@@ -250,20 +264,24 @@ impl<P: Placement> Comparators for SystimerComparators<P> {
     /// SOURCE: ESP-IDF 4d80c1b2 `esp_hal_systimer/systimer_hal.c`
     /// (`systimer_hal_set_alarm_target`).
     fn program(&mut self, comparator: Comparator, ticks: Option<u64>) {
-        self.set_enabled(comparator, false);
+        self.set_work(
+            comparator,
+            oer_chips_esp32s31_pac::systimer::dictionaries::ComparatorWork::Disabled,
+        );
         let Some(ticks) = ticks else { return };
         let index = index(comparator);
-        // Both supported targets are little-endian; split the counter value
-        // into words without raw register masks or shifts.
-        let [low, high]: [u32; 2] = bytemuck::cast(ticks);
+        // The vendor's stores: each word takes its bits of the target.
         self.0.modify_target_hi(index, |target| {
-            target.set_hi(Bits::truncate(high));
+            target.set_hi_window(ticks);
         });
         self.0.modify_target_lo(index, |target| {
-            target.set_lo(low);
+            target.set_lo_window(ticks);
         });
         self.0.trigger_comp_load_load(index);
-        self.set_enabled(comparator, true);
+        self.set_work(
+            comparator,
+            oer_chips_esp32s31_pac::systimer::dictionaries::ComparatorWork::Enabled,
+        );
     }
 }
 

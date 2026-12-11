@@ -23,7 +23,7 @@ pub struct OnceValue<T> {
     value: UnsafeCell<MaybeUninit<T>>,
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "one immutable value follows Release publication"
 )]
@@ -44,6 +44,8 @@ impl<T> OnceValue<T> {
 
     /// Whether a writer claimed publication, including while preempted.
     pub fn is_requested(&self) -> bool {
+        // ORDERING: Acquire, stronger than it needs: the answer reads no
+        // payload; `get` takes its own `Acquire` before it reads.
         self.state.load(Ordering::Acquire) != EMPTY
     }
 
@@ -53,6 +55,10 @@ impl<T> OnceValue<T> {
     }
 
     fn initialize<F: FnOnce() -> T>(&self, make: F) -> Result<(), F> {
+        // ORDERING: AcqRel on success, stronger than it needs: the winner
+        // reads nothing another context wrote, and readers wait for READY,
+        // stored with `Release` below. Acquire on failure, stronger than it
+        // needs: a refused writer reads nothing.
         if self
             .state
             .compare_exchange(EMPTY, WRITING, Ordering::AcqRel, Ordering::Acquire)
@@ -61,12 +67,14 @@ impl<T> OnceValue<T> {
             return Err(make);
         }
         let value = make();
-        #[allow(unsafe_code, reason = "the winning writer owns the unpublished cell")]
+        #[expect(unsafe_code, reason = "the winning writer owns the unpublished cell")]
         // SAFETY: this call alone changed EMPTY to WRITING; no reader accesses
         // the payload before READY and no other writer can enter this epoch.
         unsafe {
             (*self.value.get()).write(value)
         };
+        // ORDERING: Release: the value written above is seen by a reader whose
+        // `Acquire` load finds READY.
         self.state.store(READY, Ordering::Release);
         Ok(())
     }
@@ -76,23 +84,29 @@ impl<T> OnceValue<T> {
     where
         T: Copy + Sync,
     {
+        // ORDERING: Acquire: pairs with the writer's `Release` store of READY,
+        // so the copy below reads the written value.
         if self.state.load(Ordering::Acquire) != READY {
             return None;
         }
-        #[allow(
+        #[expect(unsafe_code, reason = "READY ends every write of the cell")]
+        // SAFETY: no shared operation writes this cell after READY, so a
+        // shared reference to the place aliases no write.
+        let place = unsafe { &*self.value.get() };
+        #[expect(
             unsafe_code,
             reason = "Acquire observed the immutable initialized payload"
         )]
         // SAFETY: READY follows initialization by the unique writer's Release
-        // store. T is Copy and no shared operation writes this cell again.
-        Some(unsafe { (*self.value.get()).assume_init_read() })
+        // store, observed here; T is Copy, so the read leaves the value.
+        Some(unsafe { place.assume_init_read() })
     }
 
     /// Begin a new epoch only after every old endpoint stopped borrowing it.
     pub fn reset(&mut self) {
         let ready = core::mem::replace(self.state.get_mut(), EMPTY) == READY;
         if ready {
-            #[allow(
+            #[expect(
                 unsafe_code,
                 reason = "exclusive reset owns the initialized retained value"
             )]

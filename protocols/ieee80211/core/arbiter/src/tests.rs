@@ -28,31 +28,36 @@ impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: BandSet::GHZ2_4.union(BandSet::GHZ5),
-        widths: WidthSet::MHZ20,
+        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+            non_ht: WidthSet::MHZ20,
+            ht: WidthSet::MHZ20,
+            he: WidthSet::MHZ20,
+        },
         rates: RateSupport {
-            dsss_cck: true,
-            ofdm: true,
+            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
             he_max_mcs: HeMcs::new(9),
-            he_max_bandwidth_mhz: 20,
-            he_dcm: false,
-            he_ldpc: false,
+
+            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
             spatial_streams: 1,
         },
         services: HardwareServices::FCS,
-        vifs: 2,
         tx_queues: 4,
         max_mpdu_length: 2304,
-        tx_power_ceiling_min_dbm: Some(0),
+        tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
         individual_no_ack: PhyFormatSet::NON_HT,
         station_receive_filters: ReceiveFilter::BSS_MEMBER,
         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-        rx_block_ack_max_tid: 7,
+        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: 64,
         rx_amsdu_in_ampdu: true,
         edca_max_aifsn: 15,
         edca_max_cw_exponent: 10,
-        edca_max_txop_limit_units_32_us: u16::MAX,
+        edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
+            u16::MAX,
+        ),
     };
 }
 
@@ -166,6 +171,8 @@ fn alone<'id, R: ReservationMode>(
     mint: Mint<'id, ArbiterPool>,
 ) -> (TestArbiter<'id, R>, LeasePlace<'id>, Port<'id>) {
     let (gate, issuer, authority) = mint.into_pools();
+    // The pool gives the gate closed; the arbiter is built with it open.
+    let gate = issuer.open(gate);
     let (arbiter, place, _) = Arbiter::new(
         ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
         channel(1),
@@ -290,6 +297,8 @@ fn beside_an_access_point_a_scan_goes_in_an_absence_with_the_air_reserved() {
 fn an_explicitly_nonreserving_arbiter_can_use_a_longer_absence() {
     installed(|mint| {
         let (gate, issuer, authority) = mint.into_pools();
+        // The pool gives the gate closed; the arbiter is built with it open.
+        let gate = issuer.open(gate);
         let policy = ArbiterPolicy {
             absence: Duration::from_millis(40),
             ..ArbiterPolicy::DEFAULT
@@ -454,7 +463,7 @@ fn a_refused_move_cancels_the_lease_and_the_port_returns() {
 #[test]
 fn refusal_returns_the_home_retune_without_taking_another_gate_action() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place, port) = beside_access_point::<NoReservation>(mint);
         let _lease = lease(arbiter.request(at(0), scan(6, 10), place));
         let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(52)) else {
             panic!("close the lease gate");
@@ -784,6 +793,8 @@ fn an_unrepresentable_follow_holdoff_refuses_without_a_move_or_lost_place() {
         policy.follow.min_follow_interval = Duration::from_micros(u64::MAX);
         policy.follow.max_follow_interval = Duration::from_micros(u64::MAX);
         let (gate, issuer, authority) = mint.into_pools();
+        // The pool gives the gate closed; the arbiter is built with it open.
+        let gate = issuer.open(gate);
         let (mut arbiter, place, _) = Arbiter::<Caps, NoReservation>::new(
             policy.checked(Duration::ZERO).unwrap(),
             channel(1),
@@ -987,6 +998,8 @@ fn connected_with_policy<'id>(
     Port<'id>,
 ) {
     let (gate, issuer, authority) = mint.into_pools();
+    // The pool gives the gate closed; the arbiter is built with it open.
+    let gate = issuer.open(gate);
     let mut port = Port { issuer };
     let (mut arbiter, place, absence) = Arbiter::new(
         policy.checked(Duration::ZERO).unwrap(),
@@ -1070,6 +1083,8 @@ fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
 fn an_absence_needs_the_running_primary_lease() {
     installed(|mint| {
         let (gate, _issuer, authority) = mint.into_pools();
+        // The pool gives the gate closed; the arbiter is built with it open.
+        let gate = _issuer.open(gate);
         let (mut arbiter, place, absence) = Arbiter::<Caps>::new(
             ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
             channel(1),
@@ -1208,6 +1223,8 @@ fn returning_the_unique_place_proves_the_lease_ended_and_admits_the_next_lease()
 fn an_absence_reserves_one_publication_for_each_gate_and_the_return_starts_early() {
     installed(|mint| {
         let (gate, issuer, authority) = mint.into_pools();
+        // The pool gives the gate closed; the arbiter is built with it open.
+        let gate = issuer.open(gate);
         let mut port = Port { issuer };
         let publication = Duration::from_millis(3);
         let (mut arbiter, place, absence_place) = Arbiter::<Caps>::new(
@@ -1254,7 +1271,7 @@ fn a_gate_wait_has_no_expired_deadline() {
                 at: at(260),
             },
         );
-        let _ = run(&mut arbiter, &mut port, at(10));
+        drop(run(&mut arbiter, &mut port, at(10)));
         arbiter.access_point(at(250), AccessPointFact::SwitchDue(channel(6)));
         let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(250)) else {
             panic!()

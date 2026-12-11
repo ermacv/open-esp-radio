@@ -1,16 +1,36 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_sign_loss,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::unwrap_in_result,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 
 //! Allocation-free RSN (IEEE 802.11 robust security network) protocol
@@ -34,37 +54,25 @@ mod fuzz;
 #[cfg(test)]
 mod test_engine;
 
-/// Unwrap `request` in the software engine.
-#[cfg(test)]
-fn test_unwrap(
-    request: oer_portable_crypto::KeyUnwrapRequest<
-        { oer_protocols_ieee80211_core_security_cipher::aes::RSN_KEY_DATA_CAPACITY },
-    >,
-) -> Result<
-    oer_protocols_ieee80211_core_security_cipher::aes::RsnKeyData,
-    oer_portable_crypto::KeyUnwrapError,
-> {
-    oer_portable_crypto::block::unwrap_now(
-        &mut oer_protocols_ieee80211_core_security_cipher::aes::SoftwareAes128,
-        request,
-    )
-    .into_plaintext()
-}
-
-/// Unwrap `wrapped` under `kek` in the software engine.
+/// Unwrap `wrapped` under `kek` in the software engine: the plaintext.
 #[cfg(test)]
 pub(crate) fn test_unwrap_bytes(
-    kek: &[u8; RSN_KEK_LEN],
+    kek: &Kek,
     wrapped: &[u8],
 ) -> Result<
-    oer_protocols_ieee80211_core_security_cipher::aes::RsnKeyData,
-    oer_portable_crypto::KeyUnwrapError,
+    std::vec::Vec<u8>,
+    oer_portable_crypto::rfc3394::KeyUnwrapError<core::convert::Infallible>,
 > {
-    test_unwrap(oer_portable_crypto::KeyUnwrapRequest::new(
-        oer_portable_crypto::Aes128Key::copy_from(kek),
-        oer_protocols_ieee80211_core_security_cipher::aes::RsnKeyData::try_copy(wrapped)
-            .map_err(|_| oer_portable_crypto::KeyUnwrapError::InvalidLength)?,
-    ))
+    let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
+    let wrapped = buffer
+        .wrapped(wrapped)
+        .map_err(|_| oer_portable_crypto::rfc3394::KeyUnwrapError::InvalidLength)?;
+    oer_portable_crypto::rfc3394::unwrap(
+        &mut oer_portable_aes_software::SoftwareAes128,
+        kek.aes_key(),
+        wrapped,
+    )
+    .map(|plaintext| plaintext.to_vec())
 }
 
 pub mod akm;
@@ -88,14 +96,14 @@ pub mod eapol;
 
 pub(crate) use akm::AkmKeys;
 pub use akm::RSN_MIC_LEN;
+pub(crate) use crypto::RsnKeyConfirmationKey;
 pub use crypto::{
-    AssociationSecurityBinding, PSK_PASSPHRASE_MAX_LEN, PSK_PASSPHRASE_MIN_LEN,
+    AssociationSecurityBinding, Kck, Kek, PSK_PASSPHRASE_MAX_LEN, PSK_PASSPHRASE_MIN_LEN,
     PSK_PBKDF2_ITERATIONS, PSK_SSID_MAX_LEN, Pmk, PmkDerivation, PskDerivationError, Ptk,
     PtkContext, RSN_KCK_LEN, RSN_KEK_LEN, RSN_PTK_LEN,
 };
-pub(crate) use crypto::{RsnKeyConfirmationKey, RsnKeyEncryptionKey};
 pub use eapol::{
-    DEFAULT_EAPOL_FRAME_CAPACITY, EapolCopyError, EapolKeyFrame, EapolKeyInfo, EapolKeyMessage,
+    DEFAULT_EAPOL_FRAME_CAPACITY, EapolCopyError, EapolKeyFrame, EapolKeyMessage, MicFailure,
     OwnedEapolFrame,
 };
 pub(crate) use oer_protocols_ieee80211_wire::security::rsn::Akm;

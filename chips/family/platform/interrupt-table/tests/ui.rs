@@ -1,4 +1,14 @@
 #![cfg(not(target_os = "none"))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 #[test]
 fn contexts_and_directions_are_checked_at_compile_time() {
@@ -9,6 +19,7 @@ fn contexts_and_directions_are_checked_at_compile_time() {
 // must also reject these bindings when their inline const is monomorphized.
 #[test]
 fn executor_level_raisers_are_checked_during_codegen() {
+    use oer_tools_test_ui_cases::BuildIn;
     use std::{fs, path::Path, process::Command};
 
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -18,7 +29,7 @@ fn executor_level_raisers_are_checked_during_codegen() {
     fs::write(
         scratch.path().join("Cargo.toml"),
         format!(
-            "[package]\nname = \"signal-executor-level\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-chips-family-platform-interrupt-table = {{ path = {manifest:?}, features = [\"host-signal\"] }}\n"
+            "[package]\nname = \"signal-executor-level\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-chips-family-platform-interrupt-table = {{ path = {manifest:?}, features = [\"test-support\"] }}\n"
         ),
     )
     .expect("write isolated compiler manifest");
@@ -68,8 +79,7 @@ fn executor_level_raisers_are_checked_during_codegen() {
             let result = Command::new("cargo")
                 .args(["build", "--offline", "--lib", "--manifest-path"])
                 .arg(scratch.path().join("Cargo.toml"))
-                .arg("--target-dir")
-                .arg(scratch.path().join("build"))
+                .build_in(&scratch.path().join("build"))
                 .output()
                 .expect("run pinned compiler");
             fs::write(

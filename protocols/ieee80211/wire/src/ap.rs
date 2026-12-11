@@ -6,8 +6,15 @@
 //! Management decoding splits the fixed header and each fixed body as arrays
 //! before accessing fields; variable information elements remain borrowed slices.
 
-use crate::data::{MsduHeader, MsduParts};
-use crate::frame::{FrameControlFields, FrameType};
+use crate::data::{MsduHeader, MsduParts, PeerQos};
+use crate::element::ElementId;
+use crate::frame::{
+    ControlSubtype, FrameControlFields, FrameType, ManagementSubtype, QosAckPolicy,
+};
+use crate::management::{AidField, AssociationId};
+use crate::management::{AuthenticationAlgorithm, AuthenticationTransaction};
+use crate::status::{ReasonCode, StatusCode};
+use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 
 use crate::{
     block_ack::{BlockAckAction, parse_block_ack_action},
@@ -22,7 +29,6 @@ use crate::{
     qos::WmmUserPriority,
     security::{BssSecurityElements, LinkProtection},
     sequence::SequenceNumber,
-    station::SAE_AUTHENTICATION_ALGORITHM,
     station_power_save::STA_NULL_DATA_FRAME_LEN,
 };
 
@@ -38,7 +44,6 @@ pub const AP_PEER_DISCONNECT_LEN: usize = MANAGEMENT_HEADER_LEN + 2;
 pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24 + AP_ASSOCIATION_RESPONSE_BODY_LEN;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
-const OPEN_SYSTEM_AUTHENTICATION_ALGORITHM: u16 = 0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApAssociationResponseError {
@@ -58,7 +63,6 @@ pub enum ApPeerDisconnectKind {
 pub enum ApDataFrameError {
     InvalidAccessPoint,
     InvalidPeer,
-    InvalidUserPriority,
     NoAmsduFrames,
     AmsduTooLong { length: usize, maximum: usize },
     OutputTooSmall { required: usize },
@@ -75,18 +79,16 @@ pub const AP_AMSDU_BASELINE_MAX_LEN: usize = 3_839;
 /// the chip TX owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApDataFrame<'payload> {
-    pub access_point: [u8; 6],
-    pub destination: [u8; 6],
+    pub access_point: Eui48,
+    pub destination: Eui48,
     pub sequence_number: SequenceNumber,
-    pub ether_type: u16,
+    pub ether_type: EtherType,
     pub payload: &'payload [u8],
 }
 
 impl ApDataFrame<'_> {
     pub fn encode(self, output: &mut [u8]) -> Result<usize, ApDataFrameError> {
-        if crate::address::AddressFlags::from_bytes([self.access_point[0]]).group()
-            || self.access_point == [0; 6]
-        {
+        if IndividualAddress::for_interface(self.access_point).is_err() {
             return Err(ApDataFrameError::InvalidAccessPoint);
         }
         let plan = plan_data_encapsulation(
@@ -99,13 +101,13 @@ impl ApDataFrame<'_> {
                 ether_type: self.ether_type,
             },
             WmmUserPriority::UP7,
-            false,
-            false,
+            PeerQos::NonQos,
+            QosAckPolicy::Normal,
         );
         let mut header = plan.header;
         crate::encoding::write_array::<22, _, _>(
             &mut header,
-            &self.sequence_number.sequence_control().to_le_bytes(),
+            &self.sequence_number.sequence_control().to_bytes(),
         );
         let mut reader = oer_portable_wire::Reader::new(&header);
         let header = reader.take(usize::from(plan.header_len)).map_err(|_| {
@@ -119,60 +121,6 @@ impl ApDataFrame<'_> {
     }
 }
 
-/// One plaintext MSDU for an explicitly Open AP epoch.
-///
-/// Unlike [`ApDataFrame`], which models an AP-originated EAPOL payload, this
-/// codec carries the MSDU's own source and validates its destination against
-/// the selected unicast/group peer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApUnprotectedDataFrame<'frame> {
-    pub access_point: [u8; 6],
-    pub peer: [u8; 6],
-    pub sequence_number: SequenceNumber,
-    pub more_data: bool,
-    pub msdu: MsduParts<'frame>,
-}
-
-impl ApUnprotectedDataFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, ApDataFrameError> {
-        if crate::address::AddressFlags::from_bytes([self.access_point[0]]).group()
-            || self.access_point == [0; 6]
-        {
-            return Err(ApDataFrameError::InvalidAccessPoint);
-        }
-        let payload = self.msdu.payload;
-        let mut plan = plan_data_encapsulation(
-            DataInterfaceRole::AccessPoint,
-            self.access_point,
-            self.access_point,
-            self.msdu.header(),
-            WmmUserPriority::UP0,
-            false,
-            false,
-        );
-        if plan.header[4..10] != self.peer {
-            return Err(ApDataFrameError::InvalidPeer);
-        }
-        if self.more_data {
-            plan.set_more_data(true);
-        }
-        let mut header = plan.header;
-        crate::encoding::write_array::<22, _, _>(
-            &mut header,
-            &self.sequence_number.sequence_control().to_le_bytes(),
-        );
-        let mut reader = oer_portable_wire::Reader::new(&header);
-        let header = reader.take(usize::from(plan.header_len)).map_err(|_| {
-            ApDataFrameError::OutputTooSmall {
-                required: usize::from(plan.header_len),
-            }
-        })?;
-        crate::encoding::FrameParts([header, &plan.llc_snap, payload])
-            .write(output)
-            .map_err(|required| ApDataFrameError::OutputTooSmall { required })
-    }
-}
-
 /// One protected MSDU sent from an AP to its authorized peer.
 ///
 /// The caller owns the pairwise packet number. This codec merely places the
@@ -180,14 +128,14 @@ impl ApUnprotectedDataFrame<'_> {
 /// plaintext LLC/SNAP payload and appends the MIC.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApProtectedDataFrame<'frame> {
-    pub access_point: [u8; 6],
-    pub peer: [u8; 6],
+    pub access_point: Eui48,
+    pub peer: Eui48,
     pub sequence_number: SequenceNumber,
-    pub user_priority: u8,
-    pub peer_qos: bool,
-    /// Set the IEEE 802.11 More Data bit for a frame released from an AP
-    /// power-save queue while further traffic remains buffered.
-    pub more_data: bool,
+    pub user_priority: WmmUserPriority,
+    pub peer_qos: crate::data::PeerQos,
+    /// `Buffered` for a frame released from an AP power-save queue while
+    /// further traffic remains buffered.
+    pub more_data: crate::data::MoreData,
     pub ccmp_header: [u8; CCMP_HEADER_LEN],
     pub msdu: MsduParts<'frame>,
 }
@@ -222,12 +170,12 @@ impl ApProtectedDataFrame<'_> {
 /// 1042 LLC/SNAP header of the MSDU's EtherType.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApProtectedDataPrefix {
-    pub access_point: [u8; 6],
-    pub peer: [u8; 6],
+    pub access_point: Eui48,
+    pub peer: Eui48,
     pub sequence_number: SequenceNumber,
-    pub user_priority: u8,
-    pub peer_qos: bool,
-    pub more_data: bool,
+    pub user_priority: WmmUserPriority,
+    pub peer_qos: crate::data::PeerQos,
+    pub more_data: crate::data::MoreData,
     pub msdu: MsduHeader,
 }
 
@@ -287,21 +235,18 @@ struct ProtectedDataPlan {
 
 impl ProtectedDataPlan {
     fn new(
-        access_point: [u8; 6],
-        peer: [u8; 6],
+        access_point: Eui48,
+        peer: Eui48,
         sequence_number: SequenceNumber,
-        user_priority: u8,
-        peer_qos: bool,
-        more_data: bool,
+        user_priority: WmmUserPriority,
+        peer_qos: crate::data::PeerQos,
+        more_data: crate::data::MoreData,
         msdu: MsduHeader,
     ) -> Result<Self, ApDataFrameError> {
-        if crate::address::AddressFlags::from_bytes([access_point[0]]).group()
-            || access_point == [0; 6]
-        {
+        if IndividualAddress::for_interface(access_point).is_err() {
             return Err(ApDataFrameError::InvalidAccessPoint);
         }
-        let priority =
-            WmmUserPriority::new(user_priority).ok_or(ApDataFrameError::InvalidUserPriority)?;
+        let priority = user_priority;
         let mut plan = plan_data_encapsulation(
             DataInterfaceRole::AccessPoint,
             access_point,
@@ -309,18 +254,18 @@ impl ProtectedDataPlan {
             msdu,
             priority,
             peer_qos,
-            false,
+            QosAckPolicy::Normal,
         );
-        if plan.header[4..10] != peer {
+        if plan.header[4..10] != peer.octets() {
             return Err(ApDataFrameError::InvalidPeer);
         }
-        plan.set_protected(true);
-        if more_data {
-            plan.set_more_data(true);
+        plan.set_protected();
+        if more_data == crate::data::MoreData::Buffered {
+            plan.set_more_data();
         }
         crate::encoding::write_array::<22, _, _>(
             &mut plan.header,
-            &sequence_number.sequence_control().to_le_bytes(),
+            &sequence_number.sequence_control().to_bytes(),
         );
         let llc_snap = plan.llc_snap;
         Ok(Self { plan, llc_snap })
@@ -345,23 +290,23 @@ impl ProtectedDataPlan {
 /// from coalescing traffic from different AP peer queues.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApAmsduFrame<'a> {
-    pub access_point: [u8; 6],
-    pub peer: [u8; 6],
+    pub access_point: Eui48,
+    pub peer: Eui48,
     pub sequence_number: SequenceNumber,
-    pub user_priority: u8,
-    pub more_data: bool,
+    pub user_priority: WmmUserPriority,
+    pub more_data: crate::data::MoreData,
     pub ccmp_header: Option<[u8; CCMP_HEADER_LEN]>,
     pub msdus: &'a [MsduParts<'a>],
 }
 
 /// Return the complete DMA-resident MPDU length for a bounded AP A-MSDU.
 ///
-/// The result excludes the hardware-owned CCMP MIC and FCS. `protected`
+/// The result excludes the hardware-owned CCMP MIC and FCS. `protection`
 /// controls only the retained eight-byte CCMP header; the A-MSDU body has the
 /// same IEEE 802.11 representation for Open and CCMP epochs.
 pub fn ap_amsdu_frame_length(
     msdus: &[MsduParts<'_>],
-    protected: bool,
+    protection: crate::security::LinkProtection,
 ) -> Result<usize, ApDataFrameError> {
     let body = crate::encoding::AmsduBody::checked(msdus, AP_AMSDU_BASELINE_MAX_LEN)
         .map_err(amsdu_error)?;
@@ -369,7 +314,10 @@ pub fn ap_amsdu_frame_length(
         .length()
         .map_err(|length| amsdu_error(crate::encoding::AmsduError::TooLong(length)))?;
     crate::data::IEEE80211_QOS_DATA_HEADER_LEN
-        .checked_add(if protected { CCMP_HEADER_LEN } else { 0 })
+        .checked_add(match protection {
+            crate::security::LinkProtection::Open => 0,
+            crate::security::LinkProtection::Ccmp => CCMP_HEADER_LEN,
+        })
         .and_then(|prefix| prefix.checked_add(length))
         .ok_or(ApDataFrameError::AmsduTooLong {
             length: usize::MAX,
@@ -394,16 +342,13 @@ impl ApAmsduFrame<'_> {
     /// This lets a packet-number owner first encode with a placeholder CCMP
     /// header, then consume and patch the real PN only after full admission.
     pub fn encode(self, output: &mut [u8]) -> Result<usize, ApDataFrameError> {
-        if crate::address::AddressFlags::from_bytes([self.access_point[0]]).group()
-            || self.access_point == [0; 6]
-        {
+        if IndividualAddress::for_interface(self.access_point).is_err() {
             return Err(ApDataFrameError::InvalidAccessPoint);
         }
-        if crate::address::AddressFlags::from_bytes([self.peer[0]]).group() || self.peer == [0; 6] {
+        if IndividualAddress::for_interface(self.peer).is_err() {
             return Err(ApDataFrameError::InvalidPeer);
         }
-        let priority = WmmUserPriority::new(self.user_priority)
-            .ok_or(ApDataFrameError::InvalidUserPriority)?;
+        let priority = self.user_priority;
         let Some(first) = self.msdus.first().copied() else {
             return Err(ApDataFrameError::NoAmsduFrames);
         };
@@ -419,24 +364,24 @@ impl ApAmsduFrame<'_> {
             self.access_point,
             first.header(),
             priority,
-            true,
-            false,
+            PeerQos::Qos,
+            QosAckPolicy::Normal,
         );
-        if plan.header[4..10] != self.peer {
+        if plan.header[4..10] != self.peer.octets() {
             return Err(ApDataFrameError::InvalidPeer);
         }
         if self.ccmp_header.is_some() {
-            plan.set_protected(true);
+            plan.set_protected();
         }
-        if self.more_data {
-            plan.set_more_data(true);
+        if self.more_data == crate::data::MoreData::Buffered {
+            plan.set_more_data();
         }
-        plan.set_amsdu(true);
+        plan.set_amsdu();
 
         let mut header = plan.header;
         crate::encoding::write_array::<22, _, _>(
             &mut header,
-            &self.sequence_number.sequence_control().to_le_bytes(),
+            &self.sequence_number.sequence_control().to_bytes(),
         );
         crate::encoding::FrameParts([
             header.as_slice(),
@@ -452,49 +397,51 @@ impl ApAmsduFrame<'_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApManagementRequest<'a> {
     Probe {
-        peer: [u8; 6],
+        peer: Eui48,
         ssid: &'a [u8],
     },
     OpenAuthentication {
-        peer: [u8; 6],
+        peer: Eui48,
     },
     /// An SAE Authentication frame: a Commit (transaction 1) or a Confirm
     /// (transaction 2) with its status and the body after the status.
     SaeAuthentication {
-        peer: [u8; 6],
-        transaction: u16,
-        status: u16,
+        peer: Eui48,
+        transaction: AuthenticationTransaction,
+        status: StatusCode,
         body: &'a [u8],
     },
     Association {
-        peer: [u8; 6],
+        peer: Eui48,
         security: ApAssociationSecurityObservation<'a>,
         /// Highest legacy rate shared with the B/G ERP rate set advertised
         /// by this AP, in 500-kbit/s units. Zero means no common rate.
         maximum_legacy_rate_500kbps: u8,
         /// Complete one-stream HT receive facts supplied by the peer.
         ht_capabilities: Option<HtPeerCapabilities>,
-        /// The peer supplied WMM information or HT, both of which imply QoS
-        /// data framing for this profile.
-        qos_supported: bool,
-        /// Capability Information Short Preamble.
-        short_preamble: bool,
+        /// A QoS STA: the peer supplied WMM information or HT, both of which
+        /// imply QoS data framing for this profile.
+        qos: crate::data::PeerQos,
+        /// The shortest DSSS preamble the peer receives: short when its
+        /// Capability Information sets Short Preamble (IEEE Std
+        /// 802.11-2020, 9.4.1.4).
+        preamble: crate::phy::DsssPreamble,
     },
     Disassociation {
-        peer: [u8; 6],
-        reason: u16,
+        peer: Eui48,
+        reason: ReasonCode,
     },
     Deauthentication {
-        peer: [u8; 6],
-        reason: u16,
+        peer: Eui48,
+        reason: ReasonCode,
     },
     BlockAck {
-        peer: [u8; 6],
+        peer: Eui48,
         action: BlockAckAction,
     },
     /// The association check of a peer protecting its management frames.
     SaQuery {
-        peer: [u8; 6],
+        peer: Eui48,
         query: crate::management_protection::SaQuery,
     },
 }
@@ -502,17 +449,25 @@ pub enum ApManagementRequest<'a> {
 /// Exact on-air security facts from one Association Request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApAssociationSecurityObservation<'a> {
-    pub privacy: bool,
-    pub rsn_ie: Option<&'a [u8]>,
-    pub rsn_ie_count: u8,
-    pub rsnxe: Option<&'a [u8]>,
-    pub rsnxe_count: u8,
-    /// A legacy WPA vendor IE (00:50:f2:01) was present. It is never an
-    /// acceptable substitute for RSN and makes a mixed request invalid.
-    pub legacy_wpa_present: bool,
-    /// At least one IE header or payload was truncated. Absence inferred from
+    /// The request's Capability Information field.
+    pub capability: crate::management::CapabilityInformation,
+    /// The RSN element (IEEE Std 802.11-2020, 9.4.2.24).
+    pub rsn_ie: crate::scan::ElementOccurrence<'a>,
+    /// The RSN Extension element (IEEE Std 802.11-2020, 9.4.2.241).
+    pub rsnxe: crate::scan::ElementOccurrence<'a>,
+    /// A legacy WPA vendor IE (00:50:f2:01). It is never an acceptable
+    /// substitute for RSN and makes a mixed request invalid.
+    pub legacy_wpa: crate::scan::ElementPresence,
+    /// Whether an IE header or payload was truncated. Absence inferred from
     /// a malformed tail is never an Open-security proof.
-    pub malformed_elements: bool,
+    pub information_elements: crate::scan::ElementList,
+}
+
+impl ApAssociationSecurityObservation<'_> {
+    /// The Privacy subfield of the request's Capability Information.
+    pub const fn privacy(&self) -> bool {
+        self.capability.privacy()
+    }
 }
 
 /// Parse requests addressed to this AP, including broadcast probe discovery.
@@ -520,18 +475,10 @@ pub struct ApAssociationSecurityObservation<'a> {
 /// Beacons, responses, foreign BSS traffic and unsupported authentication
 /// algorithms are intentionally ignored rather than being promoted into AP
 /// state transitions.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn parse_ap_management_request<'a>(
     profile: &Advertisement,
     frame: &'a [u8],
-    access_point: [u8; 6],
+    access_point: Eui48,
 ) -> Option<ApManagementRequest<'a>> {
     let mut reader = oer_portable_wire::Reader::new(frame);
     let header = reader.array::<MANAGEMENT_HEADER_LEN>().ok()?;
@@ -560,28 +507,26 @@ pub fn parse_ap_management_request<'a>(
         b4,
         b5,
         sc0,
-        _sc1,
+        sc1,
     ] = *header;
-    let destination = [d0, d1, d2, d3, d4, d5];
-    let peer = [p0, p1, p2, p3, p4, p5];
-    let bssid = [b0, b1, b2, b3, b4, b5];
-    let frame_control = u16::from_le_bytes([fc0, fc1]);
-    if FrameControlFields::from_raw(frame_control).kind() != FrameType::Management {
+    let destination = Eui48::new([d0, d1, d2, d3, d4, d5]);
+    let peer = Eui48::new([p0, p1, p2, p3, p4, p5]);
+    let bssid = Eui48::new([b0, b1, b2, b3, b4, b5]);
+    let frame_control = FrameControlFields::from_bytes([fc0, fc1]);
+    if frame_control.kind() != FrameType::Management {
         return None;
     }
-    let subtype = FrameControlFields::from_raw(frame_control).subtype();
-    if subtype == 4 {
-        if (FrameControlFields::from_raw(frame_control).version() != 0
-            || FrameControlFields::from_raw(frame_control).kind() != FrameType::Management
-            || FrameControlFields::from_raw(frame_control).ds() != 0
-            || FrameControlFields::from_raw(frame_control).more_fragments()
-            || FrameControlFields::from_raw(frame_control).protected())
-            || crate::sequence::SequenceControl::from_bytes((sc0 as u16).to_le_bytes()).fragment()
-                != 0
-            || crate::address::AddressFlags::from_bytes([peer[0]]).group()
-            || peer == [0; 6]
-            || (destination != access_point && destination != [0xff; 6])
-            || (bssid != access_point && bssid != [0xff; 6])
+    let subtype = frame_control.management_subtype();
+    if subtype == ManagementSubtype::ProbeRequest {
+        if (frame_control.version() != 0
+            || frame_control.kind() != FrameType::Management
+            || frame_control.ds() != 0
+            || frame_control.more_fragments()
+            || frame_control.protected())
+            || crate::sequence::SequenceControl::from_bytes([sc0, sc1]).fragment() != 0
+            || IndividualAddress::for_interface(peer).is_err()
+            || (destination != access_point && destination != Eui48::BROADCAST)
+            || (bssid != access_point && bssid != Eui48::BROADCAST)
         {
             return None;
         }
@@ -590,11 +535,10 @@ pub fn parse_ap_management_request<'a>(
             ssid: probe::ssid(body)?,
         });
     }
-    if (FrameControlFields::from_raw(frame_control).version() != 0
-        || FrameControlFields::from_raw(frame_control).kind() != FrameType::Management
-        || FrameControlFields::from_raw(frame_control).ds() != 0)
-        || crate::address::AddressFlags::from_bytes([peer[0]]).group()
-        || peer == [0; 6]
+    if (frame_control.version() != 0
+        || frame_control.kind() != FrameType::Management
+        || frame_control.ds() != 0)
+        || IndividualAddress::for_interface(peer).is_err()
         || destination != access_point
         || bssid != access_point
     {
@@ -602,8 +546,15 @@ pub fn parse_ap_management_request<'a>(
     }
     // Parsing is not authentication. The caller must verify the pairwise
     // integrity and replay state before acting on a protected request.
-    let protected = FrameControlFields::from_raw(frame_control).protected();
-    if protected && !matches!(subtype, 10 | 12 | 13) {
+    let protected = frame_control.protected();
+    if protected
+        && !matches!(
+            subtype,
+            ManagementSubtype::Disassociation
+                | ManagementSubtype::Deauthentication
+                | ManagementSubtype::Action
+        )
+    {
         return None;
     }
     let management_body = if protected {
@@ -616,17 +567,19 @@ pub fn parse_ap_management_request<'a>(
         body
     };
     match subtype {
-        11 => {
+        ManagementSubtype::Authentication => {
             let mut reader = oer_portable_wire::Reader::new(management_body);
-            let &[a0, a1, t0, t1, s0, s1] = reader.array().ok()?;
+            let fields = crate::management::AuthenticationFields::from_bytes(reader.read().ok()?);
             let body = reader.remaining();
-            let algorithm = u16::from_le_bytes([a0, a1]);
-            let transaction = u16::from_le_bytes([t0, t1]);
-            let status = u16::from_le_bytes([s0, s1]);
+            let algorithm = fields.algorithm();
+            let transaction = fields.transaction();
+            let status = fields.status_code();
             match algorithm {
-                OPEN_SYSTEM_AUTHENTICATION_ALGORITHM => (transaction == 1 && status == 0)
+                AuthenticationAlgorithm::OPEN_SYSTEM => (transaction
+                    == AuthenticationTransaction::OPEN_REQUEST
+                    && status == StatusCode::SUCCESS)
                     .then_some(ApManagementRequest::OpenAuthentication { peer }),
-                SAE_AUTHENTICATION_ALGORITHM => Some(ApManagementRequest::SaeAuthentication {
+                AuthenticationAlgorithm::SAE => Some(ApManagementRequest::SaeAuthentication {
                     peer,
                     transaction,
                     status,
@@ -635,41 +588,40 @@ pub fn parse_ap_management_request<'a>(
                 _ => None,
             }
         }
-        0 => {
+        ManagementSubtype::AssociationRequest => {
             let mut reader = oer_portable_wire::Reader::new(management_body);
-            let &[c0, c1, _listen0, _listen1] = reader.array().ok()?;
+            let capabilities =
+                crate::management::CapabilityInformation::from_bytes(reader.read().ok()?);
+            let _listen_interval: [u8; 2] = reader.read().ok()?;
             let information_elements = reader.remaining();
-            let capabilities = u16::from_le_bytes([c0, c1]);
             let ht_capabilities = ht_peer_capabilities(information_elements);
             Some(ApManagementRequest::Association {
                 peer,
-                security: association_security_observation(
-                    information_elements,
-                    crate::management::CapabilityInformation::from_bytes(
-                        capabilities.to_le_bytes(),
-                    )
-                    .privacy(),
-                ),
+                security: association_security_observation(information_elements, capabilities),
                 maximum_legacy_rate_500kbps: maximum_ap_legacy_rate(profile, information_elements),
                 ht_capabilities,
-                qos_supported: ht_capabilities.is_some() || supports_wmm(information_elements),
-                short_preamble: crate::management::CapabilityInformation::from_bytes(
-                    capabilities.to_le_bytes(),
-                )
-                .short_preamble(),
+                qos: if ht_capabilities.is_some() || supports_wmm(information_elements) {
+                    crate::data::PeerQos::Qos
+                } else {
+                    crate::data::PeerQos::NonQos
+                },
+                preamble: if capabilities.short_preamble() {
+                    crate::phy::DsssPreamble::Short
+                } else {
+                    crate::phy::DsssPreamble::Long
+                },
             })
         }
-        10 | 12 => {
+        ManagementSubtype::Disassociation | ManagementSubtype::Deauthentication => {
             let mut reader = oer_portable_wire::Reader::new(management_body);
-            let reason = reader.array().ok()?;
-            let reason = u16::from_le_bytes(*reason);
-            if subtype == 10 {
+            let reason = crate::management::ReasonCodeField::from_bytes(reader.read().ok()?).code();
+            if subtype == ManagementSubtype::Disassociation {
                 Some(ApManagementRequest::Disassociation { peer, reason })
             } else {
                 Some(ApManagementRequest::Deauthentication { peer, reason })
             }
         }
-        13 => {
+        ManagementSubtype::Action => {
             if let Some(query) = crate::management_protection::SaQuery::parse(management_body) {
                 Some(ApManagementRequest::SaQuery { peer, query })
             } else {
@@ -691,20 +643,31 @@ pub enum ApManagementSubtype {
     Deauthentication,
 }
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 impl ApManagementSubtype {
-    const fn frame_control(self) -> u16 {
+    const fn frame_control(self) -> FrameControlFields {
+        macro_rules! of {
+            ($subtype:ident) => {
+                match FrameControlFields::management(ManagementSubtype::$subtype) {
+                    Some(fields) => fields,
+                    None => panic!("a named management subtype fits its field"),
+                }
+            };
+        }
+        const ACTION: FrameControlFields = of!(Action);
+        const DISASSOCIATION: FrameControlFields = of!(Disassociation);
+        const DEAUTHENTICATION: FrameControlFields = of!(Deauthentication);
+        const {
+            if ACTION.to_bytes()[0] != 0xd0
+                || DISASSOCIATION.to_bytes()[0] != 0xa0
+                || DEAUTHENTICATION.to_bytes()[0] != 0xc0
+            {
+                panic!("a named management subtype has its Frame Control field");
+            }
+        }
         match self {
-            Self::Action => 0x00d0,
-            Self::Disassociation => 0x00a0,
-            Self::Deauthentication => 0x00c0,
+            Self::Action => ACTION,
+            Self::Disassociation => DISASSOCIATION,
+            Self::Deauthentication => DEAUTHENTICATION,
         }
     }
 
@@ -712,17 +675,14 @@ impl ApManagementSubtype {
     pub fn parse(frame: &[u8]) -> Option<Self> {
         let mut reader = oer_portable_wire::Reader::new(frame);
         let control = reader.array().ok()?;
-        let control = u16::from_le_bytes(*control);
-        if FrameControlFields::from_raw(control).version() != 0
-            || FrameControlFields::from_raw(control).kind() != FrameType::Management
-            || FrameControlFields::from_raw(control).ds() != 0
-        {
+        let control = FrameControlFields::from_bytes(*control);
+        if control.version() != 0 || control.kind() != FrameType::Management || control.ds() != 0 {
             return None;
         }
-        match FrameControlFields::from_raw(control).subtype() {
-            13 => Some(Self::Action),
-            10 => Some(Self::Disassociation),
-            12 => Some(Self::Deauthentication),
+        match control.management_subtype() {
+            ManagementSubtype::Action => Some(Self::Action),
+            ManagementSubtype::Disassociation => Some(Self::Disassociation),
+            ManagementSubtype::Deauthentication => Some(Self::Deauthentication),
             _ => None,
         }
     }
@@ -733,7 +693,8 @@ impl ApManagementSubtype {
             Self::Action => body
                 .first()
                 .copied()
-                .is_some_and(crate::management_protection::is_robust_action_category),
+                .map(crate::action::ActionCategory::new)
+                .is_some_and(crate::action::ActionCategory::is_robust),
             Self::Disassociation | Self::Deauthentication => true,
         }
     }
@@ -743,8 +704,8 @@ impl ApManagementSubtype {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApManagementFrame<'a> {
     pub subtype: ApManagementSubtype,
-    pub access_point: [u8; 6],
-    pub peer: [u8; 6],
+    pub access_point: Eui48,
+    pub peer: Eui48,
     pub sequence_number: SequenceNumber,
     pub body: &'a [u8],
 }
@@ -768,8 +729,8 @@ impl ApManagementFrame<'_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApProtectedManagementFrame<'a> {
     pub subtype: ApManagementSubtype,
-    pub access_point: [u8; 6],
-    pub peer: [u8; 6],
+    pub access_point: Eui48,
+    pub peer: Eui48,
     pub sequence_number: SequenceNumber,
     pub ccmp_header: [u8; CCMP_HEADER_LEN],
     pub body: &'a [u8],
@@ -778,9 +739,7 @@ pub struct ApProtectedManagementFrame<'a> {
 impl ApProtectedManagementFrame<'_> {
     pub fn encode(self, output: &mut [u8]) -> Result<usize, ApAssociationResponseError> {
         let header = management_header(
-            FrameControlFields::from_raw(self.subtype.frame_control())
-                .with_protected(true)
-                .raw(),
+            self.subtype.frame_control().with_protected(true),
             self.access_point,
             self.peer,
             self.sequence_number,
@@ -791,17 +750,9 @@ impl ApProtectedManagementFrame<'_> {
     }
 }
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 fn supports_wmm(bytes: &[u8]) -> bool {
     let mut remaining = oer_portable_wire::Reader::new(bytes);
-    while let [_, length, ..] = *remaining.remaining() {
+    while let [id, length, ..] = *remaining.remaining() {
         let length = usize::from(length);
         let Some(record) = length
             .checked_add(2)
@@ -809,38 +760,31 @@ fn supports_wmm(bytes: &[u8]) -> bool {
         else {
             return false;
         };
-        if length >= 6 && matches!(record, [221, _, 0x00, 0x50, 0xf2, 0x02, ..]) {
+        if ElementId::new(id) == ElementId::VENDOR_SPECIFIC
+            && length >= 6
+            && matches!(record, [_, _, 0x00, 0x50, 0xf2, 0x02, ..])
+        {
             return true;
         }
     }
     false
 }
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 fn association_security_observation(
     bytes: &[u8],
-    privacy: bool,
+    capability: crate::management::CapabilityInformation,
 ) -> ApAssociationSecurityObservation<'_> {
     let mut remaining = oer_portable_wire::Reader::new(bytes);
     let mut observation = ApAssociationSecurityObservation {
-        privacy,
-        rsn_ie: None,
-        rsn_ie_count: 0,
-        rsnxe: None,
-        rsnxe_count: 0,
-        legacy_wpa_present: false,
-        malformed_elements: false,
+        capability,
+        rsn_ie: crate::scan::ElementOccurrence::Absent,
+        rsnxe: crate::scan::ElementOccurrence::Absent,
+        legacy_wpa: crate::scan::ElementPresence::Absent,
+        information_elements: crate::scan::ElementList::Complete,
     };
     while !remaining.is_empty() {
         let [id, length, ..] = *remaining.remaining() else {
-            observation.malformed_elements = true;
+            observation.information_elements = crate::scan::ElementList::Truncated;
             break;
         };
         let length = usize::from(length);
@@ -848,32 +792,26 @@ fn association_security_observation(
             .checked_add(2)
             .and_then(|record_len| remaining.take(record_len).ok())
         else {
-            observation.malformed_elements = true;
+            observation.information_elements = crate::scan::ElementList::Truncated;
             break;
         };
-        if id == 48 {
-            observation.rsn_ie_count = observation.rsn_ie_count.saturating_add(1);
-            observation.rsn_ie.get_or_insert(record);
+        let id = ElementId::new(id);
+        if id == ElementId::RSN {
+            observation.rsn_ie = observation.rsn_ie.and(record);
         }
-        if id == 244 {
-            observation.rsnxe_count = observation.rsnxe_count.saturating_add(1);
-            observation.rsnxe.get_or_insert(record);
+        if id == ElementId::RSNX {
+            observation.rsnxe = observation.rsnxe.and(record);
         }
-        if id == 221 && length >= 4 && matches!(record, [_, _, 0x00, 0x50, 0xf2, 0x01, ..]) {
-            observation.legacy_wpa_present = true;
+        if id == ElementId::VENDOR_SPECIFIC
+            && length >= 4
+            && matches!(record, [_, _, 0x00, 0x50, 0xf2, 0x01, ..])
+        {
+            observation.legacy_wpa = crate::scan::ElementPresence::Present;
         }
     }
     observation
 }
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 fn maximum_ap_legacy_rate(profile: &Advertisement, bytes: &[u8]) -> u8 {
     let mut maximum = 0;
     let mut remaining = oer_portable_wire::Reader::new(bytes);
@@ -881,7 +819,10 @@ fn maximum_ap_legacy_rate(profile: &Advertisement, bytes: &[u8]) -> u8 {
         let Ok(value) = remaining.take(usize::from(length)) else {
             break;
         };
-        if id == 1 || id == 50 {
+        if matches!(
+            ElementId::new(id),
+            ElementId::SUPPORTED_RATES | ElementId::EXTENDED_SUPPORTED_RATES
+        ) {
             for encoded in value {
                 let rate = crate::phy::SupportedRate::from_bytes([*encoded]).rate();
                 if profile.legacy_rates.supports(rate) {
@@ -896,17 +837,26 @@ fn maximum_ap_legacy_rate(profile: &Advertisement, bytes: &[u8]) -> u8 {
 /// Encode the response to one successful or rejected Open System request.
 pub fn write_open_authentication_response(
     output: &mut [u8],
-    access_point: [u8; 6],
-    peer: [u8; 6],
-    status: u16,
+    access_point: Eui48,
+    peer: Eui48,
+    status: StatusCode,
     management_sequence: SequenceNumber,
 ) -> Result<usize, ApAssociationResponseError> {
-    let header = management_header(0x00b0, access_point, peer, management_sequence);
+    let header = management_header(
+        AUTHENTICATION_FRAME_CONTROL,
+        access_point,
+        peer,
+        management_sequence,
+    );
     crate::encoding::FrameParts([
         header.as_slice(),
-        &0_u16.to_le_bytes(),
-        &2_u16.to_le_bytes(),
-        &status.to_le_bytes(),
+        // Open System, the second frame of its exchange.
+        &crate::management::AuthenticationFields::of(
+            AuthenticationAlgorithm::OPEN_SYSTEM,
+            AuthenticationTransaction::OPEN_RESPONSE,
+            status,
+        )
+        .to_bytes(),
     ])
     .write(output)
     .map_err(|required| ApAssociationResponseError::OutputTooSmall { required })
@@ -916,19 +866,27 @@ pub fn write_open_authentication_response(
 /// the refusal of one, whose `body` follows the status.
 pub fn write_sae_authentication(
     output: &mut [u8],
-    access_point: [u8; 6],
-    peer: [u8; 6],
-    transaction: u16,
-    status: u16,
+    access_point: Eui48,
+    peer: Eui48,
+    transaction: AuthenticationTransaction,
+    status: StatusCode,
     body: &[u8],
     management_sequence: SequenceNumber,
 ) -> Result<usize, ApAssociationResponseError> {
-    let header = management_header(0x00b0, access_point, peer, management_sequence);
+    let header = management_header(
+        AUTHENTICATION_FRAME_CONTROL,
+        access_point,
+        peer,
+        management_sequence,
+    );
     crate::encoding::FrameParts([
         header.as_slice(),
-        &SAE_AUTHENTICATION_ALGORITHM.to_le_bytes(),
-        &transaction.to_le_bytes(),
-        &status.to_le_bytes(),
+        &crate::management::AuthenticationFields::of(
+            AuthenticationAlgorithm::SAE,
+            transaction,
+            status,
+        )
+        .to_bytes(),
         body,
     ])
     .write(output)
@@ -944,10 +902,10 @@ pub fn write_sae_authentication(
 pub fn write_ht_association_response_frame_for_security(
     profile: &Advertisement,
     output: &mut [u8],
-    access_point: [u8; 6],
-    peer: [u8; 6],
-    status: u16,
-    association_id: u16,
+    access_point: Eui48,
+    peer: Eui48,
+    status: StatusCode,
+    association_id: Option<AssociationId>,
     management_sequence: SequenceNumber,
     channel: Channel,
     peer_ht: Option<HtPeerCapabilities>,
@@ -960,13 +918,18 @@ pub fn write_ht_association_response_frame_for_security(
             required: AP_ASSOCIATION_RESPONSE_LEN,
         })?;
     frame.fill(0);
-    crate::encoding::write_array::<0, _, _>(
-        frame,
-        &management_header(0x0010, access_point, peer, management_sequence),
+    let Some((header, rest)) = frame.split_first_chunk_mut::<MANAGEMENT_HEADER_LEN>() else {
+        return Err(ApAssociationResponseError::OutputTooSmall {
+            required: AP_ASSOCIATION_RESPONSE_LEN,
+        });
+    };
+    *header = management_header(
+        ASSOCIATION_RESPONSE_FRAME_CONTROL,
+        access_point,
+        peer,
+        management_sequence,
     );
-    let Some(body) =
-        frame[MANAGEMENT_HEADER_LEN..].first_chunk_mut::<AP_ASSOCIATION_RESPONSE_BODY_LEN>()
-    else {
+    let Some(body) = rest.first_chunk_mut::<AP_ASSOCIATION_RESPONSE_BODY_LEN>() else {
         return Err(ApAssociationResponseError::OutputTooSmall {
             required: AP_ASSOCIATION_RESPONSE_LEN,
         });
@@ -983,9 +946,7 @@ pub fn write_ht_association_response_frame_for_security(
     if security.link_protection() == LinkProtection::Open {
         crate::encoding::write_array::<0, _, _>(
             body,
-            &profile
-                .capabilities(security.link_protection())
-                .to_le_bytes(),
+            &profile.capabilities(security.link_protection()).to_bytes(),
         );
     }
     MANAGEMENT_HEADER_LEN
@@ -996,36 +957,47 @@ pub fn write_ht_association_response_frame_for_security(
 /// Encode one AP-originated peer teardown frame.
 pub fn write_ap_peer_disconnect(
     output: &mut [u8],
-    access_point: [u8; 6],
-    peer: [u8; 6],
+    access_point: Eui48,
+    peer: Eui48,
     kind: ApPeerDisconnectKind,
-    reason: u16,
+    reason: ReasonCode,
     management_sequence: SequenceNumber,
 ) -> Result<usize, ApAssociationResponseError> {
     let frame_control = match kind {
-        ApPeerDisconnectKind::Disassociation => 0x00a0,
-        ApPeerDisconnectKind::Deauthentication => 0x00c0,
-    };
+        ApPeerDisconnectKind::Disassociation => ApManagementSubtype::Disassociation,
+        ApPeerDisconnectKind::Deauthentication => ApManagementSubtype::Deauthentication,
+    }
+    .frame_control();
     let header = management_header(frame_control, access_point, peer, management_sequence);
-    crate::encoding::FrameParts([header.as_slice(), &reason.to_le_bytes()])
-        .write(output)
-        .map_err(|required| ApAssociationResponseError::OutputTooSmall { required })
+    crate::encoding::FrameParts([
+        header.as_slice(),
+        &crate::management::ReasonCodeField::of(reason).to_bytes(),
+    ])
+    .write(output)
+    .map_err(|required| ApAssociationResponseError::OutputTooSmall { required })
 }
 
+/// Association Response, management subtype 1 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
+const ASSOCIATION_RESPONSE_FRAME_CONTROL: FrameControlFields =
+    FrameControlFields::from_bytes([0x10, 0x00]);
+/// Authentication, management subtype 11 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
+const AUTHENTICATION_FRAME_CONTROL: FrameControlFields =
+    FrameControlFields::from_bytes([0xb0, 0x00]);
+
 fn management_header(
-    frame_control: u16,
-    access_point: [u8; 6],
-    peer: [u8; 6],
+    frame_control: FrameControlFields,
+    access_point: Eui48,
+    peer: Eui48,
     management_sequence: SequenceNumber,
 ) -> [u8; MANAGEMENT_HEADER_LEN] {
     let mut frame = [0; MANAGEMENT_HEADER_LEN];
-    crate::encoding::write_array::<0, _, _>(&mut frame, &frame_control.to_le_bytes());
-    crate::encoding::write_array::<4, _, _>(&mut frame, &peer);
-    crate::encoding::write_array::<10, _, _>(&mut frame, &access_point);
-    crate::encoding::write_array::<16, _, _>(&mut frame, &access_point);
+    crate::encoding::write_array::<0, _, _>(&mut frame, &frame_control.to_bytes());
+    crate::encoding::write_array::<4, _, _>(&mut frame, &peer.octets());
+    crate::encoding::write_array::<10, _, _>(&mut frame, &access_point.octets());
+    crate::encoding::write_array::<16, _, _>(&mut frame, &access_point.octets());
     crate::encoding::write_array::<22, _, _>(
         &mut frame,
-        &management_sequence.sequence_control().to_le_bytes(),
+        &management_sequence.sequence_control().to_bytes(),
     );
     frame
 }
@@ -1036,37 +1008,31 @@ fn management_header(
 pub fn write_ht_association_response(
     profile: &Advertisement,
     body: &mut [u8; AP_ASSOCIATION_RESPONSE_BODY_LEN],
-    status: u16,
-    association_id: u16,
+    status: StatusCode,
+    association_id: Option<AssociationId>,
     channel: Channel,
     peer_ht: Option<HtPeerCapabilities>,
     protection: ApBssProtection,
 ) -> Result<usize, ApAssociationResponseError> {
-    if status == 0
-        && crate::management::AssociationId::from_bytes(association_id.to_le_bytes()).aid() == 0
-    {
-        return Err(ApAssociationResponseError::MissingAssociationId);
-    }
-
-    let encoded_association_id = if status == 0 {
-        u16::from_le_bytes(
-            crate::management::AssociationId::from_bytes(association_id.to_le_bytes())
-                .with_marker(oer_portable_wire::U8::constant::<3>())
-                .to_bytes(),
-        )
+    // The AID field: the association ID with both marker bits set, or zero
+    // when the association is refused (IEEE Std 802.11-2020, 9.4.1.8).
+    let encoded_association_id = if status == StatusCode::SUCCESS {
+        association_id
+            .ok_or(ApAssociationResponseError::MissingAssociationId)?
+            .field()
     } else {
-        0
+        AidField::from_bytes([0; 2])
     };
     let ht_capability = ht_capability_ie_for_peer(profile.ht, channel, peer_ht);
     let ht_operation = ht_operation_ie(channel, protection.ht);
-    let erp = [42, 1, protection.erp_information()];
+    let erp = [ElementId::ERP.value(), 1, protection.erp_information()];
     crate::encoding::FrameParts([
-        &profile.capabilities(LinkProtection::Ccmp).to_le_bytes(),
-        &status.to_le_bytes(),
-        &encoded_association_id.to_le_bytes(),
-        &[1, 8],
+        &profile.capabilities(LinkProtection::Ccmp).to_bytes(),
+        &crate::management::StatusCodeField::of(status).to_bytes(),
+        &encoded_association_id.to_bytes(),
+        &[ElementId::SUPPORTED_RATES.value(), 8],
         profile.legacy_rates.supported(),
-        &[50, 4],
+        &[ElementId::EXTENDED_SUPPORTED_RATES.value(), 4],
         profile.legacy_rates.extended(),
         if channel.band() == Band::Ghz2_4 {
             &erp
@@ -1083,68 +1049,50 @@ pub fn write_ht_association_response(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApPowerSaveObservation {
-    Sleeping { peer: [u8; 6] },
-    Active { peer: [u8; 6] },
-    PsPoll { peer: [u8; 6], association_id: u16 },
+    Sleeping {
+        peer: Eui48,
+    },
+    Active {
+        peer: Eui48,
+    },
+    PsPoll {
+        peer: Eui48,
+        association_id: AidField,
+    },
 }
 
 /// Parse the RX-derived power-save edge the AP owner uses.
 ///
 /// Association validation is intentionally separate: the AP peer table must
 /// confirm that `peer` currently owns the reported association ID.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn observe_ap_power_save(frame: &[u8]) -> Option<ApPowerSaveObservation> {
     observe_power_save(frame).map(|(observation, _)| observation)
 }
 
 /// A power-save edge and the Receiver Address of the frame that carried it.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
-fn observe_power_save(frame: &[u8]) -> Option<(ApPowerSaveObservation, [u8; 6])> {
+fn observe_power_save(frame: &[u8]) -> Option<(ApPowerSaveObservation, Eui48)> {
     let mut reader = oer_portable_wire::Reader::new(frame);
     let &[fc0, fc1] = reader.array().ok()?;
-    let frame_control = u16::from_le_bytes([fc0, fc1]);
-    let frame_type = FrameControlFields::from_raw(frame_control)
-        .kind()
-        .encoding() as u16;
-    let subtype = FrameControlFields::from_raw(frame_control).subtype();
+    let frame_control = FrameControlFields::from_bytes([fc0, fc1]);
+    let frame_type = frame_control.kind();
+    let subtype = frame_control.control_subtype();
 
     // PS-Poll: Frame Control, AID, Receiver and Transmitter Address.
-    if frame_type == 1
-        && subtype == 10
+    if frame_type == FrameType::Control
+        && subtype == ControlSubtype::PsPoll
         && let Ok(ps_poll) = oer_portable_wire::Reader::new(frame).array::<16>()
     {
         let [_, _, a0, a1, r0, r1, r2, r3, r4, r5, t0, t1, t2, t3, t4, t5] = *ps_poll;
-        let raw_association_id = u16::from_le_bytes([a0, a1]);
-        let association_id =
-            crate::management::AssociationId::from_bytes(raw_association_id.to_le_bytes()).aid();
-        if crate::management::AssociationId::from_bytes(raw_association_id.to_le_bytes())
-            .marker()
-            .get()
-            != 3
-            || association_id == 0
-        {
+        let field = AidField::from_bytes([a0, a1]);
+        if field.marker().get() != 3 || field.aid().get() == 0 {
             return None;
         }
         return Some((
             ApPowerSaveObservation::PsPoll {
-                peer: [t0, t1, t2, t3, t4, t5],
-                association_id,
+                peer: Eui48::new([t0, t1, t2, t3, t4, t5]),
+                association_id: field,
             },
-            [r0, r1, r2, r3, r4, r5],
+            Eui48::new([r0, r1, r2, r3, r4, r5]),
         ));
     }
 
@@ -1169,14 +1117,14 @@ fn observe_power_save(frame: &[u8]) -> Option<(ApPowerSaveObservation, [u8; 6])>
         t5,
         ..,
     ] = *header;
-    let to_ds = FrameControlFields::from_raw(frame_control).to_ds();
-    let from_ds = FrameControlFields::from_raw(frame_control).from_ds();
-    if frame_type != 2 || !to_ds || from_ds {
+    let to_ds = frame_control.to_ds();
+    let from_ds = frame_control.from_ds();
+    if frame_type != FrameType::Data || !to_ds || from_ds {
         return None;
     }
-    let peer = [t0, t1, t2, t3, t4, t5];
-    let receiver = [r0, r1, r2, r3, r4, r5];
-    if FrameControlFields::from_raw(frame_control).power_management() {
+    let peer = Eui48::new([t0, t1, t2, t3, t4, t5]);
+    let receiver = Eui48::new([r0, r1, r2, r3, r4, r5]);
+    if frame_control.power_management() {
         Some((ApPowerSaveObservation::Sleeping { peer }, receiver))
     } else {
         Some((ApPowerSaveObservation::Active { peer }, receiver))
@@ -1187,17 +1135,9 @@ fn observe_power_save(frame: &[u8]) -> Option<(ApPowerSaveObservation, [u8; 6])>
 /// active BSSID. Protected data admission validates its address mapping in the
 /// data owner; the unprotected control frame needs this explicit check before
 /// its TA/AID tuple can reserve buffered traffic.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn observe_ap_power_save_for_access_point(
     frame: &[u8],
-    access_point: [u8; 6],
+    access_point: Eui48,
 ) -> Option<ApPowerSaveObservation> {
     let (observation, receiver) = observe_power_save(frame)?;
     if matches!(observation, ApPowerSaveObservation::PsPoll { .. }) && receiver != access_point {
@@ -1216,19 +1156,12 @@ pub fn observe_ap_power_save_for_access_point(
 /// BSSID address fields must name the active AP, the transmitter must be a
 /// valid unicast address, and fragmentation is rejected. Only the Retry and
 /// Power Management flag bits may vary.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn observe_ap_null_data_power_save_for_access_point(
     frame: &[u8],
-    access_point: [u8; 6],
+    access_point: Eui48,
 ) -> Option<ApPowerSaveObservation> {
-    const NULL_DATA_TO_DS_FRAME_CONTROL: u16 = 0x0148;
+    const NULL_DATA_TO_DS_FRAME_CONTROL: FrameControlFields =
+        FrameControlFields::from_bytes([0x48, 0x01]);
 
     let Ok(
         &[
@@ -1255,33 +1188,25 @@ pub fn observe_ap_null_data_power_save_for_access_point(
             b4,
             b5,
             sequence0,
-            _,
+            sequence1,
         ],
     ) = <&[u8; STA_NULL_DATA_FRAME_LEN]>::try_from(frame)
     else {
         return None;
     };
-    let frame_control = u16::from_le_bytes([c0, c1]);
-    if FrameControlFields::from_raw(frame_control)
-        .with_retry(false)
-        .with_power_management(false)
-        .raw()
-        != NULL_DATA_TO_DS_FRAME_CONTROL
-        || [r0, r1, r2, r3, r4, r5] != access_point
-        || [b0, b1, b2, b3, b4, b5] != access_point
-        || crate::sequence::SequenceControl::from_bytes((sequence0 as u16).to_le_bytes()).fragment()
-            != 0
+    let frame_control = FrameControlFields::from_bytes([c0, c1]);
+    if frame_control.with_retry(false).with_power_management(false) != NULL_DATA_TO_DS_FRAME_CONTROL
+        || Eui48::new([r0, r1, r2, r3, r4, r5]) != access_point
+        || Eui48::new([b0, b1, b2, b3, b4, b5]) != access_point
+        || crate::sequence::SequenceControl::from_bytes([sequence0, sequence1]).fragment() != 0
     {
         return None;
     }
-    let peer = [t0, t1, t2, t3, t4, t5];
-    if peer == [0; 6]
-        || peer == [0xff; 6]
-        || crate::address::AddressFlags::from_bytes([peer[0]]).group()
-    {
+    let peer = Eui48::new([t0, t1, t2, t3, t4, t5]);
+    if IndividualAddress::for_interface(peer).is_err() {
         return None;
     }
-    if FrameControlFields::from_raw(frame_control).power_management() {
+    if frame_control.power_management() {
         Some(ApPowerSaveObservation::Sleeping { peer })
     } else {
         Some(ApPowerSaveObservation::Active { peer })

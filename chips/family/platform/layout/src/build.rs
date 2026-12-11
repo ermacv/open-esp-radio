@@ -36,6 +36,10 @@ impl Link {
     }
 
     /// The build script's directives for binary `bin`.
+    #[expect(
+        clippy::print_stdout,
+        reason = "the directives it prints are the build script's output to Cargo"
+    )]
     pub fn print(&self, bin: &str) {
         for file in &self.files {
             println!("cargo:rerun-if-changed={}", file.display());
@@ -158,7 +162,7 @@ pub fn runtime(
             variable,
             "IRQ",
             hart,
-            irq_default(task, layout.irq_stack_bytes),
+            irq_default(task, layout.analysis_irq_stack_bytes),
             layout.sram.length(),
         )?;
         out.defsym(&std::format!("TASK_STACK_HART{hart}_BYTES"), task);
@@ -183,12 +187,6 @@ pub fn runtime(
         .into());
     }
     out.files.push(window);
-    // The chip's code in SRAM the runtime's `sections.x` includes.
-    let hot_code = chip_linker_dir.join("hot-code.x");
-    if !hot_code.is_file() {
-        return Err(std::format!("the chip's {} is missing", hot_code.display()).into());
-    }
-    out.files.push(hot_code);
     // A section no rule places is an error, not an orphan the linker puts
     // somewhere: a mistyped `.dma.bss.*` name would otherwise leave a DMA
     // static outside the checked range.
@@ -208,11 +206,12 @@ pub fn runtime(
     Ok(out)
 }
 
-/// A hart's interrupt allocation without an explicit one: the contract
-/// `maximum` for a hart with a task stack (the resolved `task` allocation,
-/// the image's included), none for a hart without.
-fn irq_default(task: u32, maximum: u32) -> u32 {
-    if task == 0 { 0 } else { maximum }
+/// A hart's interrupt allocation without an explicit one: the stack
+/// policy's analysis `placeholder` for a hart with a task stack (the resolved
+/// `task` allocation, the image's included), none for a hart without. The
+/// image linker's second link supplies the sized allocation.
+fn irq_default(task: u32, placeholder: u32) -> u32 {
+    if task == 0 { 0 } else { placeholder }
 }
 
 fn stack_allocation(
@@ -236,7 +235,7 @@ fn stack_allocation(
 
 fn image_stack_bytes(value: &str, memory: u32) -> Result<u32, &'static str> {
     let bytes: u32 = value.parse().map_err(|_| "stack allocation is not a u32")?;
-    if bytes % 16 != 0 || bytes >= memory {
+    if !bytes.is_multiple_of(16) || bytes >= memory {
         return Err("stack allocation must be aligned to 16 bytes and fit its memory");
     }
     Ok(bytes)

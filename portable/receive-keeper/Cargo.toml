@@ -1,0 +1,16 @@
+[package]
+name = "oer-portable-receive-keeper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The keeper of a receive walk: each unit rebound for a spare or joined into a long place, sent down one queue, with spares and places coming up their own"
+readme = "README.md"
+
+[dependencies]
+oer-portable-hand-over = { path = "../hand-over" }
+
+[lints]
+workspace = true

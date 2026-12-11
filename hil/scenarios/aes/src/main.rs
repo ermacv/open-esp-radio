@@ -2,12 +2,27 @@
 //! the library's synchronous product hardware engine; the host checks every answer against the RFC's
 //! known answer and against its own reference wrap, which shares no code
 //! with the image's.
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
 
-use std::{process::ExitCode, time::Duration};
+use std::time::Duration;
 
 use oer_hil_services_aes::{MAX_WRAPPED, UnwrapError, UnwrapKey, Unwrapped};
-use oer_protocols_hil_agent::base::Service as _;
+use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
 
 mod reference;
@@ -36,8 +51,8 @@ const CASES: [Case; 4] = [
 /// One unwrap: 2 to 4 blocks of six rounds, each a scheduled hardware block.
 const UNWRAP_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &CASES)
+fn main() -> oer_tools_hil_harness::Main {
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 
 /// The device's answer to unwrapping `wrapped` under `kek`.

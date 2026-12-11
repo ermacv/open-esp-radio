@@ -24,9 +24,6 @@ fn read_flow_uses_the_formula_written_in_the_report() {
 
 struct Decoder;
 impl FunctionDecoder for Decoder {
-    fn identity(&self) -> &'static str {
-        "read-flow-fixture"
-    }
     fn decode(&self, _bytes: &[u8]) -> Option<DecodedOp> {
         None
     }
@@ -37,13 +34,10 @@ impl FunctionDecoder for Decoder {
         _section: u32,
         _c: &mut dyn RunControl,
     ) -> Result<NormalizedReference> {
-        Err(read_integrity())
+        Err(read_invariant())
     }
 }
 impl FunctionSemantics for Decoder {
-    fn semantic_identity(&self) -> &'static str {
-        "read-flow-fixture"
-    }
     fn branch(&self, bytes: &[u8]) -> Option<(BranchTest, Operand, Operand)> {
         (bytes.first() == Some(&3)).then_some((
             BranchTest::Ne,
@@ -223,7 +217,7 @@ fn operation_errors_and_refused_state_storage_propagate_unchanged() {
     for code in [
         ErrorCode::ResourceLimited,
         ErrorCode::TimedOut,
-        ErrorCode::Cancelled,
+        ErrorCode::Invariant,
     ] {
         for provenance in [false, true] {
             let memory = WorkingMemory::new(1 << 20).expect("working memory");
@@ -329,7 +323,7 @@ fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
         .flows
         .values(join)
         .expect("flow")
-        .get(0)
+        .first()
         .expect("source");
     assert_eq!(dependency.selected(u32::MAX), (0, u32::MAX));
 }
@@ -597,7 +591,7 @@ fn provenance_work_counts_instruction_visits_and_checks_cancellation_between_the
         );
     }
     assert_eq!(caller.units, 2);
-    let mut cancel = || Err(Error::new(ErrorCode::Cancelled, "cancel fixture"));
+    let mut cancel = || Err(Error::new(ErrorCode::TimedOut, "deadline fixture"));
     let mut work = ReadWork {
         caller: &mut cancel,
         remaining: 2,
@@ -611,7 +605,7 @@ fn provenance_work_counts_instruction_visits_and_checks_cancellation_between_the
         work.checkpoint(32)
             .expect_err("cancellation outside visit")
             .code,
-        ErrorCode::Cancelled
+        ErrorCode::TimedOut
     );
 }
 

@@ -1,10 +1,18 @@
 //! Peer authentication, association, sequence spaces and closure.
 //! Every method borrows the same service and peer storage; no second owner exists.
 
-use super::*;
-use oer_protocols_ieee80211_wire::security::rsn::RSN_PMKID_LEN;
+use super::{
+    AccessPointClientLimit, AccessPointService, ApAssociationCapabilities,
+    ApAssociationSecurityError, ApAssociationSecurityObservation, ApHandshake, ApMlmeAction,
+    ApPeer, ApPeerBinding, ApPeerClose, ApPeerCloseKind, ApPeerPhase, ApSecurityPolicy,
+    ApServiceError, LinkProtection, Pmk, Pmksa, RsnApStart, SppScope, management,
+};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::management::AssociationId;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::security::Pmkid;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_ieee80211_wire::status::status_code;
+use oer_protocols_ieee80211_wire::status::StatusCode;
 
 impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     pub fn next_management_sequence(&mut self) -> SequenceNumber {
@@ -24,21 +32,23 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     /// Consume one per-peer/per-TID sequence for protected data or the
     /// bounded Open QoS A-MSDU path. Security mode does not partition the
     /// receiver's IEEE sequence space.
-    pub fn next_qos_sequence(&mut self, peer: [u8; 6], tid: u8) -> Option<SequenceNumber> {
-        self.checked_peer_mut(peer)
-            .ok()?
-            .qos_sequences
-            .get_mut(usize::from(tid))
-            .map(SequenceCounter::take)
+    pub fn next_qos_sequence(
+        &mut self,
+        peer: [u8; 6],
+        tid: WmmUserPriority,
+    ) -> Option<SequenceNumber> {
+        let peer = self.checked_peer_mut(peer).ok()?;
+        Some(tid.select_mut(&mut peer.qos_sequences).take())
     }
 
     /// Inspect a peer/TID sequence without consuming it during preflight.
-    pub fn current_qos_sequence(&self, peer: [u8; 6], tid: u8) -> Option<SequenceNumber> {
-        self.checked_peer(peer)
-            .ok()?
-            .qos_sequences
-            .get(usize::from(tid))
-            .map(SequenceCounter::peek)
+    pub fn current_qos_sequence(
+        &self,
+        peer: [u8; 6],
+        tid: WmmUserPriority,
+    ) -> Option<SequenceNumber> {
+        let peer = self.checked_peer(peer).ok()?;
+        Some(tid.select(&peer.qos_sequences).peek())
     }
 
     pub fn authenticate_open(
@@ -57,9 +67,9 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         &mut self,
         peer: [u8; 6],
         pmk: Pmk,
-        pmkid: [u8; RSN_PMKID_LEN],
+        pmkid: Pmkid,
         now: oer_portable_time::Instant,
-    ) -> Result<u16, ApServiceError> {
+    ) -> Result<StatusCode, ApServiceError> {
         if self.security_policy() != ApSecurityPolicy::Wpa3Personal {
             return Err(ApServiceError::SecurityModeMismatch);
         }
@@ -67,7 +77,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         self.storage_mut()
             .pmksa
             .insert(Pmksa::new(peer, (), pmk.duplicate(), pmkid));
-        if status == status_code::SUCCESS {
+        if status == StatusCode::SUCCESS {
             let existing = self.checked_peer_mut(peer)?;
             existing.pmk = Some(pmk);
             existing.pmkid = Some(pmkid);
@@ -81,10 +91,10 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         &mut self,
         peer: [u8; 6],
         now: oer_portable_time::Instant,
-    ) -> Result<u16, ApServiceError> {
+    ) -> Result<StatusCode, ApServiceError> {
         let existing = self.peer_index(peer).is_some();
         if !existing && self.occupied_count() >= self.client_limit.get() {
-            return Ok(status_code::DENIED_NO_MORE_STAS);
+            return Ok(StatusCode::DENIED_NO_MORE_STAS);
         }
         let generation = self
             .storage()
@@ -96,7 +106,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             .peers
             .iter_mut()
             .zip(&mut storage.management_replay)
-            .zip(1..=u16::from(AccessPointClientLimit::MAX))
+            .zip((1..=u16::from(AccessPointClientLimit::MAX)).filter_map(AssociationId::new))
             .find(|((entry, _), _)| {
                 if existing {
                     entry.as_ref().is_some_and(|entry| entry.address == peer)
@@ -105,7 +115,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
                 }
             })
         else {
-            return Ok(status_code::DENIED_NO_MORE_STAS);
+            return Ok(StatusCode::DENIED_NO_MORE_STAS);
         };
         let association_id = entry
             .as_ref()
@@ -115,7 +125,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         *replay = management::ApManagementReplay::inactive();
         storage.generation = generation;
         self.revise_status();
-        Ok(status_code::SUCCESS)
+        Ok(StatusCode::SUCCESS)
     }
 
     /// Admit an association into an RSN epoch. A WPA3 station uses the PMK of
@@ -138,22 +148,24 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             return Err(ApServiceError::WrongPeerPhase);
         }
         let policy = self.security_policy();
-        let association_security =
-            match if security.malformed_elements || security.legacy_wpa_present {
-                Err(ApAssociationSecurityError::InvalidElements)
-            } else {
-                Self::validated_association_security(policy, security)
-            } {
-                Ok(admitted) => admitted,
-                Err(error) => {
-                    error.peer_rejection()?;
-                    return Ok(ApMlmeAction::AssociationResponse {
-                        peer,
-                        status: status_code::INVALID_ELEMENT,
-                        association_id: None,
-                    });
-                }
-            };
+        let association_security = match if (security.information_elements
+            == oer_protocols_ieee80211_wire::scan::ElementList::Truncated)
+            || (security.legacy_wpa == oer_protocols_ieee80211_wire::scan::ElementPresence::Present)
+        {
+            Err(ApAssociationSecurityError::InvalidElements)
+        } else {
+            Self::validated_association_security(policy, security)
+        } {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                error.peer_rejection()?;
+                return Ok(ApMlmeAction::AssociationResponse {
+                    peer,
+                    status: StatusCode::INVALID_ELEMENT,
+                    association_id: None,
+                });
+            }
+        };
         let akm = association_security.association.akm.akm();
         let resumed = if policy == ApSecurityPolicy::Wpa3Personal {
             match self.resume_sae_pmk(
@@ -167,7 +179,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
                 None => {
                     return Ok(ApMlmeAction::AssociationResponse {
                         peer,
-                        status: status_code::INVALID_PMKID,
+                        status: StatusCode::INVALID_PMKID,
                         association_id: None,
                     });
                 }
@@ -189,34 +201,36 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         if capabilities.maximum_legacy_rate_500kbps == 0 {
             return Ok(ApMlmeAction::AssociationResponse {
                 peer,
-                status: status_code::DENIED_RATES,
+                status: StatusCode::DENIED_RATES,
                 association_id: None,
             });
         }
-        let wpa2 = RsnApState::new(
+        // The checked start is built straight into the holder's variant; the
+        // language moves it there by value.
+        existing.handshake = ApHandshake::Associated(RsnApStart::new(
             akm,
-            access_point,
-            peer,
-            authenticator_nonce,
-            initial_replay_counter,
-        )?;
+            Eui48::new(access_point),
+            Eui48::new(peer),
+            oer_protocols_ieee80211_wire::eapol::Nonce::new(authenticator_nonce),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(initial_replay_counter),
+            association_security_binding,
+        )?);
         existing.phase = ApPeerPhase::Securing;
-        existing.authenticator = Some(RsnAuthenticator::new(wpa2, association_security_binding));
         if let Some((pmk, pmkid)) = resumed {
             existing.pmk = Some(pmk);
             existing.pmkid = Some(pmkid);
         }
         existing.maximum_legacy_rate_500kbps = capabilities.maximum_legacy_rate_500kbps;
-        existing.short_preamble = capabilities.short_preamble;
+        existing.preamble = capabilities.preamble;
         existing.ht = capabilities.ht;
-        existing.qos_supported = capabilities.qos_supported;
+        existing.qos = capabilities.qos;
         existing.last_activity = now;
         existing.deadline = now.saturating_add(inactive_timeout);
         let association_id = existing.association_id;
         self.revise_status();
         Ok(ApMlmeAction::AssociationResponse {
             peer,
-            status: status_code::SUCCESS,
+            status: StatusCode::SUCCESS,
             association_id: Some(association_id),
         })
     }
@@ -227,8 +241,8 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     fn resume_sae_pmk(
         &self,
         peer: [u8; 6],
-        mut pmkids: impl Iterator<Item = [u8; RSN_PMKID_LEN]>,
-    ) -> Result<Option<(Pmk, [u8; RSN_PMKID_LEN])>, ApServiceError> {
+        mut pmkids: impl Iterator<Item = Pmkid>,
+    ) -> Result<Option<(Pmk, Pmkid)>, ApServiceError> {
         if self.security_policy() != ApSecurityPolicy::Wpa3Personal {
             return Err(ApServiceError::SecurityModeMismatch);
         }
@@ -279,26 +293,26 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         if !security_matches {
             return Ok(ApMlmeAction::AssociationResponse {
                 peer,
-                status: status_code::INVALID_ELEMENT,
+                status: StatusCode::INVALID_ELEMENT,
                 association_id: None,
             });
         }
         if capabilities.maximum_legacy_rate_500kbps == 0 {
             return Ok(ApMlmeAction::AssociationResponse {
                 peer,
-                status: status_code::DENIED_RATES,
+                status: StatusCode::DENIED_RATES,
                 association_id: None,
             });
         }
         existing.phase = ApPeerPhase::Authorized;
-        existing.authenticator = None;
+        existing.handshake = ApHandshake::Absent;
         existing.maximum_legacy_rate_500kbps = capabilities.maximum_legacy_rate_500kbps;
-        existing.short_preamble = capabilities.short_preamble;
+        existing.preamble = capabilities.preamble;
         existing.ht = capabilities.ht;
         // Ordinary Open MSDUs retain the non-QoS sequence space. The bounded
         // A-MSDU owner uses this peer's independent QoS/TID-0 counter only
         // after validating HT and QoS support for both coalesced leases.
-        existing.qos_supported = capabilities.qos_supported;
+        existing.qos = capabilities.qos;
         existing.tx_block_ack.stop_all();
         existing.last_activity = now;
         existing.deadline = now.saturating_add(inactive_timeout);
@@ -306,7 +320,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         self.revise_status();
         Ok(ApMlmeAction::AssociationResponse {
             peer,
-            status: status_code::SUCCESS,
+            status: StatusCode::SUCCESS,
             association_id: Some(association_id),
         })
     }

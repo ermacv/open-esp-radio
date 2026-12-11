@@ -37,7 +37,7 @@ pub struct ZeroedStatic<T> {
     value: UnsafeCell<T>,
 }
 
-#[allow(unsafe_code, reason = "the cell hands its value to one claimant")]
+#[expect(unsafe_code, reason = "the cell hands its value to one claimant")]
 // SAFETY: the cell offers no access but `take`, which gives the value to one
 // caller only (`taken` swaps once). Only that caller's thread ever touches
 // it: the zero value was made by no thread and a runtime value is written
@@ -69,12 +69,15 @@ impl<T> ZeroedStatic<T> {
     }
 
     /// The value, the first time; `None` once claimed.
-    #[allow(unsafe_code, reason = "the first claimant receives the only reference")]
-    #[allow(
+    #[expect(unsafe_code, reason = "the first claimant receives the only reference")]
+    #[expect(
         clippy::mut_from_ref,
         reason = "a take-once cell: the swap of `taken` makes this the only reference"
     )]
     pub fn try_take(&'static self) -> Option<&'static mut T> {
+        // ORDERING: AcqRel, stronger than it needs: the static is claimed once
+        // and never given back, so no earlier holder's writes are to be seen;
+        // only one swap answers `false`.
         if self.taken.swap(true, Ordering::AcqRel) {
             return None;
         }
@@ -109,7 +112,7 @@ pub struct ZeroedOnce<T> {
     value: UnsafeCell<MaybeUninit<T>>,
 }
 
-#[allow(unsafe_code, reason = "the value is shared only once written")]
+#[expect(unsafe_code, reason = "the value is shared only once written")]
 // SAFETY: readers get `&T` only after the `ONCE_READY` publication, so the
 // cell shares a `T` across threads (`T: Sync`) that one thread wrote and
 // others may drop never (`T: Send` for the writer's hand-over).
@@ -126,14 +129,19 @@ impl<T> ZeroedOnce<T> {
 
     /// The value, once written; never waits, so an interrupt may call it.
     #[inline(always)]
-    #[allow(unsafe_code, reason = "the value is read only after its publication")]
+    #[expect(unsafe_code, reason = "the value is read only after its publication")]
     pub fn get(&self) -> Option<&T> {
+        // ORDERING: Acquire: pairs with the writer's `Release` store of
+        // `ONCE_READY`, so the reference below reads the written value.
         if self.state.load(Ordering::Acquire) != ONCE_READY {
             return None;
         }
+        // SAFETY: the value is never written again after `ONCE_READY`, so a
+        // shared reference to the place aliases no write.
+        let place = unsafe { &*self.value.get() };
         // SAFETY: `ONCE_READY` is stored with Release only after the value
-        // was written, and the value is never written again.
-        Some(unsafe { (*self.value.get()).assume_init_ref() })
+        // was written, and this call observed it.
+        Some(unsafe { place.assume_init_ref() })
     }
 
     /// Write `value` if no one has, and answer it back otherwise: a value
@@ -142,8 +150,12 @@ impl<T> ZeroedOnce<T> {
     ///
     /// # Errors
     /// The cell is taken: `value` comes back.
-    #[allow(unsafe_code, reason = "the winning exchange is the only writer")]
+    #[expect(unsafe_code, reason = "the winning exchange is the only writer")]
     pub fn publish(&self, value: T) -> Result<(), T> {
+        // ORDERING: Acquire on success, stronger than it needs: nothing is
+        // published before the write, and readers wait for `ONCE_READY`,
+        // stored with `Release` below. Relaxed on failure: a refused writer
+        // reads nothing.
         if self
             .state
             .compare_exchange(
@@ -159,6 +171,8 @@ impl<T> ZeroedOnce<T> {
         // SAFETY: the exchange to `ONCE_WRITING` succeeded once; no reader
         // sees the value before `ONCE_READY`.
         unsafe { (*self.value.get()).write(value) };
+        // ORDERING: Release: the value written above is seen by a reader whose
+        // `Acquire` load finds `ONCE_READY`.
         self.state.store(ONCE_READY, Ordering::Release);
         Ok(())
     }
@@ -171,7 +185,7 @@ impl<T> Default for ZeroedOnce<T> {
 }
 
 impl<T> Drop for ZeroedOnce<T> {
-    #[allow(unsafe_code, reason = "a ready cell owns its value")]
+    #[expect(unsafe_code, reason = "a ready cell owns its value")]
     fn drop(&mut self) {
         if *self.state.get_mut() == ONCE_READY {
             // SAFETY: `ONCE_READY` means the value was written; `&mut self`

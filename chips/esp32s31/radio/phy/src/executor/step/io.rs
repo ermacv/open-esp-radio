@@ -1,19 +1,26 @@
 //! Closed hardware routes; all dispatch is static or an enum match.
 use super::{Failure, Job, Step};
-use crate::{
-    analog::pbus::{PhyPbusHardwareBinding, PhyPbusHardwareObservation},
-    calibration::cold::{PhyColdI2cError, PhyColdI2cObservation, PhyColdI2cTransaction},
-};
+use crate::calibration::cold::{PhyColdI2cError, PhyColdI2cObservation, PhyColdI2cTransaction};
 use oer_portable_time::Instant;
 
 pub(crate) trait Registers {
-    fn advance<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+    fn advance<
+        D: super::super::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         job: &mut Job<'_>,
         clock: &C,
         now: Instant,
     ) -> Step;
-    fn advance_power<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+    fn advance_power<
+        D: super::super::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         _child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
         _gain: &mut super::power::Cursor,
@@ -23,31 +30,32 @@ pub(crate) trait Registers {
     ) -> Step {
         Step::Failure(Failure::Binding)
     }
-    #[cfg(target_arch = "riscv32")]
-    fn rfpll_atom<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock + ?Sized>(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure>;
-    fn i2c_status(&mut self) -> u8;
 }
 pub(super) enum Io<'a> {
-    #[cfg(target_arch = "riscv32")]
-    Shared(&'a mut oer_chips_esp32s31_hal::radio::domain::transaction::PhyHardware),
+    Shared(oer_chips_esp32s31_hal::radio::domain::PhyHardware<'a>),
     #[cfg(test)]
     Test(&'a mut super::tests::Io),
 }
-#[cfg(target_arch = "riscv32")]
-impl Registers for oer_chips_esp32s31_hal::radio::domain::transaction::PhyHardware {
-    fn advance<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
+    fn advance<
+        D: super::super::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         job: &mut Job<'_>,
         clock: &C,
         now: Instant,
     ) -> Step {
-        job.advance_one::<D, _>(Io::Shared(self), clock, now)
+        job.advance_one::<D, _>(Io::Shared(self.reborrow()), clock, now)
     }
-    fn advance_power<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+    fn advance_power<
+        D: super::super::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
         gain: &mut super::power::Cursor,
@@ -55,25 +63,27 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::transaction::PhyHardwa
         clock: &C,
         measured: bool,
     ) -> Step {
-        super::power::advance::<D, _>(&mut Io::Shared(self), child, gain, action, clock, measured)
-            .unwrap_or_else(Step::Failure)
-    }
-    fn rfpll_atom<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock + ?Sized>(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        Io::Shared(self).rfpll_frequency::<D, _>(clock, binding)
-    }
-    fn i2c_status(&mut self) -> u8 {
-        Io::Shared(self).i2c_status()
+        super::power::advance::<D, _>(
+            &mut Io::Shared(self.reborrow()),
+            child,
+            gain,
+            action,
+            clock,
+            measured,
+        )
+        .unwrap_or_else(Step::Failure)
     }
 }
 
 impl Io<'_> {
     /// Keep channel's large command/completion values out of the shared dispatcher.
     #[inline(never)]
-    pub(super) fn channel<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+    pub(super) fn channel<
+        D: super::super::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         clock: &C,
         binding: &mut Option<crate::channel::PhyChipChannelExternalBinding>,
@@ -94,15 +104,24 @@ impl Io<'_> {
 
     /// The original channel command/completion body keeps its own poll frame.
     #[inline(never)]
-    fn channel_direct<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+    fn channel_direct<
+        D: super::super::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         clock: &C,
         binding: &mut Option<crate::channel::PhyChipChannelExternalBinding>,
         completion: &mut Option<crate::channel::PhyChipChannelCompletion>,
     ) -> Result<bool, Failure> {
         let binding = binding.take().ok_or(Failure::Binding)?;
-        #[cfg(target_arch = "riscv32")]
-        fn apply<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+        fn apply<
+            D: super::super::wait::PhyShortDelay,
+            C: oer_portable_clock::Clock
+                + oer_portable_settle::SettleCounter
+                + crate::executor::wait::WaitTally,
+        >(
             clock: &C,
             registers: &mut (impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess + Registers),
             binding: crate::channel::PhyChipChannelExternalBinding,
@@ -116,13 +135,10 @@ impl Io<'_> {
             )
             .map_err(Failure::Target)
         }
-        #[cfg(not(target_arch = "riscv32"))]
-        let _ = (clock, binding);
         let result = match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => apply::<D, _>(clock, *registers, binding),
+            Self::Shared(registers) => apply::<D, _>(clock, registers, binding),
             #[cfg(test)]
-            Self::Test(..) => Err(Failure::Binding),
+            Self::Test(io) => io.channel_direct(),
         }?;
         let waiting = matches!(
             result,
@@ -131,32 +147,6 @@ impl Io<'_> {
         *completion = Some(result);
         Ok(waiting)
     }
-    pub(super) fn frequency<D: super::super::wait::PhyShortDelay, C: oer_portable_time::Clock>(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        #[cfg(not(any(target_arch = "riscv32", test)))]
-        let _ = (clock, binding);
-        #[cfg(test)]
-        if let crate::analog::rfpll::RfpllFrequencyExternalBinding::I2c(mut binding) = binding {
-            super::rfpll::direct_i2c(
-                self,
-                clock,
-                binding.transaction_mut(),
-                None,
-                false,
-                super::rfpll::I2cBoundary::Transaction,
-            )?;
-            return binding.into_completion().map_err(|_| Failure::Binding);
-        }
-        match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(_) => self.rfpll_frequency::<D, _>(clock, binding),
-            #[cfg(test)]
-            Self::Test(io) => io.frequency::<D>(binding),
-        }
-    }
     pub(super) fn gain_base(
         &mut self,
         action: crate::tracking::power::PhyTxPowerTrackingAction,
@@ -164,11 +154,8 @@ impl Io<'_> {
         #[cfg(not(test))]
         let _ = action;
         match self {
-            #[cfg(target_arch = "riscv32")]
             Self::Shared(registers) => Ok(
-                oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(
-                    *registers,
-                ),
+                oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers),
             ),
             #[cfg(test)]
             Self::Test(io) => io.power_gain_base(action),
@@ -177,11 +164,8 @@ impl Io<'_> {
 
     pub(super) fn channel_gain_base(&mut self) -> Result<u8, Failure> {
         match self {
-            #[cfg(target_arch = "riscv32")]
             Self::Shared(registers) => Ok(
-                oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(
-                    *registers,
-                ),
+                oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers),
             ),
             #[cfg(test)]
             Self::Test(io) => io.channel_gain_base(),
@@ -193,10 +177,9 @@ impl Io<'_> {
         entry: oer_chips_esp32s31_hal::types::PhyGainMemoryEntry,
     ) -> Result<(), Failure> {
         match self {
-            #[cfg(target_arch = "riscv32")]
             Self::Shared(registers) => {
                 oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
-                    *registers, entry,
+                    registers, entry,
                 );
                 Ok(())
             }
@@ -205,71 +188,27 @@ impl Io<'_> {
         }
     }
 
-    pub(super) fn power(
+    pub(super) fn power<
+        D: super::super::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    >(
         &mut self,
+        counter: &K,
         binding: crate::tracking::power::ControlBinding,
     ) -> Result<crate::tracking::power::PhyTxPowerTrackingCompletion, Failure> {
         match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => Ok(binding.execute_target(*registers)),
+            Self::Shared(registers) => Ok(binding.execute_target::<D, _>(counter, registers)),
             #[cfg(test)]
             Self::Test(io) => io.power(binding),
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
-    #[inline(always)]
-    fn rfpll_frequency<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_time::Clock + ?Sized,
-    >(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        use crate::analog::rfpll::{
-            RfpllFrequencyAction as Action, RfpllFrequencyCompletion as Completion,
-            RfpllFrequencyExternalBinding as Binding,
-        };
-        match binding {
-            Binding::I2c(mut binding) => {
-                super::rfpll::direct_i2c(
-                    self,
-                    clock,
-                    binding.transaction_mut(),
-                    None,
-                    false,
-                    super::rfpll::I2cBoundary::Transaction,
-                )?;
-                binding.into_completion().map_err(|_| Failure::Binding)
-            }
-            Binding::Timer(binding) => {
-                if !D::settle_micros(binding.micros()) {
-                    return Err(Failure::Target(
-                        crate::target_executor::PhyTargetPortError::HardwareCapabilityUnavailable,
-                    ));
-                }
-                Ok(binding.into_completion())
-            }
-            Binding::Mmio(binding) => {
-                if matches!(binding.action(), Action::ReadChannelReady { samples } if samples >= crate::target_port::CHANNEL_READY_SAMPLE_LIMIT)
-                {
-                    return Ok(Completion::ChannelReadyTimedOut);
-                }
-                Ok(match self {
-                    Self::Shared(registers) => binding.execute_target(*registers),
-                    #[cfg(test)]
-                    Self::Test(..) => return Err(Failure::Binding),
-                })
-            }
-        }
-    }
     /// Execute at most one bus command, retaining partial helper/transaction
     /// state across the waker checkpoint. Memory entries remain whole.
     #[inline(never)]
     pub(super) fn advance_rfpll<
         D: super::super::wait::PhyShortDelay,
-        C: oer_portable_time::Clock,
+        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
     >(
         &mut self,
         clock: &C,
@@ -278,10 +217,7 @@ impl Io<'_> {
         observed: bool,
     ) -> Result<Step, Failure> {
         use crate::{
-            analog::{
-                frequency::PhyFrequencyCapMemoryAction as Memory, i2c::analog_i2c,
-                rfpll::RfpllCapacitorCode,
-            },
+            analog::{i2c::analog_i2c, rfpll::RfpllCapacitorCode},
             calibration::cold::{
                 PhyColdI2cAction as I2c, PhyColdI2cOutcome as Done, PhyColdI2cRequest as Request,
             },
@@ -299,9 +235,10 @@ impl Io<'_> {
                 return Err(Failure::Binding);
             }
             if remaining != 0 {
-                if !D::settle_micros(remaining as u32) {
-                    return Err(Failure::Binding);
-                }
+                let limit =
+                    crate::executor::wait::short_limit::<D>(remaining).ok_or(Failure::Binding)?;
+                D::settle(clock, limit);
+                // A test's route records what the test asks of it.
                 #[cfg(test)]
                 if let Self::Test(io) = self {
                     io.rfpll::<D>(Action::Search(search::Action::DelayMicros(
@@ -327,10 +264,10 @@ impl Io<'_> {
                         search::Action::ReadInitialCap => Request::read_field(
                             analog_i2c::rfpll::lock_status::CALIBRATED_CAPACITOR_HIGH,
                         ),
-                        search::Action::EnableSearch => Request::write_field(
+                        search::Action::EnableSearch => Request::write_field(placed!(
                             analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-                            1,
-                        ),
+                            1
+                        )),
                         search::Action::WriteCap(requested) => {
                             let code = RfpllCapacitorCode::from_request(requested)
                                 .ok_or(Failure::Binding)?;
@@ -340,10 +277,7 @@ impl Io<'_> {
                                     code.low_byte(),
                                 )
                             } else {
-                                Request::write_field(
-                                    analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH,
-                                    code.high_bit(),
-                                )
+                                Request::write_field(code.high_field())
                             }
                         }
                         search::Action::ReadStatus => Request::read_field(
@@ -366,18 +300,12 @@ impl Io<'_> {
                     search::Action::ReadStatus => Kind::Status,
                     _ => return Err(Failure::Binding),
                 };
+                // A test's route records what the test asks of it.
                 #[cfg(test)]
                 if let Self::Test(io) = self {
                     io.prepare_rfpll_command(kind);
                 }
-                sample = super::rfpll::direct_i2c(
-                    self,
-                    clock,
-                    transaction,
-                    Some(kind),
-                    observed,
-                    super::rfpll::I2cBoundary::Command,
-                )?;
+                sample = super::rfpll::direct_i2c(self, clock, transaction, Some(kind), observed)?;
                 let outcome = match transaction.action() {
                     I2c::Complete(outcome) => outcome,
                     // A masked read owns its captured byte until the next poll
@@ -418,31 +346,19 @@ impl Io<'_> {
                     }
                     _ => return Err(Failure::Binding),
                 };
+                // A test's route records what the test asks of it.
                 #[cfg(test)]
                 if let Self::Test(io) = self {
                     io.rfpll::<D>(action)?;
                 }
                 Completion::Search(done)
             }
-            Action::Memory(memory) => {
-                let kind = if matches!(memory, Memory::RestoreChannelIndex { .. }) {
-                    Kind::Restore
-                } else {
-                    Kind::Memory
-                };
+            Action::Memory(request) => {
                 let started = observed.then(|| super::rfpll::clock_now(clock));
-                let mut done = self.rfpll_memory(memory)?;
-                run.cursor.advance(Completion::Memory(done))?;
-                if matches!(memory, Memory::ReadMemory { .. }) {
-                    let Action::Memory(next @ Memory::WriteMemory { .. }) = run.cursor.action()
-                    else {
-                        return Err(Failure::Binding);
-                    };
-                    done = self.rfpll_memory(next)?;
-                    run.cursor.advance(Completion::Memory(done))?;
-                }
+                let memory = self.rfpll_memory(request)?;
+                run.cursor.advance(Completion::Memory(memory))?;
                 return Ok(Step::Rfpll(RfpllCommandSample::elapsed(
-                    kind,
+                    Kind::Memory,
                     started,
                     &super::rfpll::OutlinedClock(clock),
                 )));
@@ -464,21 +380,19 @@ impl Io<'_> {
         Ok(Step::Rfpll(sample))
     }
 
+    /// The memory's correction, whole: 85 entries read and written and the
+    /// channel index restored, in one atom with no wait and no bus.
     fn rfpll_memory(
         &mut self,
-        action: crate::analog::frequency::PhyFrequencyCapMemoryAction,
-    ) -> Result<crate::analog::frequency::PhyFrequencyCapMemoryCompletion, Failure> {
+        request: crate::analog::frequency::PhyFrequencyCapMemoryRequest,
+    ) -> Result<crate::analog::frequency::PhyFrequencyCapMemoryOutcome, Failure> {
         match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => {
-                crate::target_port::rfpll::complete_memory(*registers, action)
-                    .map_err(Failure::Target)
-            }
+            Self::Shared(registers) => Ok(crate::analog::frequency::cap_memory(registers, request)),
             #[cfg(test)]
             Self::Test(io) => {
                 let crate::tracking::rfpll::Completion::Memory(done) = io
                     .rfpll::<super::tests::TestDelay>(crate::tracking::rfpll::Action::Memory(
-                        action,
+                        request,
                     ))?
                 else {
                     return Err(Failure::Binding);
@@ -487,28 +401,12 @@ impl Io<'_> {
             }
         }
     }
-
-    fn i2c_status(&mut self) -> u8 {
-        #[cfg(target_arch = "riscv32")]
-        fn sample(registers: &impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess) -> u8 {
-            use oer_chips_esp32s31_hal::radio::phy::i2c::{Host, sample_master_reset_busy};
-            u8::from(sample_master_reset_busy(registers, Host::Host0))
-                | (u8::from(sample_master_reset_busy(registers, Host::Host1)) << 1)
-        }
-        match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => sample(*registers),
-            #[cfg(test)]
-            Self::Test(io) => Registers::i2c_status(*io),
-        }
-    }
     #[inline(never)]
     pub(super) fn i2c(
         &mut self,
         transaction: &mut PhyColdI2cTransaction,
         start: bool,
     ) -> Result<PhyColdI2cObservation, Failure> {
-        #[cfg(target_arch = "riscv32")]
         fn apply(
             registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
             transaction: &mut PhyColdI2cTransaction,
@@ -527,8 +425,7 @@ impl Io<'_> {
             }
         }
         match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => apply(*registers, transaction, start),
+            Self::Shared(registers) => apply(registers, transaction, start),
             #[cfg(test)]
             Self::Test(io) => {
                 if start {
@@ -543,88 +440,6 @@ impl Io<'_> {
                     io.sample_i2c(transaction)
                 }
             }
-        }
-    }
-    pub(super) fn pbus(
-        &mut self,
-        binding: &mut PhyPbusHardwareBinding,
-        start: bool,
-    ) -> Result<PhyPbusHardwareObservation, Failure> {
-        #[cfg(target_arch = "riscv32")]
-        fn apply(
-            registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-            binding: &mut PhyPbusHardwareBinding,
-            start: bool,
-        ) -> Result<PhyPbusHardwareObservation, Failure> {
-            if start {
-                binding
-                    .start_target(registers)
-                    .map_err(|_| Failure::Binding)?;
-                Ok(PhyPbusHardwareObservation::EdgeConsumed)
-            } else {
-                binding
-                    .observe_target_edge(registers)
-                    .map_err(|_| Failure::Binding)
-            }
-        }
-        match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => apply(*registers, binding, start),
-            #[cfg(test)]
-            Self::Test(io) => {
-                if start {
-                    io.start_pbus(binding)
-                        .map(|()| PhyPbusHardwareObservation::EdgeConsumed)
-                } else {
-                    io.sample_pbus(binding)
-                }
-            }
-        }
-    }
-    pub(super) fn temperature_code(&mut self) -> u8 {
-        match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => {
-                oer_chips_esp32s31_hal::radio::phy::temperature::read_code(*registers)
-            }
-            #[cfg(test)]
-            Self::Test(io) => io.temperature_code(),
-        }
-    }
-    pub(super) fn pbus_control(&mut self, work_mode: bool) -> Result<bool, Failure> {
-        #[cfg(target_arch = "riscv32")]
-        fn apply(
-            registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-            work_mode: bool,
-        ) -> Result<bool, Failure> {
-            use crate::RomShortDelay;
-            use oer_chips_esp32s31_hal::radio::phy::agc;
-            if !work_mode {
-                oer_chips_family_radio_phy::pbus::configure_debug_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                );
-                return Ok(false);
-            }
-            let settled = oer_chips_family_radio_phy::pbus::configure_work_mode(
-                &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-            );
-            if settled {
-                if !RomShortDelay::settle_micros(1) {
-                    return Err(Failure::Binding);
-                }
-                agc::configure_pbus_work_mode_pulse(registers);
-                if !RomShortDelay::settle_micros(2) {
-                    return Err(Failure::Binding);
-                }
-                agc::clear_pbus_work_mode_pulse(registers);
-            }
-            Ok(settled)
-        }
-        match self {
-            #[cfg(target_arch = "riscv32")]
-            Self::Shared(registers) => apply(*registers, work_mode),
-            #[cfg(test)]
-            Self::Test(io) => io.clear_pbus_control(work_mode),
         }
     }
 }

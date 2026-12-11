@@ -19,12 +19,16 @@
 //! probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no DECLINE is ever sent.
 
 use oer_portable_time::{Duration, Instant};
-use oer_portable_wire::{Error, Writer};
+use oer_portable_wire::{Error, PrefixLength, Writer};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::{
-    self, DhcpMessage, Fixed, Flags, HEADER_LEN, MessageType, Op, option,
+    self, DhcpMessage, Fixed, Flags, HEADER_LEN, HardwareType, MessageSize, MessageType, Op,
+    OptionCode, Seconds,
 };
 
-use crate::interface::{BROADCAST, Ipv4, UNSPECIFIED, is_unicast};
+use crate::interface::{Ipv4, is_unicast};
+use crate::serial::{Serial, Serials};
 
 /// The first wait for an OFFER: a first DISCOVER can reach an access point
 /// before its port opens, which a station cannot see (up to 119 ms after the
@@ -50,12 +54,12 @@ const REQUEST_TRIES: u8 = 5;
 const RENEW_LEAST: Duration = Duration::from_secs(60);
 /// RFC 2132, 9.8: the subnet mask, router and domain name servers.
 const PARAMETERS: [u8; 3] = [
-    option::SUBNET_MASK,
-    option::ROUTER,
-    option::DOMAIN_NAME_SERVER,
+    OptionCode::SUBNET_MASK.value(),
+    OptionCode::ROUTER.value(),
+    OptionCode::DOMAIN_NAME_SERVER.value(),
 ];
 /// RFC 2132, 9.14 and the ARP hardware type 1: Ethernet.
-const HARDWARE_ETHERNET: u8 = 1;
+const HARDWARE_ETHERNET: HardwareType = HardwareType::ETHERNET;
 /// The largest IPv4 header, RFC 791, 3.1 (IHL of 15 words), and UDP's.
 const HEADERS_MOST: u16 = 60 + 8;
 /// The domain name servers a lease keeps.
@@ -64,41 +68,64 @@ pub const DNS_SERVERS: usize = 3;
 /// value in seconds, some 136 years.
 const INFINITE: u32 = u32::MAX;
 
-/// The client's state, RFC 2131, 4.4, Figure 5.
+/// The client's state, RFC 2131, 4.4, Figure 5, with the lease it holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DhcpState {
     /// INIT and SELECTING: a DISCOVER is owed or waits for an OFFER.
     Selecting,
     /// A REQUEST answers an OFFER.
     Requesting,
-    Bound,
+    Bound(Lease),
     /// Past T1: REQUESTs go to the server that leased the address.
-    Renewing,
+    Renewing(Lease),
     /// Past T2: REQUESTs go to every server.
-    Rebinding,
+    Rebinding(Lease),
     /// INIT-REBOOT and REBOOTING: the link came back, and a REQUEST asks to
     /// keep the lease; the address stays in use meanwhile, RFC 2131, 3.7.
-    Rebooting,
+    Rebooting(Lease),
+}
+
+impl DhcpState {
+    /// The lease held there.
+    pub const fn lease(&self) -> Option<&Lease> {
+        match self {
+            Self::Bound(lease)
+            | Self::Renewing(lease)
+            | Self::Rebinding(lease)
+            | Self::Rebooting(lease) => Some(lease),
+            Self::Selecting | Self::Requesting => None,
+        }
+    }
 }
 
 /// The domain name servers of a lease, in the server's order.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Servers {
-    addresses: [[u8; 4]; DNS_SERVERS],
-    count: u8,
+    addresses: [Ipv4Address; DNS_SERVERS],
+    count: PrefixLength<DNS_SERVERS>,
+}
+
+impl Default for Servers {
+    fn default() -> Self {
+        Self {
+            addresses: [Ipv4Address::UNSPECIFIED; DNS_SERVERS],
+            count: PrefixLength::ZERO,
+        }
+    }
 }
 
 impl Servers {
-    pub fn as_slice(&self) -> &[[u8; 4]] {
-        self.addresses
-            .get(..usize::from(self.count))
-            .unwrap_or_default()
+    pub fn as_slice(&self) -> &[Ipv4Address] {
+        self.count.borrow(&self.addresses)
     }
 
-    fn push(&mut self, address: [u8; 4]) {
-        if let Some(slot) = self.addresses.get_mut(usize::from(self.count)) {
+    fn push(&mut self, address: Ipv4Address) {
+        let at = self.count.get();
+        if let Some(count) = PrefixLength::new(at.saturating_add(1))
+            && let Some(slot) = self.addresses.get_mut(at)
+        {
             *slot = address;
-            self.count = self.count.saturating_add(1);
+            self.count = count;
         }
     }
 }
@@ -111,7 +138,7 @@ pub struct Lease {
     /// RFC 2132, 3.8: the unicast ones, at most [`DNS_SERVERS`].
     pub dns: Servers,
     /// RFC 2132, 9.7: where renewals go.
-    pub server: [u8; 4],
+    pub server: Ipv4Address,
     /// When the REQUEST that won it was first accepted: the times count from
     /// here.
     pub obtained: Instant,
@@ -165,21 +192,12 @@ pub enum LeaseFault {
     Expired,
 }
 
-/// What a message or a time did to the interface's address.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Change {
-    /// A lease is held, new or extended.
-    Leased(Ipv4),
-    /// The lease ended: expired, or refused by a NAK.
-    Lost,
-}
-
 /// Where a message goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Destination {
     Broadcast,
     /// The leasing server, through the neighbor table.
-    Server([u8; 4]),
+    Server(Ipv4Address),
 }
 
 /// A message the client owes the port, as values.
@@ -187,14 +205,14 @@ pub(crate) enum Destination {
 pub(crate) struct Outgoing {
     kind: MessageType,
     xid: u32,
-    secs: u16,
-    ciaddr: [u8; 4],
-    requested: Option<[u8; 4]>,
-    server: Option<[u8; 4]>,
-    hardware: [u8; 6],
+    secs: oer_protocols_network_wire::dhcp::ElapsedSeconds,
+    ciaddr: Ipv4Address,
+    requested: Option<Ipv4Address>,
+    server: Option<Ipv4Address>,
+    hardware: Eui48,
     largest: u16,
-    pub(crate) source: [u8; 4],
-    pub(crate) destination: [u8; 4],
+    pub(crate) source: Ipv4Address,
+    pub(crate) destination: Ipv4Address,
 }
 
 impl Outgoing {
@@ -213,7 +231,7 @@ impl Outgoing {
 
     /// Write it at the front of `writer`, RFC 2131, Table 5.
     pub(crate) fn write(&self, writer: &mut Writer<'_>) -> Result<(), Error> {
-        let [h0, h1, h2, h3, h4, h5] = self.hardware;
+        let [h0, h1, h2, h3, h4, h5] = self.hardware.octets();
         Fixed {
             op: Op::Request,
             htype: HARDWARE_ETHERNET,
@@ -222,33 +240,35 @@ impl Outgoing {
             xid: self.xid,
             secs: self.secs,
             // RFC 2131, 4.1: this client takes unicast before it has an
-            // address, so it clears the BROADCAST bit.
+            // address, so it clears the Ipv4Address::BROADCAST bit.
             flags: Flags::from_bytes([0; 2]),
             ciaddr: self.ciaddr,
-            yiaddr: UNSPECIFIED,
-            siaddr: UNSPECIFIED,
-            giaddr: UNSPECIFIED,
+            yiaddr: Ipv4Address::UNSPECIFIED,
+            siaddr: Ipv4Address::UNSPECIFIED,
+            giaddr: Ipv4Address::UNSPECIFIED,
             chaddr: [h0, h1, h2, h3, h4, h5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         }
         .write(writer)?;
-        dhcp::write_option(writer, option::MESSAGE_TYPE, &[self.kind.encoding()])?;
+        dhcp::write_option(writer, OptionCode::MESSAGE_TYPE, &[self.kind.encoding()])?;
         dhcp::write_option(
             writer,
-            option::CLIENT_IDENTIFIER,
-            &[HARDWARE_ETHERNET, h0, h1, h2, h3, h4, h5],
+            OptionCode::CLIENT_IDENTIFIER,
+            &[HARDWARE_ETHERNET.value(), h0, h1, h2, h3, h4, h5],
         )?;
         if let Some(requested) = self.requested {
-            dhcp::write_option(writer, option::REQUESTED_ADDRESS, &requested)?;
+            dhcp::write_option(writer, OptionCode::REQUESTED_ADDRESS, requested.as_octets())?;
         }
         if let Some(server) = self.server {
-            dhcp::write_option(writer, option::SERVER_IDENTIFIER, &server)?;
+            dhcp::write_option(writer, OptionCode::SERVER_IDENTIFIER, server.as_octets())?;
         }
         dhcp::write_option(
             writer,
-            option::MAXIMUM_MESSAGE_SIZE,
-            &self.largest.to_be_bytes(),
+            OptionCode::MAXIMUM_MESSAGE_SIZE,
+            &MessageSize::from_bytes([0; 2])
+                .with_octets(self.largest)
+                .to_bytes(),
         )?;
-        dhcp::write_option(writer, option::PARAMETER_REQUEST_LIST, &PARAMETERS)?;
+        dhcp::write_option(writer, OptionCode::PARAMETER_REQUEST_LIST, &PARAMETERS)?;
         dhcp::write_end(writer)
     }
 }
@@ -277,53 +297,127 @@ impl Random {
     }
 }
 
+/// What a phase that sends waits for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Turn {
+    /// Its message is owed; a grant names it by this serial.
+    Owed(Serial),
+    /// Its message is owed again at this time.
+    At(Instant),
+}
+
+/// Whether the port took a REQUEST of this transaction.
+#[derive(Clone, Copy, Debug)]
+enum Taken {
+    NotYet,
+    /// The first one then: the lease of its ACK counts from here.
+    Since(Instant),
+}
+
+impl Taken {
+    /// The port took a REQUEST at `now`.
+    const fn note(&mut self, now: Instant) {
+        if let Self::NotYet = *self {
+            *self = Self::Since(now);
+        }
+    }
+}
+
+/// Where the client stands, RFC 2131, Figure 5, with what exists there.
 #[derive(Clone, Copy, Debug)]
 enum Phase {
+    /// No link was up yet.
+    Init,
     Selecting {
-        /// When the DISCOVER is repeated; `None` while one is owed.
-        next: Option<Instant>,
+        turn: Turn,
         wait: Duration,
     },
     Requesting {
-        next: Option<Instant>,
+        turn: Turn,
+        taken: Taken,
         tries: u8,
-        server: [u8; 4],
-        offered: [u8; 4],
+        server: Ipv4Address,
+        offered: Ipv4Address,
     },
-    Bound,
+    Bound(Lease),
     Renewing {
-        next: Option<Instant>,
+        turn: Turn,
+        taken: Taken,
+        lease: Lease,
     },
     Rebinding {
-        next: Option<Instant>,
+        turn: Turn,
+        taken: Taken,
+        lease: Lease,
     },
     Rebooting {
-        next: Option<Instant>,
+        turn: Turn,
+        taken: Taken,
         wait: Duration,
+        lease: Lease,
     },
+}
+
+impl Phase {
+    const fn lease(&self) -> Option<&Lease> {
+        match self {
+            Self::Bound(lease)
+            | Self::Renewing { lease, .. }
+            | Self::Rebinding { lease, .. }
+            | Self::Rebooting { lease, .. } => Some(lease),
+            Self::Init | Self::Selecting { .. } | Self::Requesting { .. } => None,
+        }
+    }
+
+    const fn turn(&self) -> Option<Turn> {
+        match self {
+            Self::Selecting { turn, .. }
+            | Self::Requesting { turn, .. }
+            | Self::Renewing { turn, .. }
+            | Self::Rebinding { turn, .. }
+            | Self::Rebooting { turn, .. } => Some(*turn),
+            Self::Init | Self::Bound(_) => None,
+        }
+    }
+}
+
+/// The link, as the client last heard.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Link {
+    Down,
+    /// Up, at this epoch.
+    Up(u64),
 }
 
 /// The client.
 #[derive(Debug)]
 pub(crate) struct Client {
-    hardware: [u8; 6],
+    hardware: Eui48,
     largest: u16,
     random: Random,
     phase: Phase,
-    lease: Option<Lease>,
     xid: u32,
-    /// The serial of the message owed, which a grant names.
-    owed: Option<u64>,
-    /// When the port first took this transaction's REQUEST.
-    sent: Option<Instant>,
     /// When this acquisition or renewal began, for 'secs'.
     began: Instant,
-    /// The epoch of the link that is up.
-    link: Option<u64>,
+    link: Link,
+}
+
+/// `wait` doubled, to [`DISCOVER_MOST`].
+fn doubled(wait: Duration) -> Duration {
+    Duration::from_micros(
+        wait.as_micros()
+            .saturating_mul(2)
+            .min(DISCOVER_MOST.as_micros()),
+    )
+}
+
+/// The next message's serial.
+const fn owe(serial: &mut Serials) -> Turn {
+    Turn::Owed(serial.next())
 }
 
 impl Client {
-    pub(crate) fn new(hardware: [u8; 6], mtu: u16, seed: u64) -> Self {
+    pub(crate) fn new(hardware: Eui48, mtu: u16, seed: u64) -> Self {
         let mut random = Random(seed);
         let xid = xid(&mut random);
         Self {
@@ -332,63 +426,46 @@ impl Client {
             // with the largest headers, and no less than 576.
             largest: mtu.saturating_sub(HEADERS_MOST).max(576),
             random,
-            phase: Phase::Selecting {
-                next: None,
-                wait: DISCOVER_FIRST,
-            },
-            lease: None,
+            phase: Phase::Init,
             xid,
-            owed: None,
-            sent: None,
             began: Instant::from_micros(0),
-            link: None,
+            link: Link::Down,
         }
     }
 
     pub(crate) const fn lease(&self) -> Option<&Lease> {
-        self.lease.as_ref()
+        self.phase.lease()
     }
 
     /// Whether the lease the address stands on is over at `now`, though no
     /// tick has taken it away yet.
     pub(crate) fn expired(&self, now: Instant) -> bool {
-        self.lease.is_some_and(|lease| now >= lease.expires)
+        self.lease().is_some_and(|lease| now >= lease.expires)
     }
 
     pub(crate) const fn state(&self) -> DhcpState {
         match self.phase {
-            Phase::Selecting { .. } => DhcpState::Selecting,
+            Phase::Init | Phase::Selecting { .. } => DhcpState::Selecting,
             Phase::Requesting { .. } => DhcpState::Requesting,
-            Phase::Bound => DhcpState::Bound,
-            Phase::Renewing { .. } => DhcpState::Renewing,
-            Phase::Rebinding { .. } => DhcpState::Rebinding,
-            Phase::Rebooting { .. } => DhcpState::Rebooting,
+            Phase::Bound(lease) => DhcpState::Bound(lease),
+            Phase::Renewing { lease, .. } => DhcpState::Renewing(lease),
+            Phase::Rebinding { lease, .. } => DhcpState::Rebinding(lease),
+            Phase::Rebooting { lease, .. } => DhcpState::Rebooting(lease),
         }
-    }
-
-    const fn up(&self) -> bool {
-        self.link.is_some()
-    }
-
-    fn owe(&mut self, serial: &mut u64) {
-        *serial = serial.wrapping_add(1);
-        self.owed = Some(*serial);
     }
 
     fn new_transaction(&mut self, now: Instant) {
         self.xid = xid(&mut self.random);
-        self.sent = None;
         self.began = now;
     }
 
     /// INIT: a new transaction, its DISCOVER owed now.
-    fn restart(&mut self, now: Instant, serial: &mut u64) {
+    fn restart(&mut self, now: Instant, serial: &mut Serials) {
         self.new_transaction(now);
         self.phase = Phase::Selecting {
-            next: None,
+            turn: owe(serial),
             wait: DISCOVER_FIRST,
         };
-        self.owe(serial);
     }
 
     /// The link is up, at `epoch`. A new link is a new network as far as
@@ -396,18 +473,19 @@ impl Client {
     /// (INIT-REBOOT, 4.4.2), and without one it starts discovery over at once,
     /// even mid-backoff: a message spent on the old link never reached this
     /// one.
-    pub(crate) fn link_up(&mut self, now: Instant, epoch: u64, serial: &mut u64) {
-        if self.link == Some(epoch) {
+    pub(crate) fn link_up(&mut self, now: Instant, epoch: u64, serial: &mut Serials) {
+        if self.link == Link::Up(epoch) {
             return;
         }
-        self.link = Some(epoch);
-        if self.lease.is_some() {
+        self.link = Link::Up(epoch);
+        if let Some(lease) = self.phase.lease().copied() {
             self.new_transaction(now);
             self.phase = Phase::Rebooting {
-                next: None,
+                turn: owe(serial),
+                taken: Taken::NotYet,
                 wait: DISCOVER_FIRST,
+                lease,
             };
-            self.owe(serial);
         } else {
             self.restart(now, serial);
         }
@@ -416,176 +494,142 @@ impl Client {
     /// The link is down: nothing is sent until it is up; the lease's times
     /// go on.
     pub(crate) const fn link_down(&mut self) {
-        self.link = None;
+        self.link = Link::Down;
     }
 
     /// Advance to `now`: expire the lease, enter RENEWING or REBINDING, and
     /// owe what a retransmission time asks for.
-    pub(crate) fn tick(&mut self, now: Instant, serial: &mut u64) -> Option<Change> {
-        let mut change = None;
+    pub(crate) fn tick(&mut self, now: Instant, serial: &mut Serials) {
         // Each pass moves the phase forward or stops: Rebooting → Bound →
         // Renewing → Rebinding at most.
         for _ in 0..4 {
-            if let Some(lease) = self.lease
-                && now >= lease.expires
-            {
+            if self.expired(now) {
                 // RFC 2131, 4.4.5: the client MUST stop using the address.
-                self.lease = None;
                 self.restart(now, serial);
-                change = Some(Change::Lost);
             }
             if !self.step(now, serial) {
                 break;
             }
         }
-        change
     }
 
     /// One transition `now` asks for; whether one happened.
-    fn step(&mut self, now: Instant, serial: &mut u64) -> bool {
-        let due = |next: Option<Instant>| next.is_some_and(|next| now >= next);
-        match self.phase {
-            Phase::Selecting { next, .. } if due(next) => {
-                // A repeat keeps its transaction: a slow OFFER answers it as
-                // well as the last DISCOVER.
-                self.owe(serial);
-                self.set_next(None);
-                true
-            }
-            Phase::Requesting { next, tries, .. } if due(next) => {
-                if tries >= REQUEST_TRIES {
+    fn step(&mut self, now: Instant, serial: &mut Serials) -> bool {
+        let due = |turn: Turn| matches!(turn, Turn::At(at) if now >= at);
+        match &mut self.phase {
+            // A repeat keeps its transaction: a slow OFFER answers it as
+            // well as the last DISCOVER.
+            Phase::Selecting { turn, .. } if due(*turn) => *turn = owe(serial),
+            Phase::Requesting { turn, tries, .. } if due(*turn) => {
+                if *tries >= REQUEST_TRIES {
                     self.restart(now, serial);
                 } else {
-                    self.owe(serial);
-                    self.set_next(None);
+                    *turn = owe(serial);
                 }
-                true
             }
             // Repeated until an answer, or the lease's end, which the tick
             // takes before this.
-            Phase::Rebooting { next, .. } if due(next) => {
-                self.owe(serial);
-                self.set_next(None);
-                true
-            }
-            Phase::Bound | Phase::Renewing { .. } => {
-                let Some(lease) = self.lease else {
-                    return false;
+            Phase::Rebooting { turn, .. } if due(*turn) => *turn = owe(serial),
+            Phase::Bound(lease) | Phase::Renewing { lease, .. } if now >= lease.rebind => {
+                let lease = *lease;
+                self.new_transaction(now);
+                self.phase = Phase::Rebinding {
+                    turn: owe(serial),
+                    taken: Taken::NotYet,
+                    lease,
                 };
-                if now >= lease.rebind {
-                    self.new_transaction(now);
-                    self.phase = Phase::Rebinding { next: None };
-                    self.owe(serial);
-                    true
-                } else if matches!(self.phase, Phase::Bound) && now >= lease.renew {
-                    self.new_transaction(now);
-                    self.phase = Phase::Renewing { next: None };
-                    self.owe(serial);
-                    true
-                } else if let Phase::Renewing { next } = self.phase
-                    && due(next)
-                {
-                    self.sent = None;
-                    self.xid = xid(&mut self.random);
-                    self.owe(serial);
-                    self.set_next(None);
-                    true
-                } else {
-                    false
-                }
             }
-            Phase::Rebinding { next } if due(next) => {
-                self.sent = None;
+            Phase::Bound(lease) if now >= lease.renew => {
+                let lease = *lease;
+                self.new_transaction(now);
+                self.phase = Phase::Renewing {
+                    turn: owe(serial),
+                    taken: Taken::NotYet,
+                    lease,
+                };
+            }
+            Phase::Renewing { turn, taken, .. } | Phase::Rebinding { turn, taken, .. }
+                if due(*turn) =>
+            {
+                *taken = Taken::NotYet;
+                *turn = owe(serial);
                 self.xid = xid(&mut self.random);
-                self.owe(serial);
-                self.set_next(None);
-                true
             }
-            _ => false,
+            _ => return false,
         }
-    }
-
-    const fn set_next(&mut self, at: Option<Instant>) {
-        match &mut self.phase {
-            Phase::Selecting { next, .. }
-            | Phase::Requesting { next, .. }
-            | Phase::Renewing { next }
-            | Phase::Rebinding { next }
-            | Phase::Rebooting { next, .. } => *next = at,
-            Phase::Bound => {}
-        }
+        true
     }
 
     /// When [`Self::tick`] has work.
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        let next = match self.phase {
-            Phase::Selecting { next, .. }
-            | Phase::Requesting { next, .. }
-            | Phase::Renewing { next }
-            | Phase::Rebinding { next }
-            | Phase::Rebooting { next, .. } => next,
-            Phase::Bound => None,
+        let next = match self.phase.turn() {
+            Some(Turn::At(at)) => Some(at),
+            Some(Turn::Owed(_)) | None => None,
         };
-        let lease = self.lease.map(|lease| {
-            let step = match self.phase {
-                Phase::Bound => Some(lease.renew),
-                Phase::Renewing { .. } => Some(lease.rebind),
-                _ => None,
-            };
-            step.map_or(lease.expires, |step| step.min(lease.expires))
-        });
+        let lease = match &self.phase {
+            Phase::Bound(lease) => Some(lease.renew.min(lease.expires)),
+            Phase::Renewing { lease, .. } => Some(lease.rebind.min(lease.expires)),
+            Phase::Rebinding { lease, .. } | Phase::Rebooting { lease, .. } => Some(lease.expires),
+            Phase::Init | Phase::Selecting { .. } | Phase::Requesting { .. } => None,
+        };
         [next, lease].into_iter().flatten().min()
     }
 
     /// The serial of the message owed, while the link is up to carry it.
-    pub(crate) fn owed(&self) -> Option<u64> {
-        self.owed.filter(|_| self.up())
+    pub(crate) const fn owed(&self) -> Option<Serial> {
+        match (self.link, self.phase.turn()) {
+            (Link::Up(_), Some(Turn::Owed(serial))) => Some(serial),
+            _ => None,
+        }
     }
 
     /// Where the owed message goes.
-    pub(crate) fn destination(&self) -> Destination {
-        match (self.phase, self.lease) {
-            (Phase::Renewing { .. }, Some(lease)) => Destination::Server(lease.server),
+    pub(crate) const fn destination(&self) -> Destination {
+        match self.phase {
+            Phase::Renewing { lease, .. } => Destination::Server(lease.server),
             _ => Destination::Broadcast,
         }
     }
 
     /// The message of `serial`, while it is owed, RFC 2131, Table 5.
-    pub(crate) fn message(&self, now: Instant, serial: u64) -> Option<Outgoing> {
+    pub(crate) fn message(&self, now: Instant, serial: Serial) -> Option<Outgoing> {
         if self.owed() != Some(serial) {
             return None;
         }
-        let address = self.lease.map(|lease| lease.ipv4.address());
-        let (kind, ciaddr, requested, server) = match self.phase {
+        let (kind, ciaddr, requested, server) = match &self.phase {
             Phase::Selecting { .. } => (MessageType::Discover, None, None, None),
             Phase::Requesting {
                 server, offered, ..
-            } => (MessageType::Request, None, Some(offered), Some(server)),
-            Phase::Renewing { .. } | Phase::Rebinding { .. } => {
-                (MessageType::Request, address, None, None)
+            } => (MessageType::Request, None, Some(*offered), Some(*server)),
+            Phase::Renewing { lease, .. } | Phase::Rebinding { lease, .. } => {
+                (MessageType::Request, Some(lease.ipv4.address()), None, None)
             }
             // RFC 2131, 3.2 (1): 'ciaddr' MUST NOT be filled in.
-            Phase::Rebooting { .. } => (MessageType::Request, None, address, None),
-            Phase::Bound => return None,
+            Phase::Rebooting { lease, .. } => {
+                (MessageType::Request, None, Some(lease.ipv4.address()), None)
+            }
+            Phase::Init | Phase::Bound(_) => return None,
         };
-        let secs = u16::try_from(now.saturating_duration_since(self.began).as_micros() / 1_000_000)
-            .unwrap_or(u16::MAX);
+        let secs = oer_protocols_network_wire::dhcp::ElapsedSeconds::new(
+            u16::try_from(now.saturating_duration_since(self.began).as_micros() / 1_000_000)
+                .unwrap_or(u16::MAX),
+        );
         let destination = match self.destination() {
-            Destination::Broadcast => BROADCAST,
+            Destination::Broadcast => Ipv4Address::BROADCAST,
             Destination::Server(server) => server,
         };
         Some(Outgoing {
             kind,
             xid: self.xid,
             secs,
-            ciaddr: ciaddr.unwrap_or(UNSPECIFIED),
+            ciaddr: ciaddr.unwrap_or(Ipv4Address::UNSPECIFIED),
             requested,
             server,
             hardware: self.hardware,
             largest: self.largest,
             // RFC 2131, 4.1: before it has its address, a client sends
             // from 0.
-            source: ciaddr.unwrap_or(UNSPECIFIED),
+            source: ciaddr.unwrap_or(Ipv4Address::UNSPECIFIED),
             destination,
         })
     }
@@ -593,24 +637,23 @@ impl Client {
     /// The port took the message of `serial`: its retransmission time starts
     /// now, the attempt counts toward its phase's backoff and tries, and a
     /// REQUEST's lease counts from the first one the port took.
-    pub(crate) fn sent(&mut self, now: Instant, serial: u64) {
-        if !self.end_attempt(now, serial) {
+    pub(crate) fn sent(&mut self, now: Instant, serial: Serial) {
+        if !self.owes(serial) {
             return;
         }
+        self.end_attempt(now);
         match &mut self.phase {
-            Phase::Selecting { wait, .. } | Phase::Rebooting { wait, .. } => {
-                *wait = Duration::from_micros(
-                    wait.as_micros()
-                        .saturating_mul(2)
-                        .min(DISCOVER_MOST.as_micros()),
-                );
+            Phase::Selecting { wait, .. } => *wait = doubled(*wait),
+            Phase::Rebooting { wait, taken, .. } => {
+                *wait = doubled(*wait);
+                taken.note(now);
             }
-            Phase::Requesting { tries, .. } => *tries = tries.saturating_add(1),
-            Phase::Bound | Phase::Renewing { .. } | Phase::Rebinding { .. } => {}
-        }
-        if !matches!(self.phase, Phase::Selecting { .. } | Phase::Bound) {
-            // The lease of an ACK counts from the first REQUEST taken.
-            self.sent.get_or_insert(now);
+            Phase::Requesting { tries, taken, .. } => {
+                *tries = tries.saturating_add(1);
+                taken.note(now);
+            }
+            Phase::Renewing { taken, .. } | Phase::Rebinding { taken, .. } => taken.note(now),
+            Phase::Init | Phase::Bound(_) => {}
         }
     }
 
@@ -618,49 +661,46 @@ impl Client {
     /// neighbor that never answered: nothing went, so neither a try nor the
     /// lease's start counts, and the backoff stays where it is. The next
     /// attempt still waits for its phase's time, so a refusal neither spins
-    /// nor loses the client's wake.
-    pub(crate) fn refused(&mut self, now: Instant, serial: u64) {
-        let _ended = self.end_attempt(now, serial);
+    /// nor loses the client's wake. A `serial` no longer owed changes nothing.
+    pub(crate) fn refused(&mut self, now: Instant, serial: Serial) {
+        if self.owes(serial) {
+            self.end_attempt(now);
+        }
     }
 
-    /// End the attempt of `serial`, while it is owed: the next one comes at
-    /// the phase's present wait. Whether it was owed.
-    fn end_attempt(&mut self, now: Instant, serial: u64) -> bool {
-        if self.owed != Some(serial) {
-            return false;
-        }
-        self.owed = None;
+    /// Whether the message of `serial` is owed, the link up or not.
+    fn owes(&self, serial: Serial) -> bool {
+        self.phase.turn() == Some(Turn::Owed(serial))
+    }
+
+    /// End the present attempt: the next one comes at the phase's present
+    /// wait.
+    fn end_attempt(&mut self, now: Instant) {
         let random = &mut self.random;
-        let lease = self.lease;
-        match &mut self.phase {
-            Phase::Selecting { next, wait } | Phase::Rebooting { next, wait } => {
-                *next = Some(now.saturating_add(random.jitter(*wait)));
+        let (turn, wait) = match &mut self.phase {
+            Phase::Init | Phase::Bound(_) => return,
+            Phase::Selecting { turn, wait } | Phase::Rebooting { turn, wait, .. } => {
+                (turn, random.jitter(*wait))
             }
-            Phase::Requesting { next, tries, .. } => {
+            Phase::Requesting { turn, tries, .. } => {
                 let doubled = REQUEST_FIRST
                     .as_micros()
                     .checked_shl(u32::from(*tries / 2))
                     .unwrap_or(u64::MAX);
-                *next = Some(now.saturating_add(random.jitter(Duration::from_micros(doubled))));
+                (turn, random.jitter(Duration::from_micros(doubled)))
             }
             // RFC 2131, 4.4.5: half the time left to T2, or to the end, no
             // less than 60 s; a renewal never waits past T2.
-            Phase::Renewing { next } => {
-                let left = lease.map_or(Duration::from_micros(0), |lease| {
-                    lease.rebind.saturating_duration_since(now)
-                });
-                let wait = half(left).max(RENEW_LEAST).min(left);
-                *next = Some(now.saturating_add(wait));
+            Phase::Renewing { turn, lease, .. } => {
+                let left = lease.rebind.saturating_duration_since(now);
+                (turn, half(left).max(RENEW_LEAST).min(left))
             }
-            Phase::Rebinding { next } => {
-                let left = lease.map_or(Duration::from_micros(0), |lease| {
-                    lease.expires.saturating_duration_since(now)
-                });
-                *next = Some(now.saturating_add(half(left).max(RENEW_LEAST)));
+            Phase::Rebinding { turn, lease, .. } => {
+                let left = lease.expires.saturating_duration_since(now);
+                (turn, half(left).max(RENEW_LEAST))
             }
-            Phase::Bound => {}
-        }
-        true
+        };
+        *turn = Turn::At(now.saturating_add(wait));
     }
 
     /// A server's message from IPv4 `source`, RFC 2131, 4.4.
@@ -670,10 +710,10 @@ impl Client {
     pub(crate) fn input(
         &mut self,
         now: Instant,
-        source: [u8; 4],
+        source: Ipv4Address,
         bytes: &[u8],
-        serial: &mut u64,
-    ) -> Result<Option<Change>, DhcpDrop> {
+        serial: &mut Serials,
+    ) -> Result<(), DhcpDrop> {
         let message = DhcpMessage::parse(bytes).map_err(DhcpDrop::Malformed)?;
         let fixed = message.fixed;
         if fixed.op != Op::Reply {
@@ -682,7 +722,7 @@ impl Client {
         if fixed.htype != HARDWARE_ETHERNET || fixed.hlen != 6 {
             return Err(DhcpDrop::Hardware);
         }
-        if fixed.chaddr.get(..6) != Some(&self.hardware[..]) {
+        if fixed.chaddr.get(..6) != Some(self.hardware.as_octets().as_slice()) {
             return Err(DhcpDrop::Foreign);
         }
         let kind = message.message_type().ok_or(DhcpDrop::NoType)?;
@@ -690,40 +730,41 @@ impl Client {
             return Err(DhcpDrop::Transaction);
         }
         let server =
-            address_of(message.option(option::SERVER_IDENTIFIER)).ok_or(DhcpDrop::NoServer)?;
+            address_of(message.option(OptionCode::SERVER_IDENTIFIER)).ok_or(DhcpDrop::NoServer)?;
         match (self.phase, kind) {
-            (Phase::Selecting { .. }, MessageType::Offer) => {
+            (Phase::Init | Phase::Selecting { .. }, MessageType::Offer) => {
                 // The first OFFER is taken, RFC 2131, 4.4.1.
                 if !is_unicast(fixed.yiaddr) || !is_unicast(source) {
                     return Err(DhcpDrop::Offer);
                 }
                 self.phase = Phase::Requesting {
-                    next: None,
+                    turn: owe(serial),
+                    taken: Taken::NotYet,
                     tries: 0,
                     server,
                     offered: fixed.yiaddr,
                 };
-                self.owe(serial);
-                Ok(None)
+                Ok(())
             }
             (
-                Phase::Requesting { .. }
-                | Phase::Renewing { .. }
-                | Phase::Rebinding { .. }
-                | Phase::Rebooting { .. },
+                Phase::Requesting { taken, .. }
+                | Phase::Renewing { taken, .. }
+                | Phase::Rebinding { taken, .. }
+                | Phase::Rebooting { taken, .. },
                 MessageType::Ack,
             ) => {
-                let obtained = self.sent.unwrap_or(now);
+                let obtained = match taken {
+                    Taken::Since(first) => first,
+                    Taken::NotYet => now,
+                };
                 let lease = lease(&message, server, obtained).map_err(DhcpDrop::Lease)?;
                 // RFC 2131, 4.4.5: a lease counts from its REQUEST, and one
                 // already over grants no use; the client goes on as it was.
                 if now >= lease.expires {
                     return Err(DhcpDrop::Lease(LeaseFault::Expired));
                 }
-                self.lease = Some(lease);
-                self.phase = Phase::Bound;
-                self.owed = None;
-                Ok(Some(Change::Leased(lease.ipv4)))
+                self.phase = Phase::Bound(lease);
+                Ok(())
             }
             (
                 Phase::Requesting { .. }
@@ -733,9 +774,8 @@ impl Client {
                 MessageType::Nak,
             ) => {
                 // RFC 2131, Figure 5 and 3.2 (3): back to INIT.
-                let held = self.lease.take().is_some();
                 self.restart(now, serial);
-                Ok(held.then_some(Change::Lost))
+                Ok(())
             }
             _ => Err(DhcpDrop::Unexpected),
         }
@@ -745,29 +785,32 @@ impl Client {
 /// The lease an ACK grants, counted from `obtained`.
 fn lease(
     message: &DhcpMessage<'_>,
-    server: [u8; 4],
+    server: Ipv4Address,
     obtained: Instant,
 ) -> Result<Lease, LeaseFault> {
     let address = message.fixed.yiaddr;
     if !is_unicast(address) {
         return Err(LeaseFault::Address);
     }
-    let mask = address_of(message.option(option::SUBNET_MASK)).ok_or(LeaseFault::Mask)?;
-    let mask = u32::from_be_bytes(mask);
+    let mask = address_of(message.option(OptionCode::SUBNET_MASK)).ok_or(LeaseFault::Mask)?;
+    let mask = mask.bits();
     let prefix = u8::try_from(mask.leading_ones()).map_err(|_| LeaseFault::Mask)?;
     if mask.checked_shl(u32::from(prefix)).unwrap_or(0) != 0 {
         return Err(LeaseFault::Mask);
     }
     // The first router that is a host, in the server's order of preference,
     // RFC 2132, 3.5: one of 0.0.0.0 is none.
-    let router = match message.option(option::ROUTER) {
+    let router = match message.option(OptionCode::ROUTER) {
         None => None,
         Some(routers) => {
             let mut first = None;
             let mut rest = routers;
             while !rest.is_empty() {
-                let (router, after) = rest.split_first_chunk::<4>().ok_or(LeaseFault::Router)?;
-                first = first.or(Some(*router).filter(|router| is_unicast(*router)));
+                let (router, after) = rest
+                    .split_first_chunk::<{ Ipv4Address::LEN }>()
+                    .ok_or(LeaseFault::Router)?;
+                first =
+                    first.or(Some(Ipv4Address::new(*router)).filter(|router| is_unicast(*router)));
                 rest = after;
             }
             if routers.is_empty() {
@@ -781,17 +824,20 @@ fn lease(
         return Err(LeaseFault::Address);
     }
     let mut dns = Servers::default();
-    if let Some(servers) = message.option(option::DOMAIN_NAME_SERVER) {
+    if let Some(servers) = message.option(OptionCode::DOMAIN_NAME_SERVER) {
         if servers.is_empty() {
             return Err(LeaseFault::Servers);
         }
         let mut rest = servers;
         while !rest.is_empty() {
-            let (server, after) = rest.split_first_chunk::<4>().ok_or(LeaseFault::Servers)?;
+            let (server, after) = rest
+                .split_first_chunk::<{ Ipv4Address::LEN }>()
+                .ok_or(LeaseFault::Servers)?;
+            let server = Ipv4Address::new(*server);
             // Some servers name 0.0.0.0 for an empty slot: only hosts are
             // kept.
-            if is_unicast(*server) {
-                dns.push(*server);
+            if is_unicast(server) {
+                dns.push(server);
             }
             rest = after;
         }
@@ -800,9 +846,9 @@ fn lease(
         message
             .option(code)
             .and_then(|data| data.first_chunk::<4>().filter(|_| data.len() == 4))
-            .map(|data| u32::from_be_bytes(*data))
+            .map(|data| Seconds::from_bytes(*data).value())
     };
-    let length = seconds(option::LEASE_TIME)
+    let length = seconds(OptionCode::LEASE_TIME)
         .filter(|seconds| *seconds != 0)
         .ok_or(LeaseFault::Time)?;
     let length = if length == INFINITE {
@@ -812,8 +858,8 @@ fn lease(
     };
     let (renew, rebind) = times(
         length,
-        seconds(option::RENEWAL_TIME).map(Duration::from_secs),
-        seconds(option::REBINDING_TIME).map(Duration::from_secs),
+        seconds(OptionCode::RENEWAL_TIME).map(Duration::from_secs),
+        seconds(OptionCode::REBINDING_TIME).map(Duration::from_secs),
     );
     Ok(Lease {
         ipv4,
@@ -868,9 +914,9 @@ fn half(duration: Duration) -> Duration {
 }
 
 /// One IPv4 address, an option of exactly four octets.
-fn address_of(data: Option<&[u8]>) -> Option<[u8; 4]> {
+fn address_of(data: Option<&[u8]>) -> Option<Ipv4Address> {
     match data? {
-        [a, b, c, d] => Some([*a, *b, *c, *d]),
+        [a, b, c, d] => Some(Ipv4Address::new([*a, *b, *c, *d])),
         _ => None,
     }
 }

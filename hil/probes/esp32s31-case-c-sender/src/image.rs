@@ -1,0 +1,1180 @@
+//! The sender's boot and its radio session: Wi-Fi brought up over the radio
+//! domain the probe holds (`radio`), the MAC started on the receive ring's
+//! atoms over a small ring of its own, then each step the host's program
+//! (`hil/scenarios/radio-pair`) asks for over the HIL protocol: the
+//! receiver's address the host names (`target`), then case C's rounds
+//! (`amsdu`) or cell E's (`ccmp`).
+use crate::pair;
+use crate::radio::{
+    Brought, CooperativeTimer, Failure, Placed, SessionParts, TaskTimer, apart, begin, bring_up,
+    phase, place, prepare, stop,
+};
+use crate::usb;
+use core::mem::MaybeUninit;
+use oer_chips_esp32s31_hal::{
+    layouts::DmaWindow,
+    peripherals::usb_serial_jtag::ConsoleInterrupt,
+    peripherals::watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters},
+    peripherals::{
+        efuse::{FactoryIdentity, Interface},
+        software_interrupt::FromCpu0Irq,
+        system_timer::SystimerAlarm1,
+        timg0_alarm::Timg0AlarmInterrupt,
+    },
+    radio::ieee80211::{
+        dma::{
+            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
+            space::ChipDma,
+        },
+        registers::WifiRxDmaRegisters,
+    },
+    system::owner::RadioAccess,
+    system::root::Root,
+};
+use oer_chips_esp32s31_platform_board as board;
+use oer_chips_esp32s31_platform_runtime::Esp32s31;
+use oer_chips_esp32s31_radio_phy::{PhyCalibrationIdentity, phy_get_rf_cal_version};
+use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
+use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
+use oer_portable_clock::{Clock, Timer};
+use oer_portable_diagnostics::{Name, name};
+use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_memory::arena::{Arena, Handle};
+use oer_portable_time::Duration;
+
+/// The sender's receive ring: eight descriptors, each buffer of 256
+/// octets with the 64-octet header below its floor. The MAC's start takes
+/// it; the sender serves no frame of it, and the counters report its state.
+const RING: usize = 8;
+/// The longest unit the sender serves of its ring: none.
+const SERVED: usize = 0;
+const SIZE: usize = 256;
+const BUFFERS: usize = RING;
+const BYTES: usize = BUFFERS * SIZE;
+
+oer_portable_memory::arena! {
+    /// The sender's receive buffers.
+    pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
+        placed by oer_chips_esp32s31_hal::dma_static
+        as oer_chips_esp32s31_hal::system::memory::dma_static::DmaStatic
+        in ".dma.bss.case_c_sender_rx";
+}
+oer_chips_esp32s31_hal::dma_static! {
+    static RX_TABLE: RxDescriptors<RING> = zeroed in ".dma.bss.case_c_sender_rx_table";
+}
+type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
+static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
+
+oer_chips_family_platform_interrupt_table::interrupt_table! {
+    lines: oer_chips_family_platform_runtime::interrupts::LINES,
+    handler_attributes: [];
+    contexts { app: 1; radio_task: 2; radio_irq: 4; }
+    wake: WakeToken = FromCpu0Irq => oer_chips_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    radio: RadioTask = oer_chips_family_platform_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
+    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
+    console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
+    app_alarm: AppAlarm = SystimerAlarm1 => oer_chips_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
+}
+
+/// The radio level's pend: by TIMG0 T0's handler above it, or by the
+/// owner's task below it.
+pub type RadioPend = oer_chips_family_platform_interrupt_table::Pend<
+    RadioTask,
+    RadioAlarm,
+    WakeToken,
+    oer_chips_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+    0,
+>;
+/// TIMG0 T0's interrupt part with the radio level's pend its handler raises.
+pub type RadioAlarmPart =
+    oer_chips_family_platform_interrupt_table::WithPend<Timg0AlarmInterrupt, RadioPend>;
+/// The radio level's notify: a pend of its line, by the owner's task.
+pub type RadioNotify = LevelNotify<
+    Esp32s31,
+    RadioTask,
+    RadioAlarm,
+    WakeToken,
+    oer_chips_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+>;
+/// The radio level's end of the hand-over.
+pub type RadioWork = crate::radio::Work<SenderCommand, Outcome, RadioNotify>;
+
+/// What the radio level's task is started with, and what its end gives
+/// back whole: a second start takes exactly what the first took.
+pub struct RadioStart {
+    parts: SessionParts,
+    work: RadioWork,
+    reset: u32,
+    alarm: RadioAlarmProgram,
+}
+
+/// TIMG0 T0 as the radio task's alarm.
+pub type RadioAlarmProgram =
+    oer_chips_esp32s31_platform_runtime::level_alarm::Timg0LevelAlarm<RadioAlarm>;
+
+oer_chips_family_platform_executor::level_task! {
+    RadioLevel: RadioTask, Esp32s31 {
+        start: RadioStart, future: SessionRun, output: RadioStart,
+    } = session_future;
+}
+
+/// The radio level's line, held in the owner's place.
+type RadioLine = LevelLine<RadioLevel, oer_chips_esp32s31_hal::system::platform::TaskControl<0>>;
+
+/// The radio task's polls: the probe's own record for the case of a
+/// restart.
+static POLLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
+pub fn radio_alarm(
+    alarm: &mut RadioAlarmPart,
+    here: oer_chips_family_platform_interrupt_table::Here<'_, RadioAlarm>,
+) {
+    if alarm.part.acknowledge().pending {
+        alarm.pend.from_handler(&here);
+    }
+}
+oer_chips_family_platform_executor::tasks! {
+    AppTasks: Executor<Esp32s31, 0> {
+        watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) = feed_watchdog;
+        host(host: Host) = host_task;
+    }
+}
+oer_chips_family_platform_executor::time_driver!(Esp32s31);
+oer_chips_family_platform_runtime::entry!(
+    main,
+    oer_chips_esp32s31_hal::system::platform::Port,
+    hook = crate::diagnostic::panic,
+    exception = crate::diagnostic::exception
+);
+fn main(
+    mut handoff: oer_chips_family_platform_runtime::Handoff<
+        oer_chips_esp32s31_hal::system::platform::Port,
+    >,
+) -> ! {
+    let Some(root) = Root::take() else {
+        fail(name!("root"; 32));
+    };
+    // The boot hart's proof, from the identity its hand-off minted.
+    let on_hart = handoff.pre_admission().hart().on_hart();
+    let (
+        (
+            reset_cause,
+            runtime_efuse,
+            runtime_radio,
+            runtime_system_timer,
+            runtime_wifi_interrupts,
+            runtime_software_interrupts,
+            runtime_entropy,
+            runtime_watchdogs,
+            runtime_cycles,
+            runtime_timg0,
+            runtime_pend_lines,
+        ),
+        _psram,
+        mut adopted,
+    ) = match oer_chips_family_platform_runtime::adoption::run::<
+        oer_chips_esp32s31_platform_runtime::Esp32s31,
+        _,
+        _,
+        _,
+    >(
+        handoff,
+        root.into_runtime(),
+        InterruptTable,
+        board::BootstrapPsram,
+        |hardware| {
+            let reset_causes =
+                oer_chips_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
+            crate::diagnostic::report_previous();
+            (
+                reset_causes.of(oer_chips_esp32s31_hal::system::platform::BOOT_HART),
+                hardware.efuse,
+                hardware.radio,
+                hardware.system_timer,
+                hardware.wifi_interrupts,
+                hardware.software_interrupts,
+                hardware.entropy,
+                hardware.watchdogs,
+                hardware.cycles,
+                hardware.timg0_alarm,
+                hardware.pend_lines,
+            )
+        },
+    ) {
+        Ok(value) => value.into_parts(),
+        Err(error) => fail(error.name()),
+    };
+    let Some(interrupts) = Interrupts::take() else {
+        fail(name!("interrupts"; 32));
+    };
+    crate::diagnostic::phase(1);
+    let factory = FactoryIdentity::read(runtime_efuse);
+    let identity = PhyCalibrationIdentity {
+        rf_cal_version: phy_get_rf_cal_version(),
+        base_mac_address: factory.base_mac(),
+        mac_extension: factory.mac_extension(),
+    };
+    let station = factory.address(Interface::Station);
+    let ap = factory.address(Interface::AccessPoint);
+    let timer = runtime_system_timer;
+    // The application's executor is the time driver's writer: the radio's
+    // level task has a timer of its own (TIMG0 T0).
+    let timer_ready = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
+        oer_chips_family_platform_executor::systimer::SystemTimer {
+            comparators: timer.comparators,
+            counter: timer.counter,
+        },
+        adopted.router(),
+        interrupts.app_alarm,
+        timer.alarm1,
+    )
+    .unwrap_or_else(|failure| failure.reset());
+    // No other executor binds an alarm: the readiness is not asked again.
+    let _ = timer_ready;
+    // No Wi-Fi interrupt consumer is installed: the session polls. No line
+    // routes the MAC source, which is the authority of its enables; its
+    // stale RAW is acknowledged once, and nothing reads the bank after.
+    let oer_chips_esp32s31_hal::system::owner::WifiInterruptBanks {
+        mac_enable: mut mac_masked,
+        mut mac_events,
+        power: mut power_irq,
+    } = runtime_wifi_interrupts;
+    mac_masked.mask_all_mac_interrupts();
+    power_irq.mask_all_power_interrupts();
+    let stale = mac_events.mac_interrupt_raw();
+    mac_events.acknowledge_mac_interrupt_raw(stale);
+    let Ok(mac_silent) = adopted
+        .router()
+        .silent::<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters>(
+    ) else {
+        fail(name!("wifi-silent"; 32));
+    };
+    let mac_irq = mac_masked.with_events(&mac_silent);
+    let software = runtime_software_interrupts;
+    // The radio level's task: its line bound disabled, TIMG0 T0's
+    // interrupt bound to its handler above it.
+    let (mut radio_line, resting, radio_bound) =
+        oer_chips_family_platform_executor::level::bind::<RadioLevel, _, 0, _>(
+            adopted.router(),
+            interrupts.radio,
+        );
+    let pend_lines = runtime_pend_lines;
+    let Ok(alarm_bound) = adopted.router().bind(
+        interrupts.radio_alarm,
+        RadioAlarmPart {
+            part: runtime_timg0.interrupt,
+            pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
+        },
+    ) else {
+        fail(name!("radio-alarm"; 32));
+    };
+    let alarm = RadioAlarmProgram::new(runtime_timg0.program, alarm_bound);
+    let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
+    let notifies = (
+        RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
+        RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
+    );
+    let mut rng =
+        oer_chips_esp32s31_hal::peripherals::entropy::Entropy::new(runtime_entropy, runtime_cycles);
+    let (seed, boot) = match (rng.random(), rng.random(), rng.random()) {
+        (Ok(seed), Ok(high), Ok(low)) => (seed, (u64::from(high) << 32) | u64::from(low)),
+        _ => fail(name!("entropy"; 32)),
+    };
+    let parts = SessionParts {
+        radio: runtime_radio,
+        identity,
+        mac_irq,
+        power_irq,
+        seed,
+        station,
+        ap,
+        cycles: runtime_cycles,
+    };
+    let (console, pads) = match usb::open(adopted.router(), interrupts.console_usb) {
+        Ok(value) => value,
+        Err(error) => fail(error.reason()),
+    };
+    // The pads stay held by `main`, which never returns, so that nothing
+    // switches them off: `pads` lives to the end of `main`.
+    // The owner's cold snapshot, read before the radio's parts go to the
+    // radio level's task.
+    let observing = Observing {
+        cold: {
+            let observed = parts.radio.observe_power();
+            let platform = parts.radio.observe_platform_clocks(&observed.1);
+            pair::cold(
+                u32::from(reset_cause.code()),
+                observed,
+                platform,
+                pads.received(),
+                pair::debugger_attached(),
+            )
+        },
+    };
+    let Some(handover) = RADIO.try_init(crate::radio::handover(notifies.0, notifies.1)) else {
+        fail(name!("radio-handover"; 32));
+    };
+    let (commands, work) = handover.split();
+    // The acceptance point: the radio level's task started, its line
+    // enabled; its first entry comes once interrupts are enabled.
+    radio_line.start(
+        resting,
+        RadioStart {
+            parts,
+            work,
+            reset: u32::from(reset_cause.code()),
+            alarm,
+        },
+        &on_hart,
+    );
+    let Some(writer) = WRITER.try_take() else {
+        fail(name!("writer"; 32));
+    };
+    // The probe reads no previous boot's panic or exception record: its
+    // diagnostic hook keeps its own (`diagnostic::report_previous`).
+    let host = Host {
+        console,
+        boot,
+        records: oer_hil_agent::Records {
+            reset_cause,
+            previous_panic: None,
+            previous_exception: None,
+        },
+        writer,
+        observing,
+        owner: Owner {
+            commands,
+            radio: radio_line,
+            pend,
+            hart: on_hart,
+        },
+    };
+    let (mut router, hart) = match adopted.enable_interrupts() {
+        Ok(value) => value,
+        Err(error) => fail(error.name()),
+    };
+    match Executor::<Esp32s31, 0>::new(software.line0)
+        .run(
+            &hart,
+            &mut router,
+            interrupts.wake,
+            software.irq0,
+            (),
+            (),
+            move |spawner| {
+                if AppTasks::watchdog(spawner, runtime_watchdogs.rtc).is_err()
+                    || AppTasks::host(spawner, host).is_err()
+                {
+                    fail(name!("task"; 32));
+                }
+            },
+        )
+        .unwrap_or_else(|failure| failure.reset()) {}
+}
+
+fn fail<const B: usize>(reason: Name<B>) -> ! {
+    oer_chips_family_platform_runtime::fatal::boot_failure::<
+        oer_chips_esp32s31_hal::system::platform::Port,
+    >(reason.as_str(), || {
+        let _ = oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
+            &oer_portable_diagnostics::Note::runtime_fail(reason),
+        );
+    })
+}
+
+async fn feed_watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) {
+    match watchdog
+        .feed_every(
+            &EmbassyClock,
+            Duration::from_millis(RTC_WATCHDOG_FEED_PERIOD_MS),
+        )
+        .await {}
+}
+
+// ---------------------------------------------------------------- host
+
+oer_protocols_hil_agent::image_keys! {
+    /// The sender: the base module and the sender's requests.
+    KEYS = [SenderRequest]
+}
+
+/// What the sender announces in its Hello.
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
+
+/// The console's state: only the console's task touches it.
+static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
+    static_cell::ConstStaticCell::new(oer_hil_agent::Writer::new());
+
+/// What the radio level's task gives for a command: one variant an
+/// endpoint's answer, a refusal included. Its copy into the hand-over's
+/// place and out of it is a payload's copy.
+pub(crate) enum Answer {
+    LevelRestarted(service::LevelRestarted),
+    SnapshotPage(service::SnapshotPage),
+    BroughtUp(service::BroughtUp),
+    Waits(service::Waits),
+    Counters(service::Counters),
+    Stopped(service::Stopped),
+    Targeted(service::Targeted),
+    Sent(service::Sent),
+    SentOne(service::SentOne),
+    Bursted(service::Bursted),
+}
+
+impl From<service::LevelRestarted> for Answer {
+    fn from(answer: service::LevelRestarted) -> Self {
+        Self::LevelRestarted(answer)
+    }
+}
+
+impl From<service::SnapshotPage> for Answer {
+    fn from(answer: service::SnapshotPage) -> Self {
+        Self::SnapshotPage(answer)
+    }
+}
+
+impl From<service::BroughtUp> for Answer {
+    fn from(answer: service::BroughtUp) -> Self {
+        Self::BroughtUp(answer)
+    }
+}
+
+impl From<service::Waits> for Answer {
+    fn from(answer: service::Waits) -> Self {
+        Self::Waits(answer)
+    }
+}
+
+impl From<service::Counters> for Answer {
+    fn from(answer: service::Counters) -> Self {
+        Self::Counters(answer)
+    }
+}
+
+impl From<service::Stopped> for Answer {
+    fn from(answer: service::Stopped) -> Self {
+        Self::Stopped(answer)
+    }
+}
+
+impl From<service::Targeted> for Answer {
+    fn from(answer: service::Targeted) -> Self {
+        Self::Targeted(answer)
+    }
+}
+
+impl From<service::Sent> for Answer {
+    fn from(answer: service::Sent) -> Self {
+        Self::Sent(answer)
+    }
+}
+
+impl From<service::SentOne> for Answer {
+    fn from(answer: service::SentOne) -> Self {
+        Self::SentOne(answer)
+    }
+}
+
+impl From<service::Bursted> for Answer {
+    fn from(answer: service::Bursted) -> Self {
+        Self::Bursted(answer)
+    }
+}
+
+impl oer_hil_agent::serve::Answer for Answer {
+    fn write<'f>(
+        &self,
+        frame: oer_hil_agent::serve::Frame<'f>,
+    ) -> oer_hil_agent::serve::Written<'f> {
+        match self {
+            Self::LevelRestarted(answer) => frame.write(answer),
+            Self::SnapshotPage(answer) => frame.write(answer),
+            Self::BroughtUp(answer) => frame.write(answer),
+            Self::Waits(answer) => frame.write(answer),
+            Self::Counters(answer) => frame.write(answer),
+            Self::Stopped(answer) => frame.write(answer),
+            Self::Targeted(answer) => frame.write(answer),
+            Self::Sent(answer) => frame.write(answer),
+            Self::SentOne(answer) => frame.write(answer),
+            Self::Bursted(answer) => frame.write(answer),
+        }
+    }
+}
+
+/// The radio's owner, running on the application's level: the console calls
+/// it for each command, and it commands the radio level's task through the
+/// radio's hand-over, whose asking end it holds alone.
+pub(crate) struct Owner {
+    commands: crate::radio::Commands<SenderCommand, Outcome, RadioNotify>,
+    /// The radio level's line, in the owner's place for the image's life.
+    radio: RadioLine,
+    /// The owner's own pend of the radio level's line: a restart's late
+    /// pend and its control.
+    pend: RadioPend,
+    /// The proof that the owner runs on hart 0, the radio level's.
+    hart: oer_portable_riscv::OnHart<0>,
+}
+
+/// What the radio level's task gives for a command through the hand-over:
+/// an answer, or the end a restart asked, answered at rest.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a message: the task builds its answer once and the owner takes it"
+)]
+pub(crate) enum Outcome {
+    Answer(Answer),
+    Ending,
+}
+
+impl oer_hil_agent::serve::Run<Owner> for SenderCommand {
+    type Answer = Answer;
+    type Trap = core::convert::Infallible;
+    async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<Answer, Self::Trap> {
+        use oer_hil_agent::serve::{After, Unanswered};
+        let restart = match self {
+            SenderCommand::LevelRestart(request) => Some(request.disabled),
+            _ => None,
+        };
+        // One command is in work at a time by the console's borrow of the
+        // owner, so the command's place is free.
+        owner.commands.hand(self).map_err(|_| Unanswered)?;
+        match owner.commands.answered().await {
+            oer_portable_memory::Answered::Given(Outcome::Answer(answer)) => {
+                Ok((answer, After::Nothing))
+            }
+            // The radio level's task ended at rest: the owner retires it and
+            // starts it again with what it gave back.
+            oer_portable_memory::Answered::Given(Outcome::Ending) => {
+                let Some(disabled) = restart else {
+                    return Err(Unanswered);
+                };
+                let pend = &owner.pend;
+                let restarted = crate::radio::restart(
+                    &mut owner.radio,
+                    &owner.hart,
+                    |hart| pend.from_task(hart),
+                    &POLLS,
+                    disabled,
+                )
+                .await;
+                Ok((Answer::LevelRestarted(restarted), After::Nothing))
+            }
+            // The radio level's task dropped its permit.
+            oer_portable_memory::Answered::Unanswered => Err(Unanswered),
+        }
+    }
+}
+
+/// What the radio's owner gives at once: its cold snapshot, read at the
+/// composition before the radio's parts went to the radio level's task.
+pub(crate) struct Observing {
+    cold: pair::Readings,
+}
+
+impl service::SenderObserver for Observing {
+    fn snapshot_cold(&mut self, request: service::SnapshotCold) -> service::SnapshotPage {
+        pair::page(&self.cold, request.page)
+    }
+}
+
+/// The radio's hand-over between its owner and the radio level's task.
+static RADIO: static_cell::StaticCell<crate::radio::Handover<SenderCommand, Outcome, RadioNotify>> =
+    static_cell::StaticCell::new();
+
+/// What the host's link takes at boot: the console, this boot's identity,
+/// what the adoption read and the mailbox's console end.
+pub(crate) struct Host {
+    pub(crate) console: usb::Console,
+    pub(crate) boot: u64,
+    pub(crate) records: oer_hil_agent::Records,
+    pub(crate) writer: &'static mut oer_hil_agent::Writer,
+    pub(crate) observing: Observing,
+    pub(crate) owner: Owner,
+}
+
+/// How the sender's serving ends: the console's transport broke.
+enum Ended {
+    Console,
+}
+
+/// The application level's task: the HIL console, which hands each request
+/// to the radio level's worker through the mailbox and writes the worker's
+/// answers. Its own worker never ends: the sender's work is the radio
+/// level's.
+async fn host_task(host: Host) {
+    let Host {
+        console,
+        boot,
+        records,
+        writer,
+        mut observing,
+        mut owner,
+    } = host;
+    match oer_hil_agent::serve::<_, SenderRequest, _, _, _>(
+        console,
+        boot,
+        records,
+        IMAGE,
+        oer_hil_agent::Mount {
+            writer,
+            observer: &mut observing,
+            commander: &mut owner,
+        },
+        Ended::Console,
+    )
+    .await
+    {
+        Err(Ended::Console) => fail(name!("console"; 32)),
+        Ok(never) => match never {},
+    }
+}
+
+mod amsdu;
+#[cfg(feature = "ccmp")]
+mod ccmp;
+mod transmit;
+
+type SessionRun = impl core::future::Future<Output = RadioStart>;
+
+/// The radio level's one task: the worker that drives the radio, each step
+/// as the host asks for it, under its timer's driver, its polls counted.
+/// Ended before its bring-up by a restart, it gives its start back whole.
+#[define_opaque(SessionRun)]
+fn session_future(
+    start: RadioStart,
+    _own: oer_chips_family_platform_executor::OwnLevel,
+) -> SessionRun {
+    async move {
+        let RadioStart {
+            parts,
+            work,
+            reset,
+            mut alarm,
+        } = start;
+        let timer = TaskTimer::new(EmbassyClock);
+        // Made in this future's own state, once: each poll counted. Its
+        // borrow of the alarm ends with the block.
+        let worked = {
+            let body = core::pin::pin!(worker(parts, work, reset, &timer));
+            let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
+                &timer, &mut alarm, body,
+            ));
+            core::future::poll_fn(|cx| {
+                POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                driven.as_mut().poll(cx)
+            })
+            .await
+        };
+        match worked {
+            Ok((parts, work)) => RadioStart {
+                parts,
+                work,
+                reset,
+                alarm,
+            },
+            Err(Ended::Console) => fail(name!("console"; 32)),
+        }
+    }
+}
+
+/// Wait `micros` on the radio level's timer.
+pub(crate) async fn wait_micros(timer: &impl Timer, micros: u64) {
+    if let Some(at) = timer.now().checked_add(Duration::from_micros(micros)) {
+        timer.wait_until(at).await;
+    }
+}
+
+/// The first `N` items of `items`, or `None` when it has fewer.
+fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]> {
+    let mut collected = heapless::Vec::<T, N>::new();
+    for item in items.take(N) {
+        collected.push(item).ok()?;
+    }
+    collected.into_array().ok()
+}
+
+/// The permit of one command's result: the radio level's task names no
+/// part of the HIL agent, only the service's request and answer types as
+/// data.
+type Reply<'a> = crate::radio::Done<'a, Outcome>;
+
+/// Gives a command's result through its permit. A function of its own, so
+/// that the waker call of the hand-over keeps its inline scope and the image's
+/// stack analysis resolves it to the executor's vtable (`Fact::WakerVtables`).
+#[inline(never)]
+fn answer(done: Reply<'_>, body: impl Into<Answer>) {
+    done.answer(Outcome::Answer(body.into()));
+}
+
+/// Answer `request` with its endpoint's refusal. The registration's waits
+/// are never refused: `book` answers them.
+fn refuse(
+    identity: Reply<'_>,
+    request: SenderCommand,
+    refusal: Refusal,
+    book: &crate::radio::WaitBook,
+) {
+    match request {
+        SenderCommand::RegistrationWaits(_) => answer(identity, book.registration()),
+        SenderCommand::SnapshotUp(_) => {
+            answer(identity, service::SnapshotPage::Refused(refusal));
+        }
+        SenderCommand::BringUp(_) => answer(identity, service::BroughtUp::Refused(refusal)),
+        SenderCommand::ReceiveCounters(_) => {
+            answer(identity, service::Counters::Refused(refusal));
+        }
+        SenderCommand::Stop(_) => answer(identity, service::Stopped::Refused(refusal)),
+        SenderCommand::Target(_) => answer(identity, service::Targeted::Refused(refusal)),
+        SenderCommand::Round(_) => answer(identity, service::Sent::Refused(refusal)),
+        SenderCommand::Single(_) => answer(identity, service::SentOne::Refused(refusal)),
+        SenderCommand::Burst(_) => answer(identity, service::Bursted::Refused(refusal)),
+        SenderCommand::LevelRestart(_) => {
+            answer(identity, service::LevelRestarted::Refused(refusal));
+        }
+    }
+}
+
+/// After the bring-up's failure or the stop: the cold snapshot and the
+/// registration's waits in `book` still answer, every other step is
+/// refused, until the next boot.
+#[expect(
+    clippy::infinite_loop,
+    reason = "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`"
+)]
+async fn down(
+    mut inbox: RadioWork,
+    book: &crate::radio::WaitBook,
+) -> Result<core::convert::Infallible, Ended> {
+    loop {
+        let (request, identity) = inbox.next().await;
+        refuse(identity, request, Refusal::Down, book);
+    }
+}
+
+/// Whether a step of the rounds failed.
+#[derive(Clone, Copy)]
+enum Steps {
+    Open,
+    /// A round failed: rounds and targets are refused until the next boot.
+    Failed,
+}
+
+/// The next frame number: `sequence`, then it moves on.
+fn next(sequence: &mut u16) -> u16 {
+    let this = *sequence;
+    *sequence = sequence.wrapping_add(1);
+    this
+}
+
+/// The sender's worker: each step the host asks for, in its order.
+/// A restart asked before the bring-up ends it, the session's parts and the
+/// hand-over's end given back.
+async fn worker(
+    parts: SessionParts,
+    mut inbox: RadioWork,
+    reset: u32,
+    waits: &TaskTimer,
+) -> Result<(SessionParts, RadioWork), Ended> {
+    let identity = parts.identity;
+    let cycles = parts.cycles;
+    let ap = parts.ap;
+    let book = crate::radio::WaitBook::default();
+    let bring = loop {
+        let (request, id) = inbox.next().await;
+        match request {
+            SenderCommand::BringUp(_) => break id,
+            // Before the bring-up: the end, answered before the task returns.
+            SenderCommand::LevelRestart(_) => {
+                id.answer(Outcome::Ending);
+                return Ok((parts, inbox));
+            }
+            other => refuse(id, other, Refusal::NotUp, &book),
+        }
+    };
+    let timer = CooperativeTimer::counted(waits, cycles, &book);
+    let mut platform = ();
+    // The sender's frame number, one a frame it sends to the receiver or
+    // broadcasts, so that each frame is told apart.
+    let mut sequence: u16 = 0;
+    let mut radio_memory = MaybeUninit::uninit();
+    let mut phy_memory = MaybeUninit::uninit();
+    let Placed {
+        mut radio,
+        mut right,
+        rest,
+    } = place(parts, &mut radio_memory);
+    let mut unobserved = crate::radio::Unobserved;
+    let up = async {
+        let brought = apart!(bring_up(
+            &timer,
+            &mut radio,
+            &mut right,
+            &mut phy_memory,
+            rest,
+            &mut platform,
+            &mut unobserved,
+        ))?;
+        // The ring's parts: the table, the walker's registers, the arena
+        // and its buffers.
+        let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
+        let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
+        let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim().ok_or((phase::RING, 2))?;
+        let ring: [Handle<SenderRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
+        let place = RING_PLACE
+            .try_init(MaybeUninit::uninit())
+            .ok_or((phase::RING, 5))?;
+        let Brought {
+            mut open,
+            register_polls,
+            register_micros,
+            channel_micros,
+            temperature_dac,
+            mut clocked,
+            first,
+            mut walker,
+            mut sources,
+            mac,
+            channel,
+            mut mac_irq,
+            mut power_irq,
+            station,
+            held,
+        } = brought;
+        // S4 to S10: the first reset, the cold preparation and the channel,
+        // the core, the publication, the walker, the MAC's receive.
+        let reset =
+            open.radio()
+                .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
+        // The preparation's channel is the bring-up's second; its time and
+        // DAC are not reported.
+        let dac = crate::radio::FirstDac::default();
+        let (prepared, open, _channel_micros) = apart!(prepare(
+            &mut clocked,
+            open,
+            &mut walker,
+            &mut sources,
+            reset,
+            mac,
+            channel,
+            &timer,
+            &mut platform,
+            &dac,
+        ))?;
+        let (mut access, clocks_on) = clocked.into_running();
+        let parts = RxRingParts {
+            table,
+            walker,
+            arena,
+            ring,
+        };
+        mac_irq.mask_all_mac_interrupts();
+        let (ring, enabled) =
+            begin::<_, BYTES, RING, SERVED>(&mut access, &mut power_irq, prepared, place, parts);
+        // No line routes the sender's MAC source: its mask is published
+        // with the router's proof that none does.
+        mac_irq.publish_mac_interrupt_mask(
+            oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
+        );
+        let (frames, ordinary) = transmit::prepare(&sources)?;
+        Ok((
+            (
+                open,
+                register_micros,
+                register_polls,
+                channel_micros,
+                temperature_dac,
+            ),
+            access,
+            clocks_on,
+            ring,
+            enabled,
+            mac_irq,
+            power_irq,
+            station,
+            held,
+            frames,
+            ordinary,
+        ))
+    };
+    let (
+        // RF open stays held for the run.
+        (mut open, register_micros, register_polls, channel_micros, temperature_dac),
+        mut access,
+        clocks_on,
+        mut ring,
+        enabled,
+        mut mac_irq,
+        _power_irq,
+        station,
+        // Coexistence stays held for the run.
+        crate::radio::Held {
+            coex: _coex,
+            powered: _powered,
+        },
+        frames,
+        mut ordinary,
+    ) = match up.await {
+        Ok(up) => up,
+        Err((phase, index)) => {
+            answer(
+                bring,
+                service::BroughtUp::Failed(service::Failure { phase, index }),
+            );
+            return down(inbox, &book).await.map(|never| match never {});
+        }
+    };
+    answer(
+        bring,
+        service::BroughtUp::Up {
+            station,
+            ap,
+            register_micros,
+            register_polls,
+            channel_micros,
+            temperature_dac,
+            record: crate::radio::phy_record_of(open.state().record()),
+        },
+    );
+    let up = pair::up(reset, &mut open, identity);
+    // The receiver the host named, absent until its `target`.
+    let mut receiver = None;
+    let mut steps = Steps::Open;
+    loop {
+        let (request, id) = inbox.next().await;
+        match request {
+            SenderCommand::SnapshotUp(request) => answer(id, pair::page(&up, request.page)),
+            SenderCommand::RegistrationWaits(_) => answer(id, book.registration()),
+            SenderCommand::BringUp(_) => {
+                answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
+            }
+            SenderCommand::LevelRestart(_) => {
+                answer(id, service::LevelRestarted::Refused(Refusal::AlreadyUp));
+            }
+            SenderCommand::ReceiveCounters(_) => answer(
+                id,
+                pair::counters(
+                    &access,
+                    Some(pair::ring_state(
+                        ring.standing(),
+                        ring.descriptor_controls(),
+                    )),
+                ),
+            ),
+            SenderCommand::Target(_) if matches!(steps, Steps::Failed) => {
+                answer(id, service::Targeted::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::Round(_) if matches!(steps, Steps::Failed) => {
+                answer(id, service::Sent::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::Single(_) if matches!(steps, Steps::Failed) => {
+                answer(id, service::SentOne::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::Burst(_) if matches!(steps, Steps::Failed) => {
+                answer(id, service::Bursted::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::Burst(request) => {
+                let Some(peer) = receiver else {
+                    answer(id, service::Bursted::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                if let service::To::Receiver { length } = request.to
+                    && !service::SINGLE_LENGTHS.contains(&length)
+                {
+                    answer(id, service::Bursted::Refused(Refusal::LengthOutOfRange));
+                    continue;
+                }
+                let (mut ended, mut acknowledged) = (0_u16, 0_u16);
+                let mut failure = None;
+                for frame in 0..request.frames {
+                    if frame != 0 && request.gap_micros != 0 {
+                        wait_micros(&timer, u64::from(request.gap_micros)).await;
+                    }
+                    let sent = match request.to {
+                        service::To::Receiver { length } => {
+                            transmit::single(
+                                &frames,
+                                &mut ordinary,
+                                &mut access,
+                                transmit::Data {
+                                    addresses: transmit::Addresses {
+                                        receiver: peer,
+                                        transmitter: station,
+                                        bssid: peer,
+                                    },
+                                    length: usize::from(length),
+                                    sequence: next(&mut sequence),
+                                    rate: request.rate,
+                                },
+                                &timer,
+                            )
+                            .await
+                        }
+                        service::To::ProbeRequest { length } => {
+                            transmit::probe_request(
+                                &frames,
+                                &mut ordinary,
+                                &mut access,
+                                station,
+                                usize::from(length),
+                                next(&mut sequence),
+                                &timer,
+                            )
+                            .await
+                        }
+                    };
+                    match sent {
+                        Ok(end) => {
+                            ended = ended.saturating_add(1);
+                            acknowledged = acknowledged.saturating_add(u16::from(end.status == 0));
+                        }
+                        Err(failed) => {
+                            failure = Some(failed);
+                            break;
+                        }
+                    }
+                }
+                match failure {
+                    None => answer(
+                        id,
+                        service::Bursted::Sent {
+                            ended,
+                            acknowledged,
+                        },
+                    ),
+                    Some((phase, index)) => {
+                        answer(
+                            id,
+                            service::Bursted::Failed(service::Failure { phase, index }),
+                        );
+                        // As after a failed single: the frame may still be
+                        // the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::Single(request) => {
+                let Some(peer) = receiver else {
+                    answer(id, service::SentOne::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                if !service::SINGLE_LENGTHS.contains(&request.length) {
+                    answer(id, service::SentOne::Refused(Refusal::LengthOutOfRange));
+                    continue;
+                }
+                match transmit::single(
+                    &frames,
+                    &mut ordinary,
+                    &mut access,
+                    transmit::Data {
+                        addresses: transmit::Addresses {
+                            receiver: peer,
+                            transmitter: station,
+                            bssid: peer,
+                        },
+                        length: usize::from(request.length),
+                        sequence: next(&mut sequence),
+                        rate: service::Rate::Ofdm6M,
+                    },
+                    &timer,
+                )
+                .await
+                {
+                    Ok(ended) => answer(
+                        id,
+                        service::SentOne::Ended {
+                            status: ended.status,
+                        },
+                    ),
+                    Err((phase, index)) => {
+                        answer(
+                            id,
+                            service::SentOne::Failed(service::Failure { phase, index }),
+                        );
+                        // As after a failed round: the frame may still be
+                        // the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::Target(request) => {
+                receiver = Some(request.receiver);
+                answer(id, service::Targeted::Targeted);
+            }
+            SenderCommand::Round(request) => {
+                let Some(peer) = receiver else {
+                    answer(id, service::Sent::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                let began = EmbassyClock.now();
+                let sent = amsdu::series(
+                    amsdu::AmsduParts {
+                        frames: &frames,
+                        ordinary: &mut ordinary,
+                        station,
+                        peer,
+                        rounds: request.rounds,
+                    },
+                    &mut access,
+                    &timer,
+                )
+                .await;
+                let micros = u32::try_from(
+                    EmbassyClock
+                        .now()
+                        .saturating_duration_since(began)
+                        .as_micros(),
+                )
+                .unwrap_or(u32::MAX);
+                match sent {
+                    Ok(cases) => answer(id, service::Sent::Sent { cases, micros }),
+                    Err(stop) => {
+                        let (phase, index) = stop.failure;
+                        answer(
+                            id,
+                            service::Sent::Failed(service::RoundFailure {
+                                failure: service::Failure { phase, index },
+                                round: stop.round,
+                                tag: stop.tag,
+                                micros,
+                                bound_millis: transmit::COMPLETION_MS,
+                                queue: transmit::queue_state(&mut access),
+                            }),
+                        );
+                        // The frame may still be the hardware's: no round
+                        // runs again; the counters, the snapshots and the
+                        // stop still answer.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::Stop(_) => {
+                let began = EmbassyClock.now();
+                let _stopped = stop(
+                    open.radio(),
+                    &mut access,
+                    &mut mac_irq,
+                    &clocks_on,
+                    ring,
+                    enabled,
+                    cycles,
+                );
+                let micros = u32::try_from(
+                    EmbassyClock
+                        .now()
+                        .saturating_duration_since(began)
+                        .as_micros(),
+                )
+                .unwrap_or(u32::MAX);
+                answer(
+                    id,
+                    service::Stopped::Stopped {
+                        micros,
+                        keeper: None,
+                    },
+                );
+                return down(inbox, &book).await.map(|never| match never {});
+            }
+        }
+    }
+}

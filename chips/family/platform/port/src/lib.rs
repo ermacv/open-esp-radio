@@ -1,14 +1,21 @@
+#![cfg_attr(
+    all(test, chip_geometry),
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 //! The Espressif family's platform contracts. A chip HAL implements them on
 //! its own types, so family crates name a contract, never a chip, and the
@@ -32,6 +39,10 @@
 //!   ([`SoftwareLine`]), the counter owner (the binding requires its family
 //!   driver's latch atoms), the comparators ([`Comparators`]) and their alarm
 //!   parts ([`AlarmPart`]);
+//! - [`LevelTaskLine`], [`LevelWait`] and [`LevelRun`]: what a driver that
+//!   owns a level task needs of its line, and what the task's future needs
+//!   of its level (the raise of the task below, the wait for its next
+//!   entry);
 //! - [`SecondaryStart`]: the release of a secondary hart into the staged
 //!   runtime's generated entry ([`SecondaryEntry`]), consuming the root's
 //!   one-shot launch permit, the retirement of its ROM boot word and the
@@ -40,6 +51,9 @@
 
 use oer_portable_mmio::InterruptSource;
 
+mod level;
+pub use level::{LevelRun, LevelTaskLine, LevelWait};
+
 pub use oer_chips_family_platform_layout::handoff::SecondaryEntry;
 
 #[cfg(chip_geometry)]
@@ -47,7 +61,7 @@ mod geometry {
     include!(concat!(env!("OUT_DIR"), "/geometry.rs"));
 }
 #[cfg(chip_geometry)]
-pub use geometry::{BOOT_HART, HARTS, Hart, InvalidHart, SecondaryHart};
+pub use geometry::{BOOT_HART, DEBUG_TRIGGERS, HARTS, Hart, InvalidHart, SecondaryHart};
 
 /// The early console writer: what a record writes before any driver owns
 /// the console.

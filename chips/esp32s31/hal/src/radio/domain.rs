@@ -7,404 +7,192 @@
 //! lifecycle and tracking. Client operations take short exclusive borrows;
 //! no lock is shared with an interrupt handler.
 //!
-//! The domain also owns common radio power. Each protocol enters and leaves
-//! it proving its identity with its own register set; the first client runs
-//! the modem/PHY power sequence once and the last restores the cold-power
-//! baseline. Refcounted modem clock dependencies are the shared modem clock
-//! planner's, and are not part of this membership.
+//! No owner of common power exists. Wi-Fi's power-up is Wi-Fi's own three
+//! things (its power gate, its low-power clock, its block's reset); every
+//! field the radio's modules share is the modem clock accounting's, written
+//! only at its first hold and its last release.
 //!
-//! Modem clocks are reference-counted per dependency by the shared modem clock
-//! planner inside the domain: each client's module clocks are enabled and
-//! disabled through it, and a client leaving never disables a clock another
-//! client still holds. The platform clock provider supplies the upstream
-//! 160 MHz source and the analog-I2C master clock.
+//! Modem clocks are the modem clock accounting's inside the domain: it keeps
+//! which modules are held and derives each dependency's edge from that, so
+//! a module leaving never disables a clock another still holds, a second
+//! hold of a module and a release of one not held change nothing, and
+//! neither can refuse. The authority to hold and release the PHY's and its
+//! calibration's modules is the PHY's one right ([`PhyStateRight`]), which
+//! the PHY's handle keeps for its life; Wi-Fi's is its partition's owner.
+//! The domain's own platform clocks
+//! ([`crate::power::platform`]) give the upstream 160 MHz source, the
+//! analog-I2C master clock and coexistence's clock.
 //!
 //! The domain is not a coexistence grant: it serializes register access, not
 //! air time.
 
-use crate::radio::bluetooth::registers::BluetoothTaskRegisters;
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 
-use crate::power::clock::{
-    ModemClockModule, ModemClockPlannerIdentity, ModemExecution, ModemPlatformClocks,
-};
-pub use crate::power::radio::{
-    BluetoothClient, CommonPower, CommonPowerExitFailure, CommonRadioPowerError, Ieee802154Client,
-    RadioClient, RadioClientKind, WifiClient,
-};
-pub use crate::power::{
-    PlatformClock, PlatformClockAbandonment, PlatformClockBackend, PlatformClockError,
-    PlatformClockGuard, PlatformClockHolds, PlatformClockProvider,
-};
+use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution, Module};
+pub use crate::power::radio::{RadioClient, RadioMember, WifiMember};
 #[cfg(test)]
 use crate::radio::coex::PhyGrantProtectError;
-use crate::radio::coex::participation::CoexParticipants;
-pub use crate::radio::coex::participation::{CoexAbsent, Coexisting, ExternalCoexistence};
-use crate::radio::coex::{
-    CoexClockPort, CoexEventId, CoexPolicyTimerBank, CoexPti, CoexPtiTable,
-    PHY_GRANT_PROTECT_EVENT, PhyGrantProtect,
-};
-use crate::{
-    power::radio::CommonRadioPower, radio::ieee802154::mac::Ieee802154TaskOwner,
-    radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEpoch,
-};
+pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
+use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
+#[cfg(test)]
+use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
+pub use crate::radio::phy::restore::Owed;
+use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
-pub mod transaction;
-use transaction::PhyIdentity;
+mod lent;
+pub use lent::{PhyHardware, PhyLoan};
 
-mod sealed {
-    pub trait RadioClientOwner {}
-}
-
-/// Protocol register owner that proves which client calls the domain.
-///
-/// Only the protocol register sets implement it, so a caller cannot enter or
-/// leave common power on behalf of a protocol whose registers it lacks.
-pub trait RadioClientOwner: sealed::RadioClientOwner {
-    /// The client these registers belong to.
-    type Client: RadioClientKind;
-    const CLIENT: RadioClient = <Self::Client as RadioClientKind>::CLIENT;
-}
-
-impl sealed::RadioClientOwner for WifiRadioRegisters {}
-impl RadioClientOwner for WifiRadioRegisters {
-    type Client = WifiClient;
-}
-impl sealed::RadioClientOwner for BluetoothTaskRegisters {}
-impl RadioClientOwner for BluetoothTaskRegisters {
-    type Client = BluetoothClient;
-}
-impl sealed::RadioClientOwner for Ieee802154TaskOwner {}
-impl RadioClientOwner for Ieee802154TaskOwner {
-    type Client = Ieee802154Client;
-}
-
-/// Protocol register owner that may use the shared BTBB baseband.
-pub trait BtbbClientOwner: RadioClientOwner {}
-impl BtbbClientOwner for BluetoothTaskRegisters {}
-impl BtbbClientOwner for Ieee802154TaskOwner {}
-
-/// Why a client cannot take, leave or use the shared BTBB baseband.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BtbbError {
-    /// The client already holds the BTBB baseband.
-    AlreadyAcquired,
-    /// The client does not hold the BTBB baseband.
-    NotAcquired,
-    /// No PHY registration describes the shared PHY, so no gain parameter can
-    /// come from a registered state.
-    Unregistered,
-    /// The gain was published for an earlier registration, or a later
-    /// publication replaced it.
-    Stale,
-}
-
-impl oer_portable_diagnostics::DiagnosticPath for BtbbError {
-    fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
-        path.name(match self {
-            Self::AlreadyAcquired => "AlreadyAcquired",
-            Self::NotAcquired => "NotAcquired",
-            Self::Unregistered => "Unregistered",
-            Self::Stale => "Stale",
-        });
-    }
-}
-
-/// The BTBB gain byte (`phy_param[0x120]`) one registered PHY state published
-/// to the domain ([`BtbbPublisher::publish`]). Only the latest
-/// publication of the current registration admits [`RadioDomain::btbb_acquire`];
-/// any earlier one is [`BtbbError::Stale`].
-#[derive(Debug, Eq, PartialEq)]
-pub struct BtbbGain(oer_chips_family_radio_power::domain::Gain<PhyRegistrationEpoch>);
-impl BtbbGain {
-    pub const fn value(&self) -> u8 {
-        self.0.value()
-    }
-}
-
-/// The domain's right to publish a BTBB gain, borrowed beside its attachment
-/// ([`RadioDomain::btbb_publisher`]).
-pub struct BtbbPublisher<'d> {
-    current: Option<PhyRegistrationEpoch>,
-    membership: &'d mut oer_chips_family_radio_power::domain::BtbbMembership,
-}
-
-impl BtbbPublisher<'_> {
-    /// Publish `value`, the BTBB gain byte of the registered PHY state that
-    /// `grant` is the right over, replacing every earlier publication. The
-    /// registered state's owner publishes its current byte right before a
-    /// BTBB acquisition, so the acquisition writes the value the vendor reads
-    /// from `phy_param[0x120]` at that moment.
-    ///
-    /// # Errors
-    ///
-    /// No registration describes the shared PHY, or `grant` is the right over
-    /// an earlier one ([`BtbbError::Stale`]).
-    pub fn publish(
-        self,
-        grant: &crate::system::owner::PhyRegistrationGrant,
-        value: u8,
-    ) -> Result<BtbbGain, BtbbError> {
-        self.membership
-            .publish(self.current, grant.epoch(), value)
-            .map(BtbbGain)
-            .map_err(btbb_error)
-    }
-}
-
-/// Whether a BTBB acquisition ran the shared initialization.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BtbbAcquired {
-    /// The first holder ran `bt_bb_v2_init_cmplx(1)`.
-    Initialized,
-    /// Another client already initialized the baseband; no register access.
-    Joined,
-}
-
-/// Shared registers, the PHY, power and BTBB state that must stay with them,
-/// and the upper layer's attachment.
-struct SharedRadioState<B: PlatformClockBackend, T> {
+/// Shared registers and the PHY and clock state that must stay with them.
+struct SharedRadioState {
     registers: SharedRadioRegisters,
     phy: PhyRouteState,
-    power: CommonRadioPower<B>,
-    btbb: oer_chips_family_radio_power::domain::BtbbMembership,
     clocks: ModemClocks,
-    /// Platform references of the modem clock planner's enabled
-    /// dependencies; a poisoned planner keeps them held.
-    modem_platform_clocks: ModemPlatformClocks<B>,
-    coex_pti: CoexPtiTable,
     phy_grant_protected: bool,
-    /// The low-power timer gate reference while Bluetooth selects its clock.
-    bluetooth_low_power_clock: Option<PlatformClockGuard<B>>,
-    external_coex: Option<crate::radio::coex::ExternalCoexConfig>,
-    coex_participants: CoexParticipants,
-    attachment: T,
-    identity: PhyIdentity,
+    last_phy_take_down: Option<PhyTakeDown>,
 }
 
-impl<B: PlatformClockBackend, T> SharedRadioState<B, T> {
-    /// The platform clock references the radio holds: common power, the
-    /// modem clock dependencies (also while poisoned) and the Bluetooth
-    /// low-power timer gate.
-    fn platform_clock_holds(&self) -> PlatformClockHolds {
-        let mut holds = PlatformClockHolds::default();
-        self.power.count_platform_clocks(&mut holds);
-        self.modem_platform_clocks.count_into(&mut holds);
-        holds.count(self.bluetooth_low_power_clock.as_ref());
-        holds
-    }
-}
-
-type ModemClocks =
-    oer_chips_family_radio_power::modem::ModemClocks<crate::power::clock::Dependency, CLOCK_SLOTS>;
-
-/// Why the Bluetooth low-power timer clock selection cannot change.
+/// A bounded analog write of the PHY's take-down: not needed, made, or
+/// missed its bound and recorded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LowPowerClockError {
-    /// Bluetooth already selects its low-power timer clock.
-    AlreadySelected,
-    /// Bluetooth does not select its low-power timer clock.
-    NotSelected,
-    /// The platform clock owner refused to take or give back the timer
-    /// gate reference.
-    PlatformClock(PlatformClockError),
+pub enum Written {
+    /// Not needed from the state the take-down found.
+    NotNeeded,
+    /// Made.
+    Made,
+    /// Its bound passed: the take-down went on.
+    Missed,
 }
 
-/// Why a module's modem clocks cannot change.
+/// What the PHY's last take-down's bounded writes did: a diagnostic record
+/// of the domain, which the take-down's destructor has nobody to return
+/// to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModemClockError {
-    /// The module already holds its modem clocks.
-    AlreadyEnabled,
-    /// The module does not hold its modem clocks.
-    NotEnabled,
-    /// The planner rejected the request before any register access.
-    Rejected,
-    /// A platform clock request failed at a physical edge; modem clocks are
-    /// poisoned until reset.
-    Poisoned,
+pub struct PhyTakeDown {
+    /// The close's write of the RF close control.
+    pub close_control: Written,
+    /// The Bluetooth TX-power control's restore.
+    pub bluetooth_restore: Written,
 }
 
-impl oer_portable_diagnostics::DiagnosticPath for ModemClockError {
-    fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
-        path.name(match self {
-            Self::AlreadyEnabled => "AlreadyEnabled",
-            Self::NotEnabled => "NotEnabled",
-            Self::Rejected => "Rejected",
-            Self::Poisoned => "Poisoned",
-        });
+/// The right to the PHY's one state place.
+///
+/// [`RadioHardware::split`](crate::system::root::RadioHardware::split) makes
+/// it once, beside the domain, in
+/// [`ProtocolPartitions`](crate::system::root::ProtocolPartitions);
+/// [`RadioHardware::reunite`](crate::system::root::RadioHardware::reunite)
+/// takes it back. The PHY's owner makes its place from it, so one split has
+/// one place.
+///
+/// ```compile_fail,E0451
+/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
+/// let _forged = PhyStateRight::<ChipPhy> { _sealed: core::marker::PhantomData };
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn requires_clone<T: Clone>() {}
+/// requires_clone::<oer_chips_esp32s31_hal::radio::domain::PhyStateRight<oer_chips_esp32s31_hal::radio::domain::ChipPhy>>();
+/// ```
+#[must_use = "the PHY's place is made from this right, and the reunion takes it back"]
+#[derive(Debug)]
+pub struct PhyStateRight<P> {
+    _sealed: core::marker::PhantomData<P>,
+}
+
+/// The brand of this chip's one PHY: its right, its place, its handle and
+/// every proof of its RF carry it, so that a proof of one PHY cannot serve
+/// another's handle.
+#[derive(Debug)]
+pub enum ChipPhy {}
+
+impl PhyStateRight<ChipPhy> {
+    pub(crate) const fn issued() -> Self {
+        Self {
+            _sealed: core::marker::PhantomData,
+        }
     }
-}
 
-/// Modem clock modules the shared PHY domain requests for itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyClockModule {
-    /// `PERIPH_PHY_MODULE`: ESP-IDF's `wifi_bt_common_module_enable`, held
-    /// from the first `esp_phy_enable` until the last `esp_phy_disable`
-    /// closes RF.
-    Phy,
-    /// `PERIPH_PHY_CALIBRATION_MODULE`: ESP-IDF's `phy_module_enable`, held
-    /// only while the first client's calibration or RF wake runs.
-    Calibration,
-}
-
-/// One modem clock lease slot per protocol client, per PHY-domain module and for the
-/// coexistence module of external coexistence.
-const CLOCK_SLOTS: usize = 6;
-
-/// The coexistence module clock ESP-IDF's `coex_module_enable` holds while
-/// external coexistence runs.
-const EXTERNAL_COEX_SLOT: usize = 5;
-
-const fn client_index(client: RadioClient) -> usize {
-    match client {
-        RadioClient::Wifi => 0,
-        RadioClient::Bluetooth => 1,
-        RadioClient::Ieee802154 => 2,
-    }
-}
-
-const fn client_module(client: RadioClient) -> ModemClockModule {
-    match client {
-        RadioClient::Wifi => ModemClockModule::Wifi,
-        RadioClient::Bluetooth => ModemClockModule::Bluetooth,
-        RadioClient::Ieee802154 => ModemClockModule::Ieee802154,
-    }
-}
-
-const fn phy_index(module: PhyClockModule) -> usize {
-    match module {
-        PhyClockModule::Phy => 3,
-        PhyClockModule::Calibration => 4,
-    }
-}
-
-const fn phy_module(module: PhyClockModule) -> ModemClockModule {
-    match module {
-        PhyClockModule::Phy => ModemClockModule::Phy,
-        PhyClockModule::Calibration => ModemClockModule::PhyCalibration,
+    pub(crate) const fn returned(self) {
+        let Self { _sealed: _ } = self;
     }
 }
 
 /// The shared radio domain: the shared radio registers, the shared PHY
-/// software state and common radio power, owned by value.
+/// software state and the modem clocks' counts, owned by value.
 ///
-/// ```compile_fail
-/// use oer_chips_esp32s31_hal::{radio::domain::RadioDomain, power::PlatformClockBackend};
+/// ```compile_fail,E0277
+/// use oer_chips_esp32s31_hal::radio::domain::RadioDomain;
 /// fn requires_clone<T: Clone>() {}
-/// fn cannot_clone<B: PlatformClockBackend>() {
-///     requires_clone::<RadioDomain<B>>();
-/// }
+/// requires_clone::<RadioDomain>();
 /// ```
-///
-/// `B` binds every platform clock reference to one backend. Providers used
-/// with this domain must have `Backend = B`.
-///
-/// `T` is state an upper layer keeps with the domain, such as the PHY
-/// layer's registered domain. The HAL never interprets it.
 #[must_use = "dropping the radio domain permanently loses the shared registers"]
-pub struct RadioDomain<B: PlatformClockBackend, T = ()> {
-    state: SharedRadioState<B, T>,
+pub struct RadioDomain {
+    state: SharedRadioState,
 }
 
-impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
-    /// Place the shared owner, its PHY state and `attachment` in one domain.
-    /// This performs no MMIO.
-    pub(crate) fn new(
-        registers: SharedRadioRegisters,
-        phy: PhyRouteState,
-        attachment: T,
-        identity: PhyIdentity,
-        clock_identity: ModemClockPlannerIdentity,
-    ) -> Self {
+impl RadioDomain {
+    /// Place the shared owner and its PHY state in one domain. This performs
+    /// no MMIO.
+    pub(crate) fn new(registers: SharedRadioRegisters, phy: PhyRouteState) -> Self {
         Self {
             state: SharedRadioState {
                 registers,
                 phy,
-                power: CommonRadioPower::default(),
-                btbb: Default::default(),
-                clocks: ModemClocks::new(clock_identity),
-                modem_platform_clocks: ModemPlatformClocks::default(),
-                coex_pti: CoexPtiTable::VENDOR,
+                clocks: ModemClocks::new(),
                 phy_grant_protected: false,
-                bluetooth_low_power_clock: None,
-                external_coex: None,
-                coex_participants: CoexParticipants::default(),
-                attachment,
-                identity,
+                last_phy_take_down: None,
             },
         }
     }
 
-    /// Give the parts back, once nothing holds them.
-    ///
-    /// # Errors
-    ///
-    /// Returns the unchanged domain while a client still holds common power
-    /// or a PHY calibration still owns a restore obligation.
-    #[allow(
-        clippy::type_complexity,
-        clippy::result_large_err,
-        reason = "the parts, or the unchanged domain, are returned exactly as held"
-    )]
-    pub(crate) fn into_parts(
-        self,
-    ) -> Result<(SharedRadioRegisters, PhyRouteState, T), (Self, RadioDomainReleaseError)> {
-        let state = self.state;
-        if state.power.any_client() {
-            return Err((
-                Self::from_state(state),
-                RadioDomainReleaseError::CommonPowerHeld,
-            ));
-        }
-        if state.btbb.any_held() {
-            return Err((Self::from_state(state), RadioDomainReleaseError::BtbbHeld));
-        }
-        if state.clocks.any_held() {
-            return Err((
-                Self::from_state(state),
-                RadioDomainReleaseError::ModemClocksHeld,
-            ));
-        }
-        if state.phy_grant_protected {
-            return Err((
-                Self::from_state(state),
-                RadioDomainReleaseError::PhyGrantProtectHeld,
-            ));
-        }
-        if state.bluetooth_low_power_clock.is_some() {
-            return Err((
-                Self::from_state(state),
-                RadioDomainReleaseError::BluetoothLowPowerClockSelected,
-            ));
-        }
-        if state.external_coex.is_some() {
-            return Err((
-                Self::from_state(state),
-                RadioDomainReleaseError::ExternalCoexActive,
-            ));
-        }
-        if let Err(error) = crate::system::root::check_phy_restore_complete(&state.phy) {
-            return Err((
-                Self::from_state(state),
-                RadioDomainReleaseError::Restore(error),
-            ));
-        }
-        if !state.platform_clock_holds().is_empty() {
-            return Err((
-                Self::from_state(state),
-                RadioDomainReleaseError::PlatformClocksHeld,
-            ));
-        }
-        Ok((state.registers, state.phy, state.attachment))
+    /// The parts. Nothing keeps them: the PHY's right, which the reunion
+    /// takes beside them, comes back only from the PHY's take-down, which
+    /// ended every restore obligation and the grant-protect request
+    /// ([`Self::end_phy_obligations`]).
+    pub(crate) fn into_released_parts(self) -> (SharedRadioRegisters, PhyRouteState) {
+        (self.state.registers, self.state.phy)
     }
 
-    fn from_state(state: SharedRadioState<B, T>) -> Self {
-        Self { state }
+    /// End the PHY's obligations, its take-down's part in this domain: the
+    /// grant-protect request is withdrawn where it is programmed, and the
+    /// restore slot answers what must be restored, with the saved fields,
+    /// and holds none after it. The caller writes it back. No wait and no
+    /// refusal.
+    pub fn end_phy_obligations(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> Owed {
+        let SharedRadioState {
+            registers,
+            phy,
+            phy_grant_protected,
+            ..
+        } = &mut self.state;
+        if *phy_grant_protected {
+            crate::radio::coex::PhyGrantProtect::new(
+                crate::radio::modem::CoexGrantTimerRegisters::new(
+                    &mut registers.coexistence.phy_grant_protect_timer,
+                ),
+                CoexPtiTable::VENDOR.pti(crate::radio::coex::PHY_GRANT_PROTECT_EVENT),
+                phy_grant_protected,
+            )
+            .withdraw();
+        }
+        phy.take_owed()
     }
 
+    /// Record what the PHY's take-down's bounded writes did, as the last
+    /// take-down's.
+    pub fn record_phy_take_down(&mut self, _phy: &mut PhyStateRight<ChipPhy>, record: PhyTakeDown) {
+        self.state.last_phy_take_down = Some(record);
+    }
+
+    /// What the PHY's last take-down's bounded writes did; absent before
+    /// the first take-down. Writes nothing.
+    pub const fn last_phy_take_down(&self) -> Option<PhyTakeDown> {
+        self.state.last_phy_take_down
+    }
+
+    /// The parts, for a test of the reunion's parts.
     #[cfg(test)]
-    pub(crate) fn phy_state_mut_for_test(&mut self) -> &mut PhyRouteState {
-        &mut self.state.phy
+    pub(crate) fn into_parts(self) -> (SharedRadioRegisters, PhyRouteState) {
+        self.into_released_parts()
     }
 
     /// Begin a synthetic registration for a hermetic host ownership model.
@@ -415,22 +203,14 @@ impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
         crate::system::owner::PhyRegistrationGrant::new(self.state.phy.begin_registration_epoch())
     }
 
-    /// Apply the Wi-Fi receive enable leaf on this owned domain.
-    #[cfg(target_arch = "riscv32")]
-    pub fn set_wifi_rx_enabled(&mut self, enabled: bool) {
-        crate::radio::ieee80211::baseband::set_wifi_enabled(
-            self.state.registers.radio_phy_mut(),
-            enabled,
-        );
+    /// Enable the Wi-Fi receive path on this owned domain.
+    pub fn enable_wifi_rx(&mut self) {
+        crate::radio::ieee80211::baseband::enable_wifi(self.state.registers.radio_phy_mut());
     }
 
-    /// Seed an already initialized baseband reference in a native radio model.
-    /// Subsequent joins exercise gain admission and ownership without host MMIO;
-    /// cold baseband initialization still requires a target test.
-    #[cfg(any(test, all(feature = "test-support", not(target_arch = "riscv32"))))]
-    #[doc(hidden)]
-    pub fn hold_btbb_for_test(&mut self, client: RadioClient) {
-        self.state.btbb.hold_for_test(client);
+    /// Disable the Wi-Fi receive path on this owned domain.
+    pub fn disable_wifi_rx(&mut self) {
+        crate::radio::ieee80211::baseband::disable_wifi(self.state.registers.radio_phy_mut());
     }
 
     /// Record a programmed PHY grant-protect request without register
@@ -440,71 +220,14 @@ impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
     pub fn hold_phy_grant_protect_for_host_test(&mut self) {
         self.state.phy_grant_protected = true;
     }
-
-    /// Keep every platform clock reference the radio holds on until a chip
-    /// reset, and forget them: the explicit end of a terminal validation
-    /// image or test that drops its radio domain. Each guard ends with
-    /// `abandon`, so none is dropped.
-    #[cfg(test)]
-    #[doc(hidden)]
-    pub fn abandon_platform_clocks(&mut self) {
-        let state = &mut self.state;
-        state.power.abandon_platform_clocks();
-        core::mem::take(&mut state.modem_platform_clocks).abandon();
-        if let Some(guard) = state.bluetooth_low_power_clock.take() {
-            guard.abandon();
-        }
-    }
-
-    /// Take a platform reference into common power as a failed power
-    /// sequence leaves it.
-    #[cfg(test)]
-    pub(crate) fn hold_platform_clock_for_test(
-        &mut self,
-        clock: PlatformClock,
-        platform: &impl PlatformClockProvider<Backend = B>,
-    ) {
-        self.state
-            .power
-            .hold_platform_clock_for_test(clock, platform);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn hold_common_power_for_test(&mut self, client: RadioClient) {
-        self.state.power.hold_for_test(client);
-    }
 }
 
-/// Why the radio domain cannot give its parts back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RadioDomainReleaseError {
-    /// A client still holds common radio power.
-    CommonPowerHeld,
-    /// A client still holds the shared BTBB baseband.
-    BtbbHeld,
-    /// A client still holds modem clocks, or they are poisoned.
-    ModemClocksHeld,
-    /// The PHY grant-protect request is still programmed.
-    PhyGrantProtectHeld,
-    /// Bluetooth still selects its low-power timer clock.
-    BluetoothLowPowerClockSelected,
-    /// External coexistence still runs.
-    ExternalCoexActive,
-    /// The radio still holds a platform clock reference no client accounts
-    /// for, such as the sources a failed common power sequence took. The
-    /// reunion waits, as for the other holds: a retried power-up reuses
-    /// those sources, and its client's exit gives them back.
-    PlatformClocksHeld,
-    /// A PHY calibration still owns a restore obligation.
-    Restore(crate::system::root::RadioPhyReleaseError),
-}
-
-impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
-    fn state(&self) -> &SharedRadioState<B, T> {
+impl RadioDomain {
+    fn state(&self) -> &SharedRadioState {
         &self.state
     }
 
-    fn state_mut(&mut self) -> &mut SharedRadioState<B, T> {
+    fn state_mut(&mut self) -> &mut SharedRadioState {
         &mut self.state
     }
 
@@ -513,169 +236,49 @@ impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
         self.state().phy.registration_epoch()
     }
 
-    /// Whether `client` currently holds common radio power.
-    pub fn holds_common_power(&self, client: RadioClient) -> bool {
-        self.state().power.holds(client)
+    /// The platform clock words as the hardware has them, the modem
+    /// low-power word only behind the open modem register bus `bus`
+    /// ([`Self::observe_power`]). Writes nothing.
+    pub fn observe_platform_clocks(
+        &self,
+        bus: &crate::radio::phy::power_words::ModemBus<'_>,
+    ) -> crate::power::ChipClockWords {
+        self.state().registers.platform.observe(bus)
     }
 
-    /// The platform clock references the radio holds: common power, the
-    /// modem clock dependencies (also while poisoned) and the Bluetooth
-    /// low-power timer gate.
-    pub fn platform_clock_holds(&self) -> PlatformClockHolds {
-        self.state().platform_clock_holds()
+    /// Wi-Fi's power-up, its own three things: its power gate opens first,
+    /// its low-power clock is selected, and its baseband and MAC are reset,
+    /// as the block's owner does when it takes it.
+    pub(crate) fn power_up_wifi(&mut self, _owner: &WifiRadioRegisters) {
+        let registers = &mut self.state_mut().registers;
+        registers.platform.open_wifi_power();
+        oer_chips_family_radio_power::clocks::select_wifi_low_power_clock(&mut registers.radio_phy);
+        // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
+        // the baseband and MAC reset pair together.
+        registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
     }
 
-    /// Enter common radio power as the protocol that owns `owner`.
-    ///
-    /// Only the first client runs the modem/PHY power sequence. Common power
-    /// does not reset the Wi-Fi MAC; that reset belongs to Wi-Fi's own entry.
-    ///
-    /// The first client also takes the platform's 160 MHz, MPLL and
-    /// analog-I2C references from `clocks`; ESP-HAL alone writes those shared
-    /// gates.
-    ///
-    /// The returned proof is the client's membership; only
-    /// [`Self::exit_common_power`] consumes it.
-    ///
-    /// # Errors
-    ///
-    /// The client already holds power, or the first client's sequence failed
-    /// a read-back checkpoint or a platform reference and admitted no client.
-    pub fn enter_common_power<O: RadioClientOwner>(
-        &mut self,
-        _owner: &O,
-        clocks: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<CommonPower<O::Client>, CommonRadioPowerError> {
-        let state = self.state_mut();
-        state
-            .power
-            .enter::<O::Client>(state.registers.radio_phy_mut(), clocks)
+    /// Wi-Fi's power-down: its low-power clock deselected to its reset
+    /// values, and its power gate closes last.
+    pub(crate) fn power_down_wifi(&mut self, _owner: &WifiRadioRegisters) {
+        let registers = &mut self.state_mut().registers;
+        registers.radio_phy.deselect_wifi_low_power_clock();
+        registers.platform.close_wifi_power();
     }
 
-    /// Wi-Fi's checked cold-reset edge followed by common power. The whole
-    /// transition stays under this exclusive domain borrow with no yield.
-    pub(crate) fn enter_wifi_power(
-        &mut self,
-        _owner: &WifiRadioRegisters,
-        clocks: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<CommonPower<WifiClient>, CommonRadioPowerError> {
-        let state = self.state_mut();
-        state
-            .power
-            .enter_wifi(state.registers.radio_phy_mut(), clocks)
+    /// Enter client `K` into coexistence. The shared radio's owner applies
+    /// the coexistence policy.
+    pub fn enter_coex<K: RadioMember>(&mut self, absent: CoexAbsent<K>) -> Coexisting<K> {
+        absent.enter()
     }
 
-    /// How many radios take part in coexistence.
-    pub fn coex_participant_count(&self) -> u32 {
-        self.state().coex_participants.count()
-    }
-
-    /// Enter client `K` into the coexistence participant set; returns how many
-    /// take part now. The shared radio's owner applies the coexistence policy.
-    pub fn enter_coex<K: RadioClientKind>(
-        &mut self,
-        absent: CoexAbsent<K>,
-    ) -> (Coexisting<K>, u32) {
-        self.state_mut().coex_participants.enter_client(absent)
-    }
-
-    /// Leave client `K` from the coexistence participant set; returns how
-    /// many still take part.
-    pub fn leave_coex<K: RadioClientKind>(
-        &mut self,
-        coexisting: Coexisting<K>,
-    ) -> (CoexAbsent<K>, u32) {
-        self.state_mut().coex_participants.leave_client(coexisting)
-    }
-
-    /// Leave common radio power as the protocol that owns `owner`.
-    ///
-    /// The last client gives back the platform's analog-I2C reference,
-    /// restores the cold-power baseline captured before the first power edge
-    /// and then gives back the 160 MHz and MPLL references.
-    ///
-    /// # Errors
-    ///
-    /// The baseline did not read back; the client then stays entered and the
-    /// proof is returned so the exit can be retried. Releasing a platform
-    /// reference gives its guard back explicitly and cannot fail.
-    pub fn exit_common_power<O: RadioClientOwner>(
-        &mut self,
-        _owner: &O,
-        power: CommonPower<O::Client>,
-        _coex: &CoexAbsent<O::Client>,
-    ) -> Result<(), CommonPowerExitFailure<O::Client>> {
-        let state = self.state_mut();
-        state.power.exit(state.registers.radio_phy_mut(), power)
-    }
-
-    /// Whether `client` currently holds the shared BTBB baseband.
-    pub fn holds_btbb(&self, client: RadioClient) -> bool {
-        self.state().btbb.holds(client)
-    }
-
-    /// The attachment beside the domain's BTBB gain publisher, borrowed
-    /// apart, so the registered PHY state the attachment holds can publish
-    /// its gain with its registration's grant ([`BtbbPublisher::publish`]).
-    pub fn btbb_publisher(&mut self) -> (&T, BtbbPublisher<'_>) {
-        let state = self.state_mut();
-        (
-            &state.attachment,
-            BtbbPublisher {
-                current: state.phy.registration_epoch(),
-                membership: &mut state.btbb,
-            },
-        )
-    }
-
-    /// Take the shared BTBB baseband as the protocol that owns `owner`.
-    ///
-    /// This is ESP-IDF's reference-counted `esp_btbb_enable`: only the first
-    /// holder runs the `bt_bb_v2_init_cmplx(1)` body with `gain`'s byte, which
-    /// also writes the Bluetooth value of the shared TX-on delay; later
-    /// holders join without register access. `owner` proves the
-    /// Bluetooth/BTBB clocks and resets.
-    ///
-    /// # Errors
-    ///
-    /// The client already holds BTBB, no registration describes the shared
-    /// PHY, or `gain` is not the latest publication of the current
-    /// registration. Each is rejected before any register access.
-    pub fn btbb_acquire<O: BtbbClientOwner>(
-        &mut self,
-        _owner: &O,
-        gain: &BtbbGain,
-    ) -> Result<BtbbAcquired, BtbbError> {
-        let state = self.state_mut();
-        state
-            .btbb
-            .acquire(
-                O::CLIENT,
-                state.phy.registration_epoch(),
-                &gain.0,
-                &mut state.registers,
-            )
-            .map(|acquired| match acquired {
-                oer_chips_family_radio_power::domain::BtbbAcquired::Initialized => {
-                    BtbbAcquired::Initialized
-                }
-                oer_chips_family_radio_power::domain::BtbbAcquired::Joined => BtbbAcquired::Joined,
-            })
-            .map_err(btbb_error)
-    }
-
-    /// Leave the shared BTBB baseband. Like ESP-IDF's `esp_btbb_disable`,
-    /// this only drops the reference and performs no register access.
-    ///
-    /// # Errors
-    ///
-    /// The client does not hold BTBB.
-    pub fn btbb_release<O: BtbbClientOwner>(&mut self, _owner: &O) -> Result<(), BtbbError> {
-        self.state_mut().btbb.release(O::CLIENT).map_err(btbb_error)
+    /// Leave client `K` from coexistence.
+    pub fn leave_coex<K: RadioMember>(&mut self, coexisting: Coexisting<K>) -> CoexAbsent<K> {
+        coexisting.leave()
     }
 
     /// Borrow the shared PHY registers with the route restore state, for a
-    /// protocol capability that also borrows its own registers.
+    /// operation that also borrows a protocol's own registers.
     pub(crate) fn phy_parts_mut(
         &mut self,
     ) -> (
@@ -686,279 +289,100 @@ impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
         (state.registers.radio_phy_mut(), &mut state.phy)
     }
 
-    /// Enable the modem clocks of the protocol that owns `owner`.
-    ///
-    /// This is ESP-IDF's reference-counted `modem_clock_module_enable` for the
-    /// client's module: the monotonic modem ICG maps are ORed in, then only
-    /// dependencies at zero references are enabled. The upstream 160 MHz
-    /// source and the analog-I2C master clock go through `platform`.
-    ///
-    /// # Errors
-    ///
-    /// The client already holds its clocks, the planner rejected the request
-    /// before any access, or a platform request failed and poisoned the modem
-    /// clocks.
-    pub fn enable_modem_clocks<O: RadioClientOwner>(
-        &mut self,
-        _owner: &O,
-        platform: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<(), ModemClockError> {
-        self.enable_slot(client_index(O::CLIENT), client_module(O::CLIENT), platform)
+    /// Hold the PHY module's modem clocks: `PERIPH_PHY_MODULE`'s
+    /// `modem_clock_module_enable`, from the first `esp_phy_enable`. The
+    /// monotonic modem ICG maps are ORed in, then only dependencies no other
+    /// module holds are switched on. The upstream 160 MHz source and the
+    /// analog-I2C master clock are the domain's platform clocks. A hold of a
+    /// module held already changes nothing.
+    pub fn enable_phy_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
+        self.acquire_module(ModemClockModule::Phy);
     }
 
-    /// Disable the modem clocks of the protocol that owns `owner`; only
-    /// dependencies no other module holds are disabled.
-    ///
-    /// # Errors
-    ///
-    /// The client does not hold its clocks, the planner rejected the release
-    /// before any access, or the modem clocks are poisoned. Platform
-    /// references are given back explicitly through their guards; a poisoned
-    /// release keeps the references it did not reach.
-    pub fn disable_modem_clocks<O: RadioClientOwner>(
-        &mut self,
-        _owner: &O,
-    ) -> Result<(), ModemClockError> {
-        self.disable_slot(client_index(O::CLIENT))
+    /// Release the PHY module's modem clocks, at the last `esp_phy_disable`:
+    /// only dependencies no other module holds are switched off. A module
+    /// not held changes nothing.
+    pub fn release_phy_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
+        self.release_module(ModemClockModule::Phy);
     }
 
-    /// Record whether Wi-Fi is initialized, as ESP-IDF's
-    /// `modem_clock_configure_wifi_status` does after `esp_wifi_init` and in
-    /// `esp_wifi_deinit`. While it is, disabling a module keeps the Wi-Fi
-    /// clock dependencies' hardware enabled.
-    ///
-    /// # Errors
-    ///
-    /// The modem clocks are poisoned.
-    pub fn set_wifi_initialized(
-        &mut self,
-        _owner: &WifiRadioRegisters,
-        initialized: bool,
-    ) -> Result<(), ModemClockError> {
-        self.state_mut()
-            .clocks
-            .set_wifi_initialized(initialized)
-            .map_err(modem_error)
+    /// Hold the PHY calibration module's modem clocks for one registration
+    /// or wake: ESP-IDF's `phy_module_enable`.
+    pub fn enable_calibration_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
+        self.acquire_module(ModemClockModule::PhyCalibration);
     }
 
-    /// Whether Bluetooth currently selects its low-power timer clock.
-    pub fn bluetooth_low_power_clock_selected(&self) -> bool {
-        self.state().bluetooth_low_power_clock.is_some()
+    /// Release the PHY calibration module's modem clocks after its
+    /// registration or wake, whatever its outcome.
+    pub fn release_calibration_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
+        self.release_module(ModemClockModule::PhyCalibration);
     }
 
-    /// Select the main crystal as the Bluetooth low-power timer clock.
-    ///
-    /// This is ESP-IDF's
-    /// `modem_clock_select_lp_clock_source(PERIPH_BT_MODULE, MAIN_XTAL, divider)`
-    /// (`components/esp_hw_support/modem/modem_clock.c`, esp-idf
-    /// `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`), with the same register
-    /// writes in the same order: every source is deselected, the main
-    /// crystal is selected, the S31 Bluetooth divider is written and the
-    /// timer clock gate is enabled. ESP32-S31 has neither the BLE RTC-timer
-    /// nor the Wi-Fi power-clock workaround. The selector fields belong to
-    /// Bluetooth alone; the timer gate shares its word with other platform
-    /// gates, so its reference comes from `clocks`.
-    ///
-    /// # Errors
-    ///
-    /// Bluetooth already selects its clock, or the platform refused the timer
-    /// gate after the selector writes.
-    pub fn select_bluetooth_low_power_clock(
-        &mut self,
-        _owner: &BluetoothTaskRegisters,
-        clocks: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<(), LowPowerClockError> {
+    /// Enable Wi-Fi's module clocks: `modem_clock_module_enable(PERIPH_WIFI_MODULE)`.
+    /// Its one caller consumed the one Wi-Fi partition's powered owner, and
+    /// its hold (`WifiClocksOn`) is what the release takes.
+    pub(crate) fn enable_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
+        self.acquire_module(<WifiMember as RadioMember>::MODULE);
+    }
+
+    /// Release Wi-Fi's module clocks; its one caller gives up `WifiClocksOn`.
+    pub(crate) fn release_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
+        self.release_module(<WifiMember as RadioMember>::MODULE);
+    }
+
+    fn acquire_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
-        oer_chips_family_radio_power::domain::select_low_power(
-            &mut state.bluetooth_low_power_clock,
-            &mut LowPowerBinding {
-                phy: state.registers.radio_phy_mut(),
-                platform: clocks,
-                backend: core::marker::PhantomData,
+        oer_chips_family_radio_modem_clock::execution::acquire(
+            &mut state.clocks,
+            Module(module),
+            &mut ModemExecution {
+                port: &mut state.registers.radio_phy,
+                platform: &mut state.registers.platform,
             },
-        )
-        .map_err(low_power_error)
+        );
     }
 
-    /// Deselect the Bluetooth low-power timer clock.
-    ///
-    /// This is `modem_clock_deselect_lp_clock_source(PERIPH_BT_MODULE)` of the
-    /// same source: every source is deselected and the timer clock gate
-    /// reference is released; the divider keeps its value.
-    ///
-    /// # Errors
-    ///
-    /// Bluetooth does not select its clock, or the platform refused to take
-    /// the timer gate reference back: the sources stay deselected and the
-    /// reference stays held, for a retry.
-    pub fn deselect_bluetooth_low_power_clock(
-        &mut self,
-        _owner: &BluetoothTaskRegisters,
-    ) -> Result<(), LowPowerClockError> {
+    fn release_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
-        oer_chips_family_radio_power::domain::deselect_low_power(
-            &mut state.bluetooth_low_power_clock,
-            &mut LowPowerBinding::<B, ()> {
-                phy: state.registers.radio_phy_mut(),
-                platform: (),
-                backend: core::marker::PhantomData,
+        oer_chips_family_radio_modem_clock::execution::release(
+            &mut state.clocks,
+            Module(module),
+            &mut ModemExecution {
+                port: &mut state.registers.radio_phy,
+                platform: &mut state.registers.platform,
             },
-        )
-        .map_err(low_power_error)
+        );
     }
 
-    /// Enable a modem clock module of the shared PHY domain, with the same
-    /// reference-counted transaction as a client's module.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::enable_modem_clocks`], for the PHY module's own slot.
-    pub fn enable_phy_modem_clocks(
-        &mut self,
-        module: PhyClockModule,
-        platform: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<(), ModemClockError> {
-        self.enable_slot(phy_index(module), phy_module(module), platform)
+    /// Whether `module` is held, for a test of the accounting.
+    #[cfg(test)]
+    pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
+        self.state().clocks.holds(Module(module))
     }
 
-    /// Start external coexistence with `config`, the register half of
-    /// ESP-IDF's `esp_enable_extern_coex_gpio_pin` after the caller routed
-    /// the signals: the coexistence module clock (`coex_module_enable`), the
-    /// work mode and grant (`esp_coex_external_params`), then the priorities
-    /// and the enable of `esp_coex_external_set`.
-    ///
-    /// The returned [`ExternalCoexistence`] takes part in coexistence until
-    /// [`Self::stop_external_coex`], with how many radios take part now.
-    ///
-    /// # Errors
-    ///
-    /// External coexistence already runs, or the module clock failed; no
-    /// register changed.
-    pub fn start_external_coex(
-        &mut self,
-        config: crate::radio::coex::ExternalCoexConfig,
-        platform: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<(ExternalCoexistence, u32), crate::radio::coex::ExternalCoexError> {
-        let state = self.state_mut();
-        oer_chips_family_radio_power::domain::start_external(
-            &mut state.external_coex,
-            config,
-            &mut ExternalBinding {
-                registers: &mut state.registers,
-                clocks: &mut state.clocks,
-                held: &mut state.modem_platform_clocks,
-                platform,
-            },
-        )?;
-        Ok(state.coex_participants.enter_external())
+    /// Whether each modem clock dependency `module` lists is on, for a test
+    /// of the accounting.
+    #[cfg(test)]
+    pub(crate) fn module_dependencies_on(&self, module: ModemClockModule) -> std::vec::Vec<bool> {
+        crate::power::clock::module_dependencies(module)
+            .low_bit_first()
+            .map(|dependency| self.state().clocks.on(dependency))
+            .collect()
     }
 
-    /// Stop external coexistence, the register half of
-    /// `esp_coex_external_stop`: clear the priorities, disable, then release
-    /// the coexistence module clock.
-    ///
-    /// # Errors
-    ///
-    /// The planner rejected releasing the module clock after the registers
-    /// were stopped; external coexistence left the
-    /// participant set either way. On success it returns how many radios
-    /// still take part.
-    pub fn stop_external_coex(
-        &mut self,
-        external: ExternalCoexistence,
-    ) -> Result<u32, crate::radio::coex::ExternalCoexError> {
-        let state = self.state_mut();
-        let remaining = state.coex_participants.leave_external(external);
-        oer_chips_family_radio_power::domain::stop_external(
-            &mut state.external_coex,
-            &mut ExternalBinding {
-                registers: &mut state.registers,
-                clocks: &mut state.clocks,
-                held: &mut state.modem_platform_clocks,
-                platform: (),
-            },
-        )?;
-        Ok(remaining)
-    }
-
-    /// The running external coexistence, if any.
-    pub fn external_coex(&self) -> Option<crate::radio::coex::ExternalCoexConfig> {
-        self.state().external_coex
-    }
-
-    /// Disable a modem clock module of the shared PHY domain.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::disable_modem_clocks`], for the PHY module's own slot.
-    pub fn disable_phy_modem_clocks(
-        &mut self,
-        module: PhyClockModule,
-    ) -> Result<(), ModemClockError> {
-        self.disable_slot(phy_index(module))
-    }
-
-    fn enable_slot(
-        &mut self,
-        index: usize,
-        module: ModemClockModule,
-        platform: &impl PlatformClockProvider<Backend = B>,
-    ) -> Result<(), ModemClockError> {
-        let state = self.state_mut();
-        state
-            .clocks
-            .enable(
-                index,
-                crate::power::clock::module_dependencies(module),
-                &mut ModemExecution {
-                    port: state.registers.radio_phy_mut(),
-                    held: &mut state.modem_platform_clocks,
-                    platform,
-                },
-            )
-            .map_err(modem_error)
-    }
-
-    fn disable_slot(&mut self, index: usize) -> Result<(), ModemClockError> {
-        let state = self.state_mut();
-        state
-            .clocks
-            .disable(
-                index,
-                &mut ModemExecution {
-                    port: state.registers.radio_phy_mut(),
-                    held: &mut state.modem_platform_clocks,
-                    platform: (),
-                },
-            )
-            .map_err(modem_error)
-    }
-
-    /// The current coexistence priority of `event`.
+    /// The coexistence priority of `event`: the vendor's table, which no
+    /// code of this tree changes.
     pub fn coex_pti(&self, event: CoexEventId) -> CoexPti {
-        self.state().coex_pti.pti(event)
-    }
-
-    /// The complete coexistence priority table.
-    pub fn coex_pti_table(&self) -> CoexPtiTable {
-        self.state().coex_pti
-    }
-
-    /// Replace the coexistence priority of `event`, as `coex_pti_set` does.
-    ///
-    /// Only the table changes; a protocol republishes its MAC PTI registers
-    /// from the new value.
-    pub fn set_coex_pti(&mut self, event: CoexEventId, pti: CoexPti) {
-        self.state_mut().coex_pti.set(event, pti);
+        CoexPtiTable::VENDOR.pti(event)
     }
 
     /// Borrow the PHY grant-protect request for one maintenance operation.
     #[cfg(test)]
     pub fn phy_grant_protect(&mut self) -> PhyGrantProtect<'_> {
         let state = self.state_mut();
-        let pti = state.coex_pti.pti(PHY_GRANT_PROTECT_EVENT);
+        let pti = CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT);
         PhyGrantProtect::new(
-            state.registers.coex_timers_mut(),
+            state.registers.coex_grant_timer_mut(),
             pti,
             &mut state.phy_grant_protected,
         )
@@ -989,57 +413,60 @@ impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
         self.state().phy_grant_protected
     }
 
-    /// Lend disjoint policy-timer and clock owners for one coexistence transaction.
-    /// Timer 5 remains reserved for PHY grant protection and cannot be selected
-    /// through the policy port. Both loans prevent any other domain access.
+    /// The radio's power, clock and reset words under this domain, and the
+    /// modem register bus: its words and its proof when its gate words read
+    /// open
+    /// ([`crate::radio::phy::RadioPhyRegisters::observe_power`]). Writes
+    /// nothing.
+    pub fn observe_power(
+        &self,
+    ) -> (
+        crate::radio::phy::power_words::RadioPowerWords,
+        crate::radio::phy::power_words::ModemBus<'_>,
+    ) {
+        self.registers().radio_phy().observe_power()
+    }
+
+    /// Reset the Wi-Fi MAC's block for its member, whose clocks `_clocks`
+    /// proves on, for the first time since their clocking (`first`, one a
+    /// clocking), and write back what the block's other owners keep in it;
+    /// `cbw` is the channel the member is tuned to, lowered for the PHY. The
+    /// answer is the reset's proof, which the member's cold preparation
+    /// takes. A few writes and one read, with no wait and no failure.
     ///
-    /// ```compile_fail,E0499
-    /// use oer_chips_esp32s31_hal::{radio::domain::RadioDomain, power::PlatformClockBackend};
-    /// fn overlap<B: PlatformClockBackend, T>(radio: &mut RadioDomain<B, T>) {
-    ///     let (mut timers, mut clock) = radio.coex_ports();
-    ///     let _other = radio.coex_ports();
-    ///     let _ = clock.sample_low_power_clock();
-    ///     timers.enable(oer_chips_esp32s31_hal::radio::coex::CoexPolicyTimer::Timer0);
-    /// }
-    /// ```
-    pub fn coex_ports(&mut self) -> (CoexPolicyTimerBank<'_>, CoexClockPort<'_>) {
-        let state = self.state_mut();
-        let (phy, timers) = state.registers.radio_phy_and_coex_timers_mut();
-        (
-            CoexPolicyTimerBank::new(timers, &state.coex_pti),
-            CoexClockPort::new(phy),
-        )
+    /// The pulse is `modem_clock_module_mac_reset(PERIPH_WIFI_MODULE)`'s,
+    /// through `modem_syscon_ll_reset_wifimac`; the write-back is
+    /// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`].
+    pub fn reset_wifi_mac_block(
+        &mut self,
+        _clocks: &crate::radio::ieee80211::client::WifiClocksOn,
+        first: crate::radio::ieee80211::client::MacFirstReset,
+        cbw: u8,
+    ) -> crate::radio::ieee80211::init::MacBlockReset {
+        let crate::radio::ieee80211::client::MacFirstReset { _private: () } = first;
+        reset_wifi_mac_block(self.registers_mut(), cbw)
     }
 
-    /// Borrow the upper layer's attachment.
-    pub fn attachment(&self) -> &T {
-        &self.state().attachment
+    /// Reset the Wi-Fi MAC's block after its member's stop: the walker's
+    /// edge, then the MAC's stop request and its hold, which `stop` proves.
+    /// The same pulse and write-back as [`Self::reset_wifi_mac_block`]; the
+    /// answer adds the proof the receive ring's release takes.
+    pub fn reset_stopped_wifi_mac_block(
+        &mut self,
+        _clocks: &crate::radio::ieee80211::client::WifiClocksOn,
+        stop: crate::radio::ieee80211::mac::StopRequested,
+        cbw: u8,
+    ) -> (
+        crate::radio::ieee80211::init::MacBlockReset,
+        crate::radio::ieee80211::init::MacStopReset,
+    ) {
+        reset_stopped_wifi_mac_block(self.registers_mut(), stop, cbw)
     }
 
-    /// Mutably borrow the upper layer's attachment.
-    pub fn attachment_mut(&mut self) -> &mut T {
-        &mut self.state_mut().attachment
-    }
-
-    /// Borrow the shared registers for a protocol read-back that also reads
-    /// protocol registers.
-    /// Registers of the radio-PHY partition image [`Self::phy_register_image`]
-    /// reads.
-    pub const PHY_REGISTER_IMAGE_LEN: usize =
-        crate::radio::phy::RadioPhyRegisters::REGISTER_IMAGE_LEN;
-
-    /// Registers of the radio-PHY partition image.
-    pub const fn phy_register_image_len(&self) -> usize {
-        Self::PHY_REGISTER_IMAGE_LEN
-    }
-
-    /// Read register `index` of the radio-PHY partition image under this
-    /// domain, without effect, for hardware cross-checks of the calibrated
-    /// state; `None` past its end. A register whose clock domain is off
-    /// may not answer, so a caller reads only indices known to be readable
-    /// in the current radio state.
-    pub fn phy_register_image(&self, index: usize) -> Option<u32> {
-        self.registers().radio_phy().register_image(index)
+    /// Read the three words inside the `WIFI_MAC` block that this domain
+    /// owns, without effect, for a probe's observation of the block's reset.
+    pub fn foreign_wifi_mac_words(&self) -> crate::radio::modem::ForeignWifiMacWords {
+        self.registers().foreign_wifi_mac_words()
     }
 
     pub(crate) fn registers(&self) -> &SharedRadioRegisters {
@@ -1053,158 +480,54 @@ impl<B: PlatformClockBackend, T> RadioDomain<B, T> {
     }
 }
 
-/// Register transaction of [`RadioDomain::select_bluetooth_low_power_clock`].
-pub(crate) fn select_bluetooth_low_power_clock(phy: &mut RadioPhyRegisters) {
-    phy.select_bluetooth_low_power_timer_main_crystal(BLUETOOTH_MAIN_XTAL_LOW_POWER_DIVIDER);
+/// The writes of [`RadioDomain::reset_wifi_mac_block`].
+pub(crate) trait MacBlockResetPort {
+    /// `RST_WIFIMAC`, asserted or released.
+    fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset);
+    /// What the domain keeps inside the block, for the lowered width `cbw`.
+    fn write_back_wifi_mac_foreign_words(&mut self, cbw: u8);
 }
 
-/// Register transaction of [`RadioDomain::deselect_bluetooth_low_power_clock`].
-pub(crate) fn deselect_bluetooth_low_power_clock(phy: &mut RadioPhyRegisters) {
-    phy.deselect_bluetooth_low_power_timer_sources();
+impl MacBlockResetPort for SharedRadioRegisters {
+    fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset) {
+        self.radio_phy_mut().set_wifi_mac_reset(reset);
+    }
+    fn write_back_wifi_mac_foreign_words(&mut self, cbw: u8) {
+        SharedRadioRegisters::write_back_wifi_mac_foreign_words(self, cbw);
+    }
+}
+
+/// Register transaction of [`RadioDomain::reset_wifi_mac_block`]: the pulse,
+/// then the write-back; nothing before the pulse, which would clear it.
+pub(crate) fn reset_wifi_mac_block(
+    port: &mut impl MacBlockResetPort,
+    cbw: u8,
+) -> crate::radio::ieee80211::init::MacBlockReset {
+    port.set_wifi_mac_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
+    port.set_wifi_mac_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
+    port.write_back_wifi_mac_foreign_words(cbw);
+    crate::radio::ieee80211::init::MacBlockReset::after_pulse()
+}
+
+/// Register transaction of [`RadioDomain::reset_stopped_wifi_mac_block`]:
+/// the stop's proof taken, the same pulse and write-back, the release's proof
+/// beside the block's.
+pub(crate) fn reset_stopped_wifi_mac_block(
+    port: &mut impl MacBlockResetPort,
+    stop: crate::radio::ieee80211::mac::StopRequested,
+    cbw: u8,
+) -> (
+    crate::radio::ieee80211::init::MacBlockReset,
+    crate::radio::ieee80211::init::MacStopReset,
+) {
+    let crate::radio::ieee80211::mac::StopRequested { _private: () } = stop;
+    (
+        reset_wifi_mac_block(port, cbw),
+        crate::radio::ieee80211::init::MacStopReset { _private: () },
+    )
 }
 
 #[cfg(test)]
 mod tests;
 
-use crate::{
-    radio::modem::{BLUETOOTH_MAIN_XTAL_LOW_POWER_DIVIDER, SharedRadioRegisters},
-    radio::phy::RadioPhyRegisters,
-};
-
-fn btbb_error(error: oer_chips_family_radio_power::domain::BtbbError) -> BtbbError {
-    use oer_chips_family_radio_power::domain::BtbbError as E;
-    match error {
-        E::AlreadyAcquired => BtbbError::AlreadyAcquired,
-        E::NotAcquired => BtbbError::NotAcquired,
-        E::Unregistered => BtbbError::Unregistered,
-        E::Stale => BtbbError::Stale,
-    }
-}
-fn modem_error(error: oer_chips_family_radio_power::modem::Error) -> ModemClockError {
-    use oer_chips_family_radio_power::modem::Error;
-    match error {
-        Error::AlreadyEnabled => ModemClockError::AlreadyEnabled,
-        Error::NotEnabled => ModemClockError::NotEnabled,
-        Error::Rejected => ModemClockError::Rejected,
-        Error::Poisoned => ModemClockError::Poisoned,
-    }
-}
-fn low_power_error(
-    error: oer_chips_family_radio_power::domain::LowPowerError<PlatformClockError>,
-) -> LowPowerClockError {
-    use oer_chips_family_radio_power::domain::LowPowerError;
-    match error {
-        LowPowerError::AlreadySelected => LowPowerClockError::AlreadySelected,
-        LowPowerError::NotSelected => LowPowerClockError::NotSelected,
-        LowPowerError::Platform(error) => LowPowerClockError::PlatformClock(error),
-    }
-}
-impl oer_chips_family_radio_power::domain::BtbbPort for SharedRadioRegisters {
-    fn initialize(&mut self, gain: u8) {
-        self.initialize_btbb_v2_arg_one(gain);
-    }
-}
-struct LowPowerBinding<'a, B, P> {
-    phy: &'a mut RadioPhyRegisters,
-    platform: P,
-    backend: core::marker::PhantomData<fn() -> B>,
-}
-impl<B: PlatformClockBackend, P> oer_chips_family_radio_power::domain::LowPowerPort
-    for LowPowerBinding<'_, B, P>
-{
-    type Guard = PlatformClockGuard<B>;
-    type Error = PlatformClockError;
-    fn deselect(&mut self) {
-        deselect_bluetooth_low_power_clock(self.phy);
-    }
-    fn release(&mut self, guard: Self::Guard) -> Result<(), (Self::Guard, Self::Error)> {
-        guard.release().map_err(|refused| {
-            let error = refused.error();
-            (refused.into_guard(), error)
-        })
-    }
-}
-impl<B: PlatformClockBackend, P: PlatformClockProvider<Backend = B>>
-    oer_chips_family_radio_power::domain::LowPowerAcquirePort for LowPowerBinding<'_, B, &P>
-{
-    fn select(&mut self) {
-        select_bluetooth_low_power_clock(self.phy);
-    }
-    fn acquire(&mut self) -> Result<Self::Guard, Self::Error> {
-        self.platform.acquire(PlatformClock::ModemLowPowerTimer)
-    }
-}
-struct ExternalBinding<'a, B: PlatformClockBackend, P> {
-    registers: &'a mut SharedRadioRegisters,
-    clocks: &'a mut ModemClocks,
-    held: &'a mut ModemPlatformClocks<B>,
-    platform: P,
-}
-impl<B: PlatformClockBackend, P>
-    oer_chips_family_radio_power::domain::ExternalPort<crate::radio::coex::ExternalCoexConfig>
-    for ExternalBinding<'_, B, P>
-{
-    type Error = crate::radio::coex::ExternalCoexError;
-    fn enabled(&mut self, enabled: bool) {
-        self.registers.set_external_coex_enabled(enabled);
-    }
-    fn clear_priorities(&mut self, config: crate::radio::coex::ExternalCoexConfig) {
-        self.registers.clear_external_coex_priorities(config.role);
-    }
-    fn disable_clock(&mut self) -> Result<(), Self::Error> {
-        self.clocks
-            .disable(
-                EXTERNAL_COEX_SLOT,
-                &mut ModemExecution {
-                    port: self.registers.radio_phy_mut(),
-                    held: self.held,
-                    platform: (),
-                },
-            )
-            .map_err(|error| crate::radio::coex::ExternalCoexError::Clock(modem_error(error)))
-    }
-}
-impl<B: PlatformClockBackend, P: PlatformClockProvider<Backend = B>>
-    oer_chips_family_radio_power::domain::ExternalStartPort<crate::radio::coex::ExternalCoexConfig>
-    for ExternalBinding<'_, B, &P>
-{
-    type Delay = crate::radio::modem::values::ExternalCoexGrantDelay;
-    fn already_active() -> Self::Error {
-        crate::radio::coex::ExternalCoexError::AlreadyActive
-    }
-    fn grant_delay(
-        config: crate::radio::coex::ExternalCoexConfig,
-    ) -> Result<Self::Delay, Self::Error> {
-        config
-            .grant_delay()
-            .ok_or(crate::radio::coex::ExternalCoexError::GrantDelayOutOfRange)
-    }
-    fn enable_clock(&mut self) -> Result<(), Self::Error> {
-        self.clocks
-            .enable(
-                EXTERNAL_COEX_SLOT,
-                crate::power::clock::module_dependencies(ModemClockModule::Coexistence),
-                &mut ModemExecution {
-                    port: self.registers.radio_phy_mut(),
-                    held: self.held,
-                    platform: self.platform,
-                },
-            )
-            .map_err(|error| crate::radio::coex::ExternalCoexError::Clock(modem_error(error)))
-    }
-    fn mode(&mut self, config: crate::radio::coex::ExternalCoexConfig) {
-        self.registers
-            .configure_external_coex_mode(config.role, config.wires);
-    }
-    fn grant(&mut self, config: crate::radio::coex::ExternalCoexConfig, delay: Self::Delay) {
-        self.registers
-            .configure_external_coex_grant(delay, config.validate_high);
-    }
-    fn priorities(&mut self, config: crate::radio::coex::ExternalCoexConfig) {
-        self.registers.publish_external_coex_priorities(
-            config.role,
-            config.wires,
-            config.priorities(),
-        );
-    }
-}
+use crate::radio::modem::SharedRadioRegisters;

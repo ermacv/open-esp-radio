@@ -1,36 +1,37 @@
-# Shared modem clock planner
+# Modem clock accounting
 
-`oer-chips-family-radio-modem-clock` is the reference-count planner of ESP-IDF's
+`oer-chips-family-radio-modem-clock` is the accounting of ESP-IDF's
 `components/esp_hw_support/modem/modem_clock.c`, which every chip shares.
-Radio modules (Wi-Fi, Bluetooth, IEEE 802.15.4, PHY, coexistence, ...)
-request fixed sets of modem clock dependencies; the planner counts each
-dependency and emits a physical edge only when a count goes from zero to one
-or from one to zero, visiting the dependencies lowest vendor device first. It
-reproduces the vendor's two exceptions: a dependency whose refcount another
-owner keeps emits its edge on every request, and the Wi-Fi clock
-dependencies stay enabled while Wi-Fi is initialized.
+Radio modules (Wi-Fi, the PHY, its calibration, ...) request fixed sets of
+modem clock dependencies. `ModemClocks` keeps which modules are held, a place
+for each, and derives every dependency's edge from that: a module's acquire
+has the edges of the dependencies it lists that no other held module lists,
+its release the same, visiting them lowest vendor device first. A hold of a
+module held already and a release of one not held change nothing. For every
+module held once this is the vendor's count of each dependency, the
+analog-I2C master's (which the vendor keeps in another owner) included. The
+vendor's other exception, the Wi-Fi clock dependencies kept on while Wi-Fi is
+initialized (`modem_clock_configure_wifi_status`), is not carried: in the
+vendor Wi-Fi is initialized only while its own module holds every one of
+those dependencies, so the rule changes no edge.
+
+The accounting cannot refuse, and keeps no count, lease, slot or identity:
+the set has a place for every module. The modem's power state is the edge of
+"any holder": the set leaving empty publishes it, and the set reaching empty
+withdraws it to known idle values; a release says whether it was the last.
+Nothing found before a publication is kept.
 
 A chip binding supplies:
 
-- its vendor device order as a `ModemClockDependency` table
-  (`table_is_consistent` checks the table's indices);
-- its module dependency sets as `DependencySet`s;
-- the physical action of each edge, passed to `execute_acquire` and
-  `execute_release`. An edge counts as performed only when the action
-  succeeds; a failed edge poisons the transaction, because the planner cannot
-  tell a refused request from a partially applied one.
+- its vendor device order as a `ModemClockDependency` table, whose indices it
+  proves equal to their positions at build time;
+- its modules as a `ModemClockModule` list, whose indices it proves equal to
+  their positions at build time, each with its `DependencySet`;
+- the physical action of each edge, through `execution`'s `RegisterPort`:
+  sources are acquired before device gates and released after gates close,
+  and the modem maps are published before an acquire's first gate. None can
+  refuse.
 
-Preparation is transactional: counts and lease slots change only when every
-edge was performed and the transaction commits. Leases are opaque, bound to
-one planner epoch and checked against stale, duplicate and cross-planner
-release. The crate performs no MMIO. The ESP32-S31 table is in
-`oer_chips_esp32s31_knowledge::modem_clock`; the HAL's newtype implements the family
-contract without making chip knowledge depend on a driver. `execution` performs
-prepared edges over `RegisterPort`/`AcquirePort`: sources are acquired before
-device gates and released after gates close. The HAL binding lends the device
-atoms and held platform references, retaining every reference on failure.
-
-Each planner consumes a unique `ModemClockPlannerIdentity` by value. Its
-monotonic key follows the owner through moves and poisoned transactions;
-leases retain that key for cross-manager rejection. Keys never wrap or get
-reused, so neither a dropped planner nor address reuse can admit an old lease.
+The crate performs no MMIO. The ESP32-S31 table is in
+`oer_chips_esp32s31_knowledge::modem_clock`; the HAL's newtype implements the
+family contract, and the HAL's radio domain holds the accounting.

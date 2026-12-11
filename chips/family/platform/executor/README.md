@@ -63,18 +63,68 @@ which exports the Embassy time driver's `_embassy_time_now` and
 (`ThreadContext<SWI>`, `InterruptContext<SWI>`) name no binding, since an
 image links one.
 
+## A level's task
+
+`level` holds a level's one task: an `async fn` declared with its entry by
+`level_task!`, whose host is the vector of a `Task` entry of the image's
+table (`TaskPart => Host, …, Task`). Its place (`level/place.rs`'s
+`LevelPlace`, whose operations name who may call each) is one static: the
+stage (`Empty`, `Start`, `Running`, `Ended`), the storage of the future, the
+slot of the line's pend and the one-slot hand-over of the end, which carries
+the output.
+
+- `bind` takes the entry's token: the router binds the line disabled and
+  gives its pend, which goes to the slot once, and its control (enable,
+  disable, clear). The owner's handle, `LevelLine`, holds the place's owner
+  side, the control and a pend, and stays in its owner's place: every
+  transition takes it by `&mut`, the order kept by two zero-sized proofs,
+  `Resting` (the bind's and a retirement's) and `Ended`.
+- `LevelLine::start` takes `Resting`, writes the start and enables and
+  pends the line.
+- The entry makes the future in place at its first poll and polls it under
+  its poll boundary (`level_entry`) with the level waker: the binding's one
+  vtable, whose level kind takes an even word for a slot's address (a task's
+  word is odd) and pends its line.
+- At the future's end the entry drops it in place and sends the output;
+  `LevelLine::ended` gives it with `Ended`. It belongs between a start and
+  its retirement: at rest nothing ends it. `LevelLine::retire` takes
+  `Ended`, disables the line, clears its pending byte, empties the place and
+  gives `Resting`.
+- The task's timer (`LevelTimer`) writes nothing to the hardware: a wait
+  records the earliest deadline, and `drive`, which holds the alarm
+  (`LevelAlarm`), arms it after each poll that ends pending and disarms it at
+  the end. A wait is polled again on every entry, as the whole future is.
+- A hand-over's end the task waits on is notified by its `Pend`
+  (`LevelNotify`), which stores no waker; the task's timer's handler holds
+  its own `Pend` in its part (`WithPend`) and raises it with its witness.
+- The platform's level-task contract (`oer-chips-family-platform-port`'s
+  `LevelTaskLine`, `LevelWait`, `LevelRun`) is implemented here, once:
+  `LevelLine` is the line an owner holds (with `LevelLine::pend`, the
+  owner's pend of it),
+  `OwnLevel` is a level task's own level: the proof of its hart its entry
+  handed down when its future was made (`LevelHost::make`), made in the
+  future and never crossing a task, and its wait for its own next entry
+  (`NextEntry`: pending at its first poll, ready at the next, registering
+  nothing), and `LevelRaise`, built with it, is a running task's raise of
+  the task below. The wait is the waiting task's own, never the line's of
+  another task. A driver names the contract, never these
+  types, and no image writes an adapter.
+- A level's task, its owner and its raisers are on hart 0; the module's doc
+  says what a level's task on hart 1 needs.
+
 ## Radio interrupt levels
 
 [`executor`](src/lib.rs) (`oer-chips-family-platform-executor`) places
-the image's contexts on one core: the radio interrupts at P3 (the MAC and
-PWR sources and the radio doorbell), the radio executor (`InterruptExecutor`
-on `FROM_CPU` line 2) at P2, the application below it. The table declares
+the image's contexts on one core: the radio interrupts at the `radio` level
+(P4 in the application's grid: the MAC and PWR sources and the radio
+doorbell), the radio executor (`InterruptExecutor` on `FROM_CPU` line 2) at
+P2, the application below it. The table declares
 named levels once. Signal declarations check each handler above its receiving
 executor, or each raising task below it. Request bindings check the receiving
 handler above the requesting executor, on the same hart.
 Equal CLIC levels on one hart cannot preempt each other.
 
-The radio executor never writes the registers a P3 handler owns. It records
+The radio executor never writes the registers a radio-level handler owns. It records
 a request in memory both sides see and rings the `Doorbell`, a software
 interrupt (`FROM_CPU` line 3) that is one source of the radio handler's part:
 `ring` fences and raises the line. `DoorbellLine::split` consumes the software

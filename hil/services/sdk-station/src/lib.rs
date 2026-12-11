@@ -1,27 +1,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 #![cfg_attr(
     test,
     allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::indexing_slicing,
-        clippy::panic,
-        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::disallowed_methods
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The HIL SDK station service: the host has an image's `oer`
@@ -161,12 +147,12 @@ pub struct Ipv4 {
 
 oer_protocols_hil_agent::service! {
     /// The SDK station service's requests.
-    pub enum Request (sessions = false, handler = Handler) {
-        Connect(Connect) => connect,
-        WaitIpv4(WaitIpv4) => wait_ipv4,
-        Exchange(Exchange) => exchange,
-        WaitLinkDown(WaitLinkDown) => wait_link_down,
-        GetStatus(GetStatus) => status,
+    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+        Connect(Connect) => command connect,
+        WaitIpv4(WaitIpv4) => command wait_ipv4,
+        Exchange(Exchange) => command exchange,
+        WaitLinkDown(WaitLinkDown) => command wait_link_down,
+        GetStatus(GetStatus) => command status,
     }
 }
 

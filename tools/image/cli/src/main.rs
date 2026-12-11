@@ -2,8 +2,61 @@
 //! the stand's boards (README.md). This binary parses the
 //! command line; its modules hold the commands, over the image pipeline
 //! (`oer-tools-image-build`) and the stand's one board path (`oer-tools-lab-board`).
-
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::unwrap_in_result,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
+    clippy::cast_possible_wrap,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 
 use std::{process::ExitCode, time::Duration};
 
@@ -156,11 +209,24 @@ fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
         .ok_or_else(|| format!("`{text}` is no duration such as 30s or 2m"))
 }
 
-fn main() -> ExitCode {
-    if oer_tools_os_command_tree::requested() {
-        let tree = oer_tools_os_command_tree::command_tree(&Cli::command(), &[String::from("fw")]);
-        println!("{}", oer_tools_os_command_tree::json(&tree));
-        return ExitCode::SUCCESS;
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(tool)
+}
+
+fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
+    if oer_tools_repository_command_tree::requested() {
+        let tree =
+            oer_tools_repository_command_tree::command_tree(&Cli::command(), &[String::from("fw")]);
+        return match oer_tools_repository_command_tree::json(&tree) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("fw: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let cli = Cli::parse();
     let result = (|| -> oer_tools_image_build::Result<ExitCode> {
@@ -174,6 +240,7 @@ fn main() -> ExitCode {
                 features,
                 no_default_features,
             } => command::build(
+                parent,
                 &root,
                 &image,
                 bin.as_deref(),
@@ -189,7 +256,11 @@ fn main() -> ExitCode {
                 additional,
             } => {
                 let result = if additional.is_empty() {
-                    oer_tools_image_build::sizes::compare_directories(&base, &head)?
+                    oer_tools_image_build::sizes::compare_directories(
+                        &oer_tools_os_durable::Host,
+                        &base,
+                        &head,
+                    )?
                 } else {
                     oer_tools_image_build::sizes::compare_composition(&base, &additional, &head)?
                 };
@@ -202,6 +273,8 @@ fn main() -> ExitCode {
                 source_root,
             } => {
                 let count = oer_tools_image_build::sizes::refresh(
+                    parent,
+                    &oer_tools_os_durable::Host,
                     &input,
                     &output,
                     source_root.as_deref().unwrap_or(&root),
@@ -214,6 +287,7 @@ fn main() -> ExitCode {
                 no_default_features,
             } => {
                 let classes = oer_tools_image_build::instrumentation::Instrumentation::of_build(
+                    parent,
                     &root,
                     &package,
                     &features,
@@ -222,9 +296,9 @@ fn main() -> ExitCode {
                 println!("{}", classes.rustflags().collect::<Vec<_>>().join(" "));
             }
             Command::Probe { package, jobs } => {
-                println!("{}", probe::build(&root, &package, jobs)?.display());
+                println!("{}", probe::build(parent, &root, &package, jobs)?.display());
             }
-            Command::Flash { image, board } => command::flash_image(&root, &image, &board)?,
+            Command::Flash { image, board } => command::flash_image(parent, &root, &image, &board)?,
             Command::Run {
                 image,
                 board,
@@ -234,6 +308,7 @@ fn main() -> ExitCode {
             } => {
                 let timeout = timeout.unwrap_or(Duration::from_secs(30));
                 return command::run(
+                    parent,
                     &root,
                     &image,
                     &board,
@@ -252,7 +327,7 @@ fn main() -> ExitCode {
             } => idf::list(&root)?,
             Command::Idf {
                 command: IdfCommand::Build { image },
-            } => idf::build(&root, &image)?,
+            } => idf::build(parent, &root, &image)?,
         }
         Ok(ExitCode::SUCCESS)
     })();
@@ -273,9 +348,9 @@ mod tests {
     fn remaining_images_keep_build_flash_and_run_commands() {
         for image in [
             "esp32s31-boot-smoke",
-            "esp32s31-radio-root",
+            "esp32s31-timer-facts",
             "station",
-            "esp32s31-radio",
+            "esp32s31-rx-ring",
         ] {
             assert!(matches!(
                 parse(&format!("fw build {image}")).unwrap().command,
@@ -299,7 +374,7 @@ mod tests {
         }
         assert!(matches!(
             parse(
-                "fw build esp32s31-radio --bin oer-hil-probes-esp32s31-radio-hardware --diagnostic"
+                "fw build esp32s31-rx-ring --bin oer-hil-probes-esp32s31-rx-ring-hardware --diagnostic"
             )
             .unwrap()
             .command,

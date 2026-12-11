@@ -9,17 +9,15 @@ use crate::{radio::ieee80211::registers::WifiRadioRegisters, radio::phy::RadioPh
 ///
 /// Dropping this value ends every borrow; no PAC owner or generic register
 /// accessor is exposed.
-#[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
 struct ChannelRegisters<'radio> {
     mac: &'radio mut WifiRadioRegisters,
     phy: &'radio mut RadioPhyRegisters,
     restore: &'radio mut PhyRouteState,
 }
 
-#[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
 impl ChannelRegisters<'_> {
     fn mac_mut(&mut self) -> &mut WifiRadioRegisters {
-        &mut self.mac
+        self.mac
     }
 
     fn radio_phy(&self) -> &RadioPhyRegisters {
@@ -35,48 +33,11 @@ impl ChannelRegisters<'_> {
     }
 }
 
-/// A channel operation's owned PHY custody and exclusive MAC/platform loans.
-/// Its guard remains owned by the operation future, including before polling.
-#[must_use = "a channel operation must return its exact radio domain"]
-pub struct ChannelTransaction<'a, B: crate::power::PlatformClockBackend, P, T> {
-    radio: crate::radio::domain::transaction::RadioTransaction<B, T>,
-    mac: &'a mut WifiRadioRegisters,
-    platform: &'a mut P,
-}
-impl<'a, B: crate::power::PlatformClockBackend, P, T> ChannelTransaction<'a, B, P, T> {
-    pub(crate) fn new(
-        radio: crate::radio::domain::transaction::RadioTransaction<B, T>,
-        mac: &'a mut WifiRadioRegisters,
-        platform: &'a mut P,
-    ) -> Self {
-        Self {
-            radio,
-            mac,
-            platform,
-        }
-    }
-    /// Lend the channel port only while this operation retains its owned guard.
-    pub fn parts_mut(&mut self) -> (RadioChannelHal<'_, P>, &mut T) {
-        let (hardware, attachment) = self.radio.hardware_with_attachment();
-        (
-            RadioChannelHal::from_leased(
-                self.platform,
-                self.mac,
-                &mut hardware.registers,
-                &mut hardware.restore,
-            ),
-            attachment,
-        )
-    }
-    pub fn reunite(self) -> crate::radio::domain::RadioDomain<B, T> {
-        self.radio.reunite()
-    }
-}
-
+/// One channel operation's registers: the Wi-Fi client's MAC with the
+/// shared PHY and its route state borrowed from the radio domain, and the
+/// platform. Letting it go ends every borrow.
 pub struct RadioChannelHal<'radio, P> {
-    #[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
     pub(crate) platform: &'radio mut P,
-    #[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
     registers: ChannelRegisters<'radio>,
 }
 
@@ -95,6 +56,8 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
 }
 
 impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
+    type Placement = crate::radio::phy::registers::ChipPlacement;
+
     fn pac(&self) -> &RadioPhyRegisters {
         self.registers.radio_phy()
     }
@@ -110,7 +73,6 @@ impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
 
 impl<P> SharedPhyAccess for RadioChannelHal<'_, P> {}
 
-#[cfg(target_arch = "riscv32")]
 impl<P> RadioChannelHal<'_, P> {
     /// Borrow the platform through the channel transaction.
     ///
@@ -121,8 +83,12 @@ impl<P> RadioChannelHal<'_, P> {
         self.platform
     }
 
-    pub fn set_agc_enabled(&mut self, enabled: bool) {
-        crate::radio::phy::agc::set_enabled(self, enabled);
+    pub fn enable_agc(&mut self) {
+        crate::radio::phy::agc::enable(self);
+    }
+
+    pub fn disable_agc(&mut self) {
+        crate::radio::phy::agc::disable(self);
     }
 
     pub fn start_frequency_switch(&mut self, frequency_index: u8) {
@@ -181,14 +147,12 @@ impl<P> RadioChannelHal<'_, P> {
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 impl<P> RadioChannelHal<'_, P> {
-    pub fn set_bbpll_calibration_enabled(&mut self, enabled: bool) {
-        crate::radio::phy::i2c::configure_bbpll_calibration(self, enabled);
+    pub fn set_bbpll_calibration(&mut self, mode: crate::types::PhyBbpllCalibration) {
+        crate::radio::phy::i2c::configure_bbpll_calibration(self, mode);
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 impl<P> RadioChannelHal<'_, P> {
     pub fn configure_bss_cbw(&mut self, cbw: u8) {
         crate::radio::phy::frequency::configure_bss_cbw(self, cbw);

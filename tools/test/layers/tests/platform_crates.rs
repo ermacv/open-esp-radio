@@ -1,13 +1,32 @@
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "test code: a test may panic"
+)]
 //! No esp-* or vendor PAC dependency in the S31 workspace. Host espflash stays.
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+
 /// Only build outputs and Git internals are skipped.
 const SKIPPED: [&str; 2] = ["target", ".git"];
 
-fn dependency_uses(name: &str, spec: &toml::Value, host: bool) -> usize {
+/// Where a manifest's package builds: the developer's machine allows the
+/// host tools' image-format dependency.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Host,
+    Target,
+}
+
+fn dependency_uses(name: &str, spec: &toml::Value, side: Side) -> usize {
     let package = spec
         .get("package")
         .and_then(toml::Value::as_str)
@@ -20,11 +39,11 @@ fn dependency_uses(name: &str, spec: &toml::Value, host: bool) -> usize {
         package.starts_with("esp-")
             || package.starts_with("esp32")
             || from_fork
-            || (package == "espflash" && !host),
+            || (package == "espflash" && side == Side::Target),
     )
 }
 
-fn manifest_uses(value: &toml::Value, host: bool) -> usize {
+fn manifest_uses(value: &toml::Value, side: Side) -> usize {
     let Some(table) = value.as_table() else {
         return 0;
     };
@@ -34,31 +53,33 @@ fn manifest_uses(value: &toml::Value, host: bool) -> usize {
             ("dependencies" | "dev-dependencies" | "build-dependencies", Some(dependencies)) => {
                 count += dependencies
                     .iter()
-                    .map(|(name, spec)| dependency_uses(name, spec, host))
+                    .map(|(name, spec)| dependency_uses(name, spec, side))
                     .sum::<usize>();
             }
             ("patch", Some(sources)) => {
                 for patches in sources.values().filter_map(toml::Value::as_table) {
                     count += patches
                         .iter()
-                        .map(|(name, spec)| dependency_uses(name, spec, host))
+                        .map(|(name, spec)| dependency_uses(name, spec, side))
                         .sum::<usize>();
                 }
             }
-            _ => count += manifest_uses(child, host),
+            _ => count += manifest_uses(child, side),
         }
     }
     count
 }
 
-fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(directory).expect("source tree is readable") {
-        let path = entry.expect("directory entry is readable").path();
-        let name = path.file_name().map(|name| name.to_string_lossy());
-        let name = name.as_deref().unwrap_or("");
-        if path.is_dir() {
-            if !SKIPPED.contains(&name) {
-                visit(&path, files);
+fn visit(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
+    for name in fs.read_dir(directory).expect("source tree is readable") {
+        let path = directory.join(&name);
+        let name = name.to_string_lossy();
+        if fs
+            .metadata(&path)
+            .is_ok_and(|metadata| metadata.kind == Kind::Directory)
+        {
+            if !SKIPPED.contains(&name.as_ref()) {
+                visit(fs, &path, files);
             }
         } else if name == "Cargo.toml" {
             files.push(path);
@@ -66,21 +87,23 @@ fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Uses per file below `root`, only files that have any.
-fn scan(root: &Path) -> BTreeMap<String, usize> {
+/// Uses per file below `root` in the tree `fs` holds, only files that have
+/// any.
+fn scan(fs: &dyn FileSystem, root: &Path) -> BTreeMap<String, usize> {
     let mut files = Vec::new();
-    visit(root, &mut files);
+    visit(fs, root, &mut files);
     files
         .into_iter()
         .filter_map(|path| {
-            let text = std::fs::read_to_string(&path).ok()?;
-            let host = path
+            let text = String::from_utf8(fs.read(&path).ok()?).ok()?;
+            let tools = path
                 .strip_prefix(root)
                 .expect("file is below root")
                 .starts_with("tools");
+            let side = if tools { Side::Host } else { Side::Target };
             let count = manifest_uses(
                 &toml::from_str::<toml::Value>(&text).expect("manifest parses"),
-                host,
+                side,
             );
             let relative = path.strip_prefix(root).expect("file is below root");
             (count != 0).then(|| (relative.to_string_lossy().into_owned(), count))
@@ -91,7 +114,7 @@ fn scan(root: &Path) -> BTreeMap<String, usize> {
 #[test]
 fn the_workspace_has_no_esp_dependencies() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let found = scan(&root);
+    let found = scan(&Host, &root);
     assert!(
         found.is_empty(),
         "esp-* and esp-pacs dependencies are forbidden: {found:?}"
@@ -113,7 +136,7 @@ other = { git = "https://github.com/ermacv/esp-pacs" }
 "#,
     )
     .expect("manifest");
-    assert_eq!(manifest_uses(&manifest, true), 4);
+    assert_eq!(manifest_uses(&manifest, Side::Host), 4);
 }
 
 #[test]
@@ -126,63 +149,115 @@ oer-chips-family-boot = { path = "boot" }
 "#,
     )
     .expect("manifest");
-    assert_eq!(manifest_uses(&manifest, true), 0);
+    assert_eq!(manifest_uses(&manifest, Side::Host), 0);
 }
 
 #[test]
 fn espflash_is_a_host_tool_only() {
     let manifest: toml::Value =
         toml::from_str("[dependencies]\nespflash = \"4\"\n").expect("manifest");
-    assert_eq!(manifest_uses(&manifest, false), 1);
+    assert_eq!(manifest_uses(&manifest, Side::Target), 1);
+}
+
+/// The `esp-*` packages host `espflash` pulls in, which no other package may
+/// depend on:
+/// - `esp-idf-part`: the image format (ESP-IDF partition tables and images);
+/// - `esp-metadata-generated`: its chip metadata (the memory regions by which
+///   espflash places an image's segments).
+const ESPFLASH_ONLY: [&str; 2] = ["esp-idf-part", "esp-metadata-generated"];
+
+/// What the lock `text` holds against the rule: each package other than
+/// `espflash` that depends on one of [`ESPFLASH_ONLY`], and each other
+/// `esp-*` or `esp32*` package.
+fn lock_refusals(text: &str) -> Vec<String> {
+    let lock: toml::Value = toml::from_str(text).expect("lock parses");
+    let packages = lock
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .expect("locked packages");
+    let mut refusals = Vec::new();
+    for package in packages {
+        let name = package
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .expect("package name");
+        if name == "espflash" {
+            continue;
+        }
+        let dependencies = package
+            .get("dependencies")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .filter_map(|dependency| dependency.split(' ').next());
+        for dependency in dependencies {
+            if ESPFLASH_ONLY.contains(&dependency) {
+                refusals.push(format!("{name} depends on {dependency}"));
+            }
+        }
+        if !ESPFLASH_ONLY.contains(&name) && (name.starts_with("esp-") || name.starts_with("esp32"))
+        {
+            refusals.push(format!("forbidden locked package: {name}"));
+        }
+    }
+    refusals
 }
 
 #[test]
 fn the_lock_has_no_vendor_platform_packages() {
-    let lock: toml::Value =
-        toml::from_str(include_str!("../../../../Cargo.lock")).expect("lock parses");
-    let packages = lock["package"].as_array().expect("locked packages");
-    for package in packages {
-        let name = package["name"].as_str().expect("package name");
-        if name == "espflash" {
-            continue;
-        }
-        if name == "esp-idf-part" {
-            // espflash uses this host-only partition format internally. No
-            // workspace manifest may depend on it; only espflash may pull it in.
-            for user in packages {
-                if user
-                    .get("dependencies")
-                    .and_then(toml::Value::as_array)
-                    .is_some_and(|deps| {
-                        deps.iter().any(|dep| {
-                            dep.as_str()
-                                .is_some_and(|dep| dep.split(' ').next() == Some(name))
-                        })
-                    })
-                {
-                    assert_eq!(user["name"].as_str(), Some("espflash"));
-                }
-            }
-            continue;
-        }
-        assert!(
-            !name.starts_with("esp-") && !name.starts_with("esp32"),
-            "forbidden locked package: {name}"
+    assert_eq!(
+        lock_refusals(include_str!("../../../../Cargo.lock")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn only_espflash_depends_on_its_two_host_packages_and_no_other_esp_package_is_locked() {
+    let espflash = r#"version = 4
+
+[[package]]
+name = "espflash"
+version = "4.7.0"
+dependencies = ["esp-idf-part", "esp-metadata-generated"]
+
+[[package]]
+name = "esp-idf-part"
+version = "0.6.0"
+
+[[package]]
+name = "esp-metadata-generated"
+version = "0.5.3"
+"#;
+    assert_eq!(lock_refusals(espflash), Vec::<String>::new());
+    for dependency in ESPFLASH_ONLY {
+        let lock = format!(
+            "{espflash}\n[[package]]\nname = \"oer-tools-other\"\nversion = \"0.1.0\"\ndependencies = [\"{dependency} 0.1.0\"]\n"
+        );
+        assert_eq!(
+            lock_refusals(&lock),
+            [format!("oer-tools-other depends on {dependency}")]
+        );
+    }
+    for name in ["esp-hal", "esp32s3"] {
+        let lock = format!("{espflash}\n[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n");
+        assert_eq!(
+            lock_refusals(&lock),
+            [format!("forbidden locked package: {name}")]
         );
     }
 }
 
 #[test]
 fn facts_and_raw_pac_manifests_cannot_hide_platform_dependencies() {
-    let directory = tempfile::tempdir().expect("temporary directory");
+    let fs = Memory::new();
+    let root = Path::new("/tree");
     for path in ["chips/facts", "chips/pac-raw"] {
-        let package = directory.path().join(path);
-        std::fs::create_dir_all(&package).expect("package directory");
-        std::fs::write(
-            package.join("Cargo.toml"),
-            "[dependencies]\nesp-config = \"1\"\n",
+        fs.put(
+            &root.join(path).join("Cargo.toml"),
+            b"[dependencies]\nesp-config = \"1\"\n",
         )
         .expect("manifest");
     }
-    assert_eq!(scan(directory.path()).len(), 2);
+    assert_eq!(scan(&fs, root).len(), 2);
 }

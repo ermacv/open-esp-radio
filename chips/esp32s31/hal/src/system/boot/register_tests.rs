@@ -7,25 +7,26 @@
 
 use std::{vec, vec::Vec};
 
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_boot::{
     Access, BootFailure, FlashFailure, MmuFailure, WaitFailure,
     cache::{CacheGeometry, SuspendWaits, publish_code, with_fetch_suspended},
     clock::{ActivePllPower, ClockRates, ClockWaits, CpuClockProfile, bring_up},
-    flash::{FlashGeometry, FlashReadCommand, FlashReadCommands, read},
+    flash::{FlashGeometry, FlashReadMode, read},
     mmu::{self, MmuTarget, MmuWindow},
-    psram::{self, CacheAccess, ChipSelectTiming, OctalPsramProfile, PsramOwners, PsramWaits},
+    psram::{self, OctalPsramProfile, PsramOwners, PsramWaits},
     wait::{BootBudget, BootDeadline, BootWait},
 };
-use oer_portable_mmio::Bits;
-use oer_portable_time::{Clock, Duration, Instant};
+use oer_portable_clock::Clock;
+use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
 use super::{
-    ActivePower, BusDividers, CacheMap, CacheRegisters, ClockRegisters, CpllDividers, CpuRoot,
-    FlashRegisters, MemDivider, PsramRegisters, PsramSupplyLevel,
+    BusDividers, CacheMap, CacheRegisters, ClockRegisters, CpllDividers, CpuRoot, FlashRegisters,
+    MemDivider, PsramRegisters, PsramSupplyLevel,
 };
 use oer_chips_esp32s31_pac::{
-    cache::CacheBoot as Cache, cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
+    cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
     hp_sys_clkrst::HpSysClkrstBootClock as HpSysClkrst, instances,
     iomux_mspi_pin::IomuxMspiPsramPins as IomuxMspiPin,
     lp_aonclkrst::LpAonClkrstCpll as LpAonClkrst, pmu::PmuBootClock as Pmu,
@@ -157,7 +158,11 @@ fn a_cold_cpu_clock_is_staged_with_its_pll_powered_and_waits_for_the_running_upd
     let deadline = BootDeadline::start(&ticking, budget());
     let mut active_words = memory(instances::pmu::SIZE, 0x5a5a_a5a5);
     let active_before = active_words.clone();
-    let mut active = ActivePower::host(&mut active_words).expect("host memory holds it");
+    let mut active =
+        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
+            &mut active_words,
+        )
+        .expect("host memory holds it");
     let mut owner = words.owner();
     assert_eq!(
         bring_up(&mut owner, &mut active, PROFILE, WAITS, &deadline),
@@ -168,7 +173,10 @@ fn a_cold_cpu_clock_is_staged_with_its_pll_powered_and_waits_for_the_running_upd
     assert_active_power(&mut active_words, &active_before, true);
 
     let view = HpSysClkrst::host(&mut words.clkrst).expect("host memory holds it");
-    assert_eq!(view.read_soc_clk_sel().reg_soc_clk_sel().get(), 1, "CPLL");
+    assert_eq!(
+        view.read_soc_clk_sel().reg_soc_clk_sel(),
+        oer_chips_esp32s31_pac::hp_sys_clkrst::soc_clk_sel::RegSocClkSel::Cpll
+    );
     let cpu = view.read_cpu_freq_ctrl0();
     assert_eq!(cpu.reg_cpu_clk_div_num(), 1);
     assert_eq!(cpu.reg_cpu_clk_div_numerator().get(), 0);
@@ -202,7 +210,10 @@ fn a_cpll_that_never_calibrates_stops_the_boot_before_the_root_moves() {
     );
     drop(owner);
     let view = HpSysClkrst::host(&mut words.clkrst).expect("host memory holds it");
-    assert_eq!(view.read_soc_clk_sel().reg_soc_clk_sel().get(), 0, "XTAL");
+    assert_eq!(
+        view.read_soc_clk_sel().reg_soc_clk_sel(),
+        oer_chips_esp32s31_pac::hp_sys_clkrst::soc_clk_sel::RegSocClkSel::Xtal
+    );
     assert_eq!(view.read_cpu_freq_ctrl0().reg_cpu_clk_div_num(), 0);
     assert!(
         !view.read_ana_pll_ctrl0().reg_cpu_pll_cal_stop(),
@@ -218,11 +229,35 @@ fn a_cpll_that_never_calibrates_stops_the_boot_before_the_root_moves() {
 
 const GEOMETRY: CacheGeometry<CacheMap> = CacheGeometry {
     line_bytes: 64,
-    max_range_bytes: (1 << 28) - 64,
     data: CacheMap::Data,
     writeback_passes: 2,
     instruction: Some(CacheMap::BothInstructionCaches),
 };
+
+#[test]
+fn a_range_the_size_field_cannot_hold_is_refused_before_any_write() {
+    let mut words = memory(instances::cache::SIZE, 0);
+    let before = words.clone();
+    let virtual_clock = VirtualClock::new();
+    let ticking = Ticking(&virtual_clock);
+    let deadline = BootDeadline::start(&ticking, budget());
+    let mut owner = CacheRegisters::host(&mut words).expect("host memory holds it");
+    let sync = const {
+        match BootWait::new("cache-sync", Duration::from_micros(50)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    };
+    // 2^28 bytes: one past the 28-bit size field.
+    assert_eq!(
+        publish_code(&mut owner, GEOMETRY, 0, 1 << 28, sync, &deadline),
+        Err(BootFailure::Cache(
+            oer_chips_family_boot::cache::CacheFailure::RangeTooLarge
+        ))
+    );
+    drop(owner);
+    assert_eq!(words, before, "no word written");
+}
 
 #[test]
 fn a_publication_starts_one_writeback_of_the_data_caches_whole_lines() {
@@ -256,24 +291,8 @@ fn a_publication_starts_one_writeback_of_the_data_caches_whole_lines() {
     assert!(!ctrl.invalidate_ena() && !ctrl.clean_ena() && !ctrl.writeback_invalidate_ena());
 }
 
-const fn command(opcode: u8, address_bits: u8, dummy_cycles: u8) -> FlashReadCommand {
-    FlashReadCommand {
-        opcode,
-        address_bits,
-        dummy_cycles,
-    }
-}
-
 const FLASH: FlashGeometry = FlashGeometry {
     capacity: 16 * 1024 * 1024,
-    commands: FlashReadCommands {
-        qio: command(0xeb, 32, 4),
-        dio: command(0xbb, 28, 2),
-        qout: command(0x6b, 24, 8),
-        dout: command(0x3b, 24, 8),
-        fast_read: command(0x0b, 24, 8),
-        slow_read: command(0x03, 24, 0),
-    },
 };
 
 /// SPI1 in QIO mode, idle, its status word sending no mode bits.
@@ -323,6 +342,124 @@ fn a_flash_read_sets_up_the_read_modes_command_then_starts_the_user_command() {
     assert_eq!(view.read_addr().usr_addr_value(), 0x2000);
     assert_eq!(view.read_miso_dlen().usr_miso_dbitlen().get(), 127);
     assert!(view.read_cmd().usr(), "the user command started");
+}
+
+#[test]
+fn each_read_mode_writes_its_rom_opcode_address_bits_and_dummy_cycles() {
+    let wait = const {
+        match BootWait::new("flash-command", Duration::from_micros(50)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    };
+    // The controller's read-mode bits, then the ROM's flash read: opcode,
+    // address-phase bits, dummy cycles.
+    for (qio, fast, dio, quad, dual, mode, opcode, address_bits, dummy_cycles) in [
+        (
+            true,
+            true,
+            false,
+            false,
+            false,
+            FlashReadMode::Qio,
+            0xeb,
+            32,
+            4,
+        ),
+        (
+            false,
+            true,
+            true,
+            false,
+            false,
+            FlashReadMode::Dio,
+            0xbb,
+            28,
+            2,
+        ),
+        (
+            false,
+            true,
+            false,
+            true,
+            false,
+            FlashReadMode::Qout,
+            0x6b,
+            24,
+            8,
+        ),
+        (
+            false,
+            true,
+            false,
+            false,
+            true,
+            FlashReadMode::Dout,
+            0x3b,
+            24,
+            8,
+        ),
+        (
+            false,
+            true,
+            false,
+            false,
+            false,
+            FlashReadMode::FastRead,
+            0x0b,
+            24,
+            8,
+        ),
+        (
+            false,
+            false,
+            false,
+            false,
+            false,
+            FlashReadMode::SlowRead,
+            0x03,
+            24,
+            0,
+        ),
+    ] {
+        let mut spi0 = memory(instances::spi0::SIZE, 0);
+        let mut spi1 = memory(instances::spi1::SIZE, 0);
+        Spi1::host(&mut spi1)
+            .expect("host memory holds it")
+            .modify_ctrl(|w| {
+                w.set_fread_qio(qio)
+                    .set_fastrd_mode(fast)
+                    .set_fread_dio(dio)
+                    .set_fread_quad(quad)
+                    .set_fread_dual(dual);
+            });
+        let virtual_clock = VirtualClock::new();
+        let ticking = Ticking(&virtual_clock);
+        let deadline = BootDeadline::start(&ticking, budget());
+        let mut owner = FlashRegisters::host(&mut spi0, &mut spi1).expect("host memory holds them");
+        let mut destination = [0_u32; 1];
+        assert_eq!(
+            read(&mut owner, FLASH, 0, &mut destination, wait, &deadline),
+            Err(BootFailure::Wait(WaitFailure::TimedOut("flash-command"))),
+            "{mode:?}"
+        );
+        drop(owner);
+        let view = Spi1::host(&mut spi1).expect("host memory holds it");
+        let user2 = view.read_user2();
+        assert_eq!(user2.usr_command_value(), opcode, "{mode:?}");
+        assert_eq!(user2.usr_command_bitlen().get(), 7, "an eight-bit command");
+        let user1 = view.read_user1();
+        assert_eq!(user1.usr_addr_bitlen().get() + 1, address_bits, "{mode:?}");
+        let user = view.read_user();
+        assert_eq!(user.usr_dummy(), dummy_cycles > 0, "{mode:?}");
+        if dummy_cycles > 0 {
+            assert_eq!(
+                user1.usr_dummy_cyclelen().get() + 1,
+                dummy_cycles,
+                "{mode:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -511,16 +648,6 @@ const PSRAM_PROFILE: OctalPsramProfile<PsramSupplyLevel> = OctalPsramProfile {
     divider: 2,
     read_latency: 6,
     write_latency: 3,
-    register_dummy_bits: 16,
-    chip_select: ChipSelectTiming {
-        setup: 4,
-        hold: 4,
-        hold_delay: 3,
-    },
-    cache: CacheAccess {
-        read_dummy_cyclelen: 33,
-        write_dummy_cyclelen: 15,
-    },
     size: 16 * 1024 * 1024,
 };
 
@@ -557,7 +684,11 @@ fn a_mode_register_read_selects_four_byte_addresses_even_at_address_zero() {
     let mut clock_owner = clock.owner();
     let psram_owner = psram.owner();
     let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
-    let mut active = ActivePower::host(&mut active_words).expect("host memory holds it");
+    let mut active =
+        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
+            &mut active_words,
+        )
+        .expect("host memory holds it");
     assert_eq!(
         psram::bring_up(
             PsramOwners {
@@ -601,7 +732,11 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
     let deadline = BootDeadline::start(&ticking, budget());
     let mut active_words = memory(instances::pmu::SIZE, 0x5a5a_a5a5);
     let active_before = active_words.clone();
-    let mut active = ActivePower::host(&mut active_words).expect("host memory holds it");
+    let mut active =
+        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
+            &mut active_words,
+        )
+        .expect("host memory holds it");
     let mut clock_owner = clock.owner();
     let psram_owner = psram.owner();
     let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
@@ -911,7 +1046,8 @@ fn hart_1_s_thaw_that_never_reports_restores_its_cache_and_keeps_its_bus_shut() 
 /// The boot sequence keeps its PLL powered without changing the radio's other fields.
 fn assert_active_power(words: &mut [u32], before: &[u32], cpu: bool) {
     let mut expected = before.to_vec();
-    let mut view = oer_chips_esp32s31_pac::pmu::PmuRadio::host(&mut expected).expect("host PMU");
+    let mut view =
+        oer_chips_esp32s31_pac::pmu::PmuActiveCkPower::host(&mut expected).expect("host PMU");
     view.modify_hp_active_hp_ck_power(|w| {
         if cpu {
             w.set_hp_active_xpd_cpll(true)

@@ -377,11 +377,28 @@ pub enum ChannelError {
     },
 }
 
+/// The band's name in a message.
+const fn band_name(band: Band) -> &'static str {
+    match band {
+        Band::Ghz2_4 => "2.4 GHz",
+        Band::Ghz5 => "5 GHz",
+    }
+}
+
+/// The width's name in a message.
+const fn width_name(width: ChannelWidth) -> &'static str {
+    match width {
+        ChannelWidth::Mhz20 => "20 MHz",
+        ChannelWidth::Mhz40Above => "40 MHz above",
+        ChannelWidth::Mhz40Below => "40 MHz below",
+    }
+}
+
 impl fmt::Display for ChannelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+        match *self {
             Self::InvalidNumber { band, number } => {
-                write!(formatter, "no {band:?} channel {number}")
+                write!(formatter, "no {} channel {number}", band_name(band))
             }
             Self::InvalidWidth {
                 band,
@@ -389,7 +406,9 @@ impl fmt::Display for ChannelError {
                 width,
             } => write!(
                 formatter,
-                "{band:?} channel {number} cannot use {width:?} geometry"
+                "{} channel {number} cannot use {} geometry",
+                band_name(band),
+                width_name(width)
             ),
         }
     }
@@ -453,7 +472,8 @@ impl fmt::Display for Ghz2_4ChannelError {
             }
             Self::InvalidSecondary { primary, width } => write!(
                 formatter,
-                "primary channel {primary} cannot use {width:?} secondary-channel geometry"
+                "primary channel {primary} cannot use {} secondary-channel geometry",
+                width_name(*width)
             ),
         }
     }

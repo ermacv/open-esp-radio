@@ -1,14 +1,13 @@
 use std::{cell::RefCell, collections::VecDeque, vec::Vec};
 
+use crate::radio::phy::i2c::Placed;
+
 use super::{
-    Address, BluetoothTxPowerControlAction, BluetoothTxPowerControlCompletion,
-    BluetoothTxPowerControlError, BluetoothTxPowerControlI2cAccess,
-    BluetoothTxPowerControlObservation, BluetoothTxPowerControlOperation,
-    BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRegister,
-    BluetoothTxPowerControlRestoreError, BluetoothTxPowerControlTransaction, PhyAdcRate,
-    PhyFilterDcapInputs, PhyI2cConfigurationAction, PhyI2cConfigurationCommand,
-    PhyI2cConfigurationError, PhyI2cConfigurationObservation, PhyI2cConfigurationOperation,
-    PhyI2cConfigurationTransaction, PhyI2cInitializationStageOneInputs,
+    BluetoothTxPowerControlAction, BluetoothTxPowerControlCompletion, BluetoothTxPowerControlError,
+    BluetoothTxPowerControlI2cAccess, BluetoothTxPowerControlObservation,
+    BluetoothTxPowerControlOperation, BluetoothTxPowerControlPrepareError,
+    BluetoothTxPowerControlRegister, BluetoothTxPowerControlRestoreError,
+    BluetoothTxPowerControlTransaction, UNCAPTURED_HIGH,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,7 +17,7 @@ enum Operation {
 }
 
 struct FakeI2c {
-    restore: Option<(u8, u8)>,
+    restore: Option<(u8, Placed)>,
     reads: RefCell<VecDeque<u8>>,
     operations: Vec<Operation>,
     busy_starts: u8,
@@ -49,7 +48,7 @@ impl BluetoothTxPowerControlI2cAccess for FakeI2c {
         if self.restore.is_some() {
             Err(BluetoothTxPowerControlPrepareError::RestorePending)
         } else {
-            self.restore = Some((0, 0));
+            self.restore = Some((0, UNCAPTURED_HIGH));
             Ok(())
         }
     }
@@ -62,7 +61,7 @@ impl BluetoothTxPowerControlI2cAccess for FakeI2c {
         Ok(())
     }
 
-    fn capture_high(&mut self, value: u8) -> Result<(), BluetoothTxPowerControlRestoreError> {
+    fn capture_high(&mut self, value: Placed) -> Result<(), BluetoothTxPowerControlRestoreError> {
         let Some((low, _)) = self.restore else {
             return Err(BluetoothTxPowerControlRestoreError::RestoreNotPending);
         };
@@ -70,7 +69,7 @@ impl BluetoothTxPowerControlI2cAccess for FakeI2c {
         Ok(())
     }
 
-    fn restore_values(&self) -> Result<(u8, u8), BluetoothTxPowerControlRestoreError> {
+    fn restore_values(&self) -> Result<(u8, Placed), BluetoothTxPowerControlRestoreError> {
         self.restore
             .ok_or(BluetoothTxPowerControlRestoreError::RestoreNotPending)
     }
@@ -106,205 +105,6 @@ impl BluetoothTxPowerControlI2cAccess for FakeI2c {
     }
 }
 
-#[derive(Default)]
-struct FakeConfigurationI2c {
-    accepted_commands: u8,
-    busy_starts: u8,
-    pending_observations: u8,
-    /// The address of the command in flight; completion edges must observe
-    /// the same block's host.
-    started: core::cell::Cell<Option<Address>>,
-    /// Every observed address, in order.
-    observed: core::cell::RefCell<std::vec::Vec<Address>>,
-}
-
-impl oer_chips_family_drivers_regi2c::AnalogRegisterBus for FakeConfigurationI2c {
-    type Address = Address;
-
-    fn try_start_read(
-        &mut self,
-        address: Address,
-    ) -> Result<(), oer_chips_family_drivers_regi2c::BusRefusal> {
-        if self.busy_starts != 0 {
-            self.busy_starts -= 1;
-            return Err(oer_chips_family_drivers_regi2c::BusRefusal::Busy);
-        }
-        self.accepted_commands += 1;
-        self.started.set(Some(address));
-        Ok(())
-    }
-
-    fn try_start_write(
-        &mut self,
-        address: Address,
-        _value: u8,
-    ) -> Result<(), oer_chips_family_drivers_regi2c::BusRefusal> {
-        if self.busy_starts != 0 {
-            self.busy_starts -= 1;
-            return Err(oer_chips_family_drivers_regi2c::BusRefusal::Busy);
-        }
-        self.accepted_commands += 1;
-        self.started.set(Some(address));
-        Ok(())
-    }
-
-    fn try_finish_read(
-        &self,
-        address: Address,
-    ) -> Result<u8, oer_chips_family_drivers_regi2c::BusRefusal> {
-        assert_eq!(self.started.get(), Some(address));
-        self.observed.borrow_mut().push(address);
-        if self.pending_observations == 0 {
-            Ok(0xa0)
-        } else {
-            Err(oer_chips_family_drivers_regi2c::BusRefusal::Busy)
-        }
-    }
-
-    fn try_finish_write(
-        &self,
-        address: Address,
-    ) -> Result<(), oer_chips_family_drivers_regi2c::BusRefusal> {
-        assert_eq!(self.started.get(), Some(address));
-        self.observed.borrow_mut().push(address);
-        if self.pending_observations == 0 {
-            Ok(())
-        } else {
-            Err(oer_chips_family_drivers_regi2c::BusRefusal::Busy)
-        }
-    }
-}
-
-fn drive_configuration(
-    transaction: &mut PhyI2cConfigurationTransaction,
-    access: &mut FakeConfigurationI2c,
-) {
-    for _ in 0..64 {
-        match transaction.action() {
-            PhyI2cConfigurationAction::StartCommand => {
-                transaction.start_with(access).unwrap();
-            }
-            PhyI2cConfigurationAction::AwaitCompletionEdge => {
-                assert_eq!(
-                    transaction.observe_with(access).unwrap(),
-                    PhyI2cConfigurationObservation::EdgeConsumed
-                );
-            }
-            PhyI2cConfigurationAction::Complete => return,
-        }
-    }
-    panic!("PHY-I2C configuration exceeded its finite plan")
-}
-
-/// A configuration command completes on its own block's host: the SAR2
-/// initialization of the host-zero block and the RC settings of a host-one
-/// block observe the addresses they started, read and write alike.
-#[test]
-fn configuration_commands_observe_their_own_block() {
-    for operation in [
-        PhyI2cConfigurationOperation::Sar2Initialization,
-        PhyI2cConfigurationOperation::RcCalibrationSettings,
-    ] {
-        let mut access = FakeConfigurationI2c::default();
-        let mut transaction = PhyI2cConfigurationTransaction::new(operation);
-        drive_configuration(&mut transaction, &mut access);
-        assert_eq!(transaction.action(), PhyI2cConfigurationAction::Complete);
-        let expected: std::vec::Vec<_> = (0..operation.command_count())
-            .filter_map(|index| operation.command(index))
-            .flat_map(|command| match command {
-                PhyI2cConfigurationCommand::Modify(..) => {
-                    [Some(command.address()), Some(command.address())]
-                }
-                _ => [Some(command.address()), None],
-            })
-            .flatten()
-            .collect();
-        assert_eq!(*access.observed.borrow(), expected);
-    }
-}
-
-#[test]
-fn configuration_operations_are_finite_and_retry_a_busy_start() {
-    let mut access = FakeConfigurationI2c {
-        busy_starts: 1,
-        ..FakeConfigurationI2c::default()
-    };
-    let mut bias = PhyI2cConfigurationTransaction::new(PhyI2cConfigurationOperation::BiasRegisters);
-
-    assert_eq!(
-        bias.start_with(&mut access),
-        Err(PhyI2cConfigurationError::BusyAtStart)
-    );
-    assert_eq!(bias.action(), PhyI2cConfigurationAction::StartCommand);
-    drive_configuration(&mut bias, &mut access);
-    assert_eq!(bias.action(), PhyI2cConfigurationAction::Complete);
-    assert_eq!(access.accepted_commands, 2);
-
-    let mut adc_rate = PhyI2cConfigurationTransaction::new(
-        PhyI2cConfigurationOperation::ConfigureAdcRate(PhyAdcRate::High),
-    );
-    drive_configuration(&mut adc_rate, &mut access);
-    assert_eq!(adc_rate.action(), PhyI2cConfigurationAction::Complete);
-
-    let mut bbpll =
-        PhyI2cConfigurationTransaction::new(PhyI2cConfigurationOperation::EnableBbpllCalibration);
-    drive_configuration(&mut bbpll, &mut access);
-    assert_eq!(bbpll.action(), PhyI2cConfigurationAction::Complete);
-
-    access.accepted_commands = 0;
-    let mut filter_dcap =
-        PhyI2cConfigurationTransaction::new(PhyI2cConfigurationOperation::FilterDcap(
-            PhyFilterDcapInputs::new(0x12, 0x34, 0x3a, 0x56, 0x87),
-        ));
-
-    drive_configuration(&mut filter_dcap, &mut access);
-    assert_eq!(filter_dcap.action(), PhyI2cConfigurationAction::Complete);
-    assert_eq!(access.accepted_commands, 18);
-    assert_eq!(
-        filter_dcap.observe_with(&access),
-        Err(PhyI2cConfigurationError::AlreadyComplete)
-    );
-
-    access.accepted_commands = 0;
-    let mut initialization =
-        PhyI2cConfigurationTransaction::new(PhyI2cConfigurationOperation::InitializationStageOne(
-            PhyI2cInitializationStageOneInputs::new(0x55, 0xfe),
-        ));
-    drive_configuration(&mut initialization, &mut access);
-    assert_eq!(initialization.action(), PhyI2cConfigurationAction::Complete);
-    assert_eq!(access.accepted_commands, 26);
-
-    access.accepted_commands = 0;
-    let mut sar2 =
-        PhyI2cConfigurationTransaction::new(PhyI2cConfigurationOperation::Sar2Initialization);
-    access.busy_starts = 1;
-    assert_eq!(
-        sar2.start_with(&mut access),
-        Err(PhyI2cConfigurationError::BusyAtStart)
-    );
-    sar2.start_with(&mut access).unwrap();
-    access.pending_observations = 1;
-    assert_eq!(
-        sar2.observe_with(&access),
-        Ok(PhyI2cConfigurationObservation::StillPending)
-    );
-    assert_eq!(
-        sar2.action(),
-        PhyI2cConfigurationAction::AwaitCompletionEdge
-    );
-    access.pending_observations = 0;
-    drive_configuration(&mut sar2, &mut access);
-    assert_eq!(sar2.action(), PhyI2cConfigurationAction::Complete);
-    assert_eq!(access.accepted_commands, 3);
-
-    access.accepted_commands = 0;
-    let mut rc_calibration =
-        PhyI2cConfigurationTransaction::new(PhyI2cConfigurationOperation::RcCalibrationSettings);
-    drive_configuration(&mut rc_calibration, &mut access);
-    assert_eq!(rc_calibration.action(), PhyI2cConfigurationAction::Complete);
-    assert_eq!(access.accepted_commands, 6);
-}
-
 fn drive(
     transaction: &mut BluetoothTxPowerControlTransaction,
     access: &mut FakeI2c,
@@ -335,7 +135,10 @@ fn prepare_configure_and_restore_preserve_analog_order_and_snapshot() {
         drive(&mut prepare, &mut access),
         BluetoothTxPowerControlCompletion::RestorePrepared
     );
-    assert_eq!(access.restore, Some((0xa5, 0x15)));
+    assert_eq!(
+        access.restore.map(|(low, high)| (low, high.value())),
+        Some((0xa5, 0x15))
+    );
 
     access.operations.clear();
     *access.reads.borrow_mut() = [0xc0, 0x80].into_iter().collect();
@@ -383,7 +186,7 @@ fn prepare_configure_and_restore_preserve_analog_order_and_snapshot() {
 #[test]
 fn prepare_rejects_an_owned_restore_before_starting_i2c() {
     let mut access = FakeI2c::new([]);
-    access.restore = Some((0, 0));
+    access.restore = Some((0, UNCAPTURED_HIGH));
     let mut transaction =
         BluetoothTxPowerControlTransaction::new(BluetoothTxPowerControlOperation::PrepareRestore);
     assert_eq!(
@@ -414,5 +217,8 @@ fn prepare_retries_a_busy_first_command_without_reserving_restore_twice() {
         drive(&mut transaction, &mut access),
         BluetoothTxPowerControlCompletion::RestorePrepared
     );
-    assert_eq!(access.restore, Some((0xa5, 0x15)));
+    assert_eq!(
+        access.restore.map(|(low, high)| (low, high.value())),
+        Some((0xa5, 0x15))
+    );
 }

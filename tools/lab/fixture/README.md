@@ -1,24 +1,25 @@
 # Linux fixture contract
 
 `oer-tools-lab-fixture` is the library of the Linux fixture software of the HIL
-stand: its versioned provisioning (`cargo stand fixture install`), the fixed
-launchers' admission, and the requests and reports of the finite helpers
-`open-radio-bluetooth` and `open-radio-probe`, and the pinned builds of the
-fixture's `hostapd` and `udhcpc` (`cargo stand fixture build-hostapd|build-udhcpc`).
+stand: where the `linux-net` helper and its state are (`linux_net`), the
+typed station profiles and the DHCP and ping reports of the station client
+(`network_client`), the requests and reports of the finite helper
+`open-radio-probe` (`probe`), and the pinned builds of the fixture's
+`hostapd` and `udhcpc` (`cargo stand fixture build-hostapd|build-udhcpc`).
 
-The programs are packages without a library, so the contract has one
-definition: `tools/lab/fixture-install` (the privileged
-`open-radio-fixture-install` and the fixed launchers) and `tools/lab/fixture-helpers`
-(the finite helpers). The privileged programs' repository dependencies are this library and
-`oer-tools-os-process`, without its `linux-socket` feature; nothing else of the
-stand (SSH, the router, the boards) reaches root through them. The library's
-dependencies are foundation crates and `oer-protocols-hil-protocol`.
+The helper programs are packages without a library, so the contract has one
+definition: `tools/lab/fixture-helpers` holds `open-radio-net-client` and
+`open-radio-probe`. They and the helper script
+(`tools/lab/linux-net/open-radio-net`) run from the checkout under the
+operator, with the capabilities the launcher raises
+([one-time setup](../linux-net/README.md#one-time-setup)); nothing installs
+them and nothing runs as root. The library's repository dependencies are
+`oer-tools-os-durable` and `oer-tools-os-process`.
 
-Updates classify the installed artifact set from the receipt of the selected
-generation. Roles added by the new bundle must have absent stable paths; an
-artifact already listed in the installed receipt must still be intact. Failed
-updates restore the previous generation and remove newly introduced paths.
-`cargo stand fixture install --provider linux-net --dry-run` checks this
-classification without changing the installation or running privileged checks.
-Sudoers presence, ownership and mode remain mandatory checks in root apply;
-the preview lists them as pending because the policy directory can be private.
+The helper keeps its state, its daemons' control sockets, pid files and
+leases in `$XDG_RUNTIME_DIR/open-esp-radio/linux-net/`, a directory of the
+operator alone. `linux_net` names the same places as the script, and its
+tests hold the two to the same words.
+
+The pinned `hostapd` and `udhcpc` builds download an archive again when it
+is absent or fails its digest.

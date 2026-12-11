@@ -1,6 +1,7 @@
 use super::*;
-use oer_protocols_ieee80211_contracts_port::tsf::TsfInstant;
+use oer_protocols_ieee80211_wire::tsf::TsfInstant;
 use oer_protocols_ieee80211_wire::twt::IndividualTwtFlowType;
+use oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit;
 
 const CONFIG: IndividualTwtRequesterConfig = match IndividualTwtRequesterConfig::new(
     oer_portable_time::Duration::from_micros(1_000),
@@ -12,26 +13,23 @@ const CONFIG: IndividualTwtRequesterConfig = match IndividualTwtRequesterConfig:
     Err(_) => panic!("valid requester config"),
 };
 
-fn parameters(implicit: bool) -> IndividualTwtParameterSet {
+fn parameters(implicit: IndividualTwtImplicit) -> IndividualTwtParameterSet {
     IndividualTwtParameterSet {
-        requesting_sta: true,
-        setup_command: IndividualTwtSetupCommand::Request,
-        trigger: false,
-        implicit,
-        flow_type: IndividualTwtFlowType::Announced,
-        flow_id: IndividualTwtFlowId::new(2).unwrap(),
-        wake_interval_exponent: 0,
-        protection: false,
-        target_wake_time_tsf: 10_000,
+        request: oer_protocols_ieee80211_wire::twt::TwtRequestFields::from_bytes([0; 2])
+            .with_requesting_sta(true)
+            .with_setup_command(IndividualTwtSetupCommand::Request)
+            .with_implicit(implicit == IndividualTwtImplicit::Implicit)
+            .with_flow_id(IndividualTwtFlowId::new(2).unwrap().field()),
+        target_wake_time: oer_protocols_ieee80211_wire::tsf::TsfInstant::from_micros(10_000),
         nominal_minimum_wake_duration: 1,
         wake_interval_mantissa: 1_024,
         twt_channel: 0,
     }
 }
 
-fn proposal(implicit: bool) -> IndividualTwtProposal {
+fn proposal(implicit: IndividualTwtImplicit) -> IndividualTwtProposal {
     IndividualTwtProposal {
-        control: IndividualTwtControl::REQUEST,
+        control: TwtControlFields::REQUEST,
         parameters: parameters(implicit),
     }
 }
@@ -40,9 +38,17 @@ fn proposal(implicit: bool) -> IndividualTwtProposal {
 fn generation_exhaustion_never_reissues_a_stale_identity() {
     let mut requester = IndividualTwtRequester::new(CONFIG);
     requester.generation = u32::MAX;
-    idle_flow(&mut requester, proposal(true).parameters.flow_id)
-        .queue_setup(proposal(true), oer_portable_time::Instant::from_micros(0))
-        .unwrap();
+    idle_flow(
+        &mut requester,
+        proposal(IndividualTwtImplicit::Implicit)
+            .parameters
+            .flow_id(),
+    )
+    .queue_setup(
+        proposal(IndividualTwtImplicit::Implicit),
+        oer_portable_time::Instant::from_micros(0),
+    )
+    .unwrap();
 
     assert_eq!(
         requester.service(oer_portable_time::Instant::from_micros(0)),
@@ -52,7 +58,7 @@ fn generation_exhaustion_never_reissues_a_stale_identity() {
         requester.status(IndividualTwtFlowId::new(2).unwrap()),
         IndividualTwtFlowStatus::SetupQueued
     );
-    assert_eq!(requester.next_dialog_token, 1);
+    assert_eq!(requester.next_dialog_token, DialogToken::new(1));
 
     requester.reset_for_reconnect();
     assert_eq!(requester.generation, u32::MAX);
@@ -61,7 +67,7 @@ fn generation_exhaustion_never_reissues_a_stale_identity() {
 #[test]
 fn explicit_proposal_reports_the_exact_information_frontier() {
     assert_eq!(
-        proposal(false).validate(),
+        proposal(IndividualTwtImplicit::Explicit).validate(),
         Err(
             IndividualTwtRequesterError::ExplicitTwtInformationUnsupported(
                 IndividualTwtInformationFrontier {
@@ -77,9 +83,17 @@ fn explicit_proposal_reports_the_exact_information_frontier() {
 #[test]
 fn peer_accepted_explicit_agreement_is_torn_down_not_installed() {
     let mut requester = IndividualTwtRequester::new(CONFIG);
-    idle_flow(&mut requester, proposal(true).parameters.flow_id)
-        .queue_setup(proposal(true), oer_portable_time::Instant::from_micros(0))
-        .unwrap();
+    idle_flow(
+        &mut requester,
+        proposal(IndividualTwtImplicit::Implicit)
+            .parameters
+            .flow_id(),
+    )
+    .queue_setup(
+        proposal(IndividualTwtImplicit::Implicit),
+        oer_portable_time::Instant::from_micros(0),
+    )
+    .unwrap();
     let IndividualTwtService::Transmit(transmission) = requester
         .service(oer_portable_time::Instant::from_micros(0))
         .unwrap()
@@ -89,18 +103,20 @@ fn peer_accepted_explicit_agreement_is_torn_down_not_installed() {
     requester
         .complete_transmission(
             transmission,
-            true,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
             oer_portable_time::Instant::from_micros(10),
         )
         .unwrap();
 
-    let mut response_parameters = parameters(false);
-    response_parameters.requesting_sta = false;
-    response_parameters.setup_command = IndividualTwtSetupCommand::Accept;
+    let mut response_parameters = parameters(IndividualTwtImplicit::Explicit);
+    response_parameters.request = response_parameters
+        .request
+        .with_requesting_sta(false)
+        .with_setup_command(IndividualTwtSetupCommand::Accept);
     let disposition = requester
         .on_setup_response(IndividualTwtSetup {
-            dialog_token: 1,
-            control: IndividualTwtControl::REQUEST,
+            dialog_token: DialogToken::new(1),
+            control: TwtControlFields::REQUEST,
             parameters: response_parameters,
         })
         .unwrap();
@@ -131,11 +147,11 @@ fn peer_accepted_explicit_agreement_is_torn_down_not_installed() {
 fn agreement(flow: u8, target: u64, interval: u64, duration: u64) -> IndividualTwtAgreement {
     IndividualTwtAgreement {
         flow_id: IndividualTwtFlowId::new(flow).unwrap(),
-        control: IndividualTwtControl::REQUEST,
-        trigger: false,
-        implicit: true,
+        control: TwtControlFields::REQUEST,
+        trigger: oer_protocols_ieee80211_wire::twt::IndividualTwtTrigger::NonTriggerEnabled,
+        implicit: IndividualTwtImplicit::Implicit,
         flow_type: IndividualTwtFlowType::Announced,
-        protection: false,
+        protection: oer_protocols_ieee80211_wire::twt::IndividualTwtProtection::Unprotected,
         target_wake_time: TsfInstant::from_micros(target),
         wake_interval: TsfDuration::from_micros(interval),
         wake_duration: TsfDuration::from_micros(duration),
@@ -253,12 +269,14 @@ fn idle_flow(
 
 #[test]
 fn queue_authority_follows_the_selected_flow_through_transmission() {
-    use oer_portable_time::Clock as _;
+    use oer_portable_clock::Clock as _;
     let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
-    let flow = proposal(true).parameters.flow_id;
+    let flow = proposal(IndividualTwtImplicit::Implicit)
+        .parameters
+        .flow_id();
     idle_flow(&mut requester, flow)
-        .queue_setup(proposal(true), clock.now())
+        .queue_setup(proposal(IndividualTwtImplicit::Implicit), clock.now())
         .unwrap();
     assert!(matches!(
         requester.flow(flow),
@@ -276,7 +294,11 @@ fn queue_authority_follows_the_selected_flow_through_transmission() {
         .advance(oer_portable_time::Duration::from_micros(10))
         .unwrap();
     requester
-        .complete_transmission(transmission, true, clock.now())
+        .complete_transmission(
+            transmission,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+            clock.now(),
+        )
         .unwrap();
     let IndividualTwtFlowAccess::TeardownReady(teardown) = requester.flow(flow) else {
         panic!("completed transmission permits teardown");
@@ -288,7 +310,11 @@ fn queue_authority_follows_the_selected_flow_through_transmission() {
     };
     assert_eq!(transmission.kind, IndividualTwtTxKind::Teardown);
     requester
-        .complete_transmission(transmission, true, clock.now())
+        .complete_transmission(
+            transmission,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+            clock.now(),
+        )
         .unwrap();
     assert!(matches!(
         requester.flow(flow),
@@ -298,39 +324,41 @@ fn queue_authority_follows_the_selected_flow_through_transmission() {
 
 #[test]
 fn a_foreign_proposal_does_not_mutate_either_flow() {
-    use oer_portable_time::Clock as _;
+    use oer_portable_clock::Clock as _;
     let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
-    let proposal = proposal(true);
+    let proposal = proposal(IndividualTwtImplicit::Implicit);
     let selected = IndividualTwtFlowId::new(1).unwrap();
     assert_eq!(
         idle_flow(&mut requester, selected).queue_setup(proposal, clock.now()),
         Err(IndividualTwtRequesterError::ProposalFlowMismatch {
             selected,
-            proposed: proposal.parameters.flow_id,
+            proposed: proposal.parameters.flow_id(),
         })
     );
     assert_eq!(requester.status(selected), IndividualTwtFlowStatus::Idle);
     assert_eq!(
-        requester.status(proposal.parameters.flow_id),
+        requester.status(proposal.parameters.flow_id()),
         IndividualTwtFlowStatus::Idle
     );
 }
 
 #[test]
 fn every_previous_nontransmitting_occupied_phase_still_permits_teardown() {
-    use oer_portable_time::Clock as _;
+    use oer_portable_clock::Clock as _;
     let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
-    let flow = proposal(true).parameters.flow_id;
+    let flow = proposal(IndividualTwtImplicit::Implicit)
+        .parameters
+        .flow_id();
     for phase in [
         FlowPhase::SetupQueued {
-            proposal: proposal(true),
+            proposal: proposal(IndividualTwtImplicit::Implicit),
             attempts_remaining: 2,
             ready_at: clock.now(),
         },
         FlowPhase::AwaitingResponse {
-            proposal: proposal(true),
-            dialog_token: 1,
+            proposal: proposal(IndividualTwtImplicit::Implicit),
+            dialog_token: DialogToken::new(1),
             generation: 1,
             attempts_remaining: 1,
             deadline: clock.now(),
@@ -356,4 +384,160 @@ fn every_previous_nontransmitting_occupied_phase_still_permits_teardown() {
             IndividualTwtFlowStatus::TeardownQueued
         );
     }
+}
+
+/// A transmission of an earlier generation of the flow ends nothing: the
+/// setup and the teardown in flight wait for their own.
+#[test]
+fn a_stale_generation_ends_neither_the_setup_nor_the_teardown_in_flight() {
+    use oer_portable_clock::Clock as _;
+    use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
+    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let mut requester = IndividualTwtRequester::new(CONFIG);
+    let flow = proposal(IndividualTwtImplicit::Implicit)
+        .parameters
+        .flow_id();
+    idle_flow(&mut requester, flow)
+        .queue_setup(proposal(IndividualTwtImplicit::Implicit), clock.now())
+        .unwrap();
+    let IndividualTwtService::Transmit(setup) = requester.service(clock.now()).unwrap() else {
+        panic!("queued setup transmits");
+    };
+    for outcome in [MpduOutcome::Acknowledged, MpduOutcome::Unacknowledged] {
+        let stale = IndividualTwtTransmission {
+            generation: setup.generation.wrapping_add(1),
+            ..setup
+        };
+        assert_eq!(
+            requester.complete_transmission(stale, outcome, clock.now()),
+            Err(IndividualTwtRequesterError::StaleTransmission)
+        );
+        assert!(matches!(
+            requester.flow(flow),
+            IndividualTwtFlowAccess::Transmitting(_)
+        ));
+    }
+    requester
+        .complete_transmission(setup, MpduOutcome::Acknowledged, clock.now())
+        .unwrap();
+    let IndividualTwtFlowAccess::TeardownReady(teardown) = requester.flow(flow) else {
+        panic!("completed transmission permits teardown");
+    };
+    teardown.queue_teardown(clock.now());
+    let IndividualTwtService::Transmit(down) = requester.service(clock.now()).unwrap() else {
+        panic!("queued teardown transmits");
+    };
+    for outcome in [MpduOutcome::Acknowledged, MpduOutcome::Unacknowledged] {
+        let stale = IndividualTwtTransmission {
+            generation: down.generation.wrapping_add(1),
+            ..down
+        };
+        assert_eq!(
+            requester.complete_transmission(stale, outcome, clock.now()),
+            Err(IndividualTwtRequesterError::StaleTransmission)
+        );
+        assert!(matches!(
+            requester.flow(flow),
+            IndividualTwtFlowAccess::Transmitting(_)
+        ));
+    }
+    requester
+        .complete_transmission(down, MpduOutcome::Acknowledged, clock.now())
+        .unwrap();
+    assert!(matches!(
+        requester.flow(flow),
+        IndividualTwtFlowAccess::Idle(_)
+    ));
+}
+
+#[test]
+fn a_reconnect_returns_every_installed_agreement_and_leaves_none() {
+    let mut requester = IndividualTwtRequester::new(CONFIG);
+    let installed = agreement(2, 10_000, 1_024, 256);
+    *IndividualTwtFlowId::new(2)
+        .unwrap()
+        .select_mut(&mut requester.flows) = FlowPhase::Active(installed);
+    requester.next_dialog_token = DialogToken::new(9);
+    let removed = requester.reset_for_reconnect();
+    assert_eq!(removed.iter().flatten().count(), 1);
+    assert!(removed.contains(&Some(installed)));
+    assert_eq!(requester.next_dialog_token, DialogToken::new(1));
+    assert_eq!(
+        requester.status(IndividualTwtFlowId::new(2).unwrap()),
+        IndividualTwtFlowStatus::Idle
+    );
+}
+
+/// A Demand is met only by a response that accepts every requested field
+/// unchanged.
+#[test]
+fn a_demand_is_met_only_by_its_own_parameters() {
+    let demand = proposal(IndividualTwtImplicit::Implicit);
+    let response = |parameters: IndividualTwtParameterSet| IndividualTwtSetup {
+        dialog_token: oer_protocols_ieee80211_wire::management::DialogToken::new(1),
+        control: demand.control,
+        parameters: IndividualTwtParameterSet {
+            request: parameters
+                .request
+                .with_requesting_sta(false)
+                .with_setup_command(IndividualTwtSetupCommand::Accept),
+            ..parameters
+        },
+    };
+    let same = demand.parameters;
+    assert!(demand_response_matches(demand, response(same)));
+    for changed in [
+        IndividualTwtParameterSet {
+            target_wake_time: tsf(10_001),
+            ..same
+        },
+        IndividualTwtParameterSet {
+            nominal_minimum_wake_duration: 2,
+            ..same
+        },
+        IndividualTwtParameterSet {
+            wake_interval_mantissa: 1_025,
+            ..same
+        },
+        IndividualTwtParameterSet {
+            twt_channel: 1,
+            ..same
+        },
+        IndividualTwtParameterSet {
+            request: same.request.with_trigger(true),
+            ..same
+        },
+        IndividualTwtParameterSet {
+            request: same.request.with_implicit(false),
+            ..same
+        },
+    ] {
+        assert!(
+            !demand_response_matches(demand, response(changed)),
+            "{changed:?}"
+        );
+    }
+}
+
+/// A peer's teardown of one flow names that flow's installed agreement, and
+/// a teardown of a flow that is not active names none; neither changes a
+/// flow.
+#[test]
+fn a_teardown_snapshot_names_only_the_installed_agreement_it_ends() {
+    let mut requester = IndividualTwtRequester::new(CONFIG);
+    let installed = agreement(2, 10_000, 1_024, 256);
+    let flow = IndividualTwtFlowId::new(2).unwrap();
+    *flow.select_mut(&mut requester.flows) = FlowPhase::Active(installed);
+
+    let one = requester.installed_for_teardown(IndividualTwtTeardown::one(flow));
+    assert_eq!(*flow.select(&one), Some(installed));
+    assert_eq!(one.iter().flatten().count(), 1);
+
+    let all = requester.installed_for_teardown(IndividualTwtTeardown::all());
+    assert_eq!(all, one);
+
+    let other = IndividualTwtFlowId::new(3).unwrap();
+    let none = requester.installed_for_teardown(IndividualTwtTeardown::one(other));
+    assert!(none.iter().all(Option::is_none));
+    assert_eq!(*flow.select(&requester.flows), FlowPhase::Active(installed));
 }

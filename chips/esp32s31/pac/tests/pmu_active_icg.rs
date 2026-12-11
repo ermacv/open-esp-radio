@@ -1,3 +1,13 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 //! Active modem selection changes its field and preserves the inherited word.
 use oer_chips_esp32s31_pac::{
     instances,
@@ -22,7 +32,7 @@ fn active_icg_selection_preserves_inherited_bits_and_other_words() {
             .expect("host memory holds the PMU owner")
             .modify_hp_active_icg_modem(|w| {
                 w.set_hp_active_dig_icg_modem_code(
-                    hp_active_icg_modem::HpActiveDigIcgModemCode::Active,
+                    hp_active_icg_modem::HpActiveDigIcgModemCode::Active.into(),
                 );
             });
         assert_eq!(memory, expected);

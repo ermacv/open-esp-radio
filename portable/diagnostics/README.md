@@ -2,7 +2,7 @@
 
 `oer-portable-diagnostics` is a portable, chip-independent codec shared by applications,
 HIL images and the host decoder. It has two layers: raw typed records and the
-synchronous line frame used by the pilot apps. It installs no queue, retained
+synchronous line frame the S31 images write. It installs no queue, retained
 storage, transport singleton or trace clock. The platform still owns panic
 capture and retained memory; `platform-runtime::diagnostics::previous_panic` is
 the shared conversion of its unchanged `PanicRecord` to `PreviousPanic`.
@@ -52,9 +52,8 @@ static message is the retained prefix (up to 64 bytes). `None` distinguishes
 a formatted message that was not kept from an empty static message. Platform
 accessors preserve their existing handling of UTF-8 boundaries.
 
-Event payload: `oer_portable_trace::Kind` u16 and two u32 words. Platform event 1,
-channel 0, is the radio adapter's `RadioRoot`; platform event 2, channel 0,
-is `BootSmokePassed` with words `[0, 0]`. No retained trace ring is required.
+Event payload: `oer_portable_trace::Kind` u16 and two u32 words. Platform event 2,
+channel 0, is `BootSmokePassed` with words `[0, 0]`. No retained trace ring is required.
 
 HIL's `oer-protocols-hil-agent` console puts the **same `record::encode` bytes** into its
 own envelope and framing, and the host uses `record::decode` on that payload.
@@ -67,8 +66,11 @@ definition shared with the line console below.
 
 A **note** is a typed HIL diagnostic: a `Topic` and its values, record tag 3.
 Each topic has a constructor on `Note` whose arguments the compiler checks
-(`Note::cca_register(point, register, raw)`), so the firmware never builds
-text. The words are 32-bit values in the topic's field order (a 64-bit value
+(`Note::fatal_fail(hart, reason)`), so the firmware never builds text. The
+topics are the fatal path's (the previous boot's exception, panic, failed
+check, interrupt vector and words, trap vectors and terminal number), the
+stack guard, the runtime's failed boot check and the writer's lost bytes;
+an application's line (`Line`) is the one topic of its own shape. The words are 32-bit values in the topic's field order (a 64-bit value
 is two words, low first), and a name is static text of a variant or register
 (at most 8 words, 6 names, 64 bytes a name and 96 bytes of names in a note).
 Fixed names use `Name<BYTES>`, a transparent static string whose byte budget
@@ -81,22 +83,21 @@ const-checks the sum of its fixed-name budgets against 96 bytes. Terminal
 reason producers return these bounded values, so terminal diagnostics are
 infallible. The decoder continues to borrow and validate arbitrary wire text.
 
-Payload: topic u16, word count u8, name count u8 (top bit: the path
+Payload: topic u16, word count u8, name count u8 (top bit: a line's path
 overflowed), the words, then each name as a length u8 and its bytes. The
-decoder accepts exactly the counts of the topic's layout and, for a topic that
-ends with a path, up to 4 more words and 6 more names.
+decoder accepts exactly the counts of the topic's layout; a line's shape gives
+its own.
 
 `DiagnosticPath` describes a nested error's variants without `core::fmt`: a
 type pushes its variant's name (`&'static str`, from an exhaustive `match`)
 and calls its payload's `push_path`; the numbers a variant carries are
-pushed as words. `DiagPath` keeps 6 names and 4 words (the deepest real chain
-is `Ok(Unavailable(Acquire(TrackingTime(TimeReversed(class)))))` with two
-64-bit numbers); anything beyond is not dropped silently but marked, and the
-host prints `path-truncated`.
+pushed as words. `DiagPath` keeps 6 names and 4 words; anything beyond is not
+dropped silently but marked. A line ends with at most one path, and the host
+prints `line-truncated` when something of it did not fit.
 
 With the `render` feature (host only; firmware never enables it)
 `render::note` prints a note as the text the firmware used to format
-(`OPEN_RADIO_HIL cca-register point=… name=… raw=0x…`; a path prints nested,
+(`fatal terminal hart=1 number=42`; a line's path prints nested,
 `Err(Failed(Run(Port(…))))`, then ` numbers=…`), and `render::Stream` decodes
 and numbers a boot's lines. `emit_note` writes a note as an `OER-DIAG:01`
 line numbered from the boot's one shared sequence, so notes from the ROM and
@@ -110,8 +111,7 @@ damaged or unknown line as an `OER-DIAG-ERROR` line with the raw text.
 `Console` wraps the record codec. It runs only on CPU0 after USB initialization;
 it is not a concurrent task/IRQ logging backend. Its writer is a concrete
 closure which accepts the complete supplied slice or returns an error.
-The root exports `Console`, `PreviousPanic`, `Record` and the line `decode`
-remain available for the pilot's existing callers.
+The root exports `Console`, `PreviousPanic`, `Record` and the line `decode`.
 
 Each frame starts on a fresh line: CR LF, ASCII `OER-DIAG:01`, then lowercase
 hex bytes, and CR LF. Hex escaping keeps embedded NULs and newlines out of the
@@ -131,7 +131,7 @@ sequence gap before that verdict. A partial final record cannot pass.
 `console::decode` (also exported as root `decode`) uses caller-owned scratch
 space, checks version, hex and CRC, then delegates the raw record to
 `record::decode`. Its existing error categories remain unchanged. The host
-owns event interpretation, sequence checking and text rendering. The pilot's
+owns event interpretation, sequence checking and text rendering. The images'
 host is [`cargo fw`](../../tools/image/cli/README.md).
 
 ```console
@@ -139,4 +139,4 @@ cargo test -p oer-portable-diagnostics
 ```
 
 Tests cover the raw codec independently, the line frame, and byte-exact frame
-fixtures from the saved pilot stand logs.
+fixtures from saved stand logs.

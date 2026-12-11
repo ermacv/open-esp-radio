@@ -24,14 +24,6 @@
 //! same header requirements for protected management reception.
 //!
 //! Received frames reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
 use oer_portable_crypto::block::Aes128Engine;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -44,15 +36,15 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 /// The receive state of protected management frames under one pairwise key.
 /// Why a received protected management frame is refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ManagementCcmpReceiveError {
+pub enum ManagementCcmpReceiveError<S> {
     /// The frame failed CCMP.
-    Frame(ManagementCcmpError),
+    Frame(ManagementCcmpError<S>),
     /// The packet number does not exceed the last accepted one.
     Replay,
 }
 
-impl From<ManagementCcmpError> for ManagementCcmpReceiveError {
-    fn from(error: ManagementCcmpError) -> Self {
+impl<S> From<ManagementCcmpError<S>> for ManagementCcmpReceiveError<S> {
+    fn from(error: ManagementCcmpError<S>) -> Self {
         Self::Frame(error)
     }
 }
@@ -85,7 +77,7 @@ impl ManagementCcmpReceiver {
         &mut self,
         engine: &mut E,
         frame: &'a mut [u8],
-    ) -> Result<&'a [u8], ManagementCcmpReceiveError> {
+    ) -> Result<&'a [u8], ManagementCcmpReceiveError<E::Stop>> {
         let frame = ManagementCcmpFrame::parse(frame)?;
         let candidate = self
             .replay

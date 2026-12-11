@@ -1,5 +1,6 @@
 use super::{BssObservation, ScanCompleteness, ScanObservation, ScanTable, best_matching_ssid};
 use oer_portable_time::Instant;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
     scan::{
@@ -51,7 +52,7 @@ fn vacant_scan_slots_never_appear_as_observations() {
     assert_eq!(table.records().count(), 1);
     assert_eq!(
         table.records().next().unwrap().bssid.get(),
-        [2, 0, 0, 0, 0, 2]
+        Eui48::new([2, 0, 0, 0, 0, 2])
     );
 }
 
@@ -114,7 +115,10 @@ fn get_returns_the_record_an_observation_names() {
     else {
         panic!("a second BSSID is inserted");
     };
-    assert_eq!(table.get(index).unwrap().bssid.get(), [2, 0, 0, 0, 0, 1]);
+    assert_eq!(
+        table.get(index).unwrap().bssid.get(),
+        Eui48::new([2, 0, 0, 0, 0, 1])
+    );
     assert_eq!(table.observations().nth(second).unwrap().rssi, Some(-50));
     assert!(table.get(2).is_none());
     assert!(table.get(usize::MAX).is_none());
@@ -132,7 +136,7 @@ fn a_group_bssid_cannot_enter_the_scan_table() {
     frame[16] = 2;
     assert_eq!(
         parse_management(&frame).unwrap().bssid.get(),
-        [2, 2, 3, 4, 5, 6]
+        Eui48::new([2, 2, 3, 4, 5, 6])
     );
 }
 
@@ -163,7 +167,7 @@ fn a_record_keeps_the_time_of_its_latest_observation() {
 fn extracts_default_pe_duration_from_complete_he_operation_ie() {
     assert_eq!(
         he_default_packet_extension_duration(&[255, 4, 36, 0b1010_1100, 0, 0]),
-        Some(4)
+        Some(oer_protocols_ieee80211_wire::he::DefaultPeDuration::Us16)
     );
     assert_eq!(
         he_default_packet_extension_duration(&[255, 4, 35, 4, 0, 0]),
@@ -204,16 +208,19 @@ fn parses_beacon_into_owned_bounded_record() {
     assert_eq!(
         record.bssid,
         oer_protocols_ieee80211_wire::address::Bssid::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new([2, 2, 3, 4, 5, 6])
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 2, 3, 4, 5, 6]))
                 .unwrap()
         )
         .unwrap()
     );
     assert_eq!(record.ds_channel, Some(11));
     assert_eq!(record.timestamp.as_micros(), 0x0123_4567_89ab_cdef);
-    assert_eq!(record.beacon_interval_tu, 100);
-    assert!(record.privacy);
-    assert!(record.rsn);
+    assert_eq!(
+        record.beacon_interval,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100)
+    );
+    assert!(record.privacy());
+    assert!(record.rsn());
 }
 
 /// `rich_frame(8)` with the Order bit set and an HT Control field after the
@@ -230,10 +237,18 @@ fn a_beacon_with_ht_control_parses_its_fixed_fields_after_it() {
     let plain = parse_management(&rich_frame(8)).unwrap();
     let record = parse_management(&ht_control_beacon()).unwrap();
     assert_eq!(record.ssid_bytes(), b"test");
-    assert_eq!(record.beacon_interval_tu, 100);
+    assert_eq!(
+        record.beacon_interval,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100)
+    );
     assert_eq!(record.timestamp.as_micros(), 0x0123_4567_89ab_cdef);
-    assert_eq!(record.capability_info, 0x0011);
-    assert!(!record.information_elements_truncated);
+    assert_eq!(
+        record.capability_info,
+        oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x11, 0x00])
+    );
+    assert!(
+        record.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Complete
+    );
     assert_eq!(record, plain);
 }
 
@@ -281,11 +296,19 @@ fn every_erp_element_of_a_frame_counts_in_either_order_and_without_a_limit() {
     // Use Protection asserted first or last: it counts either way.
     assert_eq!(
         erp_of(&erp_beacon(&[0x02, 0x00])),
-        ErpProtection::new(true, false)
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(false)
+        )
     );
     assert_eq!(
         erp_of(&erp_beacon(&[0x00, 0x02])),
-        ErpProtection::new(true, false)
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(false)
+        )
     );
     // Five clear elements ask for nothing; there is no storage threshold.
     let five_clear = erp_beacon(&[0; 5]);
@@ -303,7 +326,14 @@ fn every_erp_element_of_a_frame_counts_in_either_order_and_without_a_limit() {
     let mut many = [0_u8; 200];
     many[180] = 0x04;
     many[199] = 0x02;
-    assert_eq!(erp_of(&erp_beacon(&many)), ErpProtection::new(true, true));
+    assert_eq!(
+        erp_of(&erp_beacon(&many)),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(true)
+        )
+    );
     // No element asks for nothing.
     assert_eq!(erp_of(&erp_beacon(&[])), ErpProtection::NONE);
 }
@@ -318,7 +348,14 @@ fn damaged_erp_elements_fail_closed() {
         ScanFrame::parse(&odd).unwrap().erp_elements(),
         Err(ErpElementsError::ErpLength)
     );
-    assert_eq!(erp_of(&odd), ErpProtection::new(true, true));
+    assert_eq!(
+        erp_of(&odd),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(true)
+        )
+    );
     // So is an element whose Length runs past the frame.
     let mut overrun = erp_beacon(&[0x00]);
     overrun.extend_from_slice(&[221, 9, 0]);
@@ -326,7 +363,14 @@ fn damaged_erp_elements_fail_closed() {
         ScanFrame::parse(&overrun).unwrap().erp_elements(),
         Err(ErpElementsError::MalformedElements)
     );
-    assert_eq!(erp_of(&overrun), ErpProtection::new(true, true));
+    assert_eq!(
+        erp_of(&overrun),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(true)
+        )
+    );
 }
 
 #[test]
@@ -351,9 +395,19 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
         ScanObservation::Updated { index: 0 }
     );
     let kept = table.observations().next().unwrap();
-    assert!(!kept.record.information_elements_truncated);
+    assert!(
+        kept.record.information_elements
+            == oer_protocols_ieee80211_wire::scan::ElementList::Complete
+    );
     assert_eq!(kept.record.ssid_bytes(), b"ap");
-    assert_eq!(erp(&table), ErpProtection::new(true, true));
+    assert_eq!(
+        erp(&table),
+        ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(true)
+        )
+    );
     // Repeating the damaged frame changes nothing.
     assert_eq!(
         table.observe_management(&damaged, 6, Some(-50), None),
@@ -377,7 +431,11 @@ fn the_scan_table_keeps_the_stations_erp_decision() {
     ));
     assert_eq!(
         table.observations().next().unwrap().erp,
-        oer_protocols_ieee80211_wire::protection::ErpProtection::new(true, false)
+        oer_protocols_ieee80211_wire::protection::ErpProtection::new(
+            oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(false)
+        )
     );
 }
 
@@ -385,7 +443,7 @@ fn the_scan_table_keeps_the_stations_erp_decision() {
 fn ht40_geometry_requires_matching_capability_and_operation() {
     let mut record = ScanRecord::new(
         oer_protocols_ieee80211_wire::address::Bssid::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new([2, 0, 0, 0, 0, 1])
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
         )
         .unwrap(),
@@ -396,29 +454,23 @@ fn ht40_geometry_requires_matching_capability_and_operation() {
     operation[0..4].copy_from_slice(&[61, 22, 6, 0x05]);
     record.set_ht_capability_ie(Some(capability));
     record.set_ht_operation_ie(Some(operation));
-    assert_eq!(
-        record.ht40_secondary_channel(6),
-        Some(HtSecondaryChannel::Above)
-    );
+    assert_eq!(record.secondary_channel(6), Some(HtSecondaryChannel::Above));
     // The operation must name the channel the station takes the BSS to be on.
-    assert_eq!(record.ht40_secondary_channel(7), None);
+    assert_eq!(record.secondary_channel(7), None);
 
     operation[3] = 0x07;
     record.set_ht_operation_ie(Some(operation));
-    assert_eq!(
-        record.ht40_secondary_channel(6),
-        Some(HtSecondaryChannel::Below)
-    );
+    assert_eq!(record.secondary_channel(6), Some(HtSecondaryChannel::Below));
     capability[2] = 0;
     record.set_ht_capability_ie(Some(capability));
-    assert_eq!(record.ht40_secondary_channel(6), None);
+    assert_eq!(record.secondary_channel(6), None);
 }
 
 #[test]
 fn ht_short_guard_intervals_are_read_from_capability_info() {
     let mut record = ScanRecord::new(
         oer_protocols_ieee80211_wire::address::Bssid::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new([2, 0, 0, 0, 0, 1])
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
         )
         .unwrap(),
@@ -533,7 +585,7 @@ fn latest_hidden_beacon_preserves_probe_response_ssid() {
 fn strongest_exact_ssid_ignores_invalid_channel() {
     let mut records = [ScanRecord::new(
         oer_protocols_ieee80211_wire::address::Bssid::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new([2, 0, 0, 0, 0, 1])
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
         )
         .unwrap(),
@@ -640,7 +692,7 @@ fn read_record(record: &ScanRecord) {
     let _ = record.ht_operation_ie_bytes();
     let _ = record.supports_ht_short_guard_interval_20mhz();
     let _ = record.supports_ht_short_guard_interval_40mhz();
-    let _ = record.ht40_secondary_channel(6);
+    let _ = record.secondary_channel(6);
     let _ = record.he_capability_ie_bytes();
     let _ = he_default_packet_extension_duration(record.he_operation_ie_bytes());
     let _ = he_extended_range_single_user_disabled(record.he_operation_ie_bytes());
@@ -740,7 +792,9 @@ fn he_operation_readers_never_panic_on_received_bytes_full() {
 #[test]
 fn a_rich_frame_keeps_every_retained_element() {
     let record = parse_management(&rich_frame(8)).unwrap();
-    assert!(!record.information_elements_truncated);
+    assert!(
+        record.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Complete
+    );
     assert_eq!(record.ds_channel, Some(6));
     assert_eq!(record.supported_rates_bytes().len(), 8);
     assert_eq!(
@@ -756,22 +810,22 @@ fn a_rich_frame_keeps_every_retained_element() {
             .eq([0x02])
     );
     assert!(record.supports_ht_duplicate_mcs32());
-    assert_eq!(
-        record.ht40_secondary_channel(6),
-        Some(HtSecondaryChannel::Above)
-    );
+    assert_eq!(record.secondary_channel(6), Some(HtSecondaryChannel::Above));
     assert_eq!(record.rsn_ie_bytes().len(), 22);
     // Mixed WPA/WPA2 advertisements match no exact mode.
     assert!(!crate::security::matches_security(
         &record,
         oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
     ));
-    assert!(record.legacy_wpa);
+    assert_eq!(
+        record.legacy_wpa,
+        oer_protocols_ieee80211_wire::scan::ElementPresence::Present
+    );
     assert_eq!(record.rsnxe_bytes(), &[244, 1, 0x20]);
     assert_eq!(record.he_capability_ie_bytes().len(), 9);
     assert_eq!(
         he_default_packet_extension_duration(record.he_operation_ie_bytes()),
-        Some(4)
+        Some(oer_protocols_ieee80211_wire::he::DefaultPeDuration::Us16)
     );
     assert_eq!(
         he_extended_range_single_user_disabled(record.he_operation_ie_bytes()),
@@ -787,7 +841,9 @@ fn an_oversized_element_marks_the_record_truncated_and_keeps_the_stored_one() {
     frame.extend_from_slice(&[244, 28]);
     frame.extend_from_slice(&[0; 28]);
     let record = parse_management(&frame).unwrap();
-    assert!(record.information_elements_truncated);
+    assert!(
+        record.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Truncated
+    );
     assert_eq!(record.rsnxe_bytes(), &[244, 1, 0x20]);
 }
 
@@ -836,7 +892,7 @@ fn a_setter_refuses_a_value_longer_than_its_buffer_and_keeps_the_record() {
     let value = [0xa5_u8; 300];
     let empty = ScanRecord::new(
         oer_protocols_ieee80211_wire::address::Bssid::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new([2, 0, 0, 0, 0, 1])
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
         )
         .unwrap(),

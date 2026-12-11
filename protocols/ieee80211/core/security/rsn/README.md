@@ -9,7 +9,7 @@ execute its typed transmit and key-install requests.
 | Module | Responsibility |
 | --- | --- |
 | `akm` | Key descriptor version, PTK expansion and EAPOL-Key MIC of each `oer_protocols_ieee80211_wire::security::rsn::Akm` |
-| `sae` | SAE commit/confirm cryptography, hunting-and-pecking and hash-to-element password elements, the validity of a peer's scalar and element, anti-clogging tokens; the Commit and Confirm body codecs are `oer_protocols_ieee80211_wire::sae` |
+| `sae` | SAE commit/confirm cryptography, hunting-and-pecking and hash-to-element password elements; the Commit and Confirm body codecs are `oer_protocols_ieee80211_wire::sae` |
 | `bip`, `management_ccmp` | BIP IPN allocation and replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
@@ -18,21 +18,32 @@ execute its typed transmit and key-install requests.
 | `frames` | Which EAPOL-Key fields each handshake message sends, the MIC it computes, which elements and KDEs a Key Data carries, and owned security elements; the EAPOL-Key layout and its MIC field, GTK/IGTK KDEs, Key Data elements and padding, SAE element IDs and status codes are `oer-protocols-ieee80211-wire`'s |
 | `state` | Station and authenticator four-way-handshake transitions |
 | `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto::block::Aes128Engine`, lent to each call that needs it, typed key-install requests and their completions, response deadlines |
-| `authenticator` | Access point orchestration: PTK derivation from the association's PMK, Message 2 and 4 MIC verification on the caller's engine, the binding of the station's security IEs and the Message 3 wrap (software AES) and MIC over key data the access point supplies; `authenticator::sae` is the access point's SAE responder |
+| `authenticator` | Access point orchestration: PTK derivation from the association's PMK, Message 2 and 4 MIC verification on the caller's engine, the binding of the station's security IEs and the Message 3 wrap (software AES) and MIC over key data the access point supplies |
 | `pmksa` | The PMKSA cache of both roles: per peer and, for a station, per SSID |
 | `keys`, `retry` | Owned CCMP key installs and event-driven EAPOL retransmission |
 
+The authenticator's Message 3 wrap names its engine (software AES): that
+form is debt by the rule of
+[`docs/architecture.md`, "Ownership"](../../../../../docs/architecture.md#ownership),
+removed when the roles are written (the plan's step "the radio's controller
+and the roles").
+
 `oer-protocols-ieee80211-core-security-cipher` owns CCMP and BIP-CMAC-128 over the
-caller's AES-128 engine, and the software AES-128 block primitive with its
-key-unwrap engine; the CCM, AES-CMAC and RFC 3394 algorithms are
-`oer-portable-crypto`'s. `bip`, `management_ccmp` and the EAPOL-Key MIC of PSK-SHA256
+caller's AES-128 engine and the WPA2 key data's place (`key_data::RsnKeyData`);
+the software AES-128 engine is `oer-portable-aes-software`'s, and the CCM,
+AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto`'s. `bip`, `management_ccmp` and the EAPOL-Key MIC of PSK-SHA256
 and SAE take the same `Aes128Engine` as the unwrap; its refusal is each
 call's typed `Engine` error, never a software fallback. The AAD, nonce and Management MIC element it authenticates
 are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bounded by
 `RSN_KEY_DATA_CAPACITY`. It has no handshake state, replay frontier or clock.
 
 The crate is Apache-2.0: `authenticator/sae.rs` ports the ESP-IDF access
-point's SAE handling (`NOTICE`).
+point's SAE handling (`NOTICE`). The access point's SAE responder is outside
+the build until the access point's role serves SAE: `authenticator/sae.rs`,
+the validity of a station's Commit and the anti-clogging tokens
+(`sae/access_point.rs`) and the wire's received Commit
+(`oer_protocols_ieee80211_wire`'s `sae/access_point.rs`) are kept as files no
+`mod` names.
 
 `PmkDerivation::new` validates and owns the password/SSID; `step` evaluates
 one HMAC-SHA1 and yields the PMK exactly once after 8192 steps (two blocks,
@@ -57,11 +68,11 @@ directly into the zeroizing PTK, and GTK parsing borrows the key-data buffer
 into a zeroizing GTK. Pending actions, PMF reception and retained station
 records use the common owner; adapters and comparisons borrow its bytes.
 This covers those owners, not arbitrary compiler temporaries. The software
-engine's AES-128 key schedule enables RustCrypto's `zeroize` feature and wipes
+engine's (`oer-portable-aes-software`) AES-128 key schedule enables RustCrypto's `zeroize` feature and wipes
 on drop; the CCM and AES-CMAC states erase their chaining values on drop. HMAC and SHA-1/SHA-2
 internal state derived from KCK/PMK material does not wipe on drop; zeroizing
 the input owners does not erase that state. SAE passwords, password elements,
-password tokens, derived keys and comeback-token keys zeroize on drop. Their
+password tokens and derived keys zeroize on drop. Their
 owners do not implement `Copy` or `Clone`, and Debug reveals only a redaction.
 Derived keys expose borrowed bytes through accessors.
 
@@ -86,15 +97,19 @@ recorded M3 regression in `frames/captured_m3.rs` authenticates and unwraps
 a PSK-SHA256 + MFP Message 3 that hostapd sent on a hardware bench. Derived
 KDE cases change only its ID to exercise all four wire values, including zero.
 
-The portable station can retain a completed key installation while waiting for
-M4 delivery. `RsnStaSupplicant` authenticates a repeated M3 before advancing its
-counter. The station retains the installed PTK and processes only changed GTK
-material from a newer M3; an exact repeat produces M4 without an install.
-`RsnStaReady::RetryInstall` carries `RsnStaRetryInstall`, which has no pairwise
-field. `RsnStaSupplicant::on_frame` unwraps an authenticated Message 3's key
-data over the engine it is lent and returns `RsnStaReady`, so callers
-exhaustively handle all remaining work; key data that does not fit or unwrap
-fails the handshake (`RsnStaProcessError::KeyDataTooLong`, `KeyUnwrap`).
+The station's four-way handshake is one machine, `RsnStaHandshake`, a sum by
+phase: no Message 1 yet; keyed by a Message 1's PTK, awaiting Message 3 or
+installing its keys. `RsnStaHandshake::on_eapol` derives the PTK and builds
+Message 2 in the step that takes Message 1, and verifies, unwraps and parses a
+Message 3 in the step that takes it, over the engine it is lent; a refusal
+changes nothing, and key data that does not fit, unwrap or parse ends the
+handshake (`RsnStaEapol::End`). The install request's group half,
+`RsnStaGroupInstall`, has no pairwise field; once installed it leaves
+`RsnStaInstalled`, a proof without a key, which `RsnStaHandshake::complete`
+takes to build Message 4 and become the `RsnConnectedSupplicant`; a refused
+Message 4 MIC is the handshake's end too. The KCK and the KEK never leave the
+machine. While the keys are installed, a repeat of the verified Message 3
+changes nothing; repeats after completion are the connected supplicant's.
 `RsnConnectedSupplicant::on_message3` authenticates exact and newer repeats
 with the retained PTK and produces only M4 or an `RsnGroupKeyFrame`, which
 binds the authenticated M3, including its full ANonce; its GTK/IGTK
@@ -142,33 +157,31 @@ operation boundary; intermediate values never cause a secret-dependent early
 return. Commit secrets retain validated scalar types. Point conversion uses
 `DecompressPoint` and checked field coordinates without the SEC1 tag parser.
 Encoding a commit reconstructs y with a field square root, adding one exponentiation.
-The comeback table selects and updates its slot with `ConditionallySelectable`.
 Tests retain local allowances for assertions and fixture construction. The
 `test-support` feature exposes owned-buffer invalidation only for caller
 regressions; production owners have no such mutator.
 
 The authenticator sends every Message 1 and Message 3, a retransmission
-included, under a new and larger Key Replay Counter taken from its handshake
-state (`state/authenticator.rs::RsnApState::retransmit_message1`,
-`retransmit_message3`); the retry schedule (`retry`) owns only timing and the
-message kind. A counter is never handed out twice, but only a transmission
-whose frame was built (`RsnApState::record_built`) is awaited: a Message 2
-or 4 may answer any of the latest `RSN_AP_REPLAY_WINDOW` built transmissions
-of its step, so a retransmission never invalidates an earlier frame the
-station may have answered, and a frame that failed to build is neither
-awaited nor evicts one; other counters are refused as stale peer input. The window closes when the step completes:
-a later Message 4 neither authorizes nor installs a key again. Message 3
-carries as its Key RSC the packet number the caller names, the last one the
-installed GTK has handed out.
+included, under a new and larger Key Replay Counter its handshake
+(`authenticator.rs::RsnApHandshake`) takes; the retry schedule (`retry`) owns
+only timing and the message kind. A counter is never handed out twice, but
+only a transmission whose frame was built is awaited: a Message 2 or 4 may
+answer any of the latest `RSN_AP_REPLAY_WINDOW` built transmissions of its
+step, so a retransmission never invalidates an earlier frame the station may
+have answered, and a frame that failed to build is neither awaited nor evicts
+one; other counters are refused as stale peer input. The window closes when
+the step completes: a later Message 4 neither authorizes nor installs a key
+again. Message 3 carries as its Key RSC the packet number the caller names,
+the last one the installed GTK has handed out.
 
 ## Known defects
 
 - **SAE H2E ignores the Rejected Groups salt.** `sae.rs::SaeCommit::process`
   always derives the keyseed with a zero salt; `rejected_groups` is only
   parsed. H2E with a rejected group does not interoperate.
-- **The SAE responder can be exhausted with spoofed MACs.**
-  `authenticator/sae.rs::receive_commit` allocates a session before checking
-  status, token or commit; sessions have no expiry or retransmission timer.
-  No access point uses the responder yet.
+- **The SAE responder, outside the build, can be exhausted with spoofed
+  MACs.** `authenticator/sae.rs::receive_commit` allocates a session before
+  checking status, token or commit; sessions have no expiry or
+  retransmission timer.
 - **Non-constant-time comparison** of IGTK material in
   `bip.rs::BipReceiver::rekey`.

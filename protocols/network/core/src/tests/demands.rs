@@ -3,11 +3,12 @@
 //! after every publication moves the sockets' turn.
 
 use super::*;
+use oer_protocols_network_wire::address::Ipv4Address;
 
 /// The walk and the reference over the same state.
 fn same_demands<B: core::fmt::Debug>(stack: &Stack<B>, now: Instant) -> usize {
-    let walked: Vec<_> = stack.demands(now, &()).collect();
-    let chained: Vec<_> = stack.demands_chain(now, &()).collect();
+    let walked: Vec<_> = finite(stack.demands(now, &())).collect();
+    let chained: Vec<_> = finite(stack.demands_chain(now, &())).collect();
     assert_eq!(std::format!("{walked:?}"), std::format!("{chained:?}"));
     walked.len()
 }
@@ -19,7 +20,7 @@ fn the_walk_of_ready_work_lists_what_the_chain_listed() {
         let first = stack.open(5000, best_effort()).unwrap();
         let second = stack.open(5001, best_effort()).unwrap();
         let unknown = Remote {
-            address: [192, 0, 2, 9],
+            address: Ipv4Address::new([192, 0, 2, 9]),
             port: 7,
         };
         for (socket, remote, data) in [
@@ -43,7 +44,9 @@ fn the_walk_of_ready_work_lists_what_the_chain_listed() {
         let mut listed = same_demands(stack, at(1));
         assert!(listed >= 5, "every source has work: {listed}");
         // Each publication moves the sockets' turn and takes one piece away.
+        let mut passes = Passes::default();
         while let Some(demand) = stack.poll_demand(at(1)) {
+            passes.one();
             let _ = stack.transmit(at(1), demand.grant(), unproduced, &());
             listed = same_demands(stack, at(1));
         }

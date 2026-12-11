@@ -1,17 +1,15 @@
-//! Monitor admission and channel policy above the lower-MAC monitor tap.
+//! Monitor admission above the lower-MAC monitor tap.
 //!
 //! The tap publishes every frame at its point of the receive path; these
-//! values select which frames a monitor keeps and which channels it visits.
+//! values select which frames a monitor keeps.
 
-use core::{fmt, num::NonZeroU16};
-
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     MonitorFrame, MonitorInjectionChannelBinding, MonitorInjectionRate, MonitorInjectionRequest,
     RxEvidence,
 };
 pub use oer_protocols_ieee80211_wire::monitor_injection::MonitorInjectionFrameError;
 use oer_protocols_ieee80211_wire::{
-    channel::Ghz2_4Channel,
     frame::{AddressFields, FrameControlFields, FrameType},
     monitor_injection::MonitorInjectionMpdu,
 };
@@ -25,158 +23,6 @@ pub fn stored_injection_request(
 ) -> Result<MonitorInjectionRequest<'_>, MonitorInjectionFrameError> {
     MonitorInjectionMpdu::from_no_fcs(mpdu)
         .map(|mpdu| MonitorInjectionRequest::new(binding, rate, mpdu))
-}
-
-/// Maximum number of ordered 2.4-GHz channels in one monitor hopping cycle.
-///
-/// This is a bounded product policy, not a claim that fourteen entries exhaust
-/// every valid 20/40-MHz channel geometry. Each retained entry carries the
-/// complete validated [`Ghz2_4Channel`], including its width relationship.
-pub const MONITOR_CHANNEL_SEQUENCE_CAPACITY: usize = 14;
-
-/// Allocation-free ordered channel cycle with one nonzero dwell per channel.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MonitorChannelSequence {
-    channels: [Ghz2_4Channel; MONITOR_CHANNEL_SEQUENCE_CAPACITY],
-    length: u8,
-    dwell_millis: NonZeroU16,
-}
-
-impl MonitorChannelSequence {
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
-    pub fn new(
-        channels: &[Ghz2_4Channel],
-        dwell_millis: NonZeroU16,
-    ) -> Result<Self, MonitorChannelSequenceError> {
-        let Some(&first) = channels.first() else {
-            return Err(MonitorChannelSequenceError::Empty);
-        };
-        if channels.len() > MONITOR_CHANNEL_SEQUENCE_CAPACITY {
-            return Err(MonitorChannelSequenceError::TooMany {
-                requested: channels.len(),
-                capacity: MONITOR_CHANNEL_SEQUENCE_CAPACITY,
-            });
-        }
-        for (index, &channel) in channels.iter().enumerate() {
-            if channels
-                .iter()
-                .take(index)
-                .any(|earlier| *earlier == channel)
-            {
-                return Err(MonitorChannelSequenceError::Duplicate(channel));
-            }
-        }
-        let mut stored = [first; MONITOR_CHANNEL_SEQUENCE_CAPACITY];
-        for (slot, &channel) in stored.iter_mut().zip(channels) {
-            *slot = channel;
-        }
-        Ok(Self {
-            channels: stored,
-            length: channels.len() as u8,
-            dwell_millis,
-        })
-    }
-
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
-    pub fn channels(&self) -> &[Ghz2_4Channel] {
-        self.channels
-            .get(..usize::from(self.length))
-            .unwrap_or_default()
-    }
-
-    pub const fn len(self) -> u8 {
-        self.length
-    }
-
-    pub const fn is_empty(self) -> bool {
-        self.length == 0
-    }
-
-    pub const fn first(self) -> Ghz2_4Channel {
-        self.channels[0]
-    }
-
-    pub const fn dwell(self) -> NonZeroU16 {
-        self.dwell_millis
-    }
-
-    pub const fn dwell_millis(self) -> u16 {
-        self.dwell_millis.get()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MonitorChannelSequenceError {
-    Empty,
-    TooMany { requested: usize, capacity: usize },
-    Duplicate(Ghz2_4Channel),
-}
-
-impl fmt::Display for MonitorChannelSequenceError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Empty => formatter.write_str("a monitor hopping cycle cannot be empty"),
-            Self::TooMany {
-                requested,
-                capacity,
-            } => write!(
-                formatter,
-                "monitor hopping requested {requested} channels but capacity is {capacity}"
-            ),
-            Self::Duplicate(channel) => {
-                write!(formatter, "monitor hopping repeats channel {channel:?}")
-            }
-        }
-    }
-}
-
-impl core::error::Error for MonitorChannelSequenceError {}
-
-/// Physical-channel policy for one exclusive standalone monitor role.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MonitorChannelPolicy {
-    /// Preserve the historical behavior: capture on one channel until stop.
-    Fixed(Ghz2_4Channel),
-    /// Repeatedly traverse one bounded ordered cycle.
-    Hopping(MonitorChannelSequence),
-}
-
-impl MonitorChannelPolicy {
-    pub const fn fixed(channel: Ghz2_4Channel) -> Self {
-        Self::Fixed(channel)
-    }
-
-    pub const fn hopping(sequence: MonitorChannelSequence) -> Self {
-        Self::Hopping(sequence)
-    }
-
-    pub const fn initial_channel(self) -> Ghz2_4Channel {
-        match self {
-            Self::Fixed(channel) => channel,
-            Self::Hopping(sequence) => sequence.first(),
-        }
-    }
-
-    pub const fn hopping_sequence(self) -> Option<MonitorChannelSequence> {
-        match self {
-            Self::Fixed(_) => None,
-            Self::Hopping(sequence) => Some(sequence),
-        }
-    }
 }
 
 /// IEEE 802.11 frame class used by the bounded monitor filter.
@@ -221,16 +67,34 @@ impl MonitorFrameTypeMask {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorFilter {
     frame_types: MonitorFrameTypeMask,
-    minimum_rssi_dbm: Option<i8>,
-    any_address: Option<[u8; 6]>,
+    minimum_rssi: RssiFloor,
+    address: AddressMatch,
+}
+
+/// The RSSI a monitored frame must reach.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RssiFloor {
+    /// Any frame, with or without RSSI evidence.
+    Any,
+    /// A frame whose RSSI is observed and at least this many dBm.
+    AtLeast(oer_protocols_ieee80211_wire::power::Dbm),
+}
+
+/// The address a monitored frame must hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AddressMatch {
+    /// Any frame.
+    Any,
+    /// A frame one of whose address fields is this address.
+    Exactly(Eui48),
 }
 
 impl MonitorFilter {
     pub const fn all() -> Self {
         Self {
             frame_types: MonitorFrameTypeMask::ALL,
-            minimum_rssi_dbm: None,
-            any_address: None,
+            minimum_rssi: RssiFloor::Any,
+            address: AddressMatch::Any,
         }
     }
 
@@ -239,13 +103,13 @@ impl MonitorFilter {
         self
     }
 
-    pub const fn minimum_rssi_dbm(mut self, minimum_rssi_dbm: i8) -> Self {
-        self.minimum_rssi_dbm = Some(minimum_rssi_dbm);
+    pub const fn minimum_rssi(mut self, minimum: oer_protocols_ieee80211_wire::power::Dbm) -> Self {
+        self.minimum_rssi = RssiFloor::AtLeast(minimum);
         self
     }
 
-    pub const fn any_address(mut self, address: [u8; 6]) -> Self {
-        self.any_address = Some(address);
+    pub const fn any_address(mut self, address: Eui48) -> Self {
+        self.address = AddressMatch::Exactly(address);
         self
     }
 
@@ -253,12 +117,12 @@ impl MonitorFilter {
         self.frame_types
     }
 
-    pub const fn selected_minimum_rssi_dbm(self) -> Option<i8> {
-        self.minimum_rssi_dbm
+    pub const fn selected_minimum_rssi(self) -> RssiFloor {
+        self.minimum_rssi
     }
 
-    pub const fn selected_any_address(self) -> Option<[u8; 6]> {
-        self.any_address
+    pub const fn selected_address(self) -> AddressMatch {
+        self.address
     }
 
     pub fn accepts<Rate>(self, frame: &MonitorFrame<'_, Rate>) -> bool {
@@ -269,7 +133,7 @@ impl MonitorFilter {
         if !self.frame_types.contains(frame_type) {
             return false;
         }
-        if let Some(minimum) = self.minimum_rssi_dbm {
+        if let RssiFloor::AtLeast(minimum) = self.minimum_rssi {
             let observed = match frame.metadata.rssi_dbm {
                 RxEvidence::HardwareObserved(value) | RxEvidence::ProtocolValidated(value) => value,
                 RxEvidence::Unavailable => return false,
@@ -278,8 +142,10 @@ impl MonitorFilter {
                 return false;
             }
         }
-        self.any_address
-            .is_none_or(|address| frame_contains_address(frame.bytes, address))
+        match self.address {
+            AddressMatch::Any => true,
+            AddressMatch::Exactly(address) => frame_contains_address(frame.bytes, address),
+        }
     }
 }
 
@@ -301,13 +167,13 @@ fn frame_type(control: FrameControlFields) -> MonitorFrameType {
         FrameType::Management => MonitorFrameType::Management,
         FrameType::Control => MonitorFrameType::Control,
         FrameType::Data => MonitorFrameType::Data,
-        FrameType::Extension | FrameType::Reserved(_) => MonitorFrameType::Extension,
+        FrameType::Extension => MonitorFrameType::Extension,
     }
 }
 
 /// Whether `address` is one of the addresses the frame holds; a frame whose
 /// address fields cannot be read holds none.
-fn frame_contains_address(bytes: &[u8], address: [u8; 6]) -> bool {
+fn frame_contains_address(bytes: &[u8], address: Eui48) -> bool {
     AddressFields::parse(bytes).is_ok_and(|fields| fields.addresses().any(|held| held == address))
 }
 

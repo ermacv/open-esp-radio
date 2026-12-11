@@ -1,15 +1,5 @@
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
-)]
 
 //! Electrical and memory configuration for ESP32-S31-Function-CoreBoard-1.
 //!
@@ -54,12 +44,11 @@ pub const fn wifi_power_limits(
 /// handoff adopts it:
 ///
 /// ```ignore
-/// let ready = match oer_chips_family_platform_runtime::adoption::run::<oer_chips_esp32s31_platform_runtime::Esp32s31, _, _>(
+/// let ready = match oer_chips_family_platform_runtime::adoption::run::<oer_chips_esp32s31_platform_runtime::Esp32s31, _, _, _>(
 ///     handoff,
 ///     root.into_runtime(),
-///     INTERRUPT_TABLE,
+///     InterruptTable,
 ///     BootstrapPsram,
-///     oer_chips_esp32s31_platform_runtime::phy_fault::report_previous,
 ///     core::convert::identity,
 /// ) {
 ///     Ok(adopted) => adopted,
@@ -87,7 +76,7 @@ impl PsramMapping {
     }
 }
 
-#[allow(unsafe_code, reason = "adopting the bootstrap's PSRAM mapping")]
+#[expect(unsafe_code, reason = "adopting the bootstrap's PSRAM mapping")]
 // SAFETY: `adopt` writes no register: it records the window the bootstrap
 // mapped and leaves PSRAM, the MMU and interrupts as it found them.
 unsafe impl oer_chips_family_platform_layout::handoff::AdoptsBootstrapMapping for BootstrapPsram {

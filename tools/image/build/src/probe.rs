@@ -1,5 +1,5 @@
-//! The probe images of the vendor comparison: the packages of
-//! `hil/probes/`, built with `cfg(oer_probe)`.
+//! The probe images: the packages of `hil/probes/`, built with
+//! `cfg(oer_probe)`.
 //!
 //! Only this build sets `cfg(oer_probe)`, only for a verification package,
 //! and in its own target directory (`target/fw-probe`), so the production
@@ -9,8 +9,9 @@
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
-    process::Command,
 };
+
+use oer_tools_os_process::{Parent, Program};
 
 use crate::{Result, strict};
 
@@ -47,12 +48,12 @@ pub fn chip_of<'a>(package: &str, chips: &'a [String]) -> Result<&'a str> {
 /// after the image compiler's flags, in the probe target directory.
 /// Refuses a command without the checked image compiler flags.
 pub fn command(
-    mut command: Command,
+    mut command: Program,
     root: &Path,
     package: &str,
     rust_target: &str,
     jobs: Option<usize>,
-) -> Result<Command> {
+) -> Result<Program> {
     let existing = command
         .get_envs()
         .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
@@ -110,32 +111,38 @@ pub fn image(root: &Path, package: &str, rust_target: &str) -> PathBuf {
 ///
 /// `package` is not a verification package of a supported chip, or the
 /// build failed.
-pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
-    let chips: Vec<String> = oer_tools_chip_profile::Profile::all(root)?
-        .into_iter()
-        .map(|profile| profile.facts.id)
-        .collect();
+pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
+    let chips: Vec<String> =
+        oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, root)?
+            .into_iter()
+            .map(|profile| profile.facts.id)
+            .collect();
     let chip = chip_of(package, &chips)?;
-    let profile = oer_tools_chip_profile::Profile::load(root, chip)?;
+    let profile = oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, chip)?;
     let analysis = analysis(
         root,
         package,
         &profile,
-        &crate::manifest::workspace_metadata(root)?,
+        &crate::manifest::workspace_metadata(parent, root)?,
     )?;
     // The stacks of the harts the probe declares, as an image's: the build
     // script and the image linker size them alike.
-    let policy =
-        oer_tools_chip_profile::policy::StackPolicy::load(&root.join(&analysis.stack_policy))?
-            .for_image(&analysis.harts)?;
+    let policy = oer_tools_chip_profile::policy::StackPolicy::load(
+        &oer_tools_os_durable::Host,
+        &root.join(&analysis.stack_policy),
+    )?
+    .for_image(&analysis.harts)?
+    .with_image_irq_stack_margin(analysis.irq_stack_margin_percent)
+    .with_image_irq_stack_guard(analysis.irq_stack_guard);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
-    let _cache = crate::compiler::lock_compile_cache(&cache)?;
+    let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
     let output = root.join("target/fw/probes").join(package);
     std::fs::create_dir_all(&output)?;
     // The image compiler of the chip, as every image build of it applies it.
-    let mut cargo = crate::cargo::command();
+    let mut cargo = crate::cargo::command(parent);
     crate::compiler::configure(
+        parent,
         &mut cargo,
         &crate::compiler::ImageCompiler {
             root,
@@ -148,28 +155,41 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
         },
     )?;
     cargo.env(crate::compiler::ZEROED_INPUTS_ENV, profile.zeroed_inputs());
-    let specification = strict::configure(&mut cargo, &analysis, &output, true)?;
+    let specification = strict::configure(
+        &oer_tools_os_durable::Host,
+        &mut cargo,
+        &analysis,
+        &output,
+        true,
+    )?;
     let mut cargo = command(cargo, root, package, target, jobs)?;
     let images = RefCell::new(Vec::new());
     let values = RefCell::new(crate::large_values::Report::new(policy.max_move_bytes));
-    let log = crate::BuildLog::create(&output.join("build.log"))?;
+    let log = crate::BuildLog::create(
+        parent,
+        &oer_tools_os_durable::Host,
+        &output.join("build.log"),
+    )?;
     strict::build_with_retry(
         |invalidate| {
             if invalidate {
-                let status = crate::cargo::command()
-                    .current_dir(root)
-                    .args([
-                        "clean",
-                        "--locked",
-                        "--profile",
-                        PROFILE,
-                        "--target",
-                        target,
-                        "-p",
-                        package,
-                    ])
-                    .env("CARGO_TARGET_DIR", &cache)
-                    .status()?;
+                let status = oer_tools_os_process::owned::Child::spawn(
+                    parent,
+                    crate::cargo::command(parent)
+                        .current_dir(root)
+                        .args([
+                            "clean",
+                            "--locked",
+                            "--profile",
+                            PROFILE,
+                            "--target",
+                            target,
+                            "-p",
+                            package,
+                        ])
+                        .env("CARGO_TARGET_DIR", &cache),
+                )?
+                .wait()?;
                 if !status.success() {
                     return Err(
                         format!("invalidate probe link -p {package} failed ({status})").into(),
@@ -177,7 +197,17 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
                 }
             }
             *values.borrow_mut() = crate::large_values::build(
-                &mut cargo, &log, root, &cache, target, PROFILE, "probe", &output,
+                parent,
+                &mut cargo,
+                &log,
+                &crate::large_values::CargoBuild {
+                    root,
+                    cache: &cache,
+                    target,
+                    profile: PROFILE,
+                },
+                "probe",
+                &output,
             )?;
             *images.borrow_mut() = linked_images(&std::fs::read(
                 output.join("probe-compiler-artifacts.jsonl"),
@@ -186,6 +216,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
         },
         || {
             runtime_links_match(
+                &oer_tools_os_durable::Host,
                 &images.borrow(),
                 &output,
                 &specification,
@@ -199,6 +230,12 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
     for elf in images.borrow().iter() {
         let name = elf.file_name().ok_or("probe executable has no file name")?;
         if let Err(error) = oer_tools_image_checks::stack::reachability::probe(
+            parent,
+            oer_tools_image_checks::stack::Environment {
+                clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
+                    as std::rc::Rc<dyn oer_portable_clock::Clock>),
+                fs: &oer_tools_os_durable::Host,
+            },
             root,
             &profile,
             &policy,
@@ -211,29 +248,51 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
             );
         }
     }
+    cache_lock.release()?;
     Ok(image(root, package, target))
 }
 
 /// Cargo reports executables for both newly linked and Fresh binaries.
 /// The image linker's analysis specification of the probe `package` of
 /// `profile`'s chip, from the workspace `metadata`: a diagnostic image, whose
-/// used harts keep the contract maximum, running the harts it declares like
-/// an image does, so a secondary it launches links its launch template's
-/// stacks.
+/// interrupt stacks are sized as an image's (a proven bound, else the size
+/// it declares), running the harts it declares like an image does, so a
+/// secondary it launches links its launch template's stacks.
 fn analysis(
     root: &Path,
     package: &str,
     profile: &oer_tools_chip_profile::Profile,
     metadata: &serde_json::Value,
 ) -> Result<oer_tools_image_checks::linker::strict::Spec> {
+    no_proven_task_stack(metadata, package)?;
+    let irq_stacks = crate::irq_stack::of_metadata(metadata, package, profile)?;
     Ok(oer_tools_image_checks::linker::strict::Spec {
         root: root.to_owned(),
         chip: profile.facts.id.clone(),
         stack_policy: profile.stack_policy(),
-        diagnostic: true,
         task_stack_proven: false,
         harts: crate::harts::of_metadata(metadata, package, profile)?,
+        irq_stacks: irq_stacks.declared,
+        irq_stack_margin_percent: irq_stacks.margin_percent,
+        irq_stack_guard: irq_stacks.guard,
+        // A probe's task stacks are never declared proven: its reserve is the
+        // policy's.
+        task_stack_reserve_bytes: None,
+        hot: crate::hot::of_metadata(metadata, package)?,
     })
+}
+
+/// A probe build proves no task stack: a manifest that declares one proven
+/// is refused, naming the build that proves it.
+fn no_proven_task_stack(metadata: &serde_json::Value, package: &str) -> Result<()> {
+    if crate::task_stack::of_metadata(metadata, package)?.proven {
+        return Err(format!(
+            "{package} declares `task-stack = \"proven\"`, which `cargo fw probe` does not \
+             prove: `cargo fw build` proves it"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn linked_images(messages: &[u8]) -> Result<Vec<PathBuf>> {
@@ -257,19 +316,22 @@ fn linked_images(messages: &[u8]) -> Result<Vec<PathBuf>> {
     Ok(images)
 }
 
+/// Whether every runtime image of `images` in `fs` keeps the link its
+/// placement record in `output` names (`strict::restore_if_matching`).
 fn runtime_links_match(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     images: &[PathBuf],
     output: &Path,
     specification: &Path,
     linker: &Path,
 ) -> Result<bool> {
     for image in images {
-        let bytes = std::fs::read(image)?;
+        let bytes = fs.read(image)?;
         let elf = oer_tools_analysis_elf::Elf::parse(&bytes)?;
         // The runtime script defines this boundary. The package's other
         // binary uses a standalone script and writes no placement record.
         if elf.symbol("__runtime_image_start").is_some()
-            && !strict::restore_if_matching(output, output, image, specification, linker)?
+            && !strict::restore_if_matching(fs, output, None, image, specification, linker)?
         {
             return Ok(false);
         }
@@ -281,6 +343,26 @@ fn runtime_links_match(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_probe_that_declares_a_proven_task_stack_is_refused_naming_cargo_fw_build() {
+        let metadata = |open_radio: serde_json::Value| {
+            serde_json::json!({ "packages": [
+                { "name": "probe", "metadata": { "open-radio": open_radio } },
+            ] })
+        };
+        let error = no_proven_task_stack(
+            &metadata(serde_json::json!({ "task-stack": "proven" })),
+            "probe",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("cargo fw build"), "{error}");
+        assert!(
+            no_proven_task_stack(&metadata(serde_json::json!({ "harts": ["boot"] })), "probe")
+                .is_ok()
+        );
+    }
+
     fn chips() -> Vec<String> {
         vec!["esp32s31".into(), "esp32x9".into()]
     }
@@ -289,7 +371,7 @@ mod tests {
     fn only_a_verification_package_of_a_known_chip_is_a_probe() {
         let chips = chips();
         assert_eq!(
-            chip_of("oer-hil-probes-esp32s31-radio", &chips).unwrap(),
+            chip_of("oer-hil-probes-esp32s31-rx-ring", &chips).unwrap(),
             "esp32s31"
         );
         assert_eq!(
@@ -303,16 +385,21 @@ mod tests {
 
     #[test]
     fn a_probe_that_launches_hart_1_links_hart_1s_stacks() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new("/repository");
         let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+        let fs = oer_tools_os_durable::Memory::new();
+        fs.put(
+            &root.join(profile.stack_policy()),
+            include_bytes!("../../../../chips/esp32s31/facts/stack.toml"),
+        )
+        .unwrap();
         let metadata = serde_json::json!({"packages": [
             {"name": "two-harts", "metadata": {"open-radio": {"harts": ["boot", 1]}}},
             {"name": "boot-hart", "metadata": null},
         ]});
         let policy = |package: &str| {
-            let spec = analysis(&root, package, &profile, &metadata).unwrap();
-            assert!(spec.diagnostic);
-            oer_tools_chip_profile::policy::StackPolicy::load(&root.join(&spec.stack_policy))
+            let spec = analysis(root, package, &profile, &metadata).unwrap();
+            oer_tools_chip_profile::policy::StackPolicy::load(&fs, &root.join(&spec.stack_policy))
                 .unwrap()
                 .for_image(&spec.harts)
                 .unwrap()
@@ -341,10 +428,17 @@ mod tests {
     #[test]
     fn a_probe_build_adds_the_cfg_in_its_own_target_directory() {
         let root = Path::new("/checkout");
-        let mut compiler = Command::new("cargo");
+        let mut compiler = Program::new("cargo");
         let pinned = "-Zmerge-functions=disabled\x1f-Cllvm-args=-enable-machine-outliner=never\x1f-C\x1flinker=image-linker";
         compiler.env("CARGO_ENCODED_RUSTFLAGS", pinned);
-        let command = command(compiler, root, "oer-hil-probes-esp32s31-radio", "rv", None).unwrap();
+        let command = command(
+            compiler,
+            root,
+            "oer-hil-probes-esp32s31-rx-ring",
+            "rv",
+            None,
+        )
+        .unwrap();
         let env: Vec<_> = command.get_envs().collect();
         assert!(env.contains(&(
             std::ffi::OsStr::new("CARGO_TARGET_DIR"),
@@ -358,7 +452,7 @@ mod tests {
         // The image compiler's flags stay; the probe cfg follows them.
         assert_eq!(flags, format!("{pinned}\x1f--cfg\x1f{PROBE_CFG}").as_str());
         assert!(env.contains(&(std::ffi::OsStr::new("RUSTFLAGS"), None)));
-        assert!(super::command(Command::new("cargo"), root, "probe", "rv", None).is_err());
+        assert!(super::command(Program::new("cargo"), root, "probe", "rv", None).is_err());
     }
 
     #[test]
@@ -370,8 +464,8 @@ mod tests {
         };
         use oer_tools_image_checks::linker::strict::{FRAGMENT, Fingerprint, PLACEMENT, Placement};
 
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+        let fs = oer_tools_os_durable::Memory::new();
+        let root = Path::new("/probes");
         let ordinary = root.join("probe");
         let runtime = root.join("probe-dma");
         let make_elf = |symbol: &str, value: u8| {
@@ -391,47 +485,37 @@ mod tests {
             });
             object.write().unwrap()
         };
-        std::fs::write(&ordinary, make_elf("ordinary_entry", 0)).unwrap();
-        std::fs::write(&runtime, make_elf("__runtime_image_start", 0)).unwrap();
+        fs.put(&ordinary, &make_elf("ordinary_entry", 0)).unwrap();
+        fs.put(&runtime, &make_elf("__runtime_image_start", 0))
+            .unwrap();
         let specification = root.join("image-linker.toml");
         let linker = root.join("linker");
         for path in [&specification, &linker] {
-            std::fs::write(path, b"analysis").unwrap();
+            fs.put(path, b"analysis").unwrap();
         }
+        let matches = |images: &[PathBuf]| {
+            runtime_links_match(&fs, images, root, &specification, &linker).unwrap()
+        };
         // A standalone bin needs no record, but a reused runtime without
         // one must invalidate the package instead of passing unexamined.
-        assert!(
-            runtime_links_match(
-                std::slice::from_ref(&ordinary),
-                root,
-                &specification,
-                &linker
-            )
-            .unwrap()
-        );
-        assert!(
-            !runtime_links_match(
-                std::slice::from_ref(&runtime),
-                root,
-                &specification,
-                &linker
-            )
-            .unwrap()
-        );
+        assert!(matches(std::slice::from_ref(&ordinary)));
+        assert!(!matches(std::slice::from_ref(&runtime)));
+        let digest = |path: &Path| oer_tools_os_durable::sha256_file(&fs, path).unwrap();
         let placement = Placement {
             fingerprint: Some(Fingerprint {
-                elf_sha256: oer_tools_os_durable::sha256_file(&runtime).unwrap(),
-                linker_sha256: oer_tools_os_durable::sha256_file(&linker).unwrap(),
-                inputs: [(
-                    specification.clone(),
-                    oer_tools_os_durable::sha256_file(&specification).unwrap(),
-                )]
-                .into(),
+                elf_sha256: digest(&runtime),
+                linker_sha256: digest(&linker),
+                inputs: [(specification.clone(), digest(&specification))].into(),
             }),
             ..Placement::default()
         };
-        std::fs::write(root.join(PLACEMENT), toml::to_string(&placement).unwrap()).unwrap();
-        std::fs::write(root.join(FRAGMENT), placement.fragment()).unwrap();
+        fs.put(
+            &root.join(PLACEMENT),
+            toml::to_string(&placement).unwrap().as_bytes(),
+        )
+        .unwrap();
+        fs.put(&root.join(FRAGMENT), placement.fragment().as_bytes())
+            .unwrap();
         for fresh in [false, true] {
             let messages = [
                 serde_json::json!({"reason":"compiler-artifact", "executable":null}),
@@ -441,10 +525,12 @@ mod tests {
             ].map(|message| message.to_string()).join("\n");
             let images = linked_images(messages.as_bytes()).unwrap();
             assert_eq!(images, [ordinary.clone(), runtime.clone()]);
-            assert!(runtime_links_match(&images, root, &specification, &linker).unwrap());
-            std::fs::write(&runtime, make_elf("__runtime_image_start", 1)).unwrap();
-            assert!(!runtime_links_match(&images, root, &specification, &linker).unwrap());
-            std::fs::write(&runtime, make_elf("__runtime_image_start", 0)).unwrap();
+            assert!(matches(&images));
+            fs.put(&runtime, &make_elf("__runtime_image_start", 1))
+                .unwrap();
+            assert!(!matches(&images));
+            fs.put(&runtime, &make_elf("__runtime_image_start", 0))
+                .unwrap();
         }
         assert!(linked_images(b"{\"reason\":\"build-finished\"}\n").is_err());
         assert!(linked_images(b"invalid JSON\n").is_err());

@@ -3,10 +3,15 @@
 
 #![forbid(unsafe_code)]
 
-use crate::layouts::PhyFrequencyMemoryWordWord;
+use crate::layouts::{
+    PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
+    PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
+};
 use crate::radio::phy::registers::{FrequencyRegisters, PhyPlacement};
-use oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam;
-use oer_portable_mmio::{Bits, Index, Placement};
+use crate::radio::phy::residue_of_four;
+use oer_chips_esp32s31_pac::Bits;
+use oer_portable_bounded::Index;
+use {oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam, oer_portable_mmio::Placement};
 
 /// Capture admission and the exact fields changed by ownership and read selection.
 pub fn capture_read_configuration<P: PhyPlacement>(
@@ -34,7 +39,7 @@ pub fn restore_read_configuration<P: PhyPlacement>(
     frequency.fe.modify_frequency_control(|w| {
         w.set_memory_address_low(saved.control.memory_address_low())
             .set_memory_address_high(saved.control.memory_address_high())
-            .set_hardware_frequency_disable(saved.control.hardware_frequency_disable_variant());
+            .set_hardware_frequency_disable(saved.control.hardware_frequency_disable());
     });
 }
 
@@ -85,14 +90,18 @@ pub fn observe<P: PhyPlacement>(frequency: &FrequencyRegisters<P>) -> Option<sup
     })
 }
 
-/// Corrected capacitor word, retaining the ROM's signed spill into the mode.
-///
-/// SOURCE: ROM_REV0_PHY_FREQUENCY_PACKING. The word keeps bits 15 and 13:8
-/// of `raw`, takes the adjusted code's low byte, and places the adjusted
-/// code sign-extended and shifted right by eight at bit 14 and up.
-pub const fn frequency_cap_correction_word(raw: u32, adjusted: u16) -> u32 {
-    let signed_code = adjusted as i16 as i32 as u32;
-    (raw & 0x0000_bf00) | (adjusted as u8 as u32) | ((signed_code >> 8) << 14)
+/// The payload of one frequency-memory write: one of the words
+/// `FREQUENCY_MEMORY_DATA.DATA` carries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrequencyMemoryPayload {
+    /// A record's capacitor and SDM low word.
+    CapAndSdm(PhyFrequencyMemoryRecordCapAndSdm),
+    /// A record's SDM high word.
+    SdmHigh(PhyFrequencyMemoryRecordSdmHigh),
+    /// A record's crystal-duty word.
+    XtalDuty(PhyFrequencyMemoryRecordXtalDuty),
+    /// A frequency-I2C command.
+    I2cCommand(PhyFrequencyI2cCommandCommand),
 }
 
 /// Semantic PHY-I2C number-address sequence consumed by
@@ -124,41 +133,87 @@ impl PhyFrequencyI2cNumberAddresses {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ChannelCbwFields {
-    pub(crate) tx_offset: u8,
-    pub(crate) control_0: u8,
-    pub(crate) control_1_high: u8,
-    pub(crate) control_1_low: u8,
+    pub(crate) tx_offset: Bits<4>,
+    pub(crate) control_0: Bits<2>,
+    pub(crate) control_1_high: Bits<3>,
+    pub(crate) control_1_low: Bits<2>,
 }
 
-pub(crate) const fn bss_tx_offset(cbw: u8) -> u8 {
-    if cbw == 2 {
-        2
-    } else if cbw == 3 {
-        1
-    } else {
-        0
+/// `value` modulo eight, the three-bit field's value.
+const fn residue_of_eight(value: u8) -> Bits<3> {
+    match value % 8 {
+        0 => Bits::constant::<0>(),
+        1 => Bits::constant::<1>(),
+        2 => Bits::constant::<2>(),
+        3 => Bits::constant::<3>(),
+        4 => Bits::constant::<4>(),
+        5 => Bits::constant::<5>(),
+        6 => Bits::constant::<6>(),
+        _ => Bits::constant::<7>(),
     }
 }
 
-pub(crate) const fn channel_cbw_fields(cbw: u32) -> ChannelCbwFields {
+/// `value` modulo sixteen, the four-bit field's value.
+const fn residue_of_sixteen(value: u8) -> Bits<4> {
+    match value % 16 {
+        0 => Bits::constant::<0>(),
+        1 => Bits::constant::<1>(),
+        2 => Bits::constant::<2>(),
+        3 => Bits::constant::<3>(),
+        4 => Bits::constant::<4>(),
+        5 => Bits::constant::<5>(),
+        6 => Bits::constant::<6>(),
+        7 => Bits::constant::<7>(),
+        8 => Bits::constant::<8>(),
+        9 => Bits::constant::<9>(),
+        10 => Bits::constant::<10>(),
+        11 => Bits::constant::<11>(),
+        12 => Bits::constant::<12>(),
+        13 => Bits::constant::<13>(),
+        14 => Bits::constant::<14>(),
+        _ => Bits::constant::<15>(),
+    }
+}
+
+pub(crate) const fn bss_tx_offset(cbw: u8) -> Bits<4> {
+    if cbw == 2 {
+        Bits::constant::<2>()
+    } else if cbw == 3 {
+        Bits::constant::<1>()
+    } else {
+        Bits::constant::<0>()
+    }
+}
+
+pub(crate) fn channel_cbw_fields(cbw: u32) -> ChannelCbwFields {
     let high = cbw / 16;
     if high != 0 {
         let normalized = high.wrapping_sub(1) as u8;
         let low = (cbw % 16) as u8;
         ChannelCbwFields {
-            tx_offset: low,
-            control_0: low % 4,
-            control_1_high: normalized % 8,
-            control_1_low: normalized % 4,
+            tx_offset: residue_of_sixteen(low),
+            control_0: residue_of_four(u16::from(low)),
+            control_1_high: residue_of_eight(normalized),
+            control_1_low: residue_of_four(u16::from(normalized)),
         }
     } else {
         let low = (cbw % 16) as u8;
         let normalized = low.saturating_sub(2);
+        // `low` is below 16, so `normalized` is below 14: its residue is
+        // itself.
         ChannelCbwFields {
-            tx_offset: normalized,
-            control_0: normalized % 4,
-            control_1_high: if low != 0 { 1 } else { 0 },
-            control_1_low: if low >= 2 { 1 } else { 0 },
+            tx_offset: residue_of_sixteen(normalized),
+            control_0: residue_of_four(u16::from(normalized)),
+            control_1_high: if low != 0 {
+                Bits::constant::<1>()
+            } else {
+                Bits::constant::<0>()
+            },
+            control_1_low: if low >= 2 {
+                Bits::constant::<1>()
+            } else {
+                Bits::constant::<0>()
+            },
         }
     }
 }
@@ -173,13 +228,13 @@ pub(crate) const fn rv32_signed_div(dividend: i32, divisor: i32) -> i32 {
     }
 }
 
-/// Complete rev0 ROM `phy_nrx_freq_set`'s quotient, below 2^24.
+/// Complete rev0 ROM `phy_nrx_freq_set`'s signed quotient, as its word:
+/// the field's vendor cut keeps its low 24 bits.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
-pub(crate) fn nrx_frequency_quotient(shift: u32, frequency: u32) -> Bits<24> {
+pub(crate) fn nrx_frequency_quotient(shift: u32, frequency: u32) -> u32 {
     let numerator = 0x50_u32.wrapping_mul(2_u32.wrapping_pow(shift % 32)) as i32;
-    let quotient = rv32_signed_div(numerator, frequency as i32) as u32;
-    Bits::truncate(quotient)
+    rv32_signed_div(numerator, frequency as i32) as u32
 }
 
 /// One address of frequency memory: eleven bits, of which the low ten and
@@ -193,27 +248,19 @@ impl FrequencyMemoryAddress {
 
     /// The address `value`, when the memory has it.
     pub const fn new(value: u16) -> Option<Self> {
-        if value > Self::LAST {
-            return None;
+        match Bits::new(value as u32) {
+            Ok(address) => Some(Self(address)),
+            Err(_) => None,
         }
-        Some(Self(Bits::truncate(value as u32)))
     }
 
-    /// `base + index * STRIDE + OFFSET`, the form of every address the
-    /// tables compute. The argument types bound the sum and the const check
-    /// proves its largest value in the domain, so no run-time value can
-    /// leave it.
-    pub const fn scaled<const STRIDE: u16, const OFFSET: u16>(base: u8, index: u8) -> Self {
-        const {
-            let largest = u8::MAX as u32 * (1 + STRIDE as u32) + OFFSET as u32;
-            if largest > Self::LAST as u32 {
-                panic!("a scaled frequency-memory address can leave the memory");
-            }
-        }
-        Self(Bits::truncate(
-            (base as u32)
-                .wrapping_add((index as u32).wrapping_mul(STRIDE as u32))
-                .wrapping_add(OFFSET as u32),
+    /// `index * STRIDE + BIAS`, the form of every address the tables
+    /// compute (a table's base is part of its bias). The field holds the
+    /// largest value, checked where it is monomorphized, so no run-time
+    /// value can leave the memory.
+    pub const fn scaled<const STRIDE: u32, const BIAS: u32>(index: u8) -> Self {
+        Self(Bits::affine::<STRIDE, BIAS, 256>(
+            oer_portable_bounded::Index::from_byte(index),
         ))
     }
 
@@ -222,48 +269,31 @@ impl FrequencyMemoryAddress {
         self.0.get() as u16
     }
 
-    const fn low(self) -> Bits<10> {
-        Bits::truncate(self.0.get())
-    }
-
-    const fn high(self) -> bool {
-        self.0.get() & 0x400 != 0
-    }
-}
-
-/// The recovered baseband modes the PHY selects.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BasebandMode {
-    Idle,
-    Calibration,
-}
-
-impl BasebandMode {
-    const fn bits(self) -> Bits<2> {
-        Bits::truncate(match self {
-            Self::Idle => 0,
-            Self::Calibration => 2,
-        })
+    /// The address's low ten bits and its top bit, the register's two
+    /// fields.
+    const fn fields(self) -> (Bits<10>, bool) {
+        let (low, high) = self.0.split::<10, 1>();
+        (low, high.get() != 0)
     }
 }
 
 /// The read mode of `phy_read_rf_freq_mem`.
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
-const RF_MEMORY_READ_MODE: Bits<2> = Bits::truncate(2);
+const RF_MEMORY_READ_MODE: Bits<2> = Bits::constant::<2>();
 
 /// The read mode the P-FREQ diagnostic sheet held for its reads.
 ///
 /// SOURCE: HW19_S31_FREQUENCY_SELECTION_20261027.
-const DIAGNOSTIC_MEMORY_READ_MODE: Bits<2> = Bits::truncate(0);
+const DIAGNOSTIC_MEMORY_READ_MODE: Bits<2> = Bits::constant::<0>();
 
 /// Select the recovered two-bit baseband mode.
 pub fn set_baseband_mode<P: PhyPlacement>(
     frequency: &mut FrequencyRegisters<P>,
-    mode: BasebandMode,
+    mode: crate::types::BasebandMode,
 ) {
     frequency.fe.modify_frequency_parameter_1_status(|w| {
-        w.set_bits_0_1_opaque(mode.bits());
+        w.set_baseband_mode(mode);
     });
 }
 
@@ -287,13 +317,12 @@ pub fn observe_software_frequency_boundary<P: PhyPlacement>(frequency: &Frequenc
 }
 
 /// Select whether hardware owns frequency updates.
-pub fn set_hardware_control<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, enabled: bool) {
+pub fn set_hardware_control<P: PhyPlacement>(
+    frequency: &mut FrequencyRegisters<P>,
+    control: crate::types::PhyFrequencyControl,
+) {
     frequency.fe.modify_frequency_control(|w| {
-        w.set_hardware_frequency_disable(if !enabled {
-            oer_chips_esp32s31_pac::fe::frequency_control::HardwareFrequencyDisable::Software
-        } else {
-            oer_chips_esp32s31_pac::fe::frequency_control::HardwareFrequencyDisable::Hardware
-        });
+        w.set_hardware_frequency_disable(control);
     });
 }
 
@@ -308,28 +337,31 @@ const REGISTER_MODE_PARAMETER_OVERRIDE: u8 = 0x20;
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 const REGISTER_MODE_DEFAULT: u8 = 0x42;
 
+/// The register mode `phy_freq_reg_init` writes: its default, or the one of
+/// the parameter override.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrequencyRegisterMode {
+    Default,
+    ParameterOverride,
+}
+
 /// Apply complete rev0 ROM `phy_freq_reg_init(2, 4)`.
 pub fn initialize_registers<P: PhyPlacement>(
     frequency: &mut FrequencyRegisters<P>,
-    parameter_override: bool,
+    mode: FrequencyRegisterMode,
 ) {
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
         w.set_channel_switch_pulse(false)
-            .set_hardware_frequency_disable(if false {
-                oer_chips_esp32s31_pac::fe::frequency_control::HardwareFrequencyDisable::Software
-            } else {
-                oer_chips_esp32s31_pac::fe::frequency_control::HardwareFrequencyDisable::Hardware
-            });
+            .set_hardware_frequency_disable(crate::types::PhyFrequencyControl::Hardware);
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
         w.set_bit_30_opaque(true);
     });
-    let mode = if parameter_override {
-        REGISTER_MODE_PARAMETER_OVERRIDE
-    } else {
-        REGISTER_MODE_DEFAULT
+    let mode = match mode {
+        FrequencyRegisterMode::ParameterOverride => REGISTER_MODE_PARAMETER_OVERRIDE,
+        FrequencyRegisterMode::Default => REGISTER_MODE_DEFAULT,
     };
     frequency.fe.modify_frequency_control(|w| {
         w.set_bits_22_29_opaque(mode);
@@ -344,15 +376,21 @@ pub fn initialize_registers<P: PhyPlacement>(
 pub fn write_memory<P: PhyPlacement>(
     frequency: &mut FrequencyRegisters<P>,
     address: FrequencyMemoryAddress,
-    word: PhyFrequencyMemoryWordWord,
+    payload: FrequencyMemoryPayload,
     mode: u8,
 ) {
     frequency.fe.modify_frequency_control(|w| {
-        w.set_memory_address_low(address.low())
-            .set_memory_address_high(address.high());
+        let (low, high) = address.fields();
+        w.set_memory_address_low(low).set_memory_address_high(high);
     });
     frequency.fe.write_frequency_memory_data(|w| {
-        w.set_data(Bits::truncate(word.payload())).set_mode(mode);
+        match payload {
+            FrequencyMemoryPayload::CapAndSdm(word) => w.set_data_cap_and_sdm(word),
+            FrequencyMemoryPayload::SdmHigh(word) => w.set_data_sdm_high(word),
+            FrequencyMemoryPayload::XtalDuty(word) => w.set_data_xtal_duty(word),
+            FrequencyMemoryPayload::I2cCommand(word) => w.set_data_command(word),
+        }
+        .set_mode(mode);
     });
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {
@@ -364,14 +402,15 @@ pub fn write_memory<P: PhyPlacement>(
     });
 }
 
-/// Apply complete rev0 ROM `phy_read_rf_freq_mem`.
+/// Apply complete rev0 ROM `phy_read_rf_freq_mem`: the read word as the
+/// record's capacitor and SDM low word, the one its caller reads back.
 pub fn read_memory<P: PhyPlacement>(
     frequency: &mut FrequencyRegisters<P>,
     address: FrequencyMemoryAddress,
-) -> u32 {
+) -> PhyFrequencyMemoryRecordCapAndSdm {
     frequency.fe.modify_frequency_control(|w| {
-        w.set_memory_address_low(address.low())
-            .set_memory_address_high(address.high());
+        let (low, high) = address.fields();
+        w.set_memory_address_low(low).set_memory_address_high(high);
     });
     frequency.fe.modify_i2c_number_control(|w| {
         w.set_memory_read_mode(RF_MEMORY_READ_MODE);
@@ -384,7 +423,10 @@ pub fn read_memory<P: PhyPlacement>(
     frequency.fe.modify_frequency_memory_read_control(|w| {
         w.set_read_pulse(false);
     });
-    frequency.fe.read_frequency_memory_read_result().value()
+    frequency
+        .fe
+        .read_frequency_memory_read_result()
+        .value_cap_and_sdm()
 }
 
 /// The held mode-0 read used by the P-FREQ diagnostic sheet.
@@ -397,8 +439,8 @@ pub fn read_memory_mode0<P: PhyPlacement>(
     address: FrequencyMemoryAddress,
 ) -> u32 {
     frequency.fe.modify_frequency_control(|w| {
-        w.set_memory_address_low(address.low())
-            .set_memory_address_high(address.high());
+        let (low, high) = address.fields();
+        w.set_memory_address_low(low).set_memory_address_high(high);
     });
     frequency.fe.modify_i2c_number_control(|w| {
         w.set_memory_read_mode(DIAGNOSTIC_MEMORY_READ_MODE);
@@ -508,7 +550,7 @@ pub(crate) fn configure_nrx_frequency_between_samples<P: PhyPlacement>(
     frequency_registers
         .wifi_bb
         .modify_nrx_frequency_control(|w| {
-            w.set_bits_0_23_opaque(quotient);
+            w.set_nrx_quotient_low_bits(quotient);
         });
 }
 
@@ -528,8 +570,7 @@ pub fn initialize_nrx_baseband<P: PhyPlacement>(frequency: &mut FrequencyRegiste
 
 /// Publish the channel-offset prefix of complete `phy_bb_bss_cbw40`.
 pub fn configure_bss_cbw_prefix<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, cbw: u8) {
-    // Lossless: the offset is at most two.
-    let offset = Bits::<4>::truncate(u32::from(bss_tx_offset(cbw)));
+    let offset = bss_tx_offset(cbw);
     frequency.wifi_mac.modify_channel_tx_offset_control(|w| {
         w.set_primary_20_channel_offset(offset);
     });
@@ -557,16 +598,13 @@ pub fn configure_bss_cbw_suffix<P: PhyPlacement>(frequency: &mut FrequencyRegist
 /// Apply the four fresh-read replacements of complete `phy_bb_cbw_chan_cfg`.
 pub fn configure_channel_cbw<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, cbw: u32) {
     let fields = channel_cbw_fields(cbw);
-    // Lossless: each value is reduced below its field's width.
-    let tx_offset = Bits::<4>::truncate(u32::from(fields.tx_offset));
-    let control_0 = Bits::<2>::truncate(u32::from(fields.control_0));
-    let control_1_high = Bits::<3>::truncate(u32::from(fields.control_1_high));
-    let control_1_low = Bits::<2>::truncate(u32::from(fields.control_1_low));
-    // Channel offset owns only the low nibble. Preserve the adjacent
-    // minimum-power setting, as both ROM channel setters do.
-    frequency.wifi_mac.modify_channel_tx_offset_control(|w| {
-        w.set_primary_20_channel_offset(tx_offset);
-    });
+    let ChannelCbwFields {
+        control_0,
+        control_1_high,
+        control_1_low,
+        ..
+    } = fields;
+    write_channel_tx_offset(&mut frequency.wifi_mac, cbw);
     frequency.wifi_bb.modify_channel_cbw_control_0(|w| {
         w.set_bits_0_1_opaque(control_0);
     });
@@ -575,6 +613,23 @@ pub fn configure_channel_cbw<P: PhyPlacement>(frequency: &mut FrequencyRegisters
     });
     frequency.wifi_bb.modify_channel_cbw_control_1(|w| {
         w.set_bits_0_1_opaque(control_1_low);
+    });
+}
+
+/// The first of [`configure_channel_cbw`]'s writes alone: the channel's
+/// offset nibble of `CHANNEL_TX_OFFSET_CONTROL`, inside the `WIFI_MAC`
+/// block, from `channel_cbw_fields(cbw).tx_offset`. The radio domain writes
+/// it back after the MAC's block reset, which clears it; the baseband's
+/// words are outside that block.
+pub(crate) fn write_channel_tx_offset<P: oer_portable_mmio::Placement>(
+    wifi_mac: &mut oer_chips_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac<P>,
+    cbw: u32,
+) {
+    let tx_offset = channel_cbw_fields(cbw).tx_offset;
+    // Channel offset owns only the low nibble. Preserve the adjacent
+    // minimum-power setting, as both ROM channel setters do.
+    wifi_mac.modify_channel_tx_offset_control(|w| {
+        w.set_primary_20_channel_offset(tx_offset);
     });
 }
 
@@ -598,7 +653,7 @@ pub fn configure_bt_filter<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P
 ///
 /// SOURCE: ROM_REV0_PHY_I2C. ROM `phy_i2c_master_mem_txcap` stores TXRF
 /// register 2 with the readback in command slot one.
-pub fn publish_tx_cap<P: Placement>(command_ram: &mut PhyI2cCommandRam<P>, value: u8) {
+pub(crate) fn publish_tx_cap<P: Placement>(command_ram: &mut PhyI2cCommandRam<P>, value: u8) {
     command_ram.write_command_memory(Index::constant::<1>(), |w| {
         w.set_block(oer_chips_esp32s31_pac::analog_i2c::blocks::TXRF.code())
             .set_register(2)

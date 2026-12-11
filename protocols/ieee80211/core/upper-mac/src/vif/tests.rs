@@ -12,9 +12,9 @@ const AP: [u8; 6] = [0x02, 0, 0, 0, 0, 3];
 const PEER: [u8; 6] = [0x02, 0, 0, 0, 0, 4];
 const GROUP: [u8; 6] = [0xff; 6];
 const ADDRESSES: StaApRxAddresses = StaApRxAddresses {
-    station: STA,
-    station_bssid: UPLINK,
-    access_point: AP,
+    station: Eui48::new(STA),
+    station_bssid: Eui48::new(UPLINK),
+    access_point: Eui48::new(AP),
 };
 
 fn frame(frame_control: u16, receiver: [u8; 6], transmitter: [u8; 6], third: [u8; 6]) -> [u8; 24] {
@@ -64,7 +64,7 @@ fn routes_upstream_beacon_by_transmitter_and_bssid() {
 #[test]
 fn ambiguous_and_unknown_headers_fail_closed() {
     let same_address = StaApRxAddresses {
-        access_point: STA,
+        access_point: Eui48::new(STA),
         ..ADDRESSES
     };
     assert_eq!(
@@ -162,4 +162,31 @@ fn a_header_without_its_addresses_is_malformed() {
         classify_sta_ap_rx(&rts[..16], ADDRESSES),
         StaApRxRoute::Interface(StaApVif::AccessPoint)
     );
+}
+
+#[test]
+fn a_management_frame_is_routed_by_each_address_alone() {
+    const FOREIGN: [u8; 6] = [0x02, 0, 0, 0, 0, 9];
+    const ACTION: u16 = 13 << 4;
+    let route = |receiver, transmitter, bssid| {
+        classify_sta_ap_rx(&frame(ACTION, receiver, transmitter, bssid), ADDRESSES)
+    };
+    for (frame, expected) in [
+        // To the group, from the station's BSS by either address.
+        ((GROUP, UPLINK, FOREIGN), Some(StaApVif::Station)),
+        ((GROUP, FOREIGN, UPLINK), Some(StaApVif::Station)),
+        ((GROUP, FOREIGN, FOREIGN), None),
+        // To another station, from the station's BSS.
+        ((FOREIGN, UPLINK, UPLINK), None),
+        // To the access point by either address.
+        ((AP, FOREIGN, FOREIGN), Some(StaApVif::AccessPoint)),
+        ((FOREIGN, FOREIGN, AP), Some(StaApVif::AccessPoint)),
+        ((FOREIGN, FOREIGN, FOREIGN), None),
+    ] {
+        assert_eq!(
+            route(frame.0, frame.1, frame.2),
+            expected.map_or(StaApRxRoute::Foreign, StaApRxRoute::Interface),
+            "{frame:?}"
+        );
+    }
 }

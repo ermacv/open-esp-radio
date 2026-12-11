@@ -12,24 +12,25 @@
 //! action completed by the caller.
 
 use crate::analog::{
-    i2c::{Address, Field, analog_i2c},
-    rfpll::{
-        RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
-        RfpllFrequencyOutcome, RfpllFrequencyRequest, RfpllFrequencyTransition,
-        calculate_rfpll_sdm,
-    },
+    i2c::{Address, analog_i2c},
+    rfpll::{RfpllFrequencyOutcome, calculate_rfpll_sdm},
 };
+use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
 
 use oer_chips_esp32s31_hal::{
     layouts::{
         PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
         PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
-        PhyFrequencyMemoryWordWord, PhyRfpllCapacitorCodeCode,
     },
     radio::phy::frequency::{
-        FrequencyMemoryAddress, PhyFrequencyI2cNumberAddresses, frequency_cap_correction_word,
+        FrequencyMemoryAddress, FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses,
     },
 };
+
+mod procedure;
+#[cfg(test)]
+pub(crate) use procedure::{CHANNEL_FREQUENCY_INIT_BOUND, FREQUENCY_I2C_BOUND, frequency_table};
+pub(crate) use procedure::{cap_memory, channel_frequency_init, frequency_i2c};
 
 pub const PHY_FREQUENCY_TABLE_ENTRY_COUNT: u8 = 85;
 pub const PHY_FREQUENCY_TABLE_FIRST_CODE: u16 = 0x960;
@@ -41,37 +42,6 @@ const PHY_RF_FREQUENCY_MEMORY_BASE: u8 = 0x20;
 const PHY_FREQUENCY_MEMORY_ENTRY_STRIDE: u16 = 7;
 const PHY_FREQUENCY_MEMORY_WORD_STRIDE: u16 = 3;
 const PHY_FREQUENCY_MEMORY_MODE: u8 = 7;
-
-// The memory takes a 24-bit payload: each word the tables build fits it with
-// every field at its largest.
-const _: () = {
-    let cap = PhyFrequencyMemoryRecordCapAndSdm::from_bits(0)
-        .with_cap_low(u8::MAX)
-        .with_cap_high_byte(u8::MAX)
-        .with_sdm_low_byte(u8::MAX)
-        .bits();
-    let sdm = PhyFrequencyMemoryRecordSdmHigh::from_bits(0)
-        .with_lower_middle(u8::MAX)
-        .with_upper_middle(u8::MAX)
-        .with_most_significant(u8::MAX)
-        .bits();
-    let duty = PhyFrequencyMemoryRecordXtalDuty::from_bits(0)
-        .with_value(u8::MAX)
-        .bits();
-    let command = PhyFrequencyI2cCommandCommand::from_bits(0)
-        .with_register(u8::MAX)
-        .with_block(u8::MAX)
-        .with_data(u8::MAX)
-        .bits();
-    let word = PhyFrequencyMemoryWordWord::from_bits(0);
-    if word.with_payload(cap).is_none()
-        || word.with_payload(sdm).is_none()
-        || word.with_payload(duty).is_none()
-        || word.with_payload(command).is_none()
-    {
-        panic!("a table word exceeds the frequency-memory payload");
-    }
-};
 
 /// One entry of the frequency table, below the table's count by construction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,14 +72,6 @@ enum RecordWord {
 }
 
 impl RecordWord {
-    const fn index(self) -> u8 {
-        match self {
-            Self::CapAndSdm => 0,
-            Self::SdmHigh => 1,
-            Self::XtalDuty => 2,
-        }
-    }
-
     const fn next(self) -> Option<Self> {
         match self {
             Self::CapAndSdm => Some(Self::SdmHigh),
@@ -127,13 +89,17 @@ const fn record_address(entry: TableEntry, word: RecordWord) -> FrequencyMemoryA
     const WORD: u16 = PHY_FREQUENCY_MEMORY_WORD_STRIDE;
     const BASE: u8 = PHY_RF_FREQUENCY_MEMORY_BASE;
     match word {
-        RecordWord::CapAndSdm => FrequencyMemoryAddress::scaled::<STRIDE, 0>(BASE, entry.index()),
-        RecordWord::SdmHigh => {
-            FrequencyMemoryAddress::scaled::<STRIDE, { WORD }>(BASE, entry.index())
+        RecordWord::CapAndSdm => {
+            FrequencyMemoryAddress::scaled::<{ STRIDE as u32 }, { BASE as u32 }>(entry.index())
         }
-        RecordWord::XtalDuty => {
-            FrequencyMemoryAddress::scaled::<STRIDE, { 2 * WORD }>(BASE, entry.index())
-        }
+        RecordWord::SdmHigh => FrequencyMemoryAddress::scaled::<
+            { STRIDE as u32 },
+            { BASE as u32 + WORD as u32 },
+        >(entry.index()),
+        RecordWord::XtalDuty => FrequencyMemoryAddress::scaled::<
+            { STRIDE as u32 },
+            { BASE as u32 + 2 * WORD as u32 },
+        >(entry.index()),
     }
 }
 
@@ -151,22 +117,28 @@ pub struct PhyFrequencyTableParameters {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyMemoryRecord {
-    words: [u32; 3],
+    cap_and_sdm: PhyFrequencyMemoryRecordCapAndSdm,
+    sdm_high: PhyFrequencyMemoryRecordSdmHigh,
+    xtal_duty: PhyFrequencyMemoryRecordXtalDuty,
 }
 
 impl PhyFrequencyMemoryRecord {
+    /// The record's three words in their order, as the memory's payloads.
     #[cfg(test)]
-    pub const fn words(self) -> [u32; 3] {
-        self.words
+    pub const fn payloads(self) -> [FrequencyMemoryPayload; 3] {
+        [
+            self.word(RecordWord::CapAndSdm),
+            self.word(RecordWord::SdmHigh),
+            self.word(RecordWord::XtalDuty),
+        ]
     }
 
-    const fn word(self, word: RecordWord) -> PhyFrequencyMemoryWordWord {
-        let [cap_and_sdm, sdm_high, xtal_duty] = self.words;
-        PhyFrequencyMemoryWordWord::from_bits(match word {
-            RecordWord::CapAndSdm => cap_and_sdm,
-            RecordWord::SdmHigh => sdm_high,
-            RecordWord::XtalDuty => xtal_duty,
-        })
+    const fn word(self, word: RecordWord) -> FrequencyMemoryPayload {
+        match word {
+            RecordWord::CapAndSdm => FrequencyMemoryPayload::CapAndSdm(self.cap_and_sdm),
+            RecordWord::SdmHigh => FrequencyMemoryPayload::SdmHigh(self.sdm_high),
+            RecordWord::XtalDuty => FrequencyMemoryPayload::XtalDuty(self.xtal_duty),
+        }
     }
 }
 
@@ -182,31 +154,6 @@ pub struct PhyFrequencyTableOutcome {
     pub entries_written: u8,
     pub low_frequency_cap: u16,
     pub high_frequency_cap: u16,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyTableAction {
-    WriteMemory {
-        entry_index: u8,
-        word_index: u8,
-        address: FrequencyMemoryAddress,
-        value: PhyFrequencyMemoryWordWord,
-        mode: u8,
-    },
-    Complete(PhyFrequencyTableOutcome),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyFrequencyTableCompletion {
-    pub entry_index: u8,
-    pub word_index: u8,
-    pub address: FrequencyMemoryAddress,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyTableTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
 }
 
 /// Exact stateless body of pinned `libphy.a[phy_rx_cal.o]::phy_get_xtal_duty`.
@@ -242,19 +189,27 @@ pub const fn phy_frequency_memory_record(
     index: u8,
 ) -> PhyFrequencyMemoryRecord {
     let frequency_code = PHY_FREQUENCY_TABLE_FIRST_CODE.wrapping_add(index as u16);
-    let sdm = calculate_rfpll_sdm(frequency_code, request.parameters.crystal_selector, 0).bytes();
+    let image = calculate_rfpll_sdm(frequency_code, request.parameters.crystal_selector, 0);
+    let sdm = image.bytes();
     let cap = interpolated_cap(request.low_frequency_cap, request.high_frequency_cap, index);
-    const CAP_CONFIGURATION: u8 = analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH
-        .insert_truncated(
-            analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_LOW.insert_truncated(0, 0x3f),
-            1,
-        );
-    let cap_high = analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH.insert_truncated(
-        CAP_CONFIGURATION,
-        PhyRfpllCapacitorCodeCode::from_bits(cap).high(),
+    const CAP_CONFIGURATION: u8 = placed!(
+        analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH,
+        1
+    )
+    .apply(
+        placed!(
+            analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_LOW,
+            0x3f
+        )
+        .apply(0),
     );
-    let sdm_low = analog_i2c::sdm::low::LOW
-        .insert_truncated(request.parameters.sdm_register_six_upper, sdm[0]);
+    // The code's high bit is one bit: either image of the one-bit field.
+    let cap_high = if cap.to_le_bytes()[1] == 0 {
+        placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 0).apply(CAP_CONFIGURATION)
+    } else {
+        placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 1).apply(CAP_CONFIGURATION)
+    };
+    let sdm_low = image.low().apply(request.parameters.sdm_register_six_upper);
     let xtal_duty = phy_frequency_xtal_duty(
         frequency_code,
         request.parameters.middle_xtal_duty,
@@ -262,30 +217,34 @@ pub const fn phy_frequency_memory_record(
     );
 
     PhyFrequencyMemoryRecord {
-        words: [
-            PhyFrequencyMemoryRecordCapAndSdm::from_bits(0)
-                .with_cap_low(cap as u8)
-                .with_cap_high_byte(cap_high)
-                .with_sdm_low_byte(sdm_low)
-                .bits(),
-            PhyFrequencyMemoryRecordSdmHigh::from_bits(0)
-                .with_lower_middle(sdm[1])
-                .with_upper_middle(sdm[2])
-                .with_most_significant(sdm[3])
-                .bits(),
-            PhyFrequencyMemoryRecordXtalDuty::from_bits(0)
-                .with_value(xtal_duty)
-                .bits(),
-        ],
+        cap_and_sdm: PhyFrequencyMemoryRecordCapAndSdm::ZERO
+            .with_cap_low(cap.to_le_bytes()[0])
+            .with_cap_high_byte(cap_high)
+            .with_sdm_low_byte(sdm_low),
+        sdm_high: PhyFrequencyMemoryRecordSdmHigh::ZERO
+            .with_lower_middle(sdm[1])
+            .with_upper_middle(sdm[2])
+            .with_most_significant(sdm[3]),
+        xtal_duty: PhyFrequencyMemoryRecordXtalDuty::ZERO.with_value(xtal_duty),
     }
 }
 
-/// Caller-driven 85-entry frequency-memory publisher.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyFrequencyTableTransition {
-    request: PhyFrequencyTableRequest,
-    /// The word to write next, `None` once the table is written.
-    next: Option<(TableEntry, RecordWord)>,
+/// A payload's word as a number, for tests that compare it with the
+/// vendor's packed images.
+#[cfg(test)]
+pub(crate) const fn payload_bits(payload: FrequencyMemoryPayload) -> u32 {
+    match payload {
+        FrequencyMemoryPayload::CapAndSdm(word) => word.bits(),
+        FrequencyMemoryPayload::SdmHigh(word) => word.bits(),
+        FrequencyMemoryPayload::XtalDuty(word) => word.bits(),
+        FrequencyMemoryPayload::I2cCommand(word) => word.bits(),
+    }
+}
+
+/// A word read from frequency memory, for tests.
+#[cfg(test)]
+pub(crate) const fn read_word(bits: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
+    PhyFrequencyMemoryRecordCapAndSdm::from_bits(bits)
 }
 
 /// Exact non-I/O arithmetic of complete rev0 ROM
@@ -295,57 +254,6 @@ pub struct PhyFrequencyTableTransition {
 pub const fn phy_get_freq_mem_addr(base: u32, stride: u32, index: u32, offset: u32) -> u16 {
     base.wrapping_add(index.wrapping_mul(stride))
         .wrapping_add(offset) as u16
-}
-
-impl PhyFrequencyTableTransition {
-    pub const fn new(request: PhyFrequencyTableRequest) -> Self {
-        Self {
-            request,
-            next: Some((TableEntry::FIRST, RecordWord::CapAndSdm)),
-        }
-    }
-
-    pub const fn action(self) -> PhyFrequencyTableAction {
-        match self.next {
-            None => PhyFrequencyTableAction::Complete(PhyFrequencyTableOutcome {
-                entries_written: PHY_FREQUENCY_TABLE_ENTRY_COUNT,
-                low_frequency_cap: self.request.low_frequency_cap,
-                high_frequency_cap: self.request.high_frequency_cap,
-            }),
-            Some((entry, word)) => {
-                let record = phy_frequency_memory_record(self.request, entry.index());
-                PhyFrequencyTableAction::WriteMemory {
-                    entry_index: entry.index(),
-                    word_index: word.index(),
-                    address: record_address(entry, word),
-                    value: record.word(word),
-                    mode: PHY_FREQUENCY_MEMORY_MODE,
-                }
-            }
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: PhyFrequencyTableCompletion,
-    ) -> Result<(), PhyFrequencyTableTransitionError> {
-        let Some((entry, word)) = self.next else {
-            return Err(PhyFrequencyTableTransitionError::AlreadyComplete);
-        };
-        if completion.entry_index != entry.index()
-            || completion.word_index != word.index()
-            || completion.address != record_address(entry, word)
-        {
-            return Err(PhyFrequencyTableTransitionError::WrongCompletion);
-        }
-
-        self.next = match (word.next(), entry.next()) {
-            (Some(word), _) => Some((entry, word)),
-            (None, Some(entry)) => Some((entry, RecordWord::CapAndSdm)),
-            (None, None) => None,
-        };
-        Ok(())
-    }
 }
 
 const PHY_RF_FREQUENCY_MEMORY_WRITE_MODE: u8 = 3;
@@ -377,318 +285,46 @@ pub struct PhyFrequencyCapMemoryRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyCapMemoryOutcome {
+    /// Entries whose corrected capacitor code was written.
     pub entries_updated: u8,
+    /// Entries whose corrected code left 0 to 511 and were not written: their
+    /// tuning is the one they had, lost to this correction.
+    pub entries_out_of_range: u8,
     pub correction: PhyFrequencyCapCorrection,
     pub restored_frequency_index: u8,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyCapMemoryAction {
-    ReadMemory {
-        entry_index: u8,
-        address: FrequencyMemoryAddress,
-    },
-    WriteMemory {
-        entry_index: u8,
-        address: FrequencyMemoryAddress,
-        value: PhyFrequencyMemoryWordWord,
-        mode: u8,
-    },
-    RestoreChannelIndex {
-        frequency_index: u8,
-    },
-    Complete(PhyFrequencyCapMemoryOutcome),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyCapMemoryCompletion {
-    MemoryRead {
-        entry_index: u8,
-        address: FrequencyMemoryAddress,
-        value: u32,
-    },
-    MemoryWritten {
-        entry_index: u8,
-        address: FrequencyMemoryAddress,
-        mode: u8,
-    },
-    ChannelIndexRestored {
-        frequency_index: u8,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyCapMemoryTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-enum PhyFrequencyCapMemoryStep {
-    Read { entry: TableEntry },
-    Write { entry: TableEntry, value: u32 },
-    RestoreChannelIndex,
-    Complete,
-}
-
-/// Exact arithmetic used by complete rev0 ROM `phy_pll_cap_mem_update` for
-/// one RF frequency-memory word.
-/// The full signed result is retained: ROM ORs it with the write-mode byte.
-/// Truncating it to a payload here changes the operation on underflow.
-pub const fn phy_frequency_cap_adjusted_word(
-    raw: u32,
+/// One RF frequency-memory word corrected as rev0 ROM
+/// `phy_pll_cap_mem_update` corrects it, built only from a capacitor code of
+/// 0 to 511: the word with the corrected code's low byte and its bit 8 in
+/// place and bits 15 and 13:8 of the read word kept; `None` when the
+/// corrected code leaves the range, and the entry is then not written.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_PACKING (the word's lanes). The ROM writes
+/// a code outside nine bits unguarded, its sign spilling above the payload
+/// into the write mode; this word is never built from one.
+pub fn phy_frequency_cap_adjusted_word(
+    read: PhyFrequencyMemoryRecordCapAndSdm,
     correction: PhyFrequencyCapCorrection,
-) -> u32 {
-    let record = PhyFrequencyMemoryRecordCapAndSdm::from_bits(raw);
+) -> Option<PhyFrequencyMemoryRecordCapAndSdm> {
     let cap = u16::from_le_bytes([
-        record.cap_low(),
-        analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH.extract(record.cap_high_byte()),
+        read.cap_low(),
+        analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH.extract(read.cap_high_byte()),
     ]);
-    let adjusted = cap.wrapping_add(correction.delta() as u16);
-    frequency_cap_correction_word(raw, adjusted)
-}
-
-const fn cap_memory_write_mode(value: u32) -> u8 {
-    PHY_RF_FREQUENCY_MEMORY_WRITE_MODE | PhyFrequencyMemoryWordWord::from_bits(value).mode()
+    let adjusted = i32::from(cap) + i32::from(correction.delta());
+    let code = crate::analog::rfpll::RfpllCapacitorCode::new(u16::try_from(adjusted).ok()?)?;
+    // The ROM keeps bits 15 and 13:8 of the read word, the capacitor's high
+    // byte without its bit 8, and clears the SDM byte.
+    Some(
+        PhyFrequencyMemoryRecordCapAndSdm::ZERO
+            .with_cap_low(code.low_byte())
+            .with_cap_high_byte(code.high_field().apply(read.cap_high_byte())),
+    )
 }
 
 /// Exact low-byte channel image restored by `phy_pll_cap_mem_update`.
 pub const fn phy_frequency_channel_index(channel: u16) -> u8 {
     crate::channel::channel_to_frequency(channel).wrapping_sub(0x60) as u8
-}
-
-/// Non-cloneable caller-driven owner of the 85-entry RFPLL cap update.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyFrequencyCapMemoryTransition {
-    request: PhyFrequencyCapMemoryRequest,
-    step: PhyFrequencyCapMemoryStep,
-}
-
-impl PhyFrequencyCapMemoryTransition {
-    pub const fn new(request: PhyFrequencyCapMemoryRequest) -> Self {
-        Self {
-            request,
-            step: PhyFrequencyCapMemoryStep::Read {
-                entry: TableEntry::FIRST,
-            },
-        }
-    }
-
-    #[inline(always)]
-    pub const fn action(&self) -> PhyFrequencyCapMemoryAction {
-        match self.step {
-            PhyFrequencyCapMemoryStep::Read { entry } => PhyFrequencyCapMemoryAction::ReadMemory {
-                entry_index: entry.index(),
-                address: record_address(entry, RecordWord::CapAndSdm),
-            },
-            PhyFrequencyCapMemoryStep::Write { entry, value } => {
-                PhyFrequencyCapMemoryAction::WriteMemory {
-                    entry_index: entry.index(),
-                    address: record_address(entry, RecordWord::CapAndSdm),
-                    value: PhyFrequencyMemoryWordWord::from_bits(value),
-                    mode: cap_memory_write_mode(value),
-                }
-            }
-            PhyFrequencyCapMemoryStep::RestoreChannelIndex => {
-                PhyFrequencyCapMemoryAction::RestoreChannelIndex {
-                    frequency_index: phy_frequency_channel_index(self.request.current_channel),
-                }
-            }
-            PhyFrequencyCapMemoryStep::Complete => {
-                PhyFrequencyCapMemoryAction::Complete(PhyFrequencyCapMemoryOutcome {
-                    entries_updated: PHY_FREQUENCY_TABLE_ENTRY_COUNT,
-                    correction: self.request.correction,
-                    restored_frequency_index: phy_frequency_channel_index(
-                        self.request.current_channel,
-                    ),
-                })
-            }
-        }
-    }
-
-    #[inline(always)]
-    pub fn advance(
-        &mut self,
-        completion: PhyFrequencyCapMemoryCompletion,
-    ) -> Result<(), PhyFrequencyCapMemoryTransitionError> {
-        self.step = match (&self.step, completion) {
-            (
-                PhyFrequencyCapMemoryStep::Read { entry },
-                PhyFrequencyCapMemoryCompletion::MemoryRead {
-                    entry_index: completed_entry,
-                    address,
-                    value,
-                },
-            ) if completed_entry == entry.index()
-                && address == record_address(*entry, RecordWord::CapAndSdm) =>
-            {
-                PhyFrequencyCapMemoryStep::Write {
-                    entry: *entry,
-                    value: phy_frequency_cap_adjusted_word(value, self.request.correction),
-                }
-            }
-            (
-                PhyFrequencyCapMemoryStep::Write { entry, value },
-                PhyFrequencyCapMemoryCompletion::MemoryWritten {
-                    entry_index: completed_entry,
-                    address,
-                    mode,
-                },
-            ) if completed_entry == entry.index()
-                && address == record_address(*entry, RecordWord::CapAndSdm)
-                && mode == cap_memory_write_mode(*value) =>
-            {
-                match entry.next() {
-                    Some(entry) => PhyFrequencyCapMemoryStep::Read { entry },
-                    None => PhyFrequencyCapMemoryStep::RestoreChannelIndex,
-                }
-            }
-            (
-                PhyFrequencyCapMemoryStep::RestoreChannelIndex,
-                PhyFrequencyCapMemoryCompletion::ChannelIndexRestored { frequency_index },
-            ) if frequency_index == phy_frequency_channel_index(self.request.current_channel) => {
-                PhyFrequencyCapMemoryStep::Complete
-            }
-            (PhyFrequencyCapMemoryStep::Complete, _) => {
-                return Err(PhyFrequencyCapMemoryTransitionError::AlreadyComplete);
-            }
-            _ => return Err(PhyFrequencyCapMemoryTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyCapMemoryBindingError {
-    UnsupportedAction,
-}
-
-/// Non-cloneable owner of one RF frequency-memory MMIO transaction.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyFrequencyCapMemoryExternalBinding {
-    action: PhyFrequencyCapMemoryMmioAction,
-}
-
-/// The actions a binding carries out.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyFrequencyCapMemoryMmioAction {
-    ReadMemory {
-        entry_index: u8,
-        address: FrequencyMemoryAddress,
-    },
-    WriteMemory {
-        entry_index: u8,
-        address: FrequencyMemoryAddress,
-        value: PhyFrequencyMemoryWordWord,
-        mode: u8,
-    },
-    RestoreChannelIndex {
-        frequency_index: u8,
-    },
-}
-
-impl PhyFrequencyCapMemoryExternalBinding {
-    pub const fn lower(
-        action: PhyFrequencyCapMemoryAction,
-    ) -> Result<Self, PhyFrequencyCapMemoryBindingError> {
-        let action = match action {
-            PhyFrequencyCapMemoryAction::ReadMemory {
-                entry_index,
-                address,
-            } => PhyFrequencyCapMemoryMmioAction::ReadMemory {
-                entry_index,
-                address,
-            },
-            PhyFrequencyCapMemoryAction::WriteMemory {
-                entry_index,
-                address,
-                value,
-                mode,
-            } => PhyFrequencyCapMemoryMmioAction::WriteMemory {
-                entry_index,
-                address,
-                value,
-                mode,
-            },
-            PhyFrequencyCapMemoryAction::RestoreChannelIndex { frequency_index } => {
-                PhyFrequencyCapMemoryMmioAction::RestoreChannelIndex { frequency_index }
-            }
-            PhyFrequencyCapMemoryAction::Complete(_) => {
-                return Err(PhyFrequencyCapMemoryBindingError::UnsupportedAction);
-            }
-        };
-        Ok(Self { action })
-    }
-
-    #[cfg(test)]
-    pub const fn action(&self) -> PhyFrequencyCapMemoryAction {
-        match self.action {
-            PhyFrequencyCapMemoryMmioAction::ReadMemory {
-                entry_index,
-                address,
-            } => PhyFrequencyCapMemoryAction::ReadMemory {
-                entry_index,
-                address,
-            },
-            PhyFrequencyCapMemoryMmioAction::WriteMemory {
-                entry_index,
-                address,
-                value,
-                mode,
-            } => PhyFrequencyCapMemoryAction::WriteMemory {
-                entry_index,
-                address,
-                value,
-                mode,
-            },
-            PhyFrequencyCapMemoryMmioAction::RestoreChannelIndex { frequency_index } => {
-                PhyFrequencyCapMemoryAction::RestoreChannelIndex { frequency_index }
-            }
-        }
-    }
-
-    #[cfg(target_arch = "riscv32")]
-    pub fn execute_target(
-        self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> PhyFrequencyCapMemoryCompletion {
-        match self.action {
-            PhyFrequencyCapMemoryMmioAction::ReadMemory {
-                entry_index,
-                address,
-            } => {
-                let value =
-                    oer_chips_esp32s31_hal::radio::phy::frequency::read_memory(registers, address);
-                PhyFrequencyCapMemoryCompletion::MemoryRead {
-                    entry_index,
-                    address,
-                    value,
-                }
-            }
-            PhyFrequencyCapMemoryMmioAction::WriteMemory {
-                entry_index,
-                address,
-                value,
-                mode,
-            } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::write_memory(
-                    registers, address, value, mode,
-                );
-                PhyFrequencyCapMemoryCompletion::MemoryWritten {
-                    entry_index,
-                    address,
-                    mode,
-                }
-            }
-            PhyFrequencyCapMemoryMmioAction::RestoreChannelIndex { frequency_index } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::restore_channel_index(
-                    registers,
-                    frequency_index,
-                );
-                PhyFrequencyCapMemoryCompletion::ChannelIndexRestored { frequency_index }
-            }
-        }
-    }
 }
 
 /// Publication policy selected by the final argument of complete rev0 ROM
@@ -735,49 +371,6 @@ pub struct PhyFrequencyI2cOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyI2cAction {
-    WriteMasked {
-        field: Field,
-        value: u8,
-    },
-    ReadByte {
-        address: Address,
-    },
-    WriteMemory {
-        descriptor_index: u8,
-        copy_index: u8,
-        address: FrequencyMemoryAddress,
-        value: PhyFrequencyMemoryWordWord,
-        mode: u8,
-    },
-    ConfigureNumberAddresses(PhyFrequencyI2cNumberAddresses),
-    Complete(PhyFrequencyI2cOutcome),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyI2cCompletion {
-    MaskedWrite {
-        field: Field,
-    },
-    ByteRead {
-        address: Address,
-        value: u8,
-    },
-    MemoryWrite {
-        descriptor_index: u8,
-        copy_index: u8,
-        address: FrequencyMemoryAddress,
-    },
-    NumberAddressesConfigured(PhyFrequencyI2cNumberAddresses),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyFrequencyI2cTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PhyFrequencyI2cDescriptor {
     address: Address,
     encoded_index: u8,
@@ -808,44 +401,44 @@ impl PhyFrequencyI2cDescriptor {
     const fn memory_write(
         self,
         copy_index: u8,
-    ) -> (FrequencyMemoryAddress, PhyFrequencyMemoryWordWord, u8) {
+    ) -> (FrequencyMemoryAddress, FrequencyMemoryPayload, u8) {
         // `phy_freq_i2c_write_set` stores the register byte before the block
         // byte in frequency command memory: `[block, register, data]` as the
         // little-endian word `data << 16 | register << 8 | block`.
-        let register_block = PhyFrequencyI2cCommandCommand::from_bits(0)
+        let register_block = PhyFrequencyI2cCommandCommand::ZERO
             .with_register(self.address.index())
             .with_block(self.address.block());
         let [first, second, third] = self.data;
-        let data_word = register_block
-            .with_data(match copy_index {
-                0 => first,
-                1 => second,
-                _ => third,
-            })
-            .bits();
+        let data_word = register_block.with_data(match copy_index {
+            0 => first,
+            1 => second,
+            _ => third,
+        });
         let index = self.index();
         let (address, word, mode) = match self.kind() {
             0 => (
                 match copy_index {
-                    0 => FrequencyMemoryAddress::scaled::<3, 0>(0, index),
-                    1 => FrequencyMemoryAddress::scaled::<3, 3>(0, index),
-                    _ => FrequencyMemoryAddress::scaled::<3, 6>(0, index),
+                    0 => FrequencyMemoryAddress::scaled::<3, 0>(index),
+                    1 => FrequencyMemoryAddress::scaled::<3, 3>(index),
+                    _ => FrequencyMemoryAddress::scaled::<3, 6>(index),
                 },
                 data_word,
                 PHY_FREQUENCY_MEMORY_MODE,
             ),
             1 => (
-                FrequencyMemoryAddress::scaled::<3, 9>(0, index),
-                register_block.with_data(first).bits(),
+                FrequencyMemoryAddress::scaled::<3, 9>(index),
+                register_block.with_data(first),
                 PHY_FREQUENCY_MEMORY_MODE,
             ),
             _ => (
-                FrequencyMemoryAddress::scaled::<2, 0>(PHY_FREQUENCY_I2C_MEMORY_BASE, index),
-                register_block.bits(),
+                FrequencyMemoryAddress::scaled::<2, { PHY_FREQUENCY_I2C_MEMORY_BASE as u32 }>(
+                    index,
+                ),
+                register_block,
                 3,
             ),
         };
-        (address, PhyFrequencyMemoryWordWord::from_bits(word), mode)
+        (address, FrequencyMemoryPayload::I2cCommand(word), mode)
     }
 }
 
@@ -871,7 +464,7 @@ const fn frequency_i2c_descriptor(
             address: analog_i2c::sdm::update_enable::ADDRESS,
             encoded_index: 0x10,
             data: [
-                analog_i2c::sdm::update_enable::UPDATE_ENABLE.insert_truncated(sdm_register_0, 0),
+                placed!(analog_i2c::sdm::update_enable::UPDATE_ENABLE, 0).apply(sdm_register_0),
                 0,
                 0,
             ],
@@ -900,7 +493,7 @@ const fn frequency_i2c_descriptor(
             address: analog_i2c::sdm::update_enable::ADDRESS,
             encoded_index: 0x11,
             data: [
-                analog_i2c::sdm::update_enable::UPDATE_ENABLE.insert_truncated(sdm_register_0, 1),
+                placed!(analog_i2c::sdm::update_enable::UPDATE_ENABLE, 1).apply(sdm_register_0),
                 0,
                 0,
             ],
@@ -917,8 +510,11 @@ const fn frequency_i2c_descriptor(
         },
         _ => {
             let selected = if front_end_parameter_bit {
-                analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE
-                    .insert_truncated(front_end_register_3, 1)
+                placed!(
+                    analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
+                    1
+                )
+                .apply(front_end_register_3)
             } else {
                 front_end_register_3
             };
@@ -927,8 +523,11 @@ const fn frequency_i2c_descriptor(
                 encoded_index: 0,
                 data: [
                     selected,
-                    analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE
-                        .insert_truncated(front_end_register_3, 0),
+                    placed!(
+                        analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
+                        0
+                    )
+                    .apply(front_end_register_3),
                     selected,
                 ],
             }
@@ -962,242 +561,9 @@ const fn phy_frequency_i2c_number_addresses(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyFrequencyI2cStep {
-    EnableSnapshot,
-    ReadRfpll,
-    ReadSdm {
-        rfpll_register_0b: u8,
-    },
-    ReadFrontEnd {
-        rfpll_register_0b: u8,
-        sdm_register_0: u8,
-    },
-    Memory {
-        rfpll_register_0b: u8,
-        sdm_register_0: u8,
-        front_end_register_3: u8,
-        descriptor_index: u8,
-        copy_index: u8,
-    },
-    NumberAddresses {
-        rfpll_register_0b: u8,
-        sdm_register_0: u8,
-        front_end_register_3: u8,
-    },
-    Complete(PhyFrequencyI2cOutcome),
-}
-
-/// Complete caller-driven replacement for both pinned
-/// `phy_freq_i2c_data_write(1)` cold publication and
-/// `phy_freq_i2c_data_write(0)` retained-wake publication.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyFrequencyI2cTransition {
-    request: PhyFrequencyI2cRequest,
-    step: PhyFrequencyI2cStep,
-}
-
-impl PhyFrequencyI2cTransition {
-    pub const fn new(request: PhyFrequencyI2cRequest) -> Self {
-        Self {
-            request,
-            step: PhyFrequencyI2cStep::EnableSnapshot,
-        }
-    }
-
-    pub const fn action(self) -> PhyFrequencyI2cAction {
-        match self.step {
-            PhyFrequencyI2cStep::EnableSnapshot => PhyFrequencyI2cAction::WriteMasked {
-                field: analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-                value: 1,
-            },
-            PhyFrequencyI2cStep::ReadRfpll => PhyFrequencyI2cAction::ReadByte {
-                address: analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE.address(),
-            },
-            PhyFrequencyI2cStep::ReadSdm { .. } => PhyFrequencyI2cAction::ReadByte {
-                address: analog_i2c::sdm::update_enable::UPDATE_ENABLE.address(),
-            },
-            PhyFrequencyI2cStep::ReadFrontEnd { .. } => PhyFrequencyI2cAction::ReadByte {
-                address: analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE.address(),
-            },
-            PhyFrequencyI2cStep::Memory {
-                rfpll_register_0b,
-                sdm_register_0,
-                front_end_register_3,
-                descriptor_index,
-                copy_index,
-            } => {
-                let descriptor = frequency_i2c_descriptor(
-                    descriptor_index,
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3,
-                    self.request.front_end_parameter_bit,
-                );
-                let (address, value, mode) = descriptor.memory_write(copy_index);
-                PhyFrequencyI2cAction::WriteMemory {
-                    descriptor_index,
-                    copy_index,
-                    address,
-                    value,
-                    mode,
-                }
-            }
-            PhyFrequencyI2cStep::NumberAddresses {
-                rfpll_register_0b,
-                sdm_register_0,
-                front_end_register_3,
-            } => {
-                PhyFrequencyI2cAction::ConfigureNumberAddresses(phy_frequency_i2c_number_addresses(
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3,
-                    self.request.front_end_parameter_bit,
-                ))
-            }
-            PhyFrequencyI2cStep::Complete(outcome) => PhyFrequencyI2cAction::Complete(outcome),
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: PhyFrequencyI2cCompletion,
-    ) -> Result<(), PhyFrequencyI2cTransitionError> {
-        self.step = match (self.step, completion) {
-            (
-                PhyFrequencyI2cStep::EnableSnapshot,
-                PhyFrequencyI2cCompletion::MaskedWrite {
-                    field: analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-                },
-            ) => PhyFrequencyI2cStep::ReadRfpll,
-            (
-                PhyFrequencyI2cStep::ReadRfpll,
-                PhyFrequencyI2cCompletion::ByteRead { address, value },
-            ) if address == analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE.address() => {
-                PhyFrequencyI2cStep::ReadSdm {
-                    rfpll_register_0b: value,
-                }
-            }
-            (
-                PhyFrequencyI2cStep::ReadSdm { rfpll_register_0b },
-                PhyFrequencyI2cCompletion::ByteRead { address, value },
-            ) if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() => {
-                PhyFrequencyI2cStep::ReadFrontEnd {
-                    rfpll_register_0b,
-                    sdm_register_0: value,
-                }
-            }
-            (
-                PhyFrequencyI2cStep::ReadFrontEnd {
-                    rfpll_register_0b,
-                    sdm_register_0,
-                },
-                PhyFrequencyI2cCompletion::ByteRead { address, value },
-            ) if address == analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE.address() => match self
-                .request
-                .publication
-            {
-                PhyFrequencyI2cPublication::MemoryAndAddresses => PhyFrequencyI2cStep::Memory {
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3: value,
-                    descriptor_index: 0,
-                    copy_index: 0,
-                },
-                PhyFrequencyI2cPublication::AddressesOnly => PhyFrequencyI2cStep::NumberAddresses {
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3: value,
-                },
-            },
-            (
-                PhyFrequencyI2cStep::Memory {
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3,
-                    descriptor_index,
-                    copy_index,
-                },
-                PhyFrequencyI2cCompletion::MemoryWrite {
-                    descriptor_index: completed_descriptor,
-                    copy_index: completed_copy,
-                    address: completed_address,
-                },
-            ) => {
-                let descriptor = frequency_i2c_descriptor(
-                    descriptor_index,
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3,
-                    self.request.front_end_parameter_bit,
-                );
-                let (address, _, _) = descriptor.memory_write(copy_index);
-                if descriptor_index != completed_descriptor
-                    || copy_index != completed_copy
-                    || address != completed_address
-                {
-                    return Err(PhyFrequencyI2cTransitionError::WrongCompletion);
-                }
-                if copy_index + 1 != descriptor.memory_write_count() {
-                    PhyFrequencyI2cStep::Memory {
-                        rfpll_register_0b,
-                        sdm_register_0,
-                        front_end_register_3,
-                        descriptor_index,
-                        copy_index: copy_index + 1,
-                    }
-                } else if descriptor_index == 10 {
-                    PhyFrequencyI2cStep::NumberAddresses {
-                        rfpll_register_0b,
-                        sdm_register_0,
-                        front_end_register_3,
-                    }
-                } else {
-                    PhyFrequencyI2cStep::Memory {
-                        rfpll_register_0b,
-                        sdm_register_0,
-                        front_end_register_3,
-                        descriptor_index: descriptor_index + 1,
-                        copy_index: 0,
-                    }
-                }
-            }
-            (
-                PhyFrequencyI2cStep::NumberAddresses {
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3,
-                },
-                PhyFrequencyI2cCompletion::NumberAddressesConfigured(completed),
-            ) => {
-                let expected = phy_frequency_i2c_number_addresses(
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3,
-                    self.request.front_end_parameter_bit,
-                );
-                if completed != expected {
-                    return Err(PhyFrequencyI2cTransitionError::WrongCompletion);
-                }
-                PhyFrequencyI2cStep::Complete(PhyFrequencyI2cOutcome {
-                    rfpll_register_0b,
-                    sdm_register_0,
-                    front_end_register_3,
-                    number_addresses: expected,
-                })
-            }
-            (PhyFrequencyI2cStep::Complete(_), _) => {
-                return Err(PhyFrequencyI2cTransitionError::AlreadyComplete);
-            }
-            _ => return Err(PhyFrequencyI2cTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitControl {
     /// Explicit replacement for the hidden `phy_param[0x193]` branch.
-    pub frequency_register_parameter_override: bool,
+    pub frequency_register_mode: FrequencyRegisterMode,
     /// Rust-owned replacement for `phy_param[0xa4] & 0x20`.
     pub frequency_table_initialized: bool,
     /// Explicit replacement for the bit read from `phy_param[0x1af]`.
@@ -1207,7 +573,7 @@ pub struct PhyChannelFrequencyInitControl {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyChannelFrequencyInitRequest {
     /// Explicit replacement for the hidden `phy_param[0x193]` branch.
-    pub frequency_register_parameter_override: bool,
+    pub frequency_register_mode: FrequencyRegisterMode,
     /// Rust-owned replacement for `phy_param[0xa4] & 0x20`.
     pub frequency_table_initialized: bool,
     /// Explicit replacement for `phy_param[0x4f]`.
@@ -1236,454 +602,7 @@ pub struct PhyChannelFrequencyInitOutcome {
     pub i2c: PhyFrequencyI2cOutcome,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChannelFrequencyRfpllPoint {
-    Nominal,
-    Low,
-    High,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChannelFrequencyInitFailure {
-    Rfpll {
-        point: PhyChannelFrequencyRfpllPoint,
-        failure: RfpllFrequencyFailure,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChannelFrequencyInitAction {
-    ConfigureFrequencyRegisters {
-        parameter_override: bool,
-    },
-    WriteMasked {
-        field: Field,
-        value: u8,
-    },
-    WriteByte {
-        address: Address,
-        value: u8,
-    },
-    ReadByte {
-        address: Address,
-    },
-    Rfpll {
-        point: PhyChannelFrequencyRfpllPoint,
-        action: RfpllFrequencyAction,
-    },
-    Table(PhyFrequencyTableAction),
-    I2c(PhyFrequencyI2cAction),
-    Complete(PhyChannelFrequencyInitOutcome),
-    Failed(PhyChannelFrequencyInitFailure),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChannelFrequencyInitCompletion {
-    FrequencyRegistersConfigured { parameter_override: bool },
-    MaskedWrite { field: Field },
-    ByteWrite { address: Address },
-    ByteRead { address: Address, value: u8 },
-    Rfpll(RfpllFrequencyCompletion),
-    Table(PhyFrequencyTableCompletion),
-    I2c(PhyFrequencyI2cCompletion),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChannelFrequencyInitTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyChannelFrequencyInitStep {
-    ConfigureRegisters,
-    InitialCapLow,
-    InitialCapHigh,
-    DisableRfpll,
-    Nominal(RfpllFrequencyTransition),
-    EnableCapRange {
-        nominal: RfpllFrequencyOutcome,
-    },
-    EnableRfpll {
-        nominal: RfpllFrequencyOutcome,
-    },
-    Low {
-        nominal: RfpllFrequencyOutcome,
-        transition: RfpllFrequencyTransition,
-    },
-    High {
-        nominal: RfpllFrequencyOutcome,
-        low: RfpllFrequencyOutcome,
-        transition: RfpllFrequencyTransition,
-    },
-    ReadSdmUpper {
-        nominal: RfpllFrequencyOutcome,
-        low: RfpllFrequencyOutcome,
-        high: RfpllFrequencyOutcome,
-    },
-    Table {
-        nominal: RfpllFrequencyOutcome,
-        low: RfpllFrequencyOutcome,
-        high: RfpllFrequencyOutcome,
-        transition: PhyFrequencyTableTransition,
-    },
-    I2c {
-        calibration: Option<PhyChannelFrequencyCalibrationOutcome>,
-        transition: PhyFrequencyI2cTransition,
-    },
-    Complete(PhyChannelFrequencyInitOutcome),
-    Failed(PhyChannelFrequencyInitFailure),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyChannelFrequencyRfpllAdvance {
-    Pending,
-    Complete(RfpllFrequencyOutcome),
-    Failed(PhyChannelFrequencyInitFailure),
-}
-
-/// Caller-driven replacement for the complete pinned
-/// `phy_set_chan_freq_hw_init(2, 4)` graph.
-///
-/// The transition owns the vendor's `phy_param[0xa4]` initialized bit. Every
-/// PHY-I2C transaction, RFPLL timer edge, frequency-memory publication, and
-/// final number-address register image is externally completed. There is no
-/// allocation, internal polling, delay loop, callback, or mutable C state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyChannelFrequencyInitTransition {
-    request: PhyChannelFrequencyInitRequest,
-    step: PhyChannelFrequencyInitStep,
-}
-
-impl PhyChannelFrequencyInitTransition {
-    const SDM_REGISTER_SIX: Address = analog_i2c::sdm::low::LOW.address();
-
-    pub const fn new(request: PhyChannelFrequencyInitRequest) -> Self {
-        Self {
-            request,
-            step: PhyChannelFrequencyInitStep::ConfigureRegisters,
-        }
-    }
-
-    const fn rfpll_transition(self, frequency_code: u16) -> RfpllFrequencyTransition {
-        RfpllFrequencyTransition::new(RfpllFrequencyRequest {
-            crystal_selector: self.request.crystal_selector,
-            frequency_code,
-            offset: 0,
-        })
-    }
-
-    pub const fn action(self) -> PhyChannelFrequencyInitAction {
-        match self.step {
-            PhyChannelFrequencyInitStep::ConfigureRegisters => {
-                PhyChannelFrequencyInitAction::ConfigureFrequencyRegisters {
-                    parameter_override: self.request.frequency_register_parameter_override,
-                }
-            }
-            PhyChannelFrequencyInitStep::InitialCapLow => {
-                PhyChannelFrequencyInitAction::WriteByte {
-                    address: analog_i2c::rfpll::capacitor_low::ADDRESS,
-                    value: 0xc8,
-                }
-            }
-            PhyChannelFrequencyInitStep::InitialCapHigh => {
-                PhyChannelFrequencyInitAction::WriteMasked {
-                    field: analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH,
-                    value: 0,
-                }
-            }
-            PhyChannelFrequencyInitStep::DisableRfpll => {
-                PhyChannelFrequencyInitAction::WriteMasked {
-                    field: analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH,
-                    value: 0,
-                }
-            }
-            PhyChannelFrequencyInitStep::Nominal(transition) => {
-                PhyChannelFrequencyInitAction::Rfpll {
-                    point: PhyChannelFrequencyRfpllPoint::Nominal,
-                    action: transition.action(),
-                }
-            }
-            PhyChannelFrequencyInitStep::EnableCapRange { .. } => {
-                PhyChannelFrequencyInitAction::WriteMasked {
-                    field: analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_LOW,
-                    value: 0x3f,
-                }
-            }
-            PhyChannelFrequencyInitStep::EnableRfpll { .. } => {
-                PhyChannelFrequencyInitAction::WriteMasked {
-                    field: analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH,
-                    value: 1,
-                }
-            }
-            PhyChannelFrequencyInitStep::Low { transition, .. } => {
-                PhyChannelFrequencyInitAction::Rfpll {
-                    point: PhyChannelFrequencyRfpllPoint::Low,
-                    action: transition.action(),
-                }
-            }
-            PhyChannelFrequencyInitStep::High { transition, .. } => {
-                PhyChannelFrequencyInitAction::Rfpll {
-                    point: PhyChannelFrequencyRfpllPoint::High,
-                    action: transition.action(),
-                }
-            }
-            PhyChannelFrequencyInitStep::ReadSdmUpper { .. } => {
-                PhyChannelFrequencyInitAction::ReadByte {
-                    address: Self::SDM_REGISTER_SIX,
-                }
-            }
-            PhyChannelFrequencyInitStep::Table { transition, .. } => {
-                PhyChannelFrequencyInitAction::Table(transition.action())
-            }
-            PhyChannelFrequencyInitStep::I2c { transition, .. } => {
-                PhyChannelFrequencyInitAction::I2c(transition.action())
-            }
-            PhyChannelFrequencyInitStep::Complete(outcome) => {
-                PhyChannelFrequencyInitAction::Complete(outcome)
-            }
-            PhyChannelFrequencyInitStep::Failed(failure) => {
-                PhyChannelFrequencyInitAction::Failed(failure)
-            }
-        }
-    }
-
-    fn advance_rfpll(
-        point: PhyChannelFrequencyRfpllPoint,
-        transition: &mut RfpllFrequencyTransition,
-        completion: RfpllFrequencyCompletion,
-    ) -> Result<PhyChannelFrequencyRfpllAdvance, PhyChannelFrequencyInitTransitionError> {
-        transition
-            .advance(completion)
-            .map_err(|_| PhyChannelFrequencyInitTransitionError::WrongCompletion)?;
-        match transition.action() {
-            RfpllFrequencyAction::Complete(outcome) => {
-                Ok(PhyChannelFrequencyRfpllAdvance::Complete(outcome))
-            }
-            RfpllFrequencyAction::Failed(failure) => Ok(PhyChannelFrequencyRfpllAdvance::Failed(
-                PhyChannelFrequencyInitFailure::Rfpll { point, failure },
-            )),
-            _ => Ok(PhyChannelFrequencyRfpllAdvance::Pending),
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: PhyChannelFrequencyInitCompletion,
-    ) -> Result<(), PhyChannelFrequencyInitTransitionError> {
-        self.step = match (self.step, completion) {
-            (
-                PhyChannelFrequencyInitStep::ConfigureRegisters,
-                PhyChannelFrequencyInitCompletion::FrequencyRegistersConfigured {
-                    parameter_override,
-                },
-            ) if parameter_override == self.request.frequency_register_parameter_override => {
-                if self.request.frequency_table_initialized {
-                    PhyChannelFrequencyInitStep::I2c {
-                        calibration: None,
-                        transition: PhyFrequencyI2cTransition::new(PhyFrequencyI2cRequest::cold(
-                            self.request.front_end_parameter_bit,
-                        )),
-                    }
-                } else {
-                    PhyChannelFrequencyInitStep::InitialCapLow
-                }
-            }
-            (
-                PhyChannelFrequencyInitStep::InitialCapLow,
-                PhyChannelFrequencyInitCompletion::ByteWrite { address },
-            ) if address == analog_i2c::rfpll::capacitor_low::ADDRESS => {
-                PhyChannelFrequencyInitStep::InitialCapHigh
-            }
-            (
-                PhyChannelFrequencyInitStep::InitialCapHigh,
-                PhyChannelFrequencyInitCompletion::MaskedWrite {
-                    field: analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH,
-                },
-            ) => PhyChannelFrequencyInitStep::DisableRfpll,
-            (
-                PhyChannelFrequencyInitStep::DisableRfpll,
-                PhyChannelFrequencyInitCompletion::MaskedWrite {
-                    field: analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH,
-                },
-            ) => PhyChannelFrequencyInitStep::Nominal(self.rfpll_transition(0x985)),
-            (
-                PhyChannelFrequencyInitStep::Nominal(mut transition),
-                PhyChannelFrequencyInitCompletion::Rfpll(completion),
-            ) => {
-                match Self::advance_rfpll(
-                    PhyChannelFrequencyRfpllPoint::Nominal,
-                    &mut transition,
-                    completion,
-                )? {
-                    PhyChannelFrequencyRfpllAdvance::Complete(nominal) => {
-                        PhyChannelFrequencyInitStep::EnableCapRange { nominal }
-                    }
-                    PhyChannelFrequencyRfpllAdvance::Pending => {
-                        PhyChannelFrequencyInitStep::Nominal(transition)
-                    }
-                    PhyChannelFrequencyRfpllAdvance::Failed(failure) => {
-                        PhyChannelFrequencyInitStep::Failed(failure)
-                    }
-                }
-            }
-            (
-                PhyChannelFrequencyInitStep::EnableCapRange { nominal },
-                PhyChannelFrequencyInitCompletion::MaskedWrite {
-                    field: analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_LOW,
-                },
-            ) => PhyChannelFrequencyInitStep::EnableRfpll { nominal },
-            (
-                PhyChannelFrequencyInitStep::EnableRfpll { nominal },
-                PhyChannelFrequencyInitCompletion::MaskedWrite {
-                    field: analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH,
-                },
-            ) => PhyChannelFrequencyInitStep::Low {
-                nominal,
-                transition: self.rfpll_transition(0x960),
-            },
-            (
-                PhyChannelFrequencyInitStep::Low {
-                    nominal,
-                    mut transition,
-                },
-                PhyChannelFrequencyInitCompletion::Rfpll(completion),
-            ) => {
-                match Self::advance_rfpll(
-                    PhyChannelFrequencyRfpllPoint::Low,
-                    &mut transition,
-                    completion,
-                )? {
-                    PhyChannelFrequencyRfpllAdvance::Complete(low) => {
-                        PhyChannelFrequencyInitStep::High {
-                            nominal,
-                            low,
-                            transition: self.rfpll_transition(0x9a0),
-                        }
-                    }
-                    PhyChannelFrequencyRfpllAdvance::Pending => PhyChannelFrequencyInitStep::Low {
-                        nominal,
-                        transition,
-                    },
-                    PhyChannelFrequencyRfpllAdvance::Failed(failure) => {
-                        PhyChannelFrequencyInitStep::Failed(failure)
-                    }
-                }
-            }
-            (
-                PhyChannelFrequencyInitStep::High {
-                    nominal,
-                    low,
-                    mut transition,
-                },
-                PhyChannelFrequencyInitCompletion::Rfpll(completion),
-            ) => {
-                match Self::advance_rfpll(
-                    PhyChannelFrequencyRfpllPoint::High,
-                    &mut transition,
-                    completion,
-                )? {
-                    PhyChannelFrequencyRfpllAdvance::Complete(high) => {
-                        PhyChannelFrequencyInitStep::ReadSdmUpper { nominal, low, high }
-                    }
-                    PhyChannelFrequencyRfpllAdvance::Pending => PhyChannelFrequencyInitStep::High {
-                        nominal,
-                        low,
-                        transition,
-                    },
-                    PhyChannelFrequencyRfpllAdvance::Failed(failure) => {
-                        PhyChannelFrequencyInitStep::Failed(failure)
-                    }
-                }
-            }
-            (
-                PhyChannelFrequencyInitStep::ReadSdmUpper { nominal, low, high },
-                PhyChannelFrequencyInitCompletion::ByteRead { address, value },
-            ) if address == Self::SDM_REGISTER_SIX => PhyChannelFrequencyInitStep::Table {
-                nominal,
-                low,
-                high,
-                transition: PhyFrequencyTableTransition::new(PhyFrequencyTableRequest {
-                    parameters: PhyFrequencyTableParameters {
-                        crystal_selector: self.request.crystal_selector,
-                        middle_xtal_duty: self.request.middle_xtal_duty,
-                        outer_xtal_duty: self.request.outer_xtal_duty,
-                        sdm_register_six_upper: analog_i2c::sdm::low::LOW
-                            .insert_truncated(value, 0),
-                    },
-                    // The pinned archive redundantly reads each cap immediately
-                    // after the corresponding complete RFPLL call. The child
-                    // transition already owns those exact final values.
-                    low_frequency_cap: low.final_cap,
-                    high_frequency_cap: high.final_cap,
-                }),
-            },
-            (
-                PhyChannelFrequencyInitStep::Table {
-                    nominal,
-                    low,
-                    high,
-                    mut transition,
-                },
-                PhyChannelFrequencyInitCompletion::Table(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyChannelFrequencyInitTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyFrequencyTableAction::Complete(table) => PhyChannelFrequencyInitStep::I2c {
-                        calibration: Some(PhyChannelFrequencyCalibrationOutcome {
-                            nominal,
-                            low,
-                            high,
-                            table,
-                        }),
-                        transition: PhyFrequencyI2cTransition::new(PhyFrequencyI2cRequest::cold(
-                            self.request.front_end_parameter_bit,
-                        )),
-                    },
-                    _ => PhyChannelFrequencyInitStep::Table {
-                        nominal,
-                        low,
-                        high,
-                        transition,
-                    },
-                }
-            }
-            (
-                PhyChannelFrequencyInitStep::I2c {
-                    calibration,
-                    mut transition,
-                },
-                PhyChannelFrequencyInitCompletion::I2c(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyChannelFrequencyInitTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyFrequencyI2cAction::Complete(i2c) => {
-                        PhyChannelFrequencyInitStep::Complete(PhyChannelFrequencyInitOutcome {
-                            table_was_initialized: self.request.frequency_table_initialized,
-                            table_is_initialized: true,
-                            calibration,
-                            i2c,
-                        })
-                    }
-                    _ => PhyChannelFrequencyInitStep::I2c {
-                        calibration,
-                        transition,
-                    },
-                }
-            }
-            (PhyChannelFrequencyInitStep::Complete(_), _)
-            | (PhyChannelFrequencyInitStep::Failed(_), _) => {
-                return Err(PhyChannelFrequencyInitTransitionError::AlreadyComplete);
-            }
-            _ => return Err(PhyChannelFrequencyInitTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
+#[cfg(test)]
+mod journal_tests;
 #[cfg(test)]
 mod tests;

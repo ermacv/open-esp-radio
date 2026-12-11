@@ -1,7 +1,7 @@
 use super::super::test_support::{BSSID, LOCAL, association_response, deauthentication};
 use super::*;
 use oer_portable_time::{Duration, Instant};
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::station::StaDisconnectKind;
 
 fn at(millis: u64) -> Instant {
@@ -15,9 +15,9 @@ fn ms(millis: u64) -> Duration {
 fn begin(now: Instant) -> Result<StaAssociationRuntime, StaAssociationFailure> {
     StaAssociationRuntime::new(
         OwnAddress::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        Bssid::new(oer_protocols_ieee80211_wire::address::IndividualAddress::new(BSSID).unwrap())
+        Bssid::new(oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap())
             .unwrap(),
         LinkProtection::Ccmp,
         now,
@@ -132,14 +132,19 @@ fn association_runtime_accepts_only_selected_peer_response() {
     assert_eq!(
         response,
         AssociationResponse {
-            capability_info: 0x0431,
-            status_code: 0,
-            association_id: 42,
-            ht_capability: false,
+            capability_info:
+                oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([
+                    0x31, 0x04
+                ]),
+            status_code: oer_protocols_ieee80211_wire::status::StatusCode::SUCCESS,
+            association_id: oer_protocols_ieee80211_wire::management::AidField::from_bytes([
+                42, 0xc0
+            ]),
+            ht_capability: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
             he: oer_protocols_ieee80211_wire::station::ResponseHeElements::NONE,
-            wmm: false,
+            wmm_element: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
             wmm_parameters: None,
-            association_comeback_tu: None,
+            association_comeback: None,
         }
     );
 }
@@ -152,13 +157,15 @@ fn association_runtime_reports_peer_disconnect_and_rejection() {
         disconnected.observe_management_frame(&deauthentication(7), at(0)),
         StaAssociationFailure::PeerDisconnect(StaDisconnect {
             kind: StaDisconnectKind::Deauthentication,
-            reason_code: 7,
+            reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::INVALID_CLASS3_FRAME,
         }),
     );
     let (rejected, _) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
     failed(
         rejected.observe_management_frame(&association_response(17), at(0)),
-        StaAssociationFailure::Rejected { status_code: 17 },
+        StaAssociationFailure::Rejected {
+            status_code: oer_protocols_ieee80211_wire::status::StatusCode::DENIED_NO_MORE_STAS,
+        },
     );
 }
 
@@ -191,7 +198,9 @@ fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
     assert_eq!(again.sequence_number, first.sequence_number.wrapping_add(1));
     failed(
         runtime.observe_management_frame(&refused_temporarily(1_000), at(1_127)),
-        StaAssociationFailure::ComebackRefused { comeback_tu: 1_000 },
+        StaAssociationFailure::ComebackRefused {
+            comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(1_000),
+        },
     );
 }
 
@@ -201,12 +210,16 @@ fn a_long_or_unnamed_temporary_refusal_ends_the_association() {
     let (long, _) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
     failed(
         long.observe_management_frame(&refused_temporarily(5_001), at(0)),
-        StaAssociationFailure::ComebackRefused { comeback_tu: 5_001 },
+        StaAssociationFailure::ComebackRefused {
+            comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_001),
+        },
     );
     let (unnamed, _) = transmit(begin(at(0)).unwrap(), at(0), &mut sequence);
     failed(
         unnamed.observe_management_frame(&association_response(30), at(0)),
-        StaAssociationFailure::Rejected { status_code: 30 },
+        StaAssociationFailure::Rejected {
+            status_code: oer_protocols_ieee80211_wire::status::StatusCode::REFUSED_TEMPORARILY,
+        },
     );
 }
 
@@ -238,7 +251,7 @@ fn disconnect_during_comeback_consumes_the_owner_and_keeps_accounting() {
         runtime.observe_management_frame(&deauthentication(8), at(2)),
         StaAssociationFailure::PeerDisconnect(StaDisconnect {
             kind: StaDisconnectKind::Deauthentication,
-            reason_code: 8,
+            reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::new(8),
         }),
     );
 }

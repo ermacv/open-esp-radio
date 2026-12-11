@@ -47,6 +47,17 @@ table-class = [4, 1]
 table-core = [5, 1]
 table-handler = 8
 table-exemption-prefix = "__OER_INTERRUPT_EXEMPT_"
+# The image's level tasks (`Class::LevelTask`, class byte 4), a table of
+# their own (`oer_chips_family_platform_interrupt_table::TaskBinding`): line
+# u8 at 0, level u8 at 1, hart u8 at 2, handler word at 4. A task has no
+# source, so no element of the source table carries class 4; its table is
+# its class.
+task-table-symbol = "__OER_LEVEL_TASK_TABLE"
+task-entry-bytes = 8
+task-line = [0, 1]
+task-level = [1, 1]
+task-core = [2, 1]
+task-handler = 4
 # Each hart's table of 64 words, the word of line n at 4n; each line's
 # entry calls the line's handler directly and returns through the checked
 # exit. The staged runtime's build generates the entries, the tables and the
@@ -77,9 +88,6 @@ level-bits = 3
 # highest level, then priority, then highest interrupt ID. With no priority
 # bits, equal-level lines arbitrate by descending ID, without peer preemption.
 tie-break = "highest-line"
-# Maximum allocation of each hart's dedicated SRAM interrupt stack.
-irq-stack-bytes = 0x8000
-irq-stack-margin-percent = 10
 # Routes and line levels are written through the interrupt table's router
 # (chips/family/platform/interrupt-table) by the chip's controller, whose writer
 # functions this list names with the contexts they may run in.
@@ -105,16 +113,16 @@ range = [
     # Sized by the image's policy, else by the chip's stack policy
     # (`default_task_stack_bytes` of chips/<id>/facts/stack.toml).
     { range = ["__runtime_cpu{hart}_task_stack_bottom", "__runtime_cpu{hart}_task_stack_top"], region = "psram", per-hart = true },
-    { range = ["__runtime_cpu{hart}_irq_stack_bottom", "__runtime_cpu{hart}_irq_stack_top"], region = "sram", maximum-bytes = 0x8000, per-hart = true },
+    { range = ["__runtime_cpu{hart}_irq_stack_bottom", "__runtime_cpu{hart}_irq_stack_top"], region = "sram", per-hart = true },
 ]
 symbol = [
-    { name = "_start_trap", bytes = 4, region = "sram" },
-    { name = "_runtime_irq_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true },
-    { name = "_runtime_irq_exit", bytes = 4, region = "sram" },
+    { name = "_start_trap", bytes = 4, region = "sram", presence = "required" },
+    { name = "_runtime_irq_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "required" },
+    { name = "_runtime_irq_exit", bytes = 4, region = "sram", presence = "required" },
     # Each hart's 64-word vector table (`vector-table-hart-slots`).
-    { name = "_runtime_mtvt", bytes-per-hart = 256, region = "sram" },
-    { name = "__rustc::rust_begin_unwind", bytes = 4, region = "sram" },
-    { name = "oer_platform_panic_hook", bytes = 4, region = "sram", optional = true },
+    { name = "_runtime_mtvt", bytes-per-hart = 256, region = "sram", presence = "required" },
+    { name = "__rustc::rust_begin_unwind", bytes = 4, region = "sram", presence = "required" },
+    { name = "oer_platform_panic_hook", bytes = 4, region = "sram", presence = "optional" },
 ]
 # Code reachable from an interrupt runs from SRAM or the mask ROM.
 interrupt-handlers = ["sram", "rom"]

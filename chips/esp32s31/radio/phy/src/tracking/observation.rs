@@ -8,117 +8,6 @@
 use crate::executor::wait;
 pub mod calibration;
 
-/// One not-ready status observation, timed from its command publication.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct NotReadySample {
-    pub command: u8,
-    pub elapsed_micros: u8,
-}
-
-/// Bounded preparation evidence, borrowed only by the diagnostic caller.
-/// Overflow is explicit: `complete()` is false if any sample did not fit.
-/// This does not consume a late result or change its deadline.
-pub struct ReadinessTrace {
-    command_at: oer_portable_time::Instant,
-    not_ready: [NotReadySample; 16],
-    pub maximum_first_check_micros: u32,
-    pub failure_elapsed_micros: u32,
-    pub failure_lateness_micros: u32,
-    pub yield_total_micros: u32,
-    pub yield_maximum_micros: u16,
-    pub yields: u16,
-    pub commands: u8,
-    not_ready_count: u8,
-    /// Both host busy bits, sampled without reading the result at failure.
-    pub failure_busy: Option<u8>,
-}
-impl Default for ReadinessTrace {
-    fn default() -> Self {
-        Self {
-            command_at: oer_portable_time::Instant::EPOCH,
-            not_ready: [NotReadySample::default(); 16],
-            maximum_first_check_micros: 0,
-            failure_elapsed_micros: 0,
-            failure_lateness_micros: 0,
-            yield_total_micros: 0,
-            yield_maximum_micros: 0,
-            yields: 0,
-            commands: 0,
-            not_ready_count: 0,
-            failure_busy: None,
-        }
-    }
-}
-impl ReadinessTrace {
-    pub fn not_ready_samples(&self) -> &[NotReadySample] {
-        &self.not_ready[..usize::from(self.not_ready_count).min(self.not_ready.len())]
-    }
-    pub fn complete(&self) -> bool {
-        self.commands < u8::MAX && usize::from(self.not_ready_count) <= self.not_ready.len()
-    }
-    #[cfg(any(target_arch = "riscv32", test))]
-    #[inline(never)]
-    pub(crate) fn yield_resumed(&mut self, elapsed: u64) {
-        if let (Ok(elapsed), Some(count), Some(total)) = (
-            u16::try_from(elapsed),
-            self.yields.checked_add(1),
-            u32::try_from(elapsed)
-                .ok()
-                .and_then(|elapsed| self.yield_total_micros.checked_add(elapsed)),
-        ) {
-            self.yields = count;
-            self.yield_total_micros = total;
-            self.yield_maximum_micros = self.yield_maximum_micros.max(elapsed);
-        } else {
-            self.not_ready_count = u8::MAX;
-        }
-    }
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn command_started(&mut self, at: oer_portable_time::Instant) {
-        self.commands = self.commands.saturating_add(1);
-        self.command_at = at;
-    }
-    #[cfg(any(target_arch = "riscv32", test))]
-    #[inline(never)]
-    pub(crate) fn checked(
-        &mut self,
-        at: oer_portable_time::Instant,
-        first: bool,
-        not_ready: bool,
-        failure: Option<(u8, u64)>,
-    ) {
-        let Some(elapsed) = at
-            .checked_duration_since(self.command_at)
-            .and_then(|d| u32::try_from(d.as_micros()).ok())
-        else {
-            self.not_ready_count = u8::MAX;
-            return;
-        };
-        if first {
-            self.maximum_first_check_micros = self.maximum_first_check_micros.max(elapsed);
-        }
-        if not_ready {
-            if let (Some(slot), Ok(elapsed_micros)) = (
-                self.not_ready.get_mut(usize::from(self.not_ready_count)),
-                u8::try_from(elapsed),
-            ) {
-                *slot = NotReadySample {
-                    command: self.commands,
-                    elapsed_micros,
-                };
-            } else {
-                self.not_ready_count = u8::MAX;
-            }
-            self.not_ready_count = self.not_ready_count.saturating_add(1);
-        }
-        if let Some((busy, late)) = failure {
-            self.failure_elapsed_micros = elapsed;
-            self.failure_lateness_micros = u32::try_from(late).unwrap_or(u32::MAX);
-            self.failure_busy = Some(busy);
-        }
-    }
-}
-
 /// RFPLL helper command whose complete publication/readiness fits one poll.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -131,8 +20,8 @@ pub enum RfpllCommand {
     CapHighRead,
     CapHighWrite,
     Status,
+    /// The memory's correction, whole, with its channel index restored.
     Memory,
-    Restore,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RfpllCommandSample {
@@ -162,7 +51,7 @@ impl RfpllCommandSample {
             invalid: publication.is_none() || readiness.is_none(),
         }
     }
-    pub(crate) fn elapsed<C: oer_portable_time::Clock>(
+    pub(crate) fn elapsed<C: oer_portable_clock::Clock>(
         command: RfpllCommand,
         started: Option<oer_portable_time::Instant>,
         clock: &C,
@@ -192,7 +81,7 @@ pub struct RfpllCommandMaximum {
 /// Observer-owned bounded diagnostics; the admitted future borrows this store.
 #[derive(Debug, Default)]
 pub struct RfpllEngineTrace {
-    pub commands: [RfpllCommandMaximum; 10],
+    pub commands: [RfpllCommandMaximum; 9],
     pub invalid: bool,
 }
 impl RfpllEngineTrace {
@@ -239,7 +128,7 @@ impl EngineTiming {
     /// Update the bounded event counters before taking the final poll stamp.
     /// Only the final duration sum/max stores follow that stamp.
     #[inline(never)]
-    pub(crate) fn poll_finished<C: oer_portable_time::Clock>(
+    pub(crate) fn poll_finished<C: oer_portable_clock::Clock>(
         &mut self,
         clock: &C,
         started: oer_portable_time::Instant,
@@ -320,7 +209,6 @@ use super::{
 pub enum Operation {
     Rfpll,
     WifiPower,
-    BluetoothIeee802154Power,
     WifiI2c,
     Calibration,
     Temperature,
@@ -347,14 +235,14 @@ pub enum Operation {
     /// RX gain calibration).
     GrantProtectCommon,
     /// The grant-protect request held around the transmit branch (TXDC/PWDET
-    /// of each requested class and the gain publication).
+    /// and the gain publication).
     GrantProtectTransmit,
     /// The Wi-Fi baseband held off by a calibration branch, from
     /// `DisableWifiBaseband` to `EnableMacBaseband`.
     WifiBasebandOff,
 }
 
-pub const OPERATION_COUNT: usize = 22;
+pub const OPERATION_COUNT: usize = 21;
 const POLLED_COUNT: usize = 3;
 
 impl Operation {
@@ -363,7 +251,6 @@ impl Operation {
     /// Minimum searches and sampled inner/outer edges belong exclusively to
     /// the explicit RX-step profile. Even a start/terminal timestamp pair per
     /// minimum materially perturbs the calibration path it is meant to time.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) const fn is_rx_gain_region(self) -> bool {
         matches!(
             self,
@@ -384,7 +271,6 @@ impl Operation {
         Some(match action {
             Parameter::RfpllCapTrack { .. } => Self::Rfpll,
             Parameter::WifiTxPowerTrack { .. } => Self::WifiPower,
-            Parameter::BluetoothIeee802154TxPowerTrack { .. } => Self::BluetoothIeee802154Power,
             Parameter::WifiI2cTrack => Self::WifiI2c,
             Parameter::CalibrationTrack { .. } => Self::Calibration,
             Parameter::TemperatureRead => Self::Temperature,
@@ -401,9 +287,8 @@ impl Operation {
             Calibration::RecalibrateRxGain => Self::RxGain,
             Calibration::RestoreChipChannel { .. } => Self::ChannelRestore,
             Calibration::ForceTxRxOff { .. } => Self::ForceTxRx,
-            Calibration::CalibrateTxDcPwdet { .. } => Self::TxDcPwdet,
-            Calibration::PublishWifiTxGain { .. }
-            | Calibration::PublishBluetoothIeee802154TxGain => Self::TxGainPublication,
+            Calibration::CalibrateTxDcPwdet => Self::TxDcPwdet,
+            Calibration::PublishWifiTxGain { .. } => Self::TxGainPublication,
             Calibration::AwaitSoftwareFrequencySettle => Self::FrequencySettle,
             Calibration::SetHardwareFrequencyControl { .. }
             | Calibration::SetForcedDigitalGain { .. }
@@ -501,56 +386,8 @@ pub struct Timing {
     pub maximum_micros: u32,
 }
 
-/// Clock-free execution counts published once after an RX-gain child.
-///
-/// These counters describe the variable hardware search path without placing
-/// timestamp callbacks in its hot loop. `minimum_operations` counts estimator
-/// actions across every minimum search; `outer_operations` counts the remaining
-/// RX-gain root actions.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct RxGainExecution {
-    /// Per-atom maximum: cursor/descriptor, hardware transaction, commit (microseconds).
-    pub maximum_parts_micros: [u32; 3],
-    /// Same action/first-entry tags as the engine maxima, correlated per part.
-    pub maximum_parts_actions: [u8; 3],
-    pub maximum_engine_micros: [u32; 2],
-    pub maximum_engine_actions: [u8; 2],
-    /// Poll maxima by I2C stage (separate preparation, complete helper+commit),
-    /// then first/repeated action within the same retained RX phase.
-    /// The retained program folds preparation into its descriptor step, so
-    /// there is no separate preparation poll to record in the first row.
-    pub i2c_poll_micros: [[u32; 2]; 2],
-    /// Completed helper polls, first/repeated within the RX phase.
-    pub i2c_samples: [u32; 2],
-    /// Complete RX DC product quality; absent when that child did not complete.
-    pub quality: Option<crate::rx::gain_calibration::PhyRxGainDcQuality>,
-    pub minimum_searches: u32,
-    pub minimum_operations: u32,
-    pub outer_operations: u32,
-    pub settle_1us: u32,
-    pub settle_2us: u32,
-    pub settle_10us: u32,
-}
-
-impl RxGainExecution {
-    /// Associate an engine maximum with its retained action after the poll stamp.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn observe_engine(&mut self, timing: &EngineTiming, action: u8) {
-        for (index, elapsed) in [timing.maximum_micros, timing.maximum_ready_micros]
-            .into_iter()
-            .enumerate()
-        {
-            if elapsed > self.maximum_engine_micros[index] {
-                self.maximum_engine_micros[index] = elapsed;
-                self.maximum_engine_actions[index] = action;
-            }
-        }
-    }
-}
-
 impl EngineTiming {
     /// Merge completed action records outside the measured driver.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn merge(&mut self, other: &Self) {
         self.invalid |= other.invalid;
         macro_rules! add {
@@ -582,7 +419,6 @@ pub struct Report {
     pub temperature: Option<crate::analog::temperature::PhyTemperatureOutcome>,
     pub timings: [Timing; OPERATION_COUNT],
     pub polls: [PollTiming; POLLED_COUNT],
-    pub rx_gain_execution: Option<RxGainExecution>,
     /// Clock reversal, overflow or malformed observations invalidate timing.
     pub invalid: bool,
     pub dcode_waits: wait::Report,
@@ -597,7 +433,6 @@ impl Default for Report {
             temperature: None,
             timings: [Timing::default(); OPERATION_COUNT],
             polls: [PollTiming::default(); POLLED_COUNT],
-            rx_gain_execution: None,
             invalid: false,
             dcode_waits: Default::default(),
             tx_waits: Default::default(),
@@ -626,7 +461,6 @@ pub struct Recorder {
     temperature: Option<crate::analog::temperature::PhyTemperatureOutcome>,
     timings: [Timing; OPERATION_COUNT],
     polls: [PollTiming; POLLED_COUNT],
-    rx_gain_execution: Option<RxGainExecution>,
     invalid: bool,
     active: [Option<u64>; OPERATION_COUNT],
     active_poll: [Option<u64>; POLLED_COUNT],
@@ -645,7 +479,6 @@ impl Default for Recorder {
             temperature: None,
             timings: [Timing::default(); OPERATION_COUNT],
             polls: [PollTiming::default(); POLLED_COUNT],
-            rx_gain_execution: None,
             invalid: false,
             active: [None; OPERATION_COUNT],
             active_poll: [None; POLLED_COUNT],
@@ -671,14 +504,6 @@ impl Recorder {
         {
             self.invalid = true;
         }
-    }
-
-    pub fn observe_rx_gain_execution(&mut self, execution: RxGainExecution) {
-        if self.active[Operation::RxGain as usize].is_none() || self.rx_gain_execution.is_some() {
-            self.invalid = true;
-            return;
-        }
-        self.rx_gain_execution = Some(execution);
     }
 
     pub fn observe_rfpll(&mut self, observation: super::rfpll::Observation) {
@@ -852,14 +677,6 @@ impl Recorder {
         self.wait.observe(scope, kind, event);
     }
 
-    pub fn observe_dcode_pll_lock(&mut self, locked: bool) {
-        if self.active[Operation::Dcode as usize].is_none() {
-            self.invalid = true;
-            return;
-        }
-        self.wait.pll_lock(locked);
-    }
-
     pub fn report(&self) -> Report {
         Report {
             rfpll: self.rfpll,
@@ -867,7 +684,6 @@ impl Recorder {
             engine: self.engine,
             timings: self.timings,
             polls: self.polls,
-            rx_gain_execution: self.rx_gain_execution,
             dcode_waits: self.wait.report(),
             tx_waits: self.tx_wait.report(),
             invalid: self.invalid

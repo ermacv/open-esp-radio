@@ -1,26 +1,6 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_macros,
-        clippy::disallowed_methods,
-        clippy::arithmetic_side_effects
-    )
-)]
 //! The facts of the Espressif chips, in one layered model.
 //!
-//! Each fact has one layer (README): the ISA of the harts
+//! Each fact has one layer (README): the Rust target of the firmware
 //! (`chips/family/facts/layers/isa/`), the family
 //! (`chips/family/facts/layers/family.toml`), the chip
 //! (`chips/<id>/facts/chip.toml`), the module that carries it
@@ -34,6 +14,18 @@
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::else_if_without_else,
+        clippy::unwrap_in_result,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 extern crate alloc;
 
@@ -43,6 +35,7 @@ use alloc::{
     vec::Vec,
 };
 
+use oer_portable_riscv_isa::{Isa, Xlen};
 use serde::Deserialize;
 use toml::{Table, Value};
 
@@ -53,7 +46,7 @@ mod model;
 mod rom;
 pub mod tracked;
 
-pub use irq_stack::IrqStackAllocation;
+pub use irq_stack::{IrqStackAllocation, irq_stack_with_margin};
 pub use layers::{Layers, Source, chain, resolve};
 pub use model::*;
 
@@ -63,7 +56,7 @@ pub const SCHEMA: u32 = 2;
 /// The keys of a chip layer that hold the image registry, not facts
 /// (`oer-tools-chip-profile` reads them): a caller takes them out of the resolved
 /// table before [`Facts::from_table`].
-pub const REGISTRY: &[&str] = &["packages", "probe"];
+pub const REGISTRY: &[&str] = &["packages"];
 
 /// Why the facts are refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -153,9 +146,16 @@ pub struct Facts {
     /// The family whose shared code the chip uses: a `family` package
     /// declaring this id builds for, and may be used by, every chip of it.
     pub family: String,
-    /// The ISA of the chip's harts, such as `rv32imafc`.
+    /// The ISA of the chip's harts in the standard's naming, such as
+    /// `rv32imafc_zicsr_zifencei`: the RV32I base, its single-letter
+    /// extensions and its multi-letter ones, each after `_`.
     pub isa: String,
-    /// The Rust target triple of its firmware: the ISA's.
+    /// The harts' non-standard extensions beside [`Facts::isa`], by the
+    /// names the vendor's toolchain gives them (`xesploop`): facts of the
+    /// hart that no tool of ours decodes.
+    pub vendor_extensions: Vec<String>,
+    /// The Rust target triple of its firmware: a bare-metal RV32 target
+    /// whose single-letter extensions the harts' ISA holds.
     pub rust_target: String,
     /// How the chip's images start: [`Boot::Staged`].
     pub boot: Boot,
@@ -215,42 +215,27 @@ struct Stated {
     id: String,
     family: String,
     isa: String,
+    vendor_extensions: Vec<String>,
     rust_target: String,
     boot: Boot,
     espflash_chip: String,
     revisions: Vec<String>,
     properties: Properties,
-    #[serde(default)]
     lp_fast_source: Option<LpFastSource>,
-    #[serde(default)]
     flash: Option<StatedFlash>,
-    #[serde(default)]
     memory: Option<StatedMemory>,
-    #[serde(default)]
     interrupts: Option<InterruptContract>,
-    #[serde(default)]
     interrupt_layout: Option<InterruptLayout>,
-    #[serde(default)]
     rom: Option<Rom>,
-    #[serde(default)]
     placement: Option<Placement>,
-    #[serde(default)]
     core_start: Option<CoreStart>,
-    #[serde(default)]
     pma: Option<PmaCsrs>,
-    #[serde(default)]
     hart_entry: Option<HartEntry>,
-    #[serde(default)]
     staged: Option<StagedBoot>,
-    #[serde(default)]
     boot_chain: Option<BootChain>,
-    #[serde(default)]
     reset_cause: Option<ResetCause>,
-    #[serde(default)]
     observed_functions: Vec<String>,
-    #[serde(default)]
     module: Option<Module>,
-    #[serde(default)]
     board: Option<Board>,
 }
 
@@ -281,12 +266,8 @@ struct StatedEncoding {
 struct StatedMemory {
     internal_sram: Region,
     flash_xip: Region,
-    #[serde(default)]
     psram_origin: Option<u32>,
-    #[serde(default)]
     retained: Option<Region>,
-    #[serde(default)]
-    cache_window: Option<Region>,
     task_stacks: String,
     attributes: alloc::collections::BTreeMap<String, Attributes>,
 }
@@ -310,6 +291,16 @@ impl Facts {
                 }
                 properties.insert("cores".into(), Value::Integer(count));
             }
+        }
+        // The interrupt stacks' guards are the stack policy's (`stack.toml`),
+        // which writes them into an image's profile: a chip does not state them.
+        if table
+            .get("interrupts")
+            .is_some_and(|interrupts| interrupts.get("irq-stack-guard-bytes").is_some())
+        {
+            return Err(at(
+                "interrupts.irq-stack-guard-bytes is the stack policy's, not a chip fact".into(),
+            ));
         }
         expand_rules(&mut table).map_err(at)?;
         let stated: Stated = table
@@ -428,7 +419,6 @@ impl Facts {
                     psram,
                     runtime_psram,
                     retained: memory.retained,
-                    cache_window: memory.cache_window,
                     task_stacks: memory.task_stacks,
                     attributes: memory.attributes,
                 })
@@ -438,6 +428,7 @@ impl Facts {
             id: stated.id,
             family: stated.family,
             isa: stated.isa,
+            vendor_extensions: stated.vendor_extensions,
             rust_target: stated.rust_target,
             boot: stated.boot,
             espflash_chip: stated.espflash_chip,
@@ -477,13 +468,40 @@ impl Facts {
         if !valid_identifier(&self.family) {
             return Err(format!("names invalid family `{}`", self.family).into());
         }
-        let target = self
-            .isa
-            .strip_prefix("rv32i")
-            .map(|extensions| format!("riscv32i{extensions}-unknown-none-elf"));
-        if target.as_deref() != Some(self.rust_target.as_str()) {
+        let harts = match Isa::parse(&self.isa) {
+            Ok(isa) if isa.xlen() == Xlen::Rv32 => isa,
+            _ => return Err(format!("names invalid ISA `{}`", self.isa).into()),
+        };
+        if let Some(name) = self.vendor_extensions.iter().find(|name| {
+            !(name.len() > 1
+                && name.starts_with('x')
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+        }) {
             return Err(format!(
-                "Rust target `{}` is not the bare-metal target of ISA `{}`",
+                "names vendor extension `{name}`: a non-standard extension is `x` and lowercase \
+                 letters or digits"
+            )
+            .into());
+        }
+        // The target's letters are an ISA string after `rv32`: read by the
+        // same reader into the same set, and held by the harts.
+        let target = self
+            .rust_target
+            .strip_prefix("riscv32")
+            .and_then(|rest| rest.strip_suffix("-unknown-none-elf"))
+            .map(|letters| format!("rv32{letters}"));
+        let within = target.as_deref().map(Isa::parse).is_some_and(|read| {
+            read.is_ok_and(|target| {
+                target.base() == harts.base()
+                    && target.unknown().next().is_none()
+                    && harts.held().includes(target.held())
+            })
+        });
+        if !within {
+            return Err(format!(
+                "Rust target `{}` is no bare-metal RV32 target within ISA `{}`",
                 self.rust_target, self.isa
             )
             .into());
@@ -664,8 +682,8 @@ pub(crate) mod tests {
         Facts::from_table("chip-x", "chip.toml", table)
     }
 
-    const CHIP: &str = "id = 'chip-x'\nfamily = 'f'\nisa = 'rv32imac'\n\
-        rust-target = 'riscv32imac-unknown-none-elf'\nboot = 'staged'\nespflash-chip = 'x'\n\
+    const CHIP: &str = "id = 'chip-x'\nobserved-functions = []\nfamily = 'f'\nisa = 'rv32imac'\n\
+        vendor-extensions = []\nrust-target = 'riscv32imac-unknown-none-elf'\nboot = 'staged'\nespflash-chip = 'x'\n\
         revisions = []\n[properties]\nwifi-bands = []\nbluetooth = []\nieee802154 = false\n\
         cores = 1\n";
 
@@ -687,12 +705,13 @@ pub(crate) mod tests {
 
     #[test]
     fn the_tracked_chips_resolve_from_their_boards() {
-        for (id, board, module, revision) in [(
-            "esp32s31",
-            "ESP32-S31-Function-CoreBoard-1",
-            "ESP32-S31-WROOM-3-N16R16",
-            "rev0",
-        )] {
+        {
+            let (id, board, module, revision) = (
+                "esp32s31",
+                "ESP32-S31-Function-CoreBoard-1",
+                "ESP32-S31-WROOM-3-N16R16",
+                "rev0",
+            );
             let layers = load(&mut tracked::Tracked, id).expect("the layers resolve");
             assert_eq!(
                 layers.files.len(),
@@ -727,11 +746,12 @@ pub(crate) mod tests {
     /// ROM's data.
     #[test]
     fn the_image_owns_the_internal_sram_and_the_bootstrap_ends_below_the_reserves() {
-        for (id, bootstrap, data) in [(
-            "esp32s31",
-            Region::new(0x2f00_0000, 0x0007_afc0).expect("valid region"),
-            0x2f07_e600,
-        )] {
+        {
+            let (id, bootstrap, data) = (
+                "esp32s31",
+                Region::new(0x2f00_0000, 0x0007_afc0).expect("valid region"),
+                0x2f07_e600,
+            );
             let facts = tracked(id);
             let memory = facts.memory.as_ref().expect("memory");
             assert_eq!(memory.sram, memory.internal_sram, "{id}");
@@ -805,9 +825,9 @@ pub(crate) mod tests {
              flash-xip = {{ origin = 0x10000, length = 0x1000 }}\n\
              retained = {{ origin = 0x20000, length = 0x100 }}\ntask-stacks = 'sram'\n\
              [memory.attributes]\n\
-             sram = {{ executable = true, cached = false, dma = true, retained = false, writable = true }}\n\
-             retained = {{ executable = true, cached = false, dma = false, retained = true, writable = true }}\n\
-             flash-xip = {{ executable = true, cached = true, dma = false, retained = false, writable = false }}\n"
+             sram = {{ access = 'rwx', kind = 'dma' }}\n\
+             retained = {{ access = 'rwx', kind = 'retained' }}\n\
+             flash-xip = {{ access = 'rx', kind = 'cached' }}\n"
         );
         let chain = |end: u32| {
             format!(
@@ -833,14 +853,14 @@ pub(crate) mod tests {
         for sram in [whole.sram, whole.bootstrap_sram] {
             assert_eq!(sram, Region::new(0x1000, 0x1000).expect("valid region"));
         }
-        let unattributed = base.replace("flash-xip = { executable", "flash = { executable");
+        let unattributed = base.replace("flash-xip = { access", "flash = { access");
         let error = facts(&unattributed).expect_err("an unmapped region's attributes");
         assert!(error.to_string().contains("memory.attributes"), "{error}");
     }
 
     #[test]
     fn the_rom_is_of_a_revision_the_chip_names() {
-        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nlinker-script = 'rom.x'\n";
+        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nlinker-script = 'rom.x'\nforbidden = []\nfunctions = []\nsram = []\n";
         let error = facts(&format!("{CHIP}{rom}")).expect_err("no such revision");
         assert!(error.to_string().contains("`rev1`"), "{error}");
         let named = CHIP.replace("revisions = []", "revisions = ['rev1']");
@@ -854,7 +874,7 @@ pub(crate) mod tests {
         let cached: Vec<_> = memory
             .regions()
             .into_iter()
-            .filter(|mapped| mapped.attributes.cached)
+            .filter(|mapped| mapped.attributes.cached())
             .map(|mapped| mapped.name)
             .collect();
         assert_eq!(cached, ["flash-xip", "runtime-psram", "psram"]);
@@ -863,13 +883,13 @@ pub(crate) mod tests {
             .region_of(u64::from(sram.origin()), u64::from(sram.origin()) + 4)
             .expect("in SRAM");
         assert_eq!(at.name, "sram");
-        assert!(at.attributes.dma && !at.attributes.cached);
+        assert!(at.attributes.kind == RegionKind::Dma);
         let runtime = memory.runtime_psram.expect("runtime PSRAM");
         let at = memory
             .region_of(u64::from(runtime.origin()), u64::from(runtime.origin()) + 4)
             .expect("in PSRAM");
         assert_eq!(at.name, "runtime-psram");
-        assert!(at.attributes.cached && at.attributes.writable);
+        assert!(at.attributes.cached() && at.attributes.writable());
         assert_eq!(memory.region("retained"), memory.retained);
         assert!(
             memory
@@ -928,11 +948,13 @@ pub(crate) mod tests {
             .find(|rule| rule.name == "_runtime_mtvt")
             .map(|rule| rule.bytes);
         assert_eq!(mtvt, Some(512));
+        // The interrupt stacks are sized at link time: in SRAM, no size fixed.
         let stacks = |placement: &Placement| -> Vec<String> {
             placement
                 .range
                 .iter()
-                .filter(|rule| rule.maximum_bytes.is_some())
+                .filter(|rule| rule.range[1].contains("irq_stack"))
+                .inspect(|rule| assert!(rule.region == "sram" && rule.bytes.is_none()))
                 .map(|rule| rule.range[1].clone())
                 .collect()
         };
@@ -947,7 +969,7 @@ pub(crate) mod tests {
 
         let error = facts(&format!(
             "{CHIP}[placement]\nname = 'p'\n\
-             symbol = [{{ name = 's{{hart}}', bytes = 4, region = 'sram', per-hart = true }}]\n"
+             symbol = [{{ name = 's{{hart}}', bytes = 4, region = 'sram', presence = 'required', per-hart = true }}]\n"
         ))
         .expect_err("a per-hart rule needs harts");
         assert!(
@@ -958,7 +980,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_per_line_rule_numbers_every_vector_entry_line() {
-        for id in ["esp32s31"] {
+        {
+            let id = "esp32s31";
             let placement = tracked(id).placement.expect("placement");
             let entries = placement
                 .symbol
@@ -977,7 +1000,7 @@ pub(crate) mod tests {
         let rule = |extra: &str| {
             format!(
                 "{CHIP}[interrupts]\nlines = 4\n[placement]\nname = 'p'\n\
-                 symbol = [{{ name = 'e{{n}}', bytes = 4, region = 'sram', per-line = true{extra} }}]\n"
+                 symbol = [{{ name = 'e{{n}}', bytes = 4, region = 'sram', presence = 'required', per-line = true{extra} }}]\n"
             )
         };
         let table: Table = toml::from_str(&rule("")).expect("valid TOML");
@@ -995,16 +1018,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn flash_and_psram_lie_in_the_shared_cache_window_and_the_loader_in_sram() {
+    fn the_loader_lies_in_sram_and_the_retained_tail_in_the_retained_memory() {
         let s31 = tracked("esp32s31");
         let memory = s31.memory.clone().expect("memory");
         assert!(memory.validate(s31.boot_chain.as_ref(), None).is_ok());
-        let mut narrow = memory.clone();
-        narrow.cache_window = Some(Region::new(0x4200_0000, 0x0100_0000).expect("valid region"));
-        assert!(
-            narrow.validate(None, None).is_err(),
-            "PSRAM outside the window"
-        );
         let mut chain = s31.boot_chain.clone().expect("boot chain");
         chain.second_stage_loader_start = memory.bootstrap_sram.end() + 4;
         assert!(memory.validate(Some(&chain), None).is_err());
@@ -1052,11 +1069,75 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_rust_target_is_the_isa_s() {
-        let wrong = CHIP.replace("riscv32imac-unknown", "riscv32imafc-unknown");
-        let error = facts(&wrong).expect_err("another ISA's target");
-        assert!(error.to_string().contains("ISA `rv32imac`"), "{error}");
+    fn the_rust_target_is_within_the_harts_isa() {
         assert!(facts(CHIP).is_ok());
+        let wider = CHIP.replace("'rv32imac'", "'rv32imafc_zicsr_zifencei'");
+        assert!(
+            facts(&wider).is_ok(),
+            "the harts may hold more than the target"
+        );
+        // The one parser reads versions and what `g` stands for.
+        for isa in ["rv32i2p1_m2p0_a2p1_c2p0", "rv32gc"] {
+            let read = CHIP.replace("'rv32imac'", &format!("'{isa}'"));
+            assert!(facts(&read).is_ok(), "{isa}");
+        }
+        let smaller = CHIP.replace("riscv32imac-unknown", "riscv32imc-unknown");
+        assert!(facts(&smaller).is_ok(), "a target may build for less");
+        for (target, why) in [
+            (
+                "riscv32imafc-unknown-none-elf",
+                "a target extension the harts lack",
+            ),
+            ("riscv32imac-unknown-linux-gnu", "not bare metal"),
+            ("riscv64imac-unknown-none-elf", "not RV32"),
+            ("riscv32mac-unknown-none-elf", "no base"),
+            ("riscv32emac-unknown-none-elf", "another base"),
+            (
+                "riscv32imac_xfoo-unknown-none-elf",
+                "a name the reader does not know",
+            ),
+            (
+                "riscv32gc-unknown-none-elf",
+                "what `g` stands for, beyond the harts",
+            ),
+        ] {
+            let wrong = CHIP.replace("riscv32imac-unknown-none-elf", target);
+            let error = facts(&wrong).expect_err(why);
+            assert!(
+                error.to_string().contains("within ISA `rv32imac`"),
+                "{why}: {error}"
+            );
+        }
+        for name in ["espv", "x", "xEspv", "x_espv"] {
+            let wrong = CHIP.replace(
+                "vendor-extensions = []",
+                &format!("vendor-extensions = ['{name}']"),
+            );
+            let error = facts(&wrong).expect_err(name);
+            assert!(
+                error.to_string().contains("vendor extension"),
+                "{name}: {error}"
+            );
+        }
+        let named = CHIP.replace(
+            "vendor-extensions = []",
+            "vendor-extensions = ['xesploop', 'xespv']",
+        );
+        assert!(facts(&named).is_ok());
+        for isa in [
+            "rv64imac",
+            "rv32mac",
+            "rv32iMac",
+            "rv32imac_",
+            "rv32imac_z",
+            "rv32imac_Zicsr",
+            "rv32imam",
+            "rv32i_zicsr_m",
+        ] {
+            let wrong = CHIP.replace("'rv32imac'", &format!("'{isa}'"));
+            let error = facts(&wrong).expect_err(isa);
+            assert!(error.to_string().contains("invalid ISA"), "{isa}: {error}");
+        }
     }
 
     #[test]
@@ -1108,7 +1189,7 @@ pub(crate) mod tests {
         );
     }
     #[test]
-    fn redundant_core_count_and_hart_guards_must_agree_at_build_time() {
+    fn redundant_core_count_must_agree_and_a_chip_states_no_guard() {
         let layers = crate::load(&mut crate::tracked::Tracked, "esp32s31").unwrap();
         let mut table = layers.table;
         for registry in crate::REGISTRY {
@@ -1132,16 +1213,15 @@ pub(crate) mod tests {
             .unwrap()
             .as_table_mut()
             .unwrap()
-            .get_mut("irq-stack-guard-bytes")
-            .unwrap()
-            .as_table_mut()
-            .unwrap()
-            .remove("1");
+            .insert(
+                "irq-stack-guard-bytes".into(),
+                toml::toml! { 0 = 4096 }.into(),
+            );
         assert!(
             Facts::from_table("esp32s31", "synthetic", table)
                 .unwrap_err()
                 .to_string()
-                .contains("every hart")
+                .contains("the stack policy's")
         );
     }
 }

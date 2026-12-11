@@ -14,11 +14,47 @@ fn a_connected_station_hands_its_link_over_once_and_releases_its_data() {
         let world = connected_world(mint);
         assert_eq!(world.link_actions, [LinkSeen::HandOver, LinkSeen::Release]);
         let link = world.link.as_ref().expect("the holder keeps the link");
-        assert!(link.carries());
+        assert_eq!(link.carriage(), crate::link::Carriage::Carries);
         assert!(!link.numbers().qos(), "the open test BSS is not a QoS BSS");
-        assert!(link.numbers().key().is_none());
+        assert!(link.key().is_none());
         // The station keeps no number of its own while the link is lent.
         assert!(world.station.link.lent());
+    });
+}
+
+/// The data header the station hands over with its link: QoS Data on a
+/// BSS that advertises WMM, Data otherwise, as the link's numbering is.
+#[test]
+fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
+    use oer_protocols_ieee80211_wire::data::PeerQos;
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        let link = world.link.as_mut().expect("the holder keeps the link");
+        assert!(!link.numbers().qos());
+        let header = link
+            .data_mut()
+            .expect("the plane's state of the link")
+            .header;
+        assert_eq!(header.peer_qos(), PeerQos::NonQos);
+    });
+    installed(|mint| {
+        let mut world = World::new(mint, 3);
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
+        world.run(at(0));
+        world.advance();
+        let wmm = wmm_element(1, 3, 10);
+        world.receive(at(13), &with_element(&beacon(), &wmm));
+        world.advance();
+        world.answer_authentication(at(30), 0);
+        world.receive(at(31), &with_element(&open_association_response(), &wmm));
+        assert!(world.station.is_connected());
+        let link = world.link.as_mut().expect("the holder keeps the link");
+        assert!(link.numbers().qos(), "a WMM BSS numbers each TID");
+        let header = link
+            .data_mut()
+            .expect("the plane's state of the link")
+            .header;
+        assert_eq!(header.peer_qos(), PeerQos::Qos);
     });
 }
 
@@ -26,16 +62,16 @@ fn a_connected_station_hands_its_link_over_once_and_releases_its_data() {
 fn a_protected_link_is_held_until_its_keys_are_confirmed() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_associated::<2>(mint);
-        world.hold_transmissions = true;
+        world.switches.on(Switch::HoldTransmissions);
         world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
         // Connected, Message 4 in flight: the link is the holder's, held.
         assert!(!world.station.is_connected());
         assert_eq!(world.link_actions, [LinkSeen::HandOver]);
         let link = world.link.as_ref().unwrap();
-        assert!(!link.carries());
-        assert!(link.numbers().key().is_some(), "the link took the PTK");
-        assert!(matches!(world.station.keys.pairwise, KeyCell::Lent(_)));
-        world.hold_transmissions = false;
+        assert_eq!(link.carriage(), crate::link::Carriage::Held);
+        assert!(link.key().is_some(), "the link took the PTK");
+        assert!(world.station.keys.keyed());
+        world.switches.off(Switch::HoldTransmissions);
         world.end_transmissions(at(34));
         world.run(at(34));
         assert!(world.station.is_connected());
@@ -51,12 +87,11 @@ fn station_frames_and_data_draw_one_packet_number_space_of_the_link() {
         let data = |world: &mut World<'_>| {
             world
                 .link
-                .as_ref()
+                .as_mut()
                 .unwrap()
-                .numbers()
-                .key()
+                .numbers_and_key()
+                .1
                 .unwrap()
-                .packet_numbers()
                 .allocate()
                 .unwrap()
                 .value()
@@ -87,7 +122,7 @@ fn eapol_of_the_link_reaches_the_station_only_through_the_link() {
                 .receive(at(50), &frame, verified_meta(), &mut world.losses),
             Err(oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::NotConnected.into())
         );
-        assert!(world.poll(at(50)).is_none());
+        assert!(poll!(world, at(50)).is_none());
         // The link admits it and hands its EAPOL to the station, which owes
         // Group Message 2 under the link's key.
         assert_eq!(
@@ -104,7 +139,7 @@ fn eapol_of_the_link_reaches_the_station_only_through_the_link() {
 }
 
 #[test]
-fn the_returned_link_numbers_the_stations_frames_on_and_its_key_comes_back() {
+fn the_returned_link_numbers_the_stations_frames_on() {
     installed(|mint| {
         let (mut world, _) = wpa2_connected::<2>(mint);
         // Data took five numbers of the station's own space: the test BSS
@@ -113,9 +148,8 @@ fn the_returned_link_numbers_the_stations_frames_on_and_its_key_comes_back() {
         assert!(!link.numbers().qos());
         for _ in 0..5 {
             link.numbers_mut()
-                .data_and_key(oer_protocols_ieee80211_wire::qos::WmmUserPriority::UP0)
-                .0
-                .take();
+                .take(oer_protocols_ieee80211_core_datapath::numbers::LinkSpace::Station)
+                .unwrap();
         }
         let next = link
             .numbers()
@@ -124,21 +158,16 @@ fn the_returned_link_numbers_the_stations_frames_on_and_its_key_comes_back() {
         let sent = world.frames.len();
         world.command(at(50), 2, StaCommand::Disconnect).unwrap();
         world.run(at(50));
-        // The station asked for its link back before its Deauthentication,
-        // and for the key the holder kept only after it.
-        assert_eq!(
-            world.link_actions[world.link_actions.len() - 2..],
-            [LinkSeen::Return, LinkSeen::ReturnKey]
-        );
+        // The station asked for its link back before its Deauthentication.
+        assert_eq!(world.link_actions.last(), Some(&LinkSeen::Return));
         assert!(world.link.is_none());
-        assert!(world.kept_key.is_none());
         assert!(!world.station.link.lent());
         let deauthentication = world.frames[sent..]
             .iter()
             .find(|frame| frame[0] == 0xc0)
             .expect("the station deauthenticated");
         assert_eq!(sequence_of(deauthentication), next);
-        // The pairwise key came back whole and left with the association.
+        // The pairwise key left with the association.
         assert!(world.station.keys.clear());
         assert!(world.seen.contains(&Seen::RemoveKey));
         // A new connection numbers on from there.
@@ -169,7 +198,7 @@ fn only_the_terminal_through_the_link_switches_a_group_keys_replay_lane() {
                 GroupKeyId::new(2).unwrap().key_id(),
             )
         };
-        world.hold_key_installs = true;
+        world.switches.on(Switch::HoldKeyInstalls);
         world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
         assert_eq!(world.pending_installs.len(), 1);
         // The station holds no replay check of its own while it lends it.
@@ -216,6 +245,9 @@ fn a_background_scan_holds_the_links_data_while_the_station_is_away() {
             world.advance();
         }
         assert_eq!(world.link_actions, [LinkSeen::Hold, LinkSeen::Release]);
-        assert!(world.link.as_ref().unwrap().carries());
+        assert_eq!(
+            world.link.as_ref().unwrap().carriage(),
+            crate::link::Carriage::Carries
+        );
     });
 }

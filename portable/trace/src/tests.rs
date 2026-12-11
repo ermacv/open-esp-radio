@@ -4,20 +4,14 @@ use crate::{Domain, Kind, Record};
 
 #[test]
 fn domain_channel_ranges_partition_the_mask() {
-    let domains = [
-        Domain::Platform,
-        Domain::Phy,
-        Domain::Ieee80211,
-        Domain::Bluetooth,
-        Domain::Ieee802154,
-    ];
+    let domains = [Domain::Platform, Domain::Phy, Domain::Ieee80211];
     let mut next = 0;
     for domain in domains {
         let (first, count) = domain.channels();
         assert_eq!(first, next, "{domain:?}");
         next = first + count;
     }
-    assert_eq!(next, 64);
+    assert_eq!(next, 40, "the mask's bits from 40 up are no domain's");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,13 +79,7 @@ fn records_are_described_by_their_set_or_generically() {
 #[test]
 fn channel_construction_returns_the_rejected_input_instead_of_panicking() {
     use crate::{Channel, InvalidChannel};
-    for domain in [
-        Domain::Platform,
-        Domain::Phy,
-        Domain::Ieee80211,
-        Domain::Bluetooth,
-        Domain::Ieee802154,
-    ] {
+    for domain in [Domain::Platform, Domain::Phy, Domain::Ieee80211] {
         let (first, count) = domain.channels();
         for index in 0..=u8::MAX {
             let channel = Channel::new(domain, index);
@@ -169,7 +157,13 @@ struct Owner<O: crate::Observer = crate::Noop> {
 impl<O: crate::Observer> Owner<O> {
     /// Advances the owner; `evaluated` counts evaluations of the event, so
     /// it is read only inside the observation point.
-    #[cfg_attr(not(oer_trace), allow(unused_variables))]
+    #[cfg_attr(
+        not(oer_trace),
+        allow(
+            unused_variables,
+            reason = "the observation that reads it is compiled out"
+        )
+    )]
     fn step(&mut self, evaluated: &core::cell::Cell<u32>) -> u32 {
         self.steps = self.steps.wrapping_add(1);
         crate::observe!(self.observer, {
@@ -184,7 +178,13 @@ impl<O: crate::Observer> Owner<O> {
 struct Child<'a, O: crate::Observer>(&'a O);
 
 impl<O: crate::Observer> Child<'_, O> {
-    #[cfg_attr(not(oer_trace), allow(unused_variables))]
+    #[cfg_attr(
+        not(oer_trace),
+        allow(
+            unused_variables,
+            reason = "the observation that reads it is compiled out"
+        )
+    )]
     fn report(&self, evaluated: &core::cell::Cell<u32>) {
         crate::observe!(self.0, {
             evaluated.set(evaluated.get() + 1);

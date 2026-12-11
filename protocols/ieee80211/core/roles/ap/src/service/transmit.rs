@@ -2,7 +2,7 @@
 //! which created it. RX may advance the handshake before its TX terminal:
 //! the old completion must not arm the new message's retry window.
 
-use super::*;
+use super::{AccessPointService, ApAssociationIdentity, ApWpa2Error, RsnTxFrame, SppScope};
 
 /// One prepared AP EAPOL transmission and its affine terminal context.
 ///
@@ -74,7 +74,7 @@ impl<S: SppScope> AccessPointService<'_, S> {
         frame: RsnTxFrame<N>,
         transmit: oer_protocols_ieee80211_core_security_rsn::state::RsnTransmit,
     ) -> Result<ApEapolTransmit<N>, ApWpa2Error> {
-        let peer = self.checked_peer(*frame.peer())?;
+        let peer = self.checked_peer(frame.peer().octets())?;
         Ok(ApEapolTransmit {
             frame,
             context: ApEapolTxContext {

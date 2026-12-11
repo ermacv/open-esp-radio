@@ -4,8 +4,10 @@ use std::{
     fs,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    time::SystemTime,
 };
+
+use oer_tools_os_process::{Parent, Program};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +16,73 @@ use crate::{Result, build_log::BuildLog};
 
 const BINARY: &str = "oer-tools-image-large-values";
 const SUFFIX: &str = ".large-values.json";
+
+/// Which file of the host a path names: two paths with one identity are
+/// links of one file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Identity {
+    device: u64,
+    inode: u64,
+}
+
+/// What the collector reads of Cargo's caches, and the one change it makes
+/// there; its decisions are functions of what this answers.
+trait Cache {
+    /// Which file `path` names.
+    fn identity(&self, path: &Path) -> Result<Identity>;
+    /// When the file `path` was last written.
+    fn modified(&self, path: &Path) -> Result<SystemTime>;
+    /// The SHA-256 of the file `path`.
+    fn digest(&self, path: &Path) -> Result<String>;
+    /// The bytes of the file `path`.
+    fn read(&self, path: &Path) -> Result<Vec<u8>>;
+    /// The paths of the entries of the directory `directory`.
+    fn entries(&self, directory: &Path) -> Result<Vec<PathBuf>>;
+    /// `path` with every link resolved.
+    fn canonical(&self, path: &Path) -> Result<PathBuf>;
+    /// Remove the directory `path` and everything below it.
+    fn remove_directory(&self, path: &Path) -> Result<()>;
+}
+
+/// The host's Cargo caches: each answer is a thin line to the host's file
+/// system, held by no test (the decisions are tested on a view of values).
+struct HostCache;
+
+impl Cache for HostCache {
+    fn identity(&self, path: &Path) -> Result<Identity> {
+        let metadata = fs::metadata(path)?;
+        Ok(Identity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
+
+    fn modified(&self, path: &Path) -> Result<SystemTime> {
+        Ok(fs::metadata(path)?.modified()?)
+    }
+
+    fn digest(&self, path: &Path) -> Result<String> {
+        oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, path)
+    }
+
+    fn read(&self, path: &Path) -> Result<Vec<u8>> {
+        Ok(fs::read(path)?)
+    }
+
+    fn entries(&self, directory: &Path) -> Result<Vec<PathBuf>> {
+        Ok(fs::read_dir(directory)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<_>>()?)
+    }
+
+    fn canonical(&self, path: &Path) -> Result<PathBuf> {
+        Ok(path.canonicalize()?)
+    }
+
+    fn remove_directory(&self, path: &Path) -> Result<()> {
+        Ok(fs::remove_dir_all(path)?)
+    }
+}
 
 #[derive(Clone, Deserialize)]
 struct Package {
@@ -27,27 +96,26 @@ struct Workspace {
     build_directory: PathBuf,
 }
 
-fn workspace(root: &Path, cache: &Path) -> Result<Workspace> {
-    #[derive(Deserialize)]
-    struct Metadata {
-        packages: Vec<Package>,
-        workspace_members: BTreeSet<String>,
-        build_directory: PathBuf,
-    }
-    let output = crate::cargo::command()
-        .current_dir(root)
-        .args(["metadata", "--format-version=1", "--no-deps", "--locked"])
-        .arg("--config")
-        .arg(format!(
-            "build.target-dir={}",
-            toml::Value::String(
-                cache
-                    .to_str()
-                    .ok_or("non-UTF-8 Cargo target directory")?
-                    .into()
-            )
-        ))
-        .output()?;
+/// What `cargo metadata` prints for the workspace at `root` with the target
+/// directory `cache`: a thin line, held by no test (what it prints is
+/// tested as data by [`workspace`]).
+fn metadata(parent: Parent, root: &Path, cache: &Path) -> Result<Vec<u8>> {
+    let output = crate::output(
+        parent,
+        crate::cargo::command(parent)
+            .current_dir(root)
+            .args(["metadata", "--format-version=1", "--no-deps", "--locked"])
+            .arg("--config")
+            .arg(format!(
+                "build.target-dir={}",
+                toml::Value::String(
+                    cache
+                        .to_str()
+                        .ok_or("non-UTF-8 Cargo target directory")?
+                        .into()
+                )
+            )),
+    )?;
     if !output.status.success() {
         return Err(format!(
             "large-values workspace metadata: {}",
@@ -55,13 +123,26 @@ fn workspace(root: &Path, cache: &Path) -> Result<Workspace> {
         )
         .into());
     }
-    let metadata: Metadata = serde_json::from_slice(&output.stdout)?;
+    Ok(output.stdout)
+}
+
+/// The workspace `cargo metadata` printed as `stdout`: its members alone,
+/// each manifest by its canonical path in `cache`'s view, and the build
+/// directory.
+fn workspace(cache: &impl Cache, stdout: &[u8]) -> Result<Workspace> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        packages: Vec<Package>,
+        workspace_members: BTreeSet<String>,
+        build_directory: PathBuf,
+    }
+    let metadata: Metadata = serde_json::from_slice(stdout)?;
     let packages = metadata
         .packages
         .into_iter()
         .filter(|package| metadata.workspace_members.contains(&package.id))
         .map(|mut package| {
-            package.manifest_path = package.manifest_path.canonicalize()?;
+            package.manifest_path = cache.canonical(&package.manifest_path)?;
             Ok(package)
         })
         .collect::<Result<_>>()?;
@@ -73,14 +154,15 @@ fn workspace(root: &Path, cache: &Path) -> Result<Workspace> {
 
 /// Install the reporter without changing Cargo's artifact namespace or rustc arguments.
 pub(crate) fn configure(
-    command: &mut Command,
+    parent: Parent,
+    command: &mut Program,
     root: &Path,
     target: &Path,
     rust_target: &str,
     limit: u64,
 ) -> Result<()> {
-    let binary = crate::compiler::build_host_tool(root, target, BINARY, BINARY)?;
-    let manifests: Vec<_> = workspace(root, target)?
+    let binary = crate::compiler::build_host_tool(parent, root, target, BINARY, BINARY)?;
+    let manifests: Vec<_> = workspace(&HostCache, &metadata(parent, root, target)?)?
         .packages
         .into_iter()
         .map(|package| package.manifest_path)
@@ -96,7 +178,7 @@ pub(crate) fn configure(
         .env("OER_LARGE_VALUES_LIMIT", limit.to_string())
         .env(
             "OER_LARGE_VALUES_DRIVER_ID",
-            oer_tools_os_durable::sha256_file(&binary)?,
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &binary)?,
         );
     Ok(())
 }
@@ -157,6 +239,14 @@ impl Report {
     }
 
     pub(crate) fn publish(&mut self, output: &Path) -> Result<()> {
+        let (json, text) = self.rendered()?;
+        fs::write(output.join("large-values.json"), json)?;
+        fs::write(output.join("large-values.txt"), text)?;
+        Ok(())
+    }
+
+    /// The report's JSON and text, in the order of its units.
+    fn rendered(&mut self) -> Result<(Vec<u8>, String)> {
         use std::fmt::Write as _;
         self.sort();
         let mut text = format!(
@@ -204,12 +294,7 @@ impl Report {
                 }
             }
         }
-        fs::write(
-            output.join("large-values.json"),
-            serde_json::to_vec_pretty(self)?,
-        )?;
-        fs::write(output.join("large-values.txt"), text)?;
-        Ok(())
+        Ok((serde_json::to_vec_pretty(self)?, text))
     }
 
     fn sort(&mut self) {
@@ -238,11 +323,14 @@ struct Collector {
 
 impl Collector {
     fn new(
-        root: &Path,
-        cache: &Path,
-        target: &str,
-        profile: &str,
-        command: &Command,
+        parent: Parent,
+        &CargoBuild {
+            root,
+            cache,
+            target,
+            profile,
+        }: &CargoBuild<'_>,
+        command: &Program,
     ) -> Result<Self> {
         let environment = |name: &str| {
             command.get_envs().find_map(|(key, value)| {
@@ -252,7 +340,7 @@ impl Collector {
                     .map(|value| value.to_string_lossy().into_owned())
             })
         };
-        let workspace = workspace(root, cache)?;
+        let workspace = workspace(&HostCache, &metadata(parent, root, cache)?)?;
         Ok(Self {
             packages: workspace
                 .packages
@@ -269,8 +357,8 @@ impl Collector {
         })
     }
 
-    fn validate(&self, path: &Path, manifest: &Path) -> Result<Value> {
-        let report: Value = serde_json::from_slice(&fs::read(path)?)?;
+    fn validate(&self, cache: &impl Cache, path: &Path, manifest: &Path) -> Result<Value> {
+        let report: Value = serde_json::from_slice(&cache.read(path)?)?;
         if report["schema"] != 2
             || report["driver_id"] != self.driver_id
             || report["max_move_bytes"] != self.limit
@@ -283,7 +371,7 @@ impl Collector {
         Ok(report)
     }
 
-    fn artifact(&self, artifact: &Artifact) -> Result<PathBuf> {
+    fn artifact(&self, cache: &impl Cache, artifact: &Artifact) -> Result<PathBuf> {
         let deps = self.intermediates.join("deps");
         let selected = if let Some(binary) = &artifact.executable {
             binary
@@ -304,7 +392,7 @@ impl Collector {
         // Cargo uplifts both executables and primary rlib/staticlib outputs
         // without a hash. File identity selects their exact hashed unit,
         // including feature variants with identical contents.
-        let selected_metadata = fs::metadata(selected)?;
+        let selected_identity = cache.identity(selected)?;
         let name = artifact.target.name.replace('-', "_");
         let prefix = if artifact.executable.is_some() {
             format!("{name}-")
@@ -312,22 +400,18 @@ impl Collector {
             format!("lib{name}-")
         };
         let mut copies = Vec::new();
-        let selected_digest = oer_tools_os_durable::sha256_file(selected)?;
-        for entry in fs::read_dir(&deps)? {
-            let path = entry?.path();
+        let selected_digest = cache.digest(selected)?;
+        for path in cache.entries(&deps)? {
             let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
             if path.extension() == selected.extension()
                 && stem.strip_prefix(&prefix).is_some_and(valid_hash)
             {
-                let candidate = fs::metadata(&path)?;
-                if (selected_metadata.dev(), selected_metadata.ino())
-                    == (candidate.dev(), candidate.ino())
-                {
+                if cache.identity(&path)? == selected_identity {
                     return Ok(path);
                 }
-                if selected_digest == oer_tools_os_durable::sha256_file(&path)? {
+                if cache.digest(&path)? == selected_digest {
                     copies.push(path);
                 }
             }
@@ -341,8 +425,8 @@ impl Collector {
         }
     }
 
-    fn facts(&self, artifact: &Artifact, manifest: &Path) -> Result<Value> {
-        let path = self.artifact(artifact)?;
+    fn facts(&self, cache: &impl Cache, artifact: &Artifact, manifest: &Path) -> Result<Value> {
+        let path = self.artifact(cache, artifact)?;
         let stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -356,7 +440,7 @@ impl Collector {
         let sidecar = path.with_file_name(format!("{name}{SUFFIX}"));
         // An ordinary rustc rebuild can overwrite this unit without
         // changing its metadata hash. Its older facts must not survive.
-        let written = fs::metadata(&sidecar)?.modified()?;
+        let written = cache.modified(&sidecar)?;
         // An uplift copy is newer than its facts by construction. Freshness
         // belongs to compiler outputs in deps, not Cargo's later copies.
         for file in artifact
@@ -365,13 +449,13 @@ impl Collector {
             .filter(|file| file.parent() == path.parent())
             .chain(std::iter::once(&path))
         {
-            if written < fs::metadata(file)?.modified()? {
+            if written < cache.modified(file)? {
                 return Err("compiler facts predate the artifact".into());
             }
         }
-        let report = self.validate(&sidecar, manifest)?;
+        let report = self.validate(cache, &sidecar, manifest)?;
         if let Some(binary) = &artifact.executable
-            && report["binary_sha256"] != oer_tools_os_durable::sha256_file(binary)?
+            && report["binary_sha256"] != cache.digest(binary)?
         {
             return Err("binary compiler facts do not match the ELF".into());
         }
@@ -380,6 +464,7 @@ impl Collector {
 
     fn collect(
         &self,
+        cache: &impl Cache,
         messages: &[u8],
         stage: &str,
     ) -> Result<(Report, BTreeSet<(String, String)>)> {
@@ -413,16 +498,16 @@ impl Collector {
             {
                 coverage.status = "host (ordinary rustc)".into();
             } else if let Some(package) = self.packages.get(&artifact.package_id) {
-                if artifact.manifest_path.canonicalize()? != package.manifest_path {
+                if cache.canonical(&artifact.manifest_path)? != package.manifest_path {
                     return Err("Cargo artifact manifest differs from workspace metadata".into());
                 }
-                match self.facts(&artifact, &package.manifest_path) {
+                match self.facts(cache, &artifact, &package.manifest_path) {
                     Ok(facts) => {
                         coverage.status = "checked".into();
                         coverage.facts = Some(facts);
                     }
                     Err(error) => {
-                        let path = self.artifact(&artifact)?;
+                        let path = self.artifact(cache, &artifact)?;
                         let hash = path
                             .file_stem()
                             .and_then(|stem| stem.to_str())
@@ -444,7 +529,7 @@ impl Collector {
         Ok((report, missing))
     }
 
-    fn invalidate(&self, units: &BTreeSet<(String, String)>) -> Result<()> {
+    fn invalidate(&self, cache: &impl Cache, units: &BTreeSet<(String, String)>) -> Result<()> {
         for (id, hash) in units {
             let package = self.packages.get(id).ok_or("missing workspace package")?;
             if !valid_hash(hash) {
@@ -454,29 +539,58 @@ impl Collector {
                 "large-values: rebuilding {} for missing compiler facts",
                 package.name
             );
-            fs::remove_dir_all(
-                self.intermediates
+            cache.remove_directory(
+                &self
+                    .intermediates
                     .join(".fingerprint")
                     .join(format!("{}-{hash}", package.name)),
             )?;
         }
         Ok(())
     }
+
+    /// The report of the build `run` makes (its Cargo messages), made once
+    /// more after the units whose facts are missing are invalidated, and
+    /// then given with what is still missing named.
+    fn repaired(
+        &self,
+        cache: &impl Cache,
+        stage: &str,
+        mut run: impl FnMut() -> Result<Vec<u8>>,
+    ) -> Result<Report> {
+        let (report, missing) = self.collect(cache, &run()?, stage)?;
+        if missing.is_empty() {
+            return Ok(report);
+        }
+        self.invalidate(cache, &missing)?;
+        let (report, missing) = self.collect(cache, &run()?, stage)?;
+        if !missing.is_empty() {
+            eprintln!("warning: large-values: missing compiler facts after retry: {missing:?}");
+        }
+        Ok(report)
+    }
+}
+
+/// What one Cargo build is: the workspace, the cache of compiler facts, and
+/// the target and profile it builds for.
+pub(crate) struct CargoBuild<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) cache: &'a Path,
+    pub(crate) target: &'a str,
+    pub(crate) profile: &'a str,
 }
 
 /// Run Cargo, restoring only workspace package fingerprints whose exact
 /// artifacts lack current facts. Cargo messages include newly built and Fresh units.
 pub(crate) fn build(
-    command: &mut Command,
-    log: &BuildLog,
-    root: &Path,
-    cache: &Path,
-    target: &str,
-    profile: &str,
+    parent: Parent,
+    command: &mut Program,
+    log: &BuildLog<'_>,
+    cargo: &CargoBuild<'_>,
     stage: &str,
     output: &Path,
 ) -> Result<Report> {
-    let collector = Collector::new(root, cache, target, profile, command)?;
+    let collector = Collector::new(parent, cargo, command)?;
     let messages = output.join(format!("{stage}-compiler-artifacts.jsonl"));
     if !command
         .get_args()
@@ -484,21 +598,11 @@ pub(crate) fn build(
     {
         command.arg("--message-format=json-render-diagnostics");
     }
-    for attempt in 0..2 {
-        command.stdout(Stdio::from(fs::File::create(&messages)?));
+    collector.repaired(&HostCache, stage, || {
+        command.stdout(fs::File::create(&messages)?);
         log.run(command, &format!("build {stage}"))?;
-        let (report, missing) = collector.collect(&fs::read(&messages)?, stage)?;
-        if missing.is_empty() {
-            return Ok(report);
-        }
-        if attempt == 0 {
-            collector.invalidate(&missing)?;
-        } else {
-            eprintln!("warning: large-values: missing compiler facts after retry: {missing:?}");
-            return Ok(report);
-        }
-    }
-    unreachable!("both compiler report attempts return")
+        Ok(fs::read(&messages)?)
+    })
 }
 
 #[cfg(test)]

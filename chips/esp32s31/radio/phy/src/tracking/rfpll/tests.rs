@@ -1,8 +1,4 @@
 use super::{Action, Completion, Correction, search};
-use crate::analog::frequency::{
-    PhyFrequencyCapMemoryAction as MemoryAction,
-    PhyFrequencyCapMemoryCompletion as MemoryCompletion,
-};
 use search::{
     Action as SearchAction, Completion as SearchCompletion, SAMPLES_PER_DIRECTION, Status,
 };
@@ -189,12 +185,11 @@ fn stale_or_misordered_completion_leaves_search_unchanged() {
 }
 
 #[test]
-fn correction_updates_memory_only_for_nonzero_delta_and_waits_for_restore() {
+fn correction_asks_the_memory_once_for_the_measured_delta_only() {
     for measured in [false, true] {
         let mut correction = Correction::new(13);
         let mut samples = 0;
-        let mut memory_writes = 0;
-        let mut restored = false;
+        let mut requests = std::vec::Vec::new();
         let outcome = loop {
             let completion = match correction.action() {
                 Action::Search(action) => {
@@ -208,50 +203,36 @@ fn correction_updates_memory_only_for_nonzero_delta_and_waits_for_restore() {
                     }
                     Completion::Search(complete_search_action(action, 100, status))
                 }
-                Action::Memory(MemoryAction::ReadMemory {
-                    entry_index,
-                    address,
-                }) => Completion::Memory(MemoryCompletion::MemoryRead {
-                    entry_index,
-                    address,
-                    value: 100,
-                }),
-                Action::Memory(MemoryAction::WriteMemory {
-                    entry_index,
-                    address,
-                    mode,
-                    value,
-                }) => {
+                Action::Memory(request) => {
                     assert!(measured);
-                    let upward = (101..).take(DIRECTION).collect::<std::vec::Vec<i16>>();
-                    assert_eq!(
-                        value.payload() as i16,
-                        mean(&upward),
-                        "every entry receives the full measured correction"
-                    );
-                    memory_writes += 1;
-                    Completion::Memory(MemoryCompletion::MemoryWritten {
-                        entry_index,
-                        address,
-                        mode,
+                    requests.push(request);
+                    Completion::Memory(crate::analog::frequency::PhyFrequencyCapMemoryOutcome {
+                        entries_updated: 80,
+                        entries_out_of_range: 5,
+                        correction: request.correction,
+                        restored_frequency_index: 72,
                     })
                 }
-                Action::Memory(MemoryAction::RestoreChannelIndex { frequency_index }) => {
-                    assert_eq!(memory_writes, 85);
-                    assert!(!restored);
-                    restored = true;
-                    Completion::Memory(MemoryCompletion::ChannelIndexRestored { frequency_index })
-                }
                 Action::Complete(outcome) => break outcome,
-                Action::Memory(MemoryAction::Complete(_)) => {
-                    panic!("child completion must be consumed by its owner")
-                }
             };
             correction.advance(completion).unwrap();
         };
-        assert_eq!(outcome.memory.is_some(), measured);
-        assert_eq!(restored, measured);
-        assert_eq!(memory_writes, if measured { 85 } else { 0 });
+        // The whole measured correction, at the channel it was made for.
+        let upward = (101..).take(DIRECTION).collect::<std::vec::Vec<i16>>();
+        let expected = measured.then(|| crate::analog::frequency::PhyFrequencyCapMemoryRequest {
+            correction: crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
+                mean(&upward) - 100,
+            ),
+            current_channel: 13,
+        });
+        assert_eq!(requests, expected.into_iter().collect::<std::vec::Vec<_>>());
+        // The memory's outcome is kept as it came.
+        assert_eq!(
+            outcome
+                .memory
+                .map(|memory| (memory.entries_updated, memory.entries_out_of_range)),
+            measured.then_some((80, 5))
+        );
         assert_eq!(
             correction.advance(Completion::Search(SearchCompletion::SearchEnabled)),
             Err(super::Error::AlreadyComplete)

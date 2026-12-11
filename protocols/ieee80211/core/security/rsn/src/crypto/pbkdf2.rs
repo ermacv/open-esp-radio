@@ -1,6 +1,9 @@
 //! Bounded PBKDF2-HMAC-SHA1 work for the WPA2 passphrase mapping.
 
-use super::*;
+use super::{
+    Mac, PSK_PASSPHRASE_MAX_LEN, PSK_PASSPHRASE_MIN_LEN, PSK_PBKDF2_ITERATIONS, PSK_SSID_MAX_LEN,
+    Pmk, PskDerivationError, Zeroize, ZeroizeOnDrop,
+};
 
 /// One owner of a pending PMK derivation. Each `step` evaluates at most one
 /// HMAC; the caller schedules/yields between steps. Drop (including async
@@ -75,7 +78,9 @@ impl State {
             hmac(
                 self.password.as_slice(),
                 self.ssid.as_slice(),
-                &self.block.to_be_bytes(),
+                &BlockIndex::from_bytes([0; 4])
+                    .with_value(self.block)
+                    .to_bytes(),
             )
         } else {
             hmac(self.password.as_slice(), &self.previous, &[])
@@ -120,9 +125,11 @@ mod tests {
         clippy::disallowed_macros,
         clippy::disallowed_methods,
         clippy::arithmetic_side_effects,
-        clippy::unreachable
+        clippy::unreachable,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )]
     use super::*;
+    use sha1::Sha1;
 
     #[test]
     fn rfc6070_and_previous_implementation_agree_one_hmac_per_step() {
@@ -202,5 +209,13 @@ mod tests {
                 Err(PskDerivationError::InvalidSsidLength)
             ));
         }
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// PBKDF2's block index INT(i): a four-octet big-endian integer.
+    /// SOURCE: RFC 8018, 5.2 (PBKDF2, step 3).
+    struct BlockIndex[4] (big) {
+        value, with_value: {u32} = 0..32;
     }
 }

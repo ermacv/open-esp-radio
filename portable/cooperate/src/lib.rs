@@ -1,17 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 
 //! Cooperative admission supplied by the executor binding, alongside time.
 //! A hardware future checks this port between complete, bounded atoms. The
@@ -25,7 +13,7 @@
 /// becoming ready after a `false` answer can wait for at most that next atom.
 /// The binding also returns true before its continuous-poll guard expires,
 /// reserving enough time for the atom and the caller's return path.
-pub trait CooperativeTimer: oer_portable_time::Timer {
+pub trait CooperativeTimer: oer_portable_clock::Timer {
     fn should_yield(&self) -> bool;
 }
 

@@ -8,8 +8,11 @@
 
 use core::task::RawWakerVTable;
 
+use oer_chips_family_platform_interrupt_table::HandlerCell;
 use oer_chips_family_platform_port::{ExecutorPlatform, Platform};
-use oer_portable_memory::{HandlerCell, OnceValue, StaticRef};
+use oer_portable_memory::OnceValue;
+
+use crate::static_ref::StaticRef;
 use static_cell::StaticCell;
 
 use crate::chip::{Line, SOFTWARE_INTERRUPT_COUNT};
@@ -25,6 +28,9 @@ pub trait Binding: Sized + 'static {
     fn storage() -> &'static Storage<Self::Port>;
     /// The binding's one waker vtable.
     fn waker_vtable() -> &'static RawWakerVTable;
+    /// The pend of a level task's line on hart 0, as the chip's controller
+    /// gives it.
+    type LevelPend: oer_chips_family_platform_interrupt_table::TaskLinePend<0>;
 }
 
 /// The blocks the executor owns, published once each: the counter latch
@@ -51,7 +57,7 @@ pub struct Storage<P: ExecutorPlatform> {
 
 impl<P: ExecutorPlatform> Storage<P> {
     /// The empty storage, which [`bind!`](crate::bind) declares once.
-    #[allow(
+    #[expect(
         clippy::new_without_default,
         reason = "the one storage is a static, built in a const context"
     )]
@@ -81,7 +87,7 @@ pub struct TimeDriver<B, O> {
 
 impl<B, O> TimeDriver<B, O> {
     /// The driver, which the image declares once.
-    #[allow(
+    #[expect(
         clippy::new_without_default,
         reason = "the one driver is a static, built in a const context"
     )]
@@ -103,13 +109,14 @@ impl<B, O> TimeDriver<B, O> {
 /// ```ignore
 /// /// The ESP32-S31's executor binding.
 /// pub struct Esp32s31 { _private: () }
-/// oer_chips_family_platform_executor::bind!(Esp32s31, oer_chips_esp32s31_hal::system::platform::Port);
+/// oer_chips_family_platform_executor::bind!(Esp32s31, oer_chips_esp32s31_hal::system::platform::Port, level pend oer_chips_esp32s31_hal::system::platform::TaskPend<0>);
 /// ```
 #[macro_export]
 macro_rules! bind {
-    ($binding:ident, $port:ty) => {
+    ($binding:ident, $port:ty, level pend $pend:ty) => {
         impl $crate::Binding for $binding {
             type Port = $port;
+            type LevelPend = $pend;
             #[inline(always)]
             fn storage() -> &'static $crate::Storage<$port> {
                 // Every hart reads the lines and the counter latch.

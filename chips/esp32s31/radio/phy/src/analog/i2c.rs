@@ -14,37 +14,37 @@
 //! firmware.
 
 use crate::analog::{
-    crystal_duty::{
-        XtalDutyCalibrationAction, XtalDutyCalibrationCompletion, XtalDutyCalibrationOutcome,
-        XtalDutyCalibrationParameters, XtalDutyCalibrationTransition,
-    },
+    crystal_duty::{XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
     frequency::{
-        PhyChannelFrequencyInitAction, PhyChannelFrequencyInitCompletion,
-        PhyChannelFrequencyInitControl, PhyChannelFrequencyInitFailure,
-        PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest,
-        PhyChannelFrequencyInitTransition,
+        PhyChannelFrequencyInitControl, PhyChannelFrequencyInitOutcome,
+        PhyChannelFrequencyInitRequest,
     },
-    pbus::{
-        PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusClearOutcome, PhyPbusClearTransition,
-        PhyPbusForceTest,
-    },
+    pbus::PhyPbusClearOutcome,
 };
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
 use oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_hal::radio::phy::i2c as hal_phy_i2c;
 pub(crate) use oer_chips_esp32s31_hal::radio::phy::i2c::{Address, Field, analog_i2c};
 
+#[cfg(test)]
+mod journal_tests;
+mod procedure;
 mod profile;
 
-const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
-const PHY_I2C_SDM_DEADLINE_CYCLES: u32 = 9_999;
-
+pub use procedure::SdmStability;
 #[cfg(test)]
-use crate::serial::PhyI2cError;
+pub(crate) use procedure::{
+    CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, configuration_bound,
+};
+pub(crate) use procedure::{
+    adc_rate, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power, open_i2c_xpd, prefix_read,
+    rc_calibration, rfpll_charge_pump,
+};
+
+pub(crate) const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
 
 /// Program the complete PHY-I2C command RAM from Rust-owned cold state.
 ///
@@ -55,7 +55,6 @@ use crate::serial::PhyI2cError;
 /// Basis: complete
 /// `libphy.a[phy_i2c.o]::phy_i2c_master_cmd_mem_init`; destinations come from
 /// the SVD-generated 45-element command-RAM array.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_i2c_master_command_memory(
     registers: &mut impl SharedPhyAccess,
     parameter: PhyRfInitParameterSnapshot,
@@ -64,7 +63,6 @@ pub fn configure_i2c_master_command_memory(
 }
 
 /// Execute the current-vendor 22-pair retained-wake analog initialization.
-#[cfg(target_arch = "riscv32")]
 pub async fn configure_i2c_initialization_stage_two(
     registers: &mut impl SharedPhyAccess,
     parameter: PhyRfInitParameterSnapshot,
@@ -91,7 +89,6 @@ pub async fn configure_i2c_initialization_stage_two(
 /// This leaf deliberately stops before the delay and delegates to the
 /// family PHY driver over shared-PHY atoms. Basis: complete pinned `libphy.a[phy_reg.o]` sequence at
 /// offsets `0x2e..0x4e`; field identities remain private to the custom PAC.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
     oer_chips_family_radio_phy::analog_i2c::prepare_open_i2c_pre_delay(
         &mut oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
@@ -103,370 +100,136 @@ pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
 /// The family driver preserves the conditional PMU reset edge. Basis:
 /// complete pinned `libphy.a[phy_reg.o]::phy_open_i2c_xpd_new`; PMU field
 /// identities remain private to the custom PAC.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_open_i2c_power_and_pulse(registers: &mut impl SharedPhyAccess) {
     oer_chips_family_radio_phy::analog_i2c::complete_open_i2c_power_and_reset(
         &mut oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
     );
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OpenI2cXpdOutcome {
-    Stable,
-    TimedOut,
-}
+/// A field the PHY writes on its routed byte, and the value written.
+pub(crate) type FieldValue = oer_chips_family_registers_analog_i2c::FieldValue<
+    oer_chips_esp32s31_hal::peripherals::analog_bus::Request,
+>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OpenI2cXpdAction {
-    ConfigurePreDelay,
-    DelayMicros(u32),
-    ConfigurePowerAndPulse,
-    CheckSdmDeadline {
-        started_at_cycle: u32,
-        maximum_cycles: u32,
-    },
-    ReadSdmSample {
-        address: Address,
-    },
-    Complete(OpenI2cXpdOutcome),
-}
+/// The waits of one command on the bus, an observation settle each: an idle
+/// host before its start and its completion.
+#[cfg(test)]
+pub(crate) const COMMAND_WAITS: u64 = 2;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OpenI2cXpdCompletion {
-    PreDelayConfigured,
-    DelayElapsed,
-    PowerAndPulseConfigured { started_at_cycle: u32 },
-    DeadlineObserved { expired: bool },
-    SdmSample(u8),
-}
+/// The waits of a field write (`write_field` below): its read's two and its
+/// write's two.
+#[cfg(test)]
+pub(crate) const FIELD_WRITE_WAITS: u64 = 2 * COMMAND_WAITS;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OpenI2cXpdTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum OpenI2cXpdStep {
-    PreDelayConfiguration,
-    Delay,
-    PowerAndPulseConfiguration,
-    DeadlineCheck { started_at_cycle: u32 },
-    SdmSample { started_at_cycle: u32 },
-    Complete(OpenI2cXpdOutcome),
-}
-
-/// Event-driven replacement plan for `phy_open_i2c_xpd_new` and ROM
-/// `phy_wait_i2c_sdm_stable`.
+/// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction of two
+/// commands, every other lane of the byte kept; each of its four waits an
+/// observation settle of its own. Each value is a const item (`routed!`).
 ///
-/// The vendor path contains one synchronous 100-microsecond delay and then a
-/// cycle-counter/I2C polling loop. Here the delay, deadline observation and
-/// every I2C sample are explicit completions delivered by the outer async
-/// radio owner. A mismatching SDM value returns to `CheckSdmDeadline`; it does
-/// not self-wake or read again from `poll`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct OpenI2cXpdTransition {
-    step: OpenI2cXpdStep,
-    samples: u16,
-}
-
-impl OpenI2cXpdTransition {
-    pub const fn new(with_pre_delay: bool) -> Self {
-        Self {
-            step: if with_pre_delay {
-                OpenI2cXpdStep::PreDelayConfiguration
-            } else {
-                OpenI2cXpdStep::PowerAndPulseConfiguration
-            },
-            samples: 0,
-        }
-    }
-
-    pub const fn action(self) -> OpenI2cXpdAction {
-        const SDM_SAMPLE: Address = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
-
-        match self.step {
-            OpenI2cXpdStep::PreDelayConfiguration => OpenI2cXpdAction::ConfigurePreDelay,
-            OpenI2cXpdStep::Delay => OpenI2cXpdAction::DelayMicros(100),
-            OpenI2cXpdStep::PowerAndPulseConfiguration => OpenI2cXpdAction::ConfigurePowerAndPulse,
-            OpenI2cXpdStep::DeadlineCheck { started_at_cycle } => {
-                OpenI2cXpdAction::CheckSdmDeadline {
-                    started_at_cycle,
-                    maximum_cycles: PHY_I2C_SDM_DEADLINE_CYCLES,
-                }
-            }
-            OpenI2cXpdStep::SdmSample { .. } => OpenI2cXpdAction::ReadSdmSample {
-                address: SDM_SAMPLE,
-            },
-            OpenI2cXpdStep::Complete(outcome) => OpenI2cXpdAction::Complete(outcome),
-        }
-    }
-
-    #[cfg(test)]
-    pub const fn samples(self) -> u16 {
-        self.samples
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: OpenI2cXpdCompletion,
-    ) -> Result<(), OpenI2cXpdTransitionError> {
-        self.step = match (self.step, completion) {
-            (OpenI2cXpdStep::PreDelayConfiguration, OpenI2cXpdCompletion::PreDelayConfigured) => {
-                OpenI2cXpdStep::Delay
-            }
-            (OpenI2cXpdStep::Delay, OpenI2cXpdCompletion::DelayElapsed) => {
-                OpenI2cXpdStep::PowerAndPulseConfiguration
-            }
-            (
-                OpenI2cXpdStep::PowerAndPulseConfiguration,
-                OpenI2cXpdCompletion::PowerAndPulseConfigured { started_at_cycle },
-            ) => OpenI2cXpdStep::DeadlineCheck { started_at_cycle },
-            (
-                OpenI2cXpdStep::DeadlineCheck { .. },
-                OpenI2cXpdCompletion::DeadlineObserved { expired: true },
-            ) => OpenI2cXpdStep::Complete(OpenI2cXpdOutcome::TimedOut),
-            (
-                OpenI2cXpdStep::DeadlineCheck { started_at_cycle },
-                OpenI2cXpdCompletion::DeadlineObserved { expired: false },
-            ) => OpenI2cXpdStep::SdmSample { started_at_cycle },
-            (
-                OpenI2cXpdStep::SdmSample { started_at_cycle },
-                OpenI2cXpdCompletion::SdmSample(value),
-            ) => {
-                self.samples = self.samples.saturating_add(1);
-                if value == PHY_I2C_SDM_STABLE_VALUE {
-                    OpenI2cXpdStep::Complete(OpenI2cXpdOutcome::Stable)
-                } else {
-                    OpenI2cXpdStep::DeadlineCheck { started_at_cycle }
-                }
-            }
-            (OpenI2cXpdStep::Complete(_), _) => {
-                return Err(OpenI2cXpdTransitionError::AlreadyComplete);
-            }
-            _ => return Err(OpenI2cXpdTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AdcRateAction {
-    ConfigureI2c { rate: PhyAdcRate },
-    ConfigureMmio { rate: PhyAdcRate },
-    Complete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AdcRateCompletion {
-    I2cConfigured,
-    MmioConfigured,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AdcRateTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AdcRateStep {
-    ConfigureI2c,
-    ConfigureMmio,
-    Complete,
-}
-
-/// Event-driven replacement for complete rev0 ROM `phy_adc_rate_set`.
+/// # Errors
 ///
-/// The PAC owns the analog-register RMW and the finite two-write MMIO suffix.
-/// This transition retains only their semantic order and never polls or
-/// repeats either operation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AdcRateTransition {
-    step: AdcRateStep,
-    rate: PhyAdcRate,
+/// A wait ran out: the record keeps the byte it stopped at and `site`.
+pub(crate) fn write_field<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    value: FieldValue,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        value,
+        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    )
+    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
-impl AdcRateTransition {
-    pub const fn new(rate: PhyAdcRate) -> Self {
-        Self {
-            step: AdcRateStep::ConfigureI2c,
-            rate,
-        }
-    }
+/// A byte the PHY reads or writes on the analog bus, routed (`routed_byte!`).
+pub(crate) type Byte = oer_chips_esp32s31_hal::peripherals::analog_bus::Request;
 
-    pub const fn action(self) -> AdcRateAction {
-        match self.step {
-            AdcRateStep::ConfigureI2c => AdcRateAction::ConfigureI2c { rate: self.rate },
-            AdcRateStep::ConfigureMmio => AdcRateAction::ConfigureMmio { rate: self.rate },
-            AdcRateStep::Complete => AdcRateAction::Complete,
-        }
-    }
+/// A field the PHY reads on its routed byte (`routed_field!`).
+pub(crate) type RoutedField = oer_chips_family_registers_analog_i2c::AnalogField<Byte>;
 
-    pub fn advance(&mut self, completion: AdcRateCompletion) -> Result<(), AdcRateTransitionError> {
-        self.step = match (self.step, completion) {
-            (AdcRateStep::ConfigureI2c, AdcRateCompletion::I2cConfigured) => {
-                AdcRateStep::ConfigureMmio
-            }
-            (AdcRateStep::ConfigureMmio, AdcRateCompletion::MmioConfigured) => {
-                AdcRateStep::Complete
-            }
-            (AdcRateStep::Complete, _) => return Err(AdcRateTransitionError::AlreadyComplete),
-            _ => return Err(AdcRateTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
+/// The bus's fault at `site`, written to `record`.
+fn bus_fault(
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+    address: Address,
+) -> crate::fault::PhyFault {
+    record.exhausted(site, crate::record::Transaction::AnalogBus(address));
+    crate::fault::PhyFault::AnalogBus
 }
 
-/// One owned replacement for ROM `phy_i2c_writeReg_Mask`: the portable
-/// [`oer_chips_family_drivers_regi2c::FieldWriteTransition`] over this chip's analog
-/// identities. The current byte crosses the async read edge as a completion
-/// value, is transformed in Rust, and is then owned until the separately
-/// completed write.
+/// `phy_chip_i2c_readReg`: the bus's byte read, one transaction, each of its
+/// two waits an observation settle of its own.
 ///
-/// Every production value fits its field; a wider value would leak into the
-/// neighboring bits of the vendor leaf and is a programming error here.
-pub const fn field_write(
-    field: Field,
+/// # Errors
+///
+/// A wait ran out: the record keeps the byte and `site`.
+pub(crate) fn read_byte<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    byte: Byte,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<u8, crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        byte,
+        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    )
+    .map_err(|fault| bus_fault(record, site, fault.address))
+}
+
+/// `phy_chip_i2c_writeReg`: the bus's byte write, one transaction, each of its
+/// two waits an observation settle of its own.
+///
+/// # Errors
+///
+/// A wait ran out: the record keeps the byte and `site`.
+pub(crate) fn write_byte<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    byte: Byte,
     value: u8,
-) -> oer_chips_family_drivers_regi2c::FieldWriteTransition<Address> {
-    match oer_chips_family_drivers_regi2c::FieldWriteTransition::new(field, value) {
-        Ok(write) => write,
-        Err(_) => panic!("a production value fits its analog field"),
-    }
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::write_byte(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        byte,
+        value,
+        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    )
+    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MaskedI2cWriteBindingError {
-    UnsupportedAction,
-    IncompleteTransaction,
-    UnexpectedOutcome,
-}
-
-/// Non-cloneable lowering for one explicit read or write emitted by
-/// [`oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>`].
-#[derive(Debug, Eq, PartialEq)]
-pub struct MaskedI2cWriteBinding {
-    outer_action: oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>,
-    transaction: crate::calibration::cold::PhyColdI2cTransaction,
-}
-
-impl MaskedI2cWriteBinding {
-    pub(crate) fn transaction_mut(
-        &mut self,
-    ) -> &mut crate::calibration::cold::PhyColdI2cTransaction {
-        &mut self.transaction
-    }
-
-    pub fn new(
-        action: oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>,
-    ) -> Result<Self, MaskedI2cWriteBindingError> {
-        let request = match action {
-            oer_chips_family_drivers_regi2c::Action::Read { address } => {
-                crate::calibration::cold::PhyColdI2cRequest::read_byte(address)
-            }
-            oer_chips_family_drivers_regi2c::Action::Write { address, value } => {
-                crate::calibration::cold::PhyColdI2cRequest::write_byte(address, value)
-            }
-            oer_chips_family_drivers_regi2c::Action::Complete(()) => {
-                return Err(MaskedI2cWriteBindingError::UnsupportedAction);
-            }
-        };
-        Ok(Self {
-            outer_action: action,
-            transaction: crate::calibration::cold::PhyColdI2cTransaction::new(request),
-        })
-    }
-
-    pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
-        self.transaction.action()
-    }
-
-    #[cfg(test)]
-    pub fn read_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.read_started()
-    }
-
-    #[cfg(test)]
-    pub fn write_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.write_started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_read_result(
-        &mut self,
-        result: Result<u8, PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_read_result(result)
-    }
-
-    #[cfg(test)]
-    pub fn observe_write_result(
-        &mut self,
-        result: Result<(), PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_write_result(result)
-    }
-
-    #[cfg(target_arch = "riscv32")]
-    pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &mut P,
-    ) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.start_target(platform)
-    }
-
-    #[cfg(target_arch = "riscv32")]
-    pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &P,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_target_edge(platform)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<
-        oer_chips_family_drivers_regi2c::Completion<crate::analog::i2c::Address>,
-        MaskedI2cWriteBindingError,
-    > {
-        match (self.outer_action, self.transaction.action()) {
-            (
-                oer_chips_family_drivers_regi2c::Action::Read { address },
-                crate::calibration::cold::PhyColdI2cAction::Complete(
-                    crate::calibration::cold::PhyColdI2cOutcome::Read {
-                        address: completed_address,
-                        value,
-                    },
-                ),
-            ) if completed_address == address => {
-                Ok(oer_chips_family_drivers_regi2c::Completion::Read { address, value })
-            }
-            (
-                oer_chips_family_drivers_regi2c::Action::Write { address, .. },
-                crate::calibration::cold::PhyColdI2cAction::Complete(
-                    crate::calibration::cold::PhyColdI2cOutcome::Written {
-                        address: completed_address,
-                    },
-                ),
-            ) if completed_address == address => {
-                Ok(oer_chips_family_drivers_regi2c::Completion::Written { address })
-            }
-            (_, crate::calibration::cold::PhyColdI2cAction::Complete(_)) => {
-                Err(MaskedI2cWriteBindingError::UnexpectedOutcome)
-            }
-            _ => Err(MaskedI2cWriteBindingError::IncompleteTransaction),
-        }
-    }
+/// `phy_i2c_readReg_Mask`: the bus's field read, one transaction, each of its
+/// two waits an observation settle of its own.
+///
+/// # Errors
+///
+/// A wait ran out: the record keeps the byte and `site`.
+pub(crate) fn read_field<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    field: RoutedField,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<u8, crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::read_field(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        field,
+        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+    )
+    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
 /// Five explicit parameter bytes consumed by ROM `phy_filter_dcap_set`.
@@ -517,66 +280,6 @@ impl FilterDcapParameters {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FilterDcapAction {
-    Configure(FilterDcapParameters),
-    Complete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FilterDcapCompletion {
-    Configured,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FilterDcapTransitionError {
-    AlreadyComplete,
-}
-
-/// Semantic owner of the complete ROM `phy_filter_dcap_set` operation.
-///
-/// The finite analog-register transaction is owned by the PAC. This parent
-/// stores only a five-byte parameter snapshot and never exposes register
-/// geometry or reads a shared parameter image.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FilterDcapTransition {
-    parameter: FilterDcapParameters,
-    complete: bool,
-}
-
-impl FilterDcapTransition {
-    pub const fn new(parameter: FilterDcapParameters) -> Self {
-        Self {
-            parameter,
-            complete: false,
-        }
-    }
-
-    pub const fn parameters(self) -> FilterDcapParameters {
-        self.parameter
-    }
-
-    pub const fn action(self) -> FilterDcapAction {
-        if self.complete {
-            FilterDcapAction::Complete
-        } else {
-            FilterDcapAction::Configure(self.parameter)
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        _completion: FilterDcapCompletion,
-    ) -> Result<(), FilterDcapTransitionError> {
-        if self.complete {
-            Err(FilterDcapTransitionError::AlreadyComplete)
-        } else {
-            self.complete = true;
-            Ok(())
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRfInitParameterSnapshot {
     filter_dcap: FilterDcapParameters,
     parameter_18e: u8,
@@ -614,7 +317,6 @@ impl PhyRfInitParameterSnapshot {
         )
     }
 
-    #[cfg(target_arch = "riscv32")]
     const fn pac_command_memory_inputs(self) -> hal_phy_i2c::PhyI2cCommandMemoryInputs {
         hal_phy_i2c::PhyI2cCommandMemoryInputs::new(
             self.parameter_18e,
@@ -628,247 +330,9 @@ impl PhyRfInitParameterSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum I2cInit1Action {
-    Configure(PhyRfInitParameterSnapshot),
-    Complete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum I2cInit1Completion {
-    Configured,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum I2cInit1TransitionError {
-    AlreadyComplete,
-}
-
-/// Semantic owner of complete `libphy.a[phy_i2c.o]::phy_i2c_init1`.
-///
-/// The PAC owns the finite write plan. This transition receives the two
-/// dynamic vendor facts through an owned snapshot without exposing any analog
-/// register geometry.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct I2cInit1Transition {
-    parameter: PhyRfInitParameterSnapshot,
-    complete: bool,
-}
-
-impl I2cInit1Transition {
-    pub const fn new(parameter: PhyRfInitParameterSnapshot) -> Self {
-        Self {
-            parameter,
-            complete: false,
-        }
-    }
-
-    pub const fn action(self) -> I2cInit1Action {
-        if self.complete {
-            I2cInit1Action::Complete
-        } else {
-            I2cInit1Action::Configure(self.parameter)
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        _completion: I2cInit1Completion,
-    ) -> Result<(), I2cInit1TransitionError> {
-        if self.complete {
-            Err(I2cInit1TransitionError::AlreadyComplete)
-        } else {
-            self.complete = true;
-            Ok(())
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfpllChargePumpOutcome {
     pub parameter_18e: u8,
     pub lock_observed: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RfpllChargePumpAction {
-    WriteMasked { field: Field, value: u8 },
-    DelayMicros(u32),
-    ReadMasked { field: Field },
-    ReadByte { address: Address },
-    Complete(RfpllChargePumpOutcome),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RfpllChargePumpCompletion {
-    Write,
-    Delay,
-    ReadMasked(u8),
-    ReadByte { address: Address, value: u8 },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RfpllChargePumpTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RfpllChargePumpStep {
-    InitialWrite(u8),
-    Delay { attempt: u8 },
-    LockRead { attempt: u8 },
-    CapRead { lock_observed: bool },
-    EnableAdjustedValue { value: u8, lock_observed: bool },
-    WriteAdjustedValue { value: u8, lock_observed: bool },
-    FinalRead { lock_observed: bool },
-    Complete(RfpllChargePumpOutcome),
-}
-
-/// Event-driven replacement for complete ROM `phy_rfpll_chgp_cal`.
-///
-/// The ROM body performs as many as 100 synchronous 20-microsecond
-/// delay/read iterations and prints on the final miss. Rust exposes every
-/// delay and I2C observation as an external completion. The non-blocking
-/// result retains `lock_observed` instead of invoking `ets_printf`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RfpllChargePumpTransition {
-    step: RfpllChargePumpStep,
-}
-
-impl RfpllChargePumpTransition {
-    pub const fn new() -> Self {
-        Self {
-            step: RfpllChargePumpStep::InitialWrite(0),
-        }
-    }
-
-    const fn initial_write(index: u8) -> RfpllChargePumpAction {
-        let (field, value) = match index {
-            0 => (
-                analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_ENABLE,
-                0,
-            ),
-            1 => (
-                analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_PULSE,
-                0,
-            ),
-            _ => (
-                analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_PULSE,
-                1,
-            ),
-        };
-        RfpllChargePumpAction::WriteMasked { field, value }
-    }
-
-    pub const fn action(self) -> RfpllChargePumpAction {
-        match self.step {
-            RfpllChargePumpStep::InitialWrite(index) => Self::initial_write(index),
-            RfpllChargePumpStep::Delay { .. } => RfpllChargePumpAction::DelayMicros(20),
-            RfpllChargePumpStep::LockRead { .. } => RfpllChargePumpAction::ReadMasked {
-                field: analog_i2c::rfpll::charge_pump_lock_status::CHARGE_PUMP_LOCK_STATUS,
-            },
-            RfpllChargePumpStep::CapRead { .. } => RfpllChargePumpAction::ReadMasked {
-                field: analog_i2c::rfpll::charge_pump_lock_status::CHARGE_PUMP_RESULT,
-            },
-            RfpllChargePumpStep::EnableAdjustedValue { .. } => RfpllChargePumpAction::WriteMasked {
-                field: analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_ENABLE,
-                value: 1,
-            },
-            RfpllChargePumpStep::WriteAdjustedValue { value, .. } => {
-                RfpllChargePumpAction::WriteMasked {
-                    field: analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE,
-                    value,
-                }
-            }
-            RfpllChargePumpStep::FinalRead { .. } => RfpllChargePumpAction::ReadByte {
-                address: analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address(),
-            },
-            RfpllChargePumpStep::Complete(outcome) => RfpllChargePumpAction::Complete(outcome),
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: RfpllChargePumpCompletion,
-    ) -> Result<(), RfpllChargePumpTransitionError> {
-        self.step = match (self.step, completion) {
-            (RfpllChargePumpStep::InitialWrite(index), RfpllChargePumpCompletion::Write) => {
-                if index == 2 {
-                    RfpllChargePumpStep::Delay { attempt: 0 }
-                } else {
-                    RfpllChargePumpStep::InitialWrite(index + 1)
-                }
-            }
-            (RfpllChargePumpStep::Delay { attempt }, RfpllChargePumpCompletion::Delay) => {
-                RfpllChargePumpStep::LockRead { attempt }
-            }
-            (
-                RfpllChargePumpStep::LockRead { attempt },
-                RfpllChargePumpCompletion::ReadMasked(value),
-            ) => {
-                if value != 0 {
-                    RfpllChargePumpStep::CapRead {
-                        lock_observed: true,
-                    }
-                } else if attempt == 99 {
-                    RfpllChargePumpStep::CapRead {
-                        lock_observed: false,
-                    }
-                } else {
-                    RfpllChargePumpStep::Delay {
-                        attempt: attempt + 1,
-                    }
-                }
-            }
-            (
-                RfpllChargePumpStep::CapRead { lock_observed },
-                RfpllChargePumpCompletion::ReadMasked(value),
-            ) => {
-                let adjusted = ((u16::from(value) * 7) / 6 + 9).min(0x1f) as u8;
-                RfpllChargePumpStep::EnableAdjustedValue {
-                    value: adjusted,
-                    lock_observed,
-                }
-            }
-            (
-                RfpllChargePumpStep::EnableAdjustedValue {
-                    value,
-                    lock_observed,
-                },
-                RfpllChargePumpCompletion::Write,
-            ) => RfpllChargePumpStep::WriteAdjustedValue {
-                value,
-                lock_observed,
-            },
-            (
-                RfpllChargePumpStep::WriteAdjustedValue { lock_observed, .. },
-                RfpllChargePumpCompletion::Write,
-            ) => RfpllChargePumpStep::FinalRead { lock_observed },
-            (
-                RfpllChargePumpStep::FinalRead { lock_observed },
-                RfpllChargePumpCompletion::ReadByte { address, value },
-            ) if address
-                == analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE
-                    .address() =>
-            {
-                RfpllChargePumpStep::Complete(RfpllChargePumpOutcome {
-                    parameter_18e: value,
-                    lock_observed,
-                })
-            }
-            (RfpllChargePumpStep::Complete(_), _) => {
-                return Err(RfpllChargePumpTransitionError::AlreadyComplete);
-            }
-            _ => return Err(RfpllChargePumpTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-impl Default for RfpllChargePumpTransition {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -880,51 +344,78 @@ pub enum PhyRfInitPrefixOutcome {
         xtal_duty: XtalDutyCalibrationOutcome,
         channel_frequency: PhyChannelFrequencyInitOutcome,
     },
-    ChannelFrequencyInitializationFailed(PhyChannelFrequencyInitFailure),
-    XtalDutyCalibrationFailed(crate::analog::crystal_duty::XtalDutyFailure),
-    SdmTimedOut,
-    PbusForceTestTimedOut(PhyPbusForceTest),
+    /// The channel frequency's initialization; the record keeps
+    /// [`crate::record::WaitSite::ChannelFrequencyInit`].
+    ChannelFrequencyInitializationFailed(crate::fault::PhyFault),
+    /// A procedure of the prefix's analog area ended in its fault; the
+    /// record keeps its site.
+    AnalogFailed(crate::fault::PhyFault),
+    /// A force test of the PBUS clear ran out; the record keeps which.
+    PbusForceTestTimedOut,
+}
+
+/// One of the prefix's reads of the analog bus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhyRfInitPrefixRead {
+    /// The charge pump's value byte, the command memory's parameter 0x18e.
+    Parameter18e,
+    /// The SAR2's initial code, whose zero asks for the SAR2's
+    /// initialization.
+    Sar2InitialCode,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRfInitPrefixAction {
     ConfigureFeBbClock,
     ConfigureBbpllCalibration {
-        enabled: bool,
+        calibration: PhyBbpllCalibration,
     },
-    ConfigureBiasRegisters,
-    OpenI2cXpd(OpenI2cXpdAction),
-    PbusClear(PhyPbusClearAction),
+    /// A configuration operation, whole: its driver runs
+    /// [`i2c_configuration`].
+    I2cConfiguration(hal_phy_i2c::PhyI2cConfigurationOperation),
+    /// The analog supply's opening, whole: its driver runs
+    /// [`open_i2c_xpd`].
+    OpenI2cXpd,
+    /// The PBUS clear, whole: its driver runs
+    /// [`crate::analog::pbus::pbus_clear`].
+    PbusClear,
     ConfigureI2cClockSelection,
-    ConfigureI2cBbpll,
-    AdcRate(AdcRateAction),
+    /// The ADC rate, whole: its driver runs [`adc_rate`].
+    AdcRate(PhyAdcRate),
     ConfigureI2cMasterRegisters,
     ConfigurePowerDetectorRegisters,
     ConfigureFrontEndRegisters,
     ConfigureTemperatureSensorRead,
     ConfigureTxPowerControlBackground,
-    ConfigureRcCalibrationSettings,
     InspectRcCalibrationState,
-    RcCalibration(RcCalibrationAction),
+    /// The RC calibration, whole: its driver runs [`rc_calibration`].
+    RcCalibration,
+    /// The RC calibration's result applied to the PHY's state.
+    ApplyRcCalibration(u8),
     CaptureFilterDcapParameters,
-    FilterDcap(FilterDcapAction),
-    ReadParameter18e {
-        address: Address,
-    },
-    I2cInit1(I2cInit1Action),
-    RfpllChargePump(RfpllChargePumpAction),
+    /// The filter DCAP, whole: its driver runs [`filter_dcap`].
+    FilterDcap(FilterDcapParameters),
+    /// A read of the analog bus: its driver runs [`read_byte`] or
+    /// [`read_field`].
+    Read(PhyRfInitPrefixRead),
+    /// The first initialization stage, whole: its driver runs
+    /// [`i2c_init1`].
+    I2cInit1(PhyRfInitParameterSnapshot),
+    /// The charge pump calibration, whole: its driver runs
+    /// [`rfpll_charge_pump`].
+    RfpllChargePump,
     ConfigureI2cMasterCommandMemory {
         parameter: PhyRfInitParameterSnapshot,
     },
-    ReadMasked69 {
-        field: Field,
-    },
-    ConfigureSar2,
     CaptureXtalDutyParameters,
-    XtalDuty(XtalDutyCalibrationAction),
+    /// The crystal-duty calibration, whole: its driver runs
+    /// [`crate::analog::crystal_duty::crystal_duty`].
+    XtalDuty(XtalDutyCalibrationParameters),
     ConfigureFrontEndRegisterUpdate,
     CaptureChannelFrequencyControl,
-    ChannelFrequency(PhyChannelFrequencyInitAction),
+    /// The channel frequency's initialization, whole: its driver runs
+    /// [`crate::analog::frequency::channel_frequency_init`].
+    ChannelFrequency(PhyChannelFrequencyInitRequest),
     DelayMicros(u32),
     Complete(PhyRfInitPrefixOutcome),
 }
@@ -933,33 +424,30 @@ pub enum PhyRfInitPrefixAction {
 pub enum PhyRfInitPrefixCompletion {
     FeBbClockConfigured,
     BbpllCalibrationConfigured,
-    BiasRegistersConfigured,
-    OpenI2cXpd(OpenI2cXpdCompletion),
-    PbusClear(PhyPbusClearCompletion),
+    I2cConfigured(Result<(), crate::fault::PhyFault>),
+    OpenI2cXpd(Result<SdmStability, crate::fault::PhyFault>),
+    PbusClear(PhyPbusClearOutcome),
     I2cClockSelectionConfigured,
-    I2cBbpllConfigured,
-    AdcRate(AdcRateCompletion),
+    AdcRate(Result<(), crate::fault::PhyFault>),
     I2cMasterRegistersConfigured,
     PowerDetectorRegistersConfigured,
     FrontEndRegistersConfigured,
     TemperatureSensorReadConfigured,
     TxPowerControlBackgroundConfigured,
-    RcCalibrationSettingsConfigured,
     RcCalibrationStateInspected { already_complete: bool },
-    RcCalibration(RcCalibrationCompletion),
+    RcCalibration(Result<u8, crate::fault::PhyFault>),
+    RcCalibrationApplied,
     FilterDcapParametersCaptured(FilterDcapParameters),
-    FilterDcap(FilterDcapCompletion),
-    Parameter18eRead { address: Address, value: u8 },
-    I2cInit1(I2cInit1Completion),
-    RfpllChargePump(RfpllChargePumpCompletion),
+    FilterDcap(Result<(), crate::fault::PhyFault>),
+    Read(Result<u8, crate::fault::PhyFault>),
+    I2cInit1(Result<(), crate::fault::PhyFault>),
+    RfpllChargePump(Result<RfpllChargePumpOutcome, crate::fault::PhyFault>),
     I2cMasterCommandMemoryConfigured,
-    Masked69Read(u8),
-    Sar2Configured,
     XtalDutyParametersCaptured(XtalDutyCalibrationParameters),
-    XtalDuty(XtalDutyCalibrationCompletion),
+    XtalDuty(Result<XtalDutyCalibrationOutcome, crate::fault::PhyFault>),
     FrontEndRegisterUpdateConfigured,
     ChannelFrequencyControlCaptured(PhyChannelFrequencyInitControl),
-    ChannelFrequency(PhyChannelFrequencyInitCompletion),
+    ChannelFrequency(Result<PhyChannelFrequencyInitOutcome, crate::fault::PhyFault>),
     DelayElapsed,
 }
 
@@ -969,17 +457,27 @@ pub enum PhyRfInitPrefixTransitionError {
     AlreadyComplete,
 }
 
+/// The cold prefix's configuration operations, in its order.
+const BIAS_REGISTERS: hal_phy_i2c::PhyI2cConfigurationOperation =
+    hal_phy_i2c::PhyI2cConfigurationOperation::BiasRegisters;
+const BBPLL_CALIBRATION: hal_phy_i2c::PhyI2cConfigurationOperation =
+    hal_phy_i2c::PhyI2cConfigurationOperation::EnableBbpllCalibration;
+const RC_CALIBRATION_SETTINGS: hal_phy_i2c::PhyI2cConfigurationOperation =
+    hal_phy_i2c::PhyI2cConfigurationOperation::RcCalibrationSettings;
+const SAR2_INITIALIZATION: hal_phy_i2c::PhyI2cConfigurationOperation =
+    hal_phy_i2c::PhyI2cConfigurationOperation::Sar2Initialization;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyRfInitPrefixStep {
     FeBbClock,
     BbpllCalibration,
     BiasRegisters,
-    OpenI2cXpd(OpenI2cXpdTransition),
+    OpenI2cXpd,
     PostI2cDelay,
-    PbusClear(PhyPbusClearTransition),
+    PbusClear,
     I2cClockSelection,
     I2cBbpll,
-    AdcRate(AdcRateTransition),
+    AdcRate,
     I2cMasterRegisters,
     PowerDetectorRegisters,
     FrontEndRegisters,
@@ -987,25 +485,24 @@ enum PhyRfInitPrefixStep {
     TxPowerControlBackground,
     RcCalibrationSettings,
     RcCalibrationState,
-    RcCalibration(RcCalibrationTransition),
+    RcCalibration,
+    RcCalibrationResult(u8),
     FilterDcapParameters,
-    FilterDcap(FilterDcapTransition),
+    FilterDcap(FilterDcapParameters),
     Parameter18eRead {
         filter_dcap: FilterDcapParameters,
     },
     I2cInit1 {
-        transition: I2cInit1Transition,
         parameter: PhyRfInitParameterSnapshot,
     },
     RfpllChargePump {
-        transition: RfpllChargePumpTransition,
         parameter: PhyRfInitParameterSnapshot,
     },
     I2cMasterCommandMemory {
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
     },
-    Masked69Read {
+    Sar2InitialCodeRead {
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
     },
@@ -1019,7 +516,6 @@ enum PhyRfInitPrefixStep {
         sar2_reinitialized: bool,
     },
     XtalDuty {
-        transition: XtalDutyCalibrationTransition,
         xtal_parameters: XtalDutyCalibrationParameters,
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
@@ -1038,7 +534,7 @@ enum PhyRfInitPrefixStep {
         xtal_duty: XtalDutyCalibrationOutcome,
     },
     ChannelFrequency {
-        transition: PhyChannelFrequencyInitTransition,
+        request: PhyChannelFrequencyInitRequest,
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
         sar2_reinitialized: bool,
@@ -1047,13 +543,24 @@ enum PhyRfInitPrefixStep {
     Complete(PhyRfInitPrefixOutcome),
 }
 
+/// The step after an analog procedure: `next` when it ended done, the
+/// prefix's failure when it ended in its fault.
+const fn after(
+    result: Result<(), crate::fault::PhyFault>,
+    next: PhyRfInitPrefixStep,
+) -> PhyRfInitPrefixStep {
+    match result {
+        Ok(()) => next,
+        Err(fault) => PhyRfInitPrefixStep::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
+    }
+}
+
 /// Event-driven composition of operations one through twenty-five in the complete
 /// pinned `libphy.a[phy_init.o]::phy_rf_init` body.
 ///
-/// The finite MMIO and PAC-planned PHY-I2C commands are semantic actions. Every SDM
-/// sample requires an external PHY-I2C completion. The 100- and 10-microsecond
-/// intervals are separate executor timer edges. No transition is caused by
-/// polling this value.
+/// Each analog procedure is one action whose driver runs it whole; the MMIO
+/// steps, the state's captures and the 10-microsecond interval are actions
+/// of their own. No transition is caused by polling this value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRfInitPrefixTransition {
     step: PhyRfInitPrefixStep,
@@ -1070,38 +577,23 @@ impl PhyRfInitPrefixTransition {
         match self.step {
             PhyRfInitPrefixStep::FeBbClock => PhyRfInitPrefixAction::ConfigureFeBbClock,
             PhyRfInitPrefixStep::BbpllCalibration => {
-                PhyRfInitPrefixAction::ConfigureBbpllCalibration { enabled: true }
+                PhyRfInitPrefixAction::ConfigureBbpllCalibration {
+                    calibration: PhyBbpllCalibration::Enabled,
+                }
             }
-            PhyRfInitPrefixStep::BiasRegisters => PhyRfInitPrefixAction::ConfigureBiasRegisters,
-            PhyRfInitPrefixStep::OpenI2cXpd(transition) => match transition.action() {
-                OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::Stable) => {
-                    PhyRfInitPrefixAction::DelayMicros(10)
-                }
-                OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::TimedOut) => {
-                    PhyRfInitPrefixAction::Complete(PhyRfInitPrefixOutcome::SdmTimedOut)
-                }
-                action => PhyRfInitPrefixAction::OpenI2cXpd(action),
-            },
+            PhyRfInitPrefixStep::BiasRegisters => {
+                PhyRfInitPrefixAction::I2cConfiguration(BIAS_REGISTERS)
+            }
+            PhyRfInitPrefixStep::OpenI2cXpd => PhyRfInitPrefixAction::OpenI2cXpd,
             PhyRfInitPrefixStep::PostI2cDelay => PhyRfInitPrefixAction::DelayMicros(10),
-            PhyRfInitPrefixStep::PbusClear(transition) => match transition.action() {
-                PhyPbusClearAction::Complete(PhyPbusClearOutcome::Cleared) => {
-                    PhyRfInitPrefixAction::ConfigureI2cClockSelection
-                }
-                PhyPbusClearAction::Complete(PhyPbusClearOutcome::ForceTestTimedOut(
-                    transaction,
-                )) => PhyRfInitPrefixAction::Complete(
-                    PhyRfInitPrefixOutcome::PbusForceTestTimedOut(transaction),
-                ),
-                action => PhyRfInitPrefixAction::PbusClear(action),
-            },
+            PhyRfInitPrefixStep::PbusClear => PhyRfInitPrefixAction::PbusClear,
             PhyRfInitPrefixStep::I2cClockSelection => {
                 PhyRfInitPrefixAction::ConfigureI2cClockSelection
             }
-            PhyRfInitPrefixStep::I2cBbpll => PhyRfInitPrefixAction::ConfigureI2cBbpll,
-            PhyRfInitPrefixStep::AdcRate(transition) => match transition.action() {
-                AdcRateAction::Complete => PhyRfInitPrefixAction::ConfigureI2cMasterRegisters,
-                action => PhyRfInitPrefixAction::AdcRate(action),
-            },
+            PhyRfInitPrefixStep::I2cBbpll => {
+                PhyRfInitPrefixAction::I2cConfiguration(BBPLL_CALIBRATION)
+            }
+            PhyRfInitPrefixStep::AdcRate => PhyRfInitPrefixAction::AdcRate(PhyAdcRate::High),
             PhyRfInitPrefixStep::I2cMasterRegisters => {
                 PhyRfInitPrefixAction::ConfigureI2cMasterRegisters
             }
@@ -1118,76 +610,51 @@ impl PhyRfInitPrefixTransition {
                 PhyRfInitPrefixAction::ConfigureTxPowerControlBackground
             }
             PhyRfInitPrefixStep::RcCalibrationSettings => {
-                PhyRfInitPrefixAction::ConfigureRcCalibrationSettings
+                PhyRfInitPrefixAction::I2cConfiguration(RC_CALIBRATION_SETTINGS)
             }
             PhyRfInitPrefixStep::RcCalibrationState => {
                 PhyRfInitPrefixAction::InspectRcCalibrationState
             }
-            PhyRfInitPrefixStep::RcCalibration(transition) => match transition.action() {
-                RcCalibrationAction::Complete => PhyRfInitPrefixAction::CaptureFilterDcapParameters,
-                action => PhyRfInitPrefixAction::RcCalibration(action),
-            },
+            PhyRfInitPrefixStep::RcCalibration => PhyRfInitPrefixAction::RcCalibration,
+            PhyRfInitPrefixStep::RcCalibrationResult(result) => {
+                PhyRfInitPrefixAction::ApplyRcCalibration(result)
+            }
             PhyRfInitPrefixStep::FilterDcapParameters => {
                 PhyRfInitPrefixAction::CaptureFilterDcapParameters
             }
-            PhyRfInitPrefixStep::FilterDcap(transition) => match transition.action() {
-                FilterDcapAction::Complete => PhyRfInitPrefixAction::ReadParameter18e {
-                    address: analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address(),
-                },
-                action => PhyRfInitPrefixAction::FilterDcap(action),
-            },
-            PhyRfInitPrefixStep::Parameter18eRead { .. } => {
-                PhyRfInitPrefixAction::ReadParameter18e {
-                    address: analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address(),
-                }
+            PhyRfInitPrefixStep::FilterDcap(parameters) => {
+                PhyRfInitPrefixAction::FilterDcap(parameters)
             }
-            PhyRfInitPrefixStep::I2cInit1 {
-                transition,
-                parameter: _,
-            } => match transition.action() {
-                I2cInit1Action::Complete => PhyRfInitPrefixAction::RfpllChargePump(
-                    RfpllChargePumpTransition::new().action(),
-                ),
-                action => PhyRfInitPrefixAction::I2cInit1(action),
-            },
-            PhyRfInitPrefixStep::RfpllChargePump {
-                transition,
-                parameter,
-            } => match transition.action() {
-                RfpllChargePumpAction::Complete(outcome) => {
-                    PhyRfInitPrefixAction::ConfigureI2cMasterCommandMemory {
-                        parameter: parameter.with_parameter_18e(outcome.parameter_18e),
-                    }
-                }
-                action => PhyRfInitPrefixAction::RfpllChargePump(action),
-            },
+            PhyRfInitPrefixStep::Parameter18eRead { .. } => {
+                PhyRfInitPrefixAction::Read(PhyRfInitPrefixRead::Parameter18e)
+            }
+            PhyRfInitPrefixStep::I2cInit1 { parameter } => {
+                PhyRfInitPrefixAction::I2cInit1(parameter)
+            }
+            PhyRfInitPrefixStep::RfpllChargePump { .. } => PhyRfInitPrefixAction::RfpllChargePump,
             PhyRfInitPrefixStep::I2cMasterCommandMemory { parameter, .. } => {
                 PhyRfInitPrefixAction::ConfigureI2cMasterCommandMemory { parameter }
             }
-            PhyRfInitPrefixStep::Masked69Read { .. } => PhyRfInitPrefixAction::ReadMasked69 {
-                field: analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR,
-            },
-            PhyRfInitPrefixStep::Sar2Configuration { .. } => PhyRfInitPrefixAction::ConfigureSar2,
+            PhyRfInitPrefixStep::Sar2InitialCodeRead { .. } => {
+                PhyRfInitPrefixAction::Read(PhyRfInitPrefixRead::Sar2InitialCode)
+            }
+            PhyRfInitPrefixStep::Sar2Configuration { .. } => {
+                PhyRfInitPrefixAction::I2cConfiguration(SAR2_INITIALIZATION)
+            }
             PhyRfInitPrefixStep::XtalDutyParameters { .. } => {
                 PhyRfInitPrefixAction::CaptureXtalDutyParameters
             }
-            PhyRfInitPrefixStep::XtalDuty { transition, .. } => match transition.action() {
-                XtalDutyCalibrationAction::Complete(_) => {
-                    PhyRfInitPrefixAction::CaptureChannelFrequencyControl
-                }
-                XtalDutyCalibrationAction::Failed(failure) => PhyRfInitPrefixAction::Complete(
-                    PhyRfInitPrefixOutcome::XtalDutyCalibrationFailed(failure),
-                ),
-                action => PhyRfInitPrefixAction::XtalDuty(action),
-            },
+            PhyRfInitPrefixStep::XtalDuty {
+                xtal_parameters, ..
+            } => PhyRfInitPrefixAction::XtalDuty(xtal_parameters),
             PhyRfInitPrefixStep::FrontEndRegisterUpdate { .. } => {
                 PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate
             }
             PhyRfInitPrefixStep::ChannelFrequencyControl { .. } => {
                 PhyRfInitPrefixAction::CaptureChannelFrequencyControl
             }
-            PhyRfInitPrefixStep::ChannelFrequency { transition, .. } => {
-                PhyRfInitPrefixAction::ChannelFrequency(transition.action())
+            PhyRfInitPrefixStep::ChannelFrequency { request, .. } => {
+                PhyRfInitPrefixAction::ChannelFrequency(request)
             }
             PhyRfInitPrefixStep::Complete(outcome) => PhyRfInitPrefixAction::Complete(outcome),
         }
@@ -1197,369 +664,209 @@ impl PhyRfInitPrefixTransition {
         &mut self,
         completion: PhyRfInitPrefixCompletion,
     ) -> Result<(), PhyRfInitPrefixTransitionError> {
+        use PhyRfInitPrefixCompletion as Done;
+        use PhyRfInitPrefixStep as Step;
         self.step = match (self.step, completion) {
-            (PhyRfInitPrefixStep::FeBbClock, PhyRfInitPrefixCompletion::FeBbClockConfigured) => {
-                PhyRfInitPrefixStep::BbpllCalibration
+            (Step::FeBbClock, Done::FeBbClockConfigured) => Step::BbpllCalibration,
+            (Step::BbpllCalibration, Done::BbpllCalibrationConfigured) => Step::BiasRegisters,
+            (Step::BiasRegisters, Done::I2cConfigured(result)) => after(result, Step::OpenI2cXpd),
+            // Both ends of the SDM's poll go on, as the vendor's does; the
+            // record keeps a poll that did not see the value.
+            (Step::OpenI2cXpd, Done::OpenI2cXpd(result)) => {
+                after(result.map(|_| ()), Step::PostI2cDelay)
             }
-            (
-                PhyRfInitPrefixStep::BbpllCalibration,
-                PhyRfInitPrefixCompletion::BbpllCalibrationConfigured,
-            ) => PhyRfInitPrefixStep::BiasRegisters,
-            (
-                PhyRfInitPrefixStep::BiasRegisters,
-                PhyRfInitPrefixCompletion::BiasRegistersConfigured,
-            ) => PhyRfInitPrefixStep::OpenI2cXpd(OpenI2cXpdTransition::new(true)),
-            (
-                PhyRfInitPrefixStep::OpenI2cXpd(mut transition),
-                PhyRfInitPrefixCompletion::OpenI2cXpd(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::Stable) => {
-                        PhyRfInitPrefixStep::PostI2cDelay
-                    }
-                    OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::TimedOut) => {
-                        PhyRfInitPrefixStep::Complete(PhyRfInitPrefixOutcome::SdmTimedOut)
-                    }
-                    _ => PhyRfInitPrefixStep::OpenI2cXpd(transition),
+            (Step::PostI2cDelay, Done::DelayElapsed) => Step::PbusClear,
+            (Step::PbusClear, Done::PbusClear(outcome)) => match outcome {
+                PhyPbusClearOutcome::Cleared => Step::I2cClockSelection,
+                PhyPbusClearOutcome::ForceTestTimedOut => {
+                    Step::Complete(PhyRfInitPrefixOutcome::PbusForceTestTimedOut)
                 }
+            },
+            (Step::I2cClockSelection, Done::I2cClockSelectionConfigured) => Step::I2cBbpll,
+            (Step::I2cBbpll, Done::I2cConfigured(result)) => after(result, Step::AdcRate),
+            (Step::AdcRate, Done::AdcRate(result)) => after(result, Step::I2cMasterRegisters),
+            (Step::I2cMasterRegisters, Done::I2cMasterRegistersConfigured) => {
+                Step::PowerDetectorRegisters
             }
-            (PhyRfInitPrefixStep::PostI2cDelay, PhyRfInitPrefixCompletion::DelayElapsed) => {
-                PhyRfInitPrefixStep::PbusClear(PhyPbusClearTransition::new())
+            (Step::PowerDetectorRegisters, Done::PowerDetectorRegistersConfigured) => {
+                Step::FrontEndRegisters
             }
-            (
-                PhyRfInitPrefixStep::PbusClear(mut transition),
-                PhyRfInitPrefixCompletion::PbusClear(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyPbusClearAction::Complete(PhyPbusClearOutcome::Cleared) => {
-                        PhyRfInitPrefixStep::I2cClockSelection
-                    }
-                    PhyPbusClearAction::Complete(PhyPbusClearOutcome::ForceTestTimedOut(
-                        transaction,
-                    )) => PhyRfInitPrefixStep::Complete(
-                        PhyRfInitPrefixOutcome::PbusForceTestTimedOut(transaction),
-                    ),
-                    _ => PhyRfInitPrefixStep::PbusClear(transition),
-                }
+            (Step::FrontEndRegisters, Done::FrontEndRegistersConfigured) => {
+                Step::TemperatureSensorRead
             }
-            (
-                PhyRfInitPrefixStep::I2cClockSelection,
-                PhyRfInitPrefixCompletion::I2cClockSelectionConfigured,
-            ) => PhyRfInitPrefixStep::I2cBbpll,
-            (PhyRfInitPrefixStep::I2cBbpll, PhyRfInitPrefixCompletion::I2cBbpllConfigured) => {
-                PhyRfInitPrefixStep::AdcRate(AdcRateTransition::new(PhyAdcRate::High))
+            (Step::TemperatureSensorRead, Done::TemperatureSensorReadConfigured) => {
+                Step::TxPowerControlBackground
             }
-            (
-                PhyRfInitPrefixStep::AdcRate(mut transition),
-                PhyRfInitPrefixCompletion::AdcRate(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                if transition.action() == AdcRateAction::Complete {
-                    PhyRfInitPrefixStep::I2cMasterRegisters
-                } else {
-                    PhyRfInitPrefixStep::AdcRate(transition)
-                }
+            (Step::TxPowerControlBackground, Done::TxPowerControlBackgroundConfigured) => {
+                Step::RcCalibrationSettings
             }
-            (
-                PhyRfInitPrefixStep::I2cMasterRegisters,
-                PhyRfInitPrefixCompletion::I2cMasterRegistersConfigured,
-            ) => PhyRfInitPrefixStep::PowerDetectorRegisters,
-            (
-                PhyRfInitPrefixStep::PowerDetectorRegisters,
-                PhyRfInitPrefixCompletion::PowerDetectorRegistersConfigured,
-            ) => PhyRfInitPrefixStep::FrontEndRegisters,
-            (
-                PhyRfInitPrefixStep::FrontEndRegisters,
-                PhyRfInitPrefixCompletion::FrontEndRegistersConfigured,
-            ) => PhyRfInitPrefixStep::TemperatureSensorRead,
-            (
-                PhyRfInitPrefixStep::TemperatureSensorRead,
-                PhyRfInitPrefixCompletion::TemperatureSensorReadConfigured,
-            ) => PhyRfInitPrefixStep::TxPowerControlBackground,
-            (
-                PhyRfInitPrefixStep::TxPowerControlBackground,
-                PhyRfInitPrefixCompletion::TxPowerControlBackgroundConfigured,
-            ) => PhyRfInitPrefixStep::RcCalibrationSettings,
-            (
-                PhyRfInitPrefixStep::RcCalibrationSettings,
-                PhyRfInitPrefixCompletion::RcCalibrationSettingsConfigured,
-            ) => PhyRfInitPrefixStep::RcCalibrationState,
-            (
-                PhyRfInitPrefixStep::RcCalibrationState,
-                PhyRfInitPrefixCompletion::RcCalibrationStateInspected { already_complete },
-            ) => {
+            (Step::RcCalibrationSettings, Done::I2cConfigured(result)) => {
+                after(result, Step::RcCalibrationState)
+            }
+            (Step::RcCalibrationState, Done::RcCalibrationStateInspected { already_complete }) => {
                 if already_complete {
-                    PhyRfInitPrefixStep::FilterDcapParameters
+                    Step::FilterDcapParameters
                 } else {
-                    PhyRfInitPrefixStep::RcCalibration(RcCalibrationTransition::new())
+                    Step::RcCalibration
                 }
             }
-            (
-                PhyRfInitPrefixStep::RcCalibration(mut transition),
-                PhyRfInitPrefixCompletion::RcCalibration(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                if transition.action() == RcCalibrationAction::Complete {
-                    PhyRfInitPrefixStep::FilterDcapParameters
-                } else {
-                    PhyRfInitPrefixStep::RcCalibration(transition)
-                }
+            (Step::RcCalibration, Done::RcCalibration(result)) => match result {
+                Ok(result) => Step::RcCalibrationResult(result),
+                Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
+            },
+            (Step::RcCalibrationResult(_), Done::RcCalibrationApplied) => {
+                Step::FilterDcapParameters
             }
-            (
-                PhyRfInitPrefixStep::FilterDcapParameters,
-                PhyRfInitPrefixCompletion::FilterDcapParametersCaptured(parameter),
-            ) => PhyRfInitPrefixStep::FilterDcap(FilterDcapTransition::new(parameter)),
-            (
-                PhyRfInitPrefixStep::FilterDcap(mut transition),
-                PhyRfInitPrefixCompletion::FilterDcap(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                if transition.action() == FilterDcapAction::Complete {
-                    PhyRfInitPrefixStep::Parameter18eRead {
-                        filter_dcap: transition.parameters(),
-                    }
-                } else {
-                    PhyRfInitPrefixStep::FilterDcap(transition)
-                }
+            (Step::FilterDcapParameters, Done::FilterDcapParametersCaptured(parameters)) => {
+                Step::FilterDcap(parameters)
             }
-            (
-                PhyRfInitPrefixStep::Parameter18eRead { filter_dcap },
-                PhyRfInitPrefixCompletion::Parameter18eRead { address, value },
-            ) if address
-                == analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE
-                    .address() =>
-            {
-                let parameter = PhyRfInitParameterSnapshot::new(filter_dcap, value);
-                PhyRfInitPrefixStep::I2cInit1 {
-                    transition: I2cInit1Transition::new(parameter),
-                    parameter,
-                }
+            (Step::FilterDcap(filter_dcap), Done::FilterDcap(result)) => {
+                after(result, Step::Parameter18eRead { filter_dcap })
             }
-            (
-                PhyRfInitPrefixStep::I2cInit1 {
-                    mut transition,
-                    parameter,
+            (Step::Parameter18eRead { filter_dcap }, Done::Read(result)) => match result {
+                Ok(value) => Step::I2cInit1 {
+                    parameter: PhyRfInitParameterSnapshot::new(filter_dcap, value),
                 },
-                PhyRfInitPrefixCompletion::I2cInit1(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                if transition.action() == I2cInit1Action::Complete {
-                    PhyRfInitPrefixStep::RfpllChargePump {
-                        transition: RfpllChargePumpTransition::new(),
-                        parameter,
-                    }
-                } else {
-                    PhyRfInitPrefixStep::I2cInit1 {
-                        transition,
-                        parameter,
-                    }
-                }
+                Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
+            },
+            (Step::I2cInit1 { parameter }, Done::I2cInit1(result)) => {
+                after(result, Step::RfpllChargePump { parameter })
             }
-            (
-                PhyRfInitPrefixStep::RfpllChargePump {
-                    mut transition,
-                    parameter,
+            (Step::RfpllChargePump { parameter }, Done::RfpllChargePump(result)) => match result {
+                Ok(outcome) => Step::I2cMasterCommandMemory {
+                    parameter: parameter.with_parameter_18e(outcome.parameter_18e),
+                    rfpll_lock_observed: outcome.lock_observed,
                 },
-                PhyRfInitPrefixCompletion::RfpllChargePump(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    RfpllChargePumpAction::Complete(outcome) => {
-                        PhyRfInitPrefixStep::I2cMasterCommandMemory {
-                            parameter: parameter.with_parameter_18e(outcome.parameter_18e),
-                            rfpll_lock_observed: outcome.lock_observed,
-                        }
-                    }
-                    _ => PhyRfInitPrefixStep::RfpllChargePump {
-                        transition,
-                        parameter,
-                    },
-                }
-            }
+                Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
+            },
             (
-                PhyRfInitPrefixStep::I2cMasterCommandMemory {
+                Step::I2cMasterCommandMemory {
                     parameter,
                     rfpll_lock_observed,
                 },
-                PhyRfInitPrefixCompletion::I2cMasterCommandMemoryConfigured,
-            ) => PhyRfInitPrefixStep::Masked69Read {
+                Done::I2cMasterCommandMemoryConfigured,
+            ) => Step::Sar2InitialCodeRead {
                 parameter,
                 rfpll_lock_observed,
             },
             (
-                PhyRfInitPrefixStep::Masked69Read {
+                Step::Sar2InitialCodeRead {
                     parameter,
                     rfpll_lock_observed,
                 },
-                PhyRfInitPrefixCompletion::Masked69Read(value),
-            ) => {
-                if value == 0 {
-                    PhyRfInitPrefixStep::Sar2Configuration {
-                        parameter,
-                        rfpll_lock_observed,
-                    }
-                } else {
-                    PhyRfInitPrefixStep::FrontEndRegisterUpdate {
-                        parameter,
-                        rfpll_lock_observed,
-                        sar2_reinitialized: false,
-                    }
-                }
-            }
-            (
-                PhyRfInitPrefixStep::Sar2Configuration {
+                Done::Read(result),
+            ) => match result {
+                Ok(0) => Step::Sar2Configuration {
                     parameter,
                     rfpll_lock_observed,
                 },
-                PhyRfInitPrefixCompletion::Sar2Configured,
-            ) => PhyRfInitPrefixStep::FrontEndRegisterUpdate {
-                parameter,
-                rfpll_lock_observed,
-                sar2_reinitialized: true,
+                Ok(_) => Step::FrontEndRegisterUpdate {
+                    parameter,
+                    rfpll_lock_observed,
+                    sar2_reinitialized: false,
+                },
+                Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
             },
             (
-                PhyRfInitPrefixStep::XtalDutyParameters {
+                Step::Sar2Configuration {
+                    parameter,
+                    rfpll_lock_observed,
+                },
+                Done::I2cConfigured(result),
+            ) => after(
+                result,
+                Step::FrontEndRegisterUpdate {
+                    parameter,
+                    rfpll_lock_observed,
+                    sar2_reinitialized: true,
+                },
+            ),
+            (
+                Step::XtalDutyParameters {
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
                 },
-                PhyRfInitPrefixCompletion::XtalDutyParametersCaptured(xtal_parameters),
-            ) => PhyRfInitPrefixStep::XtalDuty {
-                transition: XtalDutyCalibrationTransition::new(xtal_parameters),
+                Done::XtalDutyParametersCaptured(xtal_parameters),
+            ) => Step::XtalDuty {
                 xtal_parameters,
                 parameter,
                 rfpll_lock_observed,
                 sar2_reinitialized,
             },
             (
-                PhyRfInitPrefixStep::XtalDuty {
-                    mut transition,
+                Step::XtalDuty {
                     xtal_parameters,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
                 },
-                PhyRfInitPrefixCompletion::XtalDuty(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    XtalDutyCalibrationAction::Complete(xtal_duty) => {
-                        PhyRfInitPrefixStep::ChannelFrequencyControl {
-                            xtal_parameters,
-                            parameter,
-                            rfpll_lock_observed,
-                            sar2_reinitialized,
-                            xtal_duty,
-                        }
-                    }
-                    XtalDutyCalibrationAction::Failed(failure) => PhyRfInitPrefixStep::Complete(
-                        PhyRfInitPrefixOutcome::XtalDutyCalibrationFailed(failure),
-                    ),
-                    _ => PhyRfInitPrefixStep::XtalDuty {
-                        transition,
-                        xtal_parameters,
-                        parameter,
-                        rfpll_lock_observed,
-                        sar2_reinitialized,
-                    },
-                }
-            }
-            (
-                PhyRfInitPrefixStep::FrontEndRegisterUpdate {
-                    parameter,
-                    rfpll_lock_observed,
-                    sar2_reinitialized,
-                },
-                PhyRfInitPrefixCompletion::FrontEndRegisterUpdateConfigured,
-            ) => PhyRfInitPrefixStep::XtalDutyParameters {
-                parameter,
-                rfpll_lock_observed,
-                sar2_reinitialized,
-            },
-            (
-                PhyRfInitPrefixStep::ChannelFrequencyControl {
+                Done::XtalDuty(result),
+            ) => match result {
+                Ok(xtal_duty) => Step::ChannelFrequencyControl {
                     xtal_parameters,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
                     xtal_duty,
                 },
-                PhyRfInitPrefixCompletion::ChannelFrequencyControlCaptured(control),
-            ) => PhyRfInitPrefixStep::ChannelFrequency {
-                transition: PhyChannelFrequencyInitTransition::new(
-                    PhyChannelFrequencyInitRequest {
-                        frequency_register_parameter_override: control
-                            .frequency_register_parameter_override,
-                        frequency_table_initialized: control.frequency_table_initialized,
-                        crystal_selector: xtal_parameters.rf_frequency_offset_base,
-                        middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
-                        outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
-                        front_end_parameter_bit: control.front_end_parameter_bit,
-                    },
-                ),
+                Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
+            },
+            (
+                Step::FrontEndRegisterUpdate {
+                    parameter,
+                    rfpll_lock_observed,
+                    sar2_reinitialized,
+                },
+                Done::FrontEndRegisterUpdateConfigured,
+            ) => Step::XtalDutyParameters {
+                parameter,
+                rfpll_lock_observed,
+                sar2_reinitialized,
+            },
+            (
+                Step::ChannelFrequencyControl {
+                    xtal_parameters,
+                    parameter,
+                    rfpll_lock_observed,
+                    sar2_reinitialized,
+                    xtal_duty,
+                },
+                Done::ChannelFrequencyControlCaptured(control),
+            ) => Step::ChannelFrequency {
+                request: PhyChannelFrequencyInitRequest {
+                    frequency_register_mode: control.frequency_register_mode,
+                    frequency_table_initialized: control.frequency_table_initialized,
+                    crystal_selector: xtal_parameters.rf_frequency_offset_base,
+                    middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
+                    outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
+                    front_end_parameter_bit: control.front_end_parameter_bit,
+                },
                 parameter,
                 rfpll_lock_observed,
                 sar2_reinitialized,
                 xtal_duty,
             },
             (
-                PhyRfInitPrefixStep::ChannelFrequency {
-                    mut transition,
+                Step::ChannelFrequency {
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
                     xtal_duty,
+                    ..
                 },
-                PhyRfInitPrefixCompletion::ChannelFrequency(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyChannelFrequencyInitAction::Complete(channel_frequency) => {
-                        PhyRfInitPrefixStep::Complete(
-                            PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
-                                parameter,
-                                rfpll_lock_observed,
-                                sar2_reinitialized,
-                                xtal_duty,
-                                channel_frequency,
-                            },
-                        )
-                    }
-                    PhyChannelFrequencyInitAction::Failed(failure) => {
-                        PhyRfInitPrefixStep::Complete(
-                            PhyRfInitPrefixOutcome::ChannelFrequencyInitializationFailed(failure),
-                        )
-                    }
-                    _ => PhyRfInitPrefixStep::ChannelFrequency {
-                        transition,
-                        parameter,
-                        rfpll_lock_observed,
-                        sar2_reinitialized,
-                        xtal_duty,
-                    },
-                }
-            }
-            (PhyRfInitPrefixStep::Complete(_), _) => {
+                Done::ChannelFrequency(result),
+            ) => Step::Complete(match result {
+                Ok(channel_frequency) => PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
+                    parameter,
+                    rfpll_lock_observed,
+                    sar2_reinitialized,
+                    xtal_duty,
+                    channel_frequency,
+                },
+                Err(fault) => PhyRfInitPrefixOutcome::ChannelFrequencyInitializationFailed(fault),
+            }),
+            (Step::Complete(_), _) => {
                 return Err(PhyRfInitPrefixTransitionError::AlreadyComplete);
             }
             _ => return Err(PhyRfInitPrefixTransitionError::WrongCompletion),
@@ -1569,125 +876,6 @@ impl PhyRfInitPrefixTransition {
 }
 
 impl Default for PhyRfInitPrefixTransition {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RcCalibrationAction {
-    WriteMasked { field: Field, value: u8 },
-    DelayMicros(u32),
-    ReadMasked { field: Field },
-    ApplyResult(u8),
-    Complete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RcCalibrationCompletion {
-    Write,
-    Delay,
-    Read(u8),
-    Applied,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RcCalibrationTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-/// Exact finite action plan recovered from ROM `phy_get_rc_dout`.
-///
-/// The owner executes each I2C action through a non-blocking transaction and
-/// implements `DelayMicros(100)` with its Rust async timer. No action advances
-/// merely because the future was polled.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RcCalibrationTransition {
-    step: u8,
-    result: u8,
-}
-
-impl RcCalibrationTransition {
-    pub const fn new() -> Self {
-        Self { step: 0, result: 0 }
-    }
-
-    pub const fn action(self) -> RcCalibrationAction {
-        match self.step {
-            0 => RcCalibrationAction::WriteMasked {
-                field: analog_i2c::ulp_bod::rc_calibration_dout_path_enable::RC_CALIBRATION_DOUT_PATH_ENABLE,
-                value: 1,
-            },
-            1 => RcCalibrationAction::WriteMasked {
-                field: analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE,
-                // ROM `phy_get_rc_dout` asserts the RC-calibration enable
-                // before pulsing bit 1. Leaving this clear makes the result
-                // register stay at zero and poisons every derived RX filter
-                // code in PHY-I2C block 0x67.
-                value: 1,
-            },
-            2 => RcCalibrationAction::WriteMasked {
-                field: analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE,
-                value: 0,
-            },
-            3 => RcCalibrationAction::WriteMasked {
-                field: analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE,
-                value: 1,
-            },
-            4 => RcCalibrationAction::DelayMicros(100),
-            5 => RcCalibrationAction::ReadMasked {
-                field: analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT,
-            },
-            6 => RcCalibrationAction::WriteMasked {
-                field: analog_i2c::ulp_bod::rc_calibration_dout_path_enable::RC_CALIBRATION_DOUT_PATH_ENABLE,
-                value: 0,
-            },
-            7 => RcCalibrationAction::WriteMasked {
-                field: analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE,
-                value: 0,
-            },
-            8 => RcCalibrationAction::ApplyResult(self.result),
-            _ => RcCalibrationAction::Complete,
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: RcCalibrationCompletion,
-    ) -> Result<(), RcCalibrationTransitionError> {
-        let matches = matches!(
-            (self.action(), completion),
-            (
-                RcCalibrationAction::WriteMasked { .. },
-                RcCalibrationCompletion::Write
-            ) | (
-                RcCalibrationAction::DelayMicros(_),
-                RcCalibrationCompletion::Delay
-            ) | (
-                RcCalibrationAction::ReadMasked { .. },
-                RcCalibrationCompletion::Read(_)
-            ) | (
-                RcCalibrationAction::ApplyResult(_),
-                RcCalibrationCompletion::Applied
-            )
-        );
-        if !matches {
-            return if self.action() == RcCalibrationAction::Complete {
-                Err(RcCalibrationTransitionError::AlreadyComplete)
-            } else {
-                Err(RcCalibrationTransitionError::WrongCompletion)
-            };
-        }
-        if let RcCalibrationCompletion::Read(value) = completion {
-            self.result = value;
-        }
-        self.step += 1;
-        Ok(())
-    }
-}
-
-impl Default for RcCalibrationTransition {
     fn default() -> Self {
         Self::new()
     }

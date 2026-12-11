@@ -1,8 +1,11 @@
 //! A lending socket: what its datagrams keep, and what each refusal says.
 
 use oer_protocols_network_port::{CopyReason, EthernetFrame, Holding};
+use oer_protocols_network_wire::address::Ipv4Address;
 
-use super::{Dropped, OUR_IP, PEER_IP, Stack, at, best_effort, interface, run, udp_frame};
+use super::{
+    Dropped, OUR_IP, PEER_IP, PortFault, Stack, at, best_effort, interface, run, udp_frame,
+};
 use crate::{Intake, LoansRefused, NetEvent, NotLent, OpenRefused, Remote};
 
 const PORT: u16 = 9;
@@ -16,9 +19,7 @@ fn arrives<B>(stack: &mut Stack<B>, data: &[u8], holding: Holding) {
 
 macro_rules! lending {
     ($test:expr) => {{
-        #[derive(Debug, Eq, PartialEq)]
-        struct Net;
-        run::<Net>(interface(OUR_IP, 24, None), $test);
+        run(interface(OUR_IP, 24, None), $test);
     }};
 }
 
@@ -38,7 +39,7 @@ fn a_lendable_datagram_stays_in_the_port_s_buffer_under_a_loan() {
         assert_eq!(
             lent.remote,
             Remote {
-                address: PEER_IP,
+                address: Ipv4Address::new(PEER_IP),
                 port: 7
             }
         );
@@ -193,7 +194,7 @@ fn a_port_that_keeps_no_buffer_ends_the_loan_at_once() {
         stack.pool().loans().pool(4, 1).unwrap();
         let group = stack.pool().group(4).unwrap();
         let _socket = stack.open_lending(PORT, best_effort(), group, 1).unwrap();
-        stack.port_mut().keeps_nothing = true;
+        stack.port_mut().faults.inject(PortFault::KeepsNothing);
         arrives(stack, b"kept", Holding::Lendable);
         let mut dropped = Dropped::default();
         assert!(matches!(

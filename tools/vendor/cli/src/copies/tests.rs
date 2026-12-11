@@ -3,7 +3,12 @@ use object::write::{Object, Symbol, SymbolSection};
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
 };
+use oer_tools_analysis_blobray_domain::MmioFunction;
 use oer_tools_analysis_blobray_domain::MmioFunctionState::{Analyzed, Blocked};
+use oer_tools_analysis_function_identity::correspond::Evidence;
+use oer_tools_analysis_riscv_model::{
+    ArtifactId, ObjectId, ObjectLocation, SymbolId, SymbolTableKind,
+};
 
 const RET: u32 = 0x0000_8067;
 const BUDGET: Budget = Budget {
@@ -172,6 +177,24 @@ fn zero_extension_and_shift_selection_compare_equally() {
     assert_eq!(report.functions[0].complete, [true, true]);
 }
 
+/// A function of a standalone ELF named `name`.
+fn function(name: &str) -> MmioFunction {
+    MmioFunction {
+        input: 0,
+        member: String::new(),
+        symbol: SymbolId {
+            object: ObjectId {
+                artifact: ArtifactId::of_bytes(b"elf"),
+                location: ObjectLocation::Standalone,
+            },
+            table: SymbolTableKind::Static,
+            table_section: 1,
+            index: 1,
+        },
+        name: name.to_owned(),
+    }
+}
+
 fn change(state: [MmioFunctionState; 2], complete: [bool; 2], differs: bool) -> MmioFunctionChange {
     let access: MmioAccess = serde_json::from_value(serde_json::json!({
         "location": {"kind": "at", "address": 0x2000_0000u32},
@@ -180,7 +203,11 @@ fn change(state: [MmioFunctionState; 2], complete: [bool; 2], differs: bool) -> 
     }))
     .unwrap();
     MmioFunctionChange {
-        function: "f".into(),
+        counterparts: MmioCounterparts::Pair {
+            old: function("f"),
+            new: function("f"),
+            evidence: Evidence::SameName,
+        },
         state,
         complete,
         removed: if differs { vec![access] } else { vec![] },
@@ -288,7 +315,9 @@ fn a_store_whose_value_one_side_cannot_resolve_is_a_weak_difference() {
 #[test]
 fn an_unlisted_function_a_build_blocks_or_sees_incompletely_is_no_proven_match() {
     let uncertain = |state, complete| MmioUncertainFunction {
-        function: "f".into(),
+        old: function("f"),
+        new: function("f"),
+        evidence: Evidence::SameName,
         state,
         complete,
     };
@@ -485,5 +514,252 @@ fn copies_work_exhaustion_returns_an_error_without_a_report() {
             .unwrap()
             .code,
         oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited
+    );
+}
+
+#[test]
+fn a_mangled_name_finds_the_comparison_mmio_diff_reports_under_it() {
+    // A Rust legacy name: `mmio-diff` reports it as `foo::init`.
+    let name = "_ZN3foo4init17h0123456789abcdefE";
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[(name, &store(1))]))],
+        &[input("lib", object(&[(name, &store(3))]))],
+        &[],
+        &[ImageRegion {
+            start: 0x2000_0000,
+            length: 0x1000,
+        }],
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    assert_eq!(report.functions.len(), 1);
+    assert_eq!(report.functions[0].verdict, Verdict::Differs, "{report:?}");
+}
+
+/// The stored values of `accesses`, each as its JSON, sorted.
+fn stored(accesses: &[MmioAccess]) -> Vec<String> {
+    let mut stored: Vec<String> = accesses
+        .iter()
+        .map(|access| serde_json::to_value(&access.stored).unwrap().to_string())
+        .collect();
+    stored.sort();
+    stored
+}
+
+/// The stored runs of a store of the constant `value`, as `stored` gives
+/// them.
+fn constant(value: u32) -> String {
+    serde_json::json!([{"low": 0, "width": 32, "source": {"kind": "constant", "value": value}}])
+        .to_string()
+}
+
+/// `store(value)` after eight `addi t1, t1, pad + n`: copies of one pad
+/// are alike whatever value they store, copies of two pads are not.
+fn padded(pad: u32, value: u32) -> Vec<u32> {
+    (0..8)
+        .map(|n| ((pad + n) << 20) | (6 << 15) | (6 << 7) | 0x13)
+        .chain(store(value))
+        .collect()
+}
+
+#[test]
+fn several_copies_show_the_differences_of_each_copy_s_own_counterpart() {
+    // Two ROM copies of `f` and two library copies, each library copy like
+    // one ROM copy but storing the other's value. Together the copies
+    // store the same values; each copy against its own counterpart does
+    // not.
+    let report = compare(
+        "chip",
+        &[input(
+            "rom",
+            object(&[("f", &padded(1, 1)), ("f", &padded(100, 2))]),
+        )],
+        &[input(
+            "lib",
+            object(&[("f", &padded(1, 2)), ("f", &padded(100, 1))]),
+        )],
+        &[],
+        &window(),
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    let [function] = report.functions.as_slice() else {
+        panic!("{:?}", report.functions);
+    };
+    assert_eq!(function.verdict, Verdict::SeveralCopies);
+    assert_eq!(stored(&function.rom_only), [constant(1), constant(2)]);
+    assert_eq!(stored(&function.library_only), [constant(1), constant(2)]);
+}
+
+#[test]
+fn a_library_copy_that_differs_is_shown_beside_one_that_does_not() {
+    // The ROM's `f` has the same body as one library copy; the other
+    // library copy stores another value and is compared with none.
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[("f", &store(1))]))],
+        &[
+            input("liba", object(&[("f", &store(1))])),
+            input("libb", object(&[("f", &store(2))])),
+        ],
+        &[],
+        &window(),
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    let [function] = report.functions.as_slice() else {
+        panic!("{:?}", report.functions);
+    };
+    assert_eq!(
+        (function.verdict, function.complete),
+        (Verdict::SeveralCopies, [true, true])
+    );
+    assert!(function.rom_only.is_empty(), "{function:?}");
+    assert_eq!(stored(&function.library_only), [constant(2)]);
+}
+
+#[test]
+fn copies_of_an_ambiguous_name_show_every_access_no_copy_of_the_other_side_makes() {
+    // Two library copies of `f`, each as like the ROM's: the comparison
+    // pairs it with neither, and every copy's accesses are shown.
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[("f", &store(1))]))],
+        &[
+            input("liba", object(&[("f", &store(2))])),
+            input("libb", object(&[("f", &store(3))])),
+        ],
+        &[],
+        &window(),
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    let [function] = report.functions.as_slice() else {
+        panic!("{:?}", report.functions);
+    };
+    assert_eq!(
+        (function.verdict, function.complete),
+        (Verdict::SeveralCopies, [true, true])
+    );
+    assert_eq!(stored(&function.rom_only), [constant(1)]);
+    assert_eq!(stored(&function.library_only), [constant(2), constant(3)]);
+}
+
+#[test]
+fn copies_compared_with_none_show_no_access_both_sides_make() {
+    // The ROM copy is ambiguous between two library copies, each one
+    // instruction away from it; one of them stores what it stores.
+    let mut other_pad = padded(1, 1);
+    other_pad[0] = padded(99, 1)[0];
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[("f", &padded(1, 1))]))],
+        &[
+            input("liba", object(&[("f", &other_pad)])),
+            input("libb", object(&[("f", &padded(1, 2))])),
+        ],
+        &[],
+        &window(),
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    let [function] = report.functions.as_slice() else {
+        panic!("{:?}", report.functions);
+    };
+    assert_eq!(function.verdict, Verdict::SeveralCopies);
+    assert!(function.rom_only.is_empty(), "{function:?}");
+    assert_eq!(stored(&function.library_only), [constant(2)]);
+}
+
+/// An archive of the members `(name, bytes)`.
+fn archive(members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = b"!<arch>\n".to_vec();
+    for (name, bytes) in members {
+        let header = format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            format!("{name}/"),
+            0,
+            0,
+            0,
+            644,
+            bytes.len()
+        );
+        archive.extend_from_slice(header.as_bytes());
+        archive.extend_from_slice(bytes);
+        if bytes.len() % 2 == 1 {
+            archive.push(b'\n');
+        }
+    }
+    archive
+}
+
+#[test]
+fn a_copy_in_an_archive_member_the_analysis_skips_is_unknown() {
+    // The comparison holds the skipped member's `f` blocked, paired with
+    // the ROM's by name.
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[("f", &store(2))]))],
+        &[input(
+            "lib",
+            archive(&[
+                ("h.o", &object(&[("h", &store(3))])),
+                ("foreign.o", &foreign()),
+            ]),
+        )],
+        &[],
+        &window(),
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    let [function] = report.functions.as_slice() else {
+        panic!("{:?}", report.functions);
+    };
+    assert_eq!(
+        (function.verdict, function.complete),
+        (Verdict::Unknown, [true, false]),
+        "{function:?}"
+    );
+}
+
+#[test]
+fn one_copy_a_side_leaves_unanalyzed_is_unknown_however_the_other_is_compared() {
+    // One copy each side; the library's lies in skipped code, and the
+    // comparison lists the ROM's against a function of another name.
+    let elsewhere = Listed::Elsewhere {
+        removed: vec![],
+        added: vec![],
+        complete: [true, true],
+        analyzed: true,
+    };
+    let judged = |unanalyzed| judged(std::slice::from_ref(&elsewhere), [1, 1], unanalyzed);
+    assert_eq!(judged([false, true]), (Verdict::Unknown, [true, false]));
+    assert_eq!(
+        judged([false, false]),
+        (Verdict::SeveralCopies, [true, true])
+    );
+    // A blocked copy is unknown as well.
+    let blocked = Listed::Alone {
+        build: MmioBuild::New,
+        accesses: vec![],
+        complete: false,
+        analyzed: false,
+    };
+    assert_eq!(
+        self::judged(&[elsewhere.clone(), blocked], [1, 1], [false, false]).0,
+        Verdict::Unknown
     );
 }

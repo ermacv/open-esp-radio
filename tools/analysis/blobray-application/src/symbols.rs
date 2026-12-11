@@ -8,12 +8,18 @@ use oer_tools_analysis_blobray_domain::{
 };
 use oer_tools_analysis_elf::classify::{self, ObjectKind, SectionFlags};
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
-use oer_tools_analysis_riscv_model::{FunctionRecord, ObjectId, Result, RunControl, WorkingMemory};
+use oer_tools_analysis_riscv_model::{
+    Error, ErrorCode, FunctionRecord, ObjectId, Result, RunControl, WorkingMemory,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 
 /// The shortest run `strings` reports, as binutils `strings` does by default.
-pub const MIN_STRING: usize = 4;
+pub const MIN_STRING: NonZeroUsize = match NonZeroUsize::new(4) {
+    Some(minimum) => minimum,
+    None => panic!("the shortest reported string has a byte"),
+};
 
 /// One defined function or data symbol.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -140,14 +146,14 @@ pub fn is_string_section(elf: &ElfInventory, index: u32) -> bool {
 /// byte above 0x7f; the rendering escapes everything but printable ASCII, so
 /// a non-UTF-8 string stays exact. A run without its terminating NUL at the end
 /// of `bytes` is not reported.
-pub fn strings(bytes: &[u8], minimum: usize) -> Vec<(u64, String)> {
+pub fn strings(bytes: &[u8], minimum: NonZeroUsize) -> Vec<(u64, String)> {
     let text = |byte: u8| matches!(byte, 0x20..=0x7e | b'\t' | b'\n' | b'\r' | 0x80..=0xff);
     let mut found = Vec::new();
     let mut start = 0;
     for (index, byte) in bytes.iter().enumerate() {
         if *byte == 0 {
             let run = &bytes[start..index];
-            if run.len() >= minimum && run.iter().all(|byte| text(*byte)) {
+            if run.len() >= minimum.get() && run.iter().all(|byte| text(*byte)) {
                 found.push((start as u64, escape(run)));
             }
             start = index + 1;
@@ -341,11 +347,12 @@ pub fn image_symbols(
 pub fn string_rows(
     executables: &[Executable],
     member: Option<&str>,
-    minimum: usize,
+    minimum: NonZeroUsize,
     memory: &WorkingMemory,
     control: &mut dyn RunControl,
 ) -> Result<Vec<StringRow>> {
     let mut rows = Vec::new();
+    let mut member_found = false;
     for (index, executable) in executables.iter().enumerate() {
         let inventory = crate::captured::inventory(executable, memory, control)?;
         for object in &inventory.objects {
@@ -359,6 +366,7 @@ pub fn string_rows(
             {
                 continue;
             }
+            member_found = true;
             let Some(elf) = &object.elf else { continue };
             for section in read_only_data(elf) {
                 let bytes = section_bytes(&object.id, section, executables, memory, control)?;
@@ -376,6 +384,14 @@ pub fn string_rows(
                 }
             }
         }
+    }
+    if let Some(member) = member
+        && !member_found
+    {
+        return Err(Error::new(
+            ErrorCode::NotFound,
+            format!("--object {member}: no input holds this member"),
+        ));
     }
     Ok(rows)
 }

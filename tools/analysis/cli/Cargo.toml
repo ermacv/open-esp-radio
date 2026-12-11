@@ -14,20 +14,26 @@ path = "src/main.rs"
 
 [dependencies]
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-os-process = { path = "../../os/process" }
+oer-tools-os-clock = { path = "../../os/clock" }
+oer-tools-os-durable = { path = "../../os/durable" }
+oer-portable-clock = { path = "../../../portable/clock" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
-oer-tools-analysis-blobray-riscv = { path = "../blobray-riscv" }
 oer-tools-analysis-blobray-application = { path = "../blobray-application" }
 oer-tools-analysis-blobray-domain = { path = "../blobray-domain" }
+oer-tools-analysis-function-identity = { path = "../function-identity" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
-clap = { version = "=4.5.48", features = ["derive"] }
-serde_json = "=1.0.151"
-serde = { version = "=1.0.229", features = ["derive"] }
+clap = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
-object = { version = "=0.39.1", default-features = false, features = ["elf", "read", "std", "write"] }
-toml = "=1.1.4"
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-portable-time = { path = "../../../portable/time" }
+oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
+object = { workspace = true, features = ["elf", "read", "std", "write"] }
 
 [lints]
 workspace = true

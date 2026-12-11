@@ -3,13 +3,16 @@
 
 use super::*;
 use crate::{ECHO_RATE, ECHOES, IcmpDrop};
-use oer_protocols_network_wire::icmp::{Echo, MessageType, PROTOCOL_ICMP};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::icmp::{Echo, MessageType};
+use oer_protocols_network_wire::ip::IpProtocol;
 
 /// An ICMP message from the peer to `to`, in an Ethernet frame.
 pub(super) fn icmp_frame(to: [u8; 4], message: &[u8]) -> Vec<u8> {
     let mut frame = EthernetHeader {
-        destination: LOCAL,
-        source: PEER,
+        destination: Eui48::new(LOCAL),
+        source: Eui48::new(PEER),
         ether_type: EtherType::IPV4,
     }
     .to_bytes()
@@ -20,9 +23,9 @@ pub(super) fn icmp_frame(to: [u8; 4], message: &[u8]) -> Vec<u8> {
             total_length: u16::try_from(20 + message.len()).unwrap(),
             identification: 9,
             time_to_live: 64,
-            protocol: PROTOCOL_ICMP,
-            source: PEER_IP,
-            destination: to,
+            protocol: IpProtocol::ICMP,
+            source: Ipv4Address::new(PEER_IP),
+            destination: Ipv4Address::new(to),
         }
         .to_bytes(),
     );
@@ -34,7 +37,7 @@ pub(super) fn icmp_frame(to: [u8; 4], message: &[u8]) -> Vec<u8> {
 pub(super) fn echo(sequence: u16, data: &[u8]) -> Vec<u8> {
     let request = Echo {
         kind: MessageType::Echo,
-        code: 0,
+        code: oer_protocols_network_wire::icmp::IcmpCode::ECHO,
         checksum: 0,
         identifier: 17,
         sequence,
@@ -54,7 +57,9 @@ fn ask<B>(stack: &mut Stack<B>, now: Instant, message: &[u8]) -> Vec<NetEvent> {
 /// Every ready work sent; what went.
 fn flush<B>(stack: &mut Stack<B>, now: Instant) -> Vec<Vec<u8>> {
     let before = stack.port().sent.len();
+    let mut passes = Passes::default();
     while let Some(demand) = stack.poll_demand(now) {
+        passes.one();
         stack
             .transmit(now, demand.grant(), unproduced, &())
             .unwrap();
@@ -74,15 +79,19 @@ fn an_echo_is_answered_from_the_address_it_was_sent_to_with_all_its_data() {
         assert_eq!(sent.len(), 1);
         let frame = &sent[0];
         let (ethernet, payload) = EthernetHeader::parse(frame).unwrap();
-        assert_eq!((ethernet.destination, ethernet.source), (PEER, LOCAL));
+        assert_eq!(
+            (ethernet.destination, ethernet.source),
+            (Eui48::new(PEER), Eui48::new(LOCAL))
+        );
         let ip = Ipv4Header::parse(payload).unwrap();
         assert!(Checksum::new().with(&payload[..20]).verifies());
-        assert_eq!(ip.protocol(), PROTOCOL_ICMP);
-        assert_eq!(ip.addresses(), [192, 0, 2, 1, 192, 0, 2, 2]);
+        assert_eq!(ip.protocol(), IpProtocol::ICMP);
+        assert_eq!(ip.source().octets(), [192, 0, 2, 1]);
+        assert_eq!(ip.destination().octets(), [192, 0, 2, 2]);
         assert!(Checksum::new().with(ip.payload()).verifies());
         let reply = Echo::parse(ip.payload()).unwrap();
         assert_eq!(reply.kind, MessageType::EchoReply);
-        assert_eq!(reply.code, 0);
+        assert_eq!(reply.code.value(), 0);
         assert_eq!((reply.identifier, reply.sequence), (17, 7));
         assert_eq!(reply.data, &data[..]);
         assert_eq!(stack.pool().free(), free, "its block is home");
@@ -257,37 +266,40 @@ fn an_echo_never_takes_the_pools_last_free_block() {
 
 #[test]
 fn a_reply_the_port_refuses_waits_and_retirement_brings_its_block_home() {
-    world!(|stack| {
-        knows_peer(stack);
-        assert!(ask(stack, at(0), &echo(1, b"ping")).is_empty());
-        stack.port_mut().full = true;
-        let demand = stack.poll_demand(at(0)).unwrap();
-        assert!(
-            stack
-                .transmit(at(0), demand.grant(), unproduced, &())
-                .is_err()
-        );
-        assert!(stack.poll_demand(at(0)).is_some(), "it stays ready");
+    with_local_network(|right| {
+        world!(|stack| {
+            knows_peer(stack);
+            assert!(ask(stack, at(0), &echo(1, b"ping")).is_empty());
+            stack.port_mut().faults.inject(PortFault::Full);
+            let demand = stack.poll_demand(at(0)).unwrap();
+            assert!(
+                stack
+                    .transmit(at(0), demand.grant(), unproduced, &())
+                    .is_err()
+            );
+            assert!(stack.poll_demand(at(0)).is_some(), "it stays ready");
+        });
+        // Retirement: the owed reply's block goes home with the rest.
+        let (pool, brand) = claimed(right);
+        let mut stack: Stack<_> =
+            NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        knows_peer(&mut stack);
+        assert!(ask(&mut stack, at(0), &echo(1, b"ping")).is_empty());
+        let retired = stack.retire();
+        assert_eq!(retired.pool.free(), BLOCKS);
     });
-    // Retirement: the owed reply's block goes home with the rest.
-    brand!(Net);
-    let (pool, brand) = claimed::<Net>();
-    let mut stack: Stack<Net> =
-        NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
-    knows_peer(&mut stack);
-    assert!(ask(&mut stack, at(0), &echo(1, b"ping")).is_empty());
-    let retired = stack.retire();
-    assert_eq!(retired.pool.free(), BLOCKS);
 }
 
 #[test]
 fn an_interface_without_an_address_answers_no_echo() {
-    brand!(Net);
-    run::<Net>(Interface::dhcp(LOCAL, 1500, 1).unwrap(), |stack| {
-        // No address yet: an echo to any address is no one's.
-        let mut dropped = Dropped::default();
-        stack.input(at(0), &icmp_frame(OUR_IP, &echo(1, b"ping")), &mut dropped);
-        assert!(dropped.0.is_empty());
-        assert_eq!(stack.poll_demand(at(0)), None);
-    });
+    run(
+        Interface::dhcp(Eui48::new(LOCAL), 1500, 1).unwrap(),
+        |stack| {
+            // No address yet: an echo to any address is no one's.
+            let mut dropped = Dropped::default();
+            stack.input(at(0), &icmp_frame(OUR_IP, &echo(1, b"ping")), &mut dropped);
+            assert!(dropped.0.is_empty());
+            assert_eq!(stack.poll_demand(at(0)), None);
+        },
+    );
 }

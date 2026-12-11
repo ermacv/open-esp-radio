@@ -6,10 +6,14 @@
 //! body is 330 bytes at `0x1000_0140`; no vendor table or ABI image is needed
 //! by this source-owned replacement.
 
-use crate::analog::i2c::{MaskedI2cWriteBinding, MaskedI2cWriteBindingError, analog_i2c};
+use crate::analog::i2c::{FieldValue, analog_i2c};
+
+const FIRST: crate::analog::i2c::Field =
+    analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0;
+const SECOND: crate::analog::i2c::Field =
+    analog_i2c::txrf::wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1;
 
 /// Semantic replacement for the vendor range byte at `phy_param + 0x4d`.
-type Write = oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyWifiI2cTrackingBand {
@@ -33,27 +37,13 @@ impl PhyWifiI2cTrackingBand {
         }
     }
 
-    /// The band's two writes.
-    const fn writes(self) -> [Write; 2] {
-        let (first, second) = self.values();
-        [
-            crate::analog::i2c::field_write(
-                analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0,
-                first,
-            ),
-            crate::analog::i2c::field_write(
-                analog_i2c::txrf::wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1,
-                second,
-            ),
-        ]
-    }
-
-    const fn values(self) -> (u8, u8) {
+    /// The band's two writes, each a const item.
+    const fn writes(self) -> [FieldValue; 2] {
         match self {
-            Self::Nominal => (10, 13),
-            Self::Cold => (10, 15),
-            Self::Elevated => (8, 15),
-            Self::Hot => (6, 15),
+            Self::Nominal => [routed!(FIRST, 10), routed!(SECOND, 13)],
+            Self::Cold => [routed!(FIRST, 10), routed!(SECOND, 15)],
+            Self::Elevated => [routed!(FIRST, 8), routed!(SECOND, 15)],
+            Self::Hot => [routed!(FIRST, 6), routed!(SECOND, 15)],
         }
     }
 }
@@ -83,68 +73,46 @@ pub struct PhyWifiI2cTrackingOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyWifiI2cTrackingAction {
-    MaskedWrite(oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>),
+    /// One field write, whole.
+    WriteField(FieldValue),
     Complete(PhyWifiI2cTrackingOutcome),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyWifiI2cTrackingCompletion {
-    MaskedWrite(oer_chips_family_drivers_regi2c::Completion<crate::analog::i2c::Address>),
+    FieldWritten,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyWifiI2cTrackingTransitionError {
-    WrongCompletion,
     AlreadyComplete,
 }
 
-/// Unique finite owner of both masked writes for one selected range.
+/// Unique finite owner of both field writes for one selected range: the
+/// writes done so far, the next the action.
 #[must_use = "the Wi-Fi tracking transition owns an in-flight PHY-I2C update"]
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyWifiI2cTrackingTransition {
     target_band: PhyWifiI2cTrackingBand,
     changed: bool,
-    write_index: u8,
-    write:
-        Option<oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>>,
+    written: u8,
 }
 
 impl PhyWifiI2cTrackingTransition {
     pub fn new(parameters: PhyWifiI2cTrackingParameters) -> Self {
-        let target_band = parameters.target_band();
-        let changed = parameters.update_required();
         Self {
-            target_band,
-            changed,
-            write_index: 0,
-            write: changed.then(|| Self::write(target_band, 0)),
+            target_band: parameters.target_band(),
+            changed: parameters.update_required(),
+            written: 0,
         }
     }
 
-    fn write(
-        band: PhyWifiI2cTrackingBand,
-        index: u8,
-    ) -> oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address> {
-        // Both values of every band fit their fields, at compile time.
-        const WRITES: [[Write; 2]; 4] = [
-            PhyWifiI2cTrackingBand::Nominal.writes(),
-            PhyWifiI2cTrackingBand::Cold.writes(),
-            PhyWifiI2cTrackingBand::Elevated.writes(),
-            PhyWifiI2cTrackingBand::Hot.writes(),
-        ];
-        let [first, second] = match band {
-            PhyWifiI2cTrackingBand::Nominal => WRITES[0],
-            PhyWifiI2cTrackingBand::Cold => WRITES[1],
-            PhyWifiI2cTrackingBand::Elevated => WRITES[2],
-            PhyWifiI2cTrackingBand::Hot => WRITES[3],
-        };
-        if index == 0 { first } else { second }
-    }
-
     pub const fn action(&self) -> PhyWifiI2cTrackingAction {
-        match self.write {
-            Some(write) => PhyWifiI2cTrackingAction::MaskedWrite(write.action()),
-            None => PhyWifiI2cTrackingAction::Complete(PhyWifiI2cTrackingOutcome {
+        let [first, second] = self.target_band.writes();
+        match (self.changed, self.written) {
+            (true, 0) => PhyWifiI2cTrackingAction::WriteField(first),
+            (true, 1) => PhyWifiI2cTrackingAction::WriteField(second),
+            _ => PhyWifiI2cTrackingAction::Complete(PhyWifiI2cTrackingOutcome {
                 band: self.target_band,
                 changed: self.changed,
             }),
@@ -155,36 +123,14 @@ impl PhyWifiI2cTrackingTransition {
         &mut self,
         completion: PhyWifiI2cTrackingCompletion,
     ) -> Result<(), PhyWifiI2cTrackingTransitionError> {
-        let Some(mut write) = self.write else {
-            return Err(PhyWifiI2cTrackingTransitionError::AlreadyComplete);
-        };
-        let PhyWifiI2cTrackingCompletion::MaskedWrite(completion) = completion;
-        write.advance(completion).map_err(|error| match error {
-            oer_chips_family_drivers_regi2c::TransitionError::WrongCompletion
-            | oer_chips_family_drivers_regi2c::TransitionError::IndexExhausted { .. } => {
-                PhyWifiI2cTrackingTransitionError::WrongCompletion
-            }
-            oer_chips_family_drivers_regi2c::TransitionError::AlreadyComplete => {
-                PhyWifiI2cTrackingTransitionError::AlreadyComplete
-            }
-        })?;
-
-        if write.action() == oer_chips_family_drivers_regi2c::Action::Complete(()) {
-            self.write_index += 1;
-            self.write = (self.write_index < 2).then(|| Self::write(self.target_band, 1));
-        } else {
-            self.write = Some(write);
-        }
-        Ok(())
-    }
-
-    /// Lower one explicit masked read/write edge to the existing target
-    /// PHY-I2C transaction. Terminal outcomes cannot be lowered.
-    pub fn lower_external(&self) -> Result<MaskedI2cWriteBinding, MaskedI2cWriteBindingError> {
+        let PhyWifiI2cTrackingCompletion::FieldWritten = completion;
         match self.action() {
-            PhyWifiI2cTrackingAction::MaskedWrite(action) => MaskedI2cWriteBinding::new(action),
+            PhyWifiI2cTrackingAction::WriteField(_) => {
+                self.written = self.written.saturating_add(1);
+                Ok(())
+            }
             PhyWifiI2cTrackingAction::Complete(_) => {
-                Err(MaskedI2cWriteBindingError::UnsupportedAction)
+                Err(PhyWifiI2cTrackingTransitionError::AlreadyComplete)
             }
         }
     }

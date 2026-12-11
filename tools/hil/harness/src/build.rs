@@ -1,0 +1,195 @@
+//! The build a run's images are made with, by role, and the groups of cases
+//! each build is for.
+
+use crate::{Case, Scenario};
+
+/// The build a group of cases is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Build {
+    /// Any build of the scenario's images.
+    Any,
+    /// The image of `role` built with exactly `features` beside its
+    /// package's own choice: none, for the image as it is.
+    Role {
+        role: &'static str,
+        features: &'static [&'static str],
+    },
+}
+
+/// Cases for one build: a scenario says it once for the group.
+#[derive(Clone, Copy)]
+pub struct Group {
+    pub build: Build,
+    pub cases: &'static [Case],
+}
+
+impl Group {
+    /// `cases`, for any build.
+    pub const fn any(cases: &'static [Case]) -> Self {
+        Self {
+            build: Build::Any,
+            cases,
+        }
+    }
+
+    /// `cases`, for the image of `role` built with exactly `features`.
+    pub const fn for_role(
+        role: &'static str,
+        features: &'static [&'static str],
+        cases: &'static [Case],
+    ) -> Self {
+        Self {
+            build: Build::Role { role, features },
+            cases,
+        }
+    }
+}
+
+impl core::fmt::Display for Build {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Any => f.write_str("any build"),
+            Self::Role { role, features: [] } => write!(f, "{role} without features"),
+            Self::Role { role, features } => write!(f, "{role}={}", features.join(",")),
+        }
+    }
+}
+
+/// The features of each role's image, in the scenario's order of roles.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct RoleFeatures(pub(crate) Vec<Vec<String>>);
+
+impl RoleFeatures {
+    /// `--features` as given: `<role>=<feature>`, or a bare `<feature>` for a
+    /// scenario of one device. A bare one for a scenario of several, and a
+    /// role the scenario does not have, are refused by name.
+    pub(crate) fn parse(scenario: &Scenario, given: &[String]) -> Result<Self, String> {
+        let roles = scenario.roles();
+        let mut by_role = vec![Vec::new(); roles.len()];
+        for feature in given.iter().filter(|feature| !feature.is_empty()) {
+            match (feature.split_once('='), roles) {
+                (Some((role, feature)), _) => {
+                    let Some(at) = roles.iter().position(|each| each.name == role) else {
+                        return Err(format!(
+                            "the scenario `{}` has no role `{role}` for --features {role}={feature}",
+                            scenario.name
+                        ));
+                    };
+                    if let Some(features) = by_role.get_mut(at) {
+                        features.push(feature.to_owned());
+                    }
+                }
+                (None, [_]) => {
+                    if let Some(features) = by_role.first_mut() {
+                        features.push(feature.clone());
+                    }
+                }
+                (None, _) => {
+                    let names = roles
+                        .iter()
+                        .map(|role| role.name)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(format!(
+                        "--features {feature} names no role, and the scenario `{}` has several \
+                         ({names}): use --features <role>={feature}",
+                        scenario.name
+                    ));
+                }
+            }
+        }
+        Ok(Self(by_role))
+    }
+
+    /// The features of the role at `at`.
+    pub(crate) fn of(&self, at: usize) -> &[String] {
+        self.0.get(at).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether `build` is met by these features.
+    pub(crate) fn meets(&self, scenario: &Scenario, build: Build) -> bool {
+        match build {
+            Build::Any => true,
+            Build::Role { role, features } => scenario
+                .roles()
+                .iter()
+                .position(|each| each.name == role)
+                .is_some_and(|at| {
+                    let mut built: Vec<&str> = self.of(at).iter().map(String::as_str).collect();
+                    let mut wanted: Vec<&str> = features.to_vec();
+                    built.sort_unstable();
+                    built.dedup();
+                    wanted.sort_unstable();
+                    wanted.dedup();
+                    built == wanted
+                }),
+        }
+    }
+}
+
+/// The cases of `groups` this run is for, `names` alone when given: a group
+/// whose build the run does not meet is not in the run. Refused: a case name
+/// in two groups of the scenario (a name is the scenario's, once), a name
+/// that is no case of the scenario or a case for another build, and a run
+/// whose build no group is for.
+pub(crate) fn select<'a>(
+    scenario: &Scenario,
+    groups: &'a [Group],
+    built: &RoleFeatures,
+    names: &[String],
+) -> Result<Vec<&'a Case>, String> {
+    for (at, group) in groups.iter().enumerate() {
+        for case in group.cases {
+            let again = groups
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != at)
+                .find(|(_, other)| other.cases.iter().any(|each| each.name == case.name));
+            if let Some((_, other)) = again {
+                return Err(format!(
+                    "the case `{}` is in two groups of the scenario: for the build {} and \
+                     for the build {}",
+                    case.name, group.build, other.build
+                ));
+            }
+        }
+    }
+    if !groups
+        .iter()
+        .any(|group| built.meets(scenario, group.build))
+    {
+        let builds = groups
+            .iter()
+            .map(|group| group.build.to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(format!(
+            "no group of the scenario `{}` is for this run's build; its groups are for: {builds}",
+            scenario.name
+        ));
+    }
+    for name in names {
+        let group = groups
+            .iter()
+            .find(|group| group.cases.iter().any(|case| case.name == name.as_str()));
+        match group {
+            None => return Err(format!("the scenario has no case `{name}`")),
+            Some(group) if !built.meets(scenario, group.build) => {
+                return Err(format!(
+                    "the case `{name}` is for the build {}, not this run's",
+                    group.build
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(groups
+        .iter()
+        .filter(|group| built.meets(scenario, group.build))
+        .flat_map(|group| group.cases)
+        .filter(|case| names.is_empty() || names.iter().any(|name| name == case.name))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests;

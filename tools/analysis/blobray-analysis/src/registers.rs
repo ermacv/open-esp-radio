@@ -155,8 +155,10 @@ struct ReadSets<'m, T> {
     scratch: AdmittedVec<'m, T>,
 }
 
-fn read_integrity() -> Error {
-    Error::new(ErrorCode::Integrity, "invalid read-flow graph or set id")
+/// INVARIANT: the read-flow graph's nodes, sets and buckets are ids its own
+/// tables hand out. Removed by typed ids into append-only tables.
+fn read_invariant() -> Error {
+    Error::new(ErrorCode::Invariant, "invalid read-flow graph or set id")
 }
 
 impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
@@ -173,10 +175,10 @@ impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
         if id == 0 {
             return Ok(&[]);
         }
-        let set = self.sets.get(id - 1).ok_or_else(read_integrity)?;
+        let set = self.sets.get(id - 1).ok_or_else(read_invariant)?;
         self.entries
             .get(set.start..set.end)
-            .ok_or_else(read_integrity)
+            .ok_or_else(read_invariant)
     }
     fn intern(&mut self, c: &mut dyn RunControl) -> Result<usize> {
         use std::hash::{Hash, Hasher};
@@ -197,9 +199,9 @@ impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
             .buckets
             .get(bucket)
             .copied()
-            .ok_or_else(read_integrity)?;
+            .ok_or_else(read_invariant)?;
         while id != 0 {
-            let set = self.sets.get(id - 1).copied().ok_or_else(read_integrity)?;
+            let set = self.sets.get(id - 1).copied().ok_or_else(read_invariant)?;
             c.checkpoint((set.end - set.start) as u64 + 1)?;
             if set.hash == hash && self.values(id)? == &self.scratch[..] {
                 self.scratch.truncate(0);
@@ -215,7 +217,7 @@ impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
             .buckets
             .get(bucket)
             .copied()
-            .ok_or_else(read_integrity)?;
+            .ok_or_else(read_invariant)?;
         self.sets.push(
             ReadSet {
                 start,
@@ -226,7 +228,7 @@ impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
             c.position(),
         )?;
         id = self.sets.len();
-        *self.buckets.get_mut(bucket).ok_or_else(read_integrity)? = id;
+        *self.buckets.get_mut(bucket).ok_or_else(read_invariant)? = id;
         self.scratch.truncate(0);
         if self.sets.len() > self.buckets.len() * 2 {
             let old = self.buckets.len();
@@ -239,7 +241,7 @@ impl<'m, T: Copy + Eq + std::hash::Hash> ReadSets<'m, T> {
                 let slot = self
                     .buckets
                     .get_mut(set.hash as usize % (old * 2))
-                    .ok_or_else(read_integrity)?;
+                    .ok_or_else(read_invariant)?;
                 set.next = *slot;
                 *slot = i + 1;
             }
@@ -675,7 +677,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
             cursor += 1;
             let instruction = self.node(id)?.instruction;
             for index in instruction.edge_start..instruction.edge_end {
-                let target = self.edges.get(index).ok_or_else(read_integrity)?.target;
+                let target = self.edges.get(index).ok_or_else(read_invariant)?.target;
                 if let Some(target) = target
                     && !self.node(target)?.unsettled
                 {
@@ -687,10 +689,10 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
         Ok(())
     }
     fn node(&self, id: usize) -> Result<&ReadNode<'a, D::Flow>> {
-        self.nodes.get(id).ok_or_else(read_integrity)
+        self.nodes.get(id).ok_or_else(read_invariant)
     }
     fn node_mut(&mut self, id: usize) -> Result<&mut ReadNode<'a, D::Flow>> {
-        self.nodes.get_mut(id).ok_or_else(read_integrity)
+        self.nodes.get_mut(id).ok_or_else(read_invariant)
     }
     fn at(&self, site: u64) -> Option<usize> {
         self.nodes
@@ -995,7 +997,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                 .values(stack)?
                 .get(index)
                 .copied()
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             if !inserted && slot.offset >= offset {
                 if keep {
                     self.stacks
@@ -1034,7 +1036,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
             let Some(state) = node.input.as_mut().filter(|s| s.slots != 0) else {
                 continue;
             };
-            let slot = rebased.get_mut(state.slots).ok_or_else(read_integrity)?;
+            let slot = rebased.get_mut(state.slots).ok_or_else(read_invariant)?;
             if *slot == 0 {
                 for byte in old.values(state.slots)?.iter().copied() {
                     self.stacks.scratch.push(byte, c.position())?;
@@ -1123,7 +1125,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
         for &(site, register) in calls.result_sources() {
             c.checkpoint(1)?;
             if self.at(site).is_none() || ![10, 11].contains(&register) {
-                return Err(read_integrity());
+                return Err(read_invariant());
             }
             let source = self.sources.len();
             self.sources.push(
@@ -1183,11 +1185,11 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
             cursor += 1;
             self.pending = Some(id);
             self.node_mut(id)?.queued = false;
-            let input = self.node(id)?.input.ok_or_else(read_integrity)?;
+            let input = self.node(id)?.input.ok_or_else(read_invariant)?;
             let output = self.execute(id, input, abi, calls, false, c)?;
             let instruction = self.node(id)?.instruction;
             for index in instruction.edge_start..instruction.edge_end {
-                let edge = self.edges.get(index).copied().ok_or_else(read_integrity)?;
+                let edge = self.edges.get(index).copied().ok_or_else(read_invariant)?;
                 if let Some(target) = edge.target {
                     self.merge(target, output, c)?;
                 }
@@ -1507,7 +1509,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                     .dispatches
                     .get(index)
                     .copied()
-                    .ok_or_else(read_integrity)?;
+                    .ok_or_else(read_invariant)?;
                 if dispatch.producer == id {
                     D::sink(
                         self,
@@ -1521,7 +1523,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                 }
             }
             for index in instruction.edge_start..instruction.edge_end {
-                let edge = self.edges.get(index).copied().ok_or_else(read_integrity)?;
+                let edge = self.edges.get(index).copied().ok_or_else(read_invariant)?;
                 if edge.target.is_none()
                     && matches!(
                         edge.relation,
@@ -1576,7 +1578,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                             |&(site, register, _)| (site, register),
                         )
                     {
-                        let source = self.result_sources.get(id).ok_or_else(read_integrity)?.2;
+                        let source = self.result_sources.get(id).ok_or_else(read_invariant)?.2;
                         cell.flow = D::seed(self, source, 4, false, u32::MAX, c)?;
                     }
                     output.set(register, cell);
@@ -1597,7 +1599,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                         (site, register)
                     })
                 {
-                    let source = self.result_sources.get(index).ok_or_else(read_integrity)?.2;
+                    let source = self.result_sources.get(index).ok_or_else(read_invariant)?.2;
                     let seed = D::seed(self, source, 4, false, u32::MAX, c)?;
                     if instruction.call {
                         let mut cell = output.register(register);
@@ -1608,7 +1610,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                             let mut gap = false;
                             for index in instruction.edge_start..instruction.edge_end {
                                 c.checkpoint(1)?;
-                                let edge = self.edges.get(index).ok_or_else(read_integrity)?;
+                                let edge = self.edges.get(index).ok_or_else(read_invariant)?;
                                 continuation |= edge.target.is_some();
                                 gap |= edge.target.is_none()
                                     && matches!(
@@ -1647,7 +1649,7 @@ impl<'f, 'a, 'm, D: Domain<'m>> FlowEngine<'f, 'a, 'm, D> {
                 .values(slots)?
                 .get(index)
                 .copied()
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             D::limit(self, D::unpack(slot.cell).flow, reason, c)?;
         }
         Ok(())
@@ -1792,20 +1794,23 @@ impl<'f, 'a, 'm> ReadUsesEvaluator<'f, 'a, 'm> {
 
 fn opaque_read_registers(bytes: &[u8], operation: SemanticOp) -> u32 {
     use oer_tools_analysis_riscv_decode::{
-        Extension, Extensions, Float, Instruction, Operand as IsaOperand, Register,
+        Csr, Extensions, Float, Instruction, Operand as IsaOperand, Register,
     };
     match oer_tools_analysis_riscv_decode::decode(bytes, Extensions::ALL)
-        .map(|(instruction, _)| instruction)
+        .ok()
+        .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
     {
-        Some(Instruction::Extension(Extension::Csr {
+        Some(Instruction::Zicsr(Csr {
             source: IsaOperand::Register(register),
             ..
-        })) => 1u32.wrapping_shl(u32::from(register)) & !1,
-        Some(Instruction::Float(Float::Operation { operands, .. })) => operands
+        })) => 1u32.wrapping_shl(u32::from(register.number())) & !1,
+        Some(Instruction::F(Float::Operation { operands, .. })) => operands
             .iter()
             .skip(1)
             .filter_map(|operand| match operand {
-                Some(Register::Integer(register)) => Some(1u32.wrapping_shl(u32::from(*register))),
+                Some(Register::Integer(register)) => {
+                    Some(1u32.wrapping_shl(u32::from(register.number())))
+                }
                 _ => None,
             })
             .fold(0, |a, b| a | b),

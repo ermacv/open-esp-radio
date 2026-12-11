@@ -1,6 +1,5 @@
 # Code fingerprints of the vendor functions production `SOURCE:` blocks
-# and the register model cite, and those observation and state decisions
-# exclude code of, as reviewed. Maintained by
+# and the register model cite, as reviewed. Maintained by
 # `cargo vendor-check provenance`; checked by `cargo vendor-check
 # check provenance`.
 schema = 1
@@ -1528,7 +1527,6 @@ artifact = "libcoexist"
 member = "external_coex.o"
 symbol = "ic_set_extern_coex_params"
 code = "48af0ccf1a76168c6d699be4d8301d67b491ad03bd9681e85ab38a2db6b1ee5b"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libcoexist"
@@ -1589,7 +1587,6 @@ artifact = "libcoexist"
 member = "hal_external_coexist.o"
 symbol = "hal_set_extern_pti_mode"
 code = "6d1d3e74811f513c451f0439eac7b84f8c0cfd27e19d677087feaa6a289ded6d"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libnet80211"
@@ -1974,7 +1971,6 @@ artifact = "libnet80211"
 member = "ieee80211_supplicant.o"
 symbol = "wifi_set_rx_policy"
 code = "ff1bc042a8c4d6ff195f66ea1dd25bdff32663584fad342ef2ecd9eebe687fee"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libnet80211"
@@ -2209,7 +2205,6 @@ artifact = "libphy"
 member = "phy_rfpll.o"
 symbol = "phy_chip_set_chan"
 code = "03066d6e320d5d2bb571f7c4c235cfbf9b1f57e7043b4d75324e9d6cad53b943"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libphy"
@@ -2252,28 +2247,24 @@ artifact = "libphy"
 member = "phy_rx_gain.o"
 symbol = "phy_set_rx_gain_table"
 code = "3071cc75af53b35afc8c083870e67ecb4baa134ffcdeae27358990b18e19fcb6"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libphy"
 member = "phy_track.o"
 symbol = "phy_cal_param_track"
 code = "e55dd2c349891eaee7f8390778e24e3eec4c70200df48b241537d42cc21014bf"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libphy"
 member = "phy_track.o"
 symbol = "phy_param_track_tot"
 code = "cd0cb6a1403d504235284fcf59a9341ebba7e58f2d5fc6094295f5117c59ba17"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libphy"
 member = "phy_track.o"
 symbol = "phy_rfpll_cap_track_new"
 code = "6cdb6b4be0aa03819e6deec1f622866c0ac088fce908d59c6a373077ae1ad57e"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libphy"
@@ -2310,7 +2301,6 @@ artifact = "libphy"
 member = "phy_tx_gain.o"
 symbol = "phy_bt_set_tx_gain_new"
 code = "9b7a80561fce0b804423eba1458a1681a15cb43d9840bf511eaaa8ce3a604051"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libphy"
@@ -2905,7 +2895,6 @@ artifact = "libpp"
 member = "hal_mac.o"
 symbol = "hal_mac_tsf_reset"
 code = "3e950e452a431480dd2474e79bad672c24eb6770c07c372d6312d2b5961d3569"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libpp"
@@ -3866,14 +3855,12 @@ artifact = "libpp"
 member = "lmac.o"
 symbol = "lmacProcessAckTimeout"
 code = "6beee0b6c99ff68889bfe217af500eba07c8524e0e015b27fd67c8046e7e6beb"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libpp"
 member = "lmac.o"
 symbol = "lmacProcessCollision"
 code = "e1fe0dcd530f24366700ebf02bc3f79f874539ef2ca61b8e3061e87e311b3bf0"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libpp"
@@ -3886,7 +3873,6 @@ artifact = "libpp"
 member = "lmac.o"
 symbol = "lmacProcessCtsTimeout"
 code = "ddfaf6f6e85bb683e621b8676fe5ba3a436c73aed9b234a544982981e82473df"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "libpp"
@@ -4667,21 +4653,18 @@ artifact = "rom"
 member = ""
 symbol = "lmacProcessAckTimeout"
 code = "aa179f06ac773f7edc783176e0f0f90ab20cf3ebd3eaae0f26326d88c0eaa5c1"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "rom"
 member = ""
 symbol = "lmacProcessCollision"
 code = "552e02541e1878baf445bdf83202d26eae6b463e5786a39884a069cc36a8c981"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "rom"
 member = ""
 symbol = "lmacProcessCtsTimeout"
 code = "f2a05612ba9f7cf0c4b741d7c54d25bb75f2cb86cc25eb38337d3d98514a9ac8"
-decisions = ["state.rs"]
 
 [[function]]
 artifact = "rom"

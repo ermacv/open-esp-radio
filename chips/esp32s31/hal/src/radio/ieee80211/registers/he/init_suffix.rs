@@ -1,8 +1,7 @@
 //! The complete post-power `hal_he_init` suffix and the HE BSR, ER-SU and
 //! MPDU-length-table leaves beside it.
 
-use oer_chips_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac;
-use oer_portable_mmio::{Bits, Placement};
+use oer_chips_esp32s31_pac::Bits;
 
 use crate::radio::ieee80211::registers::{
     MacPlacement, WifiRadioRegisters, byte, element, halfword,
@@ -20,8 +19,8 @@ const MPDU_LENGTH_LINK_COUNT: usize = oer_chips_esp32s31_pac::wifi_mac::he_scrat
 /// result of `hal_get_tx_min_pwr` as the element's minimum.
 pub const MAC_MINIMUM_TX_POWER_DBM: i8 = -11;
 /// The signed six-bit field's low four bits and high two bits.
-const MINIMUM_POWER_LOW: u32 = (MAC_MINIMUM_TX_POWER_DBM as u8 & 0x0f) as u32;
-const MINIMUM_POWER_HIGH: u32 = ((MAC_MINIMUM_TX_POWER_DBM as u8 >> 4) & 0x03) as u32;
+pub(crate) const MINIMUM_POWER_LOW: u32 = (MAC_MINIMUM_TX_POWER_DBM as u8 & 0x0f) as u32;
+pub(crate) const MINIMUM_POWER_HIGH: u32 = ((MAC_MINIMUM_TX_POWER_DBM as u8 >> 4) & 0x03) as u32;
 
 /// One hardware TX MPDU-length link-table entry.
 ///
@@ -42,7 +41,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             self.mac
                 .wifi_mac_tx_queue_control
                 .modify_protection(element(physical), |w| {
-                    w.set_software_cts(false);
+                    w.set_software_cts(
+                        oer_chips_esp32s31_pac::wifi_mac::protection::SoftwareCts::None,
+                    );
                 });
         }
     }
@@ -50,7 +51,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample one of the 120 linked TX MPDU-length entries.
     pub fn he_tx_mpdu_length_link(&self, index: u8) -> Option<MacHeTxMpduLengthLink> {
         let index =
-            oer_portable_mmio::Index::<MPDU_LENGTH_LINK_COUNT>::new(usize::from(index)).ok()?;
+            oer_portable_bounded::Index::<MPDU_LENGTH_LINK_COUNT>::new(usize::from(index)).ok()?;
         let value = self.mac.wifi_mac_he_init_suffix.read_he_scratch(index);
         Some(MacHeTxMpduLengthLink {
             mpdu_length: halfword(value.mpdu_length()),
@@ -90,7 +91,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_ac_empty_single_bsr(false);
         });
         init.modify_ersu_and_vht_control(|w| {
-            w.set_bsr_aci_high_comparison_method(Bits::truncate(oer_chips_esp32s31_pac::wifi_mac::ersu_and_vht_control::BsrAciHighComparisonMethod::Method1.bits()));
+            w.set_bsr_aci_high_comparison_method(oer_chips_esp32s31_pac::wifi_mac::ersu_and_vht_control::BsrAciHighComparisonMethod::Method1.into());
         });
     }
 
@@ -100,14 +101,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `libpp[hal_mac_ctl.o]::hal_he_set_ersu` and
     /// `libnet80211.a[ieee80211_he.o]`
     /// `ieee80211_parse_heopr`, whose format string names complete-IE byte
-    /// five bit zero `ER-SU-Disable`. A true argument clears the blob-named
-    /// `AUTO_ACK_ALLOW_ERSU` bit; false sets it. The permitted leaf also
+    /// five bit zero `ER-SU-Disable`. The IE's `ER-SU-Disable` is the blob-named
+    /// `AUTO_ACK_ALLOW_ERSU` bit's `DISALLOWED`. The permitted leaf also
     /// rewrites ACK-rate bytes already initialized by the cold HE suffix.
-    pub fn set_he_extended_range_single_user_disabled(&mut self, disabled: bool) {
+    pub fn set_he_extended_range_single_user(&mut self, allowed: crate::types::MacHeAutoAckErsu) {
         self.mac
             .wifi_mac_he_init_suffix
             .modify_ersu_and_vht_control(|w| {
-                w.set_auto_ack_allow_ersu(!disabled);
+                w.set_auto_ack_allow_ersu(allowed);
             });
     }
 
@@ -116,47 +117,34 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]` parent and
     /// reached leaves recorded as `BLOB_LIBPP_HAL_HE_INIT_SUFFIX`. The order
     /// below is 163 writes/RMWs plus both conditional multi-BSSID guard reads.
-    /// It starts after the separate `dbg_read_tx_power` traversal. `channel`
-    /// is the shared PHY's channel TX-offset word, which the leaf updates
-    /// twice.
-    pub fn initialize_mac_he_suffix<C: Placement>(
-        &mut self,
-        channel: &mut PhyFrequencyChannelOracleWifiMac<C>,
-    ) {
+    /// It starts after the separate `dbg_read_tx_power` traversal. The
+    /// vendor's two updates of the PHY's channel TX-offset word inside the
+    /// `WIFI_MAC` block (`hal_set_tx_min_pwr(-11)` and bit 17) are the radio
+    /// system's MAC reset's (`RadioDomain::reset_wifi_mac_block`), the one
+    /// context that writes that word.
+    pub fn initialize_mac_he_suffix(&mut self) {
         let init = &mut self.mac.wifi_mac_he_init_suffix;
 
         // Complete hal_he_set_ersu(0), followed by its complete
         // hal_he_set_ersu_ack_rate(0) child. The four bytes are deliberately
         // four fresh-read RMWs rather than one full-word write.
         init.modify_ersu_and_vht_control(|w| {
-            w.set_auto_ack_allow_ersu(true);
+            w.set_auto_ack_allow_ersu(crate::types::MacHeAutoAckErsu::Allowed);
         });
         init.modify_ersu_ack_rate(|w| {
-            w.set_rate_0(
-                oer_chips_esp32s31_pac::wifi_mac::ersu_ack_rate::Rate0::Ordinary.bits() as u8,
-            );
+            w.set_rate_0(crate::types::MacHeErsuAckRate::Ordinary.into());
         });
         init.modify_ersu_ack_rate(|w| {
-            w.set_rate_1(
-                oer_chips_esp32s31_pac::wifi_mac::ersu_ack_rate::Rate1::Ordinary.bits() as u8,
-            );
+            w.set_rate_1(crate::types::MacHeErsuAckRate::Ordinary.into());
         });
         init.modify_ersu_ack_rate(|w| {
-            w.set_rate_2(
-                oer_chips_esp32s31_pac::wifi_mac::ersu_ack_rate::Rate2::Ordinary.bits() as u8,
-            );
+            w.set_rate_2(crate::types::MacHeErsuAckRate::Ordinary.into());
         });
         init.modify_ersu_ack_rate(|w| {
-            w.set_rate_3(
-                oer_chips_esp32s31_pac::wifi_mac::ersu_ack_rate::Rate3::Ordinary.bits() as u8,
-            );
+            w.set_rate_3(crate::types::MacHeErsuAckRate::Ordinary.into());
         });
 
-        // Complete hal_set_tx_min_pwr(-11), then the parent field update.
-        channel.modify_channel_tx_offset_control(|w| {
-            w.set_minimum_power_low(Bits::constant::<MINIMUM_POWER_LOW>())
-                .set_minimum_power_high(Bits::constant::<MINIMUM_POWER_HIGH>());
-        });
+        // Here the vendor's hal_set_tx_min_pwr(-11): the MAC reset's.
         init.modify_he_default_control(|w| {
             w.set_mpdu_length_offset(Bits::constant::<0x17c>());
         });
@@ -214,9 +202,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_high_window(Bits::constant::<31>());
         });
 
-        channel.modify_channel_tx_offset_control(|w| {
-            w.set_bit_17_opaque(true);
-        });
+        // Here the vendor sets bit 17 of the channel TX-offset word: the MAC
+        // reset's.
         init.modify_dump_complete_hesigb(|w| {
             w.set_enable(false);
         });

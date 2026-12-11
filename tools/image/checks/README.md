@@ -7,9 +7,11 @@ contracts; `cargo fw build`, including analysis builds, enforces the
 and bootstrap stack bounds and mandatory placement prerequisites remain gates.
 Stack guards are reported, never a gate, in build, run and analysis: insufficient
 exception-plus-frame coverage and unknown reachable frames produce report rows.
-The IRQ bound plus margin remains a gate against the contract maximum, excluding
-guard bytes. If the full physical NAPOT guard does not fit beside that bound and
-margin with the contiguous layout's alignment, it is omitted; its zero linked size and requested size are reported.
+The IRQ bound plus the image's margin remains a gate against the stack's
+linked allocation, excluding its guard. The guard is the stack policy's,
+placed unless the image declines it; for a declining image the guard table
+names, per hart, what is lost: no trigger watches the stack, and an overflow
+runs below the SRAM's start (hart 0) or into the top of the hart below.
 
 Every staged build also audits the final bootstrap ELF before encoding it.
 All executable sections and ordinary constants must lie wholly in the chip's
@@ -73,7 +75,9 @@ task root, every interrupt-table handler (including shorter handlers at the same
 level) and exception root must have complete resolved paths excluding both linked critical-section entry points. Task polls
 follow their owning entry or handler's existing call resolutions. Linked aliases
 and DWARF inline copies are checked. Partial bounds on the declared hart remain
-permitted. Unused harts' containment is also required independently of the optional stack gate. A secondary hart starts only in an
+permitted. Unused harts' containment is also required independently of the optional stack gate. The report also lists every function that holds an entry of the section, out of line or inlined, by name and address, or `none`: a report, which changes no verdict.
+
+`interrupt-masks.txt` lists every instruction of the runtime image that clears `mstatus.MIE` (`csrrci`/`csrci` with bit 3, `csrrc`/`csrc` by a register, a write of `mstatus`) or writes the CLIC's threshold (`mintthresh`, CSR 0x347): its address, the instruction, what it does and the function that holds it, decoded function by function. The CSR numbers are `oer-portable-riscv`'s. It is a report, never a gate: no list of allowed functions, no count compared. A secondary hart starts only in an
 image that declares it. `cargo fw probe` emits reachability reports only, including for
 runtime-linked binaries; it does not run this critical-section gate.
 
@@ -141,6 +145,10 @@ level number or a handler's name, decides the rules:
   SRAM/ROM. Cached flash XIP is forbidden on both sides. The strict part's
   cached data is reported as for hardware levels; its waker calls are not
   checked (an executor wakes its own tasks).
+- **Level task** levels are cut as executor levels are: the entry up to its
+  marked poll boundary (the level's poll of its task) is strict, the task's
+  code beyond it is task code, which may execute from PSRAM, its hot path
+  placed in SRAM by `#[hot]`.
 - **Exempt** entries are hardware handlers that break one named rule:
   `ExecutorLevel` (on their core's executor level) or `WakerCall` (a waker
   call that only their own handler reaches is waived; the same site reached
@@ -215,14 +223,16 @@ input sections using the objects' symbol tables, selects those whole sections
 in the generated `strict-text.x` inside `.isr.text`, and links once more.
 The same second link sizes the IRQ stacks independently by hart; see the
 [image linker](../linker/README.md). Even with an empty strict fragment, a
-proven product bound selects its bound plus the contract's 10% margin, rounded
-up to 16 bytes, plus its guard when it fits within the contract maximum; an unproven or diagnostic stack keeps the
-contract maximum. Checks use the actual linked ranges, and placement
-`maximum-bytes` limits their capacity. A second-pass bound change above 64
-bytes or a bound plus margin that no longer fits fails without another link.
+proven bound selects its bound plus the image's margin, rounded up to 16
+bytes, plus its guard; a stack without a proof takes the size its image
+declares plus its guard. Checks use the actual linked ranges; the SRAM region
+limits them. A second-pass bound that differs from the first, or a bound plus
+margin that no longer fits, fails without another link.
 Strict code has no manual function-section annotations. The staged platform
 places its assembly entry and trap code in SRAM;
-`.hot.text` selects code for performance. The post-build interrupt check
+hot code (`#[hot(N)]`) is the image's choice of levels, written by the image
+linker as `hot-text.x` ([code placement](../../../docs/memory.md#code-placement)).
+The post-build interrupt check
 verifies the final ELF.
 
 Analysis runs if and only if the link uses the staged runtime script
@@ -244,7 +254,7 @@ its known strict functions. Bootstrap has no analysis specification.
 `interrupt-stack.txt` reports each hart's bound, rounded-up percentage margin,
 guard, allocated bytes and size source (`proven bound`, `conditional bound
 (<assumptions>)` for a bound on admitted assumptions or the nesting rule, or
-`contract maximum`),
+`declared size`), the margin the image used,
 as well as its exception entry and path,
 largest reachable own frame and remaining guard bytes (including negative spare), as well as strict code in cached memory by hart/level,
 each table entry's class, exemption reasons, hardware-class breaches,
@@ -354,7 +364,7 @@ Build the same app/analysis and HIL configurations on main and on the PR head,
 copying all bundles into `target/size-base` and `target/size-head` respectively.
 Keep compiler/profile/flags/configuration identical. Run
 `cargo fw sizes target/size-base target/size-head` and put the table in the PR;
-a `stop` requires a question to the owner. The build README gives a radio-root example.
+a `stop` requires a question to the owner. The build README gives a boot-smoke example.
 
 ## Reachability reports
 

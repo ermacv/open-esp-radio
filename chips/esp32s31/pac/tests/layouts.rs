@@ -1,3 +1,15 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 //! The generated memory layouts as values and cells: the builders and
 //! getters agree, a value wider than its field is refused, cells keep what
 //! they were given, and typed addresses round-trip. Field positions are the
@@ -39,11 +51,7 @@ fn a_value_that_does_not_fit_its_field_is_refused() {
 fn descriptor_cells_hold_what_was_written() {
     // SAFETY: host descriptors no hardware reads; the addresses only
     // round-trip through the cells.
-    #[allow(
-        unsafe_code,
-        clippy::disallowed_methods,
-        reason = "host-only typed addresses"
-    )]
+    #[allow(unsafe_code, reason = "host-only typed addresses")]
     let (buffer, next) = unsafe {
         let next = DmaWindowAddress::new_unchecked(0x2f00_2000);
         (
@@ -59,7 +67,7 @@ fn descriptor_cells_hold_what_was_written() {
     rx.next().write(rx.next().read().with_address(Some(next)));
     assert_eq!(rx.control().read(), value);
     assert_eq!(rx.buffer().read().address(), buffer.get());
-    assert_eq!(rx.next().read().address(), next.bits());
+    assert_eq!(rx.next().read().address(), next.address().get());
     // No link is a zero word.
     rx.next().write(rx.next().read().with_address(None));
     assert_eq!(rx.next().read().address(), 0);
@@ -78,16 +86,12 @@ fn descriptor_cells_hold_what_was_written() {
 #[test]
 fn a_reference_keeps_its_address() {
     // SAFETY: as above.
-    #[allow(
-        unsafe_code,
-        clippy::disallowed_methods,
-        reason = "host-only typed addresses"
-    )]
+    #[allow(unsafe_code, reason = "host-only typed addresses")]
     let reference = unsafe {
         DmaRef::<WifiTxDmaDescriptor>::new_unchecked(DmaWindowAddress::new_unchecked(0x2f00_4000))
     };
     assert_eq!(reference.address().get(), 0x2f00_4000);
-    assert_eq!(reference.bits(), 0x2f00_4000);
+    assert_eq!(reference.address().get(), 0x2f00_4000);
     assert_eq!(reference, reference);
 }
 
@@ -102,19 +106,26 @@ fn both_descriptors_have_the_same_geometry() {
 }
 
 #[test]
-fn the_tx_metadata_head_sets_only_the_container_bit() {
-    use oer_chips_esp32s31_pac::layouts::{WifiTxMetadataHead, WifiTxMetadataHeadMut};
+fn the_tx_metadata_entry_sets_only_the_field_it_names() {
+    use oer_chips_esp32s31_pac::layouts::{WifiTxMetadataEntry, WifiTxMetadataEntryMut};
 
-    let mut bytes = [0x1c, 0x00, 0x00, 0x00];
-    let mut head = WifiTxMetadataHeadMut::new(&mut bytes);
-    let control = head.control().with_he_smpdu(true);
-    head.set_control(control);
-    assert!(head.view().control().he_smpdu());
-    assert_eq!(bytes, [0x1c, 0x00, 0x00, 0x01]);
-    assert_eq!(bytes.len(), WifiTxMetadataHead::SIZE);
+    let mut bytes = [0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    assert_eq!(bytes.len(), WifiTxMetadataEntry::SIZE);
+    let mut entry = WifiTxMetadataEntryMut::new(&mut bytes);
+    let control = entry.control().with_single(true);
+    entry.set_control(control);
+    assert!(entry.view().control().single());
+    assert_eq!(entry.view().control().mpdu_len(), 0x1c);
+    assert_eq!(bytes, [0x1c, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
 
-    let mut head = WifiTxMetadataHeadMut::new(&mut bytes);
-    let control = head.control().with_he_smpdu(false);
-    head.set_control(control);
-    assert_eq!(bytes, [0x1c, 0x00, 0x00, 0x00]);
+    let mut entry = WifiTxMetadataEntryMut::new(&mut bytes);
+    let control = entry.control().with_single(false);
+    entry.set_control(control);
+    let delimiters = entry.delimiters().with_htc(true);
+    entry.set_delimiters(delimiters);
+    assert_eq!(bytes, [0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]);
+
+    let entry = WifiTxMetadataEntryMut::new(&mut bytes);
+    assert!(entry.view().delimiters().htc());
+    assert_eq!(entry.view().delimiters().deli_num(), 0);
 }

@@ -6,19 +6,11 @@
 //! sequence control, FCS, protection policy and physical publication.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
-pub const PUBLIC_ACTION_CATEGORY: u8 = 4;
-pub const FTM_REQUEST_PUBLIC_ACTION: u8 = 32;
-pub const FTM_MEASUREMENT_PUBLIC_ACTION: u8 = 33;
-pub const FTM_PARAMETERS_ELEMENT_ID: u8 = 206;
+use crate::action::{ActionCategory, PublicAction};
+use crate::element::ElementId;
+use crate::management::DialogToken;
+
 pub const FTM_PARAMETERS_FIELD_LEN: usize = 9;
 pub const FTM_PARAMETERS_ELEMENT_LEN: usize = 2 + FTM_PARAMETERS_FIELD_LEN;
 pub const FTM_REQUEST_PREFIX_LEN: usize = 3;
@@ -68,108 +60,119 @@ impl From<FtmParameterError> for FtmWireError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FtmTrigger {
-    Stop,
-    StartOrContinue,
-}
-
-impl FtmTrigger {
-    const fn wire(self) -> u8 {
-        match self {
-            Self::Stop => 0,
-            Self::StartOrContinue => 1,
-        }
-    }
-
-    const fn from_wire(value: u8) -> Result<Self, FtmWireError> {
-        match value {
-            0 => Ok(Self::Stop),
-            1 => Ok(Self::StartOrContinue),
-            _ => Err(FtmWireError::ReservedTrigger),
-        }
+crate::closed_code::closed_code! {
+    /// The Trigger field of an FTM Request (IEEE Std 802.11-2020, 9.6.7.32).
+    pub enum FtmTrigger: 8, FtmWireError::ReservedTrigger => FtmWireError {
+        Stop = 0,
+        StartOrContinue = 1,
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum FtmBurstDuration {
-    Micros250 = 2,
-    Micros500 = 3,
-    Millis1 = 4,
-    Millis2 = 5,
-    Millis4 = 6,
-    Millis8 = 7,
-    Millis16 = 8,
-    Millis32 = 9,
-    Millis64 = 10,
-    Millis128 = 11,
-    NoPreference = 15,
-}
-
-impl FtmBurstDuration {
-    const fn from_wire(value: u8) -> Result<Self, FtmParameterError> {
-        match value {
-            2 => Ok(Self::Micros250),
-            3 => Ok(Self::Micros500),
-            4 => Ok(Self::Millis1),
-            5 => Ok(Self::Millis2),
-            6 => Ok(Self::Millis4),
-            7 => Ok(Self::Millis8),
-            8 => Ok(Self::Millis16),
-            9 => Ok(Self::Millis32),
-            10 => Ok(Self::Millis64),
-            11 => Ok(Self::Millis128),
-            15 => Ok(Self::NoPreference),
-            _ => Err(FtmParameterError::InvalidBurstDuration),
-        }
-    }
-
-    pub const fn wire(self) -> u8 {
-        self as u8
+crate::closed_code::closed_code! {
+    /// The Burst Duration field (IEEE Std 802.11-2020, 9.4.2.167, Table
+    /// 9-257).
+    pub enum FtmBurstDuration: 4, FtmParameterError::InvalidBurstDuration => FtmParameterError {
+        Micros250 = 2,
+        Micros500 = 3,
+        Millis1 = 4,
+        Millis2 = 5,
+        Millis4 = 6,
+        Millis8 = 7,
+        Millis16 = 8,
+        Millis32 = 9,
+        Millis64 = 10,
+        Millis128 = 11,
+        NoPreference = 15,
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum FtmFormatAndBandwidth {
-    NoPreference = 0,
-    NonHt5Mhz = 4,
-    NonHt10Mhz = 6,
-    NonHt20Mhz = 8,
-    HtMixed20Mhz = 9,
-    Vht20Mhz = 10,
-    HtMixed40Mhz = 11,
-    Vht40Mhz = 12,
-    Vht80Mhz = 13,
-    Vht80Plus80Mhz = 14,
-    Vht160MhzSeparateLos = 15,
-    Vht160MhzSingleLo = 16,
-    Dmg2160Mhz = 31,
+crate::closed_code::closed_code! {
+    /// The Format And Bandwidth field (IEEE Std 802.11-2020, 9.4.2.167,
+    /// Table 9-258).
+    pub enum FtmFormatAndBandwidth: 6, FtmParameterError::InvalidFormatAndBandwidth => FtmParameterError {
+        NoPreference = 0,
+        NonHt5Mhz = 4,
+        NonHt10Mhz = 6,
+        NonHt20Mhz = 8,
+        HtMixed20Mhz = 9,
+        Vht20Mhz = 10,
+        HtMixed40Mhz = 11,
+        Vht40Mhz = 12,
+        Vht80Mhz = 13,
+        Vht80Plus80Mhz = 14,
+        Vht160MhzSeparateLos = 15,
+        Vht160MhzSingleLo = 16,
+        Dmg2160Mhz = 31,
+    }
 }
 
-impl FtmFormatAndBandwidth {
-    const fn from_wire(value: u8) -> Result<Self, FtmParameterError> {
-        match value {
-            0 => Ok(Self::NoPreference),
-            4 => Ok(Self::NonHt5Mhz),
-            6 => Ok(Self::NonHt10Mhz),
-            8 => Ok(Self::NonHt20Mhz),
-            9 => Ok(Self::HtMixed20Mhz),
-            10 => Ok(Self::Vht20Mhz),
-            11 => Ok(Self::HtMixed40Mhz),
-            12 => Ok(Self::Vht40Mhz),
-            13 => Ok(Self::Vht80Mhz),
-            14 => Ok(Self::Vht80Plus80Mhz),
-            15 => Ok(Self::Vht160MhzSeparateLos),
-            16 => Ok(Self::Vht160MhzSingleLo),
-            31 => Ok(Self::Dmg2160Mhz),
-            _ => Err(FtmParameterError::InvalidFormatAndBandwidth),
-        }
+/// The Min Delta FTM field: the shortest time between two FTM frames of a
+/// burst, in units of 100 µs (IEEE Std 802.11-2020, 9.4.2.167).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct MinDeltaFtm(u8);
+
+impl MinDeltaFtm {
+    /// `units` of 100 µs.
+    pub const fn new(units: u8) -> Self {
+        Self(units)
     }
 
-    pub const fn wire(self) -> u8 {
-        self as u8
+    /// The count of 100 µs units.
+    pub const fn units(self) -> u8 {
+        self.0
+    }
+
+    /// The span of the domain `D`: at most 25.5 ms.
+    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
+        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100))
+    }
+}
+
+/// The Burst Period field: the time between two bursts, in units of 100 ms;
+/// zero with a single burst (IEEE Std 802.11-2020, 9.4.2.167).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct BurstPeriod(u16);
+
+impl BurstPeriod {
+    /// No period: a single burst.
+    pub const NONE: Self = Self(0);
+
+    /// `units` of 100 ms.
+    pub const fn new(units: u16) -> Self {
+        Self(units)
+    }
+
+    /// The count of 100 ms units.
+    pub const fn units(self) -> u16 {
+        self.0
+    }
+
+    /// The span of the domain `D`: at most about 109 minutes.
+    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
+        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100_000))
+    }
+}
+
+/// The Value field of a failed FTM response: how long to wait before a new
+/// request, in seconds (IEEE Std 802.11-2020, 9.4.2.167, Status Indication
+/// 3).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct RetryAfter(u8);
+
+impl RetryAfter {
+    /// `seconds` seconds.
+    pub const fn new(seconds: u8) -> Self {
+        Self(seconds)
+    }
+
+    /// The seconds.
+    pub const fn seconds(self) -> u8 {
+        self.0
+    }
+
+    /// The span of the domain `D`.
+    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
+        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(1_000_000))
     }
 }
 
@@ -178,12 +181,12 @@ impl FtmFormatAndBandwidth {
 pub struct FtmRequestParameters {
     number_of_bursts_exponent: oer_portable_wire::U8<4>,
     burst_duration: FtmBurstDuration,
-    min_delta_ftm_100us: u8,
+    min_delta_ftm: MinDeltaFtm,
     partial_tsf_timer: Option<u16>,
-    asap: bool,
+    asap: FtmAsap,
     ftms_per_burst: oer_portable_wire::U8<5>,
     format_and_bandwidth: FtmFormatAndBandwidth,
-    burst_period_100ms: u16,
+    burst_period: BurstPeriod,
 }
 
 impl FtmRequestParameters {
@@ -194,12 +197,12 @@ impl FtmRequestParameters {
     pub const fn new(
         number_of_bursts_exponent: u8,
         burst_duration: FtmBurstDuration,
-        min_delta_ftm_100us: u8,
+        min_delta_ftm: MinDeltaFtm,
         partial_tsf_timer: Option<u16>,
-        asap: bool,
+        asap: FtmAsap,
         ftms_per_burst: u8,
         format_and_bandwidth: FtmFormatAndBandwidth,
-        burst_period_100ms: u16,
+        burst_period: BurstPeriod,
     ) -> Result<Self, FtmParameterError> {
         let number_of_bursts_exponent = match oer_portable_wire::U8::new(number_of_bursts_exponent)
         {
@@ -215,18 +218,18 @@ impl FtmRequestParameters {
         {
             return Err(FtmParameterError::PartialTsfOutOfRange);
         }
-        if number_of_bursts_exponent.get() == 0 && burst_period_100ms != 0 {
+        if number_of_bursts_exponent.get() == 0 && burst_period.units() != 0 {
             return Err(FtmParameterError::BurstPeriodReserved);
         }
         Ok(Self {
             number_of_bursts_exponent,
             burst_duration,
-            min_delta_ftm_100us,
+            min_delta_ftm,
             partial_tsf_timer,
             asap,
             ftms_per_burst,
             format_and_bandwidth,
-            burst_period_100ms,
+            burst_period,
         })
     }
 
@@ -238,15 +241,15 @@ impl FtmRequestParameters {
         self.burst_duration
     }
 
-    pub const fn min_delta_ftm_100us(self) -> u8 {
-        self.min_delta_ftm_100us
+    pub const fn min_delta_ftm(self) -> MinDeltaFtm {
+        self.min_delta_ftm
     }
 
     pub const fn partial_tsf_timer(self) -> Option<u16> {
         self.partial_tsf_timer
     }
 
-    pub const fn asap(self) -> bool {
+    pub const fn asap(self) -> FtmAsap {
         self.asap
     }
 
@@ -259,48 +262,35 @@ impl FtmRequestParameters {
         self.format_and_bandwidth
     }
 
-    pub const fn burst_period_100ms(self) -> u16 {
-        self.burst_period_100ms
+    pub const fn burst_period(self) -> BurstPeriod {
+        self.burst_period
     }
 
     pub fn encode_element(self) -> [u8; FTM_PARAMETERS_ELEMENT_LEN] {
-        let mut element = [0_u8; FTM_PARAMETERS_ELEMENT_LEN];
-        element[0] = FTM_PARAMETERS_ELEMENT_ID;
-        element[1] = FTM_PARAMETERS_FIELD_LEN as u8;
-        let mut fields = FtmParameterFields::from_bytes([0; 9]);
-        fields = fields.with_bursts(self.number_of_bursts_exponent);
-        fields = fields.with_duration(oer_portable_wire::U8::from_low_bits(
-            self.burst_duration.wire(),
-        ));
-        element[3] = fields.to_bytes()[1];
-        element[4] = self.min_delta_ftm_100us;
-        let partial_tsf = self.partial_tsf_timer.unwrap_or(0).to_le_bytes();
-        crate::encoding::write_array::<5, _, _>(&mut element, &partial_tsf);
-        fields = fields
+        // A request's Status Indication and Value are zero (9.4.2.167).
+        let fields = FtmParameterFields::from_bytes([0; 9])
+            .with_bursts(self.number_of_bursts_exponent)
+            .with_duration(self.burst_duration.wire())
+            .with_partial_tsf(self.partial_tsf_timer.unwrap_or(0))
             .with_no_partial_tsf(self.partial_tsf_timer.is_none())
-            .with_asap(self.asap);
-        fields = fields.with_ftms(self.ftms_per_burst);
-        element[7] = fields.to_bytes()[5];
-        fields = fields.with_bandwidth(oer_portable_wire::U8::from_low_bits(
-            self.format_and_bandwidth.wire(),
-        ));
-        element[8] = fields.to_bytes()[6];
-        crate::encoding::write_array::<9, _, _>(
-            &mut element,
-            &self.burst_period_100ms.to_le_bytes(),
-        );
-        element
+            .with_asap(self.asap.bit())
+            .with_ftms(self.ftms_per_burst)
+            .with_bandwidth(self.format_and_bandwidth.wire())
+            .with_burst_period(self.burst_period.units())
+            .with_min_delta(self.min_delta_ftm.units());
+        parameters_element(fields)
     }
 
     pub fn decode_element(element: &[u8]) -> Result<Self, FtmParameterError> {
         let fields = parameter_fields(element)?;
-        if fields[0] != 0 {
+        let parsed = FtmParameterFields::from_bytes(fields);
+        if parsed.status() != 0 || parsed.retry() != 0 {
             return Err(FtmParameterError::ReservedStatus);
         }
         if FtmParameterFields::from_bytes(fields).asap_capable() {
             return Err(FtmParameterError::RequestAsapCapableSet);
         }
-        let partial_tsf = u16::from_le_bytes([fields[3], fields[4]]);
+        let partial_tsf = parsed.partial_tsf();
         let partial_tsf_no_preference = FtmParameterFields::from_bytes(fields).no_partial_tsf();
         if partial_tsf_no_preference && partial_tsf != 0 {
             return Err(FtmParameterError::ReservedBitsSet);
@@ -308,18 +298,22 @@ impl FtmRequestParameters {
         Self::new(
             FtmParameterFields::from_bytes(fields).bursts().get(),
             FtmBurstDuration::from_wire(FtmParameterFields::from_bytes(fields).duration().get())?,
-            fields[2],
+            MinDeltaFtm::new(parsed.min_delta()),
             if !partial_tsf_no_preference {
                 Some(partial_tsf)
             } else {
                 None
             },
-            FtmParameterFields::from_bytes(fields).asap(),
+            if FtmParameterFields::from_bytes(fields).asap() {
+                FtmAsap::AsSoonAsPossible
+            } else {
+                FtmAsap::AtPartialTsf
+            },
             FtmParameterFields::from_bytes(fields).ftms().get(),
             FtmFormatAndBandwidth::from_wire(
                 FtmParameterFields::from_bytes(fields).bandwidth().get(),
             )?,
-            u16::from_le_bytes([fields[7], fields[8]]),
+            BurstPeriod::new(parsed.burst_period()),
         )
     }
 }
@@ -328,7 +322,35 @@ impl FtmRequestParameters {
 pub enum FtmResponseStatus {
     Success,
     Incapable,
-    Failed { retry_after_seconds: u8 },
+    Failed { retry_after: RetryAfter },
+}
+
+/// The ASAP Capable subfield: whether the responding STA can start a burst
+/// as soon as possible (IEEE Std 802.11-2020, 9.4.2.167).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmAsapCapability {
+    Capable,
+    Incapable,
+}
+
+impl FtmAsapCapability {
+    const fn bit(self) -> bool {
+        matches!(self, Self::Capable)
+    }
+}
+
+/// The ASAP subfield: whether the first burst starts as soon as possible or
+/// at the partial TSF timer (IEEE Std 802.11-2020, 9.4.2.167).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FtmAsap {
+    AsSoonAsPossible,
+    AtPartialTsf,
+}
+
+impl FtmAsap {
+    const fn bit(self) -> bool {
+        matches!(self, Self::AsSoonAsPossible)
+    }
 }
 
 /// Negotiated parameters carried by the initial FTM Measurement frame.
@@ -337,13 +359,13 @@ pub struct FtmResponseParameters {
     pub status: FtmResponseStatus,
     pub number_of_bursts_exponent: u8,
     pub burst_duration: FtmBurstDuration,
-    pub min_delta_ftm_100us: u8,
+    pub min_delta_ftm: MinDeltaFtm,
     pub partial_tsf_timer: u16,
-    pub asap_capable: bool,
-    pub asap: bool,
+    pub asap_capable: FtmAsapCapability,
+    pub asap: FtmAsap,
     pub ftms_per_burst: u8,
     pub format_and_bandwidth: FtmFormatAndBandwidth,
-    pub burst_period_100ms: u16,
+    pub burst_period: BurstPeriod,
 }
 
 impl FtmResponseParameters {
@@ -354,8 +376,8 @@ impl FtmResponseParameters {
         let status = match (status_code, value) {
             (1, 0) => FtmResponseStatus::Success,
             (2, 0) => FtmResponseStatus::Incapable,
-            (3, retry_after_seconds) => FtmResponseStatus::Failed {
-                retry_after_seconds,
+            (3, seconds) => FtmResponseStatus::Failed {
+                retry_after: RetryAfter::new(seconds),
             },
             (0, _) => return Err(FtmParameterError::ReservedStatus),
             _ => return Err(FtmParameterError::ReservedBitsSet),
@@ -376,21 +398,30 @@ impl FtmResponseParameters {
             return Err(FtmParameterError::ResponseNoPreference);
         }
         let number_of_bursts_exponent = FtmParameterFields::from_bytes(fields).bursts().get();
-        let burst_period_100ms = u16::from_le_bytes([fields[7], fields[8]]);
-        if number_of_bursts_exponent == 0 && burst_period_100ms != 0 {
+        let parsed = FtmParameterFields::from_bytes(fields);
+        let burst_period = BurstPeriod::new(parsed.burst_period());
+        if number_of_bursts_exponent == 0 && burst_period != BurstPeriod::NONE {
             return Err(FtmParameterError::BurstPeriodReserved);
         }
         Ok(Self {
             status,
             number_of_bursts_exponent,
             burst_duration,
-            min_delta_ftm_100us: fields[2],
-            partial_tsf_timer: u16::from_le_bytes([fields[3], fields[4]]),
-            asap_capable: FtmParameterFields::from_bytes(fields).asap_capable(),
-            asap: FtmParameterFields::from_bytes(fields).asap(),
+            min_delta_ftm: MinDeltaFtm::new(parsed.min_delta()),
+            partial_tsf_timer: parsed.partial_tsf(),
+            asap_capable: if FtmParameterFields::from_bytes(fields).asap_capable() {
+                FtmAsapCapability::Capable
+            } else {
+                FtmAsapCapability::Incapable
+            },
+            asap: if FtmParameterFields::from_bytes(fields).asap() {
+                FtmAsap::AsSoonAsPossible
+            } else {
+                FtmAsap::AtPartialTsf
+            },
             ftms_per_burst: FtmParameterFields::from_bytes(fields).ftms().get(),
             format_and_bandwidth,
-            burst_period_100ms,
+            burst_period,
         })
     }
 
@@ -399,53 +430,36 @@ impl FtmResponseParameters {
             .ok_or(FtmParameterError::ValueOutOfRange)?;
         let ftms = oer_portable_wire::U8::new(self.ftms_per_burst)
             .ok_or(FtmParameterError::ValueOutOfRange)?;
-        let mut element = [0_u8; FTM_PARAMETERS_ELEMENT_LEN];
-        element[0] = FTM_PARAMETERS_ELEMENT_ID;
-        element[1] = FTM_PARAMETERS_FIELD_LEN as u8;
-        element[2] = match self.status {
-            FtmResponseStatus::Success => 1,
-            FtmResponseStatus::Incapable => 2,
-            FtmResponseStatus::Failed {
-                retry_after_seconds,
-            } => FtmParameterFields::from_bytes([3, 0, 0, 0, 0, 0, 0, 0, 0])
-                .with_retry(retry_after_seconds)
-                .map_err(|_| FtmParameterError::ValueOutOfRange)?
-                .to_bytes()[0],
+        let (status, retry) = match self.status {
+            FtmResponseStatus::Success => (1, 0),
+            FtmResponseStatus::Incapable => (2, 0),
+            FtmResponseStatus::Failed { retry_after } => (3, retry_after.seconds()),
         };
-        let mut fields = FtmParameterFields::from_bytes([0; 9]);
-        fields = fields.with_bursts(bursts);
-        fields = fields.with_duration(oer_portable_wire::U8::from_low_bits(
-            self.burst_duration.wire(),
-        ));
-        element[3] = fields.to_bytes()[1];
-        element[4] = self.min_delta_ftm_100us;
-        crate::encoding::write_array::<5, _, _>(
-            &mut element,
-            &self.partial_tsf_timer.to_le_bytes(),
-        );
-        fields = fields
-            .with_asap_capable(self.asap_capable)
-            .with_asap(self.asap);
-        fields = fields.with_ftms(ftms);
-        element[7] = fields.to_bytes()[5];
-        fields = fields.with_bandwidth(oer_portable_wire::U8::from_low_bits(
-            self.format_and_bandwidth.wire(),
-        ));
-        element[8] = fields.to_bytes()[6];
-        crate::encoding::write_array::<9, _, _>(
-            &mut element,
-            &self.burst_period_100ms.to_le_bytes(),
-        );
+        let fields = FtmParameterFields::from_bytes([0; 9])
+            .with_status(status)
+            .and_then(|fields| fields.with_retry(retry))
+            .map_err(|_| FtmParameterError::ValueOutOfRange)?
+            .with_min_delta(self.min_delta_ftm.units())
+            .with_bursts(bursts)
+            .with_duration(self.burst_duration.wire())
+            .with_partial_tsf(self.partial_tsf_timer)
+            .with_asap_capable(self.asap_capable.bit())
+            .with_asap(self.asap.bit())
+            .with_ftms(ftms)
+            .with_bandwidth(self.format_and_bandwidth.wire())
+            .with_burst_period(self.burst_period.units());
+        let element = parameters_element(fields);
         Self::decode_element(&element)?;
         Ok(element)
     }
 }
 
 fn parameter_fields(element: &[u8]) -> Result<[u8; FTM_PARAMETERS_FIELD_LEN], FtmParameterError> {
-    if element.first().copied() != Some(FTM_PARAMETERS_ELEMENT_ID) {
+    if element.first().copied().map(ElementId::new) != Some(ElementId::FTM_PARAMETERS) {
         return Err(FtmParameterError::WrongElementId);
     }
-    if element.get(1).copied() != Some(FTM_PARAMETERS_FIELD_LEN as u8)
+    if element.get(1).copied()
+        != Some(const { crate::encoding::octet::<FTM_PARAMETERS_FIELD_LEN>() })
         || element.len() != FTM_PARAMETERS_ELEMENT_LEN
     {
         return Err(FtmParameterError::WrongElementLength);
@@ -473,7 +487,7 @@ pub struct FtmRequest<'a> {
 impl<'a> FtmRequest<'a> {
     pub fn decode_body(body: &'a [u8]) -> Result<Self, FtmWireError> {
         let (&[_, _, trigger], information_elements) =
-            validate_prefix::<FTM_REQUEST_PREFIX_LEN>(body, FTM_REQUEST_PUBLIC_ACTION)?;
+            validate_prefix::<FTM_REQUEST_PREFIX_LEN>(body, PublicAction::FTM_REQUEST)?;
         let trigger = FtmTrigger::from_wire(trigger)?;
         let parameters =
             find_parameters(information_elements, FtmRequestParameters::decode_element)?;
@@ -505,9 +519,9 @@ pub fn encode_initial_request(
 ) -> [u8; FTM_INITIAL_REQUEST_BODY_LEN] {
     let mut output = [0; FTM_INITIAL_REQUEST_BODY_LEN];
     let [category, action, trigger, element @ ..] = &mut output;
-    *category = PUBLIC_ACTION_CATEGORY;
-    *action = FTM_REQUEST_PUBLIC_ACTION;
-    *trigger = FtmTrigger::StartOrContinue.wire();
+    *category = ActionCategory::PUBLIC.value();
+    *action = PublicAction::FTM_REQUEST.value();
+    *trigger = FtmTrigger::StartOrContinue.wire().get();
     *element = parameters.encode_element();
     output
 }
@@ -528,38 +542,38 @@ pub fn encode_initial_request(
 /// ```
 pub const fn encode_request_trigger(trigger: FtmTrigger) -> [u8; FTM_REQUEST_PREFIX_LEN] {
     [
-        PUBLIC_ACTION_CATEGORY,
-        FTM_REQUEST_PUBLIC_ACTION,
-        trigger.wire(),
+        ActionCategory::PUBLIC.value(),
+        PublicAction::FTM_REQUEST.value(),
+        trigger.wire().get(),
     ]
 }
 
 /// One 48-bit timestamp in the picosecond wire domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct FtmTimestampPs(u64);
+pub struct FtmTimestampPs(oer_portable_wire::U64<48>);
 
 impl FtmTimestampPs {
-    pub const ZERO: Self = Self(0);
+    pub const ZERO: Self = Self(oer_portable_wire::U64::ZERO);
 
     pub const fn new(value: u64) -> Result<Self, FtmWireError> {
-        if value <= FTM_TIMESTAMP_MASK {
-            Ok(Self(value))
-        } else {
-            Err(FtmWireError::TimestampOutOfRange)
+        match oer_portable_wire::U64::new(value) {
+            Some(value) => Ok(Self(value)),
+            None => Err(FtmWireError::TimestampOutOfRange),
         }
     }
 
     pub const fn get(self) -> u64 {
-        self.0
+        self.0.get()
     }
 
-    fn decode([b0, b1, b2, b3, b4, b5]: [u8; 6]) -> Self {
-        Self(u64::from_le_bytes([b0, b1, b2, b3, b4, b5, 0, 0]))
+    fn decode(octets: [u8; 6]) -> Self {
+        Self(FtmTimestampField::from_bytes(octets).picoseconds())
     }
 
     fn encode(self) -> [u8; 6] {
-        let [b0, b1, b2, b3, b4, b5, _, _] = self.0.to_le_bytes();
-        [b0, b1, b2, b3, b4, b5]
+        FtmTimestampField::from_bytes([0; 6])
+            .with_picoseconds(self.0)
+            .to_bytes()
     }
 }
 
@@ -576,8 +590,8 @@ pub struct FtmToaError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FtmMeasurementFields {
-    pub dialog_token: u8,
-    pub follow_up_dialog_token: u8,
+    pub dialog_token: DialogToken,
+    pub follow_up_dialog_token: DialogToken,
     pub tod: FtmTimestampPs,
     pub toa: FtmTimestampPs,
     pub tod_error: FtmTodError,
@@ -618,42 +632,33 @@ impl<'a> FtmMeasurement<'a> {
                 g1,
             ],
             information_elements,
-        ) = validate_prefix::<FTM_MEASUREMENT_PREFIX_LEN>(body, FTM_MEASUREMENT_PUBLIC_ACTION)?;
+        ) = validate_prefix::<FTM_MEASUREMENT_PREFIX_LEN>(body, PublicAction::FTM)?;
         let tod = FtmTimestampPs::decode([d0, d1, d2, d3, d4, d5]);
         let toa = FtmTimestampPs::decode([a0, a1, a2, a3, a4, a5]);
-        let tod_error_wire = u16::from_le_bytes([e0, e1]);
-        let toa_error_wire = u16::from_le_bytes([g0, g1]);
-        if FtmTimestampErrorFields::from_bytes(tod_error_wire.to_le_bytes()).reserved() != 0
-            || FtmTimestampErrorFields::from_bytes(toa_error_wire.to_le_bytes()).reserved() != 0
-            || FtmTimestampErrorFields::from_bytes(toa_error_wire.to_le_bytes()).not_continuous()
-        {
+        let tod_error = FtmTimestampErrorFields::from_bytes([e0, e1]);
+        let toa_error = FtmTimestampErrorFields::from_bytes([g0, g1]);
+        let no_error = FtmTimestampErrorFields::from_bytes([0; 2]);
+        if tod_error.reserved() != 0 || toa_error.reserved() != 0 || toa_error.not_continuous() {
             return Err(FtmWireError::ReservedTimestampErrorBits);
         }
         let fields = FtmMeasurementFields {
-            dialog_token,
-            follow_up_dialog_token,
+            dialog_token: DialogToken::new(dialog_token),
+            follow_up_dialog_token: DialogToken::new(follow_up_dialog_token),
             tod,
             toa,
             tod_error: FtmTodError {
-                max_error_exponent: FtmTimestampErrorFields::from_bytes(
-                    tod_error_wire.to_le_bytes(),
-                )
-                .exponent(),
-                not_continuous: FtmTimestampErrorFields::from_bytes(tod_error_wire.to_le_bytes())
-                    .not_continuous(),
+                max_error_exponent: tod_error.exponent(),
+                not_continuous: tod_error.not_continuous(),
             },
             toa_error: FtmToaError {
-                max_error_exponent: FtmTimestampErrorFields::from_bytes(
-                    toa_error_wire.to_le_bytes(),
-                )
-                .exponent(),
+                max_error_exponent: toa_error.exponent(),
             },
         };
-        if fields.follow_up_dialog_token == 0
+        if fields.follow_up_dialog_token == DialogToken::ZERO
             && (fields.tod != FtmTimestampPs::ZERO
                 || fields.toa != FtmTimestampPs::ZERO
-                || tod_error_wire != 0
-                || toa_error_wire != 0)
+                || tod_error != no_error
+                || toa_error != no_error)
         {
             return Err(FtmWireError::ReservedTimestampFields);
         }
@@ -676,7 +681,7 @@ pub fn encode_measurement(
     if fields.tod_error.max_error_exponent > 31 || fields.toa_error.max_error_exponent > 31 {
         return Err(FtmWireError::ReservedTimestampErrorBits);
     }
-    if fields.follow_up_dialog_token == 0
+    if fields.follow_up_dialog_token == DialogToken::ZERO
         && (fields.tod != FtmTimestampPs::ZERO
             || fields.toa != FtmTimestampPs::ZERO
             || fields.tod_error.max_error_exponent != 0
@@ -698,12 +703,15 @@ pub fn encode_measurement(
         .with_exponent(fields.tod_error.max_error_exponent)
         .map_err(|_| FtmWireError::ReservedTimestampErrorBits)?
         .to_bytes();
-    let [g0, g1] = u16::from(fields.toa_error.max_error_exponent).to_le_bytes();
+    let [g0, g1] = FtmTimestampErrorFields::from_bytes([0; 2])
+        .with_exponent(fields.toa_error.max_error_exponent)
+        .map_err(|_| FtmWireError::ReservedTimestampErrorBits)?
+        .to_bytes();
     *prefix = [
-        PUBLIC_ACTION_CATEGORY,
-        FTM_MEASUREMENT_PUBLIC_ACTION,
-        fields.dialog_token,
-        fields.follow_up_dialog_token,
+        ActionCategory::PUBLIC.value(),
+        PublicAction::FTM.value(),
+        fields.dialog_token.value(),
+        fields.follow_up_dialog_token.value(),
         d0,
         d1,
         d2,
@@ -733,7 +741,7 @@ pub fn encode_measurement(
 /// category and action code.
 fn validate_prefix<const N: usize>(
     body: &[u8],
-    action: u8,
+    action: PublicAction,
 ) -> Result<(&[u8; N], &[u8]), FtmWireError> {
     let mut reader = oer_portable_wire::Reader::new(body);
     let prefix = reader
@@ -742,10 +750,10 @@ fn validate_prefix<const N: usize>(
     let rest = reader.remaining();
     let (&category, tail) = prefix.split_first().ok_or(FtmWireError::BodyTooShort)?;
     let &public_action = tail.first().ok_or(FtmWireError::BodyTooShort)?;
-    if category != PUBLIC_ACTION_CATEGORY {
+    if ActionCategory::new(category) != ActionCategory::PUBLIC {
         return Err(FtmWireError::WrongCategory);
     }
-    if public_action != action {
+    if PublicAction::new(public_action) != action {
         return Err(FtmWireError::WrongPublicAction);
     }
     Ok((prefix, rest))
@@ -769,7 +777,7 @@ fn find_parameters<T>(
             .take(total)
             .map_err(|_| FtmWireError::MalformedInformationElement)?;
         let rest = whole.remaining();
-        if id == FTM_PARAMETERS_ELEMENT_ID {
+        if ElementId::new(id) == ElementId::FTM_PARAMETERS {
             if found.is_some() {
                 return Err(FtmWireError::DuplicateParametersElement);
             }
@@ -788,13 +796,43 @@ oer_portable_wire::bitfield! {
         pub status_reserved, with_status_reserved: bool = 7..8;
         pub bursts, with_bursts: (u8) = 8..12;
         pub duration, with_duration: (u8) = 12..16;
+        pub min_delta, with_min_delta: {u8} = 16..24;
+        pub partial_tsf, with_partial_tsf: {u16} = 24..40;
         pub no_partial_tsf, with_no_partial_tsf: bool = 40..41;
         pub asap_capable, with_asap_capable: bool = 41..42;
         pub asap, with_asap: bool = 42..43;
         pub ftms, with_ftms: (u8) = 43..48;
         pub bandwidth_reserved, with_bandwidth_reserved: u8 = 48..50;
         pub bandwidth, with_bandwidth: (u8) = 50..56;
+        pub burst_period, with_burst_period: {u16} = 56..72;
     }
+}
+oer_portable_wire::bitfield! {
+    /// A Time of Departure or Time of Arrival field: 48 bits, in
+    /// picoseconds.
+    /// SOURCE: IEEE Std 802.11-2020, 9.6.7.33 (Fine Timing Measurement
+    /// frame format).
+    pub struct FtmTimestampField[6] (little) {
+        pub picoseconds, with_picoseconds: (u64) = 0..48;
+    }
+}
+
+/// The FTM Parameters element holding `fields`.
+const fn parameters_element(fields: FtmParameterFields) -> [u8; FTM_PARAMETERS_ELEMENT_LEN] {
+    let [f0, f1, f2, f3, f4, f5, f6, f7, f8] = fields.to_bytes();
+    [
+        ElementId::FTM_PARAMETERS.value(),
+        const { crate::encoding::octet::<FTM_PARAMETERS_FIELD_LEN>() },
+        f0,
+        f1,
+        f2,
+        f3,
+        f4,
+        f5,
+        f6,
+        f7,
+        f8,
+    ]
 }
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.6.7.33 (Fine Timing Measurement frame).

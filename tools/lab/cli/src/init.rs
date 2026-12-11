@@ -31,10 +31,10 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
         )
         .into());
     }
-    let chips = Profile::all(root)?;
+    let chips = Profile::all(&oer_tools_os_durable::Host, root)?;
     // The LAB service asks each board's ROM, under stand maintenance: it
     // owns every board, also before the stand file names one.
-    let owner = oer_tools_lab_arbiter::owner::from_environment()?.to_string();
+    let owner = oer_tools_lab_client::owner::from_environment()?.to_string();
     let mut client = crate::service::client()?;
     client.acquire(
         oer_tools_lab_client::protocol::LeaseRequest {
@@ -42,7 +42,7 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
             work: String::from("stand init"),
             scenarios: Vec::new(),
             run: None,
-            claims: vec![oer_tools_lab_arbiter::claims::Claim::stand()],
+            claims: vec![oer_tools_lab_records::claims::Claim::stand()],
             maintenance: Some(format!("stand init by {owner}")),
             divisible: false,
         },
@@ -158,7 +158,7 @@ fn host_name() -> String {
         .unwrap_or_else(|| "stand".to_owned())
 }
 
-/// Write `text` to `path`, readable by its owner only.
+/// Write `text` to `path` plainly, readable by its owner only.
 pub(crate) fn write_private(path: &Path, text: &str) -> Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -174,6 +174,5 @@ pub(crate) fn write_private(path: &Path, text: &str) -> Result<()> {
     // A replaced file keeps the mode it had: hold it to 0600 too.
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     file.write_all(text.as_bytes())?;
-    file.sync_all()?;
     Ok(())
 }

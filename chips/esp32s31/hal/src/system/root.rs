@@ -21,10 +21,12 @@
 //! # }
 //! ```
 
+use core::mem::MaybeUninit;
 use oer_chips_esp32s31_pac::ownership::{
-    BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, ModemEtmPeripherals,
-    Partitions, SocPeripherals,
+    BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
+    SocPeripherals,
 };
+use oer_portable_memory::Occupied;
 
 use crate::{
     peripherals::{
@@ -39,19 +41,13 @@ use crate::{
         usb_serial_jtag::ConsoleRegisters,
         watchdog::{Mwdt0Registers, RwdtRegisters, SwdRegisters, WatchdogRegisters},
     },
-    power::{ChipClocks, PlatformClockBackend},
-    radio::bluetooth::{BluetoothControllerParts, BluetoothModemLpTimerParts, BluetoothPartition},
-    radio::domain::{
-        BluetoothClient, CoexAbsent, Ieee802154Client, RadioDomain, RadioDomainReleaseError,
-        WifiClient,
-    },
+    radio::domain::{CoexAbsent, RadioDomain, WifiMember},
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
-    radio::ieee802154::mac::Ieee802154Partition,
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, restore::PhyRouteState},
     system::boot::{
-        ActivePower, Brownout, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW, FlashRegisters,
-        LpFastClock, MmuWindow, PsramRegisters, Soc,
+        Brownout, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock,
+        MmuWindow, PsramRegisters, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -60,10 +56,27 @@ use crate::{
     },
 };
 
+/// Each hart's CLIC pending and enable bytes, in the static place every
+/// context of that hart stores them from: claimed with the root, once.
+type PendingPlace = (
+    (
+        oer_chips_esp32s31_pac::clic::ClicPending<0>,
+        oer_chips_esp32s31_pac::clic::ClicPending<1>,
+    ),
+    (
+        oer_chips_esp32s31_pac::clic::ClicEnables<0>,
+        oer_chips_esp32s31_pac::clic::ClicEnables<1>,
+    ),
+);
+
+static PENDING: static_cell::StaticCell<PendingPlace> = static_cell::StaticCell::new();
+
 /// The chip's reset root: every claimed part, once.
 #[must_use = "dropping the root permanently loses every register authority"]
 pub struct Root {
     partitions: Partitions,
+    /// The place of the pending bytes, claimed with the root.
+    pending: &'static mut core::mem::MaybeUninit<PendingPlace>,
 }
 
 mod adoption;
@@ -71,8 +84,14 @@ pub use adoption::{Hardware, PlatformParts, RuntimePort, RuntimeResources};
 
 impl Root {
     /// The root, the first time it is called in an image; `None` after.
+    /// The pending bytes' static place is claimed with it: the root's one
+    /// take holds both, so neither is asked for again.
     pub fn take() -> Option<Self> {
-        oer_chips_esp32s31_pac::take().map(|partitions| Self { partitions })
+        let pending = PENDING.try_uninit()?;
+        oer_chips_esp32s31_pac::take().map(|partitions| Self {
+            partitions,
+            pending,
+        })
     }
 
     /// Split the reset claim into bootstrap owners without installing the
@@ -141,7 +160,9 @@ impl Root {
                 pmu_boot_clock,
                 hp_alive_sys_pll_clock,
             ),
-            active_power: ActivePower::new(radio_phy.pmu_radio),
+            active_power: crate::power::active_power::ActivePower::new(
+                radio_phy.pmu_active_ck_power,
+            ),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
             psram: PsramRegisters::new(memspi2_psram, memspi3_psram, iomux_mspi_psram_pins),
             cache: CacheRegisters::new(cache_boot),
@@ -178,12 +199,12 @@ impl Root {
             pmu_wake: _,
             radio_phy,
             coexistence,
-            bluetooth,
-            bluetooth_modem_lp_timer,
-            bluetooth_interrupts,
+            bluetooth: _,
+            bluetooth_modem_lp_timer: _,
+            bluetooth_interrupts: _,
             shared_radio,
-            modem_etm,
-            ieee802154,
+            modem_etm: _,
+            ieee802154: _,
             boot,
             soc,
             analog_bus,
@@ -210,14 +231,23 @@ impl Root {
         let InterruptMatrixPeripherals {
             clic: [clic0, clic1],
             clic_observer: [clic_observer0, clic_observer1],
+            clic_pending,
+            clic_enables,
             interrupt_core0,
             interrupt_core0_observer,
             interrupt_core0_status,
             interrupt_core1_status,
         } = interrupt_matrix;
+        // Each hart's pending bytes in their static place, which every
+        // context of that hart reaches: hart 0's to its grant and to its
+        // pend lines, hart 1's to the launch permit (both, for hart 1).
+        let ((pending0, pending1), (enables0, enables1)) =
+            &*self.pending.write((clic_pending, clic_enables));
         let interrupt_matrix = crate::system::platform::interrupt_controller::MatrixParts {
             clic: clic0,
             clic_observer: clic_observer0,
+            clic_pending: pending0,
+            clic_enables: enables0,
             interrupt_core0,
             interrupt_core0_observer,
             interrupt_core0_status,
@@ -231,7 +261,6 @@ impl Root {
                 boot.hp_alive_sys_pll_clock,
             )),
             console: ConsoleRegisters::new(usb_serial_jtag),
-            clocks: adoption::ClockParts(chip_clocks),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
                 uart0: Uart0ClockRegisters::new(uart0_clock),
@@ -257,6 +286,7 @@ impl Root {
                     software_interrupt_3,
                 ),
                 interrupt_matrix,
+                pend_lines: crate::system::platform::PendLines::new(pending0),
                 efuse: EfuseRegisters::new(efuse),
                 entropy: EntropyRegisters::new(entropy, soc.lp_periclkrst_rng_init),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
@@ -265,6 +295,8 @@ impl Root {
                     secondary_launch,
                     clic1,
                     clic_observer1,
+                    pending1,
+                    enables1,
                 ),
                 wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
                 radio: RadioHardware::new(RadioPartitions::compose(RadioParts {
@@ -274,13 +306,9 @@ impl Root {
                     mac_local_time,
                     radio_phy,
                     coexistence,
-                    bluetooth,
-                    bluetooth_modem_lp_timer,
-                    bluetooth_interrupts,
                     shared_radio,
-                    modem_etm,
-                    ieee802154,
                     analog_bus,
+                    chip_clocks,
                 })),
             },
         }
@@ -312,7 +340,7 @@ pub struct Bootstrap {
     /// Explicit LP-fast root selection, before any LP consumer starts.
     pub lp_fast_clock: LpFastClock,
     /// The PLLs' active-state power.
-    pub active_power: ActivePower,
+    pub active_power: crate::power::active_power::ActivePower<crate::power::active_power::Plls>,
     /// The PSRAM controllers, command port, pads and MMU.
     pub psram: PsramRegisters,
     /// The L1 cache's fetch suspension and sync engine.
@@ -331,21 +359,15 @@ struct RadioParts {
     mac_local_time: MacLocalTimePeripherals,
     radio_phy: oer_chips_esp32s31_pac::ownership::RadioPhyPeripherals,
     coexistence: oer_chips_esp32s31_pac::ownership::CoexistencePeripherals,
-    bluetooth: oer_chips_esp32s31_pac::ownership::BluetoothControllerPeripherals,
-    bluetooth_modem_lp_timer: oer_chips_esp32s31_pac::ownership::BluetoothModemLpTimerPeripherals,
-    bluetooth_interrupts: oer_chips_esp32s31_pac::ownership::BluetoothInterruptPeripherals,
     shared_radio: oer_chips_esp32s31_pac::ownership::SharedRadioPeripherals,
-    modem_etm: ModemEtmPeripherals,
-    ieee802154: oer_chips_esp32s31_pac::ownership::Ieee802154Peripherals,
     analog_bus: oer_chips_esp32s31_pac::ownership::AnalogBusPeripherals,
+    chip_clocks: oer_chips_esp32s31_pac::ownership::ChipClockPeripherals,
 }
 
 /// The radio's owners: the shared radio owner and the protocol partitions.
 pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
-    pub(crate) bluetooth: BluetoothPartition,
-    pub(crate) ieee802154: Ieee802154RadioPartition,
 }
 
 impl RadioPartitions {
@@ -372,44 +394,22 @@ impl RadioPartitions {
             mac_local_time,
             radio_phy,
             coexistence,
-            bluetooth,
-            bluetooth_modem_lp_timer,
-            bluetooth_interrupts,
             shared_radio,
-            modem_etm,
-            ieee802154,
             analog_bus,
+            chip_clocks,
         } = parts;
-        let ModemEtmPeripherals {
-            modem_etm_ieee802154,
-            modem_etm_bluetooth_phy,
-            modem_etm_bluetooth,
-        } = modem_etm;
         let local_time = MacLocalTime::new(mac_local_time);
-        let (shared, rx_info) = SharedRadioRegisters::new(
+        let shared = SharedRadioRegisters::new(
             RadioPhyRegisters::new(radio_phy, analog_bus, local_time),
             coexistence,
             shared_radio,
+            chip_clocks,
         );
         Self {
             shared,
             wifi: WifiPartition {
                 mac: WifiMacPartition::new(wifi_mac, wifi_mac_interface, local_time),
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
-            },
-            bluetooth: BluetoothPartition {
-                controller: BluetoothControllerParts {
-                    controller: bluetooth,
-                    phy_etm: modem_etm_bluetooth_phy,
-                },
-                modem_lp_timer: BluetoothModemLpTimerParts {
-                    timer: bluetooth_modem_lp_timer,
-                    etm: modem_etm_bluetooth,
-                },
-                interrupts: bluetooth_interrupts,
-            },
-            ieee802154: Ieee802154RadioPartition {
-                mac: Ieee802154Partition::new(ieee802154, modem_etm_ieee802154, rx_info),
             },
         }
     }
@@ -422,12 +422,14 @@ impl RadioPartitions {
 /// every partition and the domain have been reunited. Protocol-specific
 /// cached state is deliberately not retained in this neutral owner.
 ///
-/// ```compile_fail
-/// use oer_chips_esp32s31_hal::system::root::RadioHardware;
+/// ```compile_fail,E0382
+/// use core::mem::MaybeUninit;
+/// use oer_chips_esp32s31_hal::{radio::domain::RadioDomain, system::root::RadioHardware};
 ///
-/// # fn split_twice<B: oer_chips_esp32s31_hal::power::PlatformClockBackend>(hardware: RadioHardware, identity: oer_chips_esp32s31_hal::radio::domain::transaction::PhyIdentity) {
-/// let _first = hardware.split::<B, _>((), identity);
-/// let _second = hardware.split::<B, _>((), identity);
+/// # fn split_twice(hardware: RadioHardware) {
+/// let (mut first, mut second) = (MaybeUninit::<RadioDomain>::uninit(), MaybeUninit::<RadioDomain>::uninit());
+/// let _first = hardware.split(&mut first);
+/// let _second = hardware.split(&mut second);
 /// # }
 /// ```
 #[must_use = "dropping the radio root permanently loses the unique hardware capability"]
@@ -437,6 +439,28 @@ pub struct RadioHardware {
 }
 
 impl RadioHardware {
+    /// The radio's power, clock and reset words and the modem bus, as the
+    /// domain observes them ([`RadioDomain::observe_power`]), before the
+    /// split. Writes nothing.
+    pub fn observe_power(
+        &self,
+    ) -> (
+        crate::radio::phy::power_words::RadioPowerWords,
+        crate::radio::phy::power_words::ModemBus<'_>,
+    ) {
+        self.partitions.shared.radio_phy().observe_power()
+    }
+
+    /// The platform clock words, as the domain observes them
+    /// ([`RadioDomain::observe_platform_clocks`]), before the split. Writes
+    /// nothing.
+    pub fn observe_platform_clocks(
+        &self,
+        bus: &crate::radio::phy::power_words::ModemBus<'_>,
+    ) -> crate::power::ChipClockWords {
+        self.partitions.shared.platform.observe(bus)
+    }
+
     fn new(partitions: RadioPartitions) -> Self {
         Self {
             partitions,
@@ -449,7 +473,7 @@ impl RadioHardware {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn for_host_test() -> Self {
-        #[allow(
+        #[expect(
             unsafe_code,
             clippy::disallowed_methods,
             reason = "a host-test root claims the typed blocks of its fictitious chip"
@@ -474,13 +498,9 @@ impl RadioHardware {
             mac_local_time,
             radio_phy,
             coexistence,
-            bluetooth,
-            bluetooth_modem_lp_timer,
-            bluetooth_interrupts,
             shared_radio,
-            modem_etm,
-            ieee802154,
             analog_bus,
+            chip_clocks,
             ..
         } = partitions;
         Self::new(RadioPartitions::compose(RadioParts {
@@ -490,13 +510,9 @@ impl RadioHardware {
             mac_local_time,
             radio_phy,
             coexistence,
-            bluetooth,
-            bluetooth_modem_lp_timer,
-            bluetooth_interrupts,
             shared_radio,
-            modem_etm,
-            ieee802154,
             analog_bus,
+            chip_clocks,
         }))
     }
 
@@ -535,23 +551,6 @@ impl WifiPartition {
     }
 }
 
-/// The IEEE 802.15.4 MAC's partition with its event-task matrix channels
-/// and the shared baseband's RSSI word, taken from a concurrent split.
-#[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct Ieee802154RadioPartition {
-    mac: Ieee802154Partition,
-}
-
-impl Ieee802154RadioPartition {
-    pub(crate) fn into_mac(self) -> Ieee802154Partition {
-        self.mac
-    }
-
-    pub(crate) const fn from_mac(mac: Ieee802154Partition) -> Self {
-        Self { mac }
-    }
-}
-
 /// Protocol partitions of a split radio root.
 ///
 /// Each field can move to its own protocol driver; the shared radio stays in
@@ -560,250 +559,73 @@ impl Ieee802154RadioPartition {
 /// it returns with the partition when the split reunites.
 pub struct ProtocolPartitions {
     pub wifi: WifiPartition,
-    pub wifi_coex: CoexAbsent<WifiClient>,
-    pub bluetooth: BluetoothPartition,
-    pub bluetooth_coex: CoexAbsent<BluetoothClient>,
-    pub ieee802154: Ieee802154RadioPartition,
-    pub ieee802154_coex: CoexAbsent<Ieee802154Client>,
+    pub wifi_coex: CoexAbsent<WifiMember>,
+    /// The right to the PHY's one state place, and to hold the PHY's
+    /// modem clocks.
+    pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
 }
 
-/// Why a split cannot become the neutral root again.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReunionError {
-    Shared(RadioDomainReleaseError),
-}
-
-/// Rejected reunion returning both unchanged owners.
-#[must_use = "a rejected reunion still owns the domain and every partition"]
-pub struct ReunionFailure<B: PlatformClockBackend, T = ()> {
-    shared: RadioDomain<B, T>,
-    partitions: ProtocolPartitions,
-    error: ReunionError,
-}
-
-impl<B: PlatformClockBackend, T> ReunionFailure<B, T> {
-    pub const fn error(&self) -> ReunionError {
-        self.error
-    }
-
-    pub fn into_parts(self) -> (RadioDomain<B, T>, ProtocolPartitions) {
-        (self.shared, self.partitions)
-    }
-}
-
-/// Refused split, retaining the exact hardware, attachment and PHY identity.
-#[must_use = "a refused split retains all input owners"]
-pub struct RadioSplitFailure<T> {
-    hardware: RadioHardware,
-    attachment: T,
-    identity: crate::radio::domain::transaction::PhyIdentity,
-    error: oer_chips_family_radio_modem_clock::IdentityExhausted,
-}
-
-impl<T> core::fmt::Debug for RadioSplitFailure<T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("RadioSplitFailure")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<T> RadioSplitFailure<T> {
-    pub const fn error(&self) -> oer_chips_family_radio_modem_clock::IdentityExhausted {
-        self.error
-    }
-
-    pub fn into_parts(
-        self,
-    ) -> (
-        RadioHardware,
-        T,
-        crate::radio::domain::transaction::PhyIdentity,
-    ) {
-        (self.hardware, self.attachment, self.identity)
-    }
-
-    /// Observation for the image's existing PHY fault reporter. No reset or MMIO occurs here.
-    pub const fn fault(&self) -> crate::radio::domain::transaction::Fault {
-        crate::radio::domain::transaction::Fault {
-            reason: crate::radio::domain::transaction::FaultReason::ModemClockIdentityExhausted,
-            registration: None,
-        }
-    }
+/// A test's place for a split's domain, its own memory for the test's
+/// length and after.
+#[cfg(test)]
+pub(crate) fn host_place<T>() -> &'static mut MaybeUninit<T> {
+    std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()))
 }
 
 impl RadioHardware {
-    /// Split the root for concurrently running protocols. This performs no
-    /// MMIO.
+    /// Split the root for concurrently running protocols into `place`. This
+    /// performs no MMIO.
     ///
-    /// The shared radio partitions and the shared PHY state go to the
-    /// returned [`RadioDomain`], and every protocol partition to
+    /// The shared radio partitions and the shared PHY state are built in
+    /// the place its owner gives, as the [`RadioDomain`] the returned
+    /// handle reaches, and every protocol partition goes to
     /// [`ProtocolPartitions`]. The two are separate owners, so a protocol
     /// driver takes its partition while the radio system owns the domain.
     ///
-    /// `B` is the platform clock backend shared by every provider used with
-    /// this domain.
-    ///
-    /// `attachment` is the upper layer's state kept with the domain, such
-    /// as the PHY layer's registered domain slot.
-    ///
-    /// # Errors
-    ///
-    /// Identity exhaustion returns every input owner before any split or MMIO.
-    pub fn split<B: PlatformClockBackend, T>(
+    /// It cannot refuse.
+    pub fn split<'d>(
         self,
-        attachment: T,
-        identity: crate::radio::domain::transaction::PhyIdentity,
-    ) -> Result<(RadioDomain<B, T>, ProtocolPartitions), RadioSplitFailure<T>> {
-        self.split_with_clock_identity(
-            attachment,
-            identity,
-            crate::power::clock::ModemClockPlannerIdentity::new(),
-        )
-    }
-
-    fn split_with_clock_identity<B: PlatformClockBackend, T>(
-        self,
-        attachment: T,
-        identity: crate::radio::domain::transaction::PhyIdentity,
-        clock_identity: Result<
-            crate::power::clock::ModemClockPlannerIdentity,
-            oer_chips_family_radio_modem_clock::IdentityExhausted,
-        >,
-    ) -> Result<(RadioDomain<B, T>, ProtocolPartitions), RadioSplitFailure<T>> {
-        let clock_identity = match clock_identity {
-            Ok(identity) => identity,
-            Err(error) => {
-                return Err(RadioSplitFailure {
-                    hardware: self,
-                    attachment,
-                    identity,
-                    error,
-                });
-            }
-        };
-        let RadioPartitions {
-            shared,
-            wifi,
-            bluetooth,
-            ieee802154,
-        } = self.partitions;
-        Ok((
-            RadioDomain::new(
-                shared,
-                PhyRouteState::new(self.phy_registration),
-                attachment,
-                identity,
-                clock_identity,
+        place: &'d mut MaybeUninit<RadioDomain>,
+    ) -> (Occupied<'d, RadioDomain>, ProtocolPartitions) {
+        let RadioPartitions { shared, wifi } = self.partitions;
+        (
+            Occupied::fill(
+                place,
+                RadioDomain::new(shared, PhyRouteState::new(self.phy_registration)),
             ),
             ProtocolPartitions {
                 wifi,
-                bluetooth,
-                ieee802154,
                 wifi_coex: CoexAbsent::issued(),
-                bluetooth_coex: CoexAbsent::issued(),
-                ieee802154_coex: CoexAbsent::issued(),
+                phy: crate::radio::domain::PhyStateRight::issued(),
             },
-        ))
+        )
     }
 
-    /// Reunite a split into the neutral root. This performs no MMIO.
+    /// Reunite a split into the neutral root, emptying the domain's place.
+    /// This performs no MMIO and cannot refuse: the PHY's right comes back
+    /// only from the PHY's take-down, which ended every restore obligation
+    /// and the grant-protect request.
     ///
     /// Leaving retires the PHY registration, as every route return does.
-    ///
-    /// # Errors
-    ///
-    /// Returns both owners while a client holds common power or a PHY
-    /// calibration still owns a restore obligation.
-    #[allow(
-        clippy::result_large_err,
-        reason = "rejection returns the domain and every partition without allocation"
-    )]
-    pub fn reunite<B: PlatformClockBackend, T>(
-        shared: RadioDomain<B, T>,
-        partitions: ProtocolPartitions,
-    ) -> Result<(Self, T), ReunionFailure<B, T>> {
-        let (registers, phy, attachment) = match shared.into_parts() {
-            Ok(parts) => parts,
-            Err((shared, error)) => {
-                return Err(ReunionFailure {
-                    shared,
-                    partitions,
-                    error: ReunionError::Shared(error),
-                });
-            }
-        };
+    pub fn reunite(shared: Occupied<'_, RadioDomain>, partitions: ProtocolPartitions) -> Self {
+        // The domain leaves its place by value once, at the reunion: what
+        // it held becomes the root's again.
+        let (domain, _place) = shared.vacate();
+        let (registers, phy) = domain.into_released_parts();
         let ProtocolPartitions {
             wifi,
             wifi_coex: _,
-            bluetooth,
-            bluetooth_coex: _,
-            ieee802154,
-            ieee802154_coex: _,
+            phy: right,
         } = partitions;
-        Ok((
-            Self::returned(
-                RadioPartitions {
-                    shared: registers,
-                    wifi,
-                    bluetooth,
-                    ieee802154,
-                },
-                phy,
-            ),
-            attachment,
-        ))
+        right.returned();
+        Self::returned(
+            RadioPartitions {
+                shared: registers,
+                wifi,
+            },
+            phy,
+        )
     }
-}
-
-/// Why a cold protocol route cannot release the neutral radio root.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RadioPhyReleaseError {
-    /// TX-DC PWDET still owns fields that must be restored in this route.
-    TxDcPwdetRestorePending,
-    /// TX-IQ still owns a tone-control image that must be restored.
-    TxIqToneControlRestorePending,
-    /// RX-DCO still owns one or both nested control-field snapshots.
-    RxDcoControlRestorePending,
-    /// Bluetooth TX-power calibration still owns analog-control snapshots.
-    BluetoothTxPowerControlRestorePending,
-    /// The route still owns TSENS/SAR-I2C, or an acquisition failed mid-reset.
-    TemperatureResourcesHeld,
-    /// A route-owned cold-power field did not return to its captured baseline.
-    WifiPowerRestore(WifiPowerRestoreCheckpoint),
-}
-
-/// Exact stage whose route-owned cold-power baseline could not be restored.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WifiPowerRestoreCheckpoint {
-    /// Modem syscon clocks and resets did not read back.
-    ModemSyscon,
-    /// The upstream PLL-source fields did not read back.
-    ModemSourceClocks,
-    /// The modem register bus clock did not read back.
-    ModemRegisterBusClock,
-}
-
-/// Reject release while a PHY calibration still owns a restore obligation.
-pub(crate) fn check_phy_restore_complete(
-    restore: &PhyRouteState,
-) -> Result<(), RadioPhyReleaseError> {
-    if restore.txdc_pending() {
-        return Err(RadioPhyReleaseError::TxDcPwdetRestorePending);
-    }
-    if restore.txiq_pending() {
-        return Err(RadioPhyReleaseError::TxIqToneControlRestorePending);
-    }
-    if restore.rx_dco_pending() {
-        return Err(RadioPhyReleaseError::RxDcoControlRestorePending);
-    }
-    if restore.bluetooth_tx_power_control_pending() {
-        return Err(RadioPhyReleaseError::BluetoothTxPowerControlRestorePending);
-    }
-    if restore.temperature_blocks_release() {
-        return Err(RadioPhyReleaseError::TemperatureResourcesHeld);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

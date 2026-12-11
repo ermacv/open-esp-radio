@@ -48,7 +48,7 @@ pub struct PendingGroupM1 {
 impl PendingM3 {
     /// The replay counter authenticated with this frame's MIC.
     pub fn replay_counter(&self) -> u64 {
-        self.request.replay_counter()
+        self.request.replay_counter().get()
     }
 
     /// Return the original verified EAPOL frame with no installation effect.
@@ -60,7 +60,7 @@ impl PendingM3 {
 impl PendingGroupM1 {
     /// The replay counter authenticated with this frame's MIC.
     pub fn replay_counter(&self) -> u64 {
-        self.request.replay_counter()
+        self.request.replay_counter().get()
     }
 
     /// Return the original verified EAPOL frame with no installation effect.
@@ -105,10 +105,10 @@ impl DeferredEapol {
         }
     }
 
-    pub(super) fn message3(
+    pub(super) fn message3<S>(
         self,
         incoming: PendingM3,
-    ) -> (Self, Result<(), RsnConnectedSupplicantError>) {
+    ) -> (Self, Result<(), RsnConnectedSupplicantError<S>>) {
         match self {
             Self::Message3(ref held)
             | Self::Both {
@@ -127,10 +127,10 @@ impl DeferredEapol {
         }
     }
 
-    pub(super) fn group(
+    pub(super) fn group<S>(
         self,
         incoming: PendingGroupM1,
-    ) -> (Self, Result<(), RsnConnectedSupplicantError>) {
+    ) -> (Self, Result<(), RsnConnectedSupplicantError<S>>) {
         match self {
             Self::GroupMessage1(ref held)
             | Self::Both {

@@ -12,7 +12,8 @@ use super::{
     MainWatchdogRegisters, MicrosecondTick, Microseconds, ResetLength, RtcStageAction, RtcWatchdog,
     RtcWatchdogArm, RtcWatchdogRegisters, StoppedMainWatchdog, SuperWatchdog,
     SuperWatchdogRegisters, WRITE_KEY, WriteProtected,
-    deadline::{DeadlineBudget, DeadlineError, DeadlineWatchdog},
+    deadline::DeadlineWatchdog,
+    policy::{DeadlineBudget, DeadlineError},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -393,21 +394,22 @@ fn the_armed_rtc_watchdog_is_fed_every_period_while_its_task_is_polled() {
 
 #[test]
 fn cancellation_and_forgetting_never_disarm_a_platform_reset_lease() {
-    for forget in [false, true] {
-        let log = Log::default();
-        let clock = VirtualClock::<1>::new();
-        let lease = DeadlineWatchdog::new(owned(&log), &clock)
-            .arm(budget(100))
-            .unwrap();
-        assert_eq!(log.take(), ARM);
-        if forget {
-            core::mem::forget(lease);
-        } else {
-            drop(lease);
-        }
-        clock.advance(Duration::from_micros(100)).unwrap();
-        assert!(log.take().is_empty(), "abandonment never writes or disarms");
-    }
+    let log = Log::default();
+    let clock = VirtualClock::<1>::new();
+    let lease = DeadlineWatchdog::new(owned(&log), &clock)
+        .arm(budget(100))
+        .unwrap();
+    assert_eq!(log.take(), ARM);
+    // The lease has no destructor: letting it go and forgetting it are the
+    // same, and neither runs any code.
+    assert!(no_destructor(&lease));
+    clock.advance(Duration::from_micros(100)).unwrap();
+    assert!(log.take().is_empty(), "abandonment never writes or disarms");
+}
+
+/// Whether letting a value of `T` go runs no code.
+fn no_destructor<T>(_: &T) -> bool {
+    !core::mem::needs_drop::<T>()
 }
 
 #[test]
@@ -431,10 +433,9 @@ fn a_platform_reset_lease_retains_the_original_budget_and_refuses_late_completio
 fn an_unrepresentable_deadline_returns_the_platform_owner_without_programming_reset() {
     let log = Log::default();
     let clock = VirtualClock::<1>::starting_at(oer_portable_time::Instant::from_micros(u64::MAX));
-    let (owner, error) = DeadlineWatchdog::new(owned(&log), &clock)
+    let (_owner, error) = DeadlineWatchdog::new(owned(&log), &clock)
         .arm(budget(100))
         .unwrap_err();
     assert_eq!(error, DeadlineError::TimelineExhausted);
-    drop(owner);
     assert!(log.take().is_empty());
 }

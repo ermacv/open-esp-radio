@@ -1,6 +1,6 @@
 use super::*;
 
-/// The crates a chip's PHY may call into, as the gate passes them.
+/// The crates a chip's PHY may call into, as `phy-archive --source` names them.
 fn sources() -> Vec<String> {
     ["oer_chip_a_hal", "oer_chip_a_pac", "oer_chip_a_pac_raw"]
         .map(String::from)
@@ -105,8 +105,61 @@ fn an_elf_without_a_symbol_table_cannot_hide_external_references() {
     elf[20..24].copy_from_slice(&1u32.to_le_bytes());
     elf[52..54].copy_from_slice(&64u16.to_le_bytes());
     elf[58..60].copy_from_slice(&64u16.to_le_bytes());
+    let Ok(elf) = oer_tools_analysis_elf::Elf::parse(&elf) else {
+        panic!("a stripped relocatable header parses");
+    };
     let error = elf_symbols(&elf, &mut Symbols::default(), true)
         .unwrap_err()
         .to_string();
     assert!(error.contains("no symbol table"), "{error}");
+}
+
+/// A member named `member` that is no ELF object, for `reason`.
+fn not_object(member: &str, reason: Reason<'static>) -> NotObject<'static> {
+    NotObject {
+        index: 3,
+        member: member.to_owned(),
+        reason,
+    }
+}
+
+/// An `elf` error, as a malformed or unreadable member carries one.
+fn error() -> oer_tools_analysis_elf::Error {
+    oer_tools_analysis_elf::Elf::parse(b"not ELF")
+        .err()
+        .unwrap()
+}
+
+#[test]
+fn a_bitcode_member_goes_to_llvm_nm() {
+    let data: &[u8] = b"BC\xc0\xde";
+    assert_eq!(
+        bitcode(&not_object("phy.bc", Reason::Bitcode(data))),
+        Ok(data)
+    );
+}
+
+#[test]
+fn every_other_member_that_is_no_object_is_refused_by_name() {
+    for reason in [
+        Reason::NotElf,
+        Reason::Thin,
+        Reason::Malformed(error()),
+        Reason::Unreadable(error()),
+    ] {
+        let why = reason.to_string();
+        let refusal = bitcode(&not_object("phy.o", reason)).unwrap_err();
+        assert!(refusal.contains("phy.o: "), "{refusal}");
+        assert!(refusal.contains(&why), "{refusal}");
+        assert!(
+            refusal.ends_with("no symbols were assumed absent"),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn rust_metadata_members_need_no_symbol_table() {
+    assert!(is_metadata("lib.rmeta") && is_metadata("lib.rmeta-link"));
+    assert!(!is_metadata("phy-0123.phy.o"));
 }

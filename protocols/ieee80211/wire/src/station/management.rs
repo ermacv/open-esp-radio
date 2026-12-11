@@ -1,9 +1,16 @@
 //! Station authentication, disconnect, deauthentication and action frame
 //! codecs.
 
-use crate::frame::FrameControlFields;
+use crate::frame::{FrameControlFields, ManagementSubtype};
+use crate::management::{AuthenticationAlgorithm, AuthenticationTransaction};
+use crate::status::{ReasonCode, StatusCode};
+use oer_protocols_ieee802_wire::Eui48;
 
-use super::*;
+use super::{
+    ACTION_FRAME_CONTROL, CCMP_HEADER_LEN, DEAUTHENTICATION_FRAME_CONTROL,
+    OPEN_AUTHENTICATION_FRAME_CONTROL, SequenceNumber, StationFrameError, management_header,
+    split_received_management,
+};
 use crate::address::{Bssid, OwnAddress};
 
 /// An Open System request distinguishes the transmitter from the BSS.
@@ -38,7 +45,6 @@ pub struct OpenAuthenticationRequest {
 
 impl OpenAuthenticationRequest {
     pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
-        validate_peer(self.bssid.get())?;
         let header = management_header(
             OPEN_AUTHENTICATION_FRAME_CONTROL,
             self.bssid.get(),
@@ -48,9 +54,12 @@ impl OpenAuthenticationRequest {
         );
         crate::encoding::FrameParts([
             header.as_slice(),
-            &OPEN_SYSTEM_ALGORITHM.to_le_bytes(),
-            &OPEN_SYSTEM_REQUEST_SEQUENCE.to_le_bytes(),
-            &0_u16.to_le_bytes(),
+            &crate::management::AuthenticationFields::of(
+                AuthenticationAlgorithm::OPEN_SYSTEM,
+                AuthenticationTransaction::OPEN_REQUEST,
+                StatusCode::SUCCESS,
+            )
+            .to_bytes(),
         ])
         .write(output)
         .map_err(|required| StationFrameError::OutputTooSmall { required })
@@ -59,7 +68,7 @@ impl OpenAuthenticationRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OpenAuthenticationResponse {
-    pub status_code: u16,
+    pub status_code: StatusCode,
 }
 
 /// Management transition by which the selected AP ends the STA relationship.
@@ -72,7 +81,7 @@ pub enum StaDisconnectKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaDisconnect {
     pub kind: StaDisconnectKind,
-    pub reason_code: u16,
+    pub reason_code: ReasonCode,
 }
 
 /// Management subtype of a frame this station originates after association.
@@ -87,7 +96,7 @@ pub enum StaManagementSubtype {
 }
 
 impl StaManagementSubtype {
-    const fn frame_control(self) -> u16 {
+    const fn frame_control(self) -> FrameControlFields {
         match self {
             Self::Action => ACTION_FRAME_CONTROL,
             Self::Deauthentication => DEAUTHENTICATION_FRAME_CONTROL,
@@ -116,7 +125,6 @@ pub struct StaManagementFrame<'a> {
 
 impl StaManagementFrame<'_> {
     pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
-        validate_peer(self.bssid.get())?;
         let header = management_header(
             self.subtype.frame_control(),
             self.bssid.get(),
@@ -150,11 +158,8 @@ pub struct StaProtectedManagementFrame<'a> {
 
 impl StaProtectedManagementFrame<'_> {
     pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
-        validate_peer(self.bssid.get())?;
         let header = management_header(
-            FrameControlFields::from_raw(self.subtype.frame_control())
-                .with_protected(true)
-                .raw(),
+            self.subtype.frame_control().with_protected(true),
             self.bssid.get(),
             self.source.get(),
             self.bssid.get(),
@@ -166,27 +171,19 @@ impl StaProtectedManagementFrame<'_> {
     }
 }
 
-/// SAE authentication algorithm number.
-pub const SAE_AUTHENTICATION_ALGORITHM: u16 = 3;
-/// SAE Commit authentication transaction.
-pub const SAE_COMMIT_TRANSACTION: u16 = 1;
-/// SAE Confirm authentication transaction.
-pub const SAE_CONFIRM_TRANSACTION: u16 = 2;
-
 /// One SAE Authentication frame this station sends: a Commit or a Confirm.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SaeAuthenticationFrame<'a> {
     pub source: OwnAddress,
     pub bssid: Bssid,
     pub sequence_number: SequenceNumber,
-    pub transaction: u16,
-    pub status_code: u16,
+    pub transaction: AuthenticationTransaction,
+    pub status_code: StatusCode,
     pub body: &'a [u8],
 }
 
 impl SaeAuthenticationFrame<'_> {
     pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
-        validate_peer(self.bssid.get())?;
         let header = management_header(
             OPEN_AUTHENTICATION_FRAME_CONTROL,
             self.bssid.get(),
@@ -196,9 +193,12 @@ impl SaeAuthenticationFrame<'_> {
         );
         crate::encoding::FrameParts([
             header.as_slice(),
-            &SAE_AUTHENTICATION_ALGORITHM.to_le_bytes(),
-            &self.transaction.to_le_bytes(),
-            &self.status_code.to_le_bytes(),
+            &crate::management::AuthenticationFields::of(
+                AuthenticationAlgorithm::SAE,
+                self.transaction,
+                self.status_code,
+            )
+            .to_bytes(),
             self.body,
         ])
         .write(output)
@@ -209,33 +209,28 @@ impl SaeAuthenticationFrame<'_> {
 /// One SAE Authentication frame the selected access point sent this station.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SaeAuthentication<'a> {
-    pub transaction: u16,
-    pub status_code: u16,
+    pub transaction: AuthenticationTransaction,
+    pub status_code: StatusCode,
     pub body: &'a [u8],
 }
 
 /// Parse an SAE Authentication frame addressed to this station and BSSID;
 /// `None` for any other frame.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn parse_sae_authentication(
     frame: &[u8],
-    local: [u8; 6],
-    bssid: [u8; 6],
+    local: Eui48,
+    bssid: Eui48,
 ) -> Option<SaeAuthentication<'_>> {
-    let (header, [algorithm, transaction, status_code], body) = split_received_management(frame)?;
-    if FrameControlFields::from_bytes(header.frame_control.to_le_bytes()).type_and_subtype()
-        != FrameControlFields::from_raw(OPEN_AUTHENTICATION_FRAME_CONTROL).type_and_subtype()
+    let (header, fixed, body) = split_received_management(frame)?;
+    let fixed = crate::management::AuthenticationFields::from_bytes(fixed);
+    let (algorithm, transaction, status_code) =
+        (fixed.algorithm(), fixed.transaction(), fixed.status_code());
+    if header.frame_control.type_and_subtype()
+        != OPEN_AUTHENTICATION_FRAME_CONTROL.type_and_subtype()
         || header.receiver != local
         || header.transmitter != bssid
         || header.bssid != bssid
-        || algorithm != SAE_AUTHENTICATION_ALGORITHM
+        || algorithm != AuthenticationAlgorithm::SAE
     {
         return None;
     }
@@ -251,27 +246,22 @@ pub fn parse_sae_authentication(
 /// `None` means that the frame is valid input but belongs to another
 /// management exchange. This lets an RX loop ignore beacons and other peers
 /// without treating them as protocol errors.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn parse_open_authentication_response(
     frame: &[u8],
-    local: [u8; 6],
-    bssid: [u8; 6],
+    local: Eui48,
+    bssid: Eui48,
 ) -> Option<OpenAuthenticationResponse> {
-    let (header, [algorithm, transaction, status_code], _) = split_received_management(frame)?;
-    if FrameControlFields::from_bytes(header.frame_control.to_le_bytes()).type_and_subtype()
-        != FrameControlFields::from_raw(OPEN_AUTHENTICATION_FRAME_CONTROL).type_and_subtype()
+    let (header, fixed, _) = split_received_management(frame)?;
+    let fixed = crate::management::AuthenticationFields::from_bytes(fixed);
+    let (algorithm, transaction, status_code) =
+        (fixed.algorithm(), fixed.transaction(), fixed.status_code());
+    if header.frame_control.type_and_subtype()
+        != OPEN_AUTHENTICATION_FRAME_CONTROL.type_and_subtype()
         || header.receiver != local
         || header.transmitter != bssid
         || header.bssid != bssid
-        || algorithm != OPEN_SYSTEM_ALGORITHM
-        || transaction != OPEN_SYSTEM_RESPONSE_SEQUENCE
+        || algorithm != AuthenticationAlgorithm::OPEN_SYSTEM
+        || transaction != AuthenticationTransaction::OPEN_RESPONSE
     {
         return None;
     }
@@ -293,14 +283,6 @@ pub fn parse_open_authentication_response(
 /// (Disassociation) and `sta_recv_mgmt+0x8c6` (Deauthentication) read the reason code at
 /// management-body offset zero (`frame + 24`) and immediately call
 /// `ieee80211_sta_new_state(g_ic, 0, (reason << 8) | subtype)`.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn parse_sta_disconnect(
     frame: &[u8],
     local: OwnAddress,
@@ -312,25 +294,25 @@ pub fn parse_sta_disconnect(
         || control.ds() != 0
         || control.protected()
         || control.more_fragments()
-        || crate::sequence::SequenceControl::from_bytes(header.sequence_control().to_le_bytes())
+        || crate::sequence::SequenceControl::from_bytes(header.sequence_control().to_bytes())
             .fragment()
             != 0
-        || (header.receiver() != local.get() && header.receiver() != [0xff; 6])
+        || (header.receiver() != local.get() && header.receiver() != Eui48::BROADCAST)
         || header.transmitter() != bssid.get()
         || header.address3() != bssid.get()
     {
         return None;
     }
 
-    let kind = match control.subtype() {
-        10 => StaDisconnectKind::Disassociation,
-        12 => StaDisconnectKind::Deauthentication,
+    let kind = match control.management_subtype() {
+        ManagementSubtype::Disassociation => StaDisconnectKind::Disassociation,
+        ManagementSubtype::Deauthentication => StaDisconnectKind::Deauthentication,
         _ => return None,
     };
     let mut reader = oer_portable_wire::Reader::new(header.body());
-    let reason_code = reader.array().ok()?;
+    let reason_code = crate::management::ReasonCodeField::from_bytes(reader.read().ok()?);
     Some(StaDisconnect {
         kind,
-        reason_code: u16::from_le_bytes(*reason_code),
+        reason_code: reason_code.code(),
     })
 }

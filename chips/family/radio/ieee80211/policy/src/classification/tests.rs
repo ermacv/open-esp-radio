@@ -2,23 +2,39 @@ use super::*;
 
 #[test]
 fn fixed_rate_is_limited_to_recovered_control_traffic() {
-    assert!(uses_fixed_per_packet_rate(ETHER_TYPE_EAPOL, false, None));
-    assert!(uses_fixed_per_packet_rate(ETHER_TYPE_WAPI, false, None));
-    assert!(uses_fixed_per_packet_rate(ETHER_TYPE_ARP, true, None));
-    assert!(!uses_fixed_per_packet_rate(ETHER_TYPE_ARP, false, None));
+    assert!(uses_fixed_per_packet_rate(
+        ETHER_TYPE_EAPOL,
+        ArpRate::Policy,
+        None
+    ));
+    assert!(uses_fixed_per_packet_rate(
+        ETHER_TYPE_WAPI,
+        ArpRate::Policy,
+        None
+    ));
+    assert!(uses_fixed_per_packet_rate(
+        ETHER_TYPE_ARP,
+        ArpRate::Fixed,
+        None
+    ));
+    assert!(!uses_fixed_per_packet_rate(
+        ETHER_TYPE_ARP,
+        ArpRate::Policy,
+        None
+    ));
     assert!(uses_fixed_per_packet_rate(
         ETHER_TYPE_IPV4,
-        false,
+        ArpRate::Policy,
         Some((68, 67))
     ));
     assert!(uses_fixed_per_packet_rate(
         ETHER_TYPE_IPV4,
-        false,
+        ArpRate::Policy,
         Some((49152, 53))
     ));
     assert!(!uses_fixed_per_packet_rate(
         ETHER_TYPE_IPV4,
-        false,
+        ArpRate::Policy,
         Some((49152, 443))
     ));
 }
@@ -33,12 +49,21 @@ fn network_priority_uses_only_the_recovered_three_bits() {
 
 #[test]
 fn wmm_downgrade_graph_is_finite_and_exact() {
-    assert_eq!(apply_wmm_admission(7, [false; 3]), 7);
-    assert_eq!(apply_wmm_admission(7, [true, false, false]), 5);
-    assert_eq!(apply_wmm_admission(7, [true, true, false]), 0);
-    assert_eq!(apply_wmm_admission(7, [true, true, true]), 1);
-    assert_eq!(apply_wmm_admission(2, [true; 3]), 2);
-    assert_eq!(apply_wmm_admission(8, [false; 3]), 7);
+    assert_eq!(apply_wmm_admission(7, [Admission::Free; 3]), 7);
+    assert_eq!(
+        apply_wmm_admission(7, [Admission::Required, Admission::Free, Admission::Free]),
+        5
+    );
+    assert_eq!(
+        apply_wmm_admission(
+            7,
+            [Admission::Required, Admission::Required, Admission::Free]
+        ),
+        0
+    );
+    assert_eq!(apply_wmm_admission(7, [Admission::Required; 3]), 1);
+    assert_eq!(apply_wmm_admission(2, [Admission::Required; 3]), 2);
+    assert_eq!(apply_wmm_admission(8, [Admission::Free; 3]), 7);
 }
 
 #[test]
@@ -59,7 +84,8 @@ fn default_ip_priority_ignores_ecn_version_and_flow_label() {
         );
         for version in [0, 6, 15] {
             for flow_label in [0, 0x000f_ffff] {
-                let prefix = (version * 0x1000_0000) + (services as u32 * 0x0010_0000) + flow_label;
+                let prefix =
+                    (version * 0x1000_0000) + (u32::from(services) * 0x0010_0000) + flow_label;
                 assert_eq!(user_priority(ETHER_TYPE_IPV6, None, Some(prefix)), priority);
             }
         }

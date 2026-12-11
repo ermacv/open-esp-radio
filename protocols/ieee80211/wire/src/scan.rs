@@ -5,20 +5,14 @@
 //! only parses and stores bounded fields from one management frame.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
-use crate::address::{Bssid, IndividualAddress};
+use crate::address::Bssid;
+use crate::element::{ElementId, ElementIdExtension};
 use crate::ht::{
     HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_peer_capabilities,
 };
 use crate::protection::{ErpElements, ErpElementsError};
+use oer_protocols_ieee802_wire::IndividualAddress;
 
 pub const RSN_IE_CAPACITY: usize = 64;
 pub const RSNXE_CAPACITY: usize = 16;
@@ -26,9 +20,6 @@ pub const EXTENDED_RATES_CAPACITY: usize = 16;
 pub const HE_CAPABILITY_IE_CAPACITY: usize = 64;
 pub const HE_OPERATION_IE_CAPACITY: usize = 32;
 pub const WMM_IE_CAPACITY: usize = 26;
-
-const HE_CAPABILITIES_EXTENSION_ID: u8 = 35;
-const HE_OPERATION_EXTENSION_ID: u8 = 36;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HtSecondaryChannel {
@@ -44,13 +35,19 @@ pub enum HtSecondaryChannel {
 /// ESP32-S31 MAC are independently confirmed by complete
 /// `libnet80211.a[ieee80211_he.o]::ieee80211_parse_heopr` and
 /// `libpp.a[hal_mac_ctl.o]::hal_he_set_default_pe`.
-pub fn he_default_packet_extension_duration(he_operation_ie: &[u8]) -> Option<u8> {
+pub fn he_default_packet_extension_duration(
+    he_operation_ie: &[u8],
+) -> Option<crate::he::DefaultPeDuration> {
     match *he_operation_ie {
-        [255, _, HE_OPERATION_EXTENSION_ID, parameters, ..] => {
+        [_, _, _, parameters, ..] if named_he_operation(he_operation_ie) => {
             Some(crate::he::HeOperationFields::from_bytes([parameters, 0, 0, 0, 0, 0]).default_pe())
         }
         _ => None,
     }
+}
+
+fn named_he_operation(element: &[u8]) -> bool {
+    ElementIdExtension::read(element) == Some(ElementIdExtension::HE_OPERATION)
 }
 
 /// Recover the peer's HE Operation `ER-SU-Disable` bit.
@@ -61,10 +58,46 @@ pub fn he_default_packet_extension_duration(he_operation_ie: &[u8]) -> Option<u8
 /// peer-state bit 10 and passes it unchanged to `hal_he_set_ersu`.
 pub fn he_extended_range_single_user_disabled(he_operation_ie: &[u8]) -> Option<bool> {
     match *he_operation_ie {
-        [255, _, HE_OPERATION_EXTENSION_ID, _, _, parameters, ..] => Some(
+        [_, _, _, _, _, parameters, ..] if named_he_operation(he_operation_ie) => Some(
             crate::he::HeOperationFields::from_bytes([0, 0, parameters, 0, 0, 0]).er_su_disabled(),
         ),
         _ => None,
+    }
+}
+
+/// Whether a frame's information elements were read to their end, or one
+/// was cut short by the frame or by the buffer that keeps it. Absence of an
+/// element after a cut is no proof that the frame lacks it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ElementList {
+    Complete,
+    Truncated,
+}
+
+/// Whether a frame carries an information element.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ElementPresence {
+    Absent,
+    Present,
+}
+
+/// How often a frame carries an element it may carry once: not at all,
+/// once with its record (header and value), or more than once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ElementOccurrence<'a> {
+    Absent,
+    Once(&'a [u8]),
+    Repeated,
+}
+
+impl<'a> ElementOccurrence<'a> {
+    /// The occurrence after one more copy, `record`.
+    #[must_use]
+    pub const fn and(self, record: &'a [u8]) -> Self {
+        match self {
+            Self::Absent => Self::Once(record),
+            Self::Once(_) | Self::Repeated => Self::Repeated,
+        }
     }
 }
 
@@ -90,16 +123,16 @@ pub struct ScanRecord {
     /// no such element. Which channel the BSS is on is the receiver's
     /// decision.
     pub ds_channel: Option<u8>,
-    pub privacy: bool,
-    pub rsn: bool,
-    /// Number of complete RSN elements observed in this bounded record.
+    /// Number of RSN elements observed in this bounded record.
     pub rsn_ie_count: u8,
-    pub legacy_wpa: bool,
-    pub information_elements_truncated: bool,
-    pub capability_info: u16,
+    /// A legacy WPA vendor element (OUI 00:50:f2, type 1).
+    pub legacy_wpa: ElementPresence,
+    pub information_elements: ElementList,
+    pub capability_info: crate::management::CapabilityInformation,
     /// The access point's TSF when it sent this beacon or probe response.
-    pub timestamp: crate::tsf::TsfTimestamp,
-    pub beacon_interval_tu: u16,
+    pub timestamp: crate::tsf::TsfInstant,
+    /// The Beacon Interval field (IEEE Std 802.11-2020 9.4.1.3).
+    pub beacon_interval: crate::tsf::TimeUnits,
     supported_rates: [u8; 8],
     supported_rates_len: oer_portable_wire::PrefixLength<8>,
     extended_supported_rates: [u8; EXTENDED_RATES_CAPACITY],
@@ -119,6 +152,16 @@ pub struct ScanRecord {
 }
 
 impl ScanRecord {
+    /// The Privacy subfield of the record's Capability Information.
+    pub const fn privacy(&self) -> bool {
+        self.capability_info.privacy()
+    }
+
+    /// Whether the frame carried an RSN element.
+    pub const fn rsn(&self) -> bool {
+        self.rsn_ie_count != 0
+    }
+
     /// A record's identity, before its information elements are decoded.
     /// Empty table slots use `None`, never this record.
     pub const fn new(bssid: Bssid) -> Self {
@@ -127,14 +170,13 @@ impl ScanRecord {
             ssid_len: oer_portable_wire::PrefixLength::ZERO,
             bssid,
             ds_channel: None,
-            privacy: false,
-            rsn: false,
+
             rsn_ie_count: 0,
-            legacy_wpa: false,
-            information_elements_truncated: false,
-            capability_info: 0,
-            timestamp: crate::tsf::TsfTimestamp::from_micros(0),
-            beacon_interval_tu: 0,
+            legacy_wpa: ElementPresence::Absent,
+            information_elements: ElementList::Complete,
+            capability_info: crate::management::CapabilityInformation::from_bytes([0; 2]),
+            timestamp: crate::tsf::TsfInstant::EPOCH,
+            beacon_interval: crate::tsf::TimeUnits::ZERO,
             supported_rates: [0; 8],
             supported_rates_len: oer_portable_wire::PrefixLength::ZERO,
             extended_supported_rates: [0; EXTENDED_RATES_CAPACITY],
@@ -223,11 +265,12 @@ impl ScanRecord {
     /// independently recovered in
     /// `oer-chips-esp32s31-pac/src/phy/frequency.rs::bss_tx_offset` from the
     /// complete rev0 ROM `phy_bb_bss_cbw40`.
-    pub fn ht40_secondary_channel(&self, primary_channel: u8) -> Option<HtSecondaryChannel> {
+    pub fn secondary_channel(&self, primary_channel: u8) -> Option<HtSecondaryChannel> {
         let capability = self.ht_capability_ie_bytes()?;
         let operation = self.ht_operation_ie_bytes()?;
-        let capability_info = u16::from_le_bytes([capability[2], capability[3]]);
-        if !crate::ht::HtCapabilityInfo::from_bytes(capability_info.to_le_bytes()).width40()
+        let capability_info =
+            crate::ht::HtCapabilityInfo::from_bytes([capability[2], capability[3]]);
+        if !capability_info.width40()
             || operation[2] != primary_channel
             || !crate::ht::HtOperationInfo::from_bytes([operation[3]]).width40()
         {
@@ -380,7 +423,13 @@ impl<'a> ScanFrame<'a> {
 fn decode_management(frame: &[u8]) -> Option<(ScanRecord, &[u8])> {
     let header = crate::frame::DecodedHeader::decode(frame)?;
     let control = header.control();
-    if control.is_data() || !matches!(control.subtype(), 5 | 8) {
+    if control.is_data()
+        || !matches!(
+            control.management_subtype(),
+            crate::frame::ManagementSubtype::ProbeResponse
+                | crate::frame::ManagementSubtype::Beacon
+        )
+    {
         return None;
     }
     let mut reader = oer_portable_wire::Reader::new(header.body());
@@ -388,49 +437,46 @@ fn decode_management(frame: &[u8]) -> Option<(ScanRecord, &[u8])> {
     let element_bytes = reader.remaining();
     let mut elements = oer_portable_wire::Reader::new(element_bytes);
     let [t0, t1, t2, t3, t4, t5, t6, t7, i0, i1, c0, c1] = *fixed;
-    let [b0, b1, b2, b3, b4, b5] = header.address3();
 
-    let bssid = Bssid::new(IndividualAddress::new([b0, b1, b2, b3, b4, b5])?)?;
+    let bssid = Bssid::new(IndividualAddress::new(header.address3())?)?;
     let mut record = ScanRecord::new(bssid);
-    record.timestamp = crate::tsf::TsfTimestamp::from_bytes([t0, t1, t2, t3, t4, t5, t6, t7]);
-    record.beacon_interval_tu = u16::from_le_bytes([i0, i1]);
-    record.capability_info = u16::from_le_bytes([c0, c1]);
-    record.privacy =
-        crate::management::CapabilityInformation::from_bytes(record.capability_info.to_le_bytes())
-            .privacy();
+    record.timestamp =
+        crate::tsf::TimestampField::from_bytes([t0, t1, t2, t3, t4, t5, t6, t7]).instant();
+    record.beacon_interval =
+        crate::management::BeaconIntervalField::from_bytes([i0, i1]).interval();
+    record.capability_info = crate::management::CapabilityInformation::from_bytes([c0, c1]);
 
     while let Ok(&element_header) = elements.array::<2>() {
         let [id, length] = element_header;
         let Ok(value) = elements.take(usize::from(length)) else {
-            record.information_elements_truncated = true;
+            record.information_elements = ElementList::Truncated;
             break;
         };
-        match (id, value) {
-            (0, _) => {
+        match (ElementId::new(id), value) {
+            (ElementId::SSID, _) => {
                 if let Some(length) = store_value(&mut record.ssid, value) {
                     record.ssid_len = length;
                 }
             }
-            (1, _) => {
+            (ElementId::SUPPORTED_RATES, _) => {
                 if let Some(length) = store_value(&mut record.supported_rates, value) {
                     record.supported_rates_len = length;
                 }
             }
-            (3, &[channel]) => record.ds_channel = Some(channel),
-            (45, _) => {
+            (ElementId::DSSS_PARAMETER_SET, &[channel]) => record.ds_channel = Some(channel),
+            (ElementId::HT_CAPABILITIES, _) => {
                 if let Some(element) = exact_element(element_header, value) {
                     record.ht_capability_ie = Some(element);
                 }
             }
-            (48, _) => {
-                record.rsn = true;
+            (ElementId::RSN, _) => {
                 record.rsn_ie_count = record.rsn_ie_count.saturating_add(1);
                 match store_element(&mut record.rsn_ie, element_header, value) {
                     Some(length) => record.rsn_ie_len = length,
-                    None => record.information_elements_truncated = true,
+                    None => record.information_elements = ElementList::Truncated,
                 }
             }
-            (50, _) => {
+            (ElementId::EXTENDED_SUPPORTED_RATES, _) => {
                 let copied = record
                     .extended_supported_rates
                     .iter_mut()
@@ -438,34 +484,42 @@ fn decode_management(frame: &[u8]) -> Option<(ScanRecord, &[u8])> {
                     .map(|(stored, rate)| *stored = *rate)
                     .count();
                 record.extended_supported_rates_len = oer_portable_wire::PrefixLength::new(copied)?;
-                record.information_elements_truncated |= copied != value.len();
+                if copied != value.len() {
+                    record.information_elements = ElementList::Truncated;
+                }
             }
-            (61, _) => {
+            (ElementId::HT_OPERATION, _) => {
                 if let Some(element) = exact_element(element_header, value) {
                     record.ht_operation_ie = Some(element);
                 }
             }
-            (244, _) => match store_element(&mut record.rsnxe, element_header, value) {
+            (ElementId::RSNX, _) => match store_element(&mut record.rsnxe, element_header, value) {
                 Some(length) => record.rsnxe_len = length,
-                None => record.information_elements_truncated = true,
+                None => record.information_elements = ElementList::Truncated,
             },
-            (255, [HE_CAPABILITIES_EXTENSION_ID, ..]) => {
+            (ElementId::EXTENSION, &[extension, ..])
+                if ElementIdExtension::new(extension) == ElementIdExtension::HE_CAPABILITIES =>
+            {
                 match store_element(&mut record.he_capability_ie, element_header, value) {
                     Some(length) => record.he_capability_ie_len = length,
-                    None => record.information_elements_truncated = true,
+                    None => record.information_elements = ElementList::Truncated,
                 }
             }
-            (255, [HE_OPERATION_EXTENSION_ID, ..]) => {
+            (ElementId::EXTENSION, &[extension, ..])
+                if ElementIdExtension::new(extension) == ElementIdExtension::HE_OPERATION =>
+            {
                 match store_element(&mut record.he_operation_ie, element_header, value) {
                     Some(length) => record.he_operation_ie_len = length,
-                    None => record.information_elements_truncated = true,
+                    None => record.information_elements = ElementList::Truncated,
                 }
             }
-            (221, [0x00, 0x50, 0xf2, 0x01, ..]) => record.legacy_wpa = true,
-            (221, [0x00, 0x50, 0xf2, 0x02, _, _, ..]) => {
+            (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x01, ..]) => {
+                record.legacy_wpa = ElementPresence::Present
+            }
+            (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x02, _, _, ..]) => {
                 match store_element(&mut record.wmm_ie, element_header, value) {
                     Some(length) => record.wmm_ie_len = length,
-                    None => record.information_elements_truncated = true,
+                    None => record.information_elements = ElementList::Truncated,
                 }
             }
             _ => {}
@@ -473,7 +527,9 @@ fn decode_management(frame: &[u8]) -> Option<(ScanRecord, &[u8])> {
     }
     // One trailing byte cannot form an IE header. Treat it as malformed,
     // rather than silently accepting it as absence of a later RSN/WPA IE.
-    record.information_elements_truncated |= !elements.is_empty();
+    if !elements.is_empty() {
+        record.information_elements = ElementList::Truncated;
+    }
     Some((record, element_bytes))
 }
 
@@ -543,4 +599,158 @@ fn exact_element<const N: usize>(header: [u8; 2], value: &[u8]) -> Option<[u8; N
         .write(value)
         .ok()?;
     Some(element)
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use oer_protocols_ieee802_wire::Eui48;
+
+    fn record() -> ScanRecord {
+        ScanRecord::new(
+            Bssid::new(IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1])).unwrap()).unwrap(),
+        )
+    }
+
+    /// A 40 MHz BSS needs both the HT capability's 40 MHz bit and the HT
+    /// operation's, on its own primary channel; its secondary is the
+    /// operation's offset.
+    #[test]
+    fn a_secondary_channel_needs_40_mhz_on_both_elements() {
+        let with = |capability_info: u8, primary: u8, operation_info: u8| {
+            let mut record = record();
+            let mut capability = [0_u8; HT_CAPABILITY_IE_LEN];
+            capability[..4].copy_from_slice(&[45, 26, capability_info, 0]);
+            let mut operation = [0_u8; HT_OPERATION_IE_LEN];
+            operation[..4].copy_from_slice(&[61, 22, primary, operation_info]);
+            record.ht_capability_ie = Some(capability);
+            record.ht_operation_ie = Some(operation);
+            record.secondary_channel(6)
+        };
+        // Operation info: secondary offset in bits 0-1, width in bit 2.
+        assert_eq!(with(0x02, 6, 0x05), Some(HtSecondaryChannel::Above));
+        assert_eq!(with(0x02, 6, 0x07), Some(HtSecondaryChannel::Below));
+        assert_eq!(with(0x00, 6, 0x05), None, "no 40 MHz capability");
+        assert_eq!(with(0x02, 6, 0x01), None, "no 40 MHz operation");
+        assert_eq!(with(0x02, 7, 0x05), None, "another primary channel");
+    }
+
+    #[test]
+    fn privacy_is_the_capability_s_bit_and_rsn_an_element_counted() {
+        let mut record = record();
+        assert!(!record.privacy() && !record.rsn());
+        record.capability_info =
+            crate::management::CapabilityInformation::from_bytes([0; 2]).with_privacy(true);
+        assert!(record.privacy() && !record.rsn());
+        record.capability_info = crate::management::CapabilityInformation::from_bytes([0; 2]);
+        record.rsn_ie_count = 1;
+        assert!(!record.privacy() && record.rsn());
+    }
+
+    /// A beacon of `elements`.
+    fn scanned(elements: &[u8]) -> ScanRecord {
+        let mut frame = std::vec![0_u8; 36];
+        frame[0] = 0x80;
+        frame[4..10].fill(0xff);
+        frame[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+        frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+        frame.extend_from_slice(elements);
+        *ScanFrame::parse(&frame).unwrap().record()
+    }
+
+    /// A complete element of `id` whose body is `body`.
+    fn element(id: u8, body: &[u8]) -> std::vec::Vec<u8> {
+        let mut element = std::vec![id, body.len() as u8];
+        element.extend_from_slice(body);
+        element
+    }
+
+    /// Each element is kept in its own place and leaves every other place
+    /// empty.
+    #[test]
+    fn each_element_is_kept_in_its_place_alone() {
+        let ht_capability = element(45, &[1; 26]);
+        let ht_operation = element(61, &[2; 22]);
+        let rsn = element(48, &[1, 0]);
+        let rsnxe = element(244, &[0x20]);
+        let he_capability = element(255, &[35, 3, 3]);
+        let he_operation = element(255, &[36, 4, 4]);
+        let wmm = element(221, &[0x00, 0x50, 0xf2, 0x02, 1, 1]);
+        let wpa = element(221, &[0x00, 0x50, 0xf2, 0x01, 1, 0]);
+        let all: [&[u8]; 13] = [
+            &[0, 2, b'a', b'b'],
+            &[1, 2, 0x82, 0x84],
+            &[3, 1, 11],
+            &ht_capability,
+            &rsn,
+            &[50, 1, 0x6c],
+            &ht_operation,
+            &rsnxe,
+            &he_capability,
+            &he_operation,
+            &wpa,
+            &wmm,
+            // Another extension and another vendor are kept nowhere.
+            &[255, 2, 37, 1, 221, 6, 0, 0x50, 0xf3, 2, 1, 1],
+        ];
+        let places = |record: &ScanRecord| {
+            [
+                record.ssid_bytes() == b"ab",
+                record.supported_rates_bytes() == [0x82, 0x84],
+                record.ds_channel == Some(11),
+                record.ht_capability_ie_bytes().map(|ie| &ie[..]) == Some(&ht_capability[..]),
+                record.rsn() && record.rsn_ie_bytes() == rsn,
+                record.extended_supported_rates_bytes() == [0x6c],
+                record.ht_operation_ie_bytes().map(|ie| &ie[..]) == Some(&ht_operation[..]),
+                record.rsnxe_bytes() == rsnxe,
+                record.he_capability_ie_bytes() == he_capability,
+                record.he_operation_ie_bytes() == he_operation,
+                record.legacy_wpa == ElementPresence::Present,
+                record.wmm_ie_bytes() == wmm,
+                false,
+            ]
+        };
+        for (index, one) in all.iter().enumerate() {
+            let record = scanned(one);
+            assert_eq!(record.information_elements, ElementList::Complete);
+            for (place, filled) in places(&record).into_iter().enumerate() {
+                assert_eq!(filled, place == index && index != 12, "{index} {place}");
+            }
+            // And no other place holds anything.
+            assert_eq!(
+                record.he_capability_ie_bytes().is_empty(),
+                index != 8,
+                "{index}"
+            );
+            assert_eq!(
+                record.he_operation_ie_bytes().is_empty(),
+                index != 9,
+                "{index}"
+            );
+            assert_eq!(record.wmm_ie_bytes().is_empty(), index != 11, "{index}");
+        }
+    }
+
+    /// The HE Operation helpers read only an HE Operation element.
+    #[test]
+    fn he_operation_fields_are_read_from_its_element_alone() {
+        assert_eq!(
+            he_default_packet_extension_duration(&[255, 4, 36, 0b1010_1100, 0, 0]),
+            Some(crate::he::DefaultPeDuration::Us16)
+        );
+        assert_eq!(
+            he_default_packet_extension_duration(&[255, 4, 36, 0, 0, 0]),
+            Some(crate::he::DefaultPeDuration::Us0)
+        );
+        for (parameters, disabled) in [(0, false), (1, true)] {
+            assert_eq!(
+                he_extended_range_single_user_disabled(&[255, 4, 36, 0, 0, parameters]),
+                Some(disabled)
+            );
+        }
+        for other in [[255, 4, 35, 4, 0, 1], [254, 4, 36, 4, 0, 1]] {
+            assert_eq!(he_default_packet_extension_duration(&other), None);
+            assert_eq!(he_extended_range_single_user_disabled(&other), None);
+        }
+    }
 }

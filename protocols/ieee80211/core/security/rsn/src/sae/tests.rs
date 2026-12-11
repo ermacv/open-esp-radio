@@ -1,9 +1,3 @@
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    clippy::arithmetic_side_effects,
-    clippy::unreachable
-)]
 use super::*;
 use oer_protocols_ieee80211_wire::sae::SAE_COMMIT_LEN;
 
@@ -14,7 +8,9 @@ const PASSWORD: &[u8] = b"mekmitasdigoat";
 
 fn hex<const N: usize>(text: &str) -> [u8; N] {
     let text: std::string::String = text.split_whitespace().collect();
-    core::array::from_fn(|index| u8::from_str_radix(&text[2 * index..2 * index + 2], 16).unwrap())
+    core::array::from_fn(|index| {
+        u8::from_str_radix(text.get(2 * index..2 * index + 2).unwrap(), 16).unwrap()
+    })
 }
 
 const LOCAL_RAND: &str = "992465fd3daa3c60aa6565b7f62a2a7f2e12dd12f198faf4fbed89d7ff1ace94";
@@ -31,18 +27,33 @@ const PMKID: &str = "8747a600eea3f9f22475df58ca1e5498";
 
 #[test]
 fn hunting_and_pecking_matches_annex_j10() {
-    let pwe = SaePasswordElement::hunting_and_pecking(PASSWORD, ADDR1, ADDR2).unwrap();
-    let commit = SaeCommit::new(&pwe, hex(LOCAL_RAND), hex(LOCAL_MASK)).unwrap();
+    let pwe =
+        SaePasswordElement::hunting_and_pecking(PASSWORD, Eui48::new(ADDR1), Eui48::new(ADDR2))
+            .unwrap();
+    let commit = SaeCommit::new(
+        &pwe,
+        &SaeCommitSecret::new(hex(LOCAL_RAND)),
+        &SaeCommitSecret::new(hex(LOCAL_MASK)),
+    )
+    .unwrap();
     let mut body = [0; SAE_COMMIT_LEN];
     assert_eq!(
-        commit.values().encode(None, false, &mut body),
+        commit.values().encode(
+            None,
+            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+            &mut body
+        ),
         Ok(SAE_COMMIT_LEN)
     );
     assert_eq!(body, hex::<SAE_COMMIT_LEN>(LOCAL_COMMIT));
-    let peer = SaeCommitValues::parse(&hex::<SAE_COMMIT_LEN>(PEER_COMMIT), false).unwrap();
+    let peer = SaeCommitValues::parse(
+        &hex::<SAE_COMMIT_LEN>(PEER_COMMIT),
+        oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+    )
+    .unwrap();
     let keys = commit.process(peer).unwrap();
-    assert_eq!(keys.kck, hex(KCK));
-    assert_eq!(keys.pmk, hex(PMK));
+    assert_eq!(keys.kck.0, hex(KCK));
+    assert_eq!(keys.pmk.as_bytes(), &hex(PMK));
     assert_eq!(keys.pmkid, hex(PMKID));
 }
 
@@ -50,8 +61,8 @@ fn hunting_and_pecking_matches_annex_j10() {
 fn hash_to_element_matches_annex_j10() {
     let token = SaePasswordToken::derive(b"byteme", PASSWORD, Some(b"psk4internet")).unwrap();
     let pwe = token.password_element(
-        [0x00, 0x09, 0x5b, 0x66, 0xec, 0x1e],
-        [0x00, 0x0b, 0x6b, 0xd9, 0x02, 0x46],
+        Eui48::new([0x00, 0x09, 0x5b, 0x66, 0xec, 0x1e]),
+        Eui48::new([0x00, 0x0b, 0x6b, 0xd9, 0x02, 0x46]),
     );
     let expected: [u8; 64] = hex(
         "c93049b9e64000f848201649e999f2b5c22dea69b5632c9df4d633b8aa1f6c1e
@@ -61,8 +72,18 @@ fn hash_to_element_matches_annex_j10() {
 }
 
 fn peers(derive: impl Fn([u8; 6], [u8; 6]) -> SaePasswordElement) -> (SaeKeys, SaeKeys) {
-    let station = SaeCommit::new(&derive(ADDR1, ADDR2), [0x11; 32], [0x22; 32]).unwrap();
-    let access_point = SaeCommit::new(&derive(ADDR2, ADDR1), [0x33; 32], [0x44; 32]).unwrap();
+    let station = SaeCommit::new(
+        &derive(ADDR1, ADDR2),
+        &SaeCommitSecret::new([0x11; 32]),
+        &SaeCommitSecret::new([0x22; 32]),
+    )
+    .unwrap();
+    let access_point = SaeCommit::new(
+        &derive(ADDR2, ADDR1),
+        &SaeCommitSecret::new([0x33; 32]),
+        &SaeCommitSecret::new([0x44; 32]),
+    )
+    .unwrap();
     (
         station.process(access_point.values()).unwrap(),
         access_point.process(station.values()).unwrap(),
@@ -73,15 +94,16 @@ fn peers(derive: impl Fn([u8; 6], [u8; 6]) -> SaePasswordElement) -> (SaeKeys, S
 fn both_peers_derive_one_pmk_and_verify_each_confirm() {
     for (station, access_point) in [
         peers(|local, peer| {
-            SaePasswordElement::hunting_and_pecking(PASSWORD, local, peer).unwrap()
+            SaePasswordElement::hunting_and_pecking(PASSWORD, Eui48::new(local), Eui48::new(peer))
+                .unwrap()
         }),
         peers(|local, peer| {
             SaePasswordToken::derive(b"byteme", PASSWORD, None)
                 .unwrap()
-                .password_element(local, peer)
+                .password_element(Eui48::new(local), Eui48::new(peer))
         }),
     ] {
-        assert_eq!(station.pmk, access_point.pmk);
+        assert_eq!(station.pmk.as_bytes(), access_point.pmk.as_bytes());
         assert_eq!(station.pmkid, access_point.pmkid);
         assert_eq!(
             access_point.verify_peer_confirm(&station.own_confirm(1)),
@@ -103,15 +125,21 @@ fn both_peers_derive_one_pmk_and_verify_each_confirm() {
 #[test]
 fn a_wrong_password_fails_the_confirm() {
     let station = SaeCommit::new(
-        &SaePasswordElement::hunting_and_pecking(PASSWORD, ADDR1, ADDR2).unwrap(),
-        [0x11; 32],
-        [0x22; 32],
+        &SaePasswordElement::hunting_and_pecking(PASSWORD, Eui48::new(ADDR1), Eui48::new(ADDR2))
+            .unwrap(),
+        &SaeCommitSecret::new([0x11; 32]),
+        &SaeCommitSecret::new([0x22; 32]),
     )
     .unwrap();
     let access_point = SaeCommit::new(
-        &SaePasswordElement::hunting_and_pecking(b"another password", ADDR2, ADDR1).unwrap(),
-        [0x33; 32],
-        [0x44; 32],
+        &SaePasswordElement::hunting_and_pecking(
+            b"another password",
+            Eui48::new(ADDR2),
+            Eui48::new(ADDR1),
+        )
+        .unwrap(),
+        &SaeCommitSecret::new([0x33; 32]),
+        &SaeCommitSecret::new([0x44; 32]),
     )
     .unwrap();
     let station_keys = station.process(access_point.values()).unwrap();
@@ -124,10 +152,31 @@ fn a_wrong_password_fails_the_confirm() {
 
 #[test]
 fn invalid_commits_are_refused() {
-    let pwe = SaePasswordElement::hunting_and_pecking(PASSWORD, ADDR1, ADDR2).unwrap();
-    assert!(SaeCommit::new(&pwe, [0; 32], [0x22; 32]).is_err());
-    assert!(SaeCommit::new(&pwe, [0xff; 32], [0x22; 32]).is_err());
-    let commit = SaeCommit::new(&pwe, [0x11; 32], [0x22; 32]).unwrap();
+    let pwe =
+        SaePasswordElement::hunting_and_pecking(PASSWORD, Eui48::new(ADDR1), Eui48::new(ADDR2))
+            .unwrap();
+    assert!(
+        SaeCommit::new(
+            &pwe,
+            &SaeCommitSecret::new([0; 32]),
+            &SaeCommitSecret::new([0x22; 32])
+        )
+        .is_err()
+    );
+    assert!(
+        SaeCommit::new(
+            &pwe,
+            &SaeCommitSecret::new([0xff; 32]),
+            &SaeCommitSecret::new([0x22; 32])
+        )
+        .is_err()
+    );
+    let commit = SaeCommit::new(
+        &pwe,
+        &SaeCommitSecret::new([0x11; 32]),
+        &SaeCommitSecret::new([0x22; 32]),
+    )
+    .unwrap();
     assert_eq!(
         commit.process(commit.values()).err(),
         Some(SaeError::Reflection)
@@ -148,63 +197,12 @@ fn invalid_commits_are_refused() {
 }
 
 #[test]
-fn an_access_point_refuses_commit_values_off_the_scalar_range_or_curve() {
-    let peer = SaeCommitValues::parse(&hex::<SAE_COMMIT_LEN>(PEER_COMMIT), false).unwrap();
-    assert!(valid_peer_commit(&peer));
-    let mut zero_scalar = peer;
-    zero_scalar.scalar.fill(0);
-    assert!(!valid_peer_commit(&zero_scalar));
-    let mut one_scalar = peer;
-    one_scalar.scalar = [0; 32];
-    one_scalar.scalar[31] = 1;
-    assert!(!valid_peer_commit(&one_scalar));
-    let mut off_curve = peer;
-    off_curve.element[63] ^= 1;
-    assert!(!valid_peer_commit(&off_curve));
-}
-
-#[test]
-fn a_comeback_token_is_bound_to_its_station_and_used_once() {
-    let station = [2, 0, 0, 0, 0, 7];
-    let mut tokens = SaeComebackTokens::new();
-    let token = tokens.issue(
-        station,
-        oer_portable_time::Instant::from_micros(1_000),
-        || [0x42; 32],
-    );
-    assert_eq!(token[..2], [0, 1]);
-    assert_eq!(
-        tokens.issue(
-            station,
-            oer_portable_time::Instant::from_micros(2_000),
-            || unreachable!()
-        ),
-        token
-    );
-    assert!(!tokens.check([2, 0, 0, 0, 0, 8], &token));
-    let mut forged = token;
-    forged[31] ^= 1;
-    assert!(!tokens.check(station, &forged));
-    assert!(tokens.check(station, &token));
-    assert!(!tokens.check(station, &token));
-
-    let reissued = tokens.issue(
-        station,
-        oer_portable_time::Instant::from_micros(70_000_000),
-        || [0x43; 32],
-    );
-    assert_ne!(reissued, token);
-    assert!(tokens.check(station, &reissued));
-}
-
-#[test]
 fn secret_owners_wipe_and_redact_debug() {
     fn wipes_on_drop<T: ZeroizeOnDrop>() {}
     wipes_on_drop::<SaePassword>();
     wipes_on_drop::<SaePasswordElement>();
     wipes_on_drop::<SaePasswordToken>();
     wipes_on_drop::<SaeKeys>();
-    wipes_on_drop::<SaeComebackTokens>();
 
     let mut password = SaePassword::new(PASSWORD).unwrap();
     assert_eq!(std::format!("{password:?}"), "SaePassword(<redacted>)");
@@ -214,7 +212,7 @@ fn secret_owners_wipe_and_redact_debug() {
 
     let mut token = SaePasswordToken::derive(b"byteme", PASSWORD, None).unwrap();
     assert_eq!(std::format!("{token:?}"), "SaePasswordToken(<redacted>)");
-    let mut element = token.password_element(ADDR1, ADDR2);
+    let mut element = token.password_element(Eui48::new(ADDR1), Eui48::new(ADDR2));
     assert_eq!(
         std::format!("{element:?}"),
         "SaePasswordElement(<redacted>)"
@@ -224,32 +222,28 @@ fn secret_owners_wipe_and_redact_debug() {
     assert!(bool::from(token.0.is_identity()));
     assert!(bool::from(element.0.is_identity()));
 
-    let (mut keys, _) =
-        peers(|a, b| SaePasswordElement::hunting_and_pecking(PASSWORD, a, b).unwrap());
+    let (mut keys, _) = peers(|a, b| {
+        SaePasswordElement::hunting_and_pecking(PASSWORD, Eui48::new(a), Eui48::new(b)).unwrap()
+    });
     assert_eq!(std::format!("{keys:?}"), "SaeKeys(<redacted>)");
     keys.zeroize();
     assert_eq!(keys.kck(), &[0; SAE_KEY_LEN]);
-    assert_eq!(keys.pmk(), &[0; SAE_KEY_LEN]);
-    assert_eq!(keys.pmkid(), &[0; RSN_PMKID_LEN]);
-
-    let mut comeback = SaeComebackTokens::new();
-    comeback.issue(ADDR1, Instant::EPOCH, || [0x42; 32]);
-    assert_eq!(
-        std::format!("{comeback:?}"),
-        "SaeComebackTokens(<redacted>)"
-    );
-    comeback.zeroize();
-    assert_eq!(comeback.key, [0; 32]);
+    assert_eq!(keys.pmk().as_bytes(), &[0; SAE_KEY_LEN]);
+    assert_eq!(keys.pmkid().octets(), &[0; RSN_PMKID_LEN]);
 }
 
 #[test]
 fn a_wiped_password_element_cannot_panic_when_reused_for_a_commit() {
     let mut pwe = SaePasswordToken::derive(b"byteme", PASSWORD, None)
         .unwrap()
-        .password_element(ADDR1, ADDR2);
+        .password_element(Eui48::new(ADDR1), Eui48::new(ADDR2));
     pwe.zeroize();
     assert!(matches!(
-        SaeCommit::new(&pwe, [0x11; 32], [0x22; 32]),
+        SaeCommit::new(
+            &pwe,
+            &SaeCommitSecret::new([0x11; 32]),
+            &SaeCommitSecret::new([0x22; 32])
+        ),
         Err(SaeError::InfiniteSecret)
     ));
 }
@@ -290,7 +284,7 @@ fn invalid_curve_coordinates_keep_their_validity_bit() {
     assert!(peer_element(&[0; SAE_ELEMENT_LEN]).is_none());
     let pwe = SaePasswordToken::derive(b"ssid", PASSWORD, None)
         .unwrap()
-        .password_element(ADDR1, ADDR2);
+        .password_element(Eui48::new(ADDR1), Eui48::new(ADDR2));
     let encoded = element_bytes(&pwe.0.to_affine()).unwrap();
     assert!(peer_element(&encoded).is_some());
     let mut changed = encoded;
@@ -305,19 +299,13 @@ fn invalid_curve_coordinates_keep_their_validity_bit() {
     }
 }
 
+/// A commit's random number is erased by its owner: the array it was given
+/// by value before was never erased.
 #[test]
-fn every_comeback_slot_is_updated_without_affecting_another_slot() {
-    let mut tokens = SaeComebackTokens::new();
-    for slot in 0_u8..=u8::MAX {
-        tokens.set_pending(slot, u16::from(slot) + 1);
-    }
-    for (pending, slot) in tokens.pending.iter().zip(0_u8..=u8::MAX) {
-        assert_eq!(*pending, u16::from(slot) + 1);
-    }
-    tokens.set_pending(0, 0);
-    tokens.set_pending(255, 0);
-    assert_eq!(tokens.pending[0], 0);
-    assert_eq!(tokens.pending[255], 0);
-    assert_eq!(tokens.pending[1], 2);
-    assert_eq!(tokens.pending[254], 255);
+fn a_commit_secret_erases_its_octets() {
+    let mut secret = SaeCommitSecret::new([0x11; 32]);
+    secret.octets_mut()[0] = 0x12;
+    assert_eq!(secret.0[0], 0x12);
+    secret.zeroize();
+    assert_eq!(secret.0, [0; 32]);
 }

@@ -11,13 +11,20 @@ description = "The register model of a chip: block types, the chip root, layouts
 [dependencies]
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-registers-contracts = { path = "../contracts" }
-serde = { version = "=1.0.229", features = ["derive"] }
-toml_edit = { version = "=0.25.13", features = ["serde"] }
-thiserror = "=2.0.19"
-syn = { version = "=2.0.119", features = ["full"] }
+serde = { workspace = true, features = ["derive"] }
+toml_edit = { workspace = true, features = ["serde"] }
+thiserror = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable" }
+syn = { workspace = true, features = ["full"] }
+
+[features]
+# The synthetic chip of the renderer's tests (`synthetic`): its readers are
+# this crate's tests and the build script of
+# `oer-tools-registers-model-rendered`.
+test-support = ["oer-tools-os-durable/test-support"]
 
 [dev-dependencies]
-tempfile = "=3.27.0"
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]
 workspace = true

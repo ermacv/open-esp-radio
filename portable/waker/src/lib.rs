@@ -1,16 +1,15 @@
 #![cfg_attr(not(feature = "loom"), no_std)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 
 //! A cell holding one task's waker, shared with the producers that wake it.
@@ -31,7 +30,6 @@
 mod cell;
 
 use core::fmt;
-use core::mem::ManuallyDrop;
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use core::task::Waker;
 
@@ -52,16 +50,13 @@ const WAKING: usize = 0b10;
 /// registers before it checks that input. A waker's clone and drop run with
 /// the cell held, so they must not call into it.
 ///
-/// The cell's one destructor ([`Drop`]) drops the waker it holds: the field
-/// has no drop glue of its own, so no type that holds a cell inlines a
-/// waker's drop, and every drop of a cell's waker in an image is that one
-/// function.
+/// A cell that goes drops the waker it holds, by its field's drop glue.
 pub struct AtomicWaker {
     state: AtomicUsize,
-    waker: UnsafeCell<ManuallyDrop<Option<Waker>>>,
+    waker: UnsafeCell<Option<Waker>>,
 }
 
-#[allow(unsafe_code, reason = "the waker is reached only under the state word")]
+#[expect(unsafe_code, reason = "the waker is reached only under the state word")]
 // SAFETY: a `Waker` is `Send + Sync`, and every access to `waker` holds
 // `REGISTERING` or `WAKING` won from `WAITING`, which exclude each other.
 unsafe impl Sync for AtomicWaker {}
@@ -72,7 +67,7 @@ impl AtomicWaker {
     pub const fn new() -> Self {
         Self {
             state: AtomicUsize::new(WAITING),
-            waker: UnsafeCell::new(ManuallyDrop::new(None)),
+            waker: UnsafeCell::new(None),
         }
     }
 
@@ -81,7 +76,7 @@ impl AtomicWaker {
     pub fn new() -> Self {
         Self {
             state: AtomicUsize::new(WAITING),
-            waker: UnsafeCell::new(ManuallyDrop::new(None)),
+            waker: UnsafeCell::new(None),
         }
     }
 
@@ -89,7 +84,7 @@ impl AtomicWaker {
     ///
     /// A wake in progress, or one that comes during this call, wakes `waker`
     /// at once: the caller then checks its input and may look again.
-    #[allow(unsafe_code, reason = "the winning exchange holds the waker")]
+    #[expect(unsafe_code, reason = "the winning exchange holds the waker")]
     pub fn register(&self, waker: &Waker) {
         match self
             .state
@@ -133,7 +128,7 @@ impl AtomicWaker {
 
     /// Empty the cell and return its waker. While a registration is in
     /// progress this takes nothing and that registration wakes its task.
-    #[allow(unsafe_code, reason = "the winning fetch holds the waker")]
+    #[expect(unsafe_code, reason = "the winning fetch holds the waker")]
     pub fn take(&self) -> Option<Waker> {
         match self.state.fetch_or(WAKING, AcqRel) {
             WAITING => {
@@ -151,7 +146,7 @@ impl AtomicWaker {
     ///
     /// # Safety
     /// The caller holds the cell.
-    #[allow(unsafe_code, reason = "the caller holds the cell")]
+    #[expect(unsafe_code, reason = "the caller holds the cell")]
     unsafe fn store(&self, waker: &Waker) {
         self.waker.with_mut(|stored| {
             // SAFETY: the caller holds the cell, by this function's contract.
@@ -167,26 +162,13 @@ impl AtomicWaker {
     ///
     /// # Safety
     /// The caller holds the cell.
-    #[allow(unsafe_code, reason = "the caller holds the cell")]
+    #[expect(unsafe_code, reason = "the caller holds the cell")]
     unsafe fn take_stored(&self) -> Option<Waker> {
         self.waker.with_mut(|stored| {
             // SAFETY: the caller holds the cell, by this function's contract.
             let stored: &mut Option<Waker> = unsafe { &mut *stored };
             stored.take()
         })
-    }
-}
-
-impl Drop for AtomicWaker {
-    /// Drop the waker the cell holds, if any: the one place a cell's waker
-    /// is dropped when the cell goes.
-    #[inline(never)]
-    #[allow(unsafe_code, reason = "the destructor holds the cell exclusively")]
-    fn drop(&mut self) {
-        // SAFETY: `&mut self` excludes every registration and wake, so this
-        // context holds the cell; the field is never read after this.
-        let waker = unsafe { self.take_stored() };
-        drop(waker);
     }
 }
 

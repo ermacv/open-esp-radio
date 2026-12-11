@@ -1,6 +1,7 @@
 use super::*;
 use crate::security::{BssSecurityElements, test_elements};
 use crate::sequence::seq;
+use oer_protocols_ieee802_wire::Eui48;
 
 pub(crate) const TEST_ADVERTISEMENT: crate::ap::profile::Advertisement = {
     use crate::{
@@ -12,44 +13,49 @@ pub(crate) const TEST_ADVERTISEMENT: crate::ap::profile::Advertisement = {
             [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
             [0x6c, 0x12, 0x24, 0x48],
         ),
-        crate::ht::HtLocalCapabilities::new(0x100c, 0x03, 0xff, 0x01),
+        crate::ht::HtLocalCapabilities::new(
+            crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+            0x03,
+            0xff,
+            0x01,
+        ),
         WmmParameters::new(
             4,
-            false,
+            crate::extensions::wmm::Uapsd::NotSupported,
             [
                 WmmAcParameters {
                     admission_control_mandatory: false,
                     aifsn: oer_portable_wire::U8::constant::<3>(),
                     ecw_min: oer_portable_wire::U8::constant::<4>(),
                     ecw_max: oer_portable_wire::U8::constant::<10>(),
-                    txop_limit_units_32_us: 0,
+                    txop_limit: crate::extensions::wmm::TxopLimit::new(0),
                 },
                 WmmAcParameters {
                     admission_control_mandatory: false,
                     aifsn: oer_portable_wire::U8::constant::<7>(),
                     ecw_min: oer_portable_wire::U8::constant::<4>(),
                     ecw_max: oer_portable_wire::U8::constant::<10>(),
-                    txop_limit_units_32_us: 0,
+                    txop_limit: crate::extensions::wmm::TxopLimit::new(0),
                 },
                 WmmAcParameters {
                     admission_control_mandatory: false,
                     aifsn: oer_portable_wire::U8::constant::<2>(),
                     ecw_min: oer_portable_wire::U8::constant::<3>(),
                     ecw_max: oer_portable_wire::U8::constant::<4>(),
-                    txop_limit_units_32_us: 94,
+                    txop_limit: crate::extensions::wmm::TxopLimit::new(94),
                 },
                 WmmAcParameters {
                     admission_control_mandatory: false,
                     aifsn: oer_portable_wire::U8::constant::<2>(),
                     ecw_min: oer_portable_wire::U8::constant::<2>(),
                     ecw_max: oer_portable_wire::U8::constant::<3>(),
-                    txop_limit_units_32_us: 47,
+                    txop_limit: crate::extensions::wmm::TxopLimit::new(47),
                 },
             ],
         )
         .unwrap(),
         // ESS, Short Preamble and Short Slot Time. Privacy follows AP security.
-        0x0421,
+        crate::management::CapabilityInformation::from_bytes([0x21, 0x04]),
     )
     .unwrap()
 };
@@ -63,35 +69,36 @@ fn wmm_parameters_round_trip_each_access_category_and_admission_bit() {
             aifsn: oer_portable_wire::U8::constant::<9>(),
             ecw_min: oer_portable_wire::U8::constant::<2>(),
             ecw_max: oer_portable_wire::U8::constant::<7>(),
-            txop_limit_units_32_us: 513,
+            txop_limit: crate::extensions::wmm::TxopLimit::new(513),
         },
         WmmAcParameters {
             admission_control_mandatory: false,
             aifsn: oer_portable_wire::U8::constant::<5>(),
             ecw_min: oer_portable_wire::U8::constant::<3>(),
             ecw_max: oer_portable_wire::U8::constant::<8>(),
-            txop_limit_units_32_us: 0,
+            txop_limit: crate::extensions::wmm::TxopLimit::new(0),
         },
         WmmAcParameters {
             admission_control_mandatory: true,
             aifsn: oer_portable_wire::U8::constant::<2>(),
             ecw_min: oer_portable_wire::U8::constant::<4>(),
             ecw_max: oer_portable_wire::U8::constant::<9>(),
-            txop_limit_units_32_us: 23,
+            txop_limit: crate::extensions::wmm::TxopLimit::new(23),
         },
         WmmAcParameters {
             admission_control_mandatory: false,
             aifsn: oer_portable_wire::U8::constant::<1>(),
             ecw_min: oer_portable_wire::U8::constant::<5>(),
             ecw_max: oer_portable_wire::U8::constant::<10>(),
-            txop_limit_units_32_us: 41,
+            txop_limit: crate::extensions::wmm::TxopLimit::new(41),
         },
     ];
-    let parameters = WmmParameters::new(11, true, categories).unwrap();
+    let parameters =
+        WmmParameters::new(11, crate::extensions::wmm::Uapsd::Supported, categories).unwrap();
     let element = parameters.element();
     let decoded = parse_wmm_parameter_element(&element).unwrap();
     assert_eq!(decoded.parameter_set_count, 11);
-    assert!(decoded.uapsd);
+    assert_eq!(decoded.uapsd, crate::extensions::wmm::Uapsd::Supported);
     for (category, expected) in [
         WmmAccessCategory::BestEffort,
         WmmAccessCategory::Background,
@@ -121,12 +128,16 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
         LegacyRates::new([0x82; 8], [0x84; 4]),
         TEST_ADVERTISEMENT.ht,
         TEST_ADVERTISEMENT.wmm,
-        1,
+        crate::management::CapabilityInformation::from_bytes([0x01, 0x00]),
     )
     .unwrap();
     let protection = crate::protection::ApBssProtection {
         non_erp_present: true,
-        erp: crate::protection::ErpProtection::new(true, false),
+        erp: crate::protection::ErpProtection::new(
+            crate::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(false),
+        ),
         ht: crate::protection::HtOperationProtection::default(),
     };
     let address = [2, 0, 0, 0, 0, 1];
@@ -136,10 +147,10 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     write_ht_beacon(
         &profile,
         &mut beacon,
-        address,
+        Eui48::new(address),
         &Ssid::new(b"profile").unwrap(),
         crate::channel::Channel::from_ghz2_4_channel(channel),
-        100,
+        crate::tsf::TimeUnits::new(100),
         2,
         seq(0),
         BssSecurityElements::OPEN,
@@ -151,10 +162,10 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     write_ht_association_response_frame_for_security(
         &profile,
         &mut response,
-        address,
-        peer,
-        0,
-        1,
+        Eui48::new(address),
+        Eui48::new(peer),
+        crate::status::StatusCode::SUCCESS,
+        crate::management::AssociationId::new(1),
         seq(0),
         crate::channel::Channel::from_ghz2_4_channel(channel),
         None,
@@ -176,7 +187,7 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     request[16..22].copy_from_slice(&address);
     request[28..].copy_from_slice(&[1, 3, 108, 0x82, 0x84]);
     assert!(matches!(
-        parse_ap_management_request(&profile, &request, address),
+        parse_ap_management_request(&profile, &request, Eui48::new(address)),
         Some(ApManagementRequest::Association {
             maximum_legacy_rate_500kbps: 4,
             ..

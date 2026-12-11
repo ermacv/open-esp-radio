@@ -2,14 +2,11 @@ use super::*;
 
 const CAPABILITIES: MacServiceCapabilities = MacServiceCapabilities {
     interfaces: MacInterfaceCapabilities {
-        station_interfaces: 1,
-        access_point_interfaces: 0,
-        simultaneous_station_access_point: false,
-        standalone_monitor: false,
-        monitor_with_interfaces: false,
-        raw_monitor_tap: false,
-        normalized_monitor_tap: false,
-        protocol_validated_monitor_tap: false,
+        standalone_monitor: crate::Support::Unsupported,
+        monitor_with_interfaces: crate::Support::Unsupported,
+        raw_monitor_tap: crate::Support::Unsupported,
+        normalized_monitor_tap: crate::Support::Unsupported,
+        protocol_validated_monitor_tap: crate::Support::Unsupported,
     },
     operations: MacOperationOwnership {
         tx_fcs_generation: MacOperationOwner::Hardware,
@@ -29,7 +26,7 @@ const CAPABILITIES: MacServiceCapabilities = MacServiceCapabilities {
         channel_contexts: 1,
         ordinary_tx_queues: 4,
         rx_block_ack_entries: 8,
-        rx_block_ack_max_tid: 7,
+        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: 64,
         tx_block_ack_max_window: 32,
         tx_ampdu_max_subframes: 32,
@@ -52,17 +49,7 @@ fn zero_and_oversized_block_ack_windows_are_not_supported() {
 }
 
 #[test]
-fn implemented_roles_and_monitor_taps_are_explicit() {
-    assert!(
-        CAPABILITIES
-            .interfaces
-            .supports_role(crate::VifRole::Station)
-    );
-    assert!(
-        !CAPABILITIES
-            .interfaces
-            .supports_role(crate::VifRole::AccessPoint)
-    );
+fn implemented_monitor_taps_are_explicit() {
     assert!(
         !CAPABILITIES
             .interfaces
@@ -78,7 +65,7 @@ fn terminal_status_distinguishes_an_exchange_from_one_attempt() {
         final_rate: 7_u8,
         acknowledged: Some(true),
         ack_snr_db: Some(18),
-        airtime_micros: None,
+        airtime: None,
     };
     assert_eq!(status.attempts, 3);
     assert_eq!(status.result, MacTxResult::Transmitted);
@@ -95,10 +82,9 @@ fn receive_metadata_keeps_absence_and_provenance_distinct() {
             .unwrap(),
         ),
         rate: RxEvidence::HardwareObserved(11_u8),
-        rssi_dbm: RxEvidence::HardwareObserved(-47),
+        rssi_dbm: RxEvidence::HardwareObserved(oer_protocols_ieee80211_wire::power::Dbm::new(-47)),
         crypto: RxEvidence::Unavailable,
-        s_mpdu: RxEvidence::Unavailable,
-        ampdu: RxEvidence::Unavailable,
+        aggregation: RxEvidence::Unavailable,
         amsdu: RxEvidence::Unavailable,
     };
     assert!(staged.channel.is_available());
@@ -106,16 +92,15 @@ fn receive_metadata_keeps_absence_and_provenance_distinct() {
 
     let validated = MacRxMetadata {
         crypto: RxEvidence::ProtocolValidated(RxCryptoStatus::DecryptedAndIntegrityVerified),
-        s_mpdu: RxEvidence::HardwareObserved(true),
+        aggregation: RxEvidence::HardwareObserved(Aggregation::SMpdu),
         amsdu: RxEvidence::ProtocolValidated(false),
         ..staged
     };
     assert_ne!(validated.crypto, staged.crypto);
     assert_eq!(
-        validated.s_mpdu.as_ref(),
-        RxEvidence::HardwareObserved(&true)
+        validated.aggregation.as_ref(),
+        RxEvidence::HardwareObserved(&Aggregation::SMpdu)
     );
-    assert_eq!(validated.ampdu, RxEvidence::Unavailable);
     assert_eq!(validated.amsdu, RxEvidence::ProtocolValidated(false));
 }
 
@@ -179,7 +164,7 @@ fn a_chip_rate_maps_to_the_portable_rate_with_its_provenance() {
 
     let chip = MacRxMetadata {
         rate: RxEvidence::HardwareObserved(0x0b_u8),
-        rssi_dbm: RxEvidence::HardwareObserved(-50),
+        rssi_dbm: RxEvidence::HardwareObserved(oer_protocols_ieee80211_wire::power::Dbm::new(-50)),
         ..MacRxMetadata::unavailable()
     };
     let decode = |code| (code == 0x0b).then_some(PhyRate::Legacy(LegacyRate::Ofdm6M));
@@ -194,4 +179,29 @@ fn a_chip_rate_maps_to_the_portable_rate_with_its_provenance() {
         ..chip
     };
     assert_eq!(unknown.map_rate(decode).rate, RxEvidence::Unavailable);
+}
+
+#[test]
+fn a_rate_conversion_keeps_every_other_field_as_it_was() {
+    let chip = MacRxMetadata {
+        channel: RxEvidence::HardwareObserved(
+            Channel::ghz2_4(
+                11,
+                oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
+            )
+            .unwrap(),
+        ),
+        rate: RxEvidence::ProtocolValidated(7_u8),
+        rssi_dbm: RxEvidence::HardwareObserved(oer_protocols_ieee80211_wire::power::Dbm::new(-61)),
+        crypto: RxEvidence::ProtocolValidated(RxCryptoStatus::DecryptedAndIntegrityVerified),
+        aggregation: RxEvidence::HardwareObserved(Aggregation::SMpdu),
+        amsdu: RxEvidence::ProtocolValidated(true),
+    };
+    let portable = chip.map_rate(|code| Some(u16::from(code) + 1));
+    assert_eq!(portable.rate, RxEvidence::ProtocolValidated(8_u16));
+    assert_eq!(portable.channel, chip.channel);
+    assert_eq!(portable.rssi_dbm, chip.rssi_dbm);
+    assert_eq!(portable.crypto, chip.crypto);
+    assert_eq!(portable.aggregation, chip.aggregation);
+    assert_eq!(portable.amsdu, chip.amsdu);
 }

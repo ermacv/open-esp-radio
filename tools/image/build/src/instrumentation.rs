@@ -88,8 +88,13 @@ impl Instrumentation {
     /// `cargo metadata` fails, the workspace has no such package, or its
     /// declaration is malformed (an unknown class, one named twice in a
     /// list, a feature table for a feature the package does not have).
-    pub fn declared(root: &Path, application: &crate::Application) -> Result<Self> {
+    pub fn declared(
+        parent: oer_tools_os_process::Parent,
+        root: &Path,
+        application: &crate::Application,
+    ) -> Result<Self> {
         Self::of_build(
+            parent,
             root,
             &application.package,
             &application.features,
@@ -104,13 +109,14 @@ impl Instrumentation {
     ///
     /// As [`Self::declared`].
     pub fn of_build(
+        parent: oer_tools_os_process::Parent,
         root: &Path,
         package: &str,
         features: &[String],
         default_features: bool,
     ) -> Result<Self> {
         Self::of_metadata(
-            &crate::manifest::workspace_metadata(root)?,
+            &crate::manifest::workspace_metadata(parent, root)?,
             package,
             features,
             default_features,

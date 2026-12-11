@@ -1,26 +1,22 @@
 //! Allocation-free HE NDP Announcement parsing and encoding.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
+//!
+//! This file is outside the build: no `mod` names it
+//! (`docs/repository-layout.md`). It returns with a role that sounds.
 
 use crate::frame::FrameControlFields;
 
 use crate::sequence::SequenceNumber;
 
-const NDPA_FRAME_CONTROL: u16 = 0x0054;
+const NDPA_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x54, 0x00]);
 const NDPA_HEADER_SIZE: usize = 17;
 const HE_STA_INFO_SIZE: usize = 4;
 #[cfg(test)]
 const HE_MARKER: u8 = NdpaToken::from_bytes([0]).with_he(true).to_bytes()[0];
 const AID11_MASK: u32 = 0x07ff;
-const ACTION_NO_ACK_FRAME_CONTROL: u16 = 0x00e0;
+const ACTION_NO_ACK_FRAME_CONTROL: FrameControlFields =
+    FrameControlFields::from_bytes([0xe0, 0x00]);
 const MANAGEMENT_HEADER_SIZE: usize = 24;
 const HE_ACTION_CATEGORY: u8 = 30;
 const HE_COMPRESSED_BEAMFORMING_AND_CQI_ACTION: u8 = 0;
@@ -40,11 +36,7 @@ pub enum HeNdpaEncodingError {
     OutputTooShort,
     NoStations,
     DialogTokenOutOfRange,
-    AssociationIdOutOfRange,
-    ResourceUnitIndexOutOfRange,
     ReversedResourceUnitRange,
-    FeedbackTypeAndNgOutOfRange,
-    NcOutOfRange,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,56 +54,72 @@ pub enum HeCompressedBeamformingReportError {
 /// FCS, subtracts 21 bytes, divides by four and walks station words from
 /// offset 17. Removing the FCS produces the equivalent checked geometry
 /// `(mpdu.len() - 17) / 4`.
+/// An HE NDP Announcement: its header's fields and its STA Info fields.
+///
+/// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.19 (VHT/HE NDP Announcement frame
+/// format): Frame Control, Duration, RA, TA, Sounding Dialog Token, then
+/// the STA Info fields.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeNdpa<'a> {
-    header: &'a [u8; NDPA_HEADER_SIZE],
+    frame_control: FrameControlFields,
+    duration: crate::frame::DurationId,
+    receiver: [u8; 6],
+    transmitter: [u8; 6],
+    token: NdpaToken,
     stations: &'a [u8],
 }
 
 impl<'a> HeNdpa<'a> {
     pub fn parse(mpdu: &'a [u8]) -> Result<Self, HeNdpaError> {
         let mut reader = oer_portable_wire::Reader::new(mpdu);
-        let header = reader
-            .array::<NDPA_HEADER_SIZE>()
-            .map_err(|_| HeNdpaError::TooShort)?;
+        let too_short = |_| HeNdpaError::TooShort;
+        let frame_control = FrameControlFields::from_bytes(reader.read().map_err(too_short)?);
+        let duration = crate::frame::DurationId::from_bytes(reader.read().map_err(too_short)?);
+        let receiver = reader.read().map_err(too_short)?;
+        let transmitter = reader.read().map_err(too_short)?;
+        let token = NdpaToken::from_bytes(reader.read().map_err(too_short)?);
         let stations = reader.remaining();
         if stations.len() < HE_STA_INFO_SIZE {
             return Err(HeNdpaError::TooShort);
         }
-        let frame_control = u16::from_le_bytes([header[0], header[1]]);
-        if FrameControlFields::from_raw(frame_control).type_and_subtype()
-            != FrameControlFields::from_raw(NDPA_FRAME_CONTROL).type_and_subtype()
-        {
+        if frame_control.type_and_subtype() != NDPA_FRAME_CONTROL.type_and_subtype() {
             return Err(HeNdpaError::NotNdpa);
         }
-        if !NdpaToken::from_bytes([header[16]]).he() {
+        if !token.he() {
             return Err(HeNdpaError::NotHe);
         }
         if !stations.len().is_multiple_of(HE_STA_INFO_SIZE) {
             return Err(HeNdpaError::MisalignedStationInfo);
         }
-        Ok(Self { header, stations })
+        Ok(Self {
+            frame_control,
+            duration,
+            receiver,
+            transmitter,
+            token,
+            stations,
+        })
     }
 
-    pub const fn frame_control(self) -> u16 {
-        u16::from_le_bytes([self.header[0], self.header[1]])
+    pub const fn frame_control(self) -> FrameControlFields {
+        self.frame_control
     }
 
     pub const fn duration(self) -> u16 {
-        u16::from_le_bytes([self.header[2], self.header[3]])
+        self.duration.value()
     }
 
-    pub fn receiver_address(self) -> &'a [u8] {
-        &self.header[4..10]
+    pub const fn receiver_address(self) -> [u8; 6] {
+        self.receiver
     }
 
-    pub fn transmitter_address(self) -> &'a [u8] {
-        &self.header[10..16]
+    pub const fn transmitter_address(self) -> [u8; 6] {
+        self.transmitter
     }
 
     /// Six-bit sounding-dialog token decoded by the complete blob leaf.
     pub const fn dialog_token(self) -> u8 {
-        NdpaToken::from_bytes([self.header[16]]).token()
+        self.token.token()
     }
 
     pub fn stations(self) -> HeNdpaStationIterator<'a> {
@@ -136,96 +144,41 @@ impl<'a> HeNdpa<'a> {
 /// an independent blob decoder or the 802.11 specification closes them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeNdpaStationInfo {
-    raw: u32,
+    fields: NdpaStationFields,
 }
 
 impl HeNdpaStationInfo {
     pub const fn association_id(self) -> u16 {
-        NdpaStationFields::from_bytes(self.raw.to_le_bytes()).association_id()
+        self.fields.association_id()
     }
 
-    pub const fn raw(self) -> u32 {
-        self.raw
+    /// The STA Info field.
+    pub const fn fields(self) -> NdpaStationFields {
+        self.fields
     }
 
     pub const fn resource_unit_start_index(self) -> u8 {
-        NdpaStationFields::from_bytes(self.raw.to_le_bytes()).resource_unit_start_index()
+        self.fields.resource_unit_start_index()
     }
 
     pub const fn resource_unit_end_index(self) -> u8 {
-        NdpaStationFields::from_bytes(self.raw.to_le_bytes()).resource_unit_end_index()
+        self.fields.resource_unit_end_index()
     }
 
     pub const fn feedback_type_and_ng_encoding(self) -> u8 {
-        NdpaStationFields::from_bytes(self.raw.to_le_bytes()).feedback_type_and_ng_encoding()
+        self.fields.feedback_type_and_ng_encoding()
     }
 
     pub const fn disambiguation(self) -> bool {
-        NdpaStationFields::from_bytes(self.raw.to_le_bytes()).disambiguation()
+        self.fields.disambiguation()
     }
 
     pub const fn codebook_size(self) -> bool {
-        NdpaStationFields::from_bytes(self.raw.to_le_bytes()).codebook_size()
+        self.fields.codebook_size()
     }
 
     pub const fn nc_encoding(self) -> u8 {
-        NdpaStationFields::from_bytes(self.raw.to_le_bytes()).nc_encoding()
-    }
-}
-
-/// One owned HE NDPA STA Info field.
-///
-/// SOURCE\[HIL_VENDOR_HE20_NDPA_CBF_2026_07_24]: hardware monitor capture.
-/// Frame 1374 is a complete vendor AP-to-S31 HE20 NDPA. Its STA Info word
-/// `0x0820001d` selects AID 29, RU indices 0..8, feedback/Ng encoding zero,
-/// disambiguation one, codebook zero and Nc zero. Frame 1376, 14.39 us later,
-/// is the S31's HE Compressed Beamforming and CQI Action-No-Ack response.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeNdpaStationEncoding {
-    pub association_id: u16,
-    pub resource_unit_start_index: u8,
-    pub resource_unit_end_index: u8,
-    pub feedback_type_and_ng_encoding: u8,
-    pub disambiguation: bool,
-    pub codebook_size: bool,
-    pub nc_encoding: u8,
-}
-
-impl HeNdpaStationEncoding {
-    pub const fn encode(self) -> Result<u32, HeNdpaEncodingError> {
-        let mut fields = NdpaStationFields::from_bytes([0; 4]);
-        macro_rules! field {
-            ($result:expr, $error:ident) => {
-                match $result {
-                    Ok(value) => value,
-                    Err(_) => return Err(HeNdpaEncodingError::$error),
-                }
-            };
-        }
-        fields = field!(
-            fields.with_association_id(self.association_id),
-            AssociationIdOutOfRange
-        );
-        fields = field!(
-            fields.with_resource_unit_start_index(self.resource_unit_start_index),
-            ResourceUnitIndexOutOfRange
-        );
-        fields = field!(
-            fields.with_resource_unit_end_index(self.resource_unit_end_index),
-            ResourceUnitIndexOutOfRange
-        );
-        if self.resource_unit_start_index > self.resource_unit_end_index {
-            return Err(HeNdpaEncodingError::ReversedResourceUnitRange);
-        }
-        fields = field!(
-            fields.with_feedback_type_and_ng_encoding(self.feedback_type_and_ng_encoding),
-            FeedbackTypeAndNgOutOfRange
-        );
-        fields = fields
-            .with_disambiguation(self.disambiguation)
-            .with_codebook_size(self.codebook_size);
-        fields = field!(fields.with_nc_encoding(self.nc_encoding), NcOutOfRange);
-        Ok(u32::from_le_bytes(fields.to_bytes()))
+        self.fields.nc_encoding()
     }
 }
 
@@ -236,7 +189,14 @@ pub struct HeNdpaEncoding<'a> {
     pub receiver_address: [u8; 6],
     pub transmitter_address: [u8; 6],
     pub dialog_token: u8,
-    pub stations: &'a [HeNdpaStationEncoding],
+    /// The STA Info fields, each set by its own setters.
+    ///
+    /// SOURCE\[HIL_VENDOR_HE20_NDPA_CBF_2026_07_24]: hardware monitor capture.
+    /// Frame 1374 is a complete vendor AP-to-S31 HE20 NDPA. Its STA Info word
+    /// `0x0820001d` selects AID 29, RU indices 0..8, feedback/Ng encoding zero,
+    /// disambiguation one, codebook zero and Nc zero. Frame 1376, 14.39 us later,
+    /// is the S31's HE Compressed Beamforming and CQI Action-No-Ack response.
+    pub stations: &'a [NdpaStationFields],
 }
 
 impl HeNdpaEncoding<'_> {
@@ -260,8 +220,8 @@ impl HeNdpaEncoding<'_> {
             .split_at_mut_checked(NDPA_HEADER_SIZE)
             .ok_or(HeNdpaEncodingError::OutputTooShort)?;
         let header: [&[u8]; 5] = [
-            &NDPA_FRAME_CONTROL.to_le_bytes(),
-            &self.duration.to_le_bytes(),
+            &NDPA_FRAME_CONTROL.to_bytes(),
+            &crate::frame::DurationId::of(self.duration).to_bytes(),
             &self.receiver_address,
             &self.transmitter_address,
             &[NdpaToken::from_bytes([0])
@@ -275,8 +235,11 @@ impl HeNdpaEncoding<'_> {
         }
         let mut writer = oer_portable_wire::Writer::new(body);
         for station in self.stations {
+            if station.resource_unit_start_index() > station.resource_unit_end_index() {
+                return Err(HeNdpaEncodingError::ReversedResourceUnitRange);
+            }
             writer
-                .write(&station.encode()?.to_le_bytes())
+                .write(&station.to_bytes())
                 .map_err(|_| HeNdpaEncodingError::OutputTooShort)?;
         }
         Ok(length)
@@ -297,7 +260,7 @@ impl Iterator for HeNdpaStationIterator<'_> {
         let rest = reader.remaining();
         self.remaining = rest;
         Some(HeNdpaStationInfo {
-            raw: u32::from_le_bytes(*word),
+            fields: NdpaStationFields::from_bytes(*word),
         })
     }
 
@@ -318,16 +281,15 @@ impl ExactSizeIterator for HeNdpaStationIterator<'_> {}
 /// it owns only the fixed control word needed to qualify the hardware report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeCompressedBeamformingReport<'a> {
-    header: &'a [u8; MANAGEMENT_HEADER_SIZE],
-    mimo_control: u64,
+    header: crate::management::ManagementHeader,
+    mimo_control: MimoControlFields,
     average_snr: &'a [u8],
     feedback_matrices: &'a [u8],
 }
 
 impl<'a> HeCompressedBeamformingReport<'a> {
     const fn control_fields(self) -> MimoControlFields {
-        let [c0, c1, c2, c3, c4, _, _, _] = self.mimo_control.to_le_bytes();
-        MimoControlFields::from_bytes([c0, c1, c2, c3, c4])
+        self.mimo_control
     }
 
     pub fn parse(mpdu: &'a [u8]) -> Result<Self, HeCompressedBeamformingReportError> {
@@ -341,9 +303,8 @@ impl<'a> HeCompressedBeamformingReport<'a> {
             .array::<MANAGEMENT_HEADER_SIZE>()
             .map_err(|_| HeCompressedBeamformingReportError::TooShort)?;
         let action = reader.remaining();
-        let frame_control = u16::from_le_bytes([header[0], header[1]]);
-        if FrameControlFields::from_raw(frame_control).type_and_subtype()
-            != FrameControlFields::from_raw(ACTION_NO_ACK_FRAME_CONTROL).type_and_subtype()
+        let header = crate::management::ManagementHeader::from_bytes(header);
+        if header.frame_control.type_and_subtype() != ACTION_NO_ACK_FRAME_CONTROL.type_and_subtype()
         {
             return Err(HeCompressedBeamformingReportError::NotActionNoAck);
         }
@@ -351,17 +312,15 @@ impl<'a> HeCompressedBeamformingReport<'a> {
         let &[category, action] = reader
             .array::<2>()
             .map_err(|_| HeCompressedBeamformingReportError::TooShort)?;
-        let control = reader.remaining();
-        let [c0, c1, c2, c3, c4] = *control
-            .first_chunk::<HE_MIMO_CONTROL_SIZE>()
-            .ok_or(HeCompressedBeamformingReportError::TooShort)?;
+        let mimo_control = MimoControlFields::from_bytes(
+            reader
+                .read()
+                .map_err(|_| HeCompressedBeamformingReportError::TooShort)?,
+        );
         if category != HE_ACTION_CATEGORY || action != HE_COMPRESSED_BEAMFORMING_AND_CQI_ACTION {
             return Err(HeCompressedBeamformingReportError::NotHeCompressedBeamformingAndCqi);
         }
-        let mimo_control = u64::from_le_bytes([c0, c1, c2, c3, c4, 0, 0, 0]);
-        let average_snr_len = (MimoControlFields::from_bytes([c0, c1, c2, c3, c4]).columns()
-            as usize)
-            .saturating_add(1);
+        let average_snr_len = usize::from(mimo_control.columns()).saturating_add(1);
         let mut reader = oer_portable_wire::Reader::new(rest);
         let average_snr = reader
             .take(average_snr_len)
@@ -375,22 +334,20 @@ impl<'a> HeCompressedBeamformingReport<'a> {
         })
     }
 
-    pub fn receiver_address(self) -> &'a [u8] {
-        &self.header[4..10]
+    pub const fn receiver_address(self) -> [u8; 6] {
+        self.header.receiver
     }
 
-    pub fn transmitter_address(self) -> &'a [u8] {
-        &self.header[10..16]
+    pub const fn transmitter_address(self) -> [u8; 6] {
+        self.header.transmitter
     }
 
     pub const fn sequence_number(self) -> SequenceNumber {
-        SequenceNumber::from_sequence_control(u16::from_le_bytes([
-            self.header[22],
-            self.header[23],
-        ]))
+        SequenceNumber::from_sequence_control(self.header.sequence_control)
     }
 
-    pub const fn mimo_control(self) -> u64 {
+    /// The HE MIMO Control field.
+    pub const fn mimo_control(self) -> MimoControlFields {
         self.mimo_control
     }
 

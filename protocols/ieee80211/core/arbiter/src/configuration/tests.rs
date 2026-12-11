@@ -1,8 +1,8 @@
 use super::*;
+use oer_protocols_ieee802_wire::IndividualAddressError;
 use oer_protocols_ieee80211_contracts_port::{
     MacInterfaceCapabilities, MacOperationOwner, MacOperationOwnership, MacResourceLimits,
 };
-use oer_protocols_ieee80211_wire::address::IndividualAddressError;
 
 const fn capabilities(interfaces: MacInterfaceCapabilities) -> MacServiceCapabilities {
     MacServiceCapabilities {
@@ -25,7 +25,7 @@ const fn capabilities(interfaces: MacInterfaceCapabilities) -> MacServiceCapabil
             channel_contexts: 1,
             ordinary_tx_queues: 4,
             rx_block_ack_entries: 8,
-            rx_block_ack_max_tid: 7,
+            rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
             rx_block_ack_max_window: 64,
             tx_block_ack_max_window: 32,
             tx_ampdu_max_subframes: 32,
@@ -40,35 +40,32 @@ const fn capabilities(interfaces: MacInterfaceCapabilities) -> MacServiceCapabil
 }
 
 const ALL_INTERFACES: MacInterfaceCapabilities = MacInterfaceCapabilities {
-    station_interfaces: 1,
-    access_point_interfaces: 1,
-    simultaneous_station_access_point: true,
-    standalone_monitor: true,
-    monitor_with_interfaces: true,
-    raw_monitor_tap: false,
-    normalized_monitor_tap: true,
-    protocol_validated_monitor_tap: false,
+    standalone_monitor: oer_protocols_ieee80211_contracts_port::Support::Supported,
+    monitor_with_interfaces: oer_protocols_ieee80211_contracts_port::Support::Supported,
+    raw_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+    normalized_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Supported,
+    protocol_validated_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
 };
 
 fn address(last: u8) -> IndividualAddress {
-    IndividualAddress::for_interface([0x02, 0, 0, 0, 0, last]).unwrap()
+    IndividualAddress::for_interface(Eui48::new([0x02, 0, 0, 0, 0, last])).unwrap()
 }
 
 #[test]
 fn rejects_unspecified_and_multicast_addresses() {
     assert_eq!(
-        IndividualAddress::for_interface([0; 6]),
+        IndividualAddress::for_interface(Eui48::new([0; 6])),
         Err(IndividualAddressError::Unspecified)
     );
     assert_eq!(
-        IndividualAddress::for_interface([1, 0, 0, 0, 0, 1]),
+        IndividualAddress::for_interface(Eui48::new([1, 0, 0, 0, 0, 1])),
         Err(IndividualAddressError::Multicast)
     );
 }
 
 #[test]
 fn a_general_zero_address_cannot_enter_either_interface_plan() {
-    let zero = IndividualAddress::new([0; 6]).unwrap();
+    let zero = IndividualAddress::new(Eui48::new([0; 6])).unwrap();
     for config in [
         WifiConfig::station(WifiStationConfig::new(zero)),
         WifiConfig::access_point(WifiAccessPointConfig::new(zero)),
@@ -114,26 +111,19 @@ fn standalone_monitor_plan_proves_exclusive_rx_ownership() {
 }
 
 #[test]
-fn rejects_roles_and_taps_not_owned_by_the_complete_service() {
-    let station_only = MacInterfaceCapabilities {
-        station_interfaces: 1,
-        access_point_interfaces: 0,
-        simultaneous_station_access_point: false,
-        standalone_monitor: false,
-        monitor_with_interfaces: false,
-        raw_monitor_tap: false,
-        normalized_monitor_tap: false,
-        protocol_validated_monitor_tap: false,
+fn rejects_taps_not_owned_by_the_complete_service() {
+    let without_taps = MacInterfaceCapabilities {
+        standalone_monitor: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+        monitor_with_interfaces: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+        raw_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+        normalized_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+        protocol_validated_monitor_tap:
+            oer_protocols_ieee80211_contracts_port::Support::Unsupported,
     };
-    assert_eq!(
-        WifiConfig::access_point(WifiAccessPointConfig::new(address(2)))
-            .validate(capabilities(station_only)),
-        Err(WifiConfigError::UnsupportedAccessPoint)
-    );
     assert_eq!(
         WifiConfig::station(WifiStationConfig::new(address(1)))
             .with_monitor(WifiMonitorConfig::normalized())
-            .validate(capabilities(station_only)),
+            .validate(capabilities(without_taps)),
         Err(WifiConfigError::UnsupportedMonitorTap(
             MonitorTapPoint::Normalized
         ))
@@ -156,14 +146,12 @@ fn rejects_duplicate_station_and_ap_addresses() {
 #[test]
 fn distinguishes_standalone_monitor_from_concurrent_interface_tap() {
     let standalone_only = MacInterfaceCapabilities {
-        station_interfaces: 1,
-        access_point_interfaces: 0,
-        simultaneous_station_access_point: false,
-        standalone_monitor: true,
-        monitor_with_interfaces: false,
-        raw_monitor_tap: false,
-        normalized_monitor_tap: true,
-        protocol_validated_monitor_tap: false,
+        standalone_monitor: oer_protocols_ieee80211_contracts_port::Support::Supported,
+        monitor_with_interfaces: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+        raw_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+        normalized_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Supported,
+        protocol_validated_monitor_tap:
+            oer_protocols_ieee80211_contracts_port::Support::Unsupported,
     };
     assert!(
         WifiConfig::monitor(WifiMonitorConfig::normalized())
@@ -176,4 +164,20 @@ fn distinguishes_standalone_monitor_from_concurrent_interface_tap() {
             .validate(capabilities(standalone_only)),
         Err(WifiConfigError::UnsupportedMonitorWithInterfaces)
     );
+}
+
+/// A refused monitor tap's message names the tap.
+#[test]
+fn an_unsupported_tap_reads_its_name() {
+    use std::string::ToString;
+    for (tap, name) in [
+        (MonitorTapPoint::Raw, "raw"),
+        (MonitorTapPoint::Normalized, "normalized"),
+        (MonitorTapPoint::ProtocolValidated, "protocol-validated"),
+    ] {
+        assert_eq!(
+            WifiConfigError::UnsupportedMonitorTap(tap).to_string(),
+            std::format!("the Wi-Fi service does not implement the {name} monitor tap")
+        );
+    }
 }

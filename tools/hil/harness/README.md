@@ -2,20 +2,22 @@
 
 `oer-tools-hil-harness` is the life cycle of a HIL scenario program. A scenario
 (`Scenario::new`) names its image (`oer_tools_image_build::images`) and the keys
-of the services that image must serve, and lists its cases; `main` then:
+of the services that image must serve, and gives its cases in groups, each
+for a build (`Group::any`, or `Group::for_role(role, features, cases)`: the
+role's image built with exactly those features); `main` then:
 
-1. builds the image through the image pipeline, before it waits for the stand,
-   with the features the run names in Cargo's words (`--no-default-features`,
-   `--features <a,b>`; the package's defaults otherwise);
+1. builds each role's image through the image pipeline, before it waits for
+   the stand, with the features the run names for it in Cargo's words
+   (`--no-default-features`, `--features <role>=<feature>`, repeated or
+   comma-separated; a bare `--features <feature>` for a scenario of one
+   device, refused by name for one of several; a role the scenario does not
+   have is refused; the package's defaults otherwise);
 2. leases the board (`--board`, or the one board of the image's chip with
    the `dut` role) from the LAB service
    ([tools/lab/service](../../lab/service/README.md)), which runs every
    operation on it; the air, shared, only for a scenario whose cases turn a
-   radio on (`Scenario::using_air`); the lab router exclusively (its cases
-   change its network) and the air for one
-   whose cases use the router (`Scenario::using_router`), which they reach
-   through `Cx::router` — a router that does not answer leaves the case
-   incomplete;
+   radio on (`Scenario::using_air`), exclusively for one whose cases measure
+   it (`Scenario::using_air_exclusively`); no other equipment of the stand;
 3. has the service write the image unless the board's receipt says it runs
    it; the service records the write in the board journal;
 4. opens the board's console with a reset and starts the link on it: the
@@ -25,13 +27,20 @@ of the services that image must serve, and lists its cases; `main` then:
    against the bundle's runtime CRC-32, also after a reboot) and that its key
    pages hold every required key: a build without a service the scenario
    requires (a measuring build without the fault service) is refused there;
-6. runs the cases (`--case` selects some, `--list` prints them), printing
+6. runs the cases of the groups this run's build is for: a group for another
+   build is not in the run, neither run nor named in the results; a run whose
+   build no group is for is refused before the build, the groups' builds
+   named, and a case name is the scenario's once, in one group (`--case`
+   selects some, refused for a case of another build, which it names;
+   `--list` prints every case with its build), printing
    each outcome as soon as it is known, and each measurement a case records
-   (`Cx::measure`) when it records it; a run with measurements writes them
-   with its outcomes, cleanup and verdict to
-   `target/hil/results/<scenario>-<time in ns>.json` once the lease is released,
-   with the build (`build`: the features and the instrumentation the bundle
-   recorded, `Cx::built`);
+   (`Cx::measure`) when it records it. Every run that opened its session
+   writes `target/hil/results/<scenario>-<time in ns>.json` once the lease
+   is released. The file opens with the checkout's `tree` and `dirty` paths,
+   read by `git -C <checkout>` before the build (`Checkout::discover`). Then
+   come the outcomes, the measurements, the cleanup, the verdict and the
+   build (`build`: the features and the instrumentation the bundle recorded,
+   `Cx::built`);
 7. checks the device at the end of the cases: one that runs the built image
    and left no request unconfirmed ends clean; one with a request whose
    outcome is unknown, or whose image does not answer, is reported. The
@@ -47,21 +56,27 @@ A case talks to the device through `Cx`:
 | Method | Gives |
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
-| `events`, `event`, `take_message` | A cursor over the running boot's messages from now on, made before a request to see its events, also those before its response; it reads in order, past what its filter refused, and other cursors read on their own; `event::<M>` fails the case when no `M` came in a complete interval and leaves it incomplete when a message of the interval was lost |
-| `completeness`, `health` | Whether a cursor's interval lost a message or ended with its boot; the link's counters |
-| `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; the boot seen last, also before a failed reset, is no reset |
+| `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
 
 A refusal, a payload of another type or a reboot fails the
 case; a request that was not sent, a request without a response, a broken
 link or a cancellation leaves it incomplete, and an unconfirmed request
 leaves the rest of its boot incomplete. The program prints the device's
-diagnostic lines and how many were lost, then the cleanup and the summary,
-and exits 0 when every case passed, 1 when one failed and 2 when one could
+diagnostic lines and how many were lost after each case; at the end of the
+cases, for each device, a line for each boot its links counted with device
+messages missing from its sequence or unawaited, once however many links
+counted it, and one for the frames their decoders began and discarded
+(bytes between frames are not counted), none for clean links and none
+deciding a verdict. A link a reset, a restart or a reopened console lets go
+hands its lines and its counters on to these. Then it prints the cleanup
+and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
-exits 2; a recovery never turns a failure into a pass. It stores nothing.
+exits 2; a recovery never turns a failure into a pass. The one file it
+writes is the results file of step 6.
 
-A program killed outright leaves no child running (the `oer-tools-os-process`
-guardian), the arbiter powers the board's hub port back for the next holder,
+A program killed outright leaves no child running (each child's parent is a
+stub of `oer-tools-os-process`, which ends its group when the program is
+gone), the arbiter powers the board's hub port back for the next holder,
 and the next session resets the board and checks its image before any case.
 
 ```console

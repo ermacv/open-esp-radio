@@ -44,14 +44,16 @@ fn decode_all(bytes: &[u8]) {
     if let Some(header) = DecodedHeader::decode(bytes) {
         let control = header.control();
         let _ = (
-            control.get(),
-            control.with_protected(true),
-            control.with_retry(true),
+            control.fields(),
+            control.with_protected(FrameProtection::Protected),
+            control.with_retry(Retry::Retransmission),
             control.retry(),
             control.is_data(),
             control.protected(),
             control.ds(),
-            control.subtype(),
+            control.management_subtype(),
+            control.control_subtype(),
+            control.data_subtype(),
             control.more_fragments(),
             control.is_action_no_ack(),
             control.is_qos_data(),

@@ -215,10 +215,16 @@ impl Report {
         out
     }
 
-    /// Write the text and JSON reports into `output`.
-    pub fn write(&self, output: &Path, text: &str, json: &str) -> Result<()> {
-        std::fs::write(output.join(text), self.render())?;
-        std::fs::write(output.join(json), serde_json::to_string_pretty(self)?)?;
+    /// Write the text and JSON reports into `output` in `fs`.
+    pub fn write(
+        &self,
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        output: &Path,
+        text: &str,
+        json: &str,
+    ) -> Result<()> {
+        crate::write_over(fs, output.join(text), self.render())?;
+        crate::write_over(fs, output.join(json), serde_json::to_string_pretty(self)?)?;
         Ok(())
     }
 }

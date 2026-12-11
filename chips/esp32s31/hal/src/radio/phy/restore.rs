@@ -1,23 +1,20 @@
 //! One restore authority shared by mutually exclusive PHY calibrations.
 //!
-//! TX-DC PWDET, TX-IQ tone control, RX-DCO control and Bluetooth TX-power
-//! control each capture register fields, replace them for a calibration and
-//! restore them afterwards. The restricted PAC performs only the capture,
+//! TX-DC PWDET and Bluetooth TX-power control each capture register
+//! fields, replace them for a calibration and restore them afterwards. The restricted PAC performs only the capture,
 //! replacement and restore transactions. This slot decides which calibration
 //! owns the single restore obligation and rejects an interloper before any
 //! register access. A route cannot release the neutral radio root while the
 //! slot is occupied.
 
 use super::registration::{PhyRegistration, PhyRegistrationEpoch};
-use crate::radio::phy::{
-    baseband::{TxDcPwdetFields, TxIqToneControlFields},
-    rx_dco::RxDcoControlField,
-};
+use crate::radio::phy::baseband::TxDcPwdetFields;
+use crate::radio::phy::i2c::Placed;
 
 /// Preparing TX-DC PWDET was rejected before any register access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxDcPwdetPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
+    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
     TemperatureUnavailable,
     /// Another calibration still owns the one pending restore operation.
     RestorePending,
@@ -36,44 +33,10 @@ pub enum TxDcPwdetLifecycleError {
     RestorePending,
 }
 
-/// Preparing a TX-IQ tone-control restore was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxIqToneControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
-    TemperatureUnavailable,
-    /// Another calibration still owns the pending restore operation.
-    RestorePending,
-}
-
-/// Restoring TX-IQ tone control was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxIqToneControlRestoreError {
-    /// No successful prepare operation owns saved field state.
-    RestoreNotPending,
-}
-
-/// Preparing an RX-DCO control restore was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RxDcoControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
-    TemperatureUnavailable,
-    /// A different calibration owns the shared restore slot.
-    RestorePending,
-    /// Both reviewed RX-DCO nesting levels already own saved fields.
-    RestoreStackFull,
-}
-
-/// Restoring RX-DCO control was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RxDcoControlRestoreError {
-    /// No RX-DCO control field is awaiting restoration.
-    RestoreNotPending,
-}
-
 /// Preparing the Bluetooth TX-power analog-control restore was rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BluetoothTxPowerControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
+    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
     TemperatureUnavailable,
     /// Another calibration still owns the shared restore slot.
     RestorePending,
@@ -87,22 +50,29 @@ pub enum BluetoothTxPowerControlRestoreError {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
 pub(super) enum Restore {
     #[default]
     TemperatureIdle,
-    TemperaturePoisoned,
     /// Acquired TSENS/SAR-I2C with no pending calibration restore. The other
     /// payload variants retain that acquisition while a calibration borrows it.
     Empty,
     TxDcPwdet(TxDcPwdetFields),
-    TxIqToneControl(TxIqToneControlFields),
-    RxDcoControlOne(RxDcoControlField),
-    RxDcoControlTwo(RxDcoControlField, RxDcoControlField),
     BluetoothTxPowerControl {
         low: u8,
-        high: u8,
+        high: Placed,
     },
+}
+
+/// What the restore slot owed, with the saved fields: what the PHY's
+/// take-down writes back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Owed {
+    /// Nothing.
+    Nothing,
+    /// TX-DC PWDET's fields.
+    TxDcPwdet(TxDcPwdetFields),
+    /// The Bluetooth TX-power control's low byte and high field.
+    BluetoothTxPowerControl { low: u8, high: Placed },
 }
 
 /// HAL software state beside the shared PHY partition for one route: the
@@ -140,15 +110,8 @@ impl PhyRouteState {
         &mut self.restore
     }
 
-    pub(crate) const fn temperature_blocks_release(&self) -> bool {
-        self.restore.blocks_release()
-    }
-
     const fn temperature_unavailable(&self) -> bool {
-        matches!(
-            self.restore,
-            Restore::TemperatureIdle | Restore::TemperaturePoisoned
-        )
+        matches!(self.restore, Restore::TemperatureIdle)
     }
 
     /// A powered route fixture; no MMIO is performed by this test owner.
@@ -173,15 +136,19 @@ impl PhyRouteState {
         matches!(self.restore, Restore::TxDcPwdet(_))
     }
 
-    pub(crate) const fn txiq_pending(&self) -> bool {
-        matches!(self.restore, Restore::TxIqToneControl(_))
-    }
-
-    pub(crate) const fn rx_dco_pending(&self) -> bool {
-        matches!(
-            self.restore,
-            Restore::RxDcoControlOne(_) | Restore::RxDcoControlTwo(..)
-        )
+    /// What must be restored, with the saved fields: the take-down's one
+    /// question. After it the slot holds no obligation; TSENS's
+    /// acquisition stays as it was.
+    pub(crate) fn take_owed(&mut self) -> Owed {
+        let owed = match self.restore {
+            Restore::TemperatureIdle | Restore::Empty => return Owed::Nothing,
+            Restore::TxDcPwdet(fields) => Owed::TxDcPwdet(fields),
+            Restore::BluetoothTxPowerControl { low, high } => {
+                Owed::BluetoothTxPowerControl { low, high }
+            }
+        };
+        self.restore = Restore::Empty;
+        owed
     }
 
     pub(crate) const fn bluetooth_tx_power_control_pending(&self) -> bool {
@@ -193,7 +160,6 @@ impl PhyRouteState {
     /// The slot is filled before either temporary field is published. A
     /// second caller is rejected without touching MMIO, so it cannot steal
     /// the first caller's restore authority.
-    #[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
     pub(crate) fn prepare_txdc_with<Port: ?Sized>(
         &mut self,
         port: &mut Port,
@@ -212,7 +178,6 @@ impl PhyRouteState {
     }
 
     /// Restore the saved TX-DC fields and only then release the slot.
-    #[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
     pub(crate) fn restore_txdc_with(
         &mut self,
         restore: impl FnOnce(TxDcPwdetFields),
@@ -225,69 +190,6 @@ impl PhyRouteState {
         Ok(())
     }
 
-    pub(crate) fn prepare_txiq_with(
-        &mut self,
-        capture: impl FnOnce() -> TxIqToneControlFields,
-    ) -> Result<(), TxIqToneControlPrepareError> {
-        if self.temperature_unavailable() {
-            return Err(TxIqToneControlPrepareError::TemperatureUnavailable);
-        }
-        if self.restore != Restore::Empty {
-            return Err(TxIqToneControlPrepareError::RestorePending);
-        }
-        self.restore = Restore::TxIqToneControl(capture());
-        Ok(())
-    }
-
-    pub(crate) fn restore_txiq_with(
-        &mut self,
-        restore: impl FnOnce(TxIqToneControlFields),
-    ) -> Result<(), TxIqToneControlRestoreError> {
-        let Restore::TxIqToneControl(fields) = self.restore else {
-            return Err(TxIqToneControlRestoreError::RestoreNotPending);
-        };
-        restore(fields);
-        self.restore = Restore::Empty;
-        Ok(())
-    }
-
-    /// Push one RX-DCO control capture onto the two-entry LIFO.
-    ///
-    /// The crystal-duty operation masks this field around a nested RX-DCO
-    /// calibration which independently performs the same sequence.
-    #[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
-    pub(crate) fn prepare_rx_dco_with(
-        &mut self,
-        capture: impl FnOnce() -> RxDcoControlField,
-    ) -> Result<(), RxDcoControlPrepareError> {
-        if self.temperature_unavailable() {
-            return Err(RxDcoControlPrepareError::TemperatureUnavailable);
-        }
-        self.restore = match self.restore {
-            Restore::Empty => Restore::RxDcoControlOne(capture()),
-            Restore::RxDcoControlOne(first) => Restore::RxDcoControlTwo(first, capture()),
-            Restore::RxDcoControlTwo(..) => return Err(RxDcoControlPrepareError::RestoreStackFull),
-            _ => return Err(RxDcoControlPrepareError::RestorePending),
-        };
-        Ok(())
-    }
-
-    /// Restore the most recent RX-DCO control capture.
-    #[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
-    pub(crate) fn restore_rx_dco_with(
-        &mut self,
-        restore: impl FnOnce(RxDcoControlField),
-    ) -> Result<(), RxDcoControlRestoreError> {
-        let (field, next) = match self.restore {
-            Restore::RxDcoControlOne(first) => (first, Restore::Empty),
-            Restore::RxDcoControlTwo(first, second) => (second, Restore::RxDcoControlOne(first)),
-            _ => return Err(RxDcoControlRestoreError::RestoreNotPending),
-        };
-        restore(field);
-        self.restore = next;
-        Ok(())
-    }
-
     pub(crate) fn prepare_bluetooth_tx_power_control(
         &mut self,
     ) -> Result<(), BluetoothTxPowerControlPrepareError> {
@@ -297,7 +199,10 @@ impl PhyRouteState {
         if self.restore != Restore::Empty {
             return Err(BluetoothTxPowerControlPrepareError::RestorePending);
         }
-        self.restore = Restore::BluetoothTxPowerControl { low: 0, high: 0 };
+        self.restore = Restore::BluetoothTxPowerControl {
+            low: 0,
+            high: super::i2c::UNCAPTURED_HIGH,
+        };
         Ok(())
     }
 
@@ -314,7 +219,7 @@ impl PhyRouteState {
 
     pub(crate) fn capture_bluetooth_tx_power_control_high(
         &mut self,
-        value: u8,
+        value: Placed,
     ) -> Result<(), BluetoothTxPowerControlRestoreError> {
         let Restore::BluetoothTxPowerControl { high, .. } = &mut self.restore else {
             return Err(BluetoothTxPowerControlRestoreError::RestoreNotPending);
@@ -325,7 +230,7 @@ impl PhyRouteState {
 
     pub(crate) fn bluetooth_tx_power_control_values(
         &self,
-    ) -> Result<(u8, u8), BluetoothTxPowerControlRestoreError> {
+    ) -> Result<(u8, Placed), BluetoothTxPowerControlRestoreError> {
         let Restore::BluetoothTxPowerControl { low, high } = self.restore else {
             return Err(BluetoothTxPowerControlRestoreError::RestoreNotPending);
         };
@@ -340,27 +245,6 @@ impl PhyRouteState {
         }
         self.restore = Restore::Empty;
         Ok(())
-    }
-
-    /// Occupy the slot with one pending TX-DC restore for route tests.
-    #[cfg(test)]
-    pub(crate) fn occupy_txdc_for_test(&mut self) {
-        self.restore = Restore::TxDcPwdet(TxDcPwdetFields::default());
-    }
-
-    #[cfg(test)]
-    pub(crate) fn occupy_txiq_for_test(&mut self) {
-        self.restore = Restore::TxIqToneControl(TxIqToneControlFields::default());
-    }
-
-    #[cfg(test)]
-    pub(crate) fn occupy_rx_dco_for_test(&mut self) {
-        self.restore = Restore::RxDcoControlOne(RxDcoControlField::default());
-    }
-
-    #[cfg(test)]
-    pub(crate) fn occupy_bluetooth_tx_power_control_for_test(&mut self) {
-        self.restore = Restore::BluetoothTxPowerControl { low: 0, high: 0 };
     }
 }
 

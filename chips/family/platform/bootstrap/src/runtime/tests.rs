@@ -14,7 +14,7 @@ const LAYOUT: Layout = Layout {
     retained: Region::new(0x2000, 16).expect("fixture region"),
     retained_reserved_tail: 0,
     task_stack_bytes: &[16],
-    irq_stack_bytes: 16,
+    analysis_irq_stack_bytes: 16,
     harts: 1,
     boot_hart: 0,
     flash_tuning_reference_bytes: 0,
@@ -183,26 +183,6 @@ fn boot_failure_records_preserve_the_named_wait() {
         boot_failure_record(BootFailure::Wait(WaitFailure::TimedOut("spi-command"))),
         "OER_BOOT bootstrap=FAIL reason=boot-wait-timeout wait=spi-command\r\n"
     );
-}
-
-#[test]
-fn lp_fast_readback_failure_records_keep_both_selector_codes() {
-    use oer_chips_family_boot::ClockFailure;
-
-    for observed in [0, 2, 3] {
-        assert_eq!(
-            boot_failure_record(
-                ClockFailure::LpFastReadback {
-                    expected: 1,
-                    observed
-                }
-                .into()
-            ),
-            std::format!(
-                "OER_BOOT bootstrap=FAIL reason=lp-fast-readback expected=1 observed={observed}\r\n"
-            )
-        );
-    }
 }
 
 fn boot_failure_record(error: oer_chips_family_boot::BootFailure) -> std::string::String {

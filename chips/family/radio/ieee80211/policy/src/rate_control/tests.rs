@@ -13,15 +13,26 @@ fn state() -> RateControlState {
         reevaluate_after_us: 1,
         retry_state_1d: 2,
         retry_state_1e: 3,
-        maximum_schedule_index: 5,
         current_schedule: RateScheduleState {
             reference: crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11N, 2).unwrap(),
             retry_limit: 7,
             adaptive: 1,
         },
-        legacy_schedule: crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11B, 0).unwrap(),
+        floor_schedule: literal_schedule!(RateScheduleKind::Dot11N, 5),
     }
 }
+
+/// The two HE features the low-metric report reads.
+const BOTH: HeLowMetricReportFeatures = HeLowMetricReportFeatures {
+    dcm_receive: DcmReceive::Supported,
+    extended_range_single_user_permitted: true,
+};
+
+/// The DCM receive alone.
+const DCM_ONLY: HeLowMetricReportFeatures = HeLowMetricReportFeatures {
+    dcm_receive: DcmReceive::Supported,
+    extended_range_single_user_permitted: false,
+};
 
 #[test]
 fn ack_snr_filter_matches_signed_blob_rounding() {
@@ -55,9 +66,9 @@ fn association_installs_selected_schedule_as_owned_runtime_state() {
     let mut association = StaRateControlAssociation::new(StaRateControlAssociationInput {
         phy: StaRateControlPhy::He,
         link_metric: StaLinkMetric::from_estimator(70),
-        p2p: false,
+        p2p: Peering::Infrastructure,
         peer_highest_rate: None,
-        long_range_rates_present: false,
+        long_range_rates: LongRangeRates::Absent,
         he_low_metric_report: HeLowMetricReportFeatures::default(),
     });
     assert_eq!(
@@ -137,29 +148,50 @@ fn pressure_threshold_clears_state_and_advances_schedule() {
     assert_eq!(value.current_schedule.adaptive, 0);
 }
 
+/// `rcLowerSched`: the walk ends at the floor, whether it reaches it, stands
+/// on it or began past it, and never leaves the floor's arena.
 #[test]
-fn last_schedule_falls_back_to_the_legacy_table() {
-    let mut value = state();
-    value.retry_pressure = 6;
-    value.maximum_schedule_index = 2;
-    value.current_schedule.reference =
-        crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11N, 2).unwrap();
-    assert_eq!(
-        value.update_tx_per(5).schedule,
-        ScheduleSelection::Selected(
-            crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11B, 2).unwrap()
-        )
-    );
+fn the_walk_steps_to_the_floor_and_stays_there() {
+    let at = |index| crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11N, index).unwrap();
+    for (current, floor, next) in [
+        (0, 5, 1),
+        (4, 5, 5),
+        (5, 5, 5),
+        (9, 5, 5),
+        (12, 13, 13),
+        (13, 13, 13),
+    ] {
+        let mut value = state();
+        value.retry_pressure = 6;
+        value.floor_schedule = at(floor);
+        value.current_schedule.reference = at(current);
+        assert_eq!(
+            value.update_tx_per(5).schedule,
+            ScheduleSelection::Selected(at(next)),
+            "{current} toward {floor}"
+        );
+    }
 }
 
+/// The penalty of a result: its count, or two past the limit past it, each an
+/// octet.
 #[test]
-fn invalid_schedule_transition_is_explicit() {
-    let mut value = state();
-    value.retry_pressure = 6;
-    value.maximum_schedule_index = 6;
-    value.current_schedule.reference =
-        crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11N, 13).unwrap();
-    assert_eq!(value.update_tx_per(5).schedule, ScheduleSelection::Invalid);
+fn a_penalty_is_the_vendor_s_octet() {
+    for (limit, retries, penalty) in [
+        (7, 7, 8),
+        (7, 8, 9),
+        (7, 20, 9),
+        (255, 255, 0),
+        (255, 256, 1),
+        (7, u32::MAX, 9),
+    ] {
+        let mut value = state();
+        value.current_schedule.retry_limit = limit;
+        value.weighted_retries = 0;
+        value.retry_pressure = 0;
+        value.update_tx_per(retries);
+        assert_eq!(value.weighted_retries, penalty, "{retries} of {limit}");
+    }
 }
 
 #[test]
@@ -173,16 +205,16 @@ fn byte_pressure_wrap_is_preserved() {
 #[test]
 fn beamforming_policy_has_three_exact_modes() {
     assert_eq!(
-        beamforming_report_rate(40, 20, true, true),
-        BeamformingReportRate::new(1, 16, false, false, false)
+        beamforming_report_rate(40, 20, BOTH),
+        BeamformingReportRate::new(1, 16, ReportCoding::Plain)
     );
     assert_eq!(
-        beamforming_report_rate(20, 20, true, true),
-        BeamformingReportRate::new(2, 16, true, true, true)
+        beamforming_report_rate(20, 20, BOTH),
+        BeamformingReportRate::new(2, 16, ReportCoding::DcmExtendedRange)
     );
     assert_eq!(
-        beamforming_report_rate(20, 20, true, false),
-        BeamformingReportRate::new(0, 11, false, false, false)
+        beamforming_report_rate(20, 20, DCM_ONLY),
+        BeamformingReportRate::new(0, 11, ReportCoding::Plain)
     );
 }
 
@@ -191,10 +223,10 @@ fn selection_input(phy_type: u8) -> PhyModeSelectionInput {
         phy_type,
         he_type: 0,
         metric: 20,
-        p2p: false,
+        p2p: Peering::Infrastructure,
         supplied_highest_rate: 0,
         use_supplied_highest_rate: false,
-        long_range_rates_present: false,
+        long_range_rates: LongRangeRates::Absent,
     }
 }
 
@@ -256,7 +288,7 @@ fn ampdu_thresholds_match_the_he_mcs9_oracle_endpoints() {
 
 #[test]
 fn ampdu_owner_promotes_after_two_clean_vendor_windows() {
-    let mut state = AmpduRateControlState::new(RateScheduleKind::Dot11Ax, 1, 0).unwrap();
+    let mut state = AmpduRateControlState::new(literal_schedule!(RateScheduleKind::Dot11Ax, 1), 0);
     assert_eq!(
         state.current_schedule(),
         literal_schedule!(RateScheduleKind::Dot11Ax, 1)
@@ -286,7 +318,7 @@ fn ampdu_owner_promotes_after_two_clean_vendor_windows() {
 
 #[test]
 fn ampdu_owner_lowers_only_after_two_filtered_bad_windows() {
-    let mut state = AmpduRateControlState::new(RateScheduleKind::Dot11Ax, 0, 0).unwrap();
+    let mut state = AmpduRateControlState::new(literal_schedule!(RateScheduleKind::Dot11Ax, 0), 0);
     assert!(matches!(
         state.observe_block_ack(100_001, tally(500, 0), Some(75)),
         AmpduRateDecision::Retain {
@@ -314,7 +346,7 @@ fn ampdu_owner_lowers_only_after_two_filtered_bad_windows() {
 
 #[test]
 fn ampdu_owner_accepts_checked_counts_without_a_post_mutation_error() {
-    let mut state = AmpduRateControlState::new(RateScheduleKind::Dot11Ax, 0, 0).unwrap();
+    let mut state = AmpduRateControlState::new(literal_schedule!(RateScheduleKind::Dot11Ax, 0), 0);
     assert_eq!(
         state.observe_block_ack(10, tally(16, 16), None),
         AmpduRateDecision::Accumulating
@@ -332,7 +364,8 @@ fn ampdu_owner_accepts_checked_counts_without_a_post_mutation_error() {
 
 #[test]
 fn the_vendor_word_wraps_from_the_clock_start() {
-    use oer_portable_time::{CLOCK_EPOCH_OFFSET, Duration};
+    use oer_portable_clock::CLOCK_EPOCH_OFFSET;
+    use oer_portable_time::Duration;
     // A clock starts at the epoch offset: the vendor word has bit 31 set
     // from the first read and wraps 2^31 us later.
     let start = Instant::EPOCH.checked_add(CLOCK_EPOCH_OFFSET).unwrap();
@@ -355,9 +388,9 @@ fn ampdu_initial_rate_uses_the_vendor_index_eight_floor() {
     let association = StaRateControlAssociation::new(StaRateControlAssociationInput {
         phy: StaRateControlPhy::He,
         link_metric: StaLinkMetric::from_estimator(8),
-        p2p: false,
+        p2p: Peering::Infrastructure,
         peer_highest_rate: None,
-        long_range_rates_present: false,
+        long_range_rates: LongRangeRates::Absent,
         he_low_metric_report: HeLowMetricReportFeatures::default(),
     });
     assert_eq!(
@@ -377,12 +410,12 @@ fn phy_mode_selector_covers_legacy_p2p_ht_he_and_lora() {
         dot11b.current,
         literal_schedule!(RateScheduleKind::Dot11B, 3)
     );
-    assert_eq!(dot11b.maximum_index, 3);
+    assert_eq!(dot11b.floor.index(), 3);
     assert_eq!(dot11b.schedule_count, 6);
 
     let mut dot11g_input = selection_input(1);
     dot11g_input.metric = 12;
-    dot11g_input.p2p = true;
+    dot11g_input.p2p = Peering::PeerToPeer;
     let dot11g = select_phy_mode(dot11g_input);
     assert_eq!(
         dot11g.current,
@@ -392,22 +425,28 @@ fn phy_mode_selector_covers_legacy_p2p_ht_he_and_lora() {
         dot11g.secondary,
         literal_schedule!(RateScheduleKind::P2pDot11G, 7)
     );
-    assert_eq!(dot11g.maximum_index, 7);
+    assert_eq!(dot11g.floor.index(), 7);
 
     let mut ht_input = selection_input(2);
     ht_input.metric = 8;
     let ht = select_phy_mode(ht_input);
     assert_eq!(ht.current, literal_schedule!(RateScheduleKind::Dot11N, 11));
-    assert_eq!(ht.ampdu_limit_rate, Some(0x10));
+    assert_eq!(
+        ht.ampdu.map(|record| schedule_state(record).rate),
+        Some(0x10)
+    );
 
     let mut he_input = selection_input(4);
     he_input.he_type = 7;
     he_input.metric = 8;
-    he_input.long_range_rates_present = true;
+    he_input.long_range_rates = LongRangeRates::Present;
     let he = select_phy_mode(he_input);
     assert_eq!(he.current, literal_schedule!(RateScheduleKind::Dot11Ax, 13));
-    assert_eq!(he.maximum_index, 15);
-    assert_eq!(he.ampdu_limit_rate, Some(0x12));
+    assert_eq!(he.floor.index(), 15);
+    assert_eq!(
+        he.ampdu.map(|record| schedule_state(record).rate),
+        Some(0x12)
+    );
     assert_eq!(he.fallback, literal_schedule!(RateScheduleKind::Lora, 1));
 
     let lora = select_phy_mode(selection_input(6));
@@ -420,11 +459,11 @@ fn associated_he_owner_joins_schedule_and_report_rate_without_c_layout() {
     let association = StaRateControlAssociation::new(StaRateControlAssociationInput {
         phy: StaRateControlPhy::He,
         link_metric: StaLinkMetric::from_estimator(20),
-        p2p: false,
+        p2p: Peering::Infrastructure,
         peer_highest_rate: None,
-        long_range_rates_present: true,
+        long_range_rates: LongRangeRates::Present,
         he_low_metric_report: HeLowMetricReportFeatures {
-            dcm_receive_supported: true,
+            dcm_receive: DcmReceive::Supported,
             extended_range_single_user_permitted: true,
         },
     });
@@ -439,10 +478,15 @@ fn associated_he_owner_joins_schedule_and_report_rate_without_c_layout() {
     );
     assert_eq!(association.maximum_schedule_index(), 15);
     assert_eq!(association.schedule_count(), 16);
-    assert_eq!(association.ampdu_limit_rate(), Some(0x13));
+    assert_eq!(
+        association
+            .current_ampdu_schedule()
+            .map(|record| schedule_state(record).rate),
+        Some(0x13)
+    );
     assert_eq!(
         association.beamforming_report(),
-        beamforming_report_rate_for_metric(20, true, true)
+        beamforming_report_rate_for_metric(20, BOTH)
     );
 }
 
@@ -451,11 +495,11 @@ fn associated_he_owner_keeps_low_metric_feature_gates_explicit() {
     let mut input = StaRateControlAssociationInput {
         phy: StaRateControlPhy::He,
         link_metric: StaLinkMetric::from_estimator(8),
-        p2p: false,
+        p2p: Peering::Infrastructure,
         peer_highest_rate: Some(StaRateControlPeerHighestRate::he20_one_spatial_stream(
             HeMcs::new(9).unwrap(),
         )),
-        long_range_rates_present: false,
+        long_range_rates: LongRangeRates::Absent,
         he_low_metric_report: HeLowMetricReportFeatures::default(),
     };
     let ordinary = StaRateControlAssociation::new(input);
@@ -465,16 +509,16 @@ fn associated_he_owner_keeps_low_metric_feature_gates_explicit() {
     );
     assert_eq!(
         ordinary.beamforming_report(),
-        beamforming_report_rate_for_metric(8, false, false)
+        beamforming_report_rate_for_metric(8, HeLowMetricReportFeatures::default())
     );
 
     input.he_low_metric_report = HeLowMetricReportFeatures {
-        dcm_receive_supported: true,
+        dcm_receive: DcmReceive::Supported,
         extended_range_single_user_permitted: true,
     };
     assert_eq!(
         StaRateControlAssociation::new(input).beamforming_report(),
-        beamforming_report_rate_for_metric(8, true, true)
+        beamforming_report_rate_for_metric(8, BOTH)
     );
 }
 
@@ -508,13 +552,13 @@ fn recovered_rate_callbacks_and_ampdu_table_are_finite() {
     assert_eq!(rate_to_schedule_index(RateIndexMap::Lora, 0x28), None);
 }
 
-fn association(phy: StaRateControlPhy, p2p: bool) -> StaRateControlAssociation {
+fn association(phy: StaRateControlPhy, p2p: Peering) -> StaRateControlAssociation {
     StaRateControlAssociation::new(StaRateControlAssociationInput {
         phy,
         link_metric: StaLinkMetric::from_estimator(70),
         p2p,
         peer_highest_rate: None,
-        long_range_rates_present: false,
+        long_range_rates: LongRangeRates::Absent,
         he_low_metric_report: HeLowMetricReportFeatures::default(),
     })
 }
@@ -527,18 +571,21 @@ fn non_data_frames_use_the_association_control_schedule() {
         StaRateControlPhy::Ht,
         StaRateControlPhy::He,
     ] {
-        assert_eq!(association(phy, false).control_schedule(), basic_ofdm);
+        assert_eq!(
+            association(phy, Peering::Infrastructure).control_schedule(),
+            basic_ofdm
+        );
     }
     assert_eq!(
-        association(StaRateControlPhy::Dot11B, false).control_schedule(),
+        association(StaRateControlPhy::Dot11B, Peering::Infrastructure).control_schedule(),
         DEFAULT_CONTROL_SCHEDULE
     );
     assert_eq!(
-        association(StaRateControlPhy::Dot11G, true).control_schedule(),
+        association(StaRateControlPhy::Dot11G, Peering::PeerToPeer).control_schedule(),
         crate::rate_schedule::rate_schedule(RateScheduleKind::P2pDot11G, 7).unwrap()
     );
     assert_eq!(
-        association(StaRateControlPhy::He, true).control_schedule(),
+        association(StaRateControlPhy::He, Peering::PeerToPeer).control_schedule(),
         DEFAULT_CONTROL_SCHEDULE
     );
 }
@@ -563,12 +610,9 @@ mod seam {
     use oer_protocols_ieee80211_core_upper_mac::rate_control::{
         AmpduUnavailable, MpduOutcome, RateControl, RatePeer,
     };
-    use {
-        oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
-        oer_protocols_ieee80211_wire::{
-            ht::ht_peer_capabilities,
-            phy::{HtMcs, HtRate, PhyRate, PpduBandwidth},
-        },
+    use oer_protocols_ieee80211_wire::{
+        ht::ht_peer_capabilities,
+        phy::{HtMcs, PhyRate, PpduBandwidth},
     };
 
     use super::{NonZeroU16, tally};
@@ -577,11 +621,22 @@ mod seam {
 
     /// An HT20 peer, with or without the 20 MHz short guard
     /// interval.
-    fn ht20_peer(short_gi: bool) -> RatePeer {
+    fn ht_peer_at_20_mhz(gi: oer_protocols_ieee80211_wire::phy::HtGuardInterval) -> RatePeer {
         let mut element = [0_u8; 28];
-        element[..6].copy_from_slice(&[45, 26, if short_gi { 0x20 } else { 0 }, 0, 0x17, 0xff]);
+        element[..6].copy_from_slice(&[
+            45,
+            26,
+            if gi == oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short {
+                0x20
+            } else {
+                0
+            },
+            0,
+            0x17,
+            0xff,
+        ]);
         RatePeer {
-            phy: PhyMode::Ht20,
+            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_port::Width::Mhz20 }.mode(),
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     &[2, 4, 11, 22, 12, 18, 24, 36],
@@ -596,12 +651,15 @@ mod seam {
 
     /// The metric of a frame `db` dB over the noise floor.
     fn metric(db: i8) -> LinkMetric {
-        LinkMetric::new(db, 0)
+        LinkMetric::new(
+            oer_protocols_ieee80211_wire::power::Dbm::new(db),
+            oer_protocols_ieee80211_wire::power::Dbm::new(0),
+        )
     }
 
     #[test]
     fn a_weaker_link_starts_at_a_slower_rate() {
-        let peer = ht20_peer(true);
+        let peer = ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short);
         let weakest = EspressifRateControl::for_peer((), &peer, metric(i8::MIN));
         let strong = EspressifRateControl::for_peer((), &peer, metric(60));
         assert!(weakest.mpdu_rate().nominal_kbps() < strong.mpdu_rate().nominal_kbps());
@@ -609,8 +667,18 @@ mod seam {
 
     #[test]
     fn every_ht_schedule_rate_takes_the_short_guard_interval_exactly_where_the_peer_supports_it() {
-        let with = EspressifRateControl::for_peer((), &ht20_peer(true), metric(60)).decode;
-        let without = EspressifRateControl::for_peer((), &ht20_peer(false), metric(60)).decode;
+        let with = EspressifRateControl::for_peer(
+            (),
+            &ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short),
+            metric(60),
+        )
+        .decode;
+        let without = EspressifRateControl::for_peer(
+            (),
+            &ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal),
+            metric(60),
+        )
+        .decode;
         let mut long_in_schedule = 0;
         for index in 0..14 {
             let Some(schedule) =
@@ -643,28 +711,41 @@ mod seam {
 
     #[test]
     fn an_association_at_the_long_guard_mcs7_record_sends_with_the_short_guard_interval() {
-        let decode = EspressifRateControl::for_peer((), &ht40_peer(true), metric(60)).decode;
+        let decode = EspressifRateControl::for_peer(
+            (),
+            &ht_peer_at_40_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short),
+            metric(60),
+        )
+        .decode;
         let schedule = crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11N, 1)
             .expect("the long-GI MCS 7 record");
         assert_eq!(decode.rate(schedule).nominal_kbps(), 150_000);
     }
 
     /// An HT40 peer, with or without the 40 MHz short guard interval.
-    fn ht40_peer(short_gi40: bool) -> RatePeer {
+    fn ht_peer_at_40_mhz(gi40: oer_protocols_ieee80211_wire::phy::HtGuardInterval) -> RatePeer {
         let mut element = [0_u8; 28];
         // Supported Channel Width Set, SM power save disabled and the 20 MHz
         // short guard interval; the 40 MHz one on request.
-        let info = if short_gi40 { 0x6e } else { 0x2e };
+        let info = if gi40 == oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short {
+            0x6e
+        } else {
+            0x2e
+        };
         element[..6].copy_from_slice(&[45, 26, info, 0, 0x17, 0xff]);
         RatePeer {
-            phy: PhyMode::Ht40,
+            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
+                width: oer_protocols_ieee80211_contracts_port::Width::Mhz40,
+            }
+            .mode(),
             ht_capabilities: ht_peer_capabilities(&element),
-            ..ht20_peer(true)
+            ..ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short)
         }
     }
 
     #[test]
-    fn an_ht40_association_reaches_mcs7_at_40_mhz_with_the_short_guard_interval_both_support() {
+    fn an_ht_association_at_40_mhz_reaches_mcs7_at_40_mhz_with_the_short_guard_interval_both_support()
+     {
         let fastest = |peer: &RatePeer| {
             let decode = EspressifRateControl::for_peer((), peer, metric(60)).decode;
             (0..14)
@@ -679,12 +760,16 @@ mod seam {
                 .max_by_key(|rate| PhyRate::Ht(*rate).nominal_kbps())
                 .expect("an HT schedule rate")
         };
-        let short = fastest(&ht40_peer(true));
+        let short = fastest(&ht_peer_at_40_mhz(
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short,
+        ));
         assert_eq!(short.mcs(), HtMcs::SINGLE_STREAM_MAX);
         assert!(short.short_gi());
         assert_eq!(PhyRate::Ht(short).nominal_kbps(), 150_000);
         // A peer without the 40 MHz short guard interval gets the long one.
-        let long = fastest(&ht40_peer(false));
+        let long = fastest(&ht_peer_at_40_mhz(
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
+        ));
         assert_eq!(long.mcs(), HtMcs::SINGLE_STREAM_MAX);
         assert!(!long.short_gi());
         assert_eq!(PhyRate::Ht(long).nominal_kbps(), 135_000);
@@ -692,7 +777,11 @@ mod seam {
 
     #[test]
     fn retry_pressure_lowers_the_rate() {
-        let mut control = EspressifRateControl::for_peer((), &ht20_peer(true), metric(60));
+        let mut control = EspressifRateControl::for_peer(
+            (),
+            &ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short),
+            metric(60),
+        );
         let before = control.mpdu_rate().nominal_kbps();
         // Exchanges of ten attempts each add two to the retry pressure; past
         // six the controller moves to the next, slower schedule.
@@ -708,7 +797,11 @@ mod seam {
 
     #[test]
     fn a_block_ack_s_ack_snr_feeds_the_filter() {
-        let mut control = EspressifRateControl::for_peer((), &ht20_peer(true), metric(60));
+        let mut control = EspressifRateControl::for_peer(
+            (),
+            &ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short),
+            metric(60),
+        );
         assert_eq!(control.association().filtered_ack_snr(), None);
         assert_eq!(
             control.observe_ampdu(
@@ -723,7 +816,11 @@ mod seam {
 
     #[test]
     fn a_block_ack_without_a_sample_leaves_the_filter_and_still_counts_its_window() {
-        let mut control = EspressifRateControl::for_peer((), &ht20_peer(true), metric(60));
+        let mut control = EspressifRateControl::for_peer(
+            (),
+            &ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short),
+            metric(60),
+        );
         let now = oer_portable_time::Instant::from_micros(1_000);
         assert_eq!(
             control.observe_ampdu(now, tally(4, 4), &Evidence::Measured(30)),
@@ -748,7 +845,7 @@ mod seam {
     #[test]
     fn an_unavailable_aggregate_controller_returns_the_refusal_without_mutation() {
         let peer = RatePeer {
-            phy: PhyMode::Legacy,
+            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt.mode(),
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     &[2, 4, 11, 22, 12, 18, 24, 36],
@@ -829,22 +926,48 @@ fn phy_mode_selection_indices_stay_inside_their_tables() {
                             phy_type,
                             he_type,
                             metric,
-                            p2p: flags & 1 != 0,
+                            p2p: if flags & 1 != 0 {
+                                Peering::PeerToPeer
+                            } else {
+                                Peering::Infrastructure
+                            },
                             supplied_highest_rate,
                             use_supplied_highest_rate: flags & 2 != 0,
-                            long_range_rates_present: flags & 4 != 0,
+                            long_range_rates: if flags & 4 != 0 {
+                                LongRangeRates::Present
+                            } else {
+                                LongRangeRates::Absent
+                            },
                         });
                         for schedule in [
                             selection.current,
                             selection.secondary,
                             selection.fallback,
-                            selection.legacy,
+                            selection.floor,
                         ] {
                             assert!(
                                 usize::from(schedule.index())
                                     < crate::rate_schedule::record_count(schedule.kind())
                             );
                         }
+                        // The walk's arena is one, and every record it
+                        // starts from lies no later than its floor.
+                        assert_eq!(selection.current.kind(), selection.floor.kind());
+                        assert!(selection.current.index() <= selection.floor.index());
+                        // The A-MPDU walk begins at the current record, or at
+                        // the vendor's floor of it.
+                        assert_eq!(
+                            selection
+                                .ampdu
+                                .map(|record| (record.kind(), record.index())),
+                            matches!(phy_type, 2..=5).then(|| (
+                                selection.current.kind(),
+                                selection
+                                    .current
+                                    .index()
+                                    .min(AmpduRateControlState::VENDOR_AMPDU_FLOOR_INDEX)
+                            ))
+                        );
                         inputs += 1;
                     }
                 }
@@ -900,3 +1023,68 @@ fn the_last_record_of_every_table_is_the_slowest() {
 
 use crate::rate_record::RateScheduleRef;
 use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
+
+#[test]
+fn a_dot11g_link_begins_at_its_metric_s_record() {
+    for (metric, index) in [
+        (11, 10),
+        (12, 5),
+        (16, 5),
+        (17, 3),
+        (21, 3),
+        (22, 2),
+        (29, 2),
+        (30, 0),
+    ] {
+        let mut input = selection_input(1);
+        input.metric = metric;
+        let selection = select_phy_mode(input);
+        assert_eq!(selection.current.kind(), RateScheduleKind::Dot11G);
+        assert_eq!(selection.current.index(), index, "metric {metric}");
+    }
+}
+
+#[test]
+fn a_peer_to_peer_ht_link_begins_no_later_than_record_seven() {
+    for (metric, index) in [(8, 7), (11, 7), (13, 7), (16, 6), (21, 5)] {
+        let mut input = selection_input(2);
+        input.metric = metric;
+        input.p2p = Peering::PeerToPeer;
+        assert_eq!(
+            select_phy_mode(input).current,
+            crate::rate_schedule::rate_schedule(RateScheduleKind::Dot11N, index).unwrap(),
+            "metric {metric}"
+        );
+    }
+}
+
+#[test]
+fn a_dot11b_link_begins_at_the_peer_s_highest_record_when_it_is_known() {
+    let mut input = selection_input(0);
+    input.use_supplied_highest_rate = true;
+    input.supplied_highest_rate = 11;
+    assert_eq!(
+        select_phy_mode(input).current,
+        literal_schedule!(RateScheduleKind::Dot11B, 1)
+    );
+}
+
+/// `rssi_margin`: three halves of what the SNR has over the rate's reference,
+/// in an octet, at most 32.
+#[test]
+fn a_margin_is_three_halves_of_the_snr_over_its_reference() {
+    // MCS 0 of HT, whose reference is 8.
+    for (snr, margin) in [
+        (8, 0),
+        (9, 0),
+        (10, 3),
+        (11, 3),
+        (28, 30),
+        (30, 32),
+        (127, 0),
+    ] {
+        assert_eq!(ampdu_rssi_margin(0x10, snr), margin, "SNR {snr}");
+    }
+    // The product's octet wraps before the limit: (182 >> 1) * 3 is 273.
+    assert_eq!(ampdu_rssi_margin(0x10, 190), 17);
+}

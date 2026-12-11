@@ -1,25 +1,28 @@
-#![no_std]
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the pump, the entry and the images"
 )]
 #![cfg_attr(
     test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
     allow(
-        clippy::arithmetic_side_effects,
-        clippy::disallowed_macros,
         clippy::disallowed_methods,
-        clippy::indexing_slicing,
-        clippy::unwrap_used
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::mem_forget,
+        clippy::panic_in_result_fn,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -49,7 +52,9 @@ pub use diagnostics::{Diagnosis, Diagnostics, STAGES, Stage};
 pub use local::{
     Interest, LocalEnd, LocalRefused, Next, Offer, Produce, Producer, Producers, Work,
 };
-pub use observation::{LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd};
+pub use observation::{
+    Blocks, Credits, LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd,
+};
 pub use returns::{NotHome, ReturnEnd, ReturnLane, ReturnRefusal, Returner};
 pub use service::{
     BindRefused, EndCause, Ended, MemoryPolicy, Service, StopLane, serve_late_loans,

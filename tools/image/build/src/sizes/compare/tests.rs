@@ -1,5 +1,6 @@
 use super::*;
 use oer_tools_image_checks::sizes::{Hole, SectionClass, StackBound, TYPE_MIN_BYTES};
+use oer_tools_os_durable::Memory;
 
 fn summary() -> Summary {
     Summary {
@@ -236,18 +237,41 @@ fn code_growth_is_accumulated_across_elfs_and_sections() {
 }
 #[test]
 fn directory_comparison_is_read_only_and_reports_every_image() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().join("base");
-    let head = temp.path().join("head");
-    for root in [&base, &head] {
+    let fs = Memory::new();
+    let base = Path::new("/sizes/base");
+    let head = Path::new("/sizes/head");
+    for root in [base, head] {
         let image = root.join("nested/image");
-        std::fs::create_dir_all(&image).unwrap();
-        summary().publish(&image).unwrap();
+        oer_tools_os_durable::create_directories(
+            &fs,
+            &image,
+            oer_tools_os_durable::jsonl::Durability::Cached,
+        )
+        .unwrap();
+        summary().publish(&fs, &image).unwrap();
+        // A hidden directory is not searched.
+        fs.put(&root.join(".hidden/sizes.json"), b"not read")
+            .unwrap();
     }
-    let result = compare_directories(&base, &head).unwrap();
+    let before = fs.names(Path::new("/sizes/head/nested/image")).unwrap();
+    let result = compare_directories(&fs, base, head).unwrap();
     assert_eq!(result.verdict, Verdict::Same);
     assert!(result.output.contains("overall: same"));
-    assert!(compare_directories(&base, &temp.path().join("missing")).is_err());
+    assert_eq!(
+        fs.names(Path::new("/sizes/head/nested/image")).unwrap(),
+        before
+    );
+    assert!(compare_directories(&fs, base, Path::new("/sizes/missing")).is_err());
+    // An image directory whose bundle has no summary is refused.
+    fs.put(
+        &head.join("other").join(oer_tools_image_bundle::MANIFEST),
+        b"{}",
+    )
+    .unwrap();
+    let error = compare_directories(&fs, base, head)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("missing sizes.json"), "{error}");
 }
 
 #[test]
@@ -467,10 +491,12 @@ fn old_or_mixed_schemas_are_errors() {
     let mut b = a.clone();
     b.schema = 1;
     assert!(compare(&a, &b).is_err());
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join(super::super::FILE), r#"{"schema":1}"#).unwrap();
+    let fs = Memory::new();
+    let directory = Path::new("/image");
+    fs.put(&directory.join(super::super::FILE), br#"{"schema":1}"#)
+        .unwrap();
     assert!(
-        Summary::read(directory.path())
+        Summary::read(&fs, directory)
             .unwrap_err()
             .to_string()
             .contains("incompatible sizes schema")
@@ -484,23 +510,26 @@ fn a_current_summary_without_its_instrumentation_is_refused() {
         .as_object_mut()
         .unwrap()
         .remove("instrumentation");
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join(super::super::FILE),
-        serde_json::to_vec(&value).unwrap(),
+    let fs = Memory::new();
+    let directory = Path::new("/image");
+    fs.put(
+        &directory.join(super::super::FILE),
+        &serde_json::to_vec(&value).unwrap(),
     )
     .unwrap();
-    let error = Summary::read(directory.path()).unwrap_err().to_string();
+    let error = Summary::read(&fs, directory).unwrap_err().to_string();
     assert!(error.contains("missing field `instrumentation`"), "{error}");
 }
 
 #[test]
 fn embedded_copy_is_identified_by_bytes_not_section_name() {
     use object::{Architecture, BinaryFormat, Endianness, SectionKind, write::Object};
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Memory::new();
+    let directory = Path::new("/image");
     let payload = b"a unique runtime payload with a checksum";
-    std::fs::write(directory.path().join("runtime.bin"), payload).unwrap();
-    std::fs::write(directory.path().join("application.bin"), b"application").unwrap();
+    fs.put(&directory.join("runtime.bin"), payload).unwrap();
+    fs.put(&directory.join("application.bin"), b"application")
+        .unwrap();
     let mut writer = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let section = writer.add_section(
         vec![],
@@ -509,13 +538,10 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
     );
     writer.append_section_data(section, &[0; 17], 1);
     writer.append_section_data(section, payload, 1);
-    std::fs::write(
-        directory.path().join("bootstrap.elf"),
-        writer.write().unwrap(),
-    )
-    .unwrap();
+    fs.put(&directory.join("bootstrap.elf"), &writer.write().unwrap())
+        .unwrap();
     let mut s = summary();
-    s.contents(directory.path()).unwrap();
+    s.contents(&fs, directory).unwrap();
     assert_eq!(s.embedded_payloads.len(), 1);
     let embedded = &s.embedded_payloads[0];
     assert_eq!(embedded.section, ".arbitrary.placement");
@@ -525,13 +551,10 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
     );
     assert_eq!(embedded.sha256, oer_tools_os_durable::sha256_bytes(payload));
     assert_eq!(s.image_files["application.bin"], 11);
-    std::fs::write(
-        directory.path().join("runtime.bin"),
-        b"not the embedded runtime",
-    )
-    .unwrap();
+    fs.put(&directory.join("runtime.bin"), b"not the embedded runtime")
+        .unwrap();
     assert!(
-        s.contents(directory.path())
+        s.contents(&fs, directory)
             .unwrap_err()
             .to_string()
             .contains("no byte-identical copy")
@@ -540,10 +563,21 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
 
 #[test]
 fn refresh_cannot_write_inside_its_input_tree() {
-    let directory = tempfile::tempdir().unwrap();
-    let nested = directory.path().join("output");
-    assert!(super::super::refresh(directory.path(), &nested, directory.path()).is_err());
-    assert!(!nested.exists());
+    let fs = Memory::new();
+    let directory = Path::new("/sizes");
+    fs.create_dir(directory).unwrap();
+    let nested = directory.join("output");
+    let error = super::super::refresh(
+        oer_tools_os_process::Parent::test_owner(),
+        &fs,
+        directory,
+        &nested,
+        directory,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("must be separate"), "{error}");
+    assert_eq!(fs.kind(&nested).unwrap(), None);
 }
 
 #[test]
@@ -591,17 +625,25 @@ fn embedded_runtime_alignment_is_not_own_bootstrap_code() {
 
 #[test]
 fn refresh_accepts_a_new_output_tree_without_creating_it_on_input_error() {
-    let directory = tempfile::tempdir().unwrap();
-    let input = directory.path().join("input");
-    std::fs::create_dir(&input).unwrap();
-    std::fs::write(input.join(super::super::FILE), r#"{"schema":99}"#).unwrap();
-    let output = directory.path().join("new/nested/output");
-    let error = super::super::refresh(&input, &output, directory.path()).unwrap_err();
+    let fs = Memory::new();
+    let directory = Path::new("/sizes");
+    let input = directory.join("input");
+    fs.put(&input.join(super::super::FILE), br#"{"schema":99}"#)
+        .unwrap();
+    let output = directory.join("new/nested/output");
+    let error = super::super::refresh(
+        oer_tools_os_process::Parent::test_owner(),
+        &fs,
+        &input,
+        &output,
+        directory,
+    )
+    .unwrap_err();
     assert!(
         error.to_string().contains("unsupported source schema"),
         "{error}"
     );
-    assert!(!output.exists());
+    assert_eq!(fs.kind(&directory.join("new")).unwrap(), None);
 }
 
 #[test]
@@ -720,4 +762,32 @@ fn an_unused_interrupt_stack_is_an_allocation_difference_not_an_incompatible_bui
         .allocated_stacks
         .insert("hart1_irq".into(), 0);
     assert!(compare(&a, &b).is_ok());
+}
+
+#[test]
+fn an_entry_removed_during_the_walk_is_absent_and_any_other_failure_is_kept() {
+    use oer_tools_os_durable::{Errno, Fault, Operation};
+    let fs = Memory::new();
+    let root = Path::new("/sizes/head");
+    let image = root.join("nested/image");
+    oer_tools_os_durable::create_directories(
+        &fs,
+        &image,
+        oer_tools_os_durable::jsonl::Durability::Cached,
+    )
+    .unwrap();
+    summary().publish(&fs, &image).unwrap();
+    // Listed after `nested`: an image directory another job removes.
+    oer_tools_os_durable::create_directories(
+        &fs,
+        &root.join("vanished"),
+        oer_tools_os_durable::jsonl::Durability::Cached,
+    )
+    .unwrap();
+    // `nested` and `nested/image` are looked at; `vanished` is gone by then.
+    fs.fail_after(Operation::SymlinkMetadata, 2, Fault::Refuse(Errno::NOENT));
+    assert_eq!(summaries(&fs, root).unwrap().len(), 1);
+    fs.fail_after(Operation::SymlinkMetadata, 2, Fault::Refuse(Errno::ACCESS));
+    let error = summaries(&fs, root).unwrap_err().to_string();
+    assert!(error.contains("denied"), "{error}");
 }

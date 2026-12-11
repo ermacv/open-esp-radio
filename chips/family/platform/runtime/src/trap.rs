@@ -107,10 +107,12 @@ pub fn current_hart_vector_slot(vector: usize) -> Option<u32> {
         return None;
     }
     let table = oer_portable_riscv::read_mtvt() as *const u32;
-    // SAFETY: MTVT addresses the hart's word-aligned table of `VECTORS`
-    // entries in SRAM, which the runtime installed; reading one entry calls
-    // nothing.
-    Some(unsafe { table.add(vector).read_volatile() })
+    // SAFETY: MTVT addresses the hart's table of `VECTORS` entries, which
+    // the runtime installed, and `vector` is below `VECTORS`.
+    let entry = unsafe { table.add(vector) };
+    // SAFETY: the entry is a word-aligned word of that table in SRAM;
+    // reading it calls nothing.
+    Some(unsafe { entry.read_volatile() })
 }
 
 use crate::retained_fault::{Claim, Reentered, Terminal};

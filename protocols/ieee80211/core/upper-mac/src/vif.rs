@@ -5,25 +5,17 @@
 //! role-local consumers must still validate those semantics after routing.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
-use oer_protocols_ieee80211_wire::{
-    address::AddressFlags,
-    frame::{AddressFields, AddressFieldsError, FrameType, ManagementSubtype},
+use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
+use oer_protocols_ieee80211_wire::frame::{
+    AddressFields, AddressFieldsError, FrameType, ManagementSubtype,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaApRxAddresses {
-    pub station: [u8; 6],
-    pub station_bssid: [u8; 6],
-    pub access_point: [u8; 6],
+    pub station: Eui48,
+    pub station_bssid: Eui48,
+    pub access_point: Eui48,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +38,17 @@ pub enum StaApRxRoute {
 /// the local interface. Broadcast probe requests are the one deliberate AP
 /// exception: a connected station does not own active-scan requests, while a
 /// SoftAP must receive them before it can answer.
+/// The addressee a frame's address test names.
+macro_rules! addressee {
+    ($addressed:expr) => {
+        if $addressed {
+            Addressee::Addressed
+        } else {
+            Addressee::Other
+        }
+    };
+}
+
 pub fn classify_sta_ap_rx(mpdu: &[u8], addresses: StaApRxAddresses) -> StaApRxRoute {
     let fields = match AddressFields::parse(mpdu) {
         Ok(fields) => fields,
@@ -58,12 +61,12 @@ pub fn classify_sta_ap_rx(mpdu: &[u8], addresses: StaApRxAddresses) -> StaApRxRo
     let receiver = fields.receiver();
     match fields.control().kind() {
         FrameType::Control => select(
-            receiver == addresses.station,
-            receiver == addresses.access_point,
+            addressee!(receiver == addresses.station),
+            addressee!(receiver == addresses.access_point),
         ),
         FrameType::Management => classify_management(fields, addresses),
         FrameType::Data => classify_data(fields, addresses),
-        _ => StaApRxRoute::Foreign,
+        FrameType::Extension => StaApRxRoute::Foreign,
     }
 }
 
@@ -82,7 +85,7 @@ fn classify_management(fields: AddressFields, addresses: StaApRxAddresses) -> St
     let access_point = receiver == addresses.access_point
         || bssid == addresses.access_point
         || group_receiver && is_group(bssid) && probe_request;
-    select(station, access_point)
+    select(addressee!(station), addressee!(access_point))
 }
 
 fn classify_data(fields: AddressFields, addresses: StaApRxAddresses) -> StaApRxRoute {
@@ -94,33 +97,48 @@ fn classify_data(fields: AddressFields, addresses: StaApRxAddresses) -> StaApRxR
     let group_receiver = is_group(receiver);
     match (fields.control().to_ds(), fields.control().from_ds()) {
         (false, true) => select(
-            receiver == addresses.station
-                || group_receiver && transmitter == addresses.station_bssid,
-            false,
+            addressee!(
+                receiver == addresses.station
+                    || group_receiver && transmitter == addresses.station_bssid
+            ),
+            Addressee::Other,
         ),
-        (true, false) => select(false, receiver == addresses.access_point),
+        (true, false) => select(
+            Addressee::Other,
+            addressee!(receiver == addresses.access_point),
+        ),
         (false, false) => select(
-            receiver == addresses.station
-                || group_receiver && bssid_or_destination == addresses.station_bssid,
-            receiver == addresses.access_point
-                || group_receiver && bssid_or_destination == addresses.access_point,
+            addressee!(
+                receiver == addresses.station
+                    || group_receiver && bssid_or_destination == addresses.station_bssid
+            ),
+            addressee!(
+                receiver == addresses.access_point
+                    || group_receiver && bssid_or_destination == addresses.access_point
+            ),
         ),
         (true, true) => StaApRxRoute::Foreign,
     }
 }
 
-const fn select(station: bool, access_point: bool) -> StaApRxRoute {
+/// Whether a frame's addresses name one interface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Addressee {
+    Addressed,
+    Other,
+}
+
+const fn select(station: Addressee, access_point: Addressee) -> StaApRxRoute {
     match (station, access_point) {
-        (true, false) => StaApRxRoute::Interface(StaApVif::Station),
-        (false, true) => StaApRxRoute::Interface(StaApVif::AccessPoint),
-        (false, false) => StaApRxRoute::Foreign,
-        (true, true) => StaApRxRoute::Ambiguous,
+        (Addressee::Addressed, Addressee::Other) => StaApRxRoute::Interface(StaApVif::Station),
+        (Addressee::Other, Addressee::Addressed) => StaApRxRoute::Interface(StaApVif::AccessPoint),
+        (Addressee::Other, Addressee::Other) => StaApRxRoute::Foreign,
+        (Addressee::Addressed, Addressee::Addressed) => StaApRxRoute::Ambiguous,
     }
 }
 
-const fn is_group(address: [u8; 6]) -> bool {
-    let [first, ..] = address;
-    AddressFlags::from_bytes([first]).group()
+const fn is_group(address: Eui48) -> bool {
+    matches!(address.kind(), Eui48Kind::Group(_))
 }
 
 #[cfg(test)]

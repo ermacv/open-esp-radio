@@ -1,0 +1,14 @@
+[package]
+name = "oer-portable-hand-over"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The hand-over between two contexts: a place in a static split once into two ends, no lock and no waker inside; the queue, the latch and the question"
+readme = "README.md"
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,9 +1,27 @@
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
+//! The pinned compiler and its linker on the fixture of
+//! `tests-fixtures/dwarf-aranges`. The fixture's files and the product's
+//! `dwarf.x` are compiled in and held in memory (memfds the programs read
+//! by their `/proc/<pid>/fd` paths, each source mapped back to its name in
+//! the debug information). The programs start at the checkout's root and
+//! write only their output, into a directory of this process's build under
+//! `CARGO_TARGET_TMPDIR`; a later program reads an earlier one's output
+//! there (a crate through `--extern`).
 use oer_tools_analysis_elf::{
     Elf,
     dwarf::{Symbolizer, load},
 };
-use oer_tools_os_toolchain::{Tool, command};
-use std::{path::Path, process::Command, rc::Rc};
+use oer_tools_repository_toolchain::{Tool, program};
+use std::{process::Command, rc::Rc};
+
+mod build;
+
+use build::{Build, OnFailure, held};
 
 fn run(command: &mut Command) {
     let output = command.output().expect("run the pinned compiler or linker");
@@ -16,63 +34,100 @@ fn run(command: &mut Command) {
 
 #[test]
 fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests-fixtures/dwarf-aranges");
-    let scripts =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
+    let files = [
+        (
+            "main.rs",
+            include_str!("../tests-fixtures/dwarf-aranges/main.rs"),
+        ),
+        (
+            "shared.rs",
+            include_str!("../tests-fixtures/dwarf-aranges/shared.rs"),
+        ),
+        (
+            "leaf.rs",
+            include_str!("../tests-fixtures/dwarf-aranges/leaf.rs"),
+        ),
+        (
+            "link.x",
+            include_str!("../tests-fixtures/dwarf-aranges/link.x"),
+        ),
+    ]
+    .map(|(name, text)| (name, held(name, text.as_bytes())));
+    let file = |name: &str| {
+        &files
+            .iter()
+            .find(|(file, _)| *file == name)
+            .expect("a fixture file")
+            .1
+            .1
+    };
+    let dwarf_x = held(
+        "dwarf.x",
+        include_str!("../../../../chips/family/platform/layout/linker/dwarf.x").as_bytes(),
+    );
+    let build = Build::new("dwarf-aranges", OnFailure::Remove);
     for target in [
         "riscv32imafc-unknown-none-elf",
         "riscv32imac-unknown-none-elf",
     ] {
-        let directory = tempfile::tempdir().expect("isolated compiler fixture");
-        let directory = directory.path();
-        for file in ["main.rs", "shared.rs", "leaf.rs", "link.x"] {
-            std::fs::copy(fixture.join(file), directory.join(file)).expect("copy fixture");
-        }
+        let directory = build.case(target);
+        let directory = directory.as_path();
+        let output = |name: &str| directory.join(name).into_os_string().into_string().unwrap();
         let compiler = || {
-            let mut compiler = command(Tool::Rustc).expect("pinned rustc");
-            compiler.current_dir(directory).args([
-                "--edition=2024",
-                "--target",
-                target,
-                "-Copt-level=3",
-                "-Cdebuginfo=2",
-                "-Cpanic=abort",
-                "-Ccodegen-units=1",
-                "-Ldependency=.",
-            ]);
+            let mut compiler = Command::new(
+                program(oer_tools_os_process::Parent::test_owner(), Tool::Rustc)
+                    .expect("pinned rustc"),
+            );
+            // The compiler's own temporaries stay in its build directory.
+            compiler
+                .current_dir(build::root())
+                .env("TMPDIR", directory)
+                .args([
+                    "--edition=2024",
+                    "--target",
+                    target,
+                    "-Copt-level=3",
+                    "-Cdebuginfo=2",
+                    "-Cpanic=abort",
+                    "-Ccodegen-units=1",
+                ])
+                .arg(format!("-Ldependency={}", output("")));
+            for name in ["main.rs", "shared.rs", "leaf.rs"] {
+                compiler.arg(format!("--remap-path-prefix={}={name}", file(name)));
+            }
             compiler
         };
         run(compiler().args([
             "--crate-type=rlib",
             "--crate-name=leaf",
             "-Cembed-bitcode=yes",
-            "leaf.rs",
+            file("leaf.rs"),
             "-o",
-            "libleaf.rlib",
+            &output("libleaf.rlib"),
         ]));
         run(compiler().args([
             "--crate-type=rlib",
             "--crate-name=shared",
             "-Cembed-bitcode=yes",
-            "--extern=leaf=libleaf.rlib",
-            "shared.rs",
+            &format!("--extern=leaf={}", output("libleaf.rlib")),
+            file("shared.rs"),
             "-o",
-            "libshared.rlib",
+            &output("libshared.rlib"),
         ]));
         let link = |name: &str, staged: bool| {
             let mut compiler = compiler();
             compiler.args([
                 "--crate-type=bin",
                 "--crate-name=fixture",
-                "--extern=shared=libshared.rlib",
+                &format!("--extern=shared={}", output("libshared.rlib")),
                 "-Clto=fat",
                 "-Clink-arg=--emit-relocs",
             ]);
             if staged {
-                compiler.arg(format!("-Clink-arg=-L{}", scripts.display()));
-                compiler.arg("-Clink-arg=-Tdwarf.x");
+                compiler.arg(format!("-Clink-arg=-T{}", dwarf_x.1));
             }
-            run(compiler.args(["-Clink-arg=-Tlink.x", "main.rs", "-o", name]));
+            compiler.arg(format!("-Clink-arg=-T{}", file("link.x")));
+            run(compiler.args([file("main.rs"), "-o", &output(name)]));
             std::fs::read(directory.join(name)).expect("linked fixture")
         };
         let before = link("before.elf", false);

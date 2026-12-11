@@ -302,12 +302,12 @@ impl<'m> Domain<'m> for Reads<'m> {
                 .flows
                 .values(flow)?
                 .get(index)
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             let (exact, may) = dependency.selected(outputs);
             let bits = exact | may;
             e.sources
                 .get_mut(dependency.source)
-                .ok_or_else(read_integrity)?
+                .ok_or_else(read_invariant)?
                 .narrowed[usize::from(from_may)] |= bits;
         }
         Ok(())
@@ -371,7 +371,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                     (Some(a), Some(b)) => a.join(b),
                     (Some(a), _) => a,
                     (_, Some(b)) => b,
-                    _ => return Err(read_integrity()),
+                    _ => return Err(read_invariant()),
                 },
                 ReadFlowOp::Assemble => match (a, b) {
                     (Some(mut a), Some(b)) => {
@@ -389,7 +389,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                     }
                     (Some(a), _) => a,
                     (_, Some(b)) => b,
-                    _ => return Err(read_integrity()),
+                    _ => return Err(read_invariant()),
                 },
             };
             if dependency.active() {
@@ -414,7 +414,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .values(flow)?
                 .get(index)
                 .copied()
-                .ok_or_else(read_integrity)?
+                .ok_or_else(read_invariant)?
                 .wire(&mapping);
             if dependency.active() {
                 self.domain.flows.scratch.push(dependency, c.position())?;
@@ -461,11 +461,11 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .values(flow)?
                 .get(index)
                 .copied()
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             let source = self
                 .sources
                 .get(dependency.source)
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             let same = instruction
                 .address
                 .is_some_and(|address| match source.origin {
@@ -489,7 +489,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
             }
             self.sources
                 .get_mut(dependency.source)
-                .ok_or_else(read_integrity)?
+                .ok_or_else(read_invariant)?
                 .preserved |= preserved;
             self.use_dependency(
                 dependency,
@@ -520,7 +520,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
             *slot |= bits;
             Ok(())
         } else {
-            Err(read_integrity())
+            Err(read_invariant())
         }
     }
 
@@ -539,7 +539,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .values(flow)?
                 .get(index)
                 .copied()
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             let (a, b) = dependency.selected(u32::MAX);
             self.read_source_limit(dependency.source, a | b, reason)?;
         }
@@ -562,7 +562,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .values(flow)?
                 .get(index)
                 .copied()
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             self.use_dependency(dependency, outputs, &sink, c)?;
         }
         Ok(())
@@ -602,7 +602,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
             let head = self
                 .sources
                 .get(dependency.source)
-                .ok_or_else(read_integrity)?
+                .ok_or_else(read_invariant)?
                 .event;
             let mut event = head;
             let mut found = false;
@@ -612,7 +612,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                     .domain
                     .events
                     .get_mut(event - 1)
-                    .ok_or_else(read_integrity)?;
+                    .ok_or_else(read_invariant)?;
                 if &existing.usage.sink == sink && existing.usage.precision == precision {
                     existing.usage.bits |= bits;
                     found = true;
@@ -634,7 +634,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 )?;
                 self.sources
                     .get_mut(dependency.source)
-                    .ok_or_else(read_integrity)?
+                    .ok_or_else(read_invariant)?
                     .event = self.domain.events.len();
             }
         }
@@ -676,7 +676,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .domain
                 .events
                 .get(event - 1)
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             result.uses.push(entry.usage.clone());
             event = entry.next;
         }
@@ -765,7 +765,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .flows
                 .values(flow)?
                 .get(index)
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             // Consumption inside the callee may be unproved even when the
             // caller's physical argument positions are exact. Keep the two facts.
             let mut wiring = None;
@@ -817,7 +817,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .flows
                 .values(flow)?
                 .get(index)
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             if let Some(existing) = self
                 .domain
                 .returned
@@ -852,7 +852,7 @@ impl<'f, 'a, 'm> FlowEngine<'f, 'a, 'm, Reads<'m>> {
                 .flows
                 .values(flow)?
                 .get(index)
-                .ok_or_else(read_integrity)?;
+                .ok_or_else(read_invariant)?;
             let mut dependency = ReadDependency::empty(incoming.source);
             for (output, ((exact, may), (&map_exact, &map_may))) in dependency
                 .exact

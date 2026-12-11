@@ -20,19 +20,13 @@
 //! smaller `WINDOW_CAPACITY`.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
 use crate::sequence::SequenceSpace;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 
 use core::num::NonZeroUsize;
 
+use oer_portable_bounded::Index;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The widest window a [`RxReorderBuffer`] holds: its occupancy bitmap has
@@ -44,6 +38,16 @@ const SLOT_DOMAIN: usize = 256;
 
 /// One received MPDU of the agreement: its sequence number and the slot of
 /// the caller's storage that holds it.
+/// Where a stale initial A-MPDU's resynchronized window starts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResyncStart {
+    /// At the received sequence.
+    Received,
+    /// At the negotiated starting sequence, or ending at the received one
+    /// when that is behind it too.
+    Negotiated,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RxReorderMpdu {
     pub sequence: SequenceNumber,
@@ -53,8 +57,8 @@ pub struct RxReorderMpdu {
 /// Why the buffer refused an operation; the buffer did not change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RxReorderError {
-    /// A window of zero, or wider than the buffer's `WINDOW_CAPACITY`.
-    InvalidWindow(u16),
+    /// A window wider than the buffer's `WINDOW_CAPACITY`.
+    InvalidWindow(BlockAckWindow),
     /// A slot outside the caller's `SLOT_CAPACITY` domain.
     InvalidSlot(u8),
     /// The sequence is already buffered.
@@ -92,10 +96,21 @@ pub struct RxReorderRelease<const WINDOW_CAPACITY: usize> {
     frames: [Option<RxReorderMpdu>; WINDOW_CAPACITY],
     /// Sequence numbers the window moved past without an MPDU.
     pub missing: u16,
-    /// A received MPDU behind the window: the caller discards it.
-    pub rejected: Option<RxReorderMpdu>,
-    /// Whether the received MPDU stays buffered after the operation.
-    pub buffered: bool,
+    /// What became of the MPDU this operation received.
+    pub received: Received,
+}
+
+/// What became of the MPDU an operation received.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Received {
+    /// The operation received none: a gap's timeout, a window move, a flush.
+    Nothing,
+    /// It is released, in order, among the operation's frames.
+    Released,
+    /// It stays buffered in the window.
+    Buffered,
+    /// It lies behind the window: the caller discards it.
+    Rejected(RxReorderMpdu),
 }
 
 impl<const WINDOW_CAPACITY: usize> RxReorderRelease<WINDOW_CAPACITY> {
@@ -103,8 +118,7 @@ impl<const WINDOW_CAPACITY: usize> RxReorderRelease<WINDOW_CAPACITY> {
         Self {
             frames: [None; WINDOW_CAPACITY],
             missing: 0,
-            rejected: None,
-            buffered: false,
+            received: Received::Nothing,
         }
     }
 
@@ -118,6 +132,12 @@ impl<const WINDOW_CAPACITY: usize> RxReorderRelease<WINDOW_CAPACITY> {
             frame.map_or(u16::MAX, |frame| start.forward_distance(frame.sequence))
         });
     }
+}
+
+/// The occupancy bit of a physical position below WINDOW_CAPACITY, at most
+/// 64, the width of the bitmap: the residue is the position itself.
+fn position_bit(position: usize) -> u64 {
+    1_u64.wrapping_shl(Index::<64>::residue(position).to_u32())
 }
 
 /// The bounded sequence range transferred by one window advance.
@@ -143,7 +163,7 @@ impl ReleaseRange {
                 *missing = missing.wrapping_sub(1);
             }
             if distance < self.span {
-                *occupied &= !1_u64.wrapping_shl(index as u32);
+                *occupied &= !position_bit(index);
                 *released = retained.take();
             }
         }
@@ -154,7 +174,7 @@ impl ReleaseRange {
 pub struct RxReorderBuffer<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize> {
     starting_sequence: SequenceNumber,
     next_sequence: SequenceNumber,
-    window: u16,
+    window: BlockAckWindow,
     occupied: u64,
     /// Physical position of `next_sequence`, always vacant between inputs.
     /// Mapping relative to this head also works when WINDOW_CAPACITY does
@@ -175,18 +195,19 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// ```compile_fail,E0080
     /// use oer_protocols_ieee80211_core_upper_mac::block_ack::RxReorderBuffer;
     /// use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-    /// let _ = RxReorderBuffer::<0, 8>::new(SequenceNumber::ZERO, 1);
+    /// # use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+    /// let _ = RxReorderBuffer::<0, 8>::new(SequenceNumber::ZERO, BlockAckWindow::constant::<1>());
     /// ```
     pub const fn new(
         starting_sequence: SequenceNumber,
-        window: u16,
+        window: BlockAckWindow,
     ) -> Result<Self, RxReorderError> {
         const {
             if WINDOW_CAPACITY == 0 || WINDOW_CAPACITY > MAX_RX_REORDER_WINDOW as usize {
                 panic!("the occupancy bitmap holds at most 64 window positions");
             }
         };
-        if window == 0 || window as usize > WINDOW_CAPACITY {
+        if window.get() as usize > WINDOW_CAPACITY {
             return Err(RxReorderError::InvalidWindow(window));
         }
         Ok(Self {
@@ -204,7 +225,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         self.next_sequence
     }
 
-    pub const fn window(&self) -> u16 {
+    pub const fn window(&self) -> BlockAckWindow {
         self.window
     }
 
@@ -219,19 +240,20 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// A newly negotiated agreement normally accepts the first aggregate in
     /// the forward half of its sequence space. If that aggregate is instead
     /// behind the current window start, the window moves: with
-    /// `use_received_sequence` it starts at the received sequence; otherwise
+    /// [`ResyncStart::Received`] it starts at the received sequence; otherwise
     /// it falls back to the negotiated starting sequence, and only an
     /// aggregate also behind that moves the window to end at the received
     /// sequence. `None` when the sequence is not behind the window.
     ///
     /// This is a recovery edge the caller chooses to apply; the Espressif
-    /// reorder path applies it with `use_received_sequence` for formats newer
+    /// reorder path applies it with [`ResyncStart::Received`] for formats newer
     /// than HT, as selected by the receive backend.
     pub fn resynchronize_stale_initial_ampdu(
         &mut self,
         sequence: SequenceNumber,
-        use_received_sequence: bool,
+        start: ResyncStart,
     ) -> Option<(RxReorderRelease<WINDOW_CAPACITY>, SequenceNumber)> {
+        let use_received_sequence = start == ResyncStart::Received;
         if self.next_sequence.forward_distance(sequence) < SequenceNumber::HALF_SPACE {
             return None;
         }
@@ -240,8 +262,8 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         if use_received_sequence
             || self.starting_sequence.forward_distance(sequence) >= SequenceNumber::HALF_SPACE
         {
-            // `new` refuses a zero window, so `window - 1` does not wrap.
-            next_sequence = sequence.wrapping_sub(self.window.wrapping_sub(1));
+            // A window is at least one, so `window - 1` does not wrap.
+            next_sequence = sequence.wrapping_sub(self.window.get().wrapping_sub(1));
             if use_received_sequence {
                 next_sequence = sequence;
             }
@@ -265,12 +287,12 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         if distance >= SequenceNumber::HALF_SPACE {
             return Ok(false);
         }
-        if distance < self.window && self.has_sequence(sequence) {
+        if distance < self.window.get() && self.has_sequence(sequence) {
             return Err(RxReorderError::DuplicateSequence(sequence));
         }
-        let distance_after_advance = if distance >= self.window {
-            // `new` refuses a zero window, so `window - 1` does not wrap.
-            self.window.wrapping_sub(1)
+        let distance_after_advance = if distance >= self.window.get() {
+            // A window is at least one, so `window - 1` does not wrap.
+            self.window.get().wrapping_sub(1)
         } else {
             distance
         };
@@ -311,15 +333,15 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         let distance = self.next_sequence.forward_distance(frame.sequence);
         if distance >= SequenceNumber::HALF_SPACE {
             let mut release = RxReorderRelease::empty();
-            release.rejected = Some(frame);
+            release.received = Received::Rejected(frame);
             return Ok(release);
         }
         if self.has_sequence(frame.sequence) {
             return Err(RxReorderError::DuplicateSequence(frame.sequence));
         }
-        let advance = if distance >= self.window {
+        let advance = if distance >= self.window.get() {
             // 1 <= window <= distance < 2048, so this is 1..=2047 and does not wrap.
-            distance.wrapping_sub(self.window).wrapping_add(1)
+            distance.wrapping_sub(self.window.get()).wrapping_add(1)
         } else {
             0
         };
@@ -371,10 +393,11 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         range.transfer(position, out, owned, &mut missing, &mut self.occupied);
         if released {
             *out = Some(frame);
+            release.received = Received::Released;
         } else {
             *owned = Some(frame);
-            self.occupied |= Self::bit(position);
-            release.buffered = true;
+            self.occupied |= position_bit(position);
+            release.received = Received::Buffered;
         }
         release.missing = missing;
         let original_start = self.next_sequence;
@@ -389,7 +412,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// The scan is bounded by the negotiated window. It never reads time or
     /// waits; the caller decides when this edge is due.
     pub fn expire_gap(&mut self) -> RxReorderRelease<WINDOW_CAPACITY> {
-        for distance in 0..self.window {
+        for distance in 0..self.window.get() {
             let start = self.next_sequence.wrapping_add(distance);
             if self.has_sequence(start) {
                 let contiguous = self.contiguous_from(start, None);
@@ -452,12 +475,12 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// Plan the complete run before changing any retained slot. Each
     /// examined sequence is distinct: window <= 64 < the sequence space.
     fn contiguous_from(&self, start: SequenceNumber, received: Option<SequenceNumber>) -> u16 {
-        (0..self.window)
-            .take_while(|offset| {
+        (0..self.window.get())
+            .find(|offset| {
                 let sequence = start.wrapping_add(*offset);
-                received == Some(sequence) || self.has_sequence(sequence)
+                received != Some(sequence) && !self.has_sequence(sequence)
             })
-            .count() as u16
+            .unwrap_or(self.window.get())
     }
 
     /// Commit a timer/BAR transition without an incoming MPDU. Old frames
@@ -495,23 +518,16 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 
     fn has_sequence(&self, sequence: SequenceNumber) -> bool {
         let distance = self.next_sequence.forward_distance(sequence);
-        if distance >= self.window {
+        if distance >= self.window.get() {
             return false;
         }
         let index = self.relative_index(distance);
-        self.occupied & Self::bit(index) != 0
+        self.occupied & position_bit(index) != 0
             && self
                 .frames
                 .get(index)
                 .and_then(Option::as_ref)
                 .is_some_and(|frame| frame.sequence == sequence)
-    }
-
-    /// The occupancy bit of a physical position below WINDOW_CAPACITY.
-    const fn bit(index: usize) -> u64 {
-        // index < WINDOW_CAPACITY <= 64, the width of the bitmap, so the
-        // shift is in range.
-        1_u64.wrapping_shl(index as u32)
     }
 
     fn relative_index(&self, distance: u16) -> usize {

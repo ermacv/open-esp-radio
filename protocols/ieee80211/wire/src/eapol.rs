@@ -2,17 +2,12 @@
 //! 12.7.2).
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
+use crate::bip::KeyIdField;
 use crate::ccmp::GroupKeyId;
+use crate::element::ElementId;
 use crate::security::rsn::RSN_OUI;
+use oer_protocols_ieee802_wire::Eui48;
 
 oer_portable_wire::bitfield! {
     /// The Key Information field of an EAPOL-Key frame, big-endian on air.
@@ -29,6 +24,8 @@ oer_portable_wire::bitfield! {
         pub request, with_request: bool = 11..12;
         pub encrypted_key_data, with_encrypted_key_data: bool = 12..13;
         pub smk_message, with_smk_message: bool = 13..14;
+        /// The whole field as one big-endian value.
+        pub value, with_value: {u16} = 0..16, view;
     }
 }
 
@@ -38,12 +35,106 @@ impl KeyInformation {
 
     /// The field whose big-endian value is `raw`.
     pub const fn from_raw(raw: u16) -> Self {
-        Self::from_bytes(raw.to_be_bytes())
+        Self::EMPTY.with_value(raw)
     }
 
     /// The field's big-endian value.
     pub const fn raw(self) -> u16 {
-        u16::from_be_bytes(self.to_bytes())
+        self.value()
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// A two-octet big-endian count: the EAPOL header's Packet Body Length
+    /// and an EAPOL-Key frame's Key Length and Key Data Length.
+    /// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU, Packet Body Length);
+    /// IEEE Std 802.11-2020, 12.7.2, Figure 12-32 (EAPOL-Key frame).
+    pub struct EapolLength[2] (big) {
+        pub value, with_value: {u16} = 0..16;
+    }
+}
+oer_portable_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-32 (EAPOL-Key frame:
+    /// Key Replay Counter, eight octets).
+    pub struct KeyReplayCounter[8] (big) {
+        pub value, with_value: {u64} = 0..64;
+    }
+}
+
+impl EapolLength {
+    /// The field holding `value`.
+    pub const fn of(value: u16) -> Self {
+        Self::from_bytes([0; 2]).with_value(value)
+    }
+}
+
+impl KeyReplayCounter {
+    /// The field holding `counter`.
+    pub const fn of(counter: ReplayCounter) -> Self {
+        Self::from_bytes([0; 8]).with_value(counter.get())
+    }
+
+    /// The counter the field holds.
+    pub const fn counter(self) -> ReplayCounter {
+        ReplayCounter::new(self.value())
+    }
+}
+
+/// The Key Replay Counter of an EAPOL-Key frame: the sender's count of the
+/// frames it sent in one key handshake, which the receiver compares with
+/// the last it accepted (IEEE Std 802.11-2020, 12.7.2).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ReplayCounter(u64);
+
+impl ReplayCounter {
+    /// The counter before a handshake's first frame.
+    pub const ZERO: Self = Self(0);
+
+    /// The counter `value`.
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// Its value.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// The counter after this one; `None` when it has no successor.
+    pub const fn next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(next) => Some(Self(next)),
+            None => None,
+        }
+    }
+}
+
+/// The Key Nonce of an EAPOL-Key frame: the ANonce of the authenticator or
+/// the SNonce of the supplicant (IEEE Std 802.11-2020, 12.7.2, Figure
+/// 12-32; 12.7.6). It is sent in clear.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Nonce([u8; NONCE_LEN]);
+
+/// The Key Nonce's octet count.
+pub const NONCE_LEN: usize = 32;
+
+impl Nonce {
+    /// The field's zero value: no nonce.
+    pub const ZERO: Self = Self([0; NONCE_LEN]);
+
+    /// The nonce `octets`.
+    pub const fn new(octets: [u8; NONCE_LEN]) -> Self {
+        Self(octets)
+    }
+
+    /// Its octets.
+    pub const fn octets(&self) -> &[u8; NONCE_LEN] {
+        &self.0
+    }
+
+    /// Whether every octet is zero.
+    pub fn is_zero(&self) -> bool {
+        self.0.iter().all(|octet| *octet == 0)
     }
 }
 
@@ -51,20 +142,34 @@ impl KeyInformation {
 ///
 /// SOURCE: IEEE Std 802.1X-2020, 11.1.1, Table 11-1 (PAE group addresses:
 /// the nearest non-TPMR bridge group address 01-80-C2-00-00-03).
-pub const PAE_GROUP_ADDRESS: [u8; 6] = [0x01, 0x80, 0xc2, 0x00, 0x00, 0x03];
+pub const PAE_GROUP_ADDRESS: Eui48 = Eui48::new([0x01, 0x80, 0xc2, 0x00, 0x00, 0x03]);
 
-/// Element ID of a Key Data Encapsulation: the vendor-specific element ID.
-///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-35 (KDE format).
-pub const KDE_ELEMENT_ID: u8 = 0xdd;
-/// Data Type of the GTK KDE.
-///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Table 12-10 (KDE selectors).
-pub const GTK_KDE_TYPE: u8 = 1;
-/// Data Type of the IGTK KDE.
-///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Table 12-10 (KDE selectors).
-pub const IGTK_KDE_TYPE: u8 = 9;
+oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
+    /// A KDE's Data Type under the IEEE 802.11 OUI: any octet, some of them
+    /// named.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Table 12-10 (KDE selectors).
+    KdeDataType {
+        /// The GTK KDE.
+        GTK = 1,
+        /// The IGTK KDE.
+        IGTK = 9,
+    }
+}
+
+oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
+    /// An EAPOL PDU's Protocol Version: any octet, some of them named.
+    ///
+    /// SOURCE: IEEE Std 802.1X-2020, 11.3.1 (Protocol Version).
+    EapolProtocolVersion {
+        /// IEEE Std 802.1X-2001.
+        V2001 = 1,
+        /// IEEE Std 802.1X-2004.
+        V2004 = 2,
+        /// IEEE Std 802.1X-2010 and later.
+        V2010 = 3,
+    }
+}
 /// Octets of a KDE before its data: Type, Length, OUI and Data Type.
 pub const KDE_HEADER_LEN: usize = 6;
 
@@ -74,18 +179,38 @@ oer_portable_wire::bitfield! {
     /// Key ID in bits 0..2, Tx in bit 2, bits 3..8 reserved.
     pub struct GtkKdeInfo[1] (little) {
         pub key_id, with_key_id: (u8) = 0..2;
-        pub transmit, with_transmit: bool = 2..3;
+        transmit, with_transmit: bool = 2..3;
         pub reserved, with_reserved: u8 = 3..8;
     }
 }
 
+/// The Tx bit of a GTK KDE: the GTK serves transmission and reception, or
+/// reception only (IEEE Std 802.11-2020, 12.7.2, Figure 12-36).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GtkTx {
+    ReceiveOnly,
+    TransmitAndReceive,
+}
+
 impl GtkKdeInfo {
-    /// The info octet of a GTK named `key_id`, for transmission when
-    /// `transmit` holds.
-    pub const fn new(key_id: GroupKeyId, transmit: bool) -> Self {
-        Self::from_bytes([0])
-            .with_key_id(oer_portable_wire::U8::<2>::from_low_bits(key_id.get()))
-            .with_transmit(transmit)
+    /// The info octet of a GTK named `key_id`, its Tx bit clear: a GTK
+    /// for transmission sets it ([`Self::with_tx`]).
+    pub const fn new(key_id: GroupKeyId) -> Self {
+        Self::from_bytes([0]).with_key_id(key_id.wire())
+    }
+
+    /// The Tx bit.
+    pub const fn tx(self) -> GtkTx {
+        if self.transmit() {
+            GtkTx::TransmitAndReceive
+        } else {
+            GtkTx::ReceiveOnly
+        }
+    }
+
+    /// The info octet with its Tx bit `tx`.
+    pub const fn with_tx(self, tx: GtkTx) -> Self {
+        self.with_transmit(matches!(tx, GtkTx::TransmitAndReceive))
     }
 
     /// The GTK's key ID, `None` when a reserved bit is set.
@@ -99,22 +224,29 @@ impl GtkKdeInfo {
 
 /// The header of a KDE of `data_type` whose data has `data_len` octets;
 /// `None` when the KDE would not fit its one-octet Length.
-pub const fn kde_header(data_type: u8, data_len: usize) -> Option<[u8; KDE_HEADER_LEN]> {
+pub const fn kde_header(data_type: KdeDataType, data_len: usize) -> Option<[u8; KDE_HEADER_LEN]> {
     // Length counts the OUI, the Data Type and the data.
     let Some(length) = data_len.checked_add(4) else {
         return None;
     };
-    if length > u8::MAX as usize {
+    let Some(length) = oer_portable_wire::PrefixLength::<{ u8::MAX as usize }>::new(length) else {
         return None;
-    }
+    };
     let [o0, o1, o2] = RSN_OUI;
-    Some([KDE_ELEMENT_ID, length as u8, o0, o1, o2, data_type])
+    Some([
+        ElementId::VENDOR_SPECIFIC.value(),
+        length.to_u8(),
+        o0,
+        o1,
+        o2,
+        data_type.value(),
+    ])
 }
 
 /// One KDE of the IEEE 802.11 OUI: its Data Type and data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Kde<'a> {
-    pub data_type: u8,
+    pub data_type: KdeDataType,
     pub data: &'a [u8],
 }
 
@@ -124,10 +256,13 @@ impl<'a> Kde<'a> {
     pub fn parse(element: &'a [u8]) -> Option<Self> {
         let (&[id, _, o0, o1, o2, data_type], data) =
             element.split_first_chunk::<KDE_HEADER_LEN>()?;
-        if id != KDE_ELEMENT_ID || [o0, o1, o2] != RSN_OUI {
+        if ElementId::new(id) != ElementId::VENDOR_SPECIFIC || [o0, o1, o2] != RSN_OUI {
             return None;
         }
-        Some(Self { data_type, data })
+        Some(Self {
+            data_type: KdeDataType::new(data_type),
+            data,
+        })
     }
 }
 
@@ -155,6 +290,13 @@ pub const EAPOL_KEY_MIC_LEN: usize = 16;
 pub const EAPOL_KEY_FIXED_LEN: usize = 95;
 /// An EAPOL-Key packet without Key Data.
 pub const EAPOL_KEY_PACKET_LEN: usize = EAPOL_HEADER_LEN + EAPOL_KEY_FIXED_LEN;
+/// [`EAPOL_KEY_FIXED_LEN`] as the body's 16-bit Packet Body Length counts it.
+const BODY_BEFORE_KEY_DATA: u16 = 95;
+const _: () = {
+    if BODY_BEFORE_KEY_DATA as usize != EAPOL_KEY_FIXED_LEN {
+        panic!("the EAPOL-Key body before its Key Data");
+    }
+};
 
 /// The fields before the Key MIC, after the EAPOL header: descriptor type
 /// (1), Key Information (2), Key Length (2), Key Replay Counter (8), Key
@@ -184,11 +326,11 @@ pub enum EapolParseError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EapolKey<'a> {
     bytes: &'a [u8],
-    protocol_version: u8,
+    protocol_version: EapolProtocolVersion,
     key_information: KeyInformation,
-    key_length: [u8; 2],
-    replay_counter: [u8; 8],
-    nonce: &'a [u8; 32],
+    key_length: EapolLength,
+    replay_counter: KeyReplayCounter,
+    nonce: &'a [u8; NONCE_LEN],
     key_iv: &'a [u8; 16],
     key_rsc: &'a [u8; 8],
     key_identifier: &'a [u8; 8],
@@ -212,9 +354,9 @@ impl<'a> EapolKey<'a> {
             reader.read::<EAPOL_HEADER_LEN>().map_err(truncated)?;
         let [descriptor] = reader.read::<1>().map_err(truncated)?;
         let key_information = KeyInformation::from_bytes(reader.read::<2>().map_err(truncated)?);
-        let key_length = reader.read::<2>().map_err(truncated)?;
-        let replay_counter = reader.read::<8>().map_err(truncated)?;
-        let nonce = reader.array::<32>().map_err(truncated)?;
+        let key_length = EapolLength::from_bytes(reader.read().map_err(truncated)?);
+        let replay_counter = KeyReplayCounter::from_bytes(reader.read().map_err(truncated)?);
+        let nonce = reader.array::<NONCE_LEN>().map_err(truncated)?;
         let key_iv = reader.array::<16>().map_err(truncated)?;
         let key_rsc = reader.array::<8>().map_err(truncated)?;
         let key_identifier = reader.array::<8>().map_err(truncated)?;
@@ -224,7 +366,7 @@ impl<'a> EapolKey<'a> {
         if packet_type != EAPOL_PACKET_TYPE_KEY {
             return Err(EapolParseError::NotKeyPacket);
         }
-        let body_len = usize::from(u16::from_be_bytes([length_high, length_low]));
+        let body_len = usize::from(EapolLength::from_bytes([length_high, length_low]).value());
         let packet_len = EAPOL_HEADER_LEN
             .checked_add(body_len)
             .ok_or(EapolParseError::LengthMismatch)?;
@@ -243,7 +385,7 @@ impl<'a> EapolKey<'a> {
         let after_mic = around_mic.remaining();
         Ok(Self {
             bytes,
-            protocol_version,
+            protocol_version: EapolProtocolVersion::new(protocol_version),
             key_information,
             key_length,
             replay_counter,
@@ -263,7 +405,7 @@ impl<'a> EapolKey<'a> {
         self.bytes
     }
 
-    pub const fn protocol_version(self) -> u8 {
+    pub const fn protocol_version(self) -> EapolProtocolVersion {
         self.protocol_version
     }
 
@@ -272,15 +414,15 @@ impl<'a> EapolKey<'a> {
     }
 
     pub const fn key_length(self) -> u16 {
-        u16::from_be_bytes(self.key_length)
+        self.key_length.value()
     }
 
-    pub const fn replay_counter(self) -> u64 {
-        u64::from_be_bytes(self.replay_counter)
+    pub const fn replay_counter(self) -> ReplayCounter {
+        self.replay_counter.counter()
     }
 
-    pub const fn nonce(self) -> &'a [u8; 32] {
-        self.nonce
+    pub const fn nonce(self) -> Nonce {
+        Nonce::new(*self.nonce)
     }
 
     pub const fn key_iv(self) -> &'a [u8; 16] {
@@ -318,13 +460,19 @@ impl<'a> EapolKey<'a> {
 /// and Key Identifier are zero and its Key MIC is written afterwards.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EapolKeyFields<'a> {
-    pub protocol_version: u8,
+    pub fixed: EapolKeyFixedFields,
+    pub key_data: &'a [u8],
+}
+
+/// The fields of an EAPOL-Key packet before its Key Data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EapolKeyFixedFields {
+    pub protocol_version: EapolProtocolVersion,
     pub key_information: KeyInformation,
     pub key_length: u16,
-    pub replay_counter: u64,
-    pub nonce: [u8; 32],
+    pub replay_counter: ReplayCounter,
+    pub nonce: Nonce,
     pub key_rsc: [u8; 8],
-    pub key_data: &'a [u8],
 }
 
 /// An EAPOL-Key packet these fields cannot make, or a buffer that cannot
@@ -345,6 +493,37 @@ pub struct EapolKeyBuffer<const N: usize> {
     length: oer_portable_wire::PrefixLength<N>,
 }
 
+/// The EAPOL header and the EAPOL-Key body before its Key Data, with a
+/// zero Key MIC: the one place the packet's layout is written.
+///
+/// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU format); IEEE Std
+/// 802.11-2020, 12.7.2, Figure 12-32 (EAPOL-Key frame).
+fn fixed_part(
+    fields: &EapolKeyFixedFields,
+    body_len: EapolLength,
+    key_data_len: EapolLength,
+) -> [u8; EAPOL_KEY_PACKET_LEN] {
+    let layout = [
+        &[fields.protocol_version.value(), EAPOL_PACKET_TYPE_KEY][..],
+        &body_len.to_bytes(),
+        &[RSN_KEY_DESCRIPTOR_TYPE],
+        &fields.key_information.to_bytes(),
+        &EapolLength::of(fields.key_length).to_bytes(),
+        &KeyReplayCounter::of(fields.replay_counter).to_bytes(),
+        fields.nonce.octets(),
+        &[0; 16],
+        &fields.key_rsc,
+        &[0; 8],
+        &ZERO_MIC,
+        &key_data_len.to_bytes(),
+    ];
+    let mut part = [0; EAPOL_KEY_PACKET_LEN];
+    for (target, source) in part.iter_mut().zip(layout.into_iter().flatten()) {
+        *target = *source;
+    }
+    part
+}
+
 impl<const N: usize> EapolKeyBuffer<N> {
     /// Encode `fields` with a zero Key MIC; a refusal leaves nothing.
     pub fn encode(fields: &EapolKeyFields<'_>) -> Result<Self, EapolEncodeError> {
@@ -359,28 +538,83 @@ impl<const N: usize> EapolKeyBuffer<N> {
             .ok_or(EapolEncodeError::KeyDataTooLong)?;
         let length = oer_portable_wire::PrefixLength::new(required)
             .ok_or(EapolEncodeError::BufferTooSmall { required })?;
-        let mut bytes = [0; N];
-        let mut writer = oer_portable_wire::Writer::new(&mut bytes);
-        for field in [
-            &[fields.protocol_version, EAPOL_PACKET_TYPE_KEY][..],
-            &body_len.to_be_bytes(),
-            &[RSN_KEY_DESCRIPTOR_TYPE],
-            &fields.key_information.to_bytes(),
-            &fields.key_length.to_be_bytes(),
-            &fields.replay_counter.to_be_bytes(),
-            &fields.nonce,
-            &[0; 16],
-            &fields.key_rsc,
-            &[0; 8],
-            &ZERO_MIC,
-            &key_data_len.to_be_bytes(),
+        Ok(Self::place(
+            &fixed_part(
+                &fields.fixed,
+                EapolLength::of(body_len),
+                EapolLength::of(key_data_len),
+            ),
             fields.key_data,
-        ] {
-            writer
-                .write(field)
-                .map_err(|_| EapolEncodeError::BufferTooSmall { required })?;
+            length,
+        ))
+    }
+
+    /// Encode a packet without Key Data, with a zero Key MIC. It cannot
+    /// refuse: the buffer's room for it is checked when `N` is chosen.
+    pub fn encode_without_key_data(fields: &EapolKeyFixedFields) -> Self {
+        Self::encode_with_bounded_key_data::<0>(fields, &[], oer_portable_wire::PrefixLength::ZERO)
+    }
+
+    /// Encode a packet whose Key Data is the admitted prefix `length` of
+    /// `key_data`, with a zero Key MIC. It cannot refuse: a Key Data of at
+    /// most `K` octets fits the buffer and the body's 16-bit length, which
+    /// is checked when `N` and `K` are chosen.
+    ///
+    /// ```compile_fail,E0080
+    /// // A Key Data bound past the 16-bit body length, though the buffer
+    /// // holds it.
+    /// use oer_protocols_ieee80211_wire::eapol::{EapolKeyBuffer, EapolKeyFixedFields, EapolProtocolVersion, KeyInformation};
+    /// let fields = EapolKeyFixedFields {
+    ///     protocol_version: EapolProtocolVersion::V2004,
+    ///     key_information: KeyInformation::from_raw(0),
+    ///     key_length: 0,
+    ///     replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter::ZERO,
+    ///     nonce: oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
+    ///     key_rsc: [0; 8],
+    /// };
+    /// let key_data = [0; 65_500];
+    /// let _ = EapolKeyBuffer::<65_700>::encode_with_bounded_key_data(
+    ///     &fields,
+    ///     &key_data,
+    ///     oer_portable_wire::PrefixLength::ZERO,
+    /// );
+    /// ```
+    pub fn encode_with_bounded_key_data<const K: usize>(
+        fields: &EapolKeyFixedFields,
+        key_data: &[u8; K],
+        length: oer_portable_wire::PrefixLength<K>,
+    ) -> Self {
+        const {
+            match EAPOL_KEY_FIXED_LEN.checked_add(K) {
+                Some(body) if body <= u16::MAX as usize => {}
+                _ => panic!("a bounded Key Data fits the EAPOL-Key body's length"),
+            }
         }
-        Ok(Self { bytes, length })
+        let key_data_len = length.to_u16();
+        Self::place(
+            &fixed_part(
+                fields,
+                // At most `u16::MAX` (checked above): it does not saturate.
+                EapolLength::of(key_data_len.saturating_add(BODY_BEFORE_KEY_DATA)),
+                EapolLength::of(key_data_len),
+            ),
+            length.borrow(key_data),
+            length.after::<EAPOL_KEY_PACKET_LEN, N>(),
+        )
+    }
+
+    /// The packet of `fixed` and `key_data`, whose length `length` proves
+    /// fits the buffer: nothing of it is cut.
+    fn place(
+        fixed: &[u8; EAPOL_KEY_PACKET_LEN],
+        key_data: &[u8],
+        length: oer_portable_wire::PrefixLength<N>,
+    ) -> Self {
+        let mut bytes = [0; N];
+        for (target, source) in bytes.iter_mut().zip(fixed.iter().chain(key_data)) {
+            *target = *source;
+        }
+        Self { bytes, length }
     }
 
     /// The packet.
@@ -441,7 +675,7 @@ impl<'a> GtkKde<'a> {
     /// The complete KDE.
     pub fn encode(&self) -> [u8; GTK_KDE_LEN] {
         const HEADER: [u8; KDE_HEADER_LEN] =
-            match kde_header(GTK_KDE_TYPE, GTK_KDE_LEN - KDE_HEADER_LEN) {
+            match kde_header(KdeDataType::GTK, GTK_KDE_LEN - KDE_HEADER_LEN) {
                 Some(header) => header,
                 None => panic!("GTK KDE geometry"),
             };
@@ -460,8 +694,8 @@ impl<'a> GtkKde<'a> {
 /// An IGTK KDE's data: its Key ID, the IGTK packet number and the IGTK.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IgtkKde<'a> {
-    /// The little-endian Key ID field.
-    pub key_id: u16,
+    /// The Key ID field.
+    pub key_id: KeyIdField,
     /// The IPN field.
     pub packet_number: [u8; 6],
     pub key: &'a [u8; 16],
@@ -475,7 +709,7 @@ impl<'a> IgtkKde<'a> {
         let (&packet_number, key) = rest.split_first_chunk::<6>()?;
         let key = <&[u8; 16]>::try_from(key).ok()?;
         Some(Self {
-            key_id: u16::from_le_bytes([id0, id1]),
+            key_id: KeyIdField::from_bytes([id0, id1]),
             packet_number,
             key,
         })
@@ -484,12 +718,12 @@ impl<'a> IgtkKde<'a> {
     /// The complete KDE.
     pub fn encode(&self) -> [u8; IGTK_KDE_LEN] {
         const HEADER: [u8; KDE_HEADER_LEN] =
-            match kde_header(IGTK_KDE_TYPE, IGTK_KDE_LEN - KDE_HEADER_LEN) {
+            match kde_header(KdeDataType::IGTK, IGTK_KDE_LEN - KDE_HEADER_LEN) {
                 Some(header) => header,
                 None => panic!("IGTK KDE geometry"),
             };
         let mut kde = [0; IGTK_KDE_LEN];
-        let id = self.key_id.to_le_bytes();
+        let id = self.key_id.to_bytes();
         for (target, source) in kde.iter_mut().zip(
             HEADER
                 .iter()
@@ -525,7 +759,7 @@ pub const fn key_data_padding(unpadded: usize) -> Option<usize> {
 pub fn write_key_data_padding(padding: &mut [u8]) {
     let mut octets = padding.iter_mut();
     if let Some(first) = octets.next() {
-        *first = KDE_ELEMENT_ID;
+        *first = ElementId::VENDOR_SPECIFIC.value();
     }
     for octet in octets {
         *octet = 0;
@@ -561,7 +795,8 @@ impl<'a> Iterator for KeyDataElements<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let (&first, after_first) = self.remaining.split_first()?;
         if self.remaining.iter().all(|byte| *byte == 0)
-            || (first == KDE_ELEMENT_ID && after_first.iter().all(|byte| *byte == 0))
+            || (ElementId::new(first) == ElementId::VENDOR_SPECIFIC
+                && after_first.iter().all(|byte| *byte == 0))
         {
             self.remaining = &[];
             return None;
@@ -586,7 +821,115 @@ impl<'a> Iterator for KeyDataElements<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Nonce, ReplayCounter};
+
+    #[test]
+    fn a_replay_counter_counts_up_to_its_last_value() {
+        assert_eq!(ReplayCounter::ZERO.next(), Some(ReplayCounter::new(1)));
+        assert_eq!(
+            ReplayCounter::new(u64::MAX - 1).next(),
+            Some(ReplayCounter::new(u64::MAX))
+        );
+        assert_eq!(ReplayCounter::new(u64::MAX).next(), None);
+        assert!(ReplayCounter::new(2) > ReplayCounter::new(1));
+        assert_eq!(ReplayCounter::new(7).get(), 7);
+    }
+
+    #[test]
+    fn a_nonce_is_zero_only_with_every_octet_zero() {
+        assert!(Nonce::ZERO.is_zero());
+        let mut octets = [0; 32];
+        octets[31] = 1;
+        assert!(!Nonce::new(octets).is_zero());
+        assert_eq!(Nonce::new(octets).octets(), &octets);
+    }
+
     use super::*;
+
+    /// The encoder lays out every field where the parser reads it: each
+    /// field holds a value no other field holds, and the Key Data closes
+    /// the packet.
+    #[test]
+    fn every_encoded_field_is_read_back_from_its_place() {
+        let mut nonce = [0; 32];
+        for (index, octet) in (0x40_u8..).zip(nonce.iter_mut()) {
+            *octet = index;
+        }
+        let key_rsc = [0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98];
+        let key_data = [0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda];
+        let fixed = EapolKeyFixedFields {
+            protocol_version: EapolProtocolVersion::V2004,
+            key_information: KeyInformation::from_raw(0x13ca),
+            key_length: 0x0110,
+            replay_counter: ReplayCounter::new(0x0102_0304_0506_0708),
+            nonce: Nonce::new(nonce),
+            key_rsc,
+        };
+        let packet = EapolKeyBuffer::<160>::encode(&EapolKeyFields {
+            fixed,
+            key_data: &key_data,
+        })
+        .unwrap();
+        let bytes = packet.as_bytes();
+        assert_eq!(bytes.len(), EAPOL_KEY_PACKET_LEN + key_data.len());
+        assert_eq!(bytes.get(EAPOL_KEY_PACKET_LEN..), Some(&key_data[..]));
+        let key = EapolKey::parse(bytes).unwrap();
+        assert_eq!(key.protocol_version(), EapolProtocolVersion::V2004);
+        assert_eq!(key.key_information().raw(), 0x13ca);
+        assert_eq!(key.key_length(), 0x0110);
+        assert_eq!(
+            key.replay_counter(),
+            ReplayCounter::new(0x0102_0304_0506_0708)
+        );
+        assert_eq!(key.nonce(), Nonce::new(nonce));
+        assert_eq!(key.key_iv(), &[0; 16]);
+        assert_eq!(key.key_rsc(), &key_rsc);
+        assert_eq!(key.key_identifier(), &[0; 8]);
+        assert_eq!(key.mic(), &[0; EAPOL_KEY_MIC_LEN]);
+        assert_eq!(key.key_data(), &key_data);
+        // The bounded encoder lays out the same packet, Key Data shorter
+        // than its bound included.
+        let mut bounded = [0xee; 16];
+        bounded[..key_data.len()].copy_from_slice(&key_data);
+        let length = oer_portable_wire::PrefixLength::<16>::new(key_data.len()).unwrap();
+        let from_bound =
+            EapolKeyBuffer::<160>::encode_with_bounded_key_data(&fixed, &bounded, length);
+        assert_eq!(from_bound.as_bytes(), bytes);
+        let empty = EapolKeyBuffer::<160>::encode_with_bounded_key_data(
+            &fixed,
+            &bounded,
+            oer_portable_wire::PrefixLength::ZERO,
+        );
+        assert_eq!(
+            empty.as_bytes(),
+            EapolKeyBuffer::<160>::encode_without_key_data(&fixed).as_bytes()
+        );
+    }
+
+    /// A packet without Key Data is the packet `encode` writes for empty
+    /// Key Data, in a buffer of exactly its length.
+    #[test]
+    fn a_packet_without_key_data_is_the_encoded_one() {
+        let fixed = EapolKeyFixedFields {
+            protocol_version: EapolProtocolVersion::V2004,
+            key_information: KeyInformation::from_raw(0x008a),
+            key_length: 16,
+            replay_counter: ReplayCounter::new(0x0102_0304_0506_0708),
+            nonce: Nonce::new([0x5a; 32]),
+            key_rsc: [0x3c; 8],
+        };
+        let encoded = EapolKeyBuffer::<EAPOL_KEY_PACKET_LEN>::encode(&EapolKeyFields {
+            fixed,
+            key_data: &[],
+        })
+        .unwrap();
+        let fixed_packet = EapolKeyBuffer::<EAPOL_KEY_PACKET_LEN>::encode_without_key_data(&fixed);
+        assert_eq!(fixed_packet.as_bytes(), encoded.as_bytes());
+        assert_eq!(fixed_packet.as_bytes().len(), EAPOL_KEY_PACKET_LEN);
+        // In a larger buffer the packet is the same prefix.
+        let larger = EapolKeyBuffer::<512>::encode_without_key_data(&fixed);
+        assert_eq!(larger.as_bytes(), encoded.as_bytes());
+    }
 
     #[test]
     fn key_information_round_trips_big_endian() {
@@ -609,41 +952,63 @@ mod tests {
 
     #[test]
     fn gtk_info_round_trips_and_refuses_reserved_bits() {
-        let info = GtkKdeInfo::new(GroupKeyId::new(2).unwrap(), true);
+        let info = GtkKdeInfo::new(GroupKeyId::new(2).unwrap()).with_tx(GtkTx::TransmitAndReceive);
         assert_eq!(info.to_bytes(), [0x06]);
         assert_eq!(info.group_key_id(), GroupKeyId::new(2));
-        assert!(info.transmit());
+        assert_eq!(info.tx(), GtkTx::TransmitAndReceive);
+        assert_eq!(GtkKdeInfo::from_bytes([0x02]).tx(), GtkTx::ReceiveOnly);
         assert_eq!(GtkKdeInfo::from_bytes([0x08]).group_key_id(), None);
     }
 
     #[test]
     fn a_kde_round_trips_and_a_short_or_foreign_one_is_refused() {
-        let header = kde_header(GTK_KDE_TYPE, 18).unwrap();
+        let header = kde_header(KdeDataType::GTK, 18).unwrap();
         assert_eq!(header, [0xdd, 22, 0x00, 0x0f, 0xac, 1]);
         let mut element = [0_u8; 24];
         element[..6].copy_from_slice(&header);
         element[6] = 1;
         let kde = Kde::parse(&element).unwrap();
-        assert_eq!(kde.data_type, GTK_KDE_TYPE);
+        assert_eq!(kde.data_type, KdeDataType::GTK);
         assert_eq!(kde.data.len(), 18);
         assert_eq!(Kde::parse(&element[..5]), None);
         element[2] = 0x50;
         assert_eq!(Kde::parse(&element), None);
-        assert_eq!(kde_header(GTK_KDE_TYPE, 252), None);
+        assert_eq!(kde_header(KdeDataType::GTK, 252), None);
     }
     /// Message 4 of a PSK handshake: version 1, Key Information 0x030a,
     /// replay counter 9, a MIC of 0xa5 and no Key Data.
     fn message4() -> EapolKeyBuffer<128> {
         EapolKeyBuffer::encode(&EapolKeyFields {
-            protocol_version: 1,
-            key_information: KeyInformation::from_raw(0x030a),
-            key_length: 0,
-            replay_counter: 9,
-            nonce: [0; 32],
-            key_rsc: [0; 8],
+            fixed: EapolKeyFixedFields {
+                protocol_version: EapolProtocolVersion::V2001,
+                key_information: KeyInformation::from_raw(0x030a),
+                key_length: 0,
+                replay_counter: ReplayCounter::new(9),
+                nonce: Nonce::new([0; 32]),
+                key_rsc: [0; 8],
+            },
             key_data: &[],
         })
         .unwrap()
+    }
+
+    /// The Key Length is written and read big-endian, whole.
+    #[test]
+    fn the_key_length_reads_back_whole() {
+        let packet = EapolKeyBuffer::<128>::encode(&EapolKeyFields {
+            fixed: EapolKeyFixedFields {
+                protocol_version: EapolProtocolVersion::V2004,
+                key_information: KeyInformation::from_raw(0x008a),
+                key_length: 0x0110,
+                replay_counter: ReplayCounter::new(1),
+                nonce: Nonce::new([0; 32]),
+                key_rsc: [0; 8],
+            },
+            key_data: &[],
+        })
+        .unwrap();
+        assert_eq!(&packet.as_bytes()[7..9], &[0x01, 0x10]);
+        assert_eq!(packet.key().unwrap().key_length(), 0x0110);
     }
 
     #[test]
@@ -658,9 +1023,9 @@ mod tests {
         assert_eq!(&bytes[81..97], &[0xa5; 16]);
         assert_eq!(&bytes[97..], &[0, 0]);
         let key = packet.key().unwrap();
-        assert_eq!(key.protocol_version(), 1);
+        assert_eq!(key.protocol_version(), EapolProtocolVersion::V2001);
         assert_eq!(key.key_information().raw(), 0x030a);
-        assert_eq!(key.replay_counter(), 9);
+        assert_eq!(key.replay_counter(), ReplayCounter::new(9));
         assert_eq!(key.mic(), &[0xa5; 16]);
         assert!(key.key_data().is_empty());
         // The MIC input is the packet with a zero MIC.
@@ -704,12 +1069,14 @@ mod tests {
         );
         assert_eq!(
             EapolKeyBuffer::<98>::encode(&EapolKeyFields {
-                protocol_version: 1,
-                key_information: KeyInformation::EMPTY,
-                key_length: 0,
-                replay_counter: 0,
-                nonce: [0; 32],
-                key_rsc: [0; 8],
+                fixed: EapolKeyFixedFields {
+                    protocol_version: EapolProtocolVersion::V2001,
+                    key_information: KeyInformation::EMPTY,
+                    key_length: 0,
+                    replay_counter: ReplayCounter::new(0),
+                    nonce: Nonce::new([0; 32]),
+                    key_rsc: [0; 8],
+                },
                 key_data: &[],
             }),
             Err(EapolEncodeError::BufferTooSmall { required: 99 })
@@ -719,7 +1086,7 @@ mod tests {
     #[test]
     fn group_key_kdes_have_their_reference_layout_and_refuse_other_lengths() {
         let gtk = GtkKde {
-            info: GtkKdeInfo::new(GroupKeyId::new(1).unwrap(), true),
+            info: GtkKdeInfo::new(GroupKeyId::new(1).unwrap()).with_tx(GtkTx::TransmitAndReceive),
             key: &[0x11; 16],
         }
         .encode();
@@ -734,7 +1101,7 @@ mod tests {
         assert_eq!(GtkKde::parse(&reserved[KDE_HEADER_LEN..]), None);
 
         let igtk = IgtkKde {
-            key_id: 4,
+            key_id: crate::bip::IgtkKeyId::Four.field(),
             packet_number: [1, 2, 3, 4, 5, 6],
             key: &[0x22; 16],
         }
@@ -743,7 +1110,7 @@ mod tests {
         assert_eq!(&igtk[8..14], &[1, 2, 3, 4, 5, 6]);
         let parsed = IgtkKde::parse(&igtk[KDE_HEADER_LEN..]).unwrap();
         assert_eq!(
-            (parsed.key_id, parsed.packet_number),
+            (parsed.key_id.key_id(), parsed.packet_number),
             (4, [1, 2, 3, 4, 5, 6])
         );
         assert_eq!(IgtkKde::parse(&igtk[KDE_HEADER_LEN..29]), None);

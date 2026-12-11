@@ -7,6 +7,13 @@
 //! below `chips/`, `protocols/` or `portable/` declares a feature, explicit or
 //! implied by an optional dependency, whose name carries an instrumentation
 //! word.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes_without_reason,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 #![allow(clippy::expect_used)]
 
 use std::{
@@ -46,23 +53,11 @@ const INSTRUMENTATION_WORDS: &[&str] = &[
 /// it. The list only shrinks.
 type Deviation = (&'static str, &'static str, &'static str);
 
-const KNOWN_INSTRUMENTATION_FEATURES: &[Deviation] = &[
-    (
-        "chips/esp32s31/radio/phy",
-        "radio-health",
-        "PHY observations move to the observer (#848, instrumentation PHY stage)",
-    ),
-    (
-        "chips/esp32s31/app",
-        "observe",
-        "the application entry's observation, which `oer`'s `observe` selects for an image built with `oer_trace`",
-    ),
-    (
-        "chips/family/app",
-        "observe",
-        "the application entry's observation counters, which `oer`'s `observe` selects",
-    ),
-];
+const KNOWN_INSTRUMENTATION_FEATURES: &[Deviation] = &[(
+    "chips/esp32s31/radio/phy",
+    "radio-health",
+    "the PHY under one owner: the PHY's observations move to the observer",
+)];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

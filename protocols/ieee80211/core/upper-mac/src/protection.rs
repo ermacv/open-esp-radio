@@ -21,6 +21,7 @@
 //! supplies.
 
 use oer_protocols_ieee80211_wire::{
+    he::{HePacketPadding, HeTxopDurationRtsThreshold},
     phy::{DsssPreamble, HeRate, LegacyRate, PhyRate, PpduBandwidth},
     protection::HtProtectionMode,
 };
@@ -36,22 +37,6 @@ pub trait HeTxopRtsBudget {
     ) -> u16;
 }
 
-/// No duration estimate: every HE PPDU to an individual receiver is
-/// protected while the BSS advertises a threshold.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ProtectEveryHeTxop;
-
-impl HeTxopRtsBudget for ProtectEveryHeTxop {
-    fn max_unprotected_apep_bytes(
-        &self,
-        _threshold: HeTxopDurationRtsThreshold,
-        _padding: HePacketPadding,
-        _rate: HeRate,
-    ) -> u16 {
-        0
-    }
-}
-
 impl<B: HeTxopRtsBudget + ?Sized> HeTxopRtsBudget for &B {
     fn max_unprotected_apep_bytes(
         &self,
@@ -65,24 +50,42 @@ impl<B: HeTxopRtsBudget + ?Sized> HeTxopRtsBudget for &B {
 
 mod bss;
 pub use bss::{
-    BasicRates, BssProtection, HePacketPadding, HeTxopDurationRtsThreshold, ProtectedPpdu,
-    RtsLengthThreshold, TxProtectionDecision, TxProtectionReasons, TxPsdu, TxReceiver,
+    BasicRates, BssProtection, ProtectedPpdu, RtsLengthThreshold, TxProtectionDecision,
+    TxProtectionReasons, TxPsdu, TxReceiver,
 };
 use oer_protocols_ieee80211_contracts_port::Protection;
+
+/// The local dot11RTSThreshold: off, or the MPDU length above which an
+/// individually addressed MPDU is protected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RtsThreshold {
+    Off,
+    At(RtsLengthThreshold),
+}
+
+impl RtsThreshold {
+    /// Whether an MPDU of `length` octets exceeds the threshold.
+    pub fn exceeded_by(self, length: u32) -> bool {
+        match self {
+            Self::Off => false,
+            Self::At(threshold) => length > u32::from(threshold.bytes()),
+        }
+    }
+}
 
 /// BSS requirements plus the local length threshold of one transmitter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProtectionPolicy {
     bss: BssProtection,
-    rts_length_threshold: Option<RtsLengthThreshold>,
+    rts_threshold: RtsThreshold,
 }
 
 impl ProtectionPolicy {
     /// A transmitter outside any BSS, with its local length threshold.
-    pub const fn new(rts_length_threshold: Option<RtsLengthThreshold>) -> Self {
+    pub const fn new(rts_threshold: RtsThreshold) -> Self {
         Self {
             bss: BssProtection::UNPROTECTED,
-            rts_length_threshold,
+            rts_threshold,
         }
     }
 
@@ -90,8 +93,8 @@ impl ProtectionPolicy {
         self.bss
     }
 
-    pub const fn rts_length_threshold(self) -> Option<RtsLengthThreshold> {
-        self.rts_length_threshold
+    pub const fn rts_threshold(self) -> RtsThreshold {
+        self.rts_threshold
     }
 
     /// Replace the BSS facts, keeping the local length threshold.
@@ -99,9 +102,9 @@ impl ProtectionPolicy {
         self.bss = bss;
     }
 
-    /// Replace the local dot11RTSThreshold; `None` disables the length rule.
-    pub fn set_rts_length_threshold(&mut self, threshold: Option<RtsLengthThreshold>) {
-        self.rts_length_threshold = threshold;
+    /// Replace the local dot11RTSThreshold.
+    pub fn set_rts_threshold(&mut self, threshold: RtsThreshold) {
+        self.rts_threshold = threshold;
     }
 
     /// Leave the BSS: no BSS requirement remains.
@@ -118,14 +121,8 @@ impl ProtectionPolicy {
         let individual = matches!(ppdu.receiver, TxReceiver::Individual);
         let (non_dsss, ht_protected) = match ppdu.rate {
             PhyRate::Legacy(rate) => (rate.is_ofdm(), false),
-            PhyRate::Ht(rate) => (
-                true,
-                ht_protects(
-                    self.bss.ht,
-                    matches!(rate.bandwidth(), PpduBandwidth::Mhz40),
-                ),
-            ),
-            PhyRate::He(_) => (true, ht_protects(self.bss.ht, false)),
+            PhyRate::Ht(rate) => (true, ht_protects(self.bss.ht, rate.bandwidth())),
+            PhyRate::He(_) => (true, ht_protects(self.bss.ht, PpduBandwidth::Mhz20)),
         };
         let he_txop = match (self.bss.he_txop_rts_threshold, ppdu.rate) {
             (Some(threshold), PhyRate::He(rate)) => {
@@ -141,17 +138,15 @@ impl ProtectionPolicy {
         // The length threshold applies to one MPDU; an aggregate is protected
         // only by the BSS rules above.
         let length = match ppdu.psdu {
-            TxPsdu::Mpdu { length } => self
-                .rts_length_threshold
-                .is_some_and(|threshold| length > u32::from(threshold.bytes())),
+            TxPsdu::Mpdu { length } => self.rts_threshold.exceeded_by(length),
             TxPsdu::Ampdu { .. } => false,
         };
         let erp = self.bss.erp.use_protection() && non_dsss;
         let reasons = TxProtectionReasons::default()
-            .with(TxProtectionReasons::ERP, erp)
-            .with(TxProtectionReasons::HT, ht_protected)
-            .with(TxProtectionReasons::HE_TXOP_DURATION, individual && he_txop)
-            .with(TxProtectionReasons::LENGTH, individual && length);
+            .with(erp.then_some(TxProtectionReasons::ERP))
+            .with(ht_protected.then_some(TxProtectionReasons::HT))
+            .with((individual && he_txop).then_some(TxProtectionReasons::HE_TXOP_DURATION))
+            .with((individual && length).then_some(TxProtectionReasons::LENGTH));
 
         let rts = individual && (ht_protected || he_txop || length);
         let protection = if rts {
@@ -173,7 +168,7 @@ impl ProtectionPolicy {
 
     /// The exchange the BSS's HE TXOP Duration RTS Threshold asks before
     /// an individually addressed PPDU at `rate` when the transmitter
-    /// estimates no TXOP duration ([`ProtectEveryHeTxop`]): RTS/CTS at the
+    /// estimates no TXOP duration: RTS/CTS at the
     /// control rate for an HE rate, a single MPDU or an A-MPDU alike, while
     /// the BSS advertises a threshold; no exchange otherwise. The ERP, HT
     /// and length rules of [`Self::select`] take no part.
@@ -248,10 +243,10 @@ fn select_control_rate(
 /// Nonmember and non-HT mixed modes protect every HT PPDU; 20-MHz mode
 /// protects only 40-MHz PPDUs. HE PPDUs follow the HT rules, as in mt76x02
 /// and rt2800, because non-HE stations cannot decode them either.
-const fn ht_protects(mode: HtProtectionMode, forty_mhz: bool) -> bool {
+const fn ht_protects(mode: HtProtectionMode, bandwidth: PpduBandwidth) -> bool {
     match mode {
         HtProtectionMode::None => false,
-        HtProtectionMode::TwentyMhz => forty_mhz,
+        HtProtectionMode::TwentyMhz => matches!(bandwidth, PpduBandwidth::Mhz40),
         HtProtectionMode::Nonmember | HtProtectionMode::NonHtMixed => true,
     }
 }

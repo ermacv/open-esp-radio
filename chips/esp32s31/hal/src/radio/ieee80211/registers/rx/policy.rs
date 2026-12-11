@@ -1,10 +1,12 @@
 //! Generated-PAC ownership for finite receive-policy transitions.
 
-use oer_portable_mmio::{Index, Placement};
+use crate::radio::ieee80211::registers::interface_index;
+use oer_portable_bounded::Index;
+use oer_portable_mmio::Placement;
 
 use oer_chips_esp32s31_pac::wifi_mac::{WifiMacBssidPolicy, WifiMacInterfaceAddress};
 
-use crate::radio::ieee80211::registers::{MacInterface, MacPlacement, WifiRadioRegisters, byte};
+use crate::radio::ieee80211::registers::{MacInterface, MacPlacement, WifiRadioRegisters};
 
 /// The interface context of each receive queue in the cold policy: queues
 /// zero to two are also the first three interface contexts; queue three has
@@ -24,35 +26,17 @@ fn clear_cold_interface_address<P: Placement>(
     interfaces: &mut WifiMacInterfaceAddress<P>,
     interface: MacInterface,
 ) {
-    interfaces.modify_address_high(interface.index(), |w| {
+    interfaces.modify_address_high(interface_index(interface), |w| {
         w.set_bytes_4_5(0);
     });
 }
 
-/// Read-only associated-STA receive-policy evidence.
-///
-/// Only reviewed semantic fields cross the HAL boundary. Complete policy
-/// register images stay private because several bits are still
-/// undocumented and no production decision consumes them.
+/// An interface's control and management admission: one decision that sets
+/// both its BSSID check and its receive-policy enable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacStaReceivePolicySnapshot {
-    pub bssid: [u8; 6],
-    pub association_id: u16,
-    pub minimum_mpdu_start_spacing: u8,
-    pub bssid_address_check_enabled: bool,
-    pub interface_is_soft_ap: bool,
-    pub interface_rx_policy_enabled: bool,
-    pub beacon_filter_enabled: bool,
-    pub broadcast_wakeup_enabled: bool,
-    pub unicast_wakeup_enabled: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacApReceivePolicySnapshot {
-    pub bssid: [u8; 6],
-    pub bssid_address_check_enabled: bool,
-    pub interface_is_soft_ap: bool,
-    pub interface_rx_policy_enabled: bool,
+enum ReceiveAdmission {
+    Admitted,
+    Closed,
 }
 
 /// Closed register plan for simultaneous same-channel STA and SoftAP receive
@@ -152,7 +136,9 @@ const SNIFFER: Index<4> = Index::constant::<3>();
 fn set_bssid<P: Placement>(bssids: &mut WifiMacBssidPolicy<P>, bank: Index<4>, bssid: [u8; 6]) {
     let [b0, b1, b2, b3, b4, b5] = bssid;
     bssids.modify_bssid_high(bank, |w| {
-        w.set_address_check_enable(false);
+        w.set_address_check_enable(
+            oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled,
+        );
     });
     // The vendor's whole-word store of the low word: its one field covers
     // every bit.
@@ -163,15 +149,10 @@ fn set_bssid<P: Placement>(bssids: &mut WifiMacBssidPolicy<P>, bank: Index<4>, b
         w.set_bssid_high(u16::from_le_bytes([b4, b5]));
     });
     bssids.modify_bssid_high(bank, |w| {
-        w.set_address_check_enable(true);
+        w.set_address_check_enable(
+            oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled,
+        );
     });
-}
-
-/// The six BSSID bytes of one bank.
-fn bssid<P: Placement>(bssids: &WifiMacBssidPolicy<P>, bank: Index<4>) -> [u8; 6] {
-    let [b0, b1, b2, b3] = bssids.read_bssid_low(bank).bytes_0_3().to_le_bytes();
-    let [b4, b5] = bssids.read_bssid_high(bank).bssid_high().to_le_bytes();
-    [b0, b1, b2, b3, b4, b5]
 }
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
@@ -181,52 +162,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn program_interface_bssid(&mut self, interface: MacInterface, bssid_address: [u8; 6]) {
         set_bssid(
             &mut self.mac.wifi_mac_bssid_policy,
-            interface.index(),
+            interface_index(interface),
             bssid_address,
         );
-    }
-
-    pub fn ap_receive_policy_snapshot(&self) -> MacApReceivePolicySnapshot {
-        let bssids = &self.mac.wifi_mac_bssid_policy;
-        let bssid_high = bssids.read_bssid_high(ACCESS_POINT);
-        MacApReceivePolicySnapshot {
-            bssid: bssid(bssids, ACCESS_POINT),
-            bssid_address_check_enabled: bssid_high.address_check_enable(),
-            interface_is_soft_ap: bssid_high.interface_is_soft_ap(),
-            interface_rx_policy_enabled: self
-                .interface
-                .read_address_high(MacInterface::AccessPoint.index())
-                .rx_policy_enable(),
-        }
-    }
-
-    /// Snapshot every register frontier that can suppress associated-STA
-    /// beacons while still admitting directed management traffic.
-    pub fn sta_receive_policy_snapshot(&self) -> MacStaReceivePolicySnapshot {
-        let bssids = &self.mac.wifi_mac_bssid_policy;
-        let bssid_high = bssids.read_bssid_high(STATION);
-        let interface = self
-            .interface
-            .read_address_high(MacInterface::Station.index());
-
-        let bssid = bssid(bssids, STATION);
-        let beacon_filter = self
-            .mac
-            .wifi_mac_sta_beacon_filter
-            .read_sta_beacon_filter_control();
-        MacStaReceivePolicySnapshot {
-            bssid,
-            association_id: crate::radio::ieee80211::registers::halfword(
-                bssid_high.association_id(),
-            ),
-            minimum_mpdu_start_spacing: byte(bssid_high.minimum_mpdu_start_spacing()),
-            bssid_address_check_enabled: bssid_high.address_check_enable(),
-            interface_is_soft_ap: bssid_high.interface_is_soft_ap(),
-            interface_rx_policy_enabled: interface.rx_policy_enable(),
-            beacon_filter_enabled: beacon_filter.beacon_filter_enable(),
-            broadcast_wakeup_enabled: beacon_filter.broadcast_wakeup_enable(),
-            unicast_wakeup_enabled: beacon_filter.unicast_wakeup_enable(),
-        }
     }
 
     /// Apply the complete four-queue cold policy transaction from `hal_init`.
@@ -270,14 +208,16 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 } else {
                     bssids.modify_bssid_high(queue, |w| {
                         w.set_interface_is_soft_ap(false)
-                            .set_address_check_enable(false);
+                            .set_address_check_enable(oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled);
                     });
                 }
                 filters.modify_policy(queue, |w| {
                     w.set_dump_management_not_check_bssid(false);
                 });
                 bssids.modify_bssid_high(queue, |w| {
-                    w.set_address_check_enable(false);
+                    w.set_address_check_enable(
+                        oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled,
+                    );
                 });
                 clear_cold_interface_address(interfaces, interface);
             }
@@ -363,11 +303,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_dump_management_not_check_bssid(false);
         });
         bssids.modify_bssid_high(STATION, |w| {
-            w.set_address_check_enable(true);
+            w.set_address_check_enable(
+                oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled,
+            );
         });
         self.interface
-            .modify_address_high(MacInterface::Station.index(), |w| {
-                w.set_rx_policy_enable(true);
+            .modify_address_high(interface_index(MacInterface::Station), |w| {
+                w.set_rx_policy_enable(
+                    oer_chips_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled,
+                );
             });
 
         // Station policy six finishes with receive-unicast BSSID checking,
@@ -425,7 +369,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.program_interface_bssid(MacInterface::AccessPoint, access_point);
 
         // `ic_set_rx_policy(interface=1, mode=0, control=1, management=1)`.
-        self.set_interface_receive_context(ACCESS_POINT, MacInterface::AccessPoint, true);
+        self.set_interface_receive_context(
+            ACCESS_POINT,
+            MacInterface::AccessPoint,
+            ReceiveAdmission::Admitted,
+        );
     }
 
     /// Disable only the first SoftAP receive context.
@@ -435,7 +383,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// management=0)`. The address and BSSID banks are deliberately retained
     /// so a concurrent station context is not reconstructed or disturbed.
     pub fn disable_ap_receive_policy(&mut self) {
-        self.set_interface_receive_context(ACCESS_POINT, MacInterface::AccessPoint, false);
+        self.set_interface_receive_context(
+            ACCESS_POINT,
+            MacInterface::AccessPoint,
+            ReceiveAdmission::Closed,
+        );
     }
 
     /// Disable only the infrastructure-station receive context.
@@ -464,19 +416,23 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// `ic_set_rx_policy(interface=0, mode=0, control=0, management=0)`.
     fn clear_sta_receive_context(&mut self) {
-        self.set_interface_receive_context(STATION, MacInterface::Station, false);
+        self.set_interface_receive_context(
+            STATION,
+            MacInterface::Station,
+            ReceiveAdmission::Closed,
+        );
     }
 
     /// `ic_set_rx_policy(interface, mode=0, control, management)` of the
     /// station (bank zero, never SoftAP) or the SoftAP (bank one, always
-    /// SoftAP): five fresh-read RMW edges in blob order. `enabled` is the
+    /// SoftAP): five fresh-read RMW edges in blob order. `admission` is the
     /// control and management admission, which sets the BSSID check and the
     /// interface's receive-policy enable.
     fn set_interface_receive_context(
         &mut self,
         bank: Index<4>,
         interface: MacInterface,
-        enabled: bool,
+        admission: ReceiveAdmission,
     ) {
         let soft_ap = interface == MacInterface::AccessPoint;
         let filters = &mut self.mac.wifi_mac_rx_filter;
@@ -491,12 +447,23 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         filters.modify_policy(bank, |w| {
             w.set_dump_management_not_check_bssid(false);
         });
+        let (address_check, rx_policy) = match admission {
+            ReceiveAdmission::Admitted => (
+                oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled,
+                oer_chips_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled,
+            ),
+            ReceiveAdmission::Closed => (
+                oer_chips_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled,
+                oer_chips_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Disabled,
+            ),
+        };
         bssids.modify_bssid_high(bank, |w| {
-            w.set_address_check_enable(enabled);
+            w.set_address_check_enable(address_check);
         });
-        self.interface.modify_address_high(interface.index(), |w| {
-            w.set_rx_policy_enable(enabled);
-        });
+        self.interface
+            .modify_address_high(interface_index(interface), |w| {
+                w.set_rx_policy_enable(rx_policy);
+            });
     }
 
     /// `ic_set_rx_policy_ubssid_check(0, false)`.

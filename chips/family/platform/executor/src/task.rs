@@ -30,7 +30,7 @@
 //! poll as a direct call of one, and fail on an inlined boundary or an image
 //! whose executor polls without one. A task set whose executor the image
 //! never runs links no boundary and none of its tasks' code.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "task slots hold their futures in static storage polled in place, and the \
               executor's one waker vtable"
@@ -41,11 +41,15 @@ use core::{
     cell::UnsafeCell,
     future::Future,
     marker::PhantomData,
-    mem::{ManuallyDrop, MaybeUninit},
+    mem::MaybeUninit,
     pin::Pin,
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
     task::{Context, Poll, RawWaker, RawWakerVTable, Waker},
 };
+
+/// The executor field of a level waker's crossed-wake fault: no executor's.
+#[cfg(feature = "chip")]
+const LEVEL_TASK: u8 = u8::MAX;
 
 /// The most tasks one executor declares. The timer queue keeps one deadline
 /// per possible task of each executor.
@@ -99,8 +103,16 @@ pub const fn once<M: FnOnce() -> F, F: Future<Output = ()>>(start: M) -> M {
 /// pend of an executor for a task its ready mask holds. Every executor
 /// binding has it.
 pub trait Wakes: 'static {
+    /// The pend of a level task's line on hart 0, as the binding's chip
+    /// gives it: what a level waker pends.
+    type LevelPend: oer_chips_family_platform_interrupt_table::TaskLinePend<0>;
     /// The binding's one waker vtable.
     fn vtable() -> &'static RawWakerVTable;
+    /// The proof that the running hart is hart 0, or the running hart.
+    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize>;
+    /// A level waker woken on hart `current`, not its task's: the
+    /// crossed-wake fault, as an executor's waker takes it.
+    fn refuse_crossed_level_wake(current: usize);
     /// Admit a wake of a task of `executor` on the running hart: a wake on
     /// another hart than the executor's records and resets.
     fn admit_wake(executor: SoftwareInterrupt);
@@ -253,9 +265,13 @@ const DONE: u8 = 5;
 
 /// What a task's slot holds: its start until its first poll, its future
 /// from then on, in the same place.
+#[expect(
+    clippy::disallowed_types,
+    reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
+)]
 union Stage<M: MakeFuture> {
-    start: ManuallyDrop<M>,
-    future: ManuallyDrop<M::Future>,
+    start: core::mem::ManuallyDrop<M>,
+    future: core::mem::ManuallyDrop<M::Future>,
 }
 
 /// One task's static slot: its start, written once by the starter, then its
@@ -281,12 +297,17 @@ pub struct Task<M: MakeFuture, T> {
 unsafe impl<M: MakeFuture, T> Sync for Task<M, T> {}
 
 impl<M: MakeFuture, T: Tasks> Task<M, T> {
-    /// The empty slot of the task at `index` of `T`.
-    pub const fn new(index: u8) -> Self {
-        assert!(index < T::COUNT, "the task's index lies in its set");
+    /// The empty slot of the task at `INDEX` of `T`, checked at
+    /// monomorphization.
+    pub const fn new<const INDEX: u8>() -> Self {
+        const {
+            if INDEX >= T::COUNT {
+                panic!("the task's index lies in its set");
+            }
+        };
         Self {
             state: AtomicU8::new(EMPTY),
-            index,
+            index: INDEX,
             stage: UnsafeCell::new(MaybeUninit::uninit()),
             _tasks: PhantomData,
         }
@@ -294,6 +315,9 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
 
     /// Take the empty slot for one start.
     fn claim(&'static self) -> Result<Claim<M, T>, AlreadyStarted> {
+        // ORDERING: Acquire on success, stronger than it needs: nothing is
+        // published before a start, and the poll waits for `STARTED`, stored
+        // with `Release`. Relaxed on failure: a refused start reads nothing.
         self.state
             .compare_exchange(EMPTY, CLAIMED, Ordering::Acquire, Ordering::Relaxed)
             .map(|_| Claim { task: self })
@@ -304,6 +328,9 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
     /// make its future in place at its first poll, and drop it in place
     /// when it finishes.
     pub fn poll(&self, _: &PollToken<T>, cx: &mut Context<'_>) {
+        // ORDERING: Acquire on success: pairs with the last poll's `Release`
+        // store of `LIVE`, so the future it left is seen. Relaxed on failure:
+        // the state found decides only the next exchange or the return.
         let first =
             match self
                 .state
@@ -311,6 +338,9 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
             {
                 Ok(_) => false,
                 Err(STARTED) => {
+                    // ORDERING: Acquire on success: pairs with the starter's
+                    // `Release` store of `STARTED`, so the start written
+                    // before it is seen. Relaxed on failure: nothing is read.
                     if self
                         .state
                         .compare_exchange(STARTED, POLLING, Ordering::Acquire, Ordering::Relaxed)
@@ -327,6 +357,8 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
         // first poll and the future made from it (`LIVE`) after; the slot is
         // static, so the future never moves.
         let finished = unsafe { poll_task::<M>(PollBoundary, self.stage.get().cast(), first, cx) };
+        // ORDERING: Release: the poll's writes to the slot are seen by the next
+        // poll, whose exchange takes `LIVE` with `Acquire`.
         self.state
             .store(if finished { DONE } else { LIVE }, Ordering::Release);
     }
@@ -339,14 +371,23 @@ struct Claim<M: MakeFuture + 'static, T: 'static> {
 
 impl<M: MakeFuture, T> Claim<M, T> {
     /// Write the start in place and publish it.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
+    )]
     fn publish(self, start: M) {
-        // SAFETY: the claim is the only access to the uninitialized slot;
-        // no reference to its contents is formed before it is written.
+        // SAFETY: the claim is the only access to the slot, so this
+        // reference to its `MaybeUninit` is the only one.
+        let slot = unsafe { &mut *self.task.stage.get() };
+        // SAFETY: the slot is uninitialized and owned: writing it drops and
+        // reads nothing.
         unsafe {
-            (*self.task.stage.get()).as_mut_ptr().write(Stage {
-                start: ManuallyDrop::new(start),
+            slot.as_mut_ptr().write(Stage {
+                start: core::mem::ManuallyDrop::new(start),
             });
         }
+        // ORDERING: Release: the start written above is seen by the first
+        // poll, whose exchange takes `STARTED` with `Acquire`.
         self.task.state.store(STARTED, Ordering::Release);
     }
 }
@@ -363,7 +404,7 @@ impl<M: MakeFuture, T> Claim<M, T> {
 /// waker and no boundary fails the analysis. It costs no argument register
 /// and no instruction.
 #[derive(Clone, Copy)]
-struct PollBoundary;
+pub(crate) struct PollBoundary;
 
 /// The boundary between an executor and its tasks: one poll of a task's
 /// future, made from its start at the `first` poll, and, when it finishes,
@@ -390,10 +431,12 @@ unsafe fn poll_task<M: MakeFuture>(
         unsafe { make_in_place(stage) };
     }
     let future = stage.cast::<M::Future>();
-    // SAFETY: the caller's contract: the stage holds the future, which never
-    // moves and is accessed by this call alone (`ManuallyDrop` is
-    // transparent).
-    let pinned = unsafe { Pin::new_unchecked(&mut *future) };
+    // SAFETY: the caller's contract: the stage holds the future, accessed by
+    // this call alone (`ManuallyDrop` is transparent).
+    let future_mut = unsafe { &mut *future };
+    // SAFETY: the future lives in the task's static stage and never moves
+    // until it is dropped in place below.
+    let pinned = unsafe { Pin::new_unchecked(future_mut) };
     match pinned.poll(cx) {
         Poll::Ready(()) => {
             // SAFETY: the future finished; nothing polls or reads it again.
@@ -411,14 +454,29 @@ unsafe fn poll_task<M: MakeFuture>(
 /// # Safety
 /// `stage` holds the start, and the caller has the only access to it.
 #[inline(never)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
+)]
 unsafe fn make_in_place<M: MakeFuture>(stage: *mut Stage<M>) {
-    // SAFETY: the caller's contract: the start is read once here and
-    // replaced by the future it makes.
-    unsafe {
-        let start = ManuallyDrop::take(&mut (*stage).start);
-        (&raw mut (*stage).future).write(ManuallyDrop::new(start.make()));
-    }
+    // SAFETY: the caller's contract: the stage is valid and the caller has
+    // the only access to it.
+    let held = unsafe { &mut *stage };
+    // SAFETY: the stage holds the start (the caller's contract): the union
+    // field is the initialized one.
+    let start = unsafe { &mut held.start };
+    // SAFETY: the start is read once here and never read again: the stage
+    // is overwritten by the future below.
+    let start = unsafe { core::mem::ManuallyDrop::take(start) };
+    // SAFETY: the field's place is valid for a write, and writing it drops
+    // nothing: the start was taken out.
+    unsafe { (&raw mut held.future).write(core::mem::ManuallyDrop::new(start.make())) };
 }
+
+/// The bits of a task's index in its waker's word.
+const TASK_BITS: u32 = u8::BITS;
+/// The tag bit of a task's waker word.
+const TASK_TAG: usize = 1;
 
 /// One task of one executor: its software interrupt and its index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -436,17 +494,32 @@ impl TaskId {
         self.index
     }
 
-    /// The waker data of the task: never a pointer.
+    /// The waker data of the task: never a pointer. The word is odd, its
+    /// tag bit set: a level waker's word is a slot's address, even by the
+    /// slot's alignment (checked where the place is made), so the one vtable
+    /// tells the two kinds by the tag. The executor's index and the task's
+    /// fit above the tag in every word the target has (checked here).
     const fn data(self) -> *const () {
-        ((self.executor as usize) << 8 | self.index as usize) as *const ()
+        const {
+            if (SoftwareInterrupt::Three as usize) > (usize::MAX >> (TASK_BITS + 1)) {
+                panic!("a task's word holds its executor and its index above the tag")
+            }
+        };
+        ((((self.executor as usize) << TASK_BITS) | self.index as usize) << 1 | TASK_TAG)
+            as *const ()
     }
 
-    /// The task a waker's data names, as [`Self::data`] wrote it.
+    /// The task a waker's data names, as [`Self::data`] wrote it: a word
+    /// whose tag bit is set. A word without it is a level waker's.
     fn from_data(data: *const ()) -> Option<Self> {
         let data = data as usize;
+        if data & TASK_TAG == 0 {
+            return None;
+        }
+        let word = data >> 1;
         Some(Self {
-            executor: SoftwareInterrupt::from_index((data >> 8) as u8)?,
-            index: data as u8,
+            executor: SoftwareInterrupt::from_index(u8::try_from(word >> TASK_BITS).ok()?)?,
+            index: word as u8,
         })
     }
 
@@ -478,8 +551,9 @@ fn clone<W: Wakes>(data: *const ()) -> RawWaker {
 }
 
 fn wake_data<W: Wakes>(data: *const ()) {
-    if let Some(task) = TaskId::from_data(data) {
-        wake::<W>(task);
+    match TaskId::from_data(data) {
+        Some(task) => wake::<W>(task),
+        None => crate::level::wake_level::<W>(data),
     }
 }
 
@@ -505,18 +579,26 @@ impl Ready {
     /// Mark the task at `index` ready.
     pub(crate) fn mark(&self, index: u8) {
         if let Some(bit) = 1u32.checked_shl(u32::from(index)) {
+            // ORDERING: Release: what the waker wrote before the mark is seen by
+            // the round whose `AcqRel` take clears it.
             self.0.fetch_or(bit, Ordering::Release);
         }
     }
 
     /// Whether any task is ready.
     pub(crate) fn any(&self) -> bool {
+        // ORDERING: Acquire: pairs with a mark's `Release`, so a wait that
+        // finds a task ready does not sleep, and the round that follows takes
+        // the mark with its own `AcqRel`.
         self.0.load(Ordering::Acquire) != 0
     }
 
     /// Take the mark of the task at `index`: whether it was ready.
     fn take(&self, index: u8) -> bool {
         let bit = 1u32 << index;
+        // ORDERING: AcqRel: the `Acquire` half pairs with the mark's `Release`,
+        // so what the waker wrote is seen by the poll; the `Release` half
+        // orders nothing a reader needs.
         self.0.fetch_and(!bit, Ordering::AcqRel) & bit != 0
     }
 }
@@ -533,6 +615,8 @@ impl Current {
 
     /// The task polled now, when `waker` is its waker.
     pub(crate) fn matching<W: Wakes>(&self, executor: u8, waker: &Waker) -> Option<TaskId> {
+        // ORDERING: Relaxed: only this executor's context writes and reads the
+        // word.
         let current = self.0.load(Ordering::Relaxed);
         TaskId::of::<W>(waker)
             .filter(|task| task.executor as u8 == executor && task.index == current)
@@ -571,11 +655,15 @@ pub(crate) fn poll_round<T: Tasks, R: Roots>(
     mut before_poll: impl FnMut(),
 ) -> bool {
     let token = PollToken::<T>::new();
+    // ORDERING: Acquire, stronger than it needs: the round's set only selects
+    // which marks to take, and each take carries its own `AcqRel`.
     let round = ready.0.load(Ordering::Acquire);
     for index in 0..root_end::<T, R>() {
         if round & (1 << index) == 0 || !ready.take(index) {
             continue;
         }
+        // ORDERING: Relaxed: only this executor's context writes and reads the
+        // word.
         current.0.store(index, Ordering::Relaxed);
         before_poll();
         let waker = TaskId {
@@ -593,6 +681,7 @@ pub(crate) fn poll_round<T: Tasks, R: Roots>(
             None => T::poll(index, &token, cx),
             Some(root) => roots.poll(root, cx),
         }
+        // ORDERING: Relaxed: as the store above.
         current.0.store(NO_TASK, Ordering::Relaxed);
     }
     ready.any()
@@ -693,9 +782,25 @@ fn ready(executor: u8) -> Option<&'static Ready> {
 
 #[cfg(feature = "chip")]
 impl<B: crate::Binding> Wakes for B {
+    type LevelPend = B::LevelPend;
     #[inline(always)]
     fn vtable() -> &'static RawWakerVTable {
         B::waker_vtable()
+    }
+    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize> {
+        #[cfg(target_arch = "riscv32")]
+        {
+            oer_portable_riscv::OnHart::<0>::check().map_err(|other| other.raw)
+        }
+        // No chip binding runs on the host: the arm only lets host builds
+        // type-check the binding, as the HAL's cycle counter does.
+        #[cfg(not(target_arch = "riscv32"))]
+        {
+            Err(usize::MAX)
+        }
+    }
+    fn refuse_crossed_level_wake(current: usize) {
+        crate::executor::refuse_crossed_wake::<B>(LEVEL_TASK, 0, current);
     }
     fn admit_wake(executor: SoftwareInterrupt) {
         crate::executor::admit_wake::<B>(executor);
@@ -790,7 +895,10 @@ macro_rules! tasks {
             )?
             const EXECUTOR: u8 = $executor;
             const COUNT: u8 = Self::FIRST_TASK $(+ { let _ = stringify!($name); 1 })*;
-            #[allow(unused_doc_comments, unused_variables)]
+            #[allow(
+                unused_doc_comments,
+                reason = "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled"
+            )]
             fn poll(
                 index: u8,
                 token: &$crate::task::PollToken<Self>,
@@ -809,10 +917,9 @@ macro_rules! tasks {
             }
         }
 
-        const _: () = assert!(
-            <$set as $crate::task::Tasks>::COUNT <= $crate::task::MAX_TASKS,
-            "an executor declares at most MAX_TASKS tasks"
-        );
+        const _: () = if <$set as $crate::task::Tasks>::COUNT > $crate::task::MAX_TASKS {
+            panic!("an executor declares at most MAX_TASKS tasks");
+        };
 
         impl $set {
             $(
@@ -849,7 +956,7 @@ macro_rules! tasks {
             pub(super) type Start = impl $crate::task::MakeFuture;
             pub(super) const TASK_INDEX: u8 = $index;
             pub(super) static TASK: $crate::task::Task<Start, super::$set> =
-                $crate::task::Task::new(TASK_INDEX);
+                $crate::task::Task::new::<TASK_INDEX>();
         }
         $crate::tasks!(@slots $set [$index + 1] $($rest)*);
     };

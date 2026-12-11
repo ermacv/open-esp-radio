@@ -8,7 +8,7 @@
 //! reset never leaves the record claimed. A holder that finds it claimed, a
 //! fatal path on the other hart or a record interrupted on its own, skips
 //! its write instead of racing it.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "reading retained memory as a value needs the any-bits promise"
 )]
@@ -28,7 +28,10 @@ pub struct RetainedStorage<T>(UnsafeCell<T>);
 impl<T: AnyBitPattern> RetainedStorage<T> {
     /// Storage with an all-zero initializer, which a NOLOAD section never
     /// loads: the record keeps what the previous boot left.
-    #[allow(clippy::new_without_default)]
+    #[expect(
+        clippy::new_without_default,
+        reason = "a const initializer of a NOLOAD section, not a default value"
+    )]
     pub const fn new() -> Self {
         Self(UnsafeCell::new(bytemuck::zeroed()))
     }
@@ -62,6 +65,9 @@ impl<T: AnyBitPattern> RetainedCell<T> {
     /// fatal path placed in SRAM stays there.
     #[inline(always)]
     pub fn try_lock(&self) -> Option<RetainedGuard<'_, T>> {
+        // ORDERING: Acquire on success: pairs with the last guard's `Release`
+        // store of `false`, so its writes to the record are seen. Relaxed on
+        // failure: a refused caller reads nothing.
         self.held
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .ok()?;
@@ -98,6 +104,8 @@ impl<T> DerefMut for RetainedGuard<'_, T> {
 impl<T> Drop for RetainedGuard<'_, T> {
     #[inline(always)]
     fn drop(&mut self) {
+        // ORDERING: Release: the holder's writes to the record are seen by the
+        // next holder, whose exchange takes `Acquire`.
         self.cell.held.store(false, Ordering::Release);
     }
 }

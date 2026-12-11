@@ -1,7 +1,8 @@
 use core::cell::{Cell, RefCell};
 use std::{vec, vec::Vec};
 
-use oer_portable_time::{Clock, Instant};
+use oer_portable_clock::Clock;
+use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualClock;
 
 use super::*;
@@ -87,7 +88,11 @@ impl ProgramRegisters for Program<'_> {
         self.0.record(Operation::Stop);
     }
 
-    fn enable(&mut self, enabled: bool) {
+    fn enable(&mut self, lane: oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna) {
+        let enabled = matches!(
+            lane,
+            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled
+        );
         self.0.enabled.set(enabled);
         self.0.record(Operation::Enable(enabled));
     }
@@ -157,14 +162,14 @@ fn program_stop_and_mask_retain_raw_for_permanent_irq_owner() {
     hardware.advance(1);
     program.stop();
     assert!(irq.observe().asserted, "stop is no acknowledgement");
-    program.enable(false);
+    program.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Disabled);
     assert!(irq.observe().pending && !irq.observe().asserted);
-    program.enable(true);
+    program.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled);
     assert!(irq.observe().asserted, "unmask redelivers retained RAW");
     disarm(&mut program);
     assert!(irq.observe().pending && !irq.observe().asserted);
     assert!(acknowledge(&mut irq).pending);
-    program.enable(true);
+    program.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled);
     assert!(!irq.observe().asserted);
 }
 
@@ -291,4 +296,18 @@ fn pac_irq_adapter_observes_raw_independently_of_programming() {
     // including preservation of sibling causes, is checked by the model above.
     assert!(irq.0.read_int_raw_timers().t1_int_raw());
     assert!(irq.0.read_int_raw_timers().wdt_int_raw());
+}
+
+#[test]
+fn a_delay_is_clamped_into_the_alarm_s_range() {
+    assert_eq!(AlarmDelay::clamped(Duration::from_micros(0)).micros(), 1);
+    assert_eq!(AlarmDelay::clamped(Duration::from_micros(40)).micros(), 40);
+    assert_eq!(
+        AlarmDelay::clamped(Duration::from_micros(MAX_DELAY_MICROS)).micros(),
+        MAX_DELAY_MICROS
+    );
+    assert_eq!(
+        AlarmDelay::clamped(Duration::from_micros(MAX_DELAY_MICROS + 1)).micros(),
+        MAX_DELAY_MICROS
+    );
 }

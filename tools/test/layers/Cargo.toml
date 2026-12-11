@@ -10,10 +10,20 @@ description = "Workspace structure rules: names, the unsafe boundary, layer role
 readme = "README.md"
 
 [dev-dependencies]
-proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
-syn = { version = "=2.0.119", features = ["full", "visit"] }
-tempfile = "=3.27.0"
-toml = "=1.1.4"
+cargo-platform = { workspace = true }
+# The image pipeline's own facts and catalog reader, for the image rules
+# (`image_critical_section`, `catalog_shared_files`).
+oer-tools-image-build = { path = "../../image/build" }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
+# The register generator and its model, for the committed S31 model and its
+# outputs (`esp32s31_register_model`, `committed_register_outputs`).
+oer-tools-registers-generate = { path = "../../registers/generate" }
+oer-tools-registers-contracts = { path = "../../registers/contracts" }
+oer-tools-registers-model = { path = "../../registers/model" }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+syn = { workspace = true, features = ["full", "visit"] }
+toml = { workspace = true }
 
 [lints]
 workspace = true

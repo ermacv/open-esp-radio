@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::claims::conflict;
+use oer_tools_lab_records::claims::conflict;
 
 use crate::{
     balance,
@@ -143,8 +143,8 @@ pub(crate) fn expected_starts(state: &State, now: u64, grace: Duration) -> Vec<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::claims::{AIR, Claim};
     use crate::{balance::Balance, process::ProcessIdentity, state::Holder};
+    use oer_tools_lab_records::claims::{AIR, Claim};
 
     pub(crate) fn ticket(id: u64, estimate_secs: u64, claims: Vec<Claim>) -> Ticket {
         Ticket {
@@ -263,7 +263,7 @@ mod tests {
     fn a_request_behind_a_waiting_one_starts_after_it() {
         // Ticket 1 waits for the board the holder keeps for 900 s more;
         // ticket 2 needs only the fixture software ticket 1 shares.
-        let software = |mode: fn(&str) -> Claim| vec![mode("fixture-software:linux-bluetooth")];
+        let software = |mode: fn(&str) -> Claim| vec![mode("fixture-software:linux-net")];
         let mut first = board("chip-a");
         first.extend(software(|name| Claim::shared(name)));
         let state = State {

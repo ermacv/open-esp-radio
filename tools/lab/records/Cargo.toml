@@ -1,0 +1,17 @@
+[package]
+name = "oer-tools-lab-records"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The records the stand's programs exchange and store: claims, readiness, the board journal's events, lease history, the stand's status and the router's operations and station link"
+
+[dependencies]
+oer-tools-lab-model = { path = "../model" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

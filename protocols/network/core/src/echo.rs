@@ -5,16 +5,18 @@
 //! and returns all its data; a request to a broadcast or multicast address
 //! may be discarded, and is. Bounds are this core's: at most [`ECHOES`]
 //! replies owed at once, each holding one block, never the pool's last free
-//! one, and at most [`RATE`] replies a second.
+//! one, and at most [`ECHO_RATE`] replies a second.
 
 use oer_portable_time::{Duration, Instant};
+use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::block::Block;
+use crate::serial::Serial;
 
 /// Replies owed at once.
 pub const ECHOES: usize = 4;
 /// Replies accepted in one [`WINDOW`].
-pub const RATE: u8 = 16;
+pub const ECHO_RATE: u8 = 16;
 const WINDOW: Duration = Duration::from_secs(1);
 
 /// Why an ICMP message got no reply. Counted, never answered.
@@ -33,7 +35,7 @@ pub enum IcmpDrop {
     TooLong,
     /// [`ECHOES`] replies are owed already.
     Busy,
-    /// [`RATE`] replies were accepted in this second.
+    /// [`ECHO_RATE`] replies were accepted in this second.
     Limited,
     /// No block, or only the pool's last one, is free.
     NoBlock,
@@ -50,12 +52,12 @@ pub enum IcmpDrop {
 /// One reply owed: the request's ICMP message, whose type it changes.
 #[derive(Debug)]
 pub(crate) struct Owed<'m, B, const SIZE: usize> {
-    pub(crate) serial: u64,
+    pub(crate) serial: Serial,
     pub(crate) block: Block<'m, B, SIZE>,
     /// The asker.
-    pub(crate) to: [u8; 4],
+    pub(crate) to: Ipv4Address,
     /// The neighbor the reply goes through.
-    pub(crate) hop: [u8; 4],
+    pub(crate) hop: Ipv4Address,
 }
 
 /// The replies owed and the rate's window.
@@ -84,7 +86,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
             self.window = now;
             self.accepted = 0;
         }
-        if self.accepted >= RATE {
+        if self.accepted >= ECHO_RATE {
             return Err(IcmpDrop::Limited);
         }
         Ok(())
@@ -112,7 +114,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
         for (place, owed) in oldest.iter_mut().zip(self.owed.iter()) {
             *place = owed.as_ref().map(|owed| owed.serial);
         }
-        oldest.sort_unstable_by_key(|serial| serial.unwrap_or(u64::MAX));
+        oldest.sort_unstable_by_key(|serial| (serial.is_none(), *serial));
         oldest
             .into_iter()
             .flatten()
@@ -121,7 +123,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
 
     /// The oldest reply owed after `after`'s serial, as [`Self::iter`]
     /// orders them; with `None`, the oldest.
-    pub(crate) fn next_after(&self, after: Option<u64>) -> Option<&Owed<'m, B, SIZE>> {
+    pub(crate) fn next_after(&self, after: Option<Serial>) -> Option<&Owed<'m, B, SIZE>> {
         self.owed
             .iter()
             .flatten()
@@ -129,7 +131,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
             .min_by_key(|owed| owed.serial)
     }
 
-    pub(crate) fn get(&self, serial: u64) -> Option<&Owed<'m, B, SIZE>> {
+    pub(crate) fn get(&self, serial: Serial) -> Option<&Owed<'m, B, SIZE>> {
         self.owed
             .iter()
             .flatten()
@@ -137,12 +139,12 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
     }
 
     /// Whether a reply goes through `address`.
-    pub(crate) fn needs(&self, address: [u8; 4]) -> bool {
+    pub(crate) fn needs(&self, address: Ipv4Address) -> bool {
         self.owed.iter().flatten().any(|owed| owed.hop == address)
     }
 
     /// Take the reply of `serial`.
-    pub(crate) fn take(&mut self, serial: u64) -> Option<Owed<'m, B, SIZE>> {
+    pub(crate) fn take(&mut self, serial: Serial) -> Option<Owed<'m, B, SIZE>> {
         self.owed
             .iter_mut()
             .find(|place| place.as_ref().is_some_and(|owed| owed.serial == serial))
@@ -152,7 +154,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
     /// Take every reply that goes through `address`, each to `end`.
     pub(crate) fn take_through(
         &mut self,
-        address: [u8; 4],
+        address: Ipv4Address,
         mut end: impl FnMut(Owed<'m, B, SIZE>),
     ) {
         for place in &mut self.owed {

@@ -1,7 +1,6 @@
 //! T2/T4 own their state in the shared P2 step driver; gain publication has its own poll.
 use super::{Failure, Io, Registers, Step};
 use crate::{
-    analog::pbus::PhyForceTxRxEdge,
     state::PhyState,
     tracking::{
         observation::{EngineTiming, GainTiming},
@@ -39,7 +38,7 @@ pub(crate) fn run_param_tx_power<
     'a,
     D: crate::executor::wait::PhyShortDelay + 'a,
     R: Registers,
-    T: Timer,
+    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
 >(
     timer: &'a T,
     child: PhyParamTrackingTxPowerTransition<'a>,
@@ -57,7 +56,6 @@ pub(crate) fn run_param_tx_power<
             super::Input::Power { child, measured },
             registers,
             timer,
-            None,
             None,
         ),
     }
@@ -94,15 +92,10 @@ enum Work {
 }
 #[inline(never)]
 fn prepare(action: Action, state: &PhyState, gain: &mut Cursor) -> Result<Work, Failure> {
-    use crate::tracking::parameters::PhyCalibrationTrackClass as Class;
-    let (class, channel, gain_base, count, bank) = match action {
+    // Wi-Fi's gain bank: 32 entries from bank 0.
+    let (channel, gain_base, count, bank) = match action {
         Action::Complete(_) => return Ok(Work::Complete),
-        Action::RegenerateWifiGain { channel, gain_base } => {
-            (Class::Wifi, channel, gain_base, 32, 0)
-        }
-        Action::RegenerateBluetoothIeee802154Gain { gain_base } => {
-            (Class::BluetoothIeee802154, 0, gain_base, 16, 32)
-        }
+        Action::RegenerateWifiGain { channel, gain_base } => (channel, gain_base, 32, 0),
         action => {
             return crate::tracking::power::ControlBinding::lower(action)
                 .map(Work::Control)
@@ -110,14 +103,14 @@ fn prepare(action: Action, state: &PhyState, gain: &mut Cursor) -> Result<Work, 
         }
     };
     if gain.entry == u8::MAX {
-        if let Some(generator) = state.tracking_gain_generator(class, channel, gain_base) {
+        if let Some(generator) = state.tracking_gain_generator(channel, gain_base) {
             gain.generator = generator;
             Ok(Work::Lower(bank))
         } else {
             Ok(Work::Skipped)
         }
     } else {
-        let record = gain_record(state, class, gain)?;
+        let record = gain_record(state, gain)?;
         Ok(Work::Record(record, gain.entry + 1 == count))
     }
 }
@@ -125,7 +118,12 @@ fn prepare(action: Action, state: &PhyState, gain: &mut Cursor) -> Result<Work, 
 /// One complete gain record, BBPLL edge or full force/settle pair per poll.
 /// Dispatch and acknowledgement are shared, independent of the clock type.
 #[inline(never)]
-pub(super) fn advance<D: crate::executor::wait::PhyShortDelay, C: oer_portable_time::Clock>(
+pub(super) fn advance<
+    D: crate::executor::wait::PhyShortDelay,
+    C: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
+>(
     io: &mut Io<'_>,
     child: &mut PhyParamTrackingTxPowerTransition<'_>,
     gain: &mut Cursor,
@@ -138,16 +136,7 @@ pub(super) fn advance<D: crate::executor::wait::PhyShortDelay, C: oer_portable_t
     match prepare(action, state, gain)? {
         Work::Complete => return Ok(Step::Complete),
         Work::Control(binding) => {
-            execute::<D>(io, transition, binding)?;
-            let next = transition.action();
-            if matches!(
-                next,
-                Action::ForceTxRx(PhyForceTxRxEdge::DelayMicros { .. })
-            ) {
-                let binding = crate::tracking::power::ControlBinding::lower(next)
-                    .map_err(|_| Failure::Binding)?;
-                execute::<D>(io, transition, binding)?;
-            }
+            execute::<D, _>(io, clock, transition, binding)?;
         }
         Work::Lower(bank) => {
             gain.memory_base = io.gain_base(action)?.wrapping_add(bank);
@@ -178,7 +167,7 @@ fn acknowledge(transition: &mut PhyTxPowerTrackingTransition) -> Result<(), Fail
 }
 
 #[inline(never)]
-fn elapsed<C: oer_portable_time::Clock>(
+fn elapsed<C: oer_portable_clock::Clock>(
     clock: &C,
     started: Option<oer_portable_time::Instant>,
     maximum: &mut u16,
@@ -192,21 +181,13 @@ fn elapsed<C: oer_portable_time::Clock>(
 #[inline(never)]
 fn gain_record(
     state: &PhyState,
-    class: crate::tracking::parameters::PhyCalibrationTrackClass,
     gain: &mut Cursor,
 ) -> Result<oer_chips_esp32s31_hal::types::PhyGainMemoryEntry, Failure> {
-    let value = match class {
-        crate::tracking::parameters::PhyCalibrationTrackClass::Wifi => {
-            crate::channel::next_wifi_tx_gain(&mut gain.generator)
-        }
-        crate::tracking::parameters::PhyCalibrationTrackClass::BluetoothIeee802154 => {
-            crate::calibration::bluetooth::next_bluetooth_tx_gain(&mut gain.generator, gain.entry).0
-        }
-    };
+    let value = crate::channel::next_wifi_tx_gain(&mut gain.generator);
     // Exactly the quartet from the general seed/output32 view. Both pinned
     // profiles select its seed-only rows; unsupported extra rows fail closed.
     let (seed, config) = state
-        .tracking_gain_seed(class, value.gain_64)
+        .tracking_gain_seed(value.gain_64)
         .ok_or(Failure::Binding)?;
     Ok(oer_chips_esp32s31_hal::types::PhyGainMemoryEntry::transmit(
         gain.memory_base.wrapping_add(gain.entry),
@@ -219,21 +200,15 @@ fn gain_record(
 }
 
 #[inline(never)]
-fn execute<D: crate::executor::wait::PhyShortDelay>(
+fn execute<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
     io: &mut Io<'_>,
+    counter: &K,
     transition: &mut PhyTxPowerTrackingTransition,
     binding: crate::tracking::power::ControlBinding,
 ) -> Result<(), Failure> {
-    if let Some(micros) = binding.delay_micros()
-        && !D::settle_micros(micros)
-    {
-        #[cfg(target_arch = "riscv32")]
-        return Err(Failure::Target(
-            crate::target_executor::PhyTargetPortError::HardwareCapabilityUnavailable,
-        ));
-        #[cfg(not(target_arch = "riscv32"))]
-        return Err(Failure::Binding);
-    }
-    let completion = io.power(binding)?;
+    let completion = io.power::<D, _>(counter, binding)?;
     transition.advance(completion).map_err(|_| Failure::Binding)
 }

@@ -2,9 +2,10 @@
 //! The image selects entries, priorities, tasks and terminal policy.
 use crate::Esp32s31;
 use oer_chips_esp32s31_hal::{peripherals as hw, system::root};
-use oer_chips_family_platform_interrupt_table::{Controller, Entry, InterruptSource, Router};
+use oer_chips_family_platform_interrupt_table::{
+    Controller, Entry, InterruptSource, Router, Table,
+};
 use oer_chips_family_platform_port::AlarmPart;
-use oer_portable_embassy_time::EmbassyClock;
 
 /// Associated interrupt parts are supplied by the same platform that owns
 /// their construction and service, rather than named by an image's HAL edge.
@@ -67,10 +68,13 @@ impl DeviceIdentity {
 }
 
 /// The unique entropy owner, which draws the image's seeds at boot.
-pub struct Entropy(hw::entropy::Entropy<EmbassyClock>);
+pub struct Entropy(hw::entropy::Entropy<oer_chips_esp32s31_hal::system::cycles::CycleCounter>);
 impl Entropy {
-    pub fn new(registers: hw::entropy::EntropyRegisters, clock: EmbassyClock) -> Self {
-        Self(hw::entropy::Entropy::new(registers, clock))
+    pub fn new(
+        registers: hw::entropy::EntropyRegisters,
+        counter: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    ) -> Self {
+        Self(hw::entropy::Entropy::new(registers, counter))
     }
     pub fn is_healthy(&self) -> bool {
         self.0.status().is_healthy()
@@ -86,9 +90,9 @@ impl Entropy {
 /// Install the existing P2 writer and P1 comparator without changing routes,
 /// and return the time driver's authority with the comparator left for an
 /// executor of another hart (`oer_chips_family_platform_executor::grant`).
-pub fn timers<const H: u8, A, R>(
+pub fn timers<const H: u8, A, R, T: Table>(
     timer: hw::system_timer::SystemTimer,
-    router: &mut Router<impl Controller, H>,
+    router: &mut Router<impl Controller, H, T>,
     app: A,
     radio: R,
 ) -> (
@@ -96,10 +100,10 @@ pub fn timers<const H: u8, A, R>(
     hw::system_timer::SystimerAlarm2,
 )
 where
-    A: Entry<Part = hw::system_timer::SystimerAlarm1>,
-    R: Entry<Part = hw::system_timer::SystimerAlarm0>,
+    A: Entry<Part = hw::system_timer::SystimerAlarm1, Table = T>,
+    R: Entry<Part = hw::system_timer::SystimerAlarm0, Table = T>,
 {
-    let mut timer_ready = oer_chips_family_platform_executor::init::<Esp32s31, 2, _, _, _>(
+    let mut timer_ready = oer_chips_family_platform_executor::init::<Esp32s31, 2, _, _, _, _>(
         oer_chips_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
             counter: timer.counter,
@@ -109,7 +113,7 @@ where
         timer.alarm0,
     )
     .unwrap_or_else(|failure| failure.reset());
-    oer_chips_family_platform_executor::bind::<Esp32s31, 0, _, _, _>(
+    oer_chips_family_platform_executor::bind::<Esp32s31, 0, _, _, _, _>(
         &mut timer_ready,
         router,
         app,
@@ -123,13 +127,6 @@ where
 /// that declares the trace class. This function owns no recorder or counter.
 #[cfg(oer_trace)]
 pub fn trace_now() -> u64 {
-    use oer_portable_time::Clock;
-    EmbassyClock.now().as_micros()
-}
-/// The image chooses this terminal path for an unanswered owned request.
-pub fn reset_request<T>(error: oer_portable_memory::RequestError) -> T {
-    oer_chips_family_platform_runtime::panic::reset_request::<
-        oer_chips_esp32s31_hal::system::platform::Port,
-        T,
-    >(error)
+    use oer_portable_clock::Clock;
+    oer_portable_embassy_time::EmbassyClock.now().as_micros()
 }

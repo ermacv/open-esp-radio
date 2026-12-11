@@ -6,16 +6,9 @@
 //! capability and operation elements.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
 use crate::channel::{Channel, ChannelWidth};
+use crate::element::ElementId;
 use crate::protection::HtOperationProtection;
 
 pub const HT_CAPABILITY_IE_LEN: usize = 28;
@@ -68,7 +61,7 @@ impl HtDuplicateMcs32 {
 /// reviewed A-MPDU receive limits and one-stream MCS advertisement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtLocalCapabilities {
-    capability_info: u16,
+    capability_info: HtCapabilityInfo,
     ampdu_parameters: u8,
     rx_mcs_0_to_7: u8,
     tx_mcs_parameters: u8,
@@ -76,7 +69,7 @@ pub struct HtLocalCapabilities {
 
 impl HtLocalCapabilities {
     pub const fn new(
-        capability_info: u16,
+        capability_info: HtCapabilityInfo,
         ampdu_parameters: u8,
         rx_mcs_0_to_7: u8,
         tx_mcs_parameters: u8,
@@ -112,13 +105,14 @@ pub const fn ht_capability_ie_for_peer(
     // Channel geometry owns the width and short-GI bits even when the
     // caller supplies them in the capability base.
     let width40 = !matches!(channel.width(), ChannelWidth::Mhz20);
-    let [c0, c1] = HtCapabilityInfo::from_bytes(local_ht.capability_info.to_le_bytes())
+    let [c0, c1] = local_ht
+        .capability_info
         .with_width40(width40)
         .with_short_gi20(true)
         .with_short_gi40(width40)
         .to_bytes();
     let mut element = [0_u8; HT_CAPABILITY_IE_LEN];
-    element[0] = 45;
+    element[0] = ElementId::HT_CAPABILITIES.value();
     element[1] = 26;
     element[2] = c0;
     element[3] = c1;
@@ -132,7 +126,7 @@ pub const fn ht_capability_ie_for_peer(
             } else {
                 peer.exponent()
             };
-            let spacing = if local.spacing().get() > peer.spacing().get() {
+            let spacing = if local.spacing().encoding().get() > peer.spacing().encoding().get() {
                 local.spacing()
             } else {
                 peer.spacing()
@@ -157,7 +151,7 @@ pub const fn ht_operation_ie(
     protection: HtOperationProtection,
 ) -> [u8; HT_OPERATION_IE_LEN] {
     let mut element = [0_u8; 24];
-    element[0] = 61;
+    element[0] = ElementId::HT_OPERATION.value();
     element[1] = 22;
     element[2] = channel.number();
     element[3] = match channel.width() {
@@ -176,7 +170,7 @@ pub const fn ht_operation_ie(
 /// One peer's directly observed one-stream HT receive capabilities.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtPeerCapabilities {
-    capability_info: u16,
+    capability_info: HtCapabilityInfo,
     ampdu_parameters: u8,
     rx_mcs_0_to_7: core::num::NonZeroU8,
     rx_ht_duplicate_mcs32: bool,
@@ -184,22 +178,19 @@ pub struct HtPeerCapabilities {
 
 impl HtPeerCapabilities {
     pub const fn supports_40_mhz(self) -> bool {
-        HtCapabilityInfo::from_bytes(self.capability_info.to_le_bytes()).width40()
+        self.capability_info.width40()
     }
 
     /// HT Capabilities Information HT-Greenfield.
     pub const fn supports_greenfield(self) -> bool {
-        HtCapabilityInfo::from_bytes(self.capability_info.to_le_bytes()).greenfield()
+        self.capability_info.greenfield()
     }
 
     pub const fn supports_short_guard_interval(self, width: ChannelWidth) -> bool {
         match width {
-            ChannelWidth::Mhz20 => {
-                HtCapabilityInfo::from_bytes(self.capability_info.to_le_bytes()).short_gi20()
-            }
+            ChannelWidth::Mhz20 => self.capability_info.short_gi20(),
             ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below => {
-                self.supports_40_mhz()
-                    && HtCapabilityInfo::from_bytes(self.capability_info.to_le_bytes()).short_gi40()
+                self.supports_40_mhz() && self.capability_info.short_gi40()
             }
         }
     }
@@ -227,7 +218,13 @@ impl HtPeerCapabilities {
 
     /// Highest common one-spatial-stream MCS advertised by the peer.
     pub const fn highest_rx_mcs(self) -> u8 {
-        self.rx_mcs_0_to_7.ilog2() as u8
+        let mut highest = 0_u8;
+        let mut above = self.rx_mcs_0_to_7.get() >> 1;
+        while above != 0 {
+            highest = highest.saturating_add(1);
+            above >>= 1;
+        }
+        highest
     }
 }
 
@@ -237,11 +234,12 @@ pub fn ht_peer_capabilities(bytes: &[u8]) -> Option<HtPeerCapabilities> {
     while let [_, length, ..] = *remaining.remaining() {
         let record = remaining.take(usize::from(length).checked_add(2)?).ok()?;
         if let Ok(record) = <&[u8; HT_CAPABILITY_IE_LEN]>::try_from(record)
-            && let [45, _, c0, c1, ampdu_parameters, rx_mcs_0_to_7, ..] = *record
+            && let [id, _, c0, c1, ampdu_parameters, rx_mcs_0_to_7, ..] = *record
+            && ElementId::new(id) == ElementId::HT_CAPABILITIES
             && let Some(rx_mcs_0_to_7) = core::num::NonZeroU8::new(rx_mcs_0_to_7)
         {
             return Some(HtPeerCapabilities {
-                capability_info: u16::from_le_bytes([c0, c1]),
+                capability_info: HtCapabilityInfo::from_bytes([c0, c1]),
                 ampdu_parameters,
                 rx_mcs_0_to_7,
                 rx_ht_duplicate_mcs32: HtMcs32Octet::from_bytes([
@@ -278,7 +276,7 @@ oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (A-MPDU Parameters field).
     pub struct HtAmpduParameters[1] (little) {
         pub exponent, with_exponent: (u8) = 0..2;
-        pub spacing, with_spacing: (u8) = 2..5;
+        pub spacing, with_spacing: (MinimumMpduStartSpacing) = 2..5;
     }
 }
 impl HtAmpduParameters {
@@ -288,11 +286,6 @@ impl HtAmpduParameters {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (A-MPDU Parameters field).
     pub const EXPONENT_65535_OCTETS: oer_portable_wire::U8<2> =
         oer_portable_wire::U8::constant::<3>();
-    /// The Minimum MPDU Start Spacing code of 4 us.
-    ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (Minimum MPDU Start Spacing
-    /// subfield: 5 is 4 us).
-    pub const SPACING_4_US: oer_portable_wire::U8<3> = oer_portable_wire::U8::constant::<5>();
 
     /// The Maximum A-MPDU Length the exponent names: `2^(13 + exponent) - 1`
     /// octets.
@@ -336,6 +329,22 @@ mod tests;
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (Minimum MPDU Start Spacing code).
     pub struct HtAmpduSpacingCode[1] (little) {
-        pub spacing, with_spacing: (u8) = 0..3;
+        pub spacing, with_spacing: (MinimumMpduStartSpacing) = 0..3;
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// The Minimum MPDU Start Spacing subfield: the shortest time between
+    /// the starts of two MPDUs of an A-MPDU (IEEE Std 802.11-2020,
+    /// 9.4.2.55.3).
+    pub enum MinimumMpduStartSpacing: u8 [3] {
+        NoRestriction = 0,
+        Us0_25 = 1,
+        Us0_5 = 2,
+        Us1 = 3,
+        Us2 = 4,
+        Us4 = 5,
+        Us8 = 6,
+        Us16 = 7,
     }
 }

@@ -3,7 +3,7 @@ use std::{vec, vec::Vec};
 
 /// The class of a frame of `ether_type` around `payload`.
 fn classify(ether_type: u16, payload: &[u8]) -> WmmTrafficClass {
-    classify_wmm(ether_type, payload)
+    classify_wmm(EtherType::new(ether_type), payload)
 }
 
 /// A valid IPv4 header with the services octet and `ihl` words, no payload.
@@ -160,7 +160,7 @@ fn ip_classification_keeps_ihl_ecn_and_flow_label_out_of_the_dscp() {
 fn vlan_classification_keeps_dei_and_vid_out_of_the_pcp() {
     for pcp in 0..8 {
         for other_tci in [0, 0x0fff, 0x1000, 0x1fff] {
-            let [high, low] = (pcp as u16 * 8192 + other_tci).to_be_bytes();
+            let [high, low] = (u16::from(pcp) * 8192 + other_tci).to_be_bytes();
             let tag = [high, low, 0x08, 0x00];
             let class = classify(0x8100, &tag);
             let expected = WmmUserPriority::new(pcp).unwrap();

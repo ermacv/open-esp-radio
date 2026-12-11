@@ -28,9 +28,10 @@
 //! - the memory layouts of the root, by the layouts renderer.
 //!
 //! A field the policy reads as an address has no setter until the type
-//! states its pointer facts. A narrow (8- or 16-bit) register has its
-//! register module but no owner accessor: a part that reaches one is
-//! refused. Analog-I2C types have no owners: their bytes are reached through
+//! states its pointer facts. A byte register (8 bits) is reached by its
+//! own byte accesses; a 16-bit register has its register module but no
+//! owner accessor: a part that reaches one is refused. Analog-I2C types
+//! have no owners: their bytes are reached through
 //! the HAL's analog host.
 
 use std::{collections::BTreeMap, fmt::Write as _};
@@ -42,6 +43,7 @@ use crate::{
 use names::push_doc;
 
 mod analog;
+mod bits;
 mod block;
 mod controls;
 mod irreducible;
@@ -52,7 +54,7 @@ mod owners;
 mod tests;
 mod unique;
 
-use block::{TypePlan, render_register_module};
+use block::{TypePlan, render_chip_definitions, render_dictionaries, render_register_module};
 pub use linker::dma_window;
 
 /// Why the renderer refused the model or the policy: the entity and the
@@ -86,13 +88,57 @@ pub fn render(model: &ChipModel, policy: &ChipPolicy) -> Result<String, Error> {
 }
 
 /// The register blocks and ownership, and the `layouts` module apart.
+/// The policy's vendor narrowings of fields of the type `type_name`, each
+/// as its template key, its field and its entry. An entry names its field
+/// as `INSTANCE.TEMPLATE.FIELD`.
+fn narrowings_of<'m>(
+    model: &ChipModel,
+    policy: &'m ChipPolicy,
+    type_name: &str,
+) -> Result<Vec<(&'m str, &'m str, &'m crate::chip_policy::VendorNarrowing)>, Error> {
+    let mut found = Vec::new();
+    for narrowing in &policy.file().vendor_narrowings {
+        let entity = narrowing.name.as_str();
+        let parts = narrowing
+            .field
+            .split_once('.')
+            .and_then(|(instance, rest)| {
+                rest.rsplit_once('.')
+                    .map(|(key, field)| (instance, key, field))
+            });
+        let Some((instance, key, field)) = parts else {
+            return Err(Error::new(entity, "it names no INSTANCE.TEMPLATE.FIELD"));
+        };
+        let Some(of) = model.instances().iter().find(|of| of.name == instance) else {
+            return Err(Error::new(entity, "it names no instance"));
+        };
+        if of.block_type != type_name {
+            continue;
+        }
+        let known = model
+            .types()
+            .get(type_name)
+            .is_some_and(|block| block.templates.contains_key(key));
+        if !known {
+            return Err(Error::new(entity, "it names no template key of its type"));
+        }
+        found.push((key, field, narrowing));
+    }
+    Ok(found)
+}
+
 fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, String), Error> {
     let mut plans = BTreeMap::new();
     for (name, block) in model.types() {
         if block.space() != Space::Mmio {
             continue;
         }
-        let plan = TypePlan::new(block, model.ram_regions())?;
+        let plan = TypePlan::new(
+            block,
+            model.ram_regions(),
+            model.layouts(),
+            &narrowings_of(model, policy, name)?,
+        )?;
         if RESERVED_MODULES.contains(&plan.module.as_str()) {
             return Err(Error::new(name, "its module name is one the renderer uses"));
         }
@@ -107,6 +153,37 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
         }
         plans.insert(name.as_str(), plan);
     }
+    for record in &policy.file().record_words {
+        let entity = record.register.as_str();
+        // An element names its template: every element shares the read value.
+        let (instance, key) = match model.register(entity) {
+            Some(element) => (element.instance.as_str(), element.key.as_str()),
+            None => entity
+                .split_once('.')
+                .ok_or_else(|| Error::new(entity, "a record word is `INSTANCE.REGISTER`"))?,
+        };
+        let block = model
+            .instances()
+            .iter()
+            .find(|candidate| candidate.name == instance)
+            .map(|candidate| candidate.block_type.as_str())
+            .ok_or_else(|| Error::new(entity, format!("{instance} is no instance")))?;
+        let template = plans
+            .get_mut(block)
+            .and_then(|plan| {
+                plan.templates
+                    .iter_mut()
+                    .find(|template| template.key == key)
+            })
+            .ok_or_else(|| Error::new(entity, format!("{key} is no register of {block}")))?;
+        if !template.readable() {
+            return Err(Error::new(
+                entity,
+                "a record word's register has a read value",
+            ));
+        }
+        template.record = true;
+    }
     let ownership = owners::plan(model, policy)?;
     let mut output = String::from(
         "// The thin PAC of the chip root and its ownership policy, rendered by\n\
@@ -118,8 +195,11 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
                 .map_err(|e| Error::new("hart-facts", e.to_string()))?,
         );
     }
+    output.push_str(bits::BITS);
+    output.push_str("\n\n");
     render_interrupts(&mut output, model);
     render_instances(&mut output, model, &plans);
+    render_chip_definitions(&mut output, model.definitions())?;
     for plan in plans.values() {
         let _ = writeln!(output, "/// The `{}` block type.", plan.name);
         output.push_str("///\n");
@@ -141,6 +221,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
                 value.value
             );
         }
+        render_dictionaries(&mut output, plan.block)?;
         for template in &plan.templates {
             render_register_module(&mut output, template);
         }
@@ -191,7 +272,7 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
     }
     output.push_str(
         "/// The chip's interrupt-matrix sources.\n\
-         #[allow(non_camel_case_types, clippy::upper_case_acronyms, reason = \"the vendor's source names\")]\n\
+         #[expect(non_camel_case_types, reason = \"the vendor's source names\")]\n\
          #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]\n\
          #[repr(u16)]\npub enum Interrupt {\n",
     );
@@ -241,7 +322,6 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
             let _ = writeln!(
                 output,
                 "/// The interrupt source of {}.\n\
-                 #[allow(non_upper_case_globals, reason = \"the vendor's source name\")]\n\
                  pub const {}: super::super::Interrupt = super::super::Interrupt::{};\n",
                 interrupt.output.as_ref().map_or_else(
                     || "the instance".to_owned(),

@@ -1,10 +1,9 @@
 //! TIMG0 T0's relative one-shot alarm with disjoint program and IRQ owners.
-//! The actor moves the program owner in its transaction bundle; the handler
-//! retains the interrupt owner for the image's lifetime. No state or lock is shared.
+//! No state or lock is shared between them.
 //!
 //! Runtime startup selects/enables XTAL through the watchdog's retained
 //! clock/reset word. Adopting these parts performs no hardware writes.
-//! The SAR/PWDET pilot and the host composition fixture select P2
+//! The host composition fixture selects P2
 //! `Exempt(ExecutorLevel)` and a lower line ID than FROM_CPU2. Its arbitration
 //! interpretation follows the family CLIC contract:
 //! SOURCE: chips/family/facts/layers/family.toml [interrupts], RISC-V CLIC
@@ -16,9 +15,10 @@
 //! on S31 hart0 at P2, with TIMG0/FROM_CPU2 assigned both ways. Other line
 //! pairs and levels are not measured by that observation.
 
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{instances, ownership::TimerGroup0Peripherals, timg};
 use oer_chips_family_platform_interrupt_table::EventAuthority;
-use oer_portable_mmio::{Bits, Fixed, InterruptSource, Placement};
+use oer_portable_mmio::{Fixed, InterruptSource, Placement};
 use oer_portable_time::Duration;
 
 #[cfg(test)]
@@ -32,6 +32,35 @@ pub type TimerPlacement = Fixed<{ instances::timg0::BASE }>;
 pub const MAX_DELAY_MICROS: u64 = ((timg::t0alarmhi::T_ALARM_HI_MAX as u64)
     << timg::t0alarmlo::T_ALARM_LO_WIDTH)
     | timg::t0alarmlo::T_ALARM_LO_MAX as u64;
+
+/// A delay T0's alarm holds: from one microsecond to [`MAX_DELAY_MICROS`].
+/// Its constructor clamps into that range, so an arm with it cannot refuse.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AlarmDelay {
+    micros: u64,
+}
+
+impl AlarmDelay {
+    /// `delay` clamped into the alarm's range: a zero delay is one
+    /// microsecond, a delay past the longest the alarm holds is the longest.
+    /// A wait asked past it is asked again when the alarm comes.
+    pub const fn clamped(delay: Duration) -> Self {
+        let micros = delay.as_micros();
+        let micros = if micros == 0 {
+            1
+        } else if micros > MAX_DELAY_MICROS {
+            MAX_DELAY_MICROS
+        } else {
+            micros
+        };
+        Self { micros }
+    }
+
+    /// The delay in microseconds.
+    pub const fn micros(self) -> u64 {
+        self.micros
+    }
+}
 
 /// The requested interval is zero or cannot fit the hardware counter. No write occurred.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,14 +126,14 @@ impl<P: Placement> Timg0AlarmProgram<P> {
     /// HW7_S31_TIMG0_20261026 qualifies one-shot expiry, masked RAW retention
     /// and ENA redelivery, not clear/arrival collisions or an IRQ latency bound.
     ///
-    /// # Errors
-    /// [`InvalidDelay`] before any mutation, preserving the previous alarm.
+    /// The delay is in the alarm's range by its type, so the arm refuses
+    /// nothing.
     pub fn arm_after(
         &mut self,
-        delay: Duration,
+        delay: AlarmDelay,
         _authority: &impl EventAuthority<Timg0AlarmInterrupt<P>>,
-    ) -> Result<(), InvalidDelay> {
-        arm_after(self, delay)
+    ) {
+        arm(self, delay);
     }
 
     /// Stop and mask T0 without acknowledging RAW. Pending remains available
@@ -116,7 +145,10 @@ impl<P: Placement> Timg0AlarmProgram<P> {
 
     /// Whether T0's peripheral delivery lane is enabled.
     pub fn enabled(&self) -> bool {
-        self.0.read_int_ena_timers().t0_int_ena()
+        matches!(
+            self.0.read_int_ena_timers().t0_int_ena(),
+            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled
+        )
     }
 }
 
@@ -141,7 +173,7 @@ impl<P: Placement> Timg0AlarmInterrupt<P> {
 // TIMG1 T0 (`timg1_alarm`) runs the same operations on its own group's words.
 pub(super) trait ProgramRegisters {
     fn stop(&mut self);
-    fn enable(&mut self, enabled: bool);
+    fn enable(&mut self, lane: oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna);
     fn load_interval(&mut self, micros: u64);
     fn start(&mut self);
 }
@@ -159,19 +191,24 @@ pub(super) fn arm_after(
     if micros == 0 || micros > MAX_DELAY_MICROS {
         return Err(InvalidDelay { requested: delay });
     }
+    arm(registers, AlarmDelay { micros });
+    Ok(())
+}
+
+/// Arm for `delay`, in the alarm's range by its type.
+pub(super) fn arm(registers: &mut impl ProgramRegisters, delay: AlarmDelay) {
     disarm(registers);
-    registers.load_interval(micros);
+    registers.load_interval(delay.micros);
     // An expiry under the mask remains in RAW for ENA to deliver (HW7).
     registers.start();
     oer_portable_riscv::fence();
-    registers.enable(true);
+    registers.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled);
     oer_portable_riscv::fence();
-    Ok(())
 }
 
 pub(super) fn disarm(registers: &mut impl ProgramRegisters) {
     registers.stop();
-    registers.enable(false);
+    registers.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Disabled);
     oer_portable_riscv::fence();
 }
 
@@ -189,22 +226,20 @@ impl<P: Placement> ProgramRegisters for Timg0AlarmProgram<P> {
         self.0.configure_timg0_timer0_stopped();
     }
 
-    fn enable(&mut self, enabled: bool) {
+    fn enable(&mut self, lane: oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna) {
         // Preserve T1, WDT, reserved and unknown lanes. No RAW/CLR authority.
         self.0.modify_int_ena_timers(|w| {
-            w.set_t0_int_ena(enabled);
+            w.set_t0_int_ena(lane);
         });
     }
 
     fn load_interval(&mut self, micros: u64) {
-        // Both supported targets are little-endian. Admission above proves
-        // the high word fits the generated field before Bits::truncate.
-        let [low, high]: [u32; 2] = bytemuck::cast(micros);
+        // The vendor's stores; admission above proves `micros` fits them.
         self.0.modify_t0alarmlo(|w| {
-            w.set_t_alarm_lo(low);
+            w.set_t_alarm_lo_window(micros);
         });
         self.0.modify_t0alarmhi(|w| {
-            w.set_t_alarm_hi(Bits::truncate(high));
+            w.set_t_alarm_hi_window(micros);
         });
         self.0.modify_t0loadlo(|w| {
             w.set_t_load_lo(0);

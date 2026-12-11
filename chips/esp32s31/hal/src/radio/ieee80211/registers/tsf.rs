@@ -1,17 +1,19 @@
 //! TSF transactions serialized by the single Wi-Fi register owner.
 
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::modem_pwr::{WifiMacTsfLoad, sta_tsf_control::StaTsfMode};
 use oer_portable_mmio::Placement;
 
-use super::{MacPlacement, WifiRadioRegisters, bits};
+use super::{MacPlacement, WifiRadioRegisters};
 
 /// One station TBTT schedule, as the vendor power manager programs it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaTbttSchedule {
     /// Station TSF of the first TBTT.
     pub first_tbtt_tsf: u64,
-    /// Interval between TBTT events, in microseconds.
-    pub interval_micros: u32,
+    /// Interval between TBTT events, in time units of 1024 µs (IEEE
+    /// 802.11-2020 9.4.1.3, the Beacon Interval field's unit).
+    pub interval_tu: u16,
     /// How long before each TBTT the event fires, in microseconds.
     pub ahead_micros: u16,
     /// Light-sleep wake lead published beside the schedule, in microseconds.
@@ -27,7 +29,9 @@ pub(crate) fn snapshot_station_tsf<P: Placement>(
     high: Option<&mut u32>,
 ) {
     registers.modify_tsf_load_control(|w| {
-        w.set_snapshot_station_tsf(true);
+        w.set_snapshot_station_tsf(
+            oer_chips_esp32s31_pac::modem_pwr::dictionaries::Snapshot::Selected,
+        );
     });
     if let Some(low) = low {
         *low = registers.read_snapshot_low().value();
@@ -36,18 +40,15 @@ pub(crate) fn snapshot_station_tsf<P: Placement>(
         *high = registers.read_snapshot_high().value();
     }
     registers.modify_tsf_load_control(|w| {
-        w.set_snapshot_station_tsf(false);
+        w.set_snapshot_station_tsf(
+            oer_chips_esp32s31_pac::modem_pwr::dictionaries::Snapshot::Unselected,
+        );
     });
 }
 
 /// The halves of a 64-bit TSF, low word first.
 const fn tsf_words(value: u64) -> (u32, u32) {
     (value as u32, (value >> 32) as u32)
-}
-
-/// TSF bits 35:10 of a station TSF, the station TBTT target's field value.
-const fn tsf_bits_35_10(value: u64) -> u32 {
-    ((value >> 10) as u32) & oer_chips_esp32s31_pac::modem_pwr::target::TSF_BITS_35_10_MAX
 }
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
@@ -65,12 +66,16 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn access_point_tsf(&mut self) -> u64 {
         let registers = &mut self.mac.wifi_mac_tsf_load;
         registers.modify_tsf_load_control(|w| {
-            w.set_snapshot_softap_tsf(true);
+            w.set_snapshot_softap_tsf(
+                oer_chips_esp32s31_pac::modem_pwr::dictionaries::Snapshot::Selected,
+            );
         });
         let high = registers.read_snapshot_high().value();
         let low = registers.read_snapshot_low().value();
         registers.modify_tsf_load_control(|w| {
-            w.set_snapshot_softap_tsf(false);
+            w.set_snapshot_softap_tsf(
+                oer_chips_esp32s31_pac::modem_pwr::dictionaries::Snapshot::Unselected,
+            );
         });
         u64::from(low) | (u64::from(high) << 32)
     }
@@ -145,15 +150,16 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_rtc_timer_update
             .modify_sta_tsf_control(|w| {
-                w.set_sta_tbtt_enable(true);
+                w.set_sta_tbtt_enable(
+                    oer_chips_esp32s31_pac::modem_pwr::dictionaries::Run::Running,
+                );
             });
 
-        self.set_station_tbtt_interval(schedule.interval_micros);
+        self.set_station_tbtt_interval(schedule.interval_tu);
         // SOURCE: the masked `publish_station_tbtt_target` transaction keeps
         // bits 31:26 and replaces TSF bits 35:10 (BLOB_LIBPP_HAL_TSF).
-        let target = tsf_bits_35_10(schedule.first_tbtt_tsf);
         self.mac.wifi_mac_sta_tbtt_target.modify_target(|w| {
-            w.set_tsf_bits_35_10(bits(target));
+            w.set_tsf_bits_35_10_window(schedule.first_tbtt_tsf);
         });
         self.mac.wifi_mac_tsf_load.modify_tsf_load_control(|w| {
             w.set_load_station_tbtt_target(true);
@@ -185,7 +191,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac
             .wifi_mac_rtc_timer_update
             .modify_sta_tsf_control(|w| {
-                w.set_sta_tbtt_enable(false);
+                w.set_sta_tbtt_enable(
+                    oer_chips_esp32s31_pac::modem_pwr::dictionaries::Run::Stopped,
+                );
             });
         oer_portable_riscv::fence();
     }
@@ -210,13 +218,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// coexistence period changes.
     ///
     /// SOURCE: complete pinned `libpp[hal_tsf.o]::hal_set_sta_tbtt_interval`
-    /// replaces bits 25:0 at `0x2010_d85c` with the interval shifted right by
-    /// ten.
-    pub fn set_station_tbtt_interval(&mut self, interval_micros: u32) {
+    /// replaces bits 25:0 at `0x2010_d85c` with the interval in microseconds
+    /// shifted right by ten: the interval in time units.
+    pub fn set_station_tbtt_interval(&mut self, interval_tu: u16) {
         self.mac
             .wifi_mac_rtc_timer_update
             .modify_sta_tbtt_interval(|w| {
-                w.set_interval_tsf_bits_35_10(bits(interval_micros >> 10));
+                w.set_interval_tsf_bits_35_10(Bits::from(interval_tu));
             });
     }
 }

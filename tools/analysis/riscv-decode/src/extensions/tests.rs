@@ -1,10 +1,10 @@
 use super::*;
-use crate::{Extensions, Instruction, decode};
+use crate::{Extensions, Instruction, Multiply, decode};
 
-fn extension(bytes: &[u8]) -> Extension {
+fn instruction(bytes: &[u8]) -> Instruction {
     match decode(bytes, Extensions::ALL) {
-        Some((Instruction::Extension(extension), _)) => extension,
-        other => panic!("{bytes:02x?} decoded to {other:?}"),
+        Ok(decoded) => decoded.instruction(),
+        Err(undecoded) => panic!("{bytes:02x?} does not decode: {undecoded:?}"),
     }
 }
 
@@ -23,118 +23,196 @@ const STACK_FORMS: &[(u16, &str)] = &[
 #[test]
 fn stack_forms_decode_as_the_assembler_wrote_them() {
     for (half, text) in STACK_FORMS {
-        let (instruction, width) = decode(&half.to_le_bytes(), Extensions::ALL).unwrap();
+        let decoded = decode(&half.to_le_bytes(), Extensions::ALL).unwrap();
+        let (instruction, width) = (decoded.instruction(), decoded.length().bytes());
         assert_eq!(instruction.to_string(), *text);
         assert_eq!(width, 2);
         assert_eq!(
             matches!(
                 instruction,
-                Instruction::Extension(Extension::Pop { ret: Some(_), .. })
+                Instruction::Zcmp(Stack::Pop { ret: Some(_), .. })
             ),
             text.starts_with("cm.popret"),
             "{text}"
         );
     }
     // The frame stores s11 at the top and ra at the bottom.
-    assert_eq!(list_registers(9).collect::<Vec<_>>(), [20, 19, 18, 9, 8, 1]);
+    assert_eq!(
+        list_registers(RegisterList::S4)
+            .map(Reg::number)
+            .collect::<Vec<_>>(),
+        [20, 19, 18, 9, 8, 1]
+    );
     // Zcmt table jumps and a register list below {ra} are not decoded.
-    assert!(decode(&0xa002u16.to_le_bytes(), Extensions::ALL).is_none());
-    assert!(decode(&0xb832u16.to_le_bytes(), Extensions::ALL).is_none());
+    assert!(decode(&0xa002u16.to_le_bytes(), Extensions::ALL).is_err());
+    assert!(decode(&0xb832u16.to_le_bytes(), Extensions::ALL).is_err());
 }
 
 #[test]
 fn integer_forms_decode_to_their_operations() {
-    use IntegerOp::*;
-    use Operand::{Immediate as I, Register as R};
-    // (LLVM encoding, operation, destination, left, right)
-    let words: &[(u32, IntegerOp, u8, u8, Operand)] = &[
-        (0x20c5a533, ShiftAdd1, 10, 11, R(12)),
-        (0x20c5c533, ShiftAdd2, 10, 11, R(12)),
-        (0x20f4e2b3, ShiftAdd3, 5, 9, R(15)),
-        (0x40c5f533, AndNot, 10, 11, R(12)),
-        (0x40c5e533, OrNot, 10, 11, R(12)),
-        (0x40c5c533, XorNot, 10, 11, R(12)),
-        (0x0ac5c533, Min, 10, 11, R(12)),
-        (0x0ac5d533, Minu, 10, 11, R(12)),
-        (0x0ac5e533, Max, 10, 11, R(12)),
-        (0x0ac5f533, Maxu, 10, 11, R(12)),
-        (0x60c59533, RotateLeft, 10, 11, R(12)),
-        (0x60c5d533, RotateRight, 10, 11, R(12)),
-        (0x6075d513, RotateRight, 10, 11, I(7)),
-        (0x60059513, CountLeadingZeros, 10, 11, I(0)),
-        (0x60159513, CountTrailingZeros, 10, 11, I(0)),
-        (0x60259513, PopCount, 10, 11, I(0)),
-        (0x60459513, SignExtendByte, 10, 11, I(0)),
-        (0x60559513, SignExtendHalf, 10, 11, I(0)),
-        (0x0805c533, And, 10, 11, I(0xffff)),
-        (0x2875d513, OrCombineBytes, 10, 11, I(0)),
-        (0x6985d513, ByteReverse, 10, 11, I(0)),
-        (0x28c59533, BitSet, 10, 11, R(12)),
-        (0x29f59513, BitSet, 10, 11, I(31)),
-        (0x48c59533, BitClear, 10, 11, R(12)),
-        (0x48359513, BitClear, 10, 11, I(3)),
-        (0x68c59533, BitInvert, 10, 11, R(12)),
-        (0x68459513, BitInvert, 10, 11, I(4)),
-        (0x48c5d533, BitExtract, 10, 11, R(12)),
-        (0x4855d513, BitExtract, 10, 11, I(5)),
+    use BasicOp::*;
+    use Operand::Immediate as I;
+    let r = |n| Operand::Register(Reg::x(n));
+    let zba = |op, dest, left, right| {
+        let (dest, left) = (Reg::x(dest), Reg::x(left));
+        Instruction::Zba(Integer {
+            op,
+            dest,
+            left,
+            right,
+        })
+    };
+    let zbb = |op, dest, left, right| {
+        let (dest, left) = (Reg::x(dest), Reg::x(left));
+        Instruction::Zbb(Integer {
+            op,
+            dest,
+            left,
+            right,
+        })
+    };
+    let zbs = |op, dest, left, right| {
+        let (dest, left) = (Reg::x(dest), Reg::x(left));
+        Instruction::Zbs(Integer {
+            op,
+            dest,
+            left,
+            right,
+        })
+    };
+    // (LLVM encoding, instruction)
+    let words: &[(u32, Instruction)] = &[
+        (0x20c5a533, zba(AddressOp::ShiftAdd1, 10, 11, r(12))),
+        (0x20c5c533, zba(AddressOp::ShiftAdd2, 10, 11, r(12))),
+        (0x20f4e2b3, zba(AddressOp::ShiftAdd3, 5, 9, r(15))),
+        (0x40c5f533, zbb(AndNot, 10, 11, r(12))),
+        (0x40c5e533, zbb(OrNot, 10, 11, r(12))),
+        (0x40c5c533, zbb(XorNot, 10, 11, r(12))),
+        (0x0ac5c533, zbb(Min, 10, 11, r(12))),
+        (0x0ac5d533, zbb(Minu, 10, 11, r(12))),
+        (0x0ac5e533, zbb(Max, 10, 11, r(12))),
+        (0x0ac5f533, zbb(Maxu, 10, 11, r(12))),
+        (0x60c59533, zbb(RotateLeft, 10, 11, r(12))),
+        (0x60c5d533, zbb(RotateRight, 10, 11, r(12))),
+        (0x6075d513, zbb(RotateRight, 10, 11, I(7))),
+        (0x60059513, zbb(CountLeadingZeros, 10, 11, I(0))),
+        (0x60159513, zbb(CountTrailingZeros, 10, 11, I(0))),
+        (0x60259513, zbb(PopCount, 10, 11, I(0))),
+        (0x60459513, zbb(SignExtendByte, 10, 11, I(0))),
+        (0x60559513, zbb(SignExtendHalf, 10, 11, I(0))),
+        (0x0805c533, zbb(ZeroExtendHalf, 10, 11, I(0))),
+        (0x2875d513, zbb(OrCombineBytes, 10, 11, I(0))),
+        (0x6985d513, zbb(ByteReverse, 10, 11, I(0))),
+        (0x28c59533, zbs(SingleBitOp::Set, 10, 11, r(12))),
+        (0x29f59513, zbs(SingleBitOp::Set, 10, 11, I(31))),
+        (0x48c59533, zbs(SingleBitOp::Clear, 10, 11, r(12))),
+        (0x48359513, zbs(SingleBitOp::Clear, 10, 11, I(3))),
+        (0x68c59533, zbs(SingleBitOp::Invert, 10, 11, r(12))),
+        (0x68459513, zbs(SingleBitOp::Invert, 10, 11, I(4))),
+        (0x48c5d533, zbs(SingleBitOp::Extract, 10, 11, r(12))),
+        (0x4855d513, zbs(SingleBitOp::Extract, 10, 11, I(5))),
     ];
-    for (word, op, dest, left, right) in words {
+    for (word, expected) in words {
+        assert_eq!(instruction(&word.to_le_bytes()), *expected, "{word:#010x}");
         assert_eq!(
-            extension(&word.to_le_bytes()),
-            Extension::Integer {
-                op: *op,
-                dest: *dest,
-                left: *left,
-                right: *right,
-            },
-            "{word:#010x}"
+            decode(&word.to_le_bytes(), Extensions::ALL)
+                .unwrap()
+                .length()
+                .bytes(),
+            4
         );
-        assert_eq!(decode(&word.to_le_bytes(), Extensions::ALL).unwrap().1, 4);
     }
-    let halves: &[(u16, IntegerOp, u8, Operand)] = &[
-        (0x9c61, And, 8, I(0xff)),
-        (0x9ce5, SignExtendByte, 9, I(0)),
-        (0x9d69, And, 10, I(0xffff)),
-        (0x9ded, SignExtendHalf, 11, I(0)),
-        (0x9e75, Xor, 12, I(u32::MAX)),
-        (0x9ed9, Mul, 13, R(14)),
+    // The Zcb arithmetic decodes to the operation it encodes.
+    let reg = Reg::x;
+    let halves: &[(u16, Instruction)] = &[
+        (
+            0x9c61,
+            Instruction::I(Base::Andi {
+                imm: Imm::new_i32(0xff),
+                dest: reg(8),
+                src1: reg(8),
+            }),
+        ),
+        (0x9ce5, zbb(SignExtendByte, 9, 9, I(0))),
+        (0x9d69, zbb(ZeroExtendHalf, 10, 10, I(0))),
+        (0x9ded, zbb(SignExtendHalf, 11, 11, I(0))),
+        (
+            0x9e75,
+            Instruction::I(Base::Xori {
+                imm: Imm::new_i32(-1),
+                dest: reg(12),
+                src1: reg(12),
+            }),
+        ),
+        (
+            0x9ed9,
+            Instruction::M(Multiply::Mul {
+                dest: reg(13),
+                src1: reg(13),
+                src2: reg(14),
+            }),
+        ),
     ];
-    for (half, op, dest, right) in halves {
-        assert_eq!(
-            extension(&half.to_le_bytes()),
-            Extension::Integer {
-                op: *op,
-                dest: *dest,
-                left: *dest,
-                right: *right,
-            },
-            "{half:#06x}"
-        );
+    for (half, expected) in halves {
+        let bytes = half.to_le_bytes();
+        assert_eq!(instruction(&bytes), *expected, "{half:#06x}");
+        assert_eq!(decode(&bytes, Extensions::ALL).unwrap().length().bytes(), 2);
     }
 }
 
 #[test]
 fn zcb_memory_forms_decode_to_loads_and_stores() {
-    // (LLVM encoding, load, register, base, offset, width, signed)
-    let forms: &[(u16, bool, u8, u8, u8, u8, bool)] = &[
-        (0x81e8, true, 10, 11, 3, 1, false),
-        (0x8430, true, 12, 8, 2, 2, false),
-        (0x87d4, true, 13, 15, 0, 2, true),
-        (0x88d8, false, 14, 9, 1, 1, false),
-        (0x8d3c, false, 15, 10, 2, 2, false),
-    ];
-    for (half, load, register, base, offset, width, signed) in forms {
-        assert_eq!(
-            extension(&half.to_le_bytes()),
-            Extension::Memory {
-                load: *load,
-                register: *register,
-                base: *base,
-                offset: *offset,
-                width: *width,
-                signed: *signed,
+    let (reg, imm) = (Reg::x, Imm::new_u32);
+    // (LLVM encoding, the base load or store it encodes)
+    let forms: &[(u16, Base)] = &[
+        (
+            0x81e8,
+            Base::Lbu {
+                offset: imm(3),
+                dest: reg(10),
+                base: reg(11),
             },
+        ),
+        (
+            0x8430,
+            Base::Lhu {
+                offset: imm(2),
+                dest: reg(12),
+                base: reg(8),
+            },
+        ),
+        (
+            0x87d4,
+            Base::Lh {
+                offset: imm(0),
+                dest: reg(13),
+                base: reg(15),
+            },
+        ),
+        (
+            0x88d8,
+            Base::Sb {
+                offset: imm(1),
+                src: reg(14),
+                base: reg(9),
+            },
+        ),
+        (
+            0x8d3c,
+            Base::Sh {
+                offset: imm(2),
+                src: reg(15),
+                base: reg(10),
+            },
+        ),
+    ];
+    for (half, expected) in forms {
+        let bytes = half.to_le_bytes();
+        assert_eq!(
+            instruction(&bytes),
+            Instruction::I(*expected),
             "{half:#06x}"
         );
+        assert_eq!(decode(&bytes, Extensions::ALL).unwrap().length().bytes(), 2);
     }
 }

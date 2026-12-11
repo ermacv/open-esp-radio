@@ -1,17 +1,12 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+#![expect(
+    clippy::fn_params_excessive_bools,
+    clippy::struct_excessive_bools,
+    reason = "the rows no step rewrites"
 )]
 //! Espressif platform watchdog owners over a chip's typed watchdog registers.
 //!
 //! This platform crate owns hardware reset configuration and finite reset
-//! leases; portable time supplies only the value-based deadline policy.
+//! leases; [`policy`] is the value-based deadline policy.
 //!
 //! The ESP32-S31 and the ESP32-C5 share the watchdog IP: a main watchdog
 //! (MWDT) in each timer group, the RTC watchdog (RWDT) and the super
@@ -68,11 +63,23 @@
 //! ```
 #![no_std]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 #[cfg(test)]
 extern crate std;
 
 pub mod deadline;
+pub mod policy;
 
 #[cfg(test)]
 mod tests;
@@ -579,14 +586,14 @@ impl<R: RtcWatchdogArm> ArmedRtcWatchdog<R> {
     /// A deadline past the clock's range ends the feeding, never the wait.
     pub async fn feed_every(
         mut self,
-        timer: &impl oer_portable_time::Timer,
+        timer: &impl oer_portable_clock::Timer,
         period: oer_portable_time::Duration,
     ) -> ! {
         loop {
             self.feed();
             match timer.deadline_after(period) {
                 Ok(deadline) => timer.wait_until(deadline).await,
-                Err(oer_portable_time::TimeOverflow) => core::future::pending().await,
+                Err(oer_portable_clock::TimeOverflow) => core::future::pending().await,
             }
         }
     }

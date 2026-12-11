@@ -13,10 +13,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
-    fs,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::FileSystem;
 use serde::Deserialize;
 
 use crate::{
@@ -273,6 +273,7 @@ fn invalid(path: &Path, reason: impl std::fmt::Display) -> Error {
 /// Parse files and check local geometry. The caller assigns placement before
 /// validating relationships between layouts with `validate_layout_set`.
 pub(crate) fn parse_layouts(
+    fs: &dyn FileSystem,
     base: &Path,
     relative: &[String],
     loaded_inputs: &mut BTreeMap<PathBuf, String>,
@@ -285,8 +286,8 @@ pub(crate) fn parse_layouts(
             return Err(Error::message(format!("duplicate layout file {path:?}")));
         }
         let path = base.join(path);
-        let input = fs::read_to_string(&path)?;
-        loaded_inputs.insert(path.canonicalize()?, input.clone());
+        let input = crate::read_text(fs, &path)?;
+        loaded_inputs.insert(fs.canonicalize(&path)?, input.clone());
         let file: LayoutFile = toml_edit::de::from_str(&input).map_err(|error| {
             let span = error.span();
             Error::manifest_span("memory layout", &path, error, span)
@@ -905,7 +906,7 @@ fn region_constant(region: &str) -> String {
 }
 
 /// The unsigned type holding `bits` bits.
-fn storage(bits: u32) -> &'static str {
+pub(crate) fn storage(bits: u32) -> &'static str {
     match bits {
         0..=8 => "u8",
         9..=16 => "u16",
@@ -1071,8 +1072,8 @@ fn render_array(output: &mut String, layout: &MemoryLayout) {
     let _ = writeln!(
         output,
         "#[repr(C, align({}))]\n#[derive(bytemuck::Zeroable)]\npub struct {ty} {{ entries: [{element}; {count}] }}\n\
-        const _: () = {{ assert!(core::mem::size_of::<{ty}>() == {});\n\
-        assert!(core::mem::align_of::<{ty}>() == {}); }};\n\
+        const _: () = {{ if core::mem::size_of::<{ty}>() != {} {{ panic!(\"the layout's size is the hardware's\") }}\n\
+        if core::mem::align_of::<{ty}>() != {} {{ panic!(\"the layout's alignment is the hardware's\") }} }};\n\
         impl {ty} {{\n\
         pub const SIZE: usize = {};\n\
         pub const ALIGN: usize = {};\n\
@@ -1125,8 +1126,8 @@ fn render_words(output: &mut String, layout: &MemoryLayout) {
         output,
         "}}\n\n\
          const _: () = {{\n\
-         assert!(core::mem::size_of::<{ty}>() == {});\n\
-         assert!(core::mem::align_of::<{ty}>() == {});\n\
+         if core::mem::size_of::<{ty}>() != {} {{ panic!(\"the layout's size is the hardware's\") }}\n\
+         if core::mem::align_of::<{ty}>() != {} {{ panic!(\"the layout's alignment is the hardware's\") }}\n\
          }};\n",
         layout.size, layout.align
     );
@@ -1348,7 +1349,7 @@ fn render_field(
                 let (parameter, index) = match &field.points_to {
                     Some(target) => (
                         format!("Option<DmaRef<{}>>", camel(target)),
-                        "match value { None => 0, Some(reference) => match ble_word_index(reference.bits()) { Some(index) => index, None => return None } }",
+                        "match value { None => 0, Some(reference) => match ble_word_index(reference.address().get()) { Some(index) => index, None => return None } }",
                     ),
                     None => (
                         "DmaWindowAddress".to_owned(),
@@ -1387,7 +1388,7 @@ fn render_field(
         let (parameter, image) = match &field.points_to {
             Some(target) => (
                 format!("Option<DmaRef<{}>>", camel(target)),
-                "match value { Some(reference) => reference.bits(), None => 0 }",
+                "match value { Some(reference) => reference.address().get(), None => 0 }",
             ),
             None => ("DmaWindowAddress".to_owned(), "value.get()"),
         };
@@ -1462,7 +1463,7 @@ fn render_field(
             output,
             "    /// This value with `{}` set to `VALUE`, checked at compile time.\n\
              pub const fn with_{name}_constant<const VALUE: {field_type}>(self) -> Self {{\n\
-             const {{ assert!(VALUE <= 0x{mask:x}, \"the constant fits the layout field\") }};\n\
+             const {{ if VALUE > 0x{mask:x} {{ panic!(\"the constant fits the layout field\") }} }};\n\
              let value = VALUE;\n\
              Self((self.0 & 0x{keep:x}) | {placed})\n\
              }}\n",
@@ -1539,6 +1540,8 @@ fn render_bytes(output: &mut String, layout: &MemoryLayout) {
             "#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\n\
              pub struct {value}({unit_type});\n\n\
              impl {value} {{\n\
+             /// The all-zero value, the word a range is built from.\n\
+             pub const ZERO: Self = Self(0);\n\n\
              /// The range's little-endian value.\n\
              pub const fn bits(self) -> {unit_type} {{ self.0 }}\n"
         );

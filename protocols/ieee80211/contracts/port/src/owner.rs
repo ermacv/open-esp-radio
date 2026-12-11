@@ -12,14 +12,14 @@
 //! | the receive rules a role may not request, a BSSID the role cannot take | [`SupportedFilter`] of the role, and the station's [`StationReceive`]; an access point's BSSID is its address |
 //! | an unsupported rate | [`PortRate`], checked against the port's channel; a BlockAckReq takes a [`LegacyPortRate`]; a retry plan's stages take checked rates |
 //! | an unsupported power | [`SupportedPower`] |
-//! | a response the frame or rate cannot carry | the buffer's [`TxFrame`] kind: an [`IndividualAddress`] or [`GroupAddress`] receiver, and for no ACK a [`NoAckHeader`] at a [`SupportedNoAck`] rate; the backend writes the QoS Ack Policy from the kind ([`QosControl`]) |
+//! | a response the frame or rate cannot carry | the publication's [`Ppdu`](crate::Ppdu) kind: an [`IndividualAddress`] or [`GroupAddress`] receiver, and for no ACK a [`NoAckHeader`] at a [`SupportedNoAck`] rate; the port writes the QoS Ack Policy from the kind ([`QosControl`]) |
 //! | a busy queue, no free buffer | a transmit ticket and buffers of a class ([`TxBufferClass`](crate::TxBufferClass)), tokens the caller holds; the backend keeps an attempt its queue cannot take yet |
 //! | a duplicate attempt identifier | the ticket, which comes back with the terminal |
 //! | an invalid length | [`MpduLength`] and [`ClassFrame`](crate::ClassFrame) |
 //! | no key slot, an unknown key | a key slot ([`Slot`](oer_protocols_radio_port::Slot) of the interface's own kind) and the installed key token an attempt names |
 //! | an invalid key | [`Ccmp128Key`](oer_protocols_ieee80211_contracts_security::Ccmp128Key), [`GroupKeyId`](oer_protocols_ieee80211_wire::ccmp::GroupKeyId), an [`IndividualAddress`] peer |
 //! | no Block Ack slot, an invalid agreement | a Block Ack slot, [`SupportedBlockAck`] and the agreement token that holds the slot |
-//! | an unsupported EDCA record or BSS color | [`SupportedEdca`], [`BssColor`] |
+//! | an unsupported EDCA record | [`SupportedEdca`] |
 //!
 //! These stay the world's outcomes: a port's
 //! [`DataPort::Fault`](crate::DataPort::Fault), a clock that could not be
@@ -60,31 +60,30 @@
 //! #     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
 //! #         bands: BandSet::GHZ2_4,
-//! #         widths: WidthSet::MHZ20,
+//! #         formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
 //! #         rates: RateSupport {
-//! #             dsss_cck: true,
-//! #             ofdm: true,
+//! #             dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
+//! #             ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
 //! #             ht_max_mcs: HtMcs::new(7),
 //! #             he_max_mcs: HeMcs::new(9),
-//! #             he_max_bandwidth_mhz: 20,
-//! #             he_dcm: false,
-//! #             he_ldpc: false,
+//! #            
+//! #             he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+//! #             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
 //! #             spatial_streams: 1,
 //! #         },
 //! #         services: HardwareServices::FCS,
-//! #         vifs: 2,
 //! #         tx_queues: 4,
 //! #         max_mpdu_length: 2304,
-//! #         tx_power_ceiling_min_dbm: Some(0),
+//! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
 //! #         individual_no_ack: PhyFormatSet::NON_HT,
 //! #         station_receive_filters: ReceiveFilter::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-//! #         rx_block_ack_max_tid: 7,
+//! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
 //! #         rx_block_ack_max_window: 64,
 //! #         rx_amsdu_in_ampdu: true,
 //! #         edca_max_aifsn: 15,
 //! #         edca_max_cw_exponent: 10,
-//! #         edca_max_txop_limit_units_32_us: u16::MAX,
+//! #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 //! #     };
 //! # }
 //! let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
@@ -103,31 +102,30 @@
 //! #     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
 //! #         bands: BandSet::GHZ2_4,
-//! #         widths: WidthSet::MHZ20,
+//! #         formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
 //! #         rates: RateSupport {
-//! #             dsss_cck: true,
-//! #             ofdm: true,
+//! #             dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
+//! #             ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
 //! #             ht_max_mcs: HtMcs::new(7),
 //! #             he_max_mcs: HeMcs::new(9),
-//! #             he_max_bandwidth_mhz: 20,
-//! #             he_dcm: false,
-//! #             he_ldpc: false,
+//! #            
+//! #             he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+//! #             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
 //! #             spatial_streams: 1,
 //! #         },
 //! #         services: HardwareServices::FCS,
-//! #         vifs: 2,
 //! #         tx_queues: 4,
 //! #         max_mpdu_length: 2304,
-//! #         tx_power_ceiling_min_dbm: Some(0),
+//! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
 //! #         individual_no_ack: PhyFormatSet::NON_HT,
 //! #         station_receive_filters: ReceiveFilter::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-//! #         rx_block_ack_max_tid: 7,
+//! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
 //! #         rx_block_ack_max_window: 64,
 //! #         rx_amsdu_in_ampdu: true,
 //! #         edca_max_aifsn: 15,
 //! #         edca_max_cw_exponent: 10,
-//! #         edca_max_txop_limit_units_32_us: u16::MAX,
+//! #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 //! #     };
 //! # }
 //! let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
@@ -147,27 +145,18 @@
 //! ```
 //! # use oer_protocols_ieee80211_contracts_port::{DataPort, PortRate, PhyRate};
 //! # use oer_protocols_ieee80211_wire::phy::LegacyRate;
-//! fn rate<'id, P: DataPort<'id>>(port: &P) -> Option<PortRate<'_, P::Caps>> {
+//! fn rate<'id, P: DataPort<'id>>(port: &P) -> Option<PortRate<'id, P::Caps>> {
 //!     port.rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
 //! }
 //! ```
-//!
-//! ```compile_fail,E0451
-//! # use oer_protocols_ieee80211_contracts_port::BssColor;
-//! let _ = BssColor { color: 64 };
-//! ```
-//!
-//! ```
-//! # use oer_protocols_ieee80211_contracts_port::BssColor;
-//! assert!(BssColor::new(64).is_none());
-//! assert!(BssColor::new(63).is_some());
-//! ```
 
 use core::marker::PhantomData;
-use oer_protocols_ieee80211_wire::address::IndividualAddress;
+use oer_portable_bounded::Index;
+use oer_protocols_ieee802_wire::{Eui48, GroupAddress, IndividualAddress};
 use oer_protocols_ieee80211_wire::frame::{
     FrameControl, MacHeader, QosAckPolicy, QosControl as QosControlField,
 };
+use oer_protocols_ieee80211_wire::qos::Tid;
 
 use crate::EdcaParameterSet;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -241,24 +230,35 @@ impl<K> core::fmt::Debug for SupportedChannel<K> {
     }
 }
 
-/// An interface role, as a type.
-pub trait InterfaceRole: 'static {
-    /// The role.
+/// An interface role, as a type: every right of an interface carries it,
+/// so a right of one interface reaches only its interface's calls. Only
+/// this crate implements it: [`Station`], [`AccessPoint`].
+pub trait InterfaceRole: crate::life::sealed::Sealed + 'static {
+    /// The role: the hardware's selector a port reads from the type.
     const ROLE: VifRole;
+    /// The role's receive rule over the capabilities `K`.
+    type Receive<K>;
 }
 
 /// The station role.
+#[derive(Debug)]
 pub enum Station {}
 
 /// The access-point role.
+#[derive(Debug)]
 pub enum AccessPoint {}
+
+impl crate::life::sealed::Sealed for Station {}
+impl crate::life::sealed::Sealed for AccessPoint {}
 
 impl InterfaceRole for Station {
     const ROLE: VifRole = VifRole::Station;
+    type Receive<K> = StationReceive<K>;
 }
 
 impl InterfaceRole for AccessPoint {
     const ROLE: VifRole = VifRole::AccessPoint;
+    type Receive<K> = crate::AccessPointReceive<K>;
 }
 
 /// Receive rules an interface of role `R` may request of `K`.
@@ -303,11 +303,10 @@ impl<K, R> core::fmt::Debug for SupportedFilter<K, R> {
     }
 }
 
-/// What a station receives: nothing, other BSSs' management only (outside
-/// a BSS), or a BSS with its rules.
+/// What a station receives while its rule is set: other BSSs' management
+/// only (outside a BSS), or a BSS with its rules. Receiving nothing is the
+/// rule's right off ([`ReceiveOff`](crate::ReceiveOff)), no value.
 pub enum StationReceive<K> {
-    /// Deliver no station frames.
-    Off,
     /// Deliver beacons and Probe Responses from every BSS for scanning.
     OtherBssManagement,
     /// Apply the station's receive rules within the named BSS.
@@ -340,7 +339,7 @@ impl<K: Ieee80211Capabilities> SupportedPower<K> {
     pub const fn new(power: TxPower) -> Option<Self> {
         let supported = match (power, K::CAPS.tx_power_ceiling_min_dbm) {
             (TxPower::Calibrated, _) => true,
-            (TxPower::MaxDbm(dbm), Some(lowest)) => dbm >= lowest,
+            (TxPower::MaxDbm(dbm), Some(lowest)) => dbm.get() >= lowest.get(),
             (TxPower::MaxDbm(_), None) => false,
         };
         if supported {
@@ -381,13 +380,19 @@ const MIN_MPDU: u16 = 10;
 impl<K: Ieee80211Capabilities> MpduLength<K> {
     /// `len`, when it is an MPDU's length `K` buffers.
     pub const fn new(len: usize) -> Option<Self> {
-        if len >= MIN_MPDU as usize && len <= K::CAPS.max_mpdu_length as usize {
-            Some(Self {
-                len: len as u16,
-                brand: PhantomData,
-            })
-        } else {
-            None
+        match Index::<{ 1 << 16 }>::new(len) {
+            Ok(octets) => {
+                let octets = octets.to_u16();
+                if octets >= MIN_MPDU && octets <= K::CAPS.max_mpdu_length {
+                    Some(Self {
+                        len: octets,
+                        brand: PhantomData,
+                    })
+                } else {
+                    None
+                }
+            }
+            Err(_) => None,
         }
     }
 
@@ -403,7 +408,7 @@ pub struct SupportedBlockAck<K> {
     peer: IndividualAddress,
     tid: Tid,
     start_sequence: SequenceNumber,
-    window: u16,
+    window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow,
     brand: PhantomData<fn() -> K>,
 }
 
@@ -414,11 +419,10 @@ impl<K: Ieee80211Capabilities> SupportedBlockAck<K> {
         peer: IndividualAddress,
         tid: Tid,
         start_sequence: SequenceNumber,
-        window: u16,
+        window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow,
     ) -> Option<Self> {
-        if tid.get() <= K::CAPS.rx_block_ack_max_tid
-            && window >= 1
-            && window <= K::CAPS.rx_block_ack_max_window
+        if tid.get() <= K::CAPS.rx_block_ack_max_tid.get()
+            && window.get() <= K::CAPS.rx_block_ack_max_window
         {
             Some(Self {
                 peer,
@@ -433,7 +437,14 @@ impl<K: Ieee80211Capabilities> SupportedBlockAck<K> {
     }
 
     /// The originator, the TID, the starting sequence and the window.
-    pub const fn get(&self) -> (IndividualAddress, Tid, SequenceNumber, u16) {
+    pub const fn get(
+        &self,
+    ) -> (
+        IndividualAddress,
+        Tid,
+        SequenceNumber,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow,
+    ) {
         (self.peer, self.tid, self.start_sequence, self.window)
     }
 }
@@ -481,7 +492,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
             let record = parameters.access_category(category);
             record.wmm.aifsn.get() <= K::CAPS.edca_max_aifsn
                 && record.wmm.ecw_max.get() <= K::CAPS.edca_max_cw_exponent
-                && record.wmm.txop_limit_units_32_us <= K::CAPS.edca_max_txop_limit_units_32_us
+                && record.wmm.txop_limit.units() <= K::CAPS.edca_max_txop_limit.units()
                 && record.msdu_lifetime.as_micros()
                     <= EdcaParameterSet::DEFAULT_MSDU_LIFETIME.as_micros()
                 && record.wmm.ecw_min.get() <= record.wmm.ecw_max.get()
@@ -502,31 +513,6 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// The parameter set.
     pub const fn get(&self) -> EdcaParameterSet {
         self.parameters
-    }
-}
-
-/// The color of an HE BSS, 0-63.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BssColor {
-    color: u8,
-}
-
-impl BssColor {
-    /// Color zero: no BSS color.
-    pub const ZERO: Self = Self { color: 0 };
-
-    /// `color`, when it is a BSS color.
-    pub const fn new(color: u8) -> Option<Self> {
-        if color <= 63 {
-            Some(Self { color })
-        } else {
-            None
-        }
-    }
-
-    /// The color.
-    pub const fn get(self) -> u8 {
-        self.color
     }
 }
 
@@ -601,53 +587,37 @@ impl<'t, K: Ieee80211Capabilities> PortRate<'t, K> {
     }
 }
 
-/// The receiver of a group frame: its address has the group bit set.
+/// Whether a QoS data frame ends the current service period: its EOSP
+/// subfield (IEEE 802.11-2020, 9.2.4.5.3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct GroupAddress([u8; 6]);
-
-impl GroupAddress {
-    /// `address`, when its group bit is set.
-    pub const fn new(address: [u8; 6]) -> Option<Self> {
-        if address[0] & 1 == 1 {
-            Some(Self(address))
-        } else {
-            None
-        }
-    }
-
-    /// The address.
-    pub const fn get(self) -> [u8; 6] {
-        self.0
-    }
+pub enum ServicePeriod {
+    /// The service period goes on.
+    Continues,
+    /// This frame ends it.
+    Ends,
 }
 
-/// A traffic identifier, 0 to 15.
+/// What a QoS data frame's body carries: its A-MSDU Present subfield
+/// (IEEE 802.11-2020, 9.2.4.5.9).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Tid(u8);
-
-impl Tid {
-    /// `tid`, when it is at most 15.
-    pub const fn new(tid: u8) -> Option<Self> {
-        if tid <= 15 { Some(Self(tid)) } else { None }
-    }
-
-    /// The identifier.
-    pub const fn get(self) -> u8 {
-        self.0
-    }
+pub enum QosBody {
+    /// One MSDU.
+    Msdu,
+    /// An A-MSDU.
+    Amsdu,
 }
 
 /// The QoS Control field of a QoS data frame, but its Ack Policy: the
-/// backend writes that from the frame's response
-/// (its [`TxFrame`] kind), the one source of it.
+/// port writes that from the frame's response
+/// (its [`Ppdu`](crate::Ppdu) kind), the one source of it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QosControl {
     /// The traffic identifier of this QoS data frame.
     pub tid: Tid,
     /// Whether this frame ends the current service period.
-    pub end_of_service_period: bool,
-    /// Whether the body carries an A-MSDU.
-    pub amsdu_present: bool,
+    pub service_period: ServicePeriod,
+    /// What the body carries.
+    pub body: QosBody,
     /// The field's high octet (TXOP limit, queue size or mesh control).
     pub high: u8,
 }
@@ -655,21 +625,25 @@ pub struct QosControl {
 impl QosControl {
     /// The field, with the policy derived from its checked response header.
     pub const fn field(self, policy: QosAckPolicy) -> QosControlField {
-        QosControlField::new(
-            oer_portable_wire::U8::from_low_bits(self.tid.get()),
-            self.end_of_service_period,
-            policy,
-            self.amsdu_present,
-            self.high,
-        )
+        QosControlField::new(self.tid, policy, self.high)
+            .with_eosp(matches!(self.service_period, ServicePeriod::Ends))
+            .with_amsdu(matches!(self.body, QosBody::Amsdu))
     }
 
     /// The values of a received field; its Ack Policy is the response's.
     pub const fn from_field(field: QosControlField) -> Self {
         Self {
-            tid: Tid(field.tid().get()),
-            end_of_service_period: field.eosp(),
-            amsdu_present: field.amsdu(),
+            tid: field.tid(),
+            service_period: if field.eosp() {
+                ServicePeriod::Ends
+            } else {
+                ServicePeriod::Continues
+            },
+            body: if field.amsdu() {
+                QosBody::Amsdu
+            } else {
+                QosBody::Msdu
+            },
             high: field.upper(),
         }
     }
@@ -683,8 +657,8 @@ impl QosControl {
 /// Only preparation derives Protected from the operation's protection:
 ///
 /// ```compile_fail,E0624
+/// use oer_protocols_ieee802_wire::IndividualAddress;
 /// use oer_protocols_ieee80211_contracts_port::HeaderSpec;
-/// use oer_protocols_ieee80211_wire::address::IndividualAddress;
 /// fn flag(header: HeaderSpec<IndividualAddress>) {
 ///     let _header = header.with_protection(false);
 /// }
@@ -694,8 +668,8 @@ impl QosControl {
 /// supplies Protected from `TxProtection` when constructing a fresh MPDU.
 ///
 /// ```
-/// use oer_protocols_ieee80211_contracts_port::{AckHeader, LayoutError, ResponseHeader};
-/// fn encode(header: AckHeader, out: &mut [u8]) -> Result<usize, LayoutError> {
+/// use oer_protocols_ieee80211_contracts_port::{AckHeader, ResponseHeader, StorageTooShort};
+/// fn encode(header: AckHeader, out: &mut [u8]) -> Result<usize, StorageTooShort> {
 ///     header.encode(out)
 /// }
 /// ```
@@ -721,18 +695,18 @@ pub struct HeaderSpec<A> {
 /// [`GroupAddress`].
 pub trait ReceiverAddress: Copy {
     /// The address.
-    fn address(self) -> [u8; 6];
+    fn address(self) -> Eui48;
 }
 
 impl ReceiverAddress for IndividualAddress {
-    fn address(self) -> [u8; 6] {
+    fn address(self) -> Eui48 {
         self.get()
     }
 }
 
 impl ReceiverAddress for GroupAddress {
-    fn address(self) -> [u8; 6] {
-        self.0
+    fn address(self) -> Eui48 {
+        self.get()
     }
 }
 
@@ -748,57 +722,17 @@ impl<A: ReceiverAddress> HeaderSpec<A> {
     pub const fn receiver(&self) -> A {
         self.receiver
     }
-    /// Derive the Protected bit from the preparation's sole protection value.
-    pub(crate) fn with_protection(mut self, protection: crate::MpduProtection) -> Self {
-        self.header = self
-            .header
-            .with_protected(matches!(protection, crate::MpduProtection::Ccmp));
-        self
-    }
-    /// The header, when its fields agree with its Frame Control.
-    #[allow(clippy::too_many_arguments, reason = "the fields of a MAC header")]
-    pub fn new(
-        frame_control: FrameControl,
-        duration: u16,
-        receiver: A,
-        transmitter: [u8; 6],
-        address3: [u8; 6],
-        sequence_control: u16,
-        address4: Option<[u8; 6]>,
-        qos: Option<QosControl>,
-        ht_control: Option<[u8; 4]>,
-    ) -> Option<Self> {
-        let header = MacHeader::new(
-            frame_control,
-            duration,
-            receiver.address(),
-            transmitter,
-            address3,
-            sequence_control,
-            address4,
-            qos.map(|qos| qos.field(QosAckPolicy::Normal)),
-            ht_control,
-        )?;
-        Some(Self { header, receiver })
-    }
-
     /// The decoded header of a data or management frame, checking its
-    /// receiver's kind. Its QoS Control keeps no Ack Policy.
+    /// receiver's kind. Its QoS Control keeps no Ack Policy: the response's
+    /// header writes its own ([`ResponseHeader::encode`]).
     pub fn from_mac_header(
         header: MacHeader,
-        receiver: impl FnOnce([u8; 6]) -> Option<A>,
+        receiver: impl FnOnce(Eui48) -> Option<A>,
     ) -> Option<Self> {
-        Self::new(
-            header.control(),
-            header.duration(),
-            receiver(header.address1())?,
-            header.address2(),
-            header.address3(),
-            header.sequence_control(),
-            header.address4(),
-            header.qos().map(QosControl::from_field),
-            header.ht_control(),
-        )
+        let receiver = receiver(header.address1())?;
+        let header =
+            header.map_qos(|field| QosControl::from_field(field).field(QosAckPolicy::Normal));
+        Some(Self { header, receiver })
     }
 
     /// The header's length in octets.
@@ -818,6 +752,14 @@ impl<A: ReceiverAddress> HeaderSpec<A> {
 #[derive(Debug)]
 pub struct SupportedNoAck<'p, K>(PortRate<'p, K>);
 
+impl<K> Clone for SupportedNoAck<'_, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for SupportedNoAck<'_, K> {}
+
 impl<'p, K> SupportedNoAck<'p, K> {
     /// The rate.
     pub const fn rate(&self) -> &PortRate<'p, K> {
@@ -829,6 +771,14 @@ impl<'p, K> SupportedNoAck<'p, K> {
 /// [`PortRate::legacy`] checks it.
 #[derive(Debug)]
 pub struct LegacyPortRate<'p, K>(PortRate<'p, K>);
+
+impl<K> Clone for LegacyPortRate<'_, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for LegacyPortRate<'_, K> {}
 
 impl<'p, K> LegacyPortRate<'p, K> {
     /// The rate.
@@ -853,10 +803,6 @@ impl AckHeader {
     pub const fn header(&self) -> &HeaderSpec<IndividualAddress> {
         &self.0
     }
-
-    pub(crate) fn with_protection(self, protection: crate::MpduProtection) -> Self {
-        Self(self.0.with_protection(protection))
-    }
 }
 
 /// The header of an individual frame that solicits no ACK: one that says
@@ -877,11 +823,12 @@ impl NoAckHeader {
     pub const fn header(&self) -> &HeaderSpec<IndividualAddress> {
         &self.0
     }
-
-    pub(crate) fn with_protection(self, protection: crate::MpduProtection) -> Self {
-        Self(self.0.with_protection(protection))
-    }
 }
+
+/// The storage given to an encoding cannot hold the header; nothing was
+/// written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StorageTooShort;
 
 mod response_header {
     pub trait Sealed {}
@@ -901,8 +848,8 @@ mod response_header {
 /// An individual header must have a checked response kind:
 ///
 /// ```compile_fail,E0599
+/// use oer_protocols_ieee802_wire::IndividualAddress;
 /// use oer_protocols_ieee80211_contracts_port::{HeaderSpec, ResponseHeader};
-/// use oer_protocols_ieee80211_wire::address::IndividualAddress;
 /// fn raw(header: HeaderSpec<IndividualAddress>, out: &mut [u8]) {
 ///     let _ = header.encode(out);
 /// }
@@ -911,12 +858,13 @@ mod response_header {
 /// Each accepted header type carries its own response policy:
 ///
 /// ```
+/// use oer_protocols_ieee802_wire::GroupAddress;
 /// use oer_protocols_ieee80211_contracts_port::{
-///     AckHeader, GroupAddress, HeaderSpec, LayoutError, NoAckHeader, ResponseHeader,
+///     AckHeader, HeaderSpec, NoAckHeader, ResponseHeader, StorageTooShort,
 /// };
 /// fn typed(
 ///     ack: AckHeader, no_ack: NoAckHeader, group: HeaderSpec<GroupAddress>, out: &mut [u8],
-/// ) -> Result<(), LayoutError> {
+/// ) -> Result<(), StorageTooShort> {
 ///     ack.encode(out)?;
 ///     no_ack.encode(out)?;
 ///     group.encode(out)?;
@@ -934,20 +882,15 @@ pub trait ResponseHeader: response_header::Sealed {
     /// Write the header, with the Ack Policy of its response, at the start
     /// of `out` and return its length. A shorter `out` is refused before
     /// any octet is written.
-    fn encode(self, out: &mut [u8]) -> Result<usize, crate::LayoutError>
+    fn encode(self, out: &mut [u8]) -> Result<usize, StorageTooShort>
     where
         Self: Sized,
     {
-        let header = self.into_header().header;
-        let header = match header.qos() {
-            Some(qos) => header
-                .with_qos(qos.with_ack_policy(Self::ACK_POLICY.field()))
-                .unwrap_or(header),
-            None => header,
-        };
-        header
-            .encode(out)
-            .map_err(|_| crate::LayoutError::StorageTooShort)
+        let header = self
+            .into_header()
+            .header
+            .map_qos(|qos| qos.with_ack_policy(Self::ACK_POLICY.field()));
+        header.encode(out).map_err(|_| StorageTooShort)
     }
 }
 
@@ -973,62 +916,6 @@ impl ResponseHeader for HeaderSpec<GroupAddress> {
     const ACK_POLICY: QosAckPolicy = QosAckPolicy::NoAck;
     fn into_header(self) -> HeaderSpec<Self::Address> {
         self
-    }
-}
-
-/// What a buffer request describes: the frame's kind, its header and its
-/// rate, from which its response follows. Only the kinds the hardware
-/// sends exist, so a frame and its response never disagree.
-#[derive(Debug)]
-pub enum TxFrame<'p, K> {
-    /// An individual data or management frame, which solicits an ACK.
-    Individual {
-        /// Checked acknowledged header and complete MPDU length.
-        frame: SizedFrame<AckHeader, K>,
-        /// The port-bound rates and retry budget of this attempt.
-        plan: crate::RetryPlan<PortRate<'p, K>>,
-    },
-    /// An individual frame that solicits no ACK and says so, at a rate that
-    /// carries one without it.
-    IndividualNoAck {
-        /// Checked unacknowledged header and complete MPDU length.
-        frame: SizedFrame<NoAckHeader, K>,
-        /// A port-bound rate that supports individual No Ack frames.
-        rate: SupportedNoAck<'p, K>,
-    },
-    /// A group data or management frame, which solicits no response.
-    Group {
-        /// Checked group receiver, header and complete MPDU length.
-        frame: SizedFrame<HeaderSpec<GroupAddress>, K>,
-        /// The port-bound rate of this group transmission.
-        rate: PortRate<'p, K>,
-    },
-    /// A BlockAckReq, which solicits a BlockAck, at a non-HT rate.
-    BlockAckRequest {
-        /// The peer asked to return its Block Ack state.
-        receiver: IndividualAddress,
-        /// The address of the requesting transmitter.
-        transmitter: [u8; 6],
-        /// The traffic identifier of the Block Ack agreement.
-        tid: Tid,
-        /// The first sequence number requested in the Block Ack window.
-        starting_sequence: SequenceNumber,
-        /// The non-HT rates and retry budget of the request.
-        plan: crate::RetryPlan<LegacyPortRate<'p, K>>,
-    },
-}
-
-impl<K> TxFrame<'_, K> {
-    /// The MPDU's length without its FCS: the length its buffer holds.
-    pub const fn mpdu_len(&self) -> usize {
-        match self {
-            Self::Individual { frame, .. } => frame.len.len as usize,
-            Self::IndividualNoAck { frame, .. } => frame.len.len as usize,
-            Self::Group { frame, .. } => frame.len.len as usize,
-            Self::BlockAckRequest { .. } => {
-                oer_protocols_ieee80211_wire::block_ack::BLOCK_ACK_REQUEST_LEN
-            }
-        }
     }
 }
 
@@ -1095,7 +982,7 @@ impl<H: FrameHeader, K: Ieee80211Capabilities> SizedFrame<H, K> {
 
 mod extensions;
 
-pub use extensions::{AmpduRate, MpduStartSpacing};
+pub use extensions::AmpduRate;
 
 #[cfg(test)]
 mod tests;

@@ -6,6 +6,7 @@
 //! owners are generic over where the parts live ([`MacPlacement`]): the chip
 //! by default, or host memory in a test, which runs the same operations.
 
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     instances,
     modem_pwr::{
@@ -35,7 +36,8 @@ use oer_chips_esp32s31_pac::{
         WifiMacTxrxPrefix, WifiMacTxrxSuffix,
     },
 };
-use oer_portable_mmio::{Bits, Fixed, Index, Placement};
+use oer_portable_bounded::Index;
+use oer_portable_mmio::{Fixed, Placement};
 
 pub use values::*;
 
@@ -118,7 +120,8 @@ macro_rules! mac_blocks {
             pub(crate) interface_address: std::vec::Vec<u32>,
             pub(crate) local_time: std::vec::Vec<u32>,
             pub(crate) rx_dma: std::vec::Vec<u32>,
-            pub(crate) interrupt: std::vec::Vec<u32>,
+            pub(crate) interrupt_enable: std::vec::Vec<u32>,
+            pub(crate) interrupt_events: std::vec::Vec<u32>,
             pub(crate) power_interrupt: std::vec::Vec<u32>,
         }
 
@@ -131,7 +134,8 @@ macro_rules! mac_blocks {
                     interface_address: host_words(instances::wifi_mac::SIZE, fill),
                     local_time: host_words(instances::modem_pwr::SIZE, fill),
                     rx_dma: host_words(instances::wifi_mac::SIZE, fill),
-                    interrupt: host_words(instances::wifi_mac::SIZE, fill),
+                    interrupt_enable: host_words(instances::wifi_mac::SIZE, fill),
+                    interrupt_events: host_words(instances::wifi_mac::SIZE, fill),
                     power_interrupt: host_words(instances::modem_pwr::SIZE, fill),
                 }
             }
@@ -144,7 +148,8 @@ macro_rules! mac_blocks {
                 host_changes("interface_address", &self.interface_address, &after.interface_address, &mut changes);
                 host_changes("local_time", &self.local_time, &after.local_time, &mut changes);
                 host_changes("rx_dma", &self.rx_dma, &after.rx_dma, &mut changes);
-                host_changes("interrupt", &self.interrupt, &after.interrupt, &mut changes);
+                host_changes("interrupt_enable", &self.interrupt_enable, &after.interrupt_enable, &mut changes);
+                host_changes("interrupt_events", &self.interrupt_events, &after.interrupt_events, &mut changes);
                 host_changes("power_interrupt", &self.power_interrupt, &after.power_interrupt, &mut changes);
                 changes
             }
@@ -168,8 +173,16 @@ macro_rules! mac_blocks {
                         dma: WifiMacRxDma::host(&mut self.rx_dma)
                             .expect("the part's host words"),
                     },
-                    mac_interrupt: MacInterruptRegisters::new(
-                        oer_chips_esp32s31_pac::wifi_mac::WifiMacInterrupt::host(&mut self.interrupt)
+                    mac_interrupt_enable: MacInterruptEnableRegisters::new(
+                        oer_chips_esp32s31_pac::wifi_mac::WifiMacInterruptEnable::host(
+                            &mut self.interrupt_enable,
+                        )
+                            .expect("the part's host words"),
+                    ),
+                    mac_interrupt_events: MacInterruptEventRegisters::new(
+                        oer_chips_esp32s31_pac::wifi_mac::WifiMacInterruptEvents::host(
+                            &mut self.interrupt_events,
+                        )
                             .expect("the part's host words"),
                     ),
                     power_interrupt: MacPowerInterruptRegisters::new(
@@ -261,7 +274,8 @@ fn host_changes(
 pub(crate) struct HostOwners<'a> {
     pub(crate) registers: WifiRadioRegisters<HostMemory<'a>>,
     pub(crate) rx_dma: WifiRxDmaRegisters<HostMemory<'a>>,
-    pub(crate) mac_interrupt: MacInterruptRegisters<HostMemory<'a>>,
+    pub(crate) mac_interrupt_enable: MacInterruptEnableRegisters<HostMemory<'a>>,
+    pub(crate) mac_interrupt_events: MacInterruptEventRegisters<HostMemory<'a>>,
     pub(crate) power_interrupt: MacPowerInterruptRegisters<HostMemory<'a>>,
 }
 
@@ -283,7 +297,7 @@ impl<P: Placement> Copy for MacLocalTime<P> {}
 
 impl MacLocalTime {
     /// Take the counter's read from its partition. This performs no MMIO.
-    pub fn new(partition: MacLocalTimePeripherals) -> Self {
+    pub(crate) fn new(partition: MacLocalTimePeripherals) -> Self {
         let MacLocalTimePeripherals {
             wifi_mac_local_time,
         } = partition;
@@ -295,6 +309,18 @@ impl MacLocalTime {
 impl<'a> MacLocalTime<oer_portable_mmio::Host<'a>> {
     pub(crate) fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
         WifiMacLocalTime::host(words).map(Self)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a, H: oer_portable_mmio::hook::Hook> MacLocalTime<oer_portable_mmio::hook::Hooked<'a, H>> {
+    /// The counter's read over `memory` of a test's hook.
+    pub(crate) fn hooked(
+        hook: &'a H,
+        memory: H::Memory,
+    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+        oer_portable_mmio::Block::hooked(hook, memory)
+            .map(|block| Self(WifiMacLocalTime::new(block)))
     }
 }
 
@@ -339,7 +365,7 @@ pub struct WifiMacPartition {
 impl WifiMacPartition {
     /// Take the partitions of `oer_chips_esp32s31_pac::take()`. This performs no
     /// MMIO.
-    pub fn new(
+    pub(crate) fn new(
         mac: WifiMacPeripherals,
         interface: WifiMacInterfacePeripherals,
         local_time: MacLocalTime,
@@ -354,11 +380,6 @@ impl WifiMacPartition {
     /// The MAC local-time read this partition holds a copy of.
     pub const fn mac_local_time(&self) -> MacLocalTime {
         self.local_time
-    }
-
-    /// Return the partitions. This performs no MMIO.
-    pub fn into_partitions(self) -> (WifiMacPeripherals, WifiMacInterfacePeripherals) {
-        (self.mac, self.interface)
     }
 }
 
@@ -416,17 +437,10 @@ pub struct WifiRxDmaRegisters<M: MacPlacement = Chip> {
 
 impl WifiRxDmaRegisters {
     /// Take the walker's registers. This performs no MMIO.
-    pub fn new(partition: WifiRxDmaPeripherals) -> Self {
+    pub(crate) fn new(partition: WifiRxDmaPeripherals) -> Self {
         let WifiRxDmaPeripherals { wifi_mac_rx_dma } = partition;
         Self {
             dma: wifi_mac_rx_dma,
-        }
-    }
-
-    /// Return the walker's registers. This performs no MMIO.
-    pub fn into_partition(self) -> WifiRxDmaPeripherals {
-        WifiRxDmaPeripherals {
-            wifi_mac_rx_dma: self.dma,
         }
     }
 }
@@ -438,19 +452,23 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     }
 }
 
-/// The Wi-Fi MAC's two interrupt banks, as the root hands them out.
-///
-/// Each bank's enable, status and clear words belong to the one radio
-/// interrupt handler that the image's interrupt table binds them to.
+/// The Wi-Fi MAC's interrupt banks, as the root hands them out: the MAC
+/// bank's enable word and its events, and the WDEVPWR bank.
 pub(crate) fn interrupt_banks(
     partition: WifiInterruptPeripherals,
-) -> (MacInterruptRegisters, MacPowerInterruptRegisters) {
+) -> (
+    MacInterruptEnableRegisters,
+    MacInterruptEventRegisters,
+    MacPowerInterruptRegisters,
+) {
     let WifiInterruptPeripherals {
-        wifi_mac_interrupt,
+        wifi_mac_interrupt_enable,
+        wifi_mac_interrupt_events,
         wifi_mac_power_interrupt,
     } = partition;
     (
-        MacInterruptRegisters::new(wifi_mac_interrupt),
+        MacInterruptEnableRegisters::new(wifi_mac_interrupt_enable),
+        MacInterruptEventRegisters::new(wifi_mac_interrupt_events),
         MacPowerInterruptRegisters::new(wifi_mac_power_interrupt),
     )
 }
@@ -459,17 +477,6 @@ pub(crate) fn interrupt_banks(
 /// physical bank `3 - q` of the queue-control and queue-vector arrays.
 pub(crate) const ORDINARY_QUEUE_COUNT: u8 =
     oer_chips_esp32s31_pac::wifi_mac::control_n::COUNT as u8;
-
-/// The physical bank of ordinary logical queue `queue`, if it is one.
-pub(crate) const fn ordinary_bank(queue: u8) -> Option<Index<4>> {
-    match queue {
-        0 => Some(Index::constant::<3>()),
-        1 => Some(Index::constant::<2>()),
-        2 => Some(Index::constant::<1>()),
-        3 => Some(Index::constant::<0>()),
-        _ => None,
-    }
-}
 
 /// Element `position` of an `N`-element register array; `position` is below
 /// `N` by its caller's loop or table.
@@ -480,20 +487,23 @@ pub(crate) const fn element<const N: usize>(position: usize) -> Index<N> {
     }
 }
 
-/// The low `WIDTH` bits of `value`, for a value already bounded to them.
-pub(crate) const fn bits<const WIDTH: u32>(value: u32) -> Bits<WIDTH> {
-    Bits::truncate(value)
-}
-
 /// A field of at most eight bits, as the byte it holds.
 pub(crate) const fn byte<const WIDTH: u32>(value: Bits<WIDTH>) -> u8 {
-    const { assert!(WIDTH <= 8, "the field fits a byte") };
+    const {
+        if WIDTH > 8 {
+            panic!("the field fits a byte")
+        }
+    };
     value.get().to_le_bytes()[0]
 }
 
 /// A field of at most sixteen bits, as the halfword it holds.
 pub(crate) const fn halfword<const WIDTH: u32>(value: Bits<WIDTH>) -> u16 {
-    const { assert!(WIDTH <= 16, "the field fits a halfword") };
+    const {
+        if WIDTH > 16 {
+            panic!("the field fits a halfword")
+        }
+    };
     let [low, high, _, _] = value.get().to_le_bytes();
     u16::from_le_bytes([low, high])
 }
@@ -520,56 +530,47 @@ pub mod tsf;
 pub mod tx;
 pub mod txrx_init;
 
-pub use block_ack::{
-    ExtraSoftApRxBlockAckEntrySnapshot, InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot,
-    TxBlockAckDiagnosticSnapshot, TxBlockAckPayload,
-};
+pub use block_ack::{InternalTxBlockAckSnapshot, RxBlockAckEntrySnapshot, TxBlockAckPayload};
 pub use coex::init::MacCoexPrioritySnapshot;
-pub use crypto::{MacCcmpKeyIdentity, MacKeyInstallOutcome, MacSppMode};
+pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
 pub use hal_init_tail::MacRtcCalibration;
 pub use he::{
-    beamforming::{
-        MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError, MacHeErSuAckRateProfile,
-    },
+    beamforming::{MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError},
     init_suffix::{MAC_MINIMUM_TX_POWER_DBM, MacHeTxMpduLengthLink},
     ofdma::{
-        MacBeamformingAverageSnr, MacHeBeamformingConfigurationSnapshot,
-        MacHeBeamformingDiagnostics, MacHeBufferStatusSnapshot, MacHeCustomReceiveType,
-        MacHeEdcaQueueConfiguration, MacHeMuEdcaTimerSnapshot, MacHeQueueSchedulingSnapshot,
-        MacHeReceiveConfigurationSnapshot, MacHeRxPowerSaveSnapshot, MacHeTbLinkReservation,
-        MacHeTbProgramError, MacHeTbTidLimit, MacHeTid, MacHeTriggerQueueConfiguration,
-        MacHeTriggerRxDiagnostics, MacHeTriggerTxQueueSnapshot,
+        MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
+        MacHeTriggerTxQueueSnapshot,
     },
-    peer::{MacHe20Association, MacHe20PeerConfig},
+    peer::{MacHeAssociation, MacHePeerConfig},
     tb::{MacHeTbStatistics, MacHeTbTxDiagnostics},
 };
 pub use interrupt::{
-    ConnectedStaWithoutPowerSavePrepared, MacInterruptEnableState, MacInterruptEvents,
-    MacInterruptObservation, MacInterruptRawSnapshot, MacInterruptRegisters, MacInterruptSnapshot,
-    MacOpaqueInterruptEnables, MacPowerInterruptObservation, MacPowerInterruptRegisters,
-    MacPowerInterruptSnapshot, MacRxInterrupts,
+    ConnectedStaWithoutPowerSavePrepared, MacInterruptCause, MacInterruptEnableRegisters,
+    MacInterruptEventRegisters, MacInterruptEvents, MacInterruptObservation,
+    MacInterruptRawSnapshot, MacInterruptSeen, MacInterruptSeenSet, MacInterruptSideEvent,
+    MacInterruptSnapshot, MacPowerInterruptCause, MacPowerInterruptObservation,
+    MacPowerInterruptRegisters, MacPowerInterruptSnapshot, MacRxInterrupts, MacRxLane,
 };
 pub use rx::{
-    dma::{MacRxDmaSnapshot, MacRxNextDescriptorObservation},
-    policy::{
-        MacApReceivePolicySnapshot, MacRoleReceivePolicy, MacStaApReceivePlan, MacStaPolicyMode,
-        MacStaReceivePolicySnapshot,
-    },
+    dma::MacRxNextDescriptorObservation,
+    policy::{MacRoleReceivePolicy, MacStaApReceivePlan, MacStaPolicyMode},
     statistics::{
-        MacHeColorCollisionSnapshot, MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta,
-        MacRxHangStatistics, MacRxHangStatisticsDelta, MacRxPrimaryStatistics,
-        MacRxPrimaryStatisticsDelta, MacRxStatisticsSnapshot,
+        MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta, MacRxHangStatistics,
+        MacRxHangStatisticsDelta, MacRxPrimaryStatistics, MacRxPrimaryStatisticsDelta,
+        MacRxStatisticsSnapshot,
     },
 };
 pub use tsf::StaTbttSchedule;
 pub use tx::{
-    MacHeFecCoding, MacHeGuardIntervalAndLtf, MacHeMcs, MacHeRate, MacHeTxFormat,
-    MacHeTxParameters, MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtChannelWidth,
-    MacHtGuardInterval, MacHtMcs, MacHtProtectionSpacing, MacHtRate, MacHtTxFormat,
-    MacHtTxParameters, MacHtTxProgram, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,
-    MacLegacyTxResponse, MacOrdinaryTxQueueSnapshot, MacTxAbortCause, MacTxCompletionObservation,
-    MacTxControlFrame, MacTxDetachOutcome, MacTxDetachReason, MacTxPrepareFault,
-    MacTxPrepareRefused, MacTxProtection, MacTxPtiProgram, MacTxQueueDetached,
+    MAC_TX_ABORT_SETTLE, MAC_TX_TIMEOUT_MAX, MacDsssPreamble, MacHeFecCoding, MacHeMcs, MacHeRate,
+    MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtAmpduCompletionObservation,
+    MacHtChannelWidth, MacHtGuardInterval, MacHtMcs, MacHtProtectionSpacing, MacHtRate,
+    MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyRate, MacLegacyTxParameters,
+    MacLegacyTxProgram, MacLegacyTxResponse, MacOrdinaryTxQueueSnapshot, MacTxAbortCause,
+    MacTxAbortOutcome, MacTxCompletionObservation, MacTxControlFrame, MacTxDetachOutcome,
+    MacTxDetachReason, MacTxFlow, MacTxPrepareFault, MacTxPrepareRefused, MacTxProtection,
+    MacTxPtiProgram, MacTxQueueAborted, MacTxQueueDetached, MacTxQueueOwnership, MacTxQueuePending,
+    MacTxQueueReleased,
     power_init::{
         MAC_TX_POWER_RATE_COUNT, MacPartialRuPowerSelector, MacTxPowerIndex, MacTxPowerPair,
         MacTxPowerTable,

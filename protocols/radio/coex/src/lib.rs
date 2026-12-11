@@ -1,16 +1,14 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 
 //! The vocabulary every radio protocol and backend shares for one RF path.
@@ -30,20 +28,13 @@
 //! priority in hardware and gives software no acknowledgement. This crate
 //! therefore defines no grant outcome.
 
-/// A radio protocol that shares the powered radio and its RF path.
+/// A radio protocol that shares the powered radio and its RF path: the
+/// coexistence arbiter's name of a member that exists. A second radio adds
+/// its variant with its member.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RadioClient {
     /// IEEE 802.11.
     Wifi,
-    /// Bluetooth LE.
-    Bluetooth,
-    /// IEEE 802.15.4.
-    Ieee802154,
-}
-
-impl RadioClient {
-    /// Every client, in declaration order.
-    pub const ALL: [Self; 3] = [Self::Wifi, Self::Bluetooth, Self::Ieee802154];
 }
 
 /// How an operation is served on the shared antenna.
@@ -67,20 +58,4 @@ pub trait Operation: Copy {
 
     /// How the operation is served on the shared antenna.
     fn class(&self) -> AirClass;
-}
-
-#[cfg(test)]
-#[allow(
-    clippy::disallowed_macros,
-    reason = "tests assert the radio vocabulary"
-)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_client_is_listed_once() {
-        for (index, client) in RadioClient::ALL.iter().enumerate() {
-            assert!(!RadioClient::ALL[index + 1..].contains(client));
-        }
-    }
 }

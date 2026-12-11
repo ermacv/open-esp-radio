@@ -1,7 +1,8 @@
 use super::*;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
-use oer_protocols_ieee80211_core_security_rsn::sae::SaePasswordElement;
+use oer_protocols_ieee80211_core_security_rsn::sae::{SaeCommitSecret, SaePasswordElement};
 use std::vec::Vec;
 
 const LOCAL: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
@@ -10,9 +11,10 @@ const PASSWORD: &[u8] = b"correct horse";
 
 fn commit(local: [u8; 6], peer: [u8; 6], seed: u8) -> SaeCommit {
     SaeCommit::new(
-        &SaePasswordElement::hunting_and_pecking(PASSWORD, local, peer).unwrap(),
-        [seed; 32],
-        [seed + 1; 32],
+        &SaePasswordElement::hunting_and_pecking(PASSWORD, Eui48::new(local), Eui48::new(peer))
+            .unwrap(),
+        &SaeCommitSecret::new([seed; 32]),
+        &SaeCommitSecret::new([seed + 1; 32]),
     )
     .unwrap()
 }
@@ -35,7 +37,11 @@ fn access_point_commit(access_point: &SaeCommit) -> Vec<u8> {
     let mut body = [0; SAE_COMMIT_LEN];
     access_point
         .values()
-        .encode(None, false, &mut body)
+        .encode(
+            None,
+            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+            &mut body,
+        )
         .unwrap();
     from_access_point(1, 0, &body)
 }
@@ -43,9 +49,9 @@ fn access_point_commit(access_point: &SaeCommit) -> Vec<u8> {
 fn start(now: Instant) -> (StaSaeAuthentication, StaSaeTransmission) {
     StaSaeAuthentication::new(
         OwnAddress::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        Bssid::new(oer_protocols_ieee80211_wire::address::IndividualAddress::new(BSSID).unwrap())
+        Bssid::new(oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap())
             .unwrap(),
         commit(LOCAL, BSSID, 0x20),
         SaePwe::HuntingAndPecking,
@@ -58,8 +64,18 @@ fn start(now: Instant) -> (StaSaeAuthentication, StaSaeTransmission) {
 fn a_full_exchange_yields_the_access_point_pmk() {
     let access_point = commit(BSSID, LOCAL, 0x40);
     let (station, sent) = start(Instant::EPOCH);
-    assert_eq!((sent.transaction, sent.status_code), (1, 0));
-    let station_values = SaeCommitValues::parse(sent.body(), false).unwrap();
+    assert_eq!(
+        (sent.transaction, sent.status_code),
+        (
+            oer_protocols_ieee80211_wire::management::AuthenticationTransaction::SAE_COMMIT,
+            StatusCode::SUCCESS
+        )
+    );
+    let station_values = SaeCommitValues::parse(
+        sent.body(),
+        oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+    )
+    .unwrap();
     let StaSaeEvent::Transmit {
         authentication: station,
         transmission: confirm,
@@ -67,7 +83,13 @@ fn a_full_exchange_yields_the_access_point_pmk() {
     else {
         panic!("station confirms after peer commit");
     };
-    assert_eq!((confirm.transaction, confirm.status_code), (2, 0));
+    assert_eq!(
+        (confirm.transaction, confirm.status_code),
+        (
+            oer_protocols_ieee80211_wire::management::AuthenticationTransaction::SAE_CONFIRM,
+            StatusCode::SUCCESS
+        )
+    );
     let peer = access_point.process(station_values).unwrap();
     assert_eq!(peer.verify_peer_confirm(confirm.body()), Ok(1));
     let StaSaeEvent::Authenticated(keys) = station.observe_management_frame(
@@ -76,11 +98,11 @@ fn a_full_exchange_yields_the_access_point_pmk() {
     ) else {
         panic!("authenticated");
     };
-    assert_eq!(keys.pmkid, *peer.pmkid());
+    assert_eq!(keys.pmkid, peer.pmkid());
     assert!(
         keys.pmk
             .bind_association_security_ies(b"sae")
-            .matches(&Pmk::from_bytes(*peer.pmk()), b"sae")
+            .matches(peer.pmk(), b"sae")
     );
 }
 
@@ -140,12 +162,17 @@ fn the_timer_is_four_seconds_then_two_after_the_confirm() {
 fn a_wrong_password_or_a_refusal_fails() {
     let (station, sent) = start(Instant::EPOCH);
     let impostor = SaeCommit::new(
-        &SaePasswordElement::hunting_and_pecking(b"wrong", BSSID, LOCAL).unwrap(),
-        [0x40; 32],
-        [0x41; 32],
+        &SaePasswordElement::hunting_and_pecking(b"wrong", Eui48::new(BSSID), Eui48::new(LOCAL))
+            .unwrap(),
+        &SaeCommitSecret::new([0x40; 32]),
+        &SaeCommitSecret::new([0x41; 32]),
     )
     .unwrap();
-    let values = SaeCommitValues::parse(sent.body(), false).unwrap();
+    let values = SaeCommitValues::parse(
+        sent.body(),
+        oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+    )
+    .unwrap();
     let StaSaeEvent::Transmit {
         authentication: station,
         ..
@@ -164,7 +191,10 @@ fn a_wrong_password_or_a_refusal_fails() {
     let (station, _) = start(Instant::EPOCH);
     assert!(matches!(
         station.observe_management_frame(&from_access_point(1, 77, &[20, 0]), Instant::EPOCH),
-        StaSaeEvent::Failed(StaSaeFailure::Rejected { status_code: 77 })
+        StaSaeEvent::Failed(StaSaeFailure::Rejected {
+            status_code:
+                oer_protocols_ieee80211_wire::status::StatusCode::UNSUPPORTED_FINITE_CYCLIC_GROUP
+        })
     ));
     let (station, _) = start(Instant::EPOCH);
     assert!(matches!(
@@ -177,9 +207,9 @@ fn a_wrong_password_or_a_refusal_fails() {
 fn deadline_overflow_refuses_before_issuing_a_commit() {
     let result = StaSaeAuthentication::new(
         OwnAddress::new(
-            oer_protocols_ieee80211_wire::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        Bssid::new(oer_protocols_ieee80211_wire::address::IndividualAddress::new(BSSID).unwrap())
+        Bssid::new(oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap())
             .unwrap(),
         commit(LOCAL, BSSID, 0x20),
         SaePwe::HuntingAndPecking,

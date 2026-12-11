@@ -1,5 +1,8 @@
 extern crate std;
 
+use oer_protocols_ieee802_wire::{EtherType, Eui48};
+use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::ip::IpProtocol;
 use std::vec;
 use std::vec::Vec;
 
@@ -7,14 +10,14 @@ use oer_portable_events::EventSink;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_field};
-use oer_protocols_network_wire::ethernet::{EtherType, EthernetHeader};
+use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
-use oer_protocols_network_wire::transport::{PROTOCOL_UDP, Ports, UdpHeader};
+use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
 use crate::{
-    Block, BrandRefusal, CommandState, Core, CoreBrand, Eviction, GROUPS, Group, GroupsFull,
-    Interface, InterfaceError, LoansRefused, NetEvent, NetworkOwner, NotLent, OpenRefused, Outcome,
-    Pool, Remote, SendRefusal, Unsent, claim,
+    Block, BlockPlace, Brand, CommandState, Core, CoreBrand, Eviction, GROUPS, Group, GroupsFull,
+    Interface, InterfaceError, LoansRefused, LocalNetwork, NetEvent, NetworkClaim, NetworkOwner,
+    NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent, claim, with_local_network,
 };
 use oer_protocols_network_port::{Class, FramePort, Unpublished};
 
@@ -41,20 +44,51 @@ impl EventSink<NetEvent> for Dropped {
     }
 }
 
+/// A way the tests' port misbehaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PortFault {
+    /// Has no room.
+    Full,
+    /// Says `Ok` without writing.
+    Lazy,
+    /// Says `Ok` whatever the writing said.
+    Careless,
+    /// Refuses every frame for good.
+    Rejects,
+    /// Answers a failed fill with a refusal of its own.
+    Misreports,
+    /// Keeps no buffer it is asked to.
+    KeepsNothing,
+    /// Writes every frame into one buffer it keeps, and the run of one octet
+    /// that buffer holds, as a port that keeps its buffers' runs does.
+    KeepsBuffer,
+}
+
+/// The faults a port has, a set of [`PortFault`]s.
+#[derive(Clone, Copy, Debug, Default)]
+struct PortFaults(u8);
+
+impl PortFaults {
+    fn inject(&mut self, fault: PortFault) {
+        self.0 |= 1 << fault as u8;
+    }
+
+    fn clear(&mut self, fault: PortFault) {
+        self.0 &= !(1 << fault as u8);
+    }
+
+    fn has(self, fault: PortFault) -> bool {
+        self.0 & (1 << fault as u8) != 0
+    }
+}
+
 /// The tests' port: what it accepted, and how it misbehaves on demand.
 #[derive(Default)]
 struct Port {
-    full: bool,
-    /// Says `Ok` without writing.
-    lazy: bool,
-    /// Says `Ok` whatever the writing said.
-    careless: bool,
-    /// Refuses every frame for good.
-    rejects: bool,
+    /// How it misbehaves.
+    faults: PortFaults,
     /// Gives less room than was asked for.
     room: Option<usize>,
-    /// Answers a failed fill with a refusal of its own.
-    misreports: bool,
     /// Refuses a frame once it is written.
     after_fill: Option<&'static str>,
     sent: Vec<Vec<u8>>,
@@ -62,11 +96,6 @@ struct Port {
     up: Option<u64>,
     /// Frames to take, each held as said.
     received: std::collections::VecDeque<(Vec<u8>, oer_protocols_network_port::Holding)>,
-    /// Keeps no buffer it is asked to.
-    keeps_nothing: bool,
-    /// Writes every frame into one buffer it keeps, and the run of one octet
-    /// that buffer holds, as a port that keeps its buffers' runs does.
-    keeps_buffer: bool,
     buffer: Option<(Vec<u8>, Option<oer_protocols_network_port::Held>)>,
 }
 
@@ -86,7 +115,7 @@ impl oer_protocols_network_port::EthernetFrame for Held {
         Ok(oer_protocols_network_port::EthernetFrameView {
             destination: header.destination,
             source: header.source,
-            ether_type: header.ether_type.value(),
+            ether_type: header.ether_type,
             payload,
         })
     }
@@ -112,7 +141,10 @@ impl oer_protocols_network_port::FrameSource for Port {
             return Taken::Read;
         };
         let keep = read(view, holding);
-        if keep == Keep::Keep && holding == Holding::Lendable && !self.keeps_nothing {
+        if keep == Keep::Keep
+            && holding == Holding::Lendable
+            && !self.faults.has(PortFault::KeepsNothing)
+        {
             Taken::Kept(held)
         } else {
             Taken::Read
@@ -156,13 +188,13 @@ impl FramePort for Port {
         fill: impl FnOnce(&mut oer_protocols_network_port::Slot<'_>) -> Result<(), E>,
     ) -> Result<(), Unpublished<&'static str, E>> {
         let length = meta.length;
-        if self.full {
+        if self.faults.has(PortFault::Full) {
             return Err(Unpublished::Port("full"));
         }
-        if self.rejects {
+        if self.faults.has(PortFault::Rejects) {
             return Err(Unpublished::Port("rejected"));
         }
-        if self.lazy {
+        if self.faults.has(PortFault::Lazy) {
             return Ok(());
         }
         let room = self.room.unwrap_or(length);
@@ -176,14 +208,14 @@ impl FramePort for Port {
         let mut room = oer_protocols_network_port::Slot::new(&mut slot, held);
         let written = fill(&mut room);
         let held = room.held();
-        if self.keeps_buffer {
+        if self.faults.has(PortFault::KeepsBuffer) {
             self.buffer = Some((slot.clone(), held));
         }
-        if self.careless {
+        if self.faults.has(PortFault::Careless) {
             return Ok(());
         }
         if let Err(error) = written {
-            return Err(if self.misreports {
+            return Err(if self.faults.has(PortFault::Misreports) {
                 Unpublished::Port("misreported")
             } else {
                 Unpublished::Fill(error)
@@ -197,9 +229,8 @@ impl FramePort for Port {
         let frame = slot.get(..length).expect("the frame fits its room");
         let (ethernet, rest) = oer_protocols_network_wire::ethernet::EthernetHeader::parse(frame)
             .expect("a written frame starts with its Ethernet header");
-        let written = (ethernet.ether_type
-            == oer_protocols_network_wire::ethernet::EtherType::IPV4)
-            .then(|| {
+        let written =
+            (ethernet.ether_type == oer_protocols_ieee802_wire::EtherType::IPV4).then(|| {
                 oer_protocols_network_wire::ip::Ipv4Header::parse(rest)
                     .expect("an IPv4 frame's header parses")
                     .dscp()
@@ -218,74 +249,99 @@ fn at(millis: u32) -> Instant {
 }
 
 fn interface(address: [u8; 4], prefix: u8, gateway: Option<[u8; 4]>) -> Interface {
-    Interface::new(LOCAL, address, prefix, gateway, 1500).unwrap()
+    Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4Address::new(address),
+        prefix,
+        gateway.map(Ipv4Address::new),
+        1500,
+    )
+    .unwrap()
 }
 
 fn best_effort() -> Dscp {
     Dscp::default()
 }
 
-/// A brand of the test's own.
-macro_rules! brand {
-    ($name:ident) => {
-        #[derive(Debug, Eq, PartialEq)]
-        struct $name;
-    };
+/// The pool and the core's right of `right`'s brand, over storage of its own.
+fn claimed<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
+    claim(
+        right,
+        std::boxed::Box::leak(std::boxed::Box::new(
+            [const { BlockPlace::<SIZE>::new() }; BLOCKS],
+        )),
+    )
 }
 
-/// The pool and the core's right of brand `B`, over storage of its own.
-fn claimed<B: 'static>() -> (Blocks<B>, CoreBrand<B>) {
-    let memory = std::boxed::Box::leak(std::boxed::Box::new([[0; SIZE]; BLOCKS]));
-    claim(memory).unwrap()
-}
-
-/// A world of one owner of brand `B` on `interface`.
-fn run<B: 'static>(interface: Interface, test: impl FnOnce(&mut Stack<B>)) {
-    let (pool, brand) = claimed::<B>();
-    test(&mut NetworkOwner::new(
-        brand,
-        interface,
-        pool,
-        Port::default(),
-    ));
+/// A world of one owner, of a brand of its own, on `interface`.
+fn run(interface: Interface, test: impl for<'n> FnOnce(&mut Stack<LocalNetwork<'n>>)) {
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        test(&mut NetworkOwner::new(
+            brand,
+            interface,
+            pool,
+            Port::default(),
+        ));
+    });
 }
 
 /// A world of one socket, one place, one receive slot and two neighbors.
-fn run_small<B: 'static>(test: impl FnOnce(&mut Small<B>)) {
-    let (pool, brand) = claimed::<B>();
-    test(&mut NetworkOwner::new(
-        brand,
-        interface(OUR_IP, 24, None),
-        pool,
-        Port::default(),
-    ));
+fn run_small(test: impl for<'n> FnOnce(&mut Small<LocalNetwork<'n>>)) {
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        test(&mut NetworkOwner::new(
+            brand,
+            interface(OUR_IP, 24, None),
+            pool,
+            Port::default(),
+        ));
+    });
 }
 
-/// Each use has a brand of its own, as a brand claims once.
 macro_rules! world {
     ($test:expr) => {{
-        brand!(Net);
-        run::<Net>(interface(OUR_IP, 24, Some(GATEWAY)), $test);
+        run(interface(OUR_IP, 24, Some(GATEWAY)), $test);
     }};
 }
 
 macro_rules! world_on {
     ($interface:expr, $test:expr) => {{
-        brand!(Net);
-        run::<Net>($interface, $test);
+        run($interface, $test);
     }};
 }
 
 macro_rules! small {
     ($test:expr) => {{
-        brand!(Net);
-        run_small::<Net>($test);
+        run_small($test);
     }};
+}
+
+/// More pieces of work than any core of these tests holds at once, and more
+/// passes than any of them takes to have none left.
+const MANY: usize = 256;
+
+/// `walk`, which ends: past [`MANY`] items the test fails at once, before
+/// what collects them takes the machine's memory.
+fn finite<T>(walk: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
+    let mut passes = Passes::default();
+    walk.inspect(move |_| passes.one())
+}
+
+/// The passes of a loop that ends: past [`MANY`] the test fails.
+#[derive(Default)]
+struct Passes(usize);
+
+impl Passes {
+    fn one(&mut self) {
+        self.0 += 1;
+        assert!(self.0 <= MANY, "the core never runs out of work");
+    }
 }
 
 fn peer() -> Remote {
     Remote {
-        address: PEER_IP,
+        address: Ipv4Address::new(PEER_IP),
         port: 7,
     }
 }
@@ -293,11 +349,11 @@ fn peer() -> Remote {
 fn arp_frame(operation: Operation, sender: ([u8; 6], [u8; 4]), target: [u8; 4]) -> Vec<u8> {
     let mut frame = EthernetHeader {
         destination: if operation == Operation::Request {
-            [0xFF; 6]
+            Eui48::new([0xFF; 6])
         } else {
-            LOCAL
+            Eui48::new(LOCAL)
         },
-        source: sender.0,
+        source: Eui48::new(sender.0),
         ether_type: EtherType::ARP,
     }
     .to_bytes()
@@ -305,10 +361,10 @@ fn arp_frame(operation: Operation, sender: ([u8; 6], [u8; 4]), target: [u8; 4]) 
     let mut packet = [0; arp::PACKET_LEN];
     Arp {
         operation,
-        sender_hardware: sender.0,
-        sender_protocol: sender.1,
-        target_hardware: LOCAL,
-        target_protocol: target,
+        sender_hardware: Eui48::new(sender.0),
+        sender_protocol: Ipv4Address::new(sender.1),
+        target_hardware: Eui48::new(LOCAL),
+        target_protocol: Ipv4Address::new(target),
     }
     .write(&mut packet)
     .unwrap();
@@ -326,7 +382,12 @@ fn udp_frame(source_port: u16, destination_port: u16, data: &[u8]) -> Vec<u8> {
         length,
         checksum: 0,
     };
-    let pseudo = ipv4_pseudo_header(PEER_IP, OUR_IP, PROTOCOL_UDP, length);
+    let pseudo = ipv4_pseudo_header(
+        Ipv4Address::new(PEER_IP),
+        Ipv4Address::new(OUR_IP),
+        IpProtocol::UDP,
+        length,
+    );
     let checksum = udp_field(
         Checksum::new()
             .with(&pseudo)
@@ -335,8 +396,8 @@ fn udp_frame(source_port: u16, destination_port: u16, data: &[u8]) -> Vec<u8> {
             .finish(),
     );
     let mut frame = EthernetHeader {
-        destination: LOCAL,
-        source: PEER,
+        destination: Eui48::new(LOCAL),
+        source: Eui48::new(PEER),
         ether_type: EtherType::IPV4,
     }
     .to_bytes()
@@ -347,9 +408,9 @@ fn udp_frame(source_port: u16, destination_port: u16, data: &[u8]) -> Vec<u8> {
             total_length: length + 20,
             identification: 1,
             time_to_live: 64,
-            protocol: PROTOCOL_UDP,
-            source: PEER_IP,
-            destination: OUR_IP,
+            protocol: IpProtocol::UDP,
+            source: Ipv4Address::new(PEER_IP),
+            destination: Ipv4Address::new(OUR_IP),
         }
         .to_bytes(),
     );
@@ -414,15 +475,21 @@ fn running<B: core::fmt::Debug>(state: CommandState<B>) -> crate::CommandId<B> {
 #[test]
 fn an_interface_refuses_what_cannot_be() {
     assert_eq!(
-        Interface::new(LOCAL, OUR_IP, 33, None, 1500),
+        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 33, None, 1500),
         Err(InterfaceError::Prefix(33))
     );
     assert_eq!(
-        Interface::new(LOCAL, OUR_IP, 24, None, 67),
+        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 67),
         Err(InterfaceError::Mtu(67))
     );
     assert_eq!(
-        Interface::new(LOCAL, OUR_IP, 24, Some([198, 51, 100, 1]), 1500),
+        Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4Address::new(OUR_IP),
+            24,
+            Some(Ipv4Address::new([198, 51, 100, 1])),
+            1500
+        ),
         Err(InterfaceError::Gateway)
     );
 }
@@ -440,10 +507,10 @@ fn a_datagram_to_an_unknown_neighbor_holds_a_block_and_no_port_room() {
             .transmit(at(0), demand.grant(), unproduced, &())
             .unwrap();
         let (header, payload) = EthernetHeader::parse(&stack.port_mut().sent[0]).unwrap();
-        assert_eq!(header.destination, [0xFF; 6]);
+        assert_eq!(header.destination, Eui48::new([0xFF; 6]));
         let asked = Arp::parse(payload).unwrap().unwrap();
         assert_eq!(asked.operation, Operation::Request);
-        assert_eq!(asked.target_protocol, PEER_IP);
+        assert_eq!(asked.target_protocol, Ipv4Address::new(PEER_IP));
         assert!(stack.poll_demand(at(0)).is_none(), "nothing to send yet");
     });
 }
@@ -460,7 +527,7 @@ fn a_reply_releases_the_datagram_and_its_frame_is_whole() {
         stack.input(at(1), &reply, &mut ());
         let demand = stack.poll_demand(at(1)).unwrap();
         assert_eq!(demand.ready().class, Class::Data);
-        assert_eq!(demand.ready().peer, PEER);
+        assert_eq!(demand.ready().peer, Eui48::new(PEER));
         assert_eq!(demand.ready().flow, Some(0));
         assert_eq!(demand.ready().dscp, dscp);
         stack
@@ -468,15 +535,23 @@ fn a_reply_releases_the_datagram_and_its_frame_is_whole() {
             .unwrap();
         let frame = &stack.port_mut().sent[1];
         let (ethernet, payload) = EthernetHeader::parse(frame).unwrap();
-        assert_eq!((ethernet.destination, ethernet.source), (PEER, LOCAL));
+        assert_eq!(
+            (ethernet.destination, ethernet.source),
+            (Eui48::new(PEER), Eui48::new(LOCAL))
+        );
         let packet = Ipv4Header::parse(payload).unwrap();
         assert!(Checksum::new().with(&payload[..20]).verifies());
-        assert_eq!(packet.addresses()[4..], PEER_IP);
+        assert_eq!(packet.destination().octets(), PEER_IP);
         assert_eq!(packet.dscp(), dscp);
         let (udp, data) = UdpHeader::parse(packet.payload()).unwrap();
         assert_eq!(data, b"hello");
         assert_eq!((udp.ports.source, udp.ports.destination), (5000, 7));
-        let pseudo = ipv4_pseudo_header(OUR_IP, PEER_IP, PROTOCOL_UDP, udp.length);
+        let pseudo = ipv4_pseudo_header(
+            Ipv4Address::new(OUR_IP),
+            Ipv4Address::new(PEER_IP),
+            IpProtocol::UDP,
+            udp.length,
+        );
         assert!(
             Checksum::new()
                 .with(&pseudo)
@@ -494,7 +569,7 @@ fn a_datagram_beyond_the_network_goes_through_the_gateway() {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"far");
         let far = Remote {
-            address: [198, 51, 100, 1],
+            address: Ipv4Address::new([198, 51, 100, 1]),
             port: 7,
         };
         let _command = stack.send(at(0), &socket, far, block).unwrap();
@@ -502,7 +577,7 @@ fn a_datagram_beyond_the_network_goes_through_the_gateway() {
         let (_, payload) = EthernetHeader::parse(&stack.port_mut().sent[0]).unwrap();
         assert_eq!(
             Arp::parse(payload).unwrap().unwrap().target_protocol,
-            GATEWAY
+            Ipv4Address::new(GATEWAY)
         );
     });
 }
@@ -513,7 +588,7 @@ fn no_route_refuses_and_returns_the_block() {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"far");
         let far = Remote {
-            address: [198, 51, 100, 1],
+            address: Ipv4Address::new([198, 51, 100, 1]),
             port: 7,
         };
         let refused = stack.send(at(0), &socket, far, block).unwrap_err();
@@ -529,7 +604,7 @@ fn a_refused_frame_moves_nothing_and_its_outcome_waits_for_acceptance() {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"hello");
         let command = stack.send(at(1), &socket, peer(), block).unwrap();
-        stack.port_mut().full = true;
+        stack.port_mut().faults.inject(PortFault::Full);
         assert_eq!(send_next(stack, at(1)), Err(Unsent::Port("full")));
         assert_eq!(
             stack.pool().free(),
@@ -537,7 +612,7 @@ fn a_refused_frame_moves_nothing_and_its_outcome_waits_for_acceptance() {
             "the data stays with the core"
         );
         let command = running(stack.take_result(command));
-        stack.port_mut().full = false;
+        stack.port_mut().faults.clear(PortFault::Full);
         send_next(stack, at(2)).unwrap();
         assert_eq!(finished(stack.take_result(command)), Outcome::Accepted);
     });
@@ -556,13 +631,12 @@ fn an_accepted_frame_is_never_offered_again() {
     });
 }
 
-fn contradicted<B: core::fmt::Debug>(stack: &mut Stack<B>, lazy: bool, careless: bool) {
+fn contradicted<B: core::fmt::Debug>(stack: &mut Stack<B>, fault: PortFault) {
     knows_peer(stack);
     let socket = stack.open(5000, best_effort()).unwrap();
     let block = filled(stack.pool(), b"x");
     let command = stack.send(at(1), &socket, peer(), block).unwrap();
-    stack.port_mut().lazy = lazy;
-    stack.port_mut().careless = careless;
+    stack.port_mut().faults.inject(fault);
     stack.port_mut().room = Some(10);
     assert_eq!(send_next(stack, at(1)), Err(Unsent::PortContract));
     assert_eq!(finished(stack.take_result(command)), Outcome::Unknown);
@@ -572,12 +646,12 @@ fn contradicted<B: core::fmt::Debug>(stack: &mut Stack<B>, lazy: bool, careless:
 
 #[test]
 fn a_port_that_says_yes_without_writing_ends_the_work_unrepeated() {
-    world!(|stack| contradicted(stack, true, false));
+    world!(|stack| contradicted(stack, PortFault::Lazy));
 }
 
 #[test]
 fn a_port_that_says_yes_after_a_failed_write_ends_the_work_unrepeated() {
-    world!(|stack| contradicted(stack, false, true));
+    world!(|stack| contradicted(stack, PortFault::Careless));
 }
 
 #[test]
@@ -609,7 +683,7 @@ fn a_port_refusal_after_a_failed_fill_is_the_port_s_fault() {
         let block = filled(stack.pool(), b"hello");
         let command = stack.send(at(1), &socket, peer(), block).unwrap();
         stack.port_mut().room = Some(10);
-        stack.port_mut().misreports = true;
+        stack.port_mut().faults.inject(PortFault::Misreports);
         assert_eq!(
             send_next(stack, at(1)),
             Err(Unsent::FillMisreported("misreported"))
@@ -622,7 +696,7 @@ fn a_port_refusal_after_a_failed_fill_is_the_port_s_fault() {
         assert!(stack.port_broken());
         assert_eq!(stack.pool().free(), BLOCKS);
         stack.port_mut().room = None;
-        stack.port_mut().misreports = false;
+        stack.port_mut().faults.clear(PortFault::Misreports);
         let block = filled(stack.pool(), b"after");
         let _command = stack.send(at(1), &socket, peer(), block).unwrap();
         assert_eq!(send_next(stack, at(1)), Err(Unsent::PortContract));
@@ -638,8 +712,8 @@ fn a_yes_after_a_failed_fill_wins_over_the_fill_s_cause() {
         let block = filled(stack.pool(), b"hello");
         let command = stack.send(at(1), &socket, peer(), block).unwrap();
         stack.port_mut().room = Some(10);
-        stack.port_mut().misreports = true;
-        stack.port_mut().careless = true;
+        stack.port_mut().faults.inject(PortFault::Misreports);
+        stack.port_mut().faults.inject(PortFault::Careless);
         assert_eq!(send_next(stack, at(1)), Err(Unsent::PortContract));
         assert_eq!(finished(stack.take_result(command)), Outcome::Unknown);
         assert!(stack.port_broken());
@@ -747,12 +821,12 @@ fn a_changed_neighbor_reaches_a_datagram_that_waits() {
         let moved = arp_frame(Operation::Reply, (MOVED, PEER_IP), OUR_IP);
         stack.input(at(2), &moved, &mut ());
         let demand = stack.poll_demand(at(2)).unwrap();
-        assert_eq!(demand.ready().peer, MOVED);
+        assert_eq!(demand.ready().peer, Eui48::new(MOVED));
         stack
             .transmit(at(2), demand.grant(), unproduced, &())
             .unwrap();
         let (header, _) = EthernetHeader::parse(&stack.port_mut().sent[0]).unwrap();
-        assert_eq!(header.destination, MOVED);
+        assert_eq!(header.destination, Eui48::new(MOVED));
     });
 }
 
@@ -791,7 +865,9 @@ fn a_neighbor_that_expires_under_a_datagram_is_asked_again() {
         );
         let command = running(stack.take_result(command));
         let mut now = later;
+        let mut passes = Passes::default();
         while let Some(demand) = stack.poll_demand(now) {
+            passes.one();
             stack
                 .transmit(now, demand.grant(), unproduced, &())
                 .unwrap();
@@ -813,8 +889,7 @@ fn every_ready_piece_of_work_is_listed_with_who_it_is_for() {
             let block = filled(stack.pool(), b"x");
             let _command = stack.send(at(1), socket, peer(), block).unwrap();
         }
-        let listed: Vec<_> = stack
-            .demands(at(1), &())
+        let listed: Vec<_> = finite(stack.demands(at(1), &()))
             .map(|demand| {
                 (
                     demand.ready().flow,
@@ -823,7 +898,13 @@ fn every_ready_piece_of_work_is_listed_with_who_it_is_for() {
                 )
             })
             .collect();
-        assert_eq!(listed, [(Some(0), PEER, 46), (Some(1), PEER, 0)]);
+        assert_eq!(
+            listed,
+            [
+                (Some(0), Eui48::new(PEER), 46),
+                (Some(1), Eui48::new(PEER), 0)
+            ]
+        );
     });
 }
 
@@ -903,9 +984,13 @@ fn a_datagram_never_asks_anothers_neighbor_away() {
         let second = stack.open(5001, best_effort()).unwrap();
         let remote = |address| Remote { address, port: 7 };
         let block = filled(stack.pool(), b"one");
-        let one = stack.send(at(0), &first, remote(hops[0]), block).unwrap();
+        let one = stack
+            .send(at(0), &first, remote(Ipv4Address::new(hops[0])), block)
+            .unwrap();
         let block = filled(stack.pool(), b"two");
-        let two = stack.send(at(0), &second, remote(hops[1]), block).unwrap();
+        let two = stack
+            .send(at(0), &second, remote(Ipv4Address::new(hops[1])), block)
+            .unwrap();
         for hop in &hops[..2] {
             send_next(stack, at(0)).unwrap();
             let reply = arp_frame(Operation::Reply, (PEER, *hop), OUR_IP);
@@ -914,7 +999,7 @@ fn a_datagram_never_asks_anothers_neighbor_away() {
         // Both neighbors are known and needed: neither is evicted for a third.
         let block = filled(stack.pool(), b"three");
         let refused = stack
-            .send(at(2), &second, remote(hops[2]), block)
+            .send(at(2), &second, remote(Ipv4Address::new(hops[2])), block)
             .unwrap_err();
         assert_eq!(refused.reason, SendRefusal::NeighborsFull);
         stack.tick(at(2), &mut ());
@@ -923,7 +1008,12 @@ fn a_datagram_never_asks_anothers_neighbor_away() {
         assert_eq!(finished(stack.take_result(one)), Outcome::Accepted);
         assert_eq!(finished(stack.take_result(two)), Outcome::Accepted);
         let three = stack
-            .send(at(3), &second, remote(hops[2]), refused.block)
+            .send(
+                at(3),
+                &second,
+                remote(Ipv4Address::new(hops[2])),
+                refused.block,
+            )
             .unwrap();
         send_next(stack, at(3)).unwrap();
         let reply = arp_frame(Operation::Reply, (PEER, hops[2]), OUR_IP);
@@ -941,7 +1031,9 @@ fn a_grant_of_a_request_cannot_serve_a_later_resolution() {
         let first = stack.send(at(0), &socket, peer(), block).unwrap();
         let stale = stack.demands(at(0), &()).next().unwrap().grant();
         let mut now = at(0);
+        let mut passes = Passes::default();
         while let Some(demand) = stack.poll_demand(now) {
+            passes.one();
             stack
                 .transmit(now, demand.grant(), unproduced, &())
                 .unwrap();
@@ -975,7 +1067,10 @@ fn a_grant_chosen_for_one_address_does_not_go_to_another() {
             Err(Unsent::Stale)
         );
         assert!(stack.port_mut().sent.is_empty());
-        assert_eq!(stack.poll_demand(at(2)).unwrap().ready().peer, MOVED);
+        assert_eq!(
+            stack.poll_demand(at(2)).unwrap().ready().peer,
+            Eui48::new(MOVED)
+        );
     });
 }
 
@@ -1005,126 +1100,121 @@ fn every_reply_owed_is_listed_and_any_can_be_chosen() {
         stack.input(at(0), &first, &mut ());
         stack.input(at(0), &second, &mut ());
         let chosen = stack.demands(at(0), &()).nth(1).unwrap();
-        assert_eq!(chosen.ready().peer, MOVED);
+        assert_eq!(chosen.ready().peer, Eui48::new(MOVED));
         stack
             .transmit(at(0), chosen.grant(), unproduced, &())
             .unwrap();
-        let left: Vec<_> = stack
-            .demands(at(0), &())
+        let left: Vec<_> = finite(stack.demands(at(0), &()))
             .map(|demand| demand.ready().peer)
             .collect();
-        assert_eq!(left, [PEER]);
+        assert_eq!(left, [Eui48::new(PEER)]);
     });
 }
 
 #[test]
-fn a_brand_claims_once() {
-    brand!(Once);
-    let _first = claimed::<Once>();
-    let memory = std::boxed::Box::leak(std::boxed::Box::new([[0; SIZE]; BLOCKS]));
-    let refused = claim::<Once, SIZE, BLOCKS>(memory).err().unwrap();
-    assert_eq!(refused.reason, BrandRefusal::Claimed);
-}
-
-#[test]
 fn a_retired_core_returns_its_blocks_and_the_next_finds_old_handles_gone() {
-    brand!(Net);
-    let (pool, brand) = claimed::<Net>();
-    let local = interface(OUR_IP, 24, None);
-    let mut stack: Stack<Net> = NetworkOwner::new(brand, local, pool, Port::default());
-    let socket = stack.open(5000, best_effort()).unwrap();
-    let block = filled(stack.pool(), b"waits");
-    let command = stack.send(at(0), &socket, peer(), block).unwrap();
-    stack.input(at(0), &udp_frame(7, 5000, b"unread"), &mut ());
-    let held = stack.pool().take().unwrap();
-    let stale = stack.demands(at(0), &()).next().unwrap().grant();
-    let mut retired = stack.retire();
-    assert_eq!(retired.pool.outstanding(), 1, "the application's block");
-    assert_eq!(retired.results.received_dropped, 1);
-    retired.pool.give(held);
-    assert_eq!(retired.pool.outstanding(), 0);
-    let mut next: Stack<Net> = NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
-    assert_eq!(next.take_result(command), CommandState::Gone);
-    assert_eq!(next.receive(&socket).err(), Some(crate::StaleSocket));
-    assert_eq!(
-        next.transmit(at(0), stale, unproduced, &()),
-        Err(Unsent::Stale)
-    );
-    let reused = next.open(5000, best_effort()).unwrap();
-    assert_ne!(reused, socket);
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let local = interface(OUR_IP, 24, None);
+        let mut stack: Stack<_> = NetworkOwner::new(brand, local, pool, Port::default());
+        let socket = stack.open(5000, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"waits");
+        let command = stack.send(at(0), &socket, peer(), block).unwrap();
+        stack.input(at(0), &udp_frame(7, 5000, b"unread"), &mut ());
+        let held = stack.pool().take().unwrap();
+        let stale = stack.demands(at(0), &()).next().unwrap().grant();
+        let mut retired = stack.retire();
+        assert_eq!(retired.pool.outstanding(), 1, "the application's block");
+        assert_eq!(retired.results.received_dropped, 1);
+        retired.pool.give(held);
+        assert_eq!(retired.pool.outstanding(), 0);
+        let mut next: Stack<_> =
+            NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
+        assert_eq!(next.take_result(command), CommandState::Gone);
+        assert_eq!(next.receive(&socket).err(), Some(crate::StaleSocket));
+        assert_eq!(
+            next.transmit(at(0), stale, unproduced, &()),
+            Err(Unsent::Stale)
+        );
+        let reused = next.open(5000, best_effort()).unwrap();
+        assert_ne!(reused, socket);
+    });
 }
 
 #[test]
 fn a_confirmed_result_outlives_its_core_unread() {
-    brand!(Net);
-    let (pool, brand) = claimed::<Net>();
-    let local = interface(OUR_IP, 24, Some(GATEWAY));
-    let mut stack: NetworkOwner<'static, Net, SIZE, 3, 2, 2, 2, BLOCKS, Port> =
-        NetworkOwner::new(brand, local, pool, Port::default());
-    let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
-    stack.input(at(0), &request, &mut ());
-    let demand = stack.poll_demand(at(0)).unwrap();
-    stack
-        .transmit(at(0), demand.grant(), unproduced, &())
-        .unwrap();
-    let first = stack.open(5000, best_effort()).unwrap();
-    let block = filled(stack.pool(), b"one");
-    let read = stack.send(at(1), &first, peer(), block).unwrap();
-    let block = filled(stack.pool(), b"two");
-    let unread = stack.send(at(1), &first, peer(), block).unwrap();
-    for _ in 0..2 {
-        let demand = stack.poll_demand(at(1)).unwrap();
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let local = interface(OUR_IP, 24, Some(GATEWAY));
+        let mut stack: NetworkOwner<'static, _, SIZE, 3, 2, 2, 2, BLOCKS, Port> =
+            NetworkOwner::new(brand, local, pool, Port::default());
+        let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
+        stack.input(at(0), &request, &mut ());
+        let demand = stack.poll_demand(at(0)).unwrap();
         stack
-            .transmit(at(1), demand.grant(), unproduced, &())
+            .transmit(at(0), demand.grant(), unproduced, &())
             .unwrap();
-    }
-    assert_eq!(finished(stack.take_result(read)), Outcome::Accepted);
-    let second = stack.open(5001, best_effort()).unwrap();
-    let block = filled(stack.pool(), b"cancelled");
-    let cancelled = stack.send(at(1), &second, peer(), block).unwrap();
-    let close = stack.close(second).unwrap();
-    let block = filled(stack.pool(), b"running");
-    let running = stack.send(at(1), &first, peer(), block).unwrap();
-    let third = stack.open(5002, best_effort()).unwrap();
-    let block = filled(stack.pool(), b"unobserved");
-    let unobserved = stack.send(at(1), &third, peer(), block).unwrap();
-    stack.drop_observer(unobserved);
-    let mut retired = stack.retire();
-    assert_eq!(retired.pool.free(), BLOCKS);
-    assert_eq!(retired.results.unread(), 4);
-    let results = &mut retired.results;
-    assert_eq!(finished(results.take(unread)), Outcome::Accepted);
-    assert_eq!(finished(results.take(cancelled)), Outcome::Closed);
-    assert_eq!(finished(results.take(close)), Outcome::SocketClosed);
-    assert_eq!(finished(results.take(running)), Outcome::Retired);
-    assert_eq!(results.unread(), 0);
+        let first = stack.open(5000, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"one");
+        let read = stack.send(at(1), &first, peer(), block).unwrap();
+        let block = filled(stack.pool(), b"two");
+        let unread = stack.send(at(1), &first, peer(), block).unwrap();
+        for _ in 0..2 {
+            let demand = stack.poll_demand(at(1)).unwrap();
+            stack
+                .transmit(at(1), demand.grant(), unproduced, &())
+                .unwrap();
+        }
+        assert_eq!(finished(stack.take_result(read)), Outcome::Accepted);
+        let second = stack.open(5001, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"cancelled");
+        let cancelled = stack.send(at(1), &second, peer(), block).unwrap();
+        let close = stack.close(second).unwrap();
+        let block = filled(stack.pool(), b"running");
+        let running = stack.send(at(1), &first, peer(), block).unwrap();
+        let third = stack.open(5002, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"unobserved");
+        let unobserved = stack.send(at(1), &third, peer(), block).unwrap();
+        stack.drop_observer(unobserved);
+        let mut retired = stack.retire();
+        assert_eq!(retired.pool.free(), BLOCKS);
+        assert_eq!(retired.results.unread(), 4);
+        let results = &mut retired.results;
+        assert_eq!(finished(results.take(unread)), Outcome::Accepted);
+        assert_eq!(finished(results.take(cancelled)), Outcome::Closed);
+        assert_eq!(finished(results.take(close)), Outcome::SocketClosed);
+        assert_eq!(finished(results.take(running)), Outcome::Retired);
+        assert_eq!(results.unread(), 0);
+    });
 }
 
 #[test]
 fn a_network_task_holds_its_core_across_an_await() {
-    use core::task::{Context, Poll, Waker};
-    brand!(Net);
-    async fn service(pool: Blocks<Net>, brand: CoreBrand<Net>, interface: Interface) -> bool {
-        let mut stack: Stack<Net> = NetworkOwner::new(brand, interface, pool, Port::default());
-        let socket = stack.open(5000, best_effort()).unwrap();
-        embassy_futures::yield_now().await;
-        stack.close(socket).is_ok()
-    }
-    fn task<F: Future + 'static>(future: F) -> F {
-        future
-    }
-    let (pool, brand) = claimed::<Net>();
-    let run = task(service(pool, brand, interface(OUR_IP, 24, None)));
-    let mut run = core::pin::pin!(run);
-    let mut cx = Context::from_waker(Waker::noop());
-    assert_eq!(run.as_mut().poll(&mut cx), Poll::Pending);
-    assert_eq!(run.as_mut().poll(&mut cx), Poll::Ready(true));
+    with_local_network(|right| {
+        use core::task::{Context, Poll, Waker};
+        async fn service<B: Brand>(
+            pool: Blocks<B>,
+            brand: CoreBrand<B>,
+            interface: Interface,
+        ) -> bool {
+            let mut stack: Stack<B> = NetworkOwner::new(brand, interface, pool, Port::default());
+            let socket = stack.open(5000, best_effort()).unwrap();
+            embassy_futures::yield_now().await;
+            stack.close(socket).is_ok()
+        }
+        let (pool, brand) = claimed(right);
+        let run = service(pool, brand, interface(OUR_IP, 24, None));
+        let mut run = core::pin::pin!(run);
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(run.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(run.as_mut().poll(&mut cx), Poll::Ready(true));
+    });
 }
 
 #[test]
 fn a_closed_socket_leaves_no_neighbor_asked_for() {
     world!(|stack| {
-        stack.port_mut().full = true;
+        stack.port_mut().faults.inject(PortFault::Full);
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"x");
         let gone = stack.send(at(0), &socket, peer(), block).unwrap();
@@ -1140,7 +1230,7 @@ fn a_closed_socket_leaves_no_neighbor_asked_for() {
         for last in [3, 4] {
             let block = filled(stack.pool(), b"y");
             let remote = Remote {
-                address: [192, 0, 2, last],
+                address: Ipv4Address::new([192, 0, 2, last]),
                 port: 7,
             };
             assert!(stack.send(at(0), &socket, remote, block).is_ok());
@@ -1150,24 +1240,25 @@ fn a_closed_socket_leaves_no_neighbor_asked_for() {
 
 #[test]
 fn a_port_that_contradicted_itself_publishes_nothing_more() {
-    brand!(Net);
-    let (pool, brand) = claimed::<Net>();
-    let local = interface(OUR_IP, 24, None);
-    let mut stack: Stack<Net> = NetworkOwner::new(brand, local, pool, Port::default());
-    let socket = stack.open(5000, best_effort()).unwrap();
-    let block = filled(stack.pool(), b"x");
-    let _command = stack.send(at(0), &socket, peer(), block).unwrap();
-    stack.port_mut().lazy = true;
-    assert_eq!(send_next(&mut stack, at(0)), Err(Unsent::PortContract));
-    assert!(stack.port_broken());
-    stack.port_mut().lazy = false;
-    let now = stack.poll_deadline().unwrap();
-    stack.tick(now, &mut ());
-    assert_eq!(send_next(&mut stack, now), Err(Unsent::PortContract));
-    assert!(stack.port().sent.is_empty(), "no later ARP request");
-    let retired = stack.retire();
-    let next: Stack<Net> = NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
-    assert!(!next.port_broken());
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let local = interface(OUR_IP, 24, None);
+        let mut stack: Stack<_> = NetworkOwner::new(brand, local, pool, Port::default());
+        let socket = stack.open(5000, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"x");
+        let _command = stack.send(at(0), &socket, peer(), block).unwrap();
+        stack.port_mut().faults.inject(PortFault::Lazy);
+        assert_eq!(send_next(&mut stack, at(0)), Err(Unsent::PortContract));
+        assert!(stack.port_broken());
+        stack.port_mut().faults.clear(PortFault::Lazy);
+        let now = stack.poll_deadline().unwrap();
+        stack.tick(now, &mut ());
+        assert_eq!(send_next(&mut stack, now), Err(Unsent::PortContract));
+        assert!(stack.port().sent.is_empty(), "no later ARP request");
+        let retired = stack.retire();
+        let next: Stack<_> = NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
+        assert!(!next.port_broken());
+    });
 }
 
 #[test]
@@ -1178,7 +1269,9 @@ fn a_neighbor_that_never_answers_ends_its_datagrams_after_its_requests() {
         let mut command = stack.send(at(0), &socket, peer(), block).unwrap();
         let mut now = at(0);
         let mut requests = 0;
+        let mut passes = Passes::default();
         while let Some(demand) = stack.poll_demand(now) {
+            passes.one();
             stack
                 .transmit(now, demand.grant(), unproduced, &())
                 .unwrap();
@@ -1200,7 +1293,7 @@ fn a_request_refused_by_the_port_counts_for_nothing() {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"x");
         let _command = stack.send(at(0), &socket, peer(), block).unwrap();
-        stack.port_mut().full = true;
+        stack.port_mut().faults.inject(PortFault::Full);
         assert!(send_next(stack, at(0)).is_err());
         assert!(stack.poll_demand(at(0)).is_some());
         assert_eq!(
@@ -1226,11 +1319,11 @@ fn an_arp_request_for_us_is_answered_and_control_goes_before_data() {
             .transmit(at(1), demand.grant(), unproduced, &())
             .unwrap();
         let (header, payload) = EthernetHeader::parse(&stack.port_mut().sent[0]).unwrap();
-        assert_eq!(header.destination, PEER);
+        assert_eq!(header.destination, Eui48::new(PEER));
         let reply = Arp::parse(payload).unwrap().unwrap();
         assert_eq!(reply.operation, Operation::Reply);
-        assert_eq!(reply.sender_protocol, OUR_IP);
-        assert_eq!(reply.target_protocol, PEER_IP);
+        assert_eq!(reply.sender_protocol, Ipv4Address::new(OUR_IP));
+        assert_eq!(reply.target_protocol, Ipv4Address::new(PEER_IP));
         assert_eq!(stack.poll_demand(at(1)).unwrap().ready().class, Class::Data);
     });
 }
@@ -1380,7 +1473,7 @@ fn a_host_prefix_has_no_broadcast_of_its_own() {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"x");
         let other = Remote {
-            address: [192, 0, 2, 3],
+            address: Ipv4Address::new([192, 0, 2, 3]),
             port: 7,
         };
         let _command = stack.send(at(0), &socket, other, block).unwrap();
@@ -1401,7 +1494,9 @@ fn sockets_take_turns() {
             let block = filled(stack.pool(), b"x");
             let _command = stack.send(at(1), socket, peer(), block).unwrap();
         }
+        let mut passes = Passes::default();
         while stack.demands(at(1), &()).next().is_some() {
+            passes.one();
             send_next(stack, at(1)).unwrap();
         }
         assert_eq!(senders(stack), [5000, 5001, 5000, 5001]);
@@ -1455,7 +1550,16 @@ fn senders<B>(stack: &Stack<B>) -> Vec<u16> {
 
 /// Two datagrams of the first socket and one of the second are ready, with
 /// the first's turn; the first frame meets a final refusal.
-fn refused_first<B: core::fmt::Debug>(stack: &mut Stack<B>, port: bool) {
+/// Which refusal the first frame meets.
+#[derive(Clone, Copy)]
+enum Refusal {
+    /// The port's final refusal.
+    Port,
+    /// The port's room, too short for the frame.
+    Room,
+}
+
+fn refused_first<B: core::fmt::Debug>(stack: &mut Stack<B>, refusal: Refusal) {
     knows_peer(stack);
     let first = stack.open(5000, best_effort()).unwrap();
     let second = stack.open(5001, best_effort()).unwrap();
@@ -1463,17 +1567,22 @@ fn refused_first<B: core::fmt::Debug>(stack: &mut Stack<B>, port: bool) {
         let block = filled(stack.pool(), b"x");
         let _command = stack.send(at(1), socket, peer(), block).unwrap();
     }
-    stack.port_mut().rejects = port;
-    stack.port_mut().room = (!port).then_some(10);
-    let expected = if port {
-        Unsent::Rejected("rejected")
-    } else {
-        Unsent::SlotTooShort
+    let expected = match refusal {
+        Refusal::Port => {
+            stack.port_mut().faults.inject(PortFault::Rejects);
+            Unsent::Rejected("rejected")
+        }
+        Refusal::Room => {
+            stack.port_mut().room = Some(10);
+            Unsent::SlotTooShort
+        }
     };
     assert_eq!(send_next(stack, at(1)), Err(expected));
-    stack.port_mut().rejects = false;
+    stack.port_mut().faults.clear(PortFault::Rejects);
     stack.port_mut().room = None;
+    let mut passes = Passes::default();
     while stack.demands(at(1), &()).next().is_some() {
+        passes.one();
         send_next(stack, at(1)).unwrap();
     }
     assert_eq!(senders(stack), [5001, 5000], "the second socket's turn");
@@ -1481,12 +1590,12 @@ fn refused_first<B: core::fmt::Debug>(stack: &mut Stack<B>, port: bool) {
 
 #[test]
 fn a_final_refusal_by_the_port_passes_the_turn_to_the_next_socket() {
-    world!(|stack| refused_first(stack, true));
+    world!(|stack| refused_first(stack, Refusal::Port));
 }
 
 #[test]
 fn a_failed_fill_passes_the_turn_to_the_next_socket() {
-    world!(|stack| refused_first(stack, false));
+    world!(|stack| refused_first(stack, Refusal::Room));
 }
 
 #[test]
@@ -1504,7 +1613,7 @@ fn a_refused_datagram_keeps_its_turn() {
             let block = filled(stack.pool(), b"x");
             stack.send(at(1), socket, peer(), block).unwrap();
         }
-        stack.port_mut().full = true;
+        stack.port_mut().faults.inject(PortFault::Full);
         let demand = stack.poll_demand(at(1)).unwrap();
         let flow = demand.ready().flow;
         assert!(
@@ -1512,7 +1621,7 @@ fn a_refused_datagram_keeps_its_turn() {
                 .transmit(at(1), demand.grant(), unproduced, &())
                 .is_err()
         );
-        stack.port_mut().full = false;
+        stack.port_mut().faults.clear(PortFault::Full);
         let demand = stack.poll_demand(at(1)).unwrap();
         assert_eq!(demand.ready().flow, flow, "refused work stays first");
         stack
@@ -1563,43 +1672,46 @@ fn work_the_port_took_cannot_be_evicted() {
 
 #[test]
 fn a_group_counts_a_block_until_the_pool_has_it_back() {
-    brand!(Net);
-    let (mut pool, _) = claimed::<Net>();
-    let group = pool.group(1).unwrap();
-    let block = pool.take_as(group).unwrap();
-    assert_eq!(block.group(), group);
-    assert_eq!(pool.held(group), 1);
-    assert!(
-        pool.take_as(group).is_none(),
-        "free blocks do not lift a limit"
-    );
-    assert!(pool.take().is_some(), "the shared group has its own count");
-    pool.give(block);
-    assert_eq!(pool.held(group), 0);
-    assert!(pool.take_as(group).is_some());
+    with_local_network(|right| {
+        let (mut pool, _) = claimed(right);
+        let group = pool.group(1).unwrap();
+        let block = pool.take_as(group).unwrap();
+        assert_eq!(block.group(), group);
+        assert_eq!(pool.held(group), 1);
+        assert!(
+            pool.take_as(group).is_none(),
+            "free blocks do not lift a limit"
+        );
+        assert!(pool.take().is_some(), "the shared group has its own count");
+        pool.give(block);
+        assert_eq!(pool.held(group), 0);
+        assert!(pool.take_as(group).is_some());
+    });
 }
 
 #[test]
 fn the_heaviest_group_is_found_with_no_socket_in_it() {
-    brand!(Net);
-    let (mut pool, _) = claimed::<Net>();
-    assert!(pool.heaviest().is_none(), "nothing is out");
-    let first = pool.group(usize::MAX).unwrap();
-    let second = pool.group(usize::MAX).unwrap();
-    let _one = pool.take_as(first).unwrap();
-    let _two = pool.take_as(second).unwrap();
-    let _three = pool.take_as(second).unwrap();
-    assert_eq!(pool.heaviest(), Some((second, 2)));
+    with_local_network(|right| {
+        let (mut pool, _) = claimed(right);
+        assert!(pool.heaviest().is_none(), "nothing is out");
+        let first = pool.group(usize::MAX).unwrap();
+        let second = pool.group(usize::MAX).unwrap();
+        let _one = pool.take_as(first).unwrap();
+        let _two = pool.take_as(second).unwrap();
+        let _three = pool.take_as(second).unwrap();
+        assert_eq!(pool.heaviest(), Some((second, 2)));
+    });
 }
 
 #[test]
 fn a_pool_keeps_as_many_groups_as_it_can() {
-    brand!(Net);
-    let (mut pool, _) = claimed::<Net>();
-    for _ in 1..GROUPS {
-        pool.group(1).unwrap();
-    }
-    assert_eq!(pool.group(1), Err(GroupsFull));
+    with_local_network(|right| {
+        let (mut pool, _) = claimed(right);
+        for _ in 1..GROUPS {
+            pool.group(1).unwrap();
+        }
+        assert_eq!(pool.group(1), Err(GroupsFull));
+    });
 }
 
 /// A generator of no consequence: the walk below only needs to be repeatable.
@@ -1615,7 +1727,7 @@ impl Walk {
 }
 
 /// What the test itself knows is out of the pool, apart from the pool's count.
-struct Ledger<B: 'static> {
+struct Ledger<B> {
     /// In the application's hands, with the group each was taken for.
     held: Vec<(Block<'static, B, SIZE>, usize)>,
     /// Commands running, with their blocks' groups.
@@ -1624,7 +1736,7 @@ struct Ledger<B: 'static> {
     received: [Vec<usize>; 2],
 }
 
-impl<B: core::fmt::Debug + 'static> Ledger<B> {
+impl<B: core::fmt::Debug> Ledger<B> {
     fn count(&self, group: usize) -> usize {
         self.held.iter().filter(|(_, of)| *of == group).count()
             + self.running.iter().filter(|(_, of)| *of == group).count()
@@ -1649,9 +1761,9 @@ impl<B: core::fmt::Debug + 'static> Ledger<B> {
 
 /// Every way a block moves, in a repeatable order, with the pool's count held to
 /// the test's own ledger after each step.
-fn walk_blocks<B: core::fmt::Debug + 'static>(seed: u64) {
+fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
     const LIMITS: [usize; 3] = [usize::MAX, 2, 3];
-    let (mut pool, brand) = claimed::<B>();
+    let (mut pool, brand) = claimed(right);
     let groups = [
         Group::shared(),
         pool.group(LIMITS[1]).unwrap(),
@@ -1700,7 +1812,11 @@ fn walk_blocks<B: core::fmt::Debug + 'static>(seed: u64) {
                 }
             }
             3 => {
-                stack.port_mut().full = walk.below(3) == 0;
+                if walk.below(3) == 0 {
+                    stack.port_mut().faults.inject(PortFault::Full);
+                } else {
+                    stack.port_mut().faults.clear(PortFault::Full);
+                }
                 if let Some(demand) = stack.poll_demand(now) {
                     let _taken = stack.transmit(now, demand.grant(), unproduced, &());
                 }
@@ -1724,7 +1840,7 @@ fn walk_blocks<B: core::fmt::Debug + 'static>(seed: u64) {
                 }
             }
             6 => {
-                let queued: Vec<_> = stack.queued().collect();
+                let queued: Vec<_> = finite(stack.queued()).collect();
                 let count = queued.len();
                 if count != 0 {
                     let chosen = walk.below(count);
@@ -1772,17 +1888,14 @@ fn walk_blocks<B: core::fmt::Debug + 'static>(seed: u64) {
 
 #[test]
 fn a_block_counts_toward_its_group_through_every_move() {
-    brand!(First);
-    brand!(Second);
-    brand!(Third);
-    walk_blocks::<First>(1);
-    walk_blocks::<Second>(2);
-    walk_blocks::<Third>(3);
+    for seed in 1..=3 {
+        with_local_network(|right| walk_blocks(right, seed));
+    }
 }
 
 /// A core with a pool of one driver buffer, lent to `socket` 0.
-fn lending<B: 'static>() -> (Blocks<B>, CoreBrand<B>) {
-    let (mut pool, brand) = claimed::<B>();
+fn lending<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
+    let (mut pool, brand) = claimed(right);
     pool.loans().pool(1, 0).unwrap();
     pool.loans().grant(0, 1).unwrap();
     (pool, brand)
@@ -1790,7 +1903,7 @@ fn lending<B: 'static>() -> (Blocks<B>, CoreBrand<B>) {
 
 type LoanCore<B> = Core<'static, B, SIZE, 1, 1, 1, 1>;
 
-fn next_core<B: 'static>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>, CoreBrand<B>) {
+fn next_core<B>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>, CoreBrand<B>) {
     let core: LoanCore<B> = Core::new(brand, interface(OUR_IP, 24, None));
     let (_results, brand) = core.retire(&mut pool);
     (pool, brand)
@@ -1798,37 +1911,39 @@ fn next_core<B: 'static>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>
 
 #[test]
 fn a_loan_stays_owed_across_a_core() {
-    brand!(Net);
-    let (mut pool, brand) = lending::<Net>();
-    let held = pool.loans().lend(0).unwrap();
-    let (mut pool, _brand) = next_core(pool, brand);
-    assert_eq!(pool.loans().outstanding(), 1);
-    assert_eq!(
-        pool.loans().grant(0, 1),
-        Err(LoansRefused::Pool { room: 0 }),
-        "the old loan still takes its buffer"
-    );
-    pool.loans().give_back(held);
-    assert!(pool.loans().released());
-    pool.loans().grant(0, 1).unwrap();
+    with_local_network(|right| {
+        let (mut pool, brand) = lending(right);
+        let held = pool.loans().lend(0).unwrap();
+        let (mut pool, _brand) = next_core(pool, brand);
+        assert_eq!(pool.loans().outstanding(), 1);
+        assert_eq!(
+            pool.loans().grant(0, 1),
+            Err(LoansRefused::Pool { room: 0 }),
+            "the old loan still takes its buffer"
+        );
+        pool.loans().give_back(held);
+        assert!(pool.loans().released());
+        pool.loans().grant(0, 1).unwrap();
+    });
 }
 
 #[test]
 fn an_old_loan_pays_nothing_of_a_new_one() {
-    brand!(Net);
-    let (mut pool, brand) = lending::<Net>();
-    pool.loans().pool(2, 0).unwrap();
-    pool.loans().grant(0, 2).unwrap();
-    let old = pool.loans().lend(0).unwrap();
-    let (mut pool, _brand) = next_core(pool, brand);
-    pool.loans().grant(0, 1).unwrap();
-    let new = pool.loans().lend(0).unwrap();
-    pool.loans().give_back(old);
-    assert_eq!(pool.loans().outstanding(), 1, "the new loan is still out");
-    assert!(!pool.loans().released());
-    assert_eq!(pool.loans().lend(0).err(), Some(NotLent::NoCredit));
-    pool.loans().give_back(new);
-    assert!(pool.loans().released());
+    with_local_network(|right| {
+        let (mut pool, brand) = lending(right);
+        pool.loans().pool(2, 0).unwrap();
+        pool.loans().grant(0, 2).unwrap();
+        let old = pool.loans().lend(0).unwrap();
+        let (mut pool, _brand) = next_core(pool, brand);
+        pool.loans().grant(0, 1).unwrap();
+        let new = pool.loans().lend(0).unwrap();
+        pool.loans().give_back(old);
+        assert_eq!(pool.loans().outstanding(), 1, "the new loan is still out");
+        assert!(!pool.loans().released());
+        assert_eq!(pool.loans().lend(0).err(), Some(NotLent::NoCredit));
+        pool.loans().give_back(new);
+        assert!(pool.loans().released());
+    });
 }
 
 #[test]
@@ -1839,7 +1954,7 @@ fn a_datagram_the_port_rejects_for_good_ends_named_and_goes_no_more() {
         let block = filled(stack.pool(), b"never");
         let free = stack.pool().free();
         let command = stack.send(at(0), &socket, peer(), block).unwrap();
-        stack.port_mut().rejects = true;
+        stack.port_mut().faults.inject(PortFault::Rejects);
         let demand = stack.poll_demand(at(0)).unwrap();
         let refused = stack.transmit(at(0), demand.grant(), unproduced, &());
         assert!(matches!(refused, Err(Unsent::Rejected("rejected"))));
@@ -1864,7 +1979,7 @@ fn an_arp_request_rejected_for_good_ends_what_waits_with_that_cause() {
         let free = stack.pool().free();
         let first = stack.send(at(0), &socket, peer(), one).unwrap();
         let second = stack.send(at(0), &socket, peer(), two).unwrap();
-        stack.port_mut().rejects = true;
+        stack.port_mut().faults.inject(PortFault::Rejects);
         let demand = stack.poll_demand(at(0)).unwrap();
         let refused = stack.transmit(at(0), demand.grant(), unproduced, &());
         assert!(matches!(refused, Err(Unsent::Rejected("rejected"))));
@@ -1883,12 +1998,12 @@ fn a_rejected_arp_request_leaves_another_neighbor_waiting() {
         let near = filled(stack.pool(), b"near");
         let far = filled(stack.pool(), b"far");
         let other = Remote {
-            address: [192, 0, 2, 77],
+            address: Ipv4Address::new([192, 0, 2, 77]),
             ..peer()
         };
         let first = stack.send(at(0), &socket, peer(), near).unwrap();
         let waiting = stack.send(at(0), &socket, other, far).unwrap();
-        stack.port_mut().rejects = true;
+        stack.port_mut().faults.inject(PortFault::Rejects);
         let demand = stack.poll_demand(at(0)).unwrap();
         assert!(
             stack
@@ -1896,7 +2011,7 @@ fn a_rejected_arp_request_leaves_another_neighbor_waiting() {
                 .is_err()
         );
         assert_eq!(finished(stack.take_result(first)), Outcome::Rejected);
-        stack.port_mut().rejects = false;
+        stack.port_mut().faults.clear(PortFault::Rejects);
         assert!(send_next(stack, at(0)).is_ok(), "the other is still asked");
         let waiting = running(stack.take_result(waiting));
         stack.tick(at(4000), &mut ());
@@ -1917,7 +2032,7 @@ fn a_request_refused_after_one_went_out_ends_rejected() {
         let command = stack.send(at(0), &socket, peer(), block).unwrap();
         send_next(stack, at(0)).unwrap();
         stack.tick(at(1000), &mut ());
-        stack.port_mut().rejects = true;
+        stack.port_mut().faults.inject(PortFault::Rejects);
         let demand = stack.poll_demand(at(1000)).unwrap();
         assert!(
             stack
@@ -1934,7 +2049,7 @@ fn a_new_datagram_after_a_rejected_request_asks_anew() {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"never");
         let first = stack.send(at(0), &socket, peer(), block).unwrap();
-        stack.port_mut().rejects = true;
+        stack.port_mut().faults.inject(PortFault::Rejects);
         let demand = stack.poll_demand(at(0)).unwrap();
         assert!(
             stack
@@ -1942,7 +2057,7 @@ fn a_new_datagram_after_a_rejected_request_asks_anew() {
                 .is_err()
         );
         assert_eq!(finished(stack.take_result(first)), Outcome::Rejected);
-        stack.port_mut().rejects = false;
+        stack.port_mut().faults.clear(PortFault::Rejects);
         let block = filled(stack.pool(), b"later");
         let later = stack.send(at(0), &socket, peer(), block).unwrap();
         assert!(send_next(stack, at(0)).is_ok());
@@ -1950,6 +2065,7 @@ fn a_new_datagram_after_a_rejected_request_asks_anew() {
     });
 }
 
+mod blocks;
 mod counted;
 mod demands;
 mod dhcp;
@@ -1960,3 +2076,66 @@ mod lending;
 mod materialised;
 mod prepared;
 mod produced;
+
+/// A handle of a retired core sends nothing through the next core's socket
+/// in the same slot, and reads nothing of its results.
+#[test]
+fn a_retired_core_s_handles_reach_nothing_of_the_next_core_s_slot() {
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let local = interface(OUR_IP, 24, None);
+        let mut stack: Stack<_> = NetworkOwner::new(brand, local, pool, Port::default());
+        let old = stack.open(5000, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"old");
+        let old_command = stack.send(at(0), &old, peer(), block).unwrap();
+        let retired = stack.retire();
+        let mut next: Stack<_> =
+            NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
+        let socket = next.open(5000, best_effort()).unwrap();
+        let block = filled(next.pool(), b"stale");
+        let refused = next.send(at(0), &old, peer(), block).unwrap_err();
+        assert_eq!(refused.reason, SendRefusal::Stale);
+        next.pool().give(refused.block);
+        let block = filled(next.pool(), b"new");
+        let command = next.send(at(0), &socket, peer(), block).unwrap();
+        let mut results = next.retire().results;
+        assert_eq!(results.take(old_command), CommandState::Gone);
+        assert_eq!(finished(results.take(command)), Outcome::Retired);
+    });
+}
+
+/// A neighbor's life ends at its end: a send at that instant asks again.
+#[test]
+fn a_neighbor_at_the_end_of_its_life_is_asked_for_again() {
+    world!(|stack| {
+        let socket = stack.open(5000, best_effort()).unwrap();
+        stack.input(
+            at(0),
+            &arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP),
+            &mut (),
+        );
+        send_next(stack, at(0)).unwrap();
+        let end = Instant::from_micros(60_000_000);
+        let block = filled(stack.pool(), b"late");
+        let _command = stack.send(end, &socket, peer(), block).unwrap();
+        let demand = stack.poll_demand(end).expect("its request is owed");
+        assert_eq!(demand.ready().class, Class::Control);
+    });
+}
+
+/// A close frees a neighbor entry for a new send only if a command held one.
+#[test]
+fn a_close_tells_of_neighbors_only_when_a_command_held_one() {
+    world!(|stack| {
+        let idle = stack.open(5000, best_effort()).unwrap();
+        let before = stack.neighbors_changed();
+        let _closed = stack.close(idle).unwrap();
+        assert_eq!(stack.neighbors_changed(), before);
+        let busy = stack.open(5001, best_effort()).unwrap();
+        let block = filled(stack.pool(), b"waits");
+        let _command = stack.send(at(0), &busy, peer(), block).unwrap();
+        let before = stack.neighbors_changed();
+        let _closed = stack.close(busy).unwrap();
+        assert_ne!(stack.neighbors_changed(), before);
+    });
+}

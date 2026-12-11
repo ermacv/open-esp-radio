@@ -1,48 +1,67 @@
 //! Validated association-scoped receive BA management and its control TX.
-use super::*;
+use super::{
+    Bssid, Ieee80211Capabilities, LinkEpoch, Management, OwnAddress, Sending, StaAction,
+    StaCallbacks, StaManagementSubtype, StaTypes, State, Station, TxPurpose, Unsent,
+};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AddbaResponse, AddbaStatus};
 use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckAction, parse_block_ack_action};
 
 #[must_use = "a parsed ADDBA request needs a response from the receive bank owner"]
-pub struct PendingRxBlockAck<'id, Path: PoolPath> {
-    epoch: LinkEpoch<'id, Path>,
+pub struct PendingRxBlockAck {
+    epoch: LinkEpoch,
     bssid: Bssid,
     action: BlockAckAction,
-    supported: bool,
+    admission: BlockAckAdmission,
 }
 
-impl<'id, Path: PoolPath> PendingRxBlockAck<'id, Path> {
+/// Whether an association admits Block Ack agreements: a QoS association
+/// of an HT or HE format does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlockAckAdmission {
+    Admitted,
+    Refused,
+}
+
+/// Whether the connected station has room to send now: no control
+/// transmission of its own is out, and it is home, awake and keyed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SendRoom {
+    Free,
+    Blocked,
+}
+
+impl PendingRxBlockAck {
     pub(super) fn new(
-        epoch: LinkEpoch<'id, Path>,
+        epoch: LinkEpoch,
         bssid: Bssid,
         action: BlockAckAction,
-        supported: bool,
+        admission: BlockAckAdmission,
     ) -> Self {
         Self {
             epoch,
             bssid,
             action,
-            supported,
+            admission,
         }
     }
     /// A request of the association `epoch`, for a host test that plays the
     /// station ahead of the receive agreements.
     #[cfg(any(test, feature = "test-support"))]
     pub const fn for_test(
-        epoch: LinkEpoch<'id, Path>,
+        epoch: LinkEpoch,
         bssid: Bssid,
         action: BlockAckAction,
-        supported: bool,
+        admission: BlockAckAdmission,
     ) -> Self {
         Self {
             epoch,
             bssid,
             action,
-            supported,
+            admission,
         }
     }
-    pub const fn supported(&self) -> bool {
-        self.supported
+    pub const fn admission(&self) -> BlockAckAdmission {
+        self.admission
     }
     pub const fn action(&self) -> BlockAckAction {
         self.action
@@ -50,25 +69,25 @@ impl<'id, Path: PoolPath> PendingRxBlockAck<'id, Path> {
     pub const fn bssid(&self) -> Bssid {
         self.bssid
     }
-    pub const fn epoch(&self) -> LinkEpoch<'id, Path> {
+    pub const fn epoch(&self) -> LinkEpoch {
         self.epoch
     }
 
     /// Consume the received request into a response of that association.
     /// A response with another dialog or TID returns the unchanged request.
-    pub fn reply(self, response: AddbaResponse) -> Result<RxBlockAckReply<'id, Path>, Self> {
+    pub fn reply(self, response: AddbaResponse) -> Result<RxBlockAckReply, Self> {
         let BlockAckAction::AddbaRequest {
-            dialog_token, tid, ..
+            dialog_token,
+            parameters,
+            ..
         } = self.action
         else {
             return Err(self);
         };
-        if response.dialog_token != dialog_token || response.tid != tid {
+        if response.dialog_token != dialog_token || response.tid != parameters.tid() {
             return Err(self);
         }
-        let Some(body) = response.encode() else {
-            return Err(self);
-        };
+        let body = response.encode();
         Ok(RxBlockAckReply {
             epoch: self.epoch,
             bssid: self.bssid,
@@ -76,12 +95,11 @@ impl<'id, Path: PoolPath> PendingRxBlockAck<'id, Path> {
         })
     }
 
-    pub fn decline(self) -> Result<RxBlockAckReply<'id, Path>, Self> {
+    pub fn decline(self) -> Result<RxBlockAckReply, Self> {
         let BlockAckAction::AddbaRequest {
             dialog_token,
-            tid,
-            window,
-            timeout_tu,
+            parameters,
+            timeout,
             ..
         } = self.action
         else {
@@ -90,42 +108,38 @@ impl<'id, Path: PoolPath> PendingRxBlockAck<'id, Path> {
         self.reply(AddbaResponse {
             dialog_token,
             status: AddbaStatus::RequestDeclined,
-            tid,
-            window,
-            timeout_tu,
+            tid: parameters.tid(),
+            window: parameters.buffer_size(),
+            timeout,
             amsdu: false,
         })
     }
 }
 
-#[must_use = "retain a busy response until a transmit credit returns"]
-pub struct RxBlockAckReply<'id, Path: PoolPath> {
-    epoch: LinkEpoch<'id, Path>,
+#[must_use = "retain a busy response until the station's frame of its purpose ended"]
+pub struct RxBlockAckReply {
+    epoch: LinkEpoch,
     bssid: Bssid,
     body: [u8; 9],
 }
 
-impl<'id, Path: PoolPath> RxBlockAckReply<'id, Path> {
-    pub const fn epoch(&self) -> LinkEpoch<'id, Path> {
+impl RxBlockAckReply {
+    pub const fn epoch(&self) -> LinkEpoch {
         self.epoch
     }
 
     /// Encode a response retained by this association's receive bank owner.
-    /// The station rechecks the supplied epoch before reserving TX credits.
-    pub fn for_association(
-        epoch: LinkEpoch<'id, Path>,
-        bssid: Bssid,
-        response: AddbaResponse,
-    ) -> Option<Self> {
-        Some(Self {
+    /// The station rechecks the supplied epoch before taking its frame's place.
+    pub fn for_association(epoch: LinkEpoch, bssid: Bssid, response: AddbaResponse) -> Self {
+        Self {
             epoch,
             bssid,
-            body: response.encode()?,
-        })
+            body: response.encode(),
+        }
     }
 
     /// Restore a queued encoded ADDBA response after checking its frame kind.
-    pub fn from_body(epoch: LinkEpoch<'id, Path>, bssid: Bssid, body: [u8; 9]) -> Option<Self> {
+    pub fn from_body(epoch: LinkEpoch, bssid: Bssid, body: [u8; 9]) -> Option<Self> {
         if !matches!(
             parse_block_ack_action(&body),
             Some(BlockAckAction::AddbaResponse { .. } | BlockAckAction::Delba { .. })
@@ -143,13 +157,8 @@ pub enum BlockAckReplyRefusal {
     Encode,
 }
 
-pub type BlockAckReplyResult<'a, 'id, T, K> = Result<
-    StaAction<'a, 'id, T, K>,
-    (
-        RxBlockAckReply<'id, <T as StaTokens>::EpochPath>,
-        BlockAckReplyRefusal,
-    ),
->;
+pub type BlockAckReplyResult<'a, 'id, T, K> =
+    Result<StaAction<'a, 'id, T, K>, (RxBlockAckReply, BlockAckReplyRefusal)>;
 
 pub(super) fn unprotected_action(
     management: Management<'_>,
@@ -158,11 +167,11 @@ pub(super) fn unprotected_action(
 ) -> Option<BlockAckAction> {
     let header = management.header();
     let control = header.control();
-    if management.subtype() != 13
+    if management.subtype() != oer_protocols_ieee80211_wire::frame::ManagementSubtype::Action
         || control.protected()
         || control.ds() != 0
         || control.more_fragments()
-        || header.sequence_control() & 15 != 0
+        || header.sequence_control().fragment() != 0
         || header.ht_control().is_some()
         || header.receiver() != local.get()
         || header.transmitter() != bssid.get()
@@ -173,14 +182,13 @@ pub(super) fn unprotected_action(
     parse_block_ack_action(header.body())
 }
 
-impl<'id, T: StaTokens, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T, K, C> {
-    /// Attempt a response using the station's existing control credits and,
+impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T, K, C> {
+    /// Attempt a response as a connected station's frame and,
     /// when negotiated, its management protection. Busy returns the owner.
     #[inline(never)]
     pub fn try_block_ack_reply(
         &mut self,
-        reply: RxBlockAckReply<'id, T::EpochPath>,
-        events: &mut impl EventSink<StaEvent>,
+        reply: RxBlockAckReply,
     ) -> BlockAckReplyResult<'_, 'id, T, K> {
         if self.epoch != Some(reply.epoch) || !self.is_connected() {
             return Err((reply, BlockAckReplyRefusal::LinkChanged));
@@ -189,65 +197,54 @@ impl<'id, T: StaTokens, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, 
             return Err((reply, BlockAckReplyRefusal::LinkChanged));
         };
         // Its data waits while the station sleeps or is away; so does this.
-        if !super::data_link_up(connected, self.absence.is_some(), &self.keys) {
+        if !super::data_link_up(connected, self.absence.as_ref(), &self.keys) {
             return Err((reply, BlockAckReplyRefusal::Busy));
         }
         if connected.bssid != reply.bssid {
             return Err((reply, BlockAckReplyRefusal::LinkChanged));
         }
-        if connected.sending {
+        if connected.transmission != super::Transmission::Free {
             return Err((reply, BlockAckReplyRefusal::Busy));
         }
-        let protected = connected
-            .rsn
-            .as_ref()
-            .is_some_and(|rsn| rsn.management.is_some());
+        let protection = super::management_frame_protection(connected);
         let bssid = connected.bssid;
         let length = if reply.body.get(1) == Some(&2) { 6 } else { 9 };
         let Some(body) = reply.body.get(..length) else {
             return Err((reply, BlockAckReplyRefusal::Encode));
         };
         let (mut transition, _) = self.transition();
-        let transmit = match transition.encode_management(
+        let encoded = match transition.encode_management(
             StaManagementSubtype::Action,
             bssid,
             body,
             TxPurpose::Connected(Sending::BlockAck),
-            protected,
-            events,
+            protection,
         ) {
-            Ok(transmit) => transmit,
-            Err(Unsent::NoTokens) => return Err((reply, BlockAckReplyRefusal::Busy)),
+            Ok(encoded) => encoded,
+            Err(Unsent::Out) => return Err((reply, BlockAckReplyRefusal::Busy)),
             Err(Unsent::Encode) => return Err((reply, BlockAckReplyRefusal::Encode)),
             Err(Unsent::NoConnection) => return Err((reply, BlockAckReplyRefusal::LinkChanged)),
         };
-        if protected && !self.keys.keyed() {
-            self.tickets.put(transmit.ticket, events);
-            self.buffers.put(transmit.buffer, events);
+        // A protected frame the station numbered itself goes under its
+        // installed key; the handed-over link keys its own frames.
+        if protection == oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
+            && !self.keys.keyed()
+            && !matches!(encoded.number, crate::link::FrameNumber::Link { .. })
+        {
+            self.out.release(encoded.tag.purpose);
             return Err((reply, BlockAckReplyRefusal::LinkChanged));
         }
         if let State::Connected(connected) = &mut self.state {
-            connected.sending = true;
+            connected.transmission = super::Transmission::Busy;
         }
-        if protected {
-            match (transmit.number, &self.keys.pairwise) {
-                // The handed-over link numbers and keys its own frames; the
-                // key its holder kept after the link came back keys them.
-                (crate::link::FrameNumber::Link { .. }, _)
-                | (crate::link::FrameNumber::Keyed, KeyCell::Lent(_)) => {
-                    Ok(StaAction::Transmit(transmit))
-                }
-                (crate::link::FrameNumber::Open, KeyCell::Installed(key)) => {
-                    Ok(StaAction::TransmitProtected { transmit, key })
-                }
-                (crate::link::FrameNumber::Open | crate::link::FrameNumber::Keyed, _) => {
-                    self.tickets.put(transmit.ticket, events);
-                    self.buffers.put(transmit.buffer, events);
-                    Err((reply, BlockAckReplyRefusal::LinkChanged))
-                }
-            }
+        let under_key = protection
+            == oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
+            && matches!(encoded.number, crate::link::FrameNumber::Open);
+        let transmit = self.hand_out(encoded);
+        Ok(if under_key {
+            StaAction::TransmitProtected(transmit)
         } else {
-            Ok(StaAction::Transmit(transmit))
-        }
+            StaAction::Transmit(transmit)
+        })
     }
 }

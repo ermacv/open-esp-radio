@@ -1,0 +1,29 @@
+# The keeper of a receive walk
+
+What is done with each unit a receive walk offers, and the queues the units,
+the spares and the long places cross on. The walk is a receive list's
+service, given by its order (`oer-chips-family-drivers-receive-list` on the
+ESP32-S31), which implements this crate's `Walk`; the keeper names no chip.
+
+Its policy, unit by unit in the walk's order:
+
+- a single unit is rebound for a spare and its buffer goes down; with no
+  spare it is left, and the service stops;
+- a chain is joined into a long place, which goes down; a chain longer than
+  a place is discarded and counted; with no place it is left, and the
+  service stops.
+
+Down goes one sum, `Down`: a rebound buffer with its frame's bytes, or a long
+place with the chain's. Spares and long places come up on queues of their
+own. The ends are `oer-portable-memory`'s affine SPSC ends, held in the
+keeper's owner's place (`Ends`); their other ends belong to the consumer.
+
+An entry keeps one order, so that nothing is taken from a queue before the
+step that could still refuse has answered: the slot down reserved; the unit
+asked for the proof of its exchange or its fit; the spare or the place
+taken; the walk's atom; the send. A service answers what it gave and why it
+stopped (`Served`).
+
+The walk's end is not the keeper's: what the hardware must not do is
+answered by the order to its caller, after the keeper is done. The crate is
+sans-IO: no `unsafe`, no panic path.

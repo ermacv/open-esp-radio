@@ -9,6 +9,7 @@ description = "The network core's task and its sockets over messages"
 readme = "README.md"
 
 [dependencies]
+oer-portable-clock = { path = "../../../portable/clock" }
 embassy-futures = "0.1.2"
 oer-portable-events = { path = "../../../portable/events" }
 oer-portable-memory = { path = "../../../portable/memory" }
@@ -18,8 +19,8 @@ oer-protocols-network-port = { path = "../port" }
 oer-protocols-network-wire = { path = "../wire" }
 
 [dev-dependencies]
+oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-wire = { path = "../../../portable/wire" }
-oer-protocols-network-core = { path = "../core", features = ["test-support"] }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 
 [lints]

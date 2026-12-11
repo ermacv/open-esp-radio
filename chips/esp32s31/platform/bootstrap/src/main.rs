@@ -1,30 +1,19 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 #![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_macros,
-        clippy::disallowed_methods,
-        clippy::arithmetic_side_effects,
-        clippy::unreachable
-    )
+    target_arch = "riscv32",
+    expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")
 )]
 #![cfg_attr(target_arch = "riscv32", no_main, no_std)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 //! S31 cold boot: one reset root, bounded boot sequences, then stage two.
 
-#[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "riscv32"),
+    expect(
+        dead_code,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 mod profile;
 
 #[cfg(target_arch = "riscv32")]

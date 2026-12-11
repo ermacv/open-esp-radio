@@ -7,6 +7,8 @@
 //! Every constructor validates the combination, so a held value is a rate
 //! IEEE 802.11-2020/802.11ax-2021 defines.
 
+use oer_portable_time::Duration;
+
 /// Preamble of a DSSS or CCK PPDU (IEEE 802.11-2020 16.2.2).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DsssPreamble {
@@ -112,6 +114,22 @@ impl HtMcs {
     }
 }
 
+/// The guard interval of an HT PPDU: 800 ns, or the short 400 ns one
+/// (IEEE Std 802.11-2020, 19.3.9.4.6, the Short GI field of HT-SIG).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum HtGuardInterval {
+    Normal,
+    Short,
+}
+
+/// Whether an HE SU PPDU uses dual carrier modulation (IEEE 802.11ax-2021,
+/// 27.3.12.10, the DCM field of HE-SIG-A).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Dcm {
+    Used,
+    NotUsed,
+}
+
 /// One HT rate.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct HtRate {
@@ -122,12 +140,16 @@ pub struct HtRate {
 
 impl HtRate {
     /// An HT rate; `None` for a bandwidth HT does not have (80 or 160 MHz).
-    pub const fn new(mcs: HtMcs, bandwidth: PpduBandwidth, short_gi: bool) -> Option<Self> {
+    pub const fn new(
+        mcs: HtMcs,
+        bandwidth: PpduBandwidth,
+        guard_interval: HtGuardInterval,
+    ) -> Option<Self> {
         match bandwidth {
             PpduBandwidth::Mhz20 | PpduBandwidth::Mhz40 => Some(Self {
                 mcs,
                 bandwidth,
-                short_gi,
+                short_gi: matches!(guard_interval, HtGuardInterval::Short),
             }),
             PpduBandwidth::Mhz80 | PpduBandwidth::Mhz160 => None,
         }
@@ -285,12 +307,13 @@ pub enum HeGiLtf {
 }
 
 impl HeGiLtf {
-    pub const fn guard_interval_ns(self) -> u16 {
-        match self {
+    /// The guard interval.
+    pub const fn guard_interval(self) -> Nanoseconds {
+        Nanoseconds(match self {
             Self::Ltf1xGi800Ns | Self::Ltf2xGi800Ns => 800,
             Self::Ltf2xGi1600Ns => 1_600,
             Self::Ltf4xGi3200Ns => 3_200,
-        }
+        })
     }
 }
 
@@ -314,55 +337,43 @@ pub struct HeRate {
 
 // Full-bandwidth N_SD and modulation/coding of IEEE Std 802.11ax-2021
 // 27.5.1. Each leaf is evaluated at compilation, not on received parameters.
-macro_rules! he_rate_parameters {
-    ($rate:expr, $value:ident) => {{
-        macro_rules! streams {
-            ($numerator:expr, $denominator:literal) => {
-                match ($rate.spatial_streams.0, $rate.dcm) {
-                    (1, false) => $value!($numerator * 1_u64, $denominator * 1_u64),
-                    (1, true) => $value!($numerator * 1_u64, $denominator * 2_u64),
-                    (2, false) => $value!($numerator * 2_u64, $denominator * 1_u64),
-                    (2, true) => $value!($numerator * 2_u64, $denominator * 2_u64),
-                    (3, false) => $value!($numerator * 3_u64, $denominator * 1_u64),
-                    (3, true) => $value!($numerator * 3_u64, $denominator * 2_u64),
-                    (4, false) => $value!($numerator * 4_u64, $denominator * 1_u64),
-                    (4, true) => $value!($numerator * 4_u64, $denominator * 2_u64),
-                    (5, false) => $value!($numerator * 5_u64, $denominator * 1_u64),
-                    (5, true) => $value!($numerator * 5_u64, $denominator * 2_u64),
-                    (6, false) => $value!($numerator * 6_u64, $denominator * 1_u64),
-                    (6, true) => $value!($numerator * 6_u64, $denominator * 2_u64),
-                    (7, false) => $value!($numerator * 7_u64, $denominator * 1_u64),
-                    (7, true) => $value!($numerator * 7_u64, $denominator * 2_u64),
-                    (_, false) => $value!($numerator * 8_u64, $denominator * 1_u64),
-                    (_, true) => $value!($numerator * 8_u64, $denominator * 2_u64),
-                }
-            };
+/// The largest HE nominal rate in kb/s fits a `u32`: the largest data
+/// subcarriers (1 960), bits per subcarrier (10), code-rate numerator (5)
+/// and streams (8), times the largest factor of [`HeRate::nominal_kbps`]
+/// (`1 250`), bound every product it divides.
+const HE_KBPS_FITS: () = {
+    if 1_960_u64 * 10 * 5 * 8 * 1_250 > u32::MAX as u64 {
+        panic!("HE's nominal rate exceeds a u32");
+    }
+};
+
+/// The code rate of an HE-MCS.
+#[derive(Clone, Copy)]
+enum CodeRate {
+    Half,
+    TwoThirds,
+    ThreeQuarters,
+    FiveSixths,
+}
+
+impl CodeRate {
+    const fn numerator(self) -> u32 {
+        match self {
+            Self::Half => 1,
+            Self::TwoThirds => 2,
+            Self::ThreeQuarters => 3,
+            Self::FiveSixths => 5,
         }
-        macro_rules! modulation {
-            ($subcarriers:literal) => {
-                match $rate.mcs.0 {
-                    0 => streams!($subcarriers * 1_u64 * 1_u64, 2),
-                    1 => streams!($subcarriers * 2_u64 * 1_u64, 2),
-                    2 => streams!($subcarriers * 2_u64 * 3_u64, 4),
-                    3 => streams!($subcarriers * 4_u64 * 1_u64, 2),
-                    4 => streams!($subcarriers * 4_u64 * 3_u64, 4),
-                    5 => streams!($subcarriers * 6_u64 * 2_u64, 3),
-                    6 => streams!($subcarriers * 6_u64 * 3_u64, 4),
-                    7 => streams!($subcarriers * 6_u64 * 5_u64, 6),
-                    8 => streams!($subcarriers * 8_u64 * 3_u64, 4),
-                    9 => streams!($subcarriers * 8_u64 * 5_u64, 6),
-                    10 => streams!($subcarriers * 10_u64 * 3_u64, 4),
-                    _ => streams!($subcarriers * 10_u64 * 5_u64, 6),
-                }
-            };
+    }
+
+    const fn denominator(self) -> u32 {
+        match self {
+            Self::Half => 2,
+            Self::TwoThirds => 3,
+            Self::ThreeQuarters => 4,
+            Self::FiveSixths => 6,
         }
-        match $rate.bandwidth {
-            PpduBandwidth::Mhz20 => modulation!(234_u64),
-            PpduBandwidth::Mhz40 => modulation!(468_u64),
-            PpduBandwidth::Mhz80 => modulation!(980_u64),
-            PpduBandwidth::Mhz160 => modulation!(1_960_u64),
-        }
-    }};
+    }
 }
 
 impl HeRate {
@@ -374,8 +385,9 @@ impl HeRate {
         bandwidth: PpduBandwidth,
         gi_ltf: HeGiLtf,
         fec: FecCoding,
-        dcm: bool,
+        dcm: Dcm,
     ) -> Option<Self> {
+        let dcm = matches!(dcm, Dcm::Used);
         if dcm && (!matches!(mcs.0, 0 | 1 | 3 | 4) || spatial_streams.0 > 2) {
             return None;
         }
@@ -419,62 +431,143 @@ impl HeRate {
     /// 27.5.1), for the full-bandwidth resource unit; DCM halves the data
     /// subcarriers.
     pub const fn nominal_kbps(self) -> u32 {
-        macro_rules! kbps {
-            ($numerator:expr, $denominator:expr) => {
-                match self.gi_ltf {
-                    HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns => {
-                        const {
-                            let kbps = $numerator * 1_000_000 / ($denominator * 13_600);
-                            if !(kbps <= u32::MAX as u64) {
-                                panic!("invalid fixed wire geometry");
-                            };
-                            kbps as u32
-                        }
-                    }
-                    HeGiLtf::Ltf2xGi1600Ns => {
-                        const {
-                            let kbps = $numerator * 1_000_000 / ($denominator * 14_400);
-                            if !(kbps <= u32::MAX as u64) {
-                                panic!("invalid fixed wire geometry");
-                            };
-                            kbps as u32
-                        }
-                    }
-                    HeGiLtf::Ltf4xGi3200Ns => {
-                        const {
-                            let kbps = $numerator * 1_000_000 / ($denominator * 16_000);
-                            if !(kbps <= u32::MAX as u64) {
-                                panic!("invalid fixed wire geometry");
-                            };
-                            kbps as u32
-                        }
-                    }
-                }
-            };
-        }
-        he_rate_parameters!(self, kbps)
+        let (numerator, _) = self.data_bits_per_symbol();
+        let (_, rate) = self.modulation();
+        // N_DBPS over the symbol's duration (12.8 us and the guard
+        // interval), in kb/s, rounded down once: every divisor is a constant
+        // of the standard's tables.
+        // The kilobits and the symbol's nanoseconds are in lowest terms:
+        // 10^6 over 13 600, 14 400 and 16 000.
+        let gi_800 = numerator.saturating_mul(1_250);
+        let gi_1600 = numerator.saturating_mul(625);
+        let gi_3200 = numerator.saturating_mul(125);
+        let kbps = match (rate, self.dcm, self.gi_ltf) {
+            (CodeRate::Half, false, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (2 * 17)
+            }
+            (CodeRate::Half, false, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (2 * 9),
+            (CodeRate::Half, false, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (2 * 2),
+            (CodeRate::Half, true, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (4 * 17)
+            }
+            (CodeRate::Half, true, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (4 * 9),
+            (CodeRate::Half, true, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (4 * 2),
+            (CodeRate::TwoThirds, false, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (3 * 17)
+            }
+            (CodeRate::TwoThirds, false, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (3 * 9),
+            (CodeRate::TwoThirds, false, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (3 * 2),
+            (CodeRate::TwoThirds, true, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (6 * 17)
+            }
+            (CodeRate::TwoThirds, true, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (6 * 9),
+            (CodeRate::TwoThirds, true, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (6 * 2),
+            (CodeRate::ThreeQuarters, false, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (4 * 17)
+            }
+            (CodeRate::ThreeQuarters, false, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (4 * 9),
+            (CodeRate::ThreeQuarters, false, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (4 * 2),
+            (CodeRate::ThreeQuarters, true, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (8 * 17)
+            }
+            (CodeRate::ThreeQuarters, true, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (8 * 9),
+            (CodeRate::ThreeQuarters, true, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (8 * 2),
+            (CodeRate::FiveSixths, false, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (6 * 17)
+            }
+            (CodeRate::FiveSixths, false, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (6 * 9),
+            (CodeRate::FiveSixths, false, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (6 * 2),
+            (CodeRate::FiveSixths, true, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns) => {
+                gi_800 / (12 * 17)
+            }
+            (CodeRate::FiveSixths, true, HeGiLtf::Ltf2xGi1600Ns) => gi_1600 / (12 * 9),
+            (CodeRate::FiveSixths, true, HeGiLtf::Ltf4xGi3200Ns) => gi_3200 / (12 * 2),
+        };
+        // No product above saturates, by `HE_KBPS_FITS`.
+        let () = HE_KBPS_FITS;
+        kbps
     }
 
-    /// Exact N_DBPS (IEEE Std 802.11ax-2021 27.5.1), including DCM.
-    const fn data_bits_per_symbol(self) -> (u64, u64) {
-        macro_rules! fraction {
-            ($numerator:expr, $denominator:expr) => {
-                const { ($numerator, $denominator) }
-            };
+    /// The bits per subcarrier and the code rate of the HE-MCS (IEEE Std
+    /// 802.11ax-2021, 27.5.1), and the data subcarriers of the bandwidth.
+    const fn modulation(self) -> (u32, CodeRate) {
+        match self.mcs.0 {
+            0 => (1, CodeRate::Half),
+            1 => (2, CodeRate::Half),
+            2 => (2, CodeRate::ThreeQuarters),
+            3 => (4, CodeRate::Half),
+            4 => (4, CodeRate::ThreeQuarters),
+            5 => (6, CodeRate::TwoThirds),
+            6 => (6, CodeRate::ThreeQuarters),
+            7 => (6, CodeRate::FiveSixths),
+            8 => (8, CodeRate::ThreeQuarters),
+            9 => (8, CodeRate::FiveSixths),
+            10 => (10, CodeRate::ThreeQuarters),
+            _ => (10, CodeRate::FiveSixths),
         }
-        he_rate_parameters!(self, fraction)
+    }
+
+    /// Exact N_DBPS (IEEE Std 802.11ax-2021 27.5.1), including DCM, as a
+    /// fraction: the data subcarriers of the bandwidth, the bits per
+    /// subcarrier, the code rate's numerator and the streams, over the code
+    /// rate's denominator and DCM's two.
+    const fn data_bits_per_symbol(self) -> (u32, u32) {
+        let subcarriers: u32 = match self.bandwidth {
+            PpduBandwidth::Mhz20 => 234,
+            PpduBandwidth::Mhz40 => 468,
+            PpduBandwidth::Mhz80 => 980,
+            PpduBandwidth::Mhz160 => 1_960,
+        };
+        let (bits, rate) = self.modulation();
+        let streams: u32 = match self.spatial_streams.0 {
+            count @ 1..=7 => count as u32,
+            _ => 8,
+        };
+        let dcm: u32 = if self.dcm { 2 } else { 1 };
+        (
+            subcarriers
+                .saturating_mul(bits)
+                .saturating_mul(rate.numerator())
+                .saturating_mul(streams),
+            rate.denominator().saturating_mul(dcm),
+        )
+    }
+
+    /// [`Self::data_bits_per_symbol`] in the width times are counted in.
+    const fn data_bits_wide(self) -> (u64, u64) {
+        let (numerator, denominator) = self.data_bits_per_symbol();
+        (numerator as u64, denominator as u64)
     }
 }
 
-/// The longest TXTIME of an HT-mixed PPDU less its signal extension, in
-/// microseconds: the L-SIG's 12-bit LENGTH at 6 Mb/s (IEEE Std
-/// 802.11-2020, 19.3.9.3.5). See [`PhyRate::max_txtime_micros`].
-pub const HT_MIXED_MAX_TXTIME_MICROS: u32 = const {
+/// The longest TXTIME of an HT-mixed PPDU less its signal extension: the
+/// L-SIG's 12-bit LENGTH at 6 Mb/s (IEEE Std 802.11-2020, 19.3.9.3.5). See
+/// [`PhyRate::max_txtime`].
+pub const HT_MIXED_MAX_TXTIME: Duration = const {
     // L-STF, L-LTF and L-SIG, then 4 us symbols of 24 data bits carrying
     // SERVICE, LENGTH octets and the tail (17.4.3).
-    let symbols = (16_u32 + 8 * 4_095 + 6 + 23) / 24;
-    20 + 4 * symbols
+    let bits = 16_u64 + 8 * 4_095 + 6;
+    let symbols = bits / 24 + if bits.is_multiple_of(24) { 0 } else { 1 };
+    Duration::from_micros(20 + 4 * symbols)
 };
+
+/// A span of a PPDU's time on air counted in nanoseconds, finer than the
+/// microseconds of [`Duration`]: a guard interval, or how far into a PPDU an
+/// octet has been sent.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Nanoseconds(u64);
+
+impl Nanoseconds {
+    /// `nanos` nanoseconds.
+    pub const fn from_nanos(nanos: u64) -> Self {
+        Self(nanos)
+    }
+
+    /// The nanoseconds.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
 
 /// The PHY rate of one PPDU.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -507,7 +600,11 @@ impl PhyRate {
     /// field's spacing encoding (0, 0.25, 0.5, 1, 2, 4, 8 or 16 us).
     /// Uses the exact symbol rate and rounds up, including short GI and HE
     /// fractional coding rates. Legacy rates cannot carry an A-MPDU.
-    pub const fn minimum_mpdu_spacing_bytes(self, encoding: u8) -> Option<u32> {
+    pub const fn minimum_mpdu_spacing_bytes(
+        self,
+        spacing: crate::ht::MinimumMpduStartSpacing,
+    ) -> Option<u32> {
+        use crate::ht::MinimumMpduStartSpacing as Spacing;
         macro_rules! checked {
             ($value:expr) => {
                 match $value {
@@ -516,16 +613,15 @@ impl PhyRate {
                 }
             };
         }
-        let spacing_ns = match encoding {
-            0 => 0,
-            1 => 250,
-            2 => 500,
-            3 => 1_000,
-            4 => 2_000,
-            5 => 4_000,
-            6 => 8_000,
-            7 => 16_000,
-            _ => return None,
+        let spacing_ns = match spacing {
+            Spacing::NoRestriction => 0,
+            Spacing::Us0_25 => 250,
+            Spacing::Us0_5 => 500,
+            Spacing::Us1 => 1_000,
+            Spacing::Us2 => 2_000,
+            Spacing::Us4 => 4_000,
+            Spacing::Us8 => 8_000,
+            Spacing::Us16 => 16_000,
         };
         let (bits, divisor, symbol_ns) = match self {
             Self::Legacy(_) => return None,
@@ -535,11 +631,11 @@ impl PhyRate {
                 if rate.short_gi { 3_600 } else { 4_000 },
             ),
             Self::He(rate) => {
-                let (numerator, denominator) = rate.data_bits_per_symbol();
+                let (numerator, denominator) = rate.data_bits_wide();
                 (
                     numerator,
                     denominator,
-                    checked!(12_800_u64.checked_add(rate.gi_ltf.guard_interval_ns() as u64)),
+                    checked!(12_800_u64.checked_add(rate.gi_ltf.guard_interval().get())),
                 )
             }
         };
@@ -547,10 +643,9 @@ impl PhyRate {
             checked!(bits.checked_mul(spacing_ns)),
             checked!(checked!(divisor.checked_mul(symbol_ns)).checked_mul(8))
         ));
-        if bytes > u32::MAX as u64 {
-            None
-        } else {
-            Some(bytes as u32)
+        match oer_portable_wire::U64::<32>::new(bytes) {
+            Some(bytes) => Some(bytes.to_u32()),
+            None => None,
         }
     }
 
@@ -562,11 +657,11 @@ impl PhyRate {
     /// a 12-bit LENGTH (IEEE Std 802.11-2020, 19.3.9.3.5, Equation (19-1)),
     /// so its TXTIME less any signal extension is at most
     /// 20 + 4 * ceil((16 + 8 * 4095 + 6) / 24) = 5484 us. Compared with
-    /// [`Self::max_ppdu_duration_micros`], which includes the 6 us signal
+    /// [`Self::max_ppdu_duration`], which includes the 6 us signal
     /// extension, the limit errs short by that extension.
-    pub const fn max_txtime_micros(self) -> Option<u32> {
+    pub const fn max_txtime(self) -> Option<Duration> {
         match self {
-            Self::Ht(_) => Some(HT_MIXED_MAX_TXTIME_MICROS),
+            Self::Ht(_) => Some(HT_MIXED_MAX_TXTIME),
             Self::Legacy(_) | Self::He(_) => None,
         }
     }
@@ -579,7 +674,7 @@ impl PhyRate {
     /// (16 us). A caller keeping an exchange within a TXOP limit stays
     /// within the limit by this bound. `None` refuses a duration that cannot
     /// be represented in microseconds by a `u32`.
-    pub const fn max_ppdu_duration_micros(self, psdu_octets: u32) -> Option<u32> {
+    pub const fn max_ppdu_duration(self, psdu_octets: u32) -> Option<Duration> {
         macro_rules! checked {
             ($value:expr) => {
                 match $value {
@@ -650,7 +745,7 @@ impl PhyRate {
                 )
             }
             Self::He(rate) => {
-                let (numerator, denominator) = rate.data_bits_per_symbol();
+                let (numerator, denominator) = rate.data_bits_wide();
                 let streams = rate.spatial_streams.0 as u64;
                 // BCC tail bound: one encoder per 600 Mb/s (802.11ax-2021 27.4.3).
                 let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 600_000));
@@ -662,7 +757,7 @@ impl PhyRate {
                 // rounded up (27.4.3).
                 let symbols =
                     checked!(ceil_div(checked!(bits.checked_mul(denominator)), numerator));
-                let guard_ns = rate.gi_ltf.guard_interval_ns() as u64;
+                let guard_ns = rate.gi_ltf.guard_interval().get();
                 let ltf: u64 = match rate.gi_ltf {
                     HeGiLtf::Ltf1xGi800Ns => 3_200,
                     HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf2xGi1600Ns => 6_400,
@@ -685,10 +780,9 @@ impl PhyRate {
                 )
             }
         };
-        if micros > u32::MAX as u64 {
-            None
-        } else {
-            Some(micros as u32)
+        match oer_portable_wire::U64::<32>::new(micros) {
+            Some(micros) => Some(Duration::from_micros(micros.get())),
+            None => None,
         }
     }
 
@@ -701,11 +795,11 @@ impl PhyRate {
     /// the 16-bit SERVICE field ahead of the PSDU. It leaves out what
     /// follows the PSDU: the tail and pad bits, the 6 us signal extension,
     /// an HE packet extension and the 4-us rounding of a short-GI PPDU's
-    /// end, which [`Self::max_ppdu_duration_micros`] adds. The preamble and
+    /// end, which [`Self::max_ppdu_duration`] adds. The preamble and
     /// symbol terms are that function's TXTIME terms (IEEE Std 802.11-2020
     /// 15.4.3, 17.4.3, 19.4.3 and 802.11ax-2021 27.4.3). `None` refuses an
     /// instant a `u64` of nanoseconds cannot hold.
-    pub const fn psdu_octet_sent_nanos(self, offset: u32) -> Option<u64> {
+    pub const fn psdu_octet_sent(self, offset: u32) -> Option<Nanoseconds> {
         macro_rules! checked {
             ($value:expr) => {
                 match $value {
@@ -759,9 +853,9 @@ impl PhyRate {
             Self::He(rate) => {
                 // L-STF to HE-STF, the HE-LTFs, then symbols of 12.8 us
                 // plus the guard interval over exact N_DBPS (27.4.3).
-                let (numerator, denominator) = rate.data_bits_per_symbol();
+                let (numerator, denominator) = rate.data_bits_wide();
                 let streams = rate.spatial_streams.0 as u64;
-                let guard_ns = rate.gi_ltf.guard_interval_ns() as u64;
+                let guard_ns = rate.gi_ltf.guard_interval().get();
                 let ltf: u64 = match rate.gi_ltf {
                     HeGiLtf::Ltf1xGi800Ns => 3_200,
                     HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf2xGi1600Ns => 6_400,
@@ -778,7 +872,7 @@ impl PhyRate {
                 )))
             }
         };
-        Some(nanos)
+        Some(Nanoseconds(nanos))
     }
 }
 

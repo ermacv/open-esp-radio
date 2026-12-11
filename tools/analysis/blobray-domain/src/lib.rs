@@ -1,7 +1,35 @@
-//! Captured inventory, execution, comparison and request records over the
+//! Captured inventory, data, MMIO and register-access records over the
 //! identities and contracts of `oer-tools-analysis-riscv-model`. No filesystem access.
-
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 
 use oer_tools_analysis_riscv_model::*;
 use serde::{Deserialize, Serialize};
@@ -12,12 +40,6 @@ mod mmio;
 pub use mmio::*;
 mod registers;
 pub use registers::*;
-mod execution;
-pub use execution::*;
-mod code_coverage;
-pub use code_coverage::*;
-mod command_bank;
-pub use command_bank::*;
 mod image;
 pub use image::*;
 mod stream;
@@ -141,26 +163,3 @@ pub struct RelocationRecord {
     pub symbol_index: u32,
     pub addend: Option<i64>,
 }
-
-mod device;
-pub use device::*;
-
-mod external_call;
-pub use external_call::*;
-
-mod comparison;
-pub use comparison::*;
-
-mod call_observation;
-pub use call_observation::*;
-
-mod call_boundary;
-pub use call_boundary::*;
-
-mod timeline;
-pub use timeline::*;
-
-mod effect_contract;
-pub use effect_contract::*;
-mod layout_projection;
-pub use layout_projection::*;

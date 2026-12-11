@@ -29,6 +29,9 @@ pub const LINES: oer_chips_family_platform_interrupt_table::Lines = crate::vecto
 /// checks the declared low-to-high line order at each level against the
 /// facts' tie-break rule and defines the line's handler symbol, which the line's vector calls, the
 /// token type, and `Interrupts::take` that hands out each token once.
+///
+/// A level's task is an entry of class `LevelTask` whose part lists no
+/// source: the one task of its level, on a software line of its own.
 #[macro_export]
 macro_rules! interrupt_table {
     ($($entries:tt)*) => {
@@ -40,17 +43,18 @@ macro_rules! interrupt_table {
     };
 }
 
-/// Retain a binding refusal or invariant fault and reset with every setup,
-/// handler and interrupted owner held, through the image's platform `P`. No
-/// owner recovery or retry is issued.
+/// Retain a binding's invariant fault and reset with every setup, handler and
+/// interrupted owner held, through the image's platform `P`. No owner
+/// recovery or retry is issued.
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
+#[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
 pub fn reset_binding<
     P: oer_chips_family_platform_port::Platform,
     E: oer_chips_family_platform_interrupt_table::Entry,
 >(
-    error: oer_chips_family_platform_interrupt_table::BindError<E>,
+    held: oer_chips_family_platform_interrupt_table::Quarantined<E>,
 ) -> ! {
-    let held = core::mem::ManuallyDrop::new(error);
-    let (code, observations) = held.diagnostic();
+    let held = core::mem::ManuallyDrop::new(held);
+    let (code, observations) = held.fault.diagnostic();
     crate::panic::reset_fault::<P>(code.into(), observations)
 }

@@ -4,7 +4,11 @@
 use oer_protocols_ieee80211_wire::data::DataInterfaceRole;
 
 use oer_protocols_ieee80211_wire::{
-    ccmp::CcmpPacketNumber, data::LLC_SNAP_HEADER_LEN, fragmentation::*,
+    ccmp::CcmpPacketNumber,
+    data::LLC_SNAP_HEADER_LEN,
+    fragmentation::{
+        DataFragmentProtection, OpenDataFragment, OpenDataFragmentError, OpenDataFragmentIdentity,
+    },
 };
 
 mod reassembly;
@@ -87,6 +91,14 @@ pub const OPEN_DATA_REASSEMBLY_CAPACITY: usize = 1_500 + LLC_SNAP_HEADER_LEN;
 /// accompanies the received fragment.
 pub const OPEN_DATA_FRAGMENT_TIMEOUT: oer_portable_time::Duration =
     oer_portable_time::Duration::from_secs(1);
+
+/// Whether a test fragment announces another (More Fragments).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MoreFragments {
+    More,
+    Last,
+}
 
 #[cfg(test)]
 mod tests;

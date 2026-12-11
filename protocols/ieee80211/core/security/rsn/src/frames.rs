@@ -1,15 +1,9 @@
 //! Fixed WPA2-CCMP EAPOL frame construction and GTK key-data parsing.
 
-use oer_protocols_ieee80211_wire::{
-    eapol::{GTK_KDE_TYPE, IGTK_KDE_TYPE, KDE_ELEMENT_ID, KeyInformation},
-    security::rsn::{RSN_ELEMENT_ID, RSNXE_ELEMENT_ID},
-};
+use oer_protocols_ieee80211_wire::eapol::{KdeDataType, KeyInformation};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::state::{RsnApState, RsnStaState, RsnTransmit, RsnTxMessage};
-use crate::{
-    Akm, EapolKeyFrame, Ptk, RSN_KCK_LEN, RSN_MIC_LEN, RsnInterface, RsnKeyConfirmationKey,
-};
+use crate::{Akm, EapolKeyFrame, Kck, Ptk, RSN_MIC_LEN, RsnInterface, RsnKeyConfirmationKey};
 
 pub const RSN_IE_CAPACITY: usize = 64;
 pub const RSN_ASSOC_SECURITY_IES_CAPACITY: usize = 128;
@@ -54,10 +48,11 @@ mod security_ies;
 mod transmit;
 
 pub use key_data::{
-    RsnGroupKeys, RsnGtk, RsnIgtk, RsnPlainKeyData, parse_group_gtk_key_data, parse_gtk_key_data,
+    Igtk, RsnGroupKeys, RsnGtk, RsnIgtk, RsnPlainKeyData, parse_group_gtk_key_data,
+    parse_gtk_key_data,
 };
 pub use security_ies::{OwnedAssociationSecurityIes, OwnedRsnIe};
-pub use transmit::{RsnTxFrame, build_ap_action_frame, build_sta_action_frame};
+pub use transmit::RsnTxFrame;
 
 #[cfg(test)]
 pub(crate) mod captured_m3;

@@ -1,14 +1,6 @@
 use super::*;
 
 #[test]
-fn ccmp_header_uses_the_recovered_48_bit_layout() {
-    assert_eq!(
-        ccmp_header(0x4433_2211, 0x8877_6655, 0x80),
-        [0x11, 0x22, 0, 0xa0, 0x33, 0x44, 0x55, 0x66]
-    );
-}
-
-#[test]
 fn strict_header_round_trip_rejects_reserved_encodings() {
     let packet_number = CcmpPacketNumber::new(0x6655_4433_2211).unwrap();
     let header = CcmpHeader::new(packet_number, CcmpKeyId::new(2).unwrap());
@@ -65,4 +57,25 @@ fn receive_sequence_round_trips_every_packet_number_width() {
             .receive_sequence(),
         [1, 2, 3, 4, 5, 6, 0, 0]
     );
+}
+
+/// The highest 48-bit PN is written and read whole; the first beyond it
+/// is refused where the number enters.
+#[test]
+fn the_packet_number_holds_48_bits() {
+    let highest = CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX).unwrap();
+    let header = CcmpHeader::new(highest, CcmpKeyId::new(3).unwrap()).encode();
+    assert_eq!(header, [0xff, 0xff, 0, 0xe0, 0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(CcmpHeader::parse(header).unwrap().packet_number(), highest);
+    assert_eq!(
+        CcmpPacketNumber::from_receive_sequence(highest.receive_sequence()),
+        Ok(highest)
+    );
+    assert_eq!(CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX + 1), None);
+    for key_id in 0..4 {
+        let group = GroupKeyId::new(key_id).unwrap();
+        assert_eq!(group.wire().get(), key_id);
+        assert_eq!(group.get(), key_id);
+    }
+    assert_eq!(GroupKeyId::new(4), None);
 }

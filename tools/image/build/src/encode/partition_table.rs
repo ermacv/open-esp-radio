@@ -16,6 +16,7 @@ use std::{
 
 use md5::{Digest as _, Md5};
 use oer_portable_wire::{Reader, Writer};
+use oer_tools_os_durable::FileSystem;
 
 // SOURCE: gen_esp32part.py, MAX_PARTITION_LENGTH, MD5_PARTITION_BEGIN and
 // PartitionDefinition.STRUCT_FORMAT; esp_flash_partitions.h, ESP_PARTITION_MAGIC*.
@@ -29,11 +30,11 @@ const MAX_PARTITIONS: usize = TABLE_BYTES / RECORD_BYTES - 2; // MD5 and end mar
 // PartitionDefinition.STRUCT_FORMAT specifies little-endian byte order.
 oer_portable_wire::bitfield! {
     struct Header[12] (little) {
-        magic, with_magic: u16 = 0..16;
-        kind, with_kind: u8 = 16..24;
-        subtype, with_subtype: u8 = 24..32;
-        offset, with_offset: u32 = 32..64;
-        size, with_size: u32 = 64..96;
+        magic, with_magic: {u16} = 0..16;
+        kind, with_kind: {u8} = 16..24;
+        subtype, with_subtype: {u8} = 24..32;
+        offset, with_offset: {u32} = 32..64;
+        size, with_size: {u32} = 64..96;
     }
 }
 
@@ -195,12 +196,16 @@ pub(super) struct Table {
 }
 
 impl Table {
-    pub(super) fn read_csv(path: &Path) -> TableResult<Self> {
-        let text = std::fs::read_to_string(path).map_err(|source| Error::Read {
+    /// The table of the CSV file at `path` in `fs`, which must be UTF-8.
+    pub(super) fn read_csv(fs: &dyn FileSystem, path: &Path) -> TableResult<Self> {
+        let read = |source| Error::Read {
             path: path.to_owned(),
             source,
-        })?;
-        Self::from_csv(&text)
+        };
+        let bytes = fs.read(path).map_err(read)?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|error| read(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))?;
+        Self::from_csv(text)
     }
 
     fn from_csv(text: &str) -> TableResult<Self> {
@@ -291,11 +296,11 @@ impl Table {
         let mut output = Writer::new(&mut bytes);
         for entry in &self.entries {
             let header = Header::from_bytes([0; 12])
-                .with_magic(MAGIC)?
-                .with_kind(entry.kind.raw())?
-                .with_subtype(entry.subtype)?
-                .with_offset(entry.offset)?
-                .with_size(entry.size)?;
+                .with_magic(MAGIC)
+                .with_kind(entry.kind.raw())
+                .with_subtype(entry.subtype)
+                .with_offset(entry.offset)
+                .with_size(entry.size);
             let mut record = [0; RECORD_BYTES];
             let mut fields = Writer::new(&mut record);
             fields.write(&header.to_bytes())?;

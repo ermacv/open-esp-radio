@@ -1,23 +1,22 @@
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the radio's controller and the roles"
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "the radio's controller and the roles"
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 #![cfg_attr(
     test,
     allow(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::arithmetic_side_effects
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::unwrap_in_result,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -63,5 +62,5 @@ pub use service::{
     ApManagementProtection, ApManagementRejection, ApManagementRx, ApManagementRxProtection,
     ApMlmeAction, ApPeerBinding, ApPeerClose, ApPeerCloseKind, ApPeerPhase, ApPeerPowerState,
     ApPeerStatus, ApPowerSaveAction, ApServiceError, ApServiceRefused, ApWpa2Error, ApWpa2Progress,
-    ApWpa2RetryProgress,
+    ApWpa2RetryProgress, BufferedEnd, BufferedRelease,
 };

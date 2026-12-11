@@ -1,19 +1,36 @@
+#![expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the CPU exception path as one module"
+)]
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the CPU exception path as one module"
+)]
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(
     not(target_arch = "riscv32"),
-    allow(
+    expect(
         dead_code,
         reason = "the host builds the chip-independent parts for their tests"
     )
 )]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::panic_in_result_fn,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "the CPU exception path as one module"
 )]
 //! Stage-two entry, relocation, traps and interrupt-stack ownership of the
 //! Espressif staged boot.
@@ -46,10 +63,13 @@
 //! the chip HAL's fatal-path proof); the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 pub mod adoption;
-#[allow(unsafe_code, reason = "the critical-section implementation contract")]
+#[cfg_attr(
+    target_arch = "riscv32",
+    expect(unsafe_code, reason = "the critical-section implementation contract")
+)]
 mod critical;
 #[cfg(target_arch = "riscv32")]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the default trap handlers export linker-visible symbols"
 )]
@@ -57,7 +77,7 @@ mod default_handlers;
 pub mod diagnostics;
 #[cfg(chip_vectors)]
 pub mod fatal;
-#[allow(
+#[expect(
     unsafe_code,
     reason = "terminal election is placed in boot-initialized SRAM"
 )]
@@ -65,7 +85,7 @@ pub mod retained_fault;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 pub use fatal::{fatal_halt, reset, reset_recording};
 #[cfg(target_arch = "riscv32")]
-#[allow(unsafe_code, reason = "the stage-two reset entry is assembly")]
+#[expect(unsafe_code, reason = "the stage-two reset entry is assembly")]
 mod entry;
 #[cfg(chip_vectors)]
 mod hart;
@@ -84,10 +104,6 @@ mod vectors {
 }
 #[cfg(target_arch = "riscv32")]
 pub mod layout;
-#[allow(
-    unsafe_code,
-    reason = "the panic record lives in a fixed SRAM section the next boot reads"
-)]
 pub mod panic;
 pub mod placement;
 pub mod secondary;
@@ -96,12 +112,15 @@ pub use secondary::launch;
 pub use secondary::{EarlyFault, LaunchFailure, LaunchWaits, Mailbox};
 #[cfg(chip_vectors)]
 pub use secondary::{Running, SecondaryHandoff};
-#[allow(
+#[expect(
     unsafe_code,
     reason = "per-hart interrupt stacks and the trap entries switching onto them"
 )]
 pub mod stacks;
-#[allow(unsafe_code, reason = "volatile reads of the installed vector table")]
+#[cfg_attr(
+    target_arch = "riscv32",
+    expect(unsafe_code, reason = "volatile reads of the installed vector table")
+)]
 pub mod trap;
 
 #[doc(hidden)]
@@ -109,9 +128,6 @@ pub use oer_chips_family_platform_interrupt_table as __interrupt_table;
 
 #[doc(hidden)]
 pub use oer_chips_family_platform_port as __port;
-
-/// The image's interrupt table as [`interrupt_table!`] declares it.
-pub type InterruptTable = oer_chips_family_platform_interrupt_table::Table;
 
 pub use oer_chips_family_platform_layout::handoff::AdoptsBootstrapMapping;
 
@@ -217,15 +233,13 @@ impl<P: oer_chips_family_platform_port::EarlyText> Handoff<P> {
     /// `interrupts` writes. Interrupts stay disabled until
     /// [`Adopted::enable_interrupts`].
     ///
-    /// `interrupt_table` is the image's `INTERRUPT_TABLE`
+    /// `interrupt_table` is the image's `InterruptTable`
     /// ([`interrupt_table!`]). Installing it silences every source of the
     /// boot hart's bank and disables every line of its CLIC, so from here a
     /// source is routed only by binding its entry.
     ///
     /// Before the mapping is adopted, the previous boot's named fault and
-    /// invalid-hart records are reported through `P`'s early writer, then
-    /// `previous_records` reports the image's own retained records (the chip
-    /// composition's, e.g. the PHY transaction record).
+    /// invalid-hart records are reported through `P`'s early writer.
     ///
     /// # Errors
     ///
@@ -236,16 +250,15 @@ impl<P: oer_chips_family_platform_port::EarlyText> Handoff<P> {
         B: AdoptsBootstrapMapping,
         I,
         C: oer_chips_family_platform_interrupt_table::Controller,
+        T: oer_chips_family_platform_interrupt_table::Table,
     >(
         mut self,
-        interrupt_table: &'static InterruptTable,
+        interrupt_table: T,
         interrupts: I,
         controller: impl FnOnce(I) -> Result<C, oer_chips_family_platform_port::ForeignHart>,
         board: B,
-        previous_records: impl FnOnce(),
-    ) -> Result<(B::Mapping, Adopted<C>), BootError> {
+    ) -> Result<(B::Mapping, Adopted<C, T>), BootError> {
         panic::report_previous_fault::<P>();
-        previous_records();
         let mapping = oer_chips_family_boot::adoption::adopt_mapping(board, &self.proof);
         let controller = controller(interrupts).map_err(BootError::from)?;
         let actual = usize::from(controller.hart());
@@ -279,9 +292,10 @@ impl<P: oer_chips_family_platform_port::EarlyText> Handoff<P> {
 #[must_use = "interrupts stay disabled until `enable_interrupts`"]
 pub struct Adopted<
     C: oer_chips_family_platform_interrupt_table::Controller,
+    T: oer_chips_family_platform_interrupt_table::Table,
     const H: u8 = DEFAULT_HART,
 > {
-    router: oer_chips_family_platform_interrupt_table::Router<C, H>,
+    router: oer_chips_family_platform_interrupt_table::Router<C, H, T>,
     #[cfg(chip_vectors)]
     admission: PreAdmission<H>,
 }
@@ -292,20 +306,25 @@ const DEFAULT_HART: u8 = BOOT_HART;
 #[cfg(not(chip_vectors))]
 const DEFAULT_HART: u8 = 0;
 
-impl<C: oer_chips_family_platform_interrupt_table::Controller, const H: u8> Adopted<C, H> {
+impl<
+    C: oer_chips_family_platform_interrupt_table::Controller,
+    T: oer_chips_family_platform_interrupt_table::Table,
+    const H: u8,
+> Adopted<C, T, H>
+{
     /// Borrow the local execution identity and router together before admission.
     #[cfg(chip_vectors)]
     pub fn parts(
         &mut self,
     ) -> (
         &Hart<H>,
-        &mut oer_chips_family_platform_interrupt_table::Router<C, H>,
+        &mut oer_chips_family_platform_interrupt_table::Router<C, H, T>,
     ) {
         (self.admission.hart(), &mut self.router)
     }
 
     /// The hart's router: bind entries before interrupts are enabled.
-    pub fn router(&mut self) -> &mut oer_chips_family_platform_interrupt_table::Router<C, H> {
+    pub fn router(&mut self) -> &mut oer_chips_family_platform_interrupt_table::Router<C, H, T> {
         &mut self.router
     }
 
@@ -326,7 +345,7 @@ impl<C: oer_chips_family_platform_interrupt_table::Controller, const H: u8> Adop
         self,
     ) -> Result<
         (
-            oer_chips_family_platform_interrupt_table::Router<C, H>,
+            oer_chips_family_platform_interrupt_table::Router<C, H, T>,
             Hart<H>,
         ),
         BootError,
@@ -468,7 +487,7 @@ macro_rules! secondary_entry {
 }
 
 /// The stack-protector ABI's read-only guard, in SRAM critical data.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the runtime defines the stack-protector guard symbol"
 )]

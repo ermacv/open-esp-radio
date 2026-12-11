@@ -21,6 +21,7 @@ oer-portable-crypto = { path = "../../../../../portable/crypto" }
 oer-protocols-ieee80211-core-security-cipher = { path = "../cipher" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../upper-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../wire" }
+oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
 oer-portable-time = { path = "../../../../../portable/time" }
 hmac = { version = "0.12.1", default-features = false }
@@ -31,6 +32,7 @@ subtle = { version = "2.6.1", default-features = false }
 zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 
 [dev-dependencies]
+oer-portable-aes-software = { path = "../../../../../portable/aes-software" }
 pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 oer-protocols-ieee80211-wire = { path = "../../../wire", features = ["test-support"] }

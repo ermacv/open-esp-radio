@@ -61,19 +61,19 @@ use crate::{
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 /// # const fn caps(bands: BandSet) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
-/// #         bands, widths: WidthSet::MHZ20,
-/// #         rates: RateSupport { dsss_cck: true, ofdm: true, ht_max_mcs: HtMcs::new(7),
-/// #             he_max_mcs: HeMcs::new(9), he_max_bandwidth_mhz: 20, he_dcm: false,
-/// #             he_ldpc: true, spatial_streams: 1 },
-/// #         services: HardwareServices::FCS, vifs: 1, tx_queues: 4, max_mpdu_length: 2304,
+/// #         bands, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+/// #             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #         services: HardwareServices::FCS, tx_queues: 4, max_mpdu_length: 2304,
 /// #         tx_power_ceiling_min_dbm: None,
 /// #         individual_no_ack: PhyFormatSet::NON_HT,
 /// #         station_receive_filters: ReceiveFilter::BSS_MEMBER,
 /// #         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-/// #         rx_block_ack_max_tid: 0, rx_block_ack_max_window: 0,
+/// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(), rx_block_ack_max_window: 0,
 /// #         rx_amsdu_in_ampdu: false,
 /// #         edca_max_aifsn: 15, edca_max_cw_exponent: 10,
-/// #         edca_max_txop_limit_units_32_us: u16::MAX,
+/// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 /// #     }
 /// # }
 /// struct DualBand;
@@ -93,19 +93,19 @@ use crate::{
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 /// # const fn caps(bands: BandSet) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
-/// #         bands, widths: WidthSet::MHZ20,
-/// #         rates: RateSupport { dsss_cck: true, ofdm: true, ht_max_mcs: HtMcs::new(7),
-/// #             he_max_mcs: HeMcs::new(9), he_max_bandwidth_mhz: 20, he_dcm: false,
-/// #             he_ldpc: true, spatial_streams: 1 },
-/// #         services: HardwareServices::FCS, vifs: 1, tx_queues: 4, max_mpdu_length: 2304,
+/// #         bands, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+/// #             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #         services: HardwareServices::FCS, tx_queues: 4, max_mpdu_length: 2304,
 /// #         tx_power_ceiling_min_dbm: None,
 /// #         individual_no_ack: PhyFormatSet::NON_HT,
 /// #         station_receive_filters: ReceiveFilter::BSS_MEMBER,
 /// #         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-/// #         rx_block_ack_max_tid: 0, rx_block_ack_max_window: 0,
+/// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(), rx_block_ack_max_window: 0,
 /// #         rx_amsdu_in_ampdu: false,
 /// #         edca_max_aifsn: 15, edca_max_cw_exponent: 10,
-/// #         edca_max_txop_limit_units_32_us: u16::MAX,
+/// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 /// #     }
 /// # }
 /// struct SingleBand;
@@ -131,13 +131,15 @@ impl<K: Ieee80211Capabilities> Port<K> {
             panic!("the vendor's rate records are recovered for 2.4 GHz only");
         }
         let rates = K::CAPS.rates;
-        if !(rates.dsss_cck && rates.ofdm) {
+        if !(rates.dsss_cck.is_supported() && rates.ofdm.is_supported()) {
             panic!("the vendor's records name DSSS/CCK and OFDM rates");
         }
         if !matches!(rates.ht_max_mcs, Some(mcs) if mcs.index() >= 7) {
             panic!("the vendor's records name HT MCS 0-7");
         }
-        if !(matches!(rates.he_max_mcs, Some(mcs) if mcs.index() >= 9) && rates.he_ldpc) {
+        if !(matches!(rates.he_max_mcs, Some(mcs) if mcs.index() >= 9)
+            && rates.he_ldpc.is_supported())
+        {
             panic!("the vendor's records name HE MCS 0-9 with LDPC");
         }
     };
@@ -245,20 +247,20 @@ fn control_plan(
 /// # struct Caps;
 /// # impl Ieee80211Capabilities for Caps { type SppScope = oer_protocols_ieee80211_wire::security::spp::Association; const CAPS: LowerMacCapabilities = PORT; }
 /// # const PORT: LowerMacCapabilities = LowerMacCapabilities {
-/// #     bands: BandSet::GHZ2_4, widths: WidthSet::MHZ20,
-/// #     rates: RateSupport { dsss_cck: true, ofdm: true,
+/// #     bands: BandSet::GHZ2_4, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
+/// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
 /// #         ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
-/// #         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9), he_max_bandwidth_mhz: 20,
-/// #         he_dcm: false, he_ldpc: true, spatial_streams: 1 },
-/// #     services: HardwareServices::FCS, vifs: 1, tx_queues: 4, max_mpdu_length: 2304,
+/// #         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
+/// #         he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported, he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #     services: HardwareServices::FCS, tx_queues: 4, max_mpdu_length: 2304,
 /// #     tx_power_ceiling_min_dbm: None,
 /// #     individual_no_ack: PhyFormatSet::NON_HT,
 /// #     station_receive_filters: ReceiveFilter::BSS_MEMBER,
 /// #     access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-/// #     rx_block_ack_max_tid: 0, rx_block_ack_max_window: 0,
+/// #     rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(), rx_block_ack_max_window: 0,
 /// #         rx_amsdu_in_ampdu: false,
 /// #     edca_max_aifsn: 15, edca_max_cw_exponent: 10,
-/// #     edca_max_txop_limit_units_32_us: u16::MAX,
+/// #     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 /// # };
 /// # #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// # struct Snr(i8);
@@ -282,26 +284,26 @@ fn control_plan(
 /// # struct Caps;
 /// # impl Ieee80211Capabilities for Caps { type SppScope = oer_protocols_ieee80211_wire::security::spp::Association; const CAPS: LowerMacCapabilities = PORT; }
 /// # const PORT: LowerMacCapabilities = LowerMacCapabilities {
-/// #     bands: BandSet::GHZ2_4, widths: WidthSet::MHZ20,
-/// #     rates: RateSupport { dsss_cck: true, ofdm: true,
+/// #     bands: BandSet::GHZ2_4, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: WidthSet::MHZ20, ht: WidthSet::MHZ20, he: WidthSet::MHZ20 },
+/// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
 /// #         ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
-/// #         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9), he_max_bandwidth_mhz: 20,
-/// #         he_dcm: false, he_ldpc: true, spatial_streams: 1 },
-/// #     services: HardwareServices::FCS, vifs: 1, tx_queues: 4, max_mpdu_length: 2304,
+/// #         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
+/// #         he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported, he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #     services: HardwareServices::FCS, tx_queues: 4, max_mpdu_length: 2304,
 /// #     tx_power_ceiling_min_dbm: None,
 /// #     individual_no_ack: PhyFormatSet::NON_HT,
 /// #     station_receive_filters: ReceiveFilter::BSS_MEMBER,
 /// #     access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-/// #     rx_block_ack_max_tid: 0, rx_block_ack_max_window: 0,
+/// #     rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(), rx_block_ack_max_window: 0,
 /// #         rx_amsdu_in_ampdu: false,
 /// #     edca_max_aifsn: 15, edca_max_cw_exponent: 10,
-/// #     edca_max_txop_limit_units_32_us: u16::MAX,
+/// #     edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 /// # };
 /// #[derive(Clone, Copy)]
 /// struct Measured {
 ///     common: RxMeta,
-///     rssi_dbm: i8,
-///     noise_floor_dbm: i8,
+///     rssi: oer_protocols_ieee80211_wire::power::Dbm,
+///     noise_floor: oer_protocols_ieee80211_wire::power::Dbm,
 /// }
 /// impl RxMetadata for Measured {
 ///     fn common(&self) -> &RxMeta {
@@ -310,7 +312,7 @@ fn control_plan(
 /// }
 /// impl SignalMetadata for Measured {
 ///     fn link_metric(&self) -> LinkMetric {
-///         LinkMetric::new(self.rssi_dbm, self.noise_floor_dbm)
+///         LinkMetric::new(self.rssi, self.noise_floor)
 ///     }
 /// }
 /// #[derive(Clone, Copy, Debug, PartialEq, Eq)]

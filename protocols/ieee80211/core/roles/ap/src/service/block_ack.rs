@@ -7,7 +7,11 @@
 //! a request that did not leave, routes the peer's actions, and expires the
 //! negotiations whose response is overdue.
 
-use super::*;
+use super::{
+    AP_TX_BLOCK_ACK_TID, AccessPointService, AddbaRequest, ApPeerPhase, ApServiceError,
+    BlockAckAction, LinkProtection, PeerQos, SppScope, TxBlockAckResponse,
+    TxBlockAckResponseDisposition, TxBlockAckRetry,
+};
 
 impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     /// Queue the TID-0 TX Block Ack offer to an authorized HT QoS peer of a
@@ -22,7 +26,8 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             return Ok(false);
         }
         let peer = self.checked_peer_mut(peer)?;
-        if peer.phase != ApPeerPhase::Authorized || peer.ht.is_none() || !peer.qos_supported {
+        if peer.phase != ApPeerPhase::Authorized || peer.ht.is_none() || peer.qos == PeerQos::NonQos
+        {
             return Ok(false);
         }
         peer.tx_block_ack.queue_initial(retry);
@@ -105,10 +110,10 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             // with `initiator = false`.
             BlockAckAction::Delba {
                 tid,
-                initiator: false,
+                initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Recipient,
                 ..
-            } if tid == AP_TX_BLOCK_ACK_TID => {
-                peer.tx_block_ack.stop(tid);
+            } if tid == AP_TX_BLOCK_ACK_TID.tid() => {
+                peer.tx_block_ack.stop(AP_TX_BLOCK_ACK_TID);
                 self.revise_status();
                 Ok(None)
             }

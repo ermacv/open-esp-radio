@@ -1,5 +1,30 @@
 //! In-process export of exact captured data, named by content.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![cfg(target_os = "linux")]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "test code: a test may panic"
+)]
 #[allow(dead_code)]
 mod support;
 use object::{
@@ -8,6 +33,8 @@ use object::{
 };
 use oer_tools_analysis_blobray_application::data::{DataExport, export};
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
+// Virtual time stands still: a deadline at its start never passes.
+use oer_portable_time_virtual::{START, VirtualClock};
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 
@@ -74,7 +101,7 @@ fn objects(executable: &Executable) -> Vec<ObjectInventory> {
     oer_tools_analysis_blobray_application::captured::inventory(
         executable,
         &WorkingMemory::new(16 * 1024 * 1024).unwrap(),
-        &mut Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30)),
+        &mut Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START),
     )
     .unwrap()
     .objects
@@ -98,7 +125,7 @@ fn read(request: &DataRequest, executables: &[Executable], memory: u64) -> Resul
         request,
         executables,
         &WorkingMemory::new(memory).unwrap(),
-        &mut Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30)),
+        &mut Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START),
     )
 }
 

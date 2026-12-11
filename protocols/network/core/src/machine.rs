@@ -4,35 +4,39 @@
 //! RFC 2131 for DHCP (`dhcp`); RFC 792 for ICMP echo (`echo`).
 
 use core::marker::PhantomData;
+use oer_protocols_ieee802_wire::{EtherType, Eui48};
+use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::ip::IpProtocol;
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
-use oer_portable_wire::Writer;
+use oer_portable_wire::{PrefixLength, Writer};
 use oer_protocols_network_port::{
     Class, CopyReason, EthernetFrameView, FrameMeta, Holding, LinkSnapshot, LinkState, Ready,
 };
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::dhcp;
-use oer_protocols_network_wire::ethernet::{self, EtherType, EthernetHeader};
-use oer_protocols_network_wire::icmp::{self, Echo, PROTOCOL_ICMP};
+use oer_protocols_network_wire::ethernet::{self, EthernetHeader};
+use oer_protocols_network_wire::icmp::{self, Echo};
 use oer_protocols_network_wire::ip::{
     Dscp, IPV4_HEADER_LEN, Ipv4Fields, Ipv4Header, Ipv4VersionIhl,
 };
-use oer_protocols_network_wire::transport::{PROTOCOL_UDP, Ports, UDP_HEADER_LEN, UdpHeader};
+use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN, UdpHeader};
 use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 
 use crate::block::{Block, CoreBrand, Group, Pool, Tag};
-use crate::dhcp::{Change, Client, Destination, DhcpDrop, DhcpState, Lease, Outgoing};
+use crate::dhcp::{Client, Destination, DhcpDrop, DhcpState, Lease, Outgoing};
 use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
-use crate::interface::{
-    Addressing, BROADCAST, BROADCAST_HARDWARE, Interface, Ipv4, UNSPECIFIED, is_unicast,
-};
+use crate::interface::{Addressing, Interface, Ipv4, is_unicast};
 use crate::loans::{LoansRefused, NotLent};
-use crate::neighbor::{Holds, Lookup, Neighbors};
+use crate::neighbor::{Holds, Lookup, NeighborIndex, Neighbors};
 use crate::payload::Payload;
-use crate::places::{Declared, Place, Places, Run, Sending};
+use crate::places::{
+    Declared, Occupied, Place, PlaceNumber, PlaceState, Places, Run, Sending, Vacant,
+};
+use crate::serial::{Serial, Serials};
 use oer_protocols_network_port::{Held, Slot};
 
 /// RFC 1122, 3.2.1.7: a default time to live large enough for the Internet.
@@ -49,7 +53,7 @@ const BEST_EFFORT: Dscp = Dscp::from_field(oer_portable_wire::U8::constant::<0>(
 /// A peer's address and port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Remote {
-    pub address: [u8; 4],
+    pub address: Ipv4Address,
     pub port: u16,
 }
 
@@ -58,27 +62,27 @@ pub struct Remote {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Work {
     Reply {
-        serial: u64,
+        serial: Serial,
     },
     Request {
-        neighbor: u8,
-        serial: u64,
+        neighbor: NeighborIndex,
+        serial: Serial,
     },
     Datagram {
-        socket: u8,
-        place: u8,
-        serial: u64,
+        socket: SocketIndex,
+        place: PlaceNumber,
+        serial: Serial,
         /// While what its demand found of the next hop holds: none for a
         /// broadcast. The station address found goes with the grant.
         found: Option<Holds>,
     },
     /// The DHCP client's owed message.
     Dhcp {
-        serial: u64,
+        serial: Serial,
     },
     /// An echo reply owed.
     Echo {
-        serial: u64,
+        serial: Serial,
         /// As a datagram's.
         found: Holds,
     },
@@ -124,7 +128,7 @@ impl<B> Demand<B> {
 pub struct Grant<B> {
     work: Work,
     /// The station address it was chosen for: another is other work.
-    peer: [u8; 6],
+    peer: Eui48,
     brand: Tag<B>,
 }
 
@@ -165,14 +169,14 @@ pub(crate) enum Frame<'a, T> {
 /// it, and a place's next work has another.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WorkId {
-    serial: u64,
-    place: u8,
+    serial: Serial,
+    place: PlaceNumber,
 }
 
 impl WorkId {
     /// The command place it runs in, among its socket's.
     pub const fn place(self) -> usize {
-        self.place as usize
+        self.place.index()
     }
 }
 
@@ -258,7 +262,7 @@ impl<T: Copy> Frame<'_, T> {
                 headers,
                 reply,
                 data,
-            } => write_echo(slot, headers, reply, data),
+            } => write_echo(slot, headers, *reply, data),
             Self::Datagram { headers, data } => {
                 let (head, rest, sum) = headers.open(slot)?;
                 // One read of the stored data: its copy and its sum.
@@ -340,13 +344,13 @@ fn write_dhcp(
 fn write_echo(
     slot: &mut [u8],
     headers: &[u8; ECHO_HEADERS],
-    reply: &[u8; icmp::ECHO_HEADER_LEN],
+    reply: [u8; icmp::ECHO_HEADER_LEN],
     data: &[u8],
 ) -> Result<(), FillFailed> {
     let mut writer = Writer::new(slot);
     writer
         .write(headers)
-        .and_then(|()| writer.write(reply))
+        .and_then(|()| writer.write(&reply))
         .and_then(|()| writer.write(data))
         .map_err(|_| FillFailed::SlotTooShort)
 }
@@ -431,7 +435,9 @@ impl<'a> UdpHeaders<'a> {
 /// lengths both fit.
 fn fits(length: usize) -> Option<u16> {
     let length = u16::try_from(length).ok()?;
-    length.checked_add((IPV4_HEADER_LEN + UDP_HEADER_LEN) as u16)?;
+    const HEADERS_LEN: usize = IPV4_HEADER_LEN + UDP_HEADER_LEN;
+    length
+        .checked_add(const { PrefixLength::<HEADERS_LEN>::constant::<HEADERS_LEN>().to_u16() })?;
     Some(length)
 }
 
@@ -446,9 +452,9 @@ fn fits(length: usize) -> Option<u16> {
 struct Prepared {
     remote: Remote,
     version: u32,
-    hop: Option<[u8; 4]>,
+    hop: Option<Ipv4Address>,
     /// The look and the station address it found; none for a broadcast.
-    found: Option<(Holds, [u8; 6])>,
+    found: Option<(Holds, Eui48)>,
     template: UdpFrameTemplate,
     dscp: Dscp,
 }
@@ -457,8 +463,8 @@ impl Prepared {
     fn new(
         remote: Remote,
         version: u32,
-        hop: Option<[u8; 4]>,
-        found: Option<(Holds, [u8; 6])>,
+        hop: Option<Ipv4Address>,
+        found: Option<(Holds, Eui48)>,
         ethernet: &EthernetHeader,
         ip: &Ipv4Fields,
         ports: Ports,
@@ -477,7 +483,7 @@ impl Prepared {
     fn serves<const N: usize>(
         &self,
         remote: Remote,
-        hop: Option<[u8; 4]>,
+        hop: Option<Ipv4Address>,
         version: u32,
         neighbors: &Neighbors<N>,
         now: Instant,
@@ -491,18 +497,30 @@ impl Prepared {
     }
 }
 
+/// A socket's slot among the core's, which only the core gives: the flow its
+/// work carries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct SocketIndex(u8);
+
+impl SocketIndex {
+    /// Its slot.
+    const fn slot(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// A socket. Its handle is not a copy: closing consumes it.
 #[derive(Debug, Eq, PartialEq)]
 pub struct SocketId<B> {
-    index: u8,
-    serial: u64,
+    index: SocketIndex,
+    serial: Serial,
     brand: Tag<B>,
 }
 
 impl<B> SocketId<B> {
     /// The flow this socket's work carries.
     pub const fn flow(&self) -> u8 {
-        self.index
+        self.index.0
     }
 
     /// Where this socket's ends are told ([`Core::next_end`]): it outlives
@@ -521,8 +539,8 @@ impl<B> SocketId<B> {
 /// another, and this tells none of its ends.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Ends<B> {
-    index: u8,
-    serial: u64,
+    index: SocketIndex,
+    serial: Serial,
     brand: Tag<B>,
 }
 
@@ -544,17 +562,17 @@ pub struct Queued<B> {
     pub group: Group<B>,
     /// When it was accepted.
     pub since: Instant,
-    place: u8,
-    serial: u64,
+    place: PlaceNumber,
+    serial: Serial,
     brand: Tag<B>,
 }
 
 /// A running command's right to its one result.
 #[derive(Debug, Eq, PartialEq)]
 pub struct CommandId<B> {
-    socket: u8,
-    place: u8,
-    serial: u64,
+    socket: SocketIndex,
+    place: PlaceNumber,
+    serial: Serial,
     brand: Tag<B>,
 }
 
@@ -667,8 +685,23 @@ pub struct LendTo {
     pub data: core::ops::Range<usize>,
 }
 
-/// How a socket takes what it receives.
+/// How an open socket takes a datagram.
 #[derive(Clone, Copy)]
+enum Receives {
+    Copied,
+    Lent,
+}
+
+/// A datagram for an open socket, its data still in the frame.
+struct Arrived<'f> {
+    flow: u8,
+    receives: Receives,
+    remote: Remote,
+    data: &'f [u8],
+}
+
+/// How a socket takes what it receives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Mode {
     /// Copied into blocks.
     Copy,
@@ -676,6 +709,52 @@ enum Mode {
     Lend,
     /// Nothing: it only sends.
     SendOnly,
+}
+
+/// Whether the port's taken work had its frame written in the port's slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FrameWritten {
+    Written,
+    /// The port said it took the work without a written frame.
+    Missing,
+}
+
+/// Whether a socket is open, and what it has then. A socket being closed
+/// keeps its slot, not its port.
+#[derive(Debug)]
+enum Opened {
+    Closed,
+    Open {
+        /// The bound port.
+        port: u16,
+        mode: Mode,
+        /// What its last datagram prepared for the next to the same remote;
+        /// none before a datagram went through a known neighbor.
+        prepared: Option<Prepared>,
+    },
+}
+
+impl Opened {
+    const fn port(&self) -> Option<u16> {
+        match self {
+            Self::Closed => None,
+            Self::Open { port, .. } => Some(*port),
+        }
+    }
+
+    const fn mode(&self) -> Option<Mode> {
+        match self {
+            Self::Closed => None,
+            Self::Open { mode, .. } => Some(*mode),
+        }
+    }
+
+    const fn prepared(&self) -> Option<&Prepared> {
+        match self {
+            Self::Closed => None,
+            Self::Open { prepared, .. } => prepared.as_ref(),
+        }
+    }
 }
 
 /// A refused datagram with its block.
@@ -736,12 +815,12 @@ fn end_waiting<
     T: Copy,
 >(
     sockets: &mut [Socket<'m, B, SIZE, CREDITS, RECEIVED, T>],
-    address: [u8; 4],
+    address: Ipv4Address,
     outcome: Outcome,
     pool: &mut Pool<'m, B, SIZE, BLOCKS>,
 ) {
     for socket in sockets {
-        let _released = socket.places.end_through(Some(address), outcome, pool);
+        socket.places.end_through(Some(address), outcome, pool);
     }
 }
 
@@ -750,48 +829,106 @@ fn end_waiting<
 fn data_needs<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>(
     sockets: &[Socket<'m, B, SIZE, CREDITS, RECEIVED, T>],
     echoes: &Echoes<'m, B, SIZE>,
-    address: [u8; 4],
+    address: Ipv4Address,
 ) -> bool {
     sockets.iter().any(|socket| socket.needs(address)) || echoes.needs(address)
 }
 
-/// The neighbor the DHCP client's owed unicast goes through.
-fn dhcp_hop(dhcp: Option<&Client>, ipv4: Option<Ipv4>) -> Option<[u8; 4]> {
-    let client = dhcp?;
-    client.owed()?;
-    match client.destination() {
-        Destination::Broadcast => None,
-        Destination::Server(server) => ipv4?.next_hop(server),
+/// The interface's address, and who holds it.
+#[derive(Debug)]
+enum Address {
+    /// Its owner's.
+    Given(Ipv4),
+    /// The DHCP client's, once it has a lease.
+    Dhcp(Client),
+}
+
+impl Address {
+    /// The address in use.
+    fn ipv4(&self) -> Option<Ipv4> {
+        match self {
+            Self::Given(ipv4) => Some(*ipv4),
+            Self::Dhcp(client) => client.lease().map(|lease| lease.ipv4),
+        }
     }
+
+    const fn client(&self) -> Option<&Client> {
+        match self {
+            Self::Given(_) => None,
+            Self::Dhcp(client) => Some(client),
+        }
+    }
+
+    const fn client_mut(&mut self) -> Option<&mut Client> {
+        match self {
+            Self::Given(_) => None,
+            Self::Dhcp(client) => Some(client),
+        }
+    }
+
+    /// The neighbor the DHCP client's owed unicast goes through.
+    fn dhcp_hop(&self) -> Option<Ipv4Address> {
+        let client = self.client()?;
+        client.owed()?;
+        match client.destination() {
+            Destination::Broadcast => None,
+            Destination::Server(server) => self.ipv4()?.next_hop(server),
+        }
+    }
+}
+
+/// How an interface's address is held.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AddressState {
+    /// Given by its owner.
+    Given(Ipv4),
+    /// Leased by the DHCP client, which stands here.
+    Dhcp(DhcpState),
 }
 
 /// What a socket's sends meet: the interface's address and how it is held.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Configuration {
-    /// The address in use, if any.
-    pub ipv4: Option<Ipv4>,
-    /// Moves at every change of `ipv4`.
+    pub address: AddressState,
+    /// Moves at every change of the address in use.
     pub version: u32,
-    /// The lease that holds the address, with a DHCP client.
-    pub lease: Option<Lease>,
-    /// The DHCP client's state; `None` for an address given by its owner.
-    pub dhcp: Option<DhcpState>,
     /// The port's link as the core last observed it: an application that
     /// waits for an address over an up link, or for that link's loss, reads
     /// both from one publication.
     pub link: LinkSnapshot,
 }
 
+impl Configuration {
+    /// The address in use, if any.
+    pub fn ipv4(&self) -> Option<Ipv4> {
+        match self.address {
+            AddressState::Given(ipv4) => Some(ipv4),
+            AddressState::Dhcp(state) => state.lease().map(|lease| lease.ipv4),
+        }
+    }
+
+    /// The lease that holds the address, with a DHCP client.
+    pub fn lease(&self) -> Option<Lease> {
+        match self.address {
+            AddressState::Given(_) => None,
+            AddressState::Dhcp(state) => state.lease().copied(),
+        }
+    }
+}
+
+/// A socket slot's openings: none yet, or the number of its last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Opening {
+    Never,
+    Last(Serial),
+}
+
 #[derive(Debug)]
 struct Socket<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T> {
-    serial: u64,
-    /// The bound port; a socket being closed keeps its slot, not its port.
-    port: Option<u16>,
-    open: bool,
-    /// It only sends: a datagram for its port is dropped before any block.
-    send_only: bool,
-    /// Its datagrams are lent in the port's own buffers, not copied.
-    lends: bool,
+    /// Its last opening, kept after a close for its ends and its retired
+    /// results.
+    serial: Opening,
+    opened: Opened,
     dscp: Dscp,
     /// What its received data counts toward.
     group: Group<B>,
@@ -799,8 +936,6 @@ struct Socket<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: us
     /// socket's creation, so a close always has a place.
     places: Places<'m, B, SIZE, CREDITS, T>,
     received: heapless::Deque<Datagram<'m, B, SIZE>, RECEIVED>,
-    /// What its last datagram prepared for the next to the same remote.
-    prepared: Option<Prepared>,
 }
 
 impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>
@@ -808,44 +943,39 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: C
 {
     const fn new() -> Self {
         Self {
-            serial: 0,
-            port: None,
-            open: false,
-            send_only: false,
-            lends: false,
+            serial: Opening::Never,
+            opened: Opened::Closed,
             dscp: BEST_EFFORT,
             group: Group::shared(),
             places: Places::new(),
             received: heapless::Deque::new(),
-            prepared: None,
         }
     }
 
     fn in_use(&self) -> bool {
-        self.open || !self.places.idle()
+        matches!(self.opened, Opened::Open { .. }) || !self.places.idle()
     }
 
     /// Whether running work here goes through `address`.
-    fn needs(&self, address: [u8; 4]) -> bool {
+    fn needs(&self, address: Ipv4Address) -> bool {
         self.places
             .running()
-            .any(|(_, place)| place.run().hop() == Some(address))
+            .any(|(_, place)| place.run().and_then(Run::hop) == Some(address))
     }
 }
 
 /// A free place a datagram may run in, and the neighbor it goes through.
-#[derive(Clone, Copy)]
 struct Admitted {
-    number: u8,
-    hop: Option<[u8; 4]>,
+    vacant: Vacant,
+    hop: Option<Ipv4Address>,
 }
 
 /// A reply owed to an asker.
 #[derive(Clone, Copy, Debug)]
 struct Reply {
-    serial: u64,
-    hardware: [u8; 6],
-    address: [u8; 4],
+    serial: Serial,
+    hardware: Eui48,
+    address: Ipv4Address,
 }
 
 /// The owner of the network state.
@@ -873,19 +1003,16 @@ pub struct Core<
     /// How often a socket's datagrams were prepared.
     #[cfg(test)]
     prepares: usize,
-    /// The last serial given: 2^64 of them outlast any device.
-    serial: u64,
+    /// The counter of the brand's numbers.
+    serial: Serials,
     /// Moves whenever a neighbor entry may have become free for a new send:
     /// see [`Self::neighbors_changed`].
     neighbor_changes: u32,
-    /// The address in use.
-    ipv4: Option<Ipv4>,
-    /// Moves at every change of `ipv4`.
+    address: Address,
+    /// Moves at every change of the address in use.
     version: u32,
     /// Moves at every change of [`Self::configuration`].
     configuration_changes: u32,
-    /// The DHCP client, for an interface whose address it leases.
-    dhcp: Option<Client>,
     echoes: Echoes<'m, B, SIZE>,
     /// The port's link, as last observed.
     link: LinkSnapshot,
@@ -916,12 +1043,11 @@ impl<
     /// until a server grants one, and its client starts at the first link up.
     pub fn new(brand: CoreBrand<B>, interface: Interface) -> Self {
         const { Self::FITS };
-        let (ipv4, dhcp) = match interface.addressing() {
-            Addressing::Static(ipv4) => (Some(ipv4), None),
-            Addressing::Dhcp { seed } => (
-                None,
-                Some(Client::new(interface.hardware(), interface.mtu(), seed)),
-            ),
+        let address = match interface.addressing() {
+            Addressing::Static(ipv4) => Address::Given(ipv4),
+            Addressing::Dhcp { seed } => {
+                Address::Dhcp(Client::new(interface.hardware(), interface.mtu(), seed))
+            }
         };
         Self {
             interface,
@@ -934,10 +1060,9 @@ impl<
             prepares: 0,
             serial: brand.serial,
             neighbor_changes: 0,
-            ipv4,
+            address,
             version: 0,
             configuration_changes: 0,
-            dhcp,
             echoes: Echoes::new(),
             link: LinkSnapshot::DOWN,
             brand: brand.brand,
@@ -947,10 +1072,11 @@ impl<
     /// The interface's address now, how it is held, and its version.
     pub fn configuration(&self) -> Configuration {
         Configuration {
-            ipv4: self.ipv4,
+            address: match &self.address {
+                Address::Given(ipv4) => AddressState::Given(*ipv4),
+                Address::Dhcp(client) => AddressState::Dhcp(client.state()),
+            },
             version: self.version,
-            lease: self.dhcp.as_ref().and_then(Client::lease).copied(),
-            dhcp: self.dhcp.as_ref().map(Client::state),
             link: self.link,
         }
     }
@@ -972,24 +1098,23 @@ impl<
         self.configuration_changes = self.configuration_changes.wrapping_add(1);
     }
 
-    /// Take `ipv4` as the interface's address. Another than the one in use
-    /// moves the version: every running datagram and echo reply ends
-    /// [`Outcome::Readdressed`] with its block home, every neighbor and owed
-    /// ARP reply is forgotten, as they were for the old network, and sockets
-    /// stay open: they hold a port on the interface, not an address.
-    fn readdress<const BLOCKS: usize>(
+    /// The address in use was `before`. Another now moves the version: every
+    /// running datagram and echo reply ends [`Outcome::Readdressed`] with its
+    /// block home, every neighbor and owed ARP reply is forgotten, as they
+    /// were for the old network, and sockets stay open: they hold a port on
+    /// the interface, not an address.
+    fn readdressed<const BLOCKS: usize>(
         &mut self,
-        ipv4: Option<Ipv4>,
+        before: Option<Ipv4>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        if self.ipv4 == ipv4 {
+        if self.address.ipv4() == before {
             return;
         }
-        self.ipv4 = ipv4;
         self.version = self.version.wrapping_add(1);
         for socket in &mut self.sockets {
-            let _released = socket.places.end_all(Outcome::Readdressed, pool);
+            socket.places.end_all(Outcome::Readdressed, pool);
         }
         self.echoes.take_all(|owed| {
             pool.give(owed.block);
@@ -1008,34 +1133,39 @@ impl<
             return;
         }
         self.link = link;
-        let mut serial = self.serial;
-        if let Some(client) = &mut self.dhcp {
+        if let Some(client) = self.address.client_mut() {
             match link.state {
-                LinkState::Up => client.link_up(now, link.epoch, &mut serial),
+                LinkState::Up => client.link_up(now, link.epoch, &mut self.serial),
                 LinkState::Down => client.link_down(),
             }
         }
-        self.serial = serial;
         self.configured();
     }
 
     /// The address a send may use at `now`: none past its lease's end, even
     /// before a tick has taken it away, RFC 2131, 4.4.5.
     fn usable(&self, now: Instant) -> Option<Ipv4> {
-        self.ipv4
-            .filter(|_| !self.dhcp.as_ref().is_some_and(|client| client.expired(now)))
+        self.address.ipv4().filter(|_| {
+            !self
+                .address
+                .client()
+                .is_some_and(|client| client.expired(now))
+        })
     }
 
     /// The address a frame goes out from: 0 before the interface has one.
-    fn source(&self) -> [u8; 4] {
-        self.ipv4.map_or(UNSPECIFIED, |ipv4| ipv4.address())
+    fn source(&self) -> Ipv4Address {
+        self.address
+            .ipv4()
+            .map_or(Ipv4Address::UNSPECIFIED, |ipv4| ipv4.address())
     }
 
     /// The limited broadcast address, or the network's own.
-    fn is_broadcast(&self, address: [u8; 4]) -> bool {
-        address == BROADCAST
+    fn is_broadcast(&self, address: Ipv4Address) -> bool {
+        address == Ipv4Address::BROADCAST
             || self
-                .ipv4
+                .address
+                .ipv4()
                 .is_some_and(|ipv4| ipv4.is_directed_broadcast(address))
     }
 
@@ -1045,10 +1175,10 @@ impl<
     /// the protection a send acquires, not the entry's presence: an entry
     /// data protects already stays its own, cached or expired, and one that
     /// is merely cached costs a place like any other.
-    fn data_may_resolve(&self, hop: [u8; 4]) -> bool {
+    fn data_may_resolve(&self, hop: Ipv4Address) -> bool {
         let sockets = &self.sockets;
         let echoes = &self.echoes;
-        if self.dhcp.is_none() || data_needs(sockets, echoes, hop) {
+        if self.address.client().is_none() || data_needs(sockets, echoes, hop) {
             return true;
         }
         self.neighbors
@@ -1057,21 +1187,20 @@ impl<
     }
 
     /// Resolve `hop` for data, within the control reserve.
-    fn resolve_for_data(&mut self, now: Instant, hop: [u8; 4]) -> Lookup {
+    fn resolve_for_data(&mut self, now: Instant, hop: Ipv4Address) -> Lookup {
         if !self.data_may_resolve(hop) {
             return Lookup::Full;
         }
         let serial = self.next_serial();
         let (sockets, echoes) = (&self.sockets, &self.echoes);
-        let dhcp = dhcp_hop(self.dhcp.as_ref(), self.ipv4);
+        let dhcp = self.address.dhcp_hop();
         self.neighbors.resolve(now, hop, serial, |address| {
             data_needs(sockets, echoes, address) || dhcp == Some(address)
         })
     }
 
-    fn next_serial(&mut self) -> u64 {
-        self.serial = self.serial.wrapping_add(1);
-        self.serial
+    fn next_serial(&mut self) -> Serial {
+        self.serial.next()
     }
 
     /// Open a socket on `port`, whose datagrams carry `dscp`.
@@ -1138,7 +1267,11 @@ impl<
         mode: Mode,
         admit: impl FnOnce(usize) -> Result<(), OpenRefused>,
     ) -> Result<SocketId<B>, OpenRefused> {
-        if self.sockets.iter().any(|socket| socket.port == Some(port)) {
+        if self
+            .sockets
+            .iter()
+            .any(|socket| socket.opened.port() == Some(port))
+        {
             return Err(OpenRefused::PortInUse);
         }
         // A refusal below skips a serial, which only has to be new.
@@ -1149,19 +1282,18 @@ impl<
             .enumerate()
             .find(|(_, socket)| !socket.in_use())
             .ok_or(OpenRefused::NoSocket)?;
-        let index_byte = u8::try_from(index).map_err(|_| OpenRefused::NoSocket)?;
+        let index_byte = SocketIndex(u8::try_from(index).map_err(|_| OpenRefused::NoSocket)?);
         // The last refusal: nothing is written before it.
         admit(index)?;
         let index = index_byte;
-        socket.serial = serial;
-        socket.port = Some(port);
-        socket.open = true;
-        socket.send_only = matches!(mode, Mode::SendOnly);
-        socket.lends = matches!(mode, Mode::Lend);
+        socket.serial = Opening::Last(serial);
+        socket.opened = Opened::Open {
+            port,
+            mode,
+            prepared: None,
+        };
         socket.dscp = dscp;
         socket.group = group;
-        // A new socket's port and marking: nothing an earlier one prepared.
-        socket.prepared = None;
         Ok(SocketId {
             index,
             serial,
@@ -1171,12 +1303,12 @@ impl<
 
     fn socket_mut(
         &mut self,
-        index: u8,
-        serial: u64,
+        index: SocketIndex,
+        serial: Serial,
     ) -> Option<&mut Socket<'m, B, SIZE, CREDITS, RECEIVED, T>> {
         self.sockets
-            .get_mut(usize::from(index))
-            .filter(|socket| socket.serial == serial)
+            .get_mut(index.slot())
+            .filter(|socket| socket.serial == Opening::Last(serial))
     }
 
     /// Commit `block` as a datagram to `remote`. This is the acceptance
@@ -1254,26 +1386,29 @@ impl<
         let usable = self.usable(now);
         let open = self
             .sockets
-            .get(usize::from(socket.index))
-            .filter(|open| open.serial == socket.serial && open.open)
+            .get(socket.index.slot())
+            .filter(|open| {
+                open.serial == Opening::Last(socket.serial)
+                    && matches!(open.opened, Opened::Open { .. })
+            })
             .ok_or(SendRefusal::Stale)?;
-        let number = open.places.vacant().ok_or(SendRefusal::NoPlace)?;
+        let vacant = open.places.vacant().ok_or(SendRefusal::NoPlace)?;
         let ipv4 = usable.ok_or(SendRefusal::NoAddress)?;
         // What the last datagram to this remote prepared holds: its route
         // and its neighbor are this one's, and the neighbor is known, so a
         // resolve takes nothing. Only the data's share of the table is
         // asked again, the same as a resolve asks it, unless no DHCP client
         // keeps a reserve or this socket's own work already needs it.
-        if let Some(prepared) = &open.prepared
+        if let Some(prepared) = open.opened.prepared()
             && prepared.serves(remote, prepared.hop, self.version, &self.neighbors, now)
         {
             let hop = prepared.hop;
-            let reserved = self.dhcp.is_some()
+            let reserved = self.address.client().is_some()
                 && hop.is_some_and(|hop| !open.needs(hop) && !self.data_may_resolve(hop));
             if reserved {
                 return Err(SendRefusal::NeighborsFull);
             }
-            return Ok(Admitted { number, hop });
+            return Ok(Admitted { vacant, hop });
         }
         let (hop, known) = if self.is_broadcast(remote.address) {
             (None, true)
@@ -1288,7 +1423,7 @@ impl<
         if known {
             self.prepare(now, socket, remote, hop, ipv4.address());
         }
-        Ok(Admitted { number, hop })
+        Ok(Admitted { vacant, hop })
     }
 
     /// Prepare `socket`'s next datagrams to `remote` through `hop`, whose
@@ -1298,8 +1433,8 @@ impl<
         now: Instant,
         socket: &SocketId<B>,
         remote: Remote,
-        hop: Option<[u8; 4]>,
-        source: [u8; 4],
+        hop: Option<Ipv4Address>,
+        source: Ipv4Address,
     ) {
         let found = match hop {
             Some(hop) => match self.neighbors.find(now, hop) {
@@ -1312,28 +1447,29 @@ impl<
         let Some(open) = self.socket_mut(socket.index, socket.serial) else {
             return;
         };
-        let Some(source_port) = open.port else {
+        let services = open.dscp.field();
+        let Opened::Open { port, prepared, .. } = &mut open.opened else {
             return;
         };
         let ethernet = EthernetHeader {
-            destination: found.map_or(BROADCAST_HARDWARE, |(_, peer)| peer),
+            destination: found.map_or(Eui48::BROADCAST, |(_, peer)| peer),
             source: hardware,
             ether_type: EtherType::IPV4,
         };
         let ip = Ipv4Fields {
-            services: open.dscp.field(),
+            services,
             total_length: 0,
             identification: 0,
             time_to_live: TIME_TO_LIVE,
-            protocol: PROTOCOL_UDP,
+            protocol: IpProtocol::UDP,
             source,
             destination: remote.address,
         };
         let ports = Ports {
-            source: source_port,
+            source: *port,
             destination: remote.port,
         };
-        open.prepared = Some(Prepared::new(
+        *prepared = Some(Prepared::new(
             remote, version, hop, found, &ethernet, &ip, ports,
         ));
         #[cfg(test)]
@@ -1353,19 +1489,19 @@ impl<
         &mut self,
         socket: &SocketId<B>,
         admitted: Admitted,
-        run: impl FnOnce(Option<[u8; 4]>) -> Run<'m, B, SIZE, T>,
+        run: impl FnOnce(Option<Ipv4Address>) -> Run<'m, B, SIZE, T>,
     ) -> CommandId<B> {
         let serial = self.next_serial();
+        let Admitted { vacant, hop } = admitted;
+        let place = vacant.number();
         // `admit` found this place free in this open socket, and nothing ran
         // since.
         if let Some(open) = self.socket_mut(socket.index, socket.serial) {
-            let _started = open
-                .places
-                .start(admitted.number, serial, run(admitted.hop));
+            open.places.start(vacant, serial, run(hop));
         }
         CommandId {
             socket: socket.index,
-            place: admitted.number,
+            place,
             serial,
             brand: PhantomData,
         }
@@ -1411,7 +1547,7 @@ impl<
 
     fn forget_unneeded(&mut self) {
         let (sockets, echoes) = (&self.sockets, &self.echoes);
-        let dhcp = dhcp_hop(self.dhcp.as_ref(), self.ipv4);
+        let dhcp = self.address.dhcp_hop();
         self.neighbors.forget_unneeded(|address| {
             data_needs(sockets, echoes, address) || dhcp == Some(address)
         });
@@ -1421,12 +1557,12 @@ impl<
     pub fn take_result(&mut self, command: CommandId<B>) -> CommandState<B> {
         let taken = self
             .sockets
-            .get_mut(usize::from(command.socket))
+            .get_mut(command.socket.slot())
             .and_then(|socket| socket.places.take(command.place, command.serial));
         match taken {
             None => CommandState::Gone,
-            Some(Some(outcome)) => CommandState::Finished(outcome),
-            Some(None) => CommandState::Running(command),
+            Some(crate::places::Taken::Ended(outcome)) => CommandState::Finished(outcome),
+            Some(crate::places::Taken::Running) => CommandState::Running(command),
         }
     }
 
@@ -1466,20 +1602,19 @@ impl<
         (0_u8..)
             .zip(self.sockets.iter())
             .flat_map(move |(flow, socket)| {
-                socket
-                    .places
-                    .running()
-                    .filter_map(move |(place, entry)| match entry.run() {
-                        Run::Sending(sending) => Some(Queued {
+                socket.places.running().filter_map(move |(place, entry)| {
+                    match (entry.run(), entry.serial()) {
+                        (Some(Run::Sending(sending)), Some(serial)) => Some(Queued {
                             flow,
                             group: sending.block.group(),
                             since: sending.since,
                             place,
-                            serial: entry.serial(),
+                            serial,
                             brand,
                         }),
                         _ => None,
-                    })
+                    }
+                })
             })
     }
 
@@ -1498,7 +1633,7 @@ impl<
             .filter(|places| {
                 places
                     .of(queued.place, queued.serial)
-                    .is_some_and(|place| matches!(place.run(), Run::Sending(_)))
+                    .is_some_and(|place| matches!(place.run(), Some(Run::Sending(_))))
             })
         else {
             return false;
@@ -1514,7 +1649,7 @@ impl<
     /// frees now; a running command keeps it until its end, so that end
     /// never reaches a later command.
     pub fn drop_observer(&mut self, command: CommandId<B>) {
-        if let Some(socket) = self.sockets.get_mut(usize::from(command.socket)) {
+        if let Some(socket) = self.sockets.get_mut(command.socket.slot()) {
             socket.places.unobserve(command.place, command.serial);
         }
     }
@@ -1548,23 +1683,23 @@ impl<
         let serial = self.next_serial();
         let open = self
             .socket_mut(socket.index, socket.serial)
-            .filter(|open| open.open)
+            .filter(|open| matches!(open.opened, Opened::Open { .. }))
             .ok_or(StaleSocket)?;
-        open.open = false;
-        open.port = None;
-        if core::mem::replace(&mut open.lends, false) {
-            pool.loans().revoke(usize::from(socket.index));
+        let was = core::mem::replace(&mut open.opened, Opened::Closed);
+        if was.mode() == Some(Mode::Lend) {
+            pool.loans().revoke(socket.index.slot());
         }
         while let Some(datagram) = open.received.pop_front() {
             pool.give(datagram.block);
         }
-        let released = open.places.end_all(Outcome::Closed, pool);
+        let released = open.places.protects();
+        open.places.end_all(Outcome::Closed, pool);
         open.places.close(serial);
         if released {
             self.neighbors_moved();
         }
         self.forget_unneeded();
-        let place = u8::try_from(CREDITS).map_err(|_| StaleSocket)?;
+        let place = Places::<'m, B, SIZE, CREDITS, T>::close_number().ok_or(StaleSocket)?;
         Ok(CommandId {
             socket: socket.index,
             place,
@@ -1589,11 +1724,13 @@ impl<
         let view = EthernetFrameView {
             destination: header.destination,
             source: header.source,
-            ether_type: header.ether_type.value(),
+            ether_type: header.ether_type,
             payload,
         };
         // A frame given as octets is no port's buffer: it is copied.
-        let _copied = self.input_view(now, view, Holding::Copied(CopyReason::Format), pool, events);
+        if let Some(arrived) = self.arrived(now, view, pool, events) {
+            self.copy_in(arrived, pool, events);
+        }
     }
 
     /// As [`Self::input`], for a frame whose fields a port read apart from its
@@ -1608,16 +1745,55 @@ impl<
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) -> Option<LendTo> {
-        if frame.destination != self.interface.hardware() && frame.destination != BROADCAST_HARDWARE
-        {
+        let payload = frame.payload;
+        let arrived = self.arrived(now, frame, pool, events)?;
+        match (arrived.receives, holding) {
+            (Receives::Lent, Holding::Lendable) => {
+                // The data lies inside `payload`, which the parse sliced.
+                let data = arrived.data;
+                let at = data.as_ptr().addr().checked_sub(payload.as_ptr().addr());
+                let Some((at, end)) = at.and_then(|at| Some((at, at.checked_add(data.len())?)))
+                else {
+                    report(events, || NetEvent::Malformed);
+                    return None;
+                };
+                Some(LendTo {
+                    flow: arrived.flow,
+                    remote: arrived.remote,
+                    data: at..end,
+                })
+            }
+            (Receives::Lent, Holding::Copied(CopyReason::Pressure)) => {
+                report(events, || NetEvent::PressureCopy);
+                None
+            }
+            // The device's copy by the frame's form: into a block of the
+            // socket's group, as a copying socket takes it.
+            (Receives::Lent, Holding::Copied(CopyReason::Format)) | (Receives::Copied, _) => {
+                self.copy_in(arrived, pool, events);
+                None
+            }
+        }
+    }
+
+    /// Take one received frame but a datagram for a socket, which comes back
+    /// to be copied or lent.
+    fn arrived<'f, const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        frame: EthernetFrameView<'f>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
+    ) -> Option<Arrived<'f>> {
+        if frame.destination != self.interface.hardware() && frame.destination != Eui48::BROADCAST {
             return None;
         }
-        let ether_type = EtherType::new(frame.ether_type);
+        let ether_type = frame.ether_type;
         if ether_type == EtherType::ARP {
             self.input_arp(now, frame.payload, events);
             None
         } else if ether_type == EtherType::IPV4 {
-            self.input_ipv4(now, frame.payload, holding, pool, events)
+            self.input_ipv4(now, frame.payload, pool, events)
         } else {
             None
         }
@@ -1633,11 +1809,17 @@ impl<
             }
         };
         let for_us = self
-            .ipv4
+            .address
+            .ipv4()
             .is_some_and(|ipv4| packet.target_protocol == ipv4.address());
+        let target = if for_us {
+            crate::neighbor::ArpTarget::Us
+        } else {
+            crate::neighbor::ArpTarget::Other
+        };
         if self
             .neighbors
-            .learn(now, packet.sender_protocol, packet.sender_hardware, for_us)
+            .learn(now, packet.sender_protocol, packet.sender_hardware, target)
         {
             self.neighbors_moved();
         }
@@ -1653,26 +1835,27 @@ impl<
         }
     }
 
-    fn input_ipv4<const BLOCKS: usize>(
+    fn input_ipv4<'f, const BLOCKS: usize>(
         &mut self,
         now: Instant,
-        payload: &[u8],
-        holding: Holding,
+        payload: &'f [u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Option<LendTo> {
+    ) -> Option<Arrived<'f>> {
         let Ok(packet) = Ipv4Header::parse(payload) else {
             report(events, || NetEvent::Malformed);
             return None;
         };
-        let [s0, s1, s2, s3, d0, d1, d2, d3] = packet.addresses();
-        let (source, destination) = ([s0, s1, s2, s3], [d0, d1, d2, d3]);
-        let ours = self.ipv4.is_some_and(|ipv4| ipv4.address() == destination)
+        let (source, destination) = (packet.source(), packet.destination());
+        let ours = self
+            .address
+            .ipv4()
+            .is_some_and(|ipv4| ipv4.address() == destination)
             || self.is_broadcast(destination);
         // RFC 2131, 2 and 4.1: before its address, a client takes what a
         // server unicasts to the address it offers; the client's own checks
         // decide.
-        let leasing = self.dhcp.is_some() && packet.protocol() == PROTOCOL_UDP;
+        let leasing = self.address.client().is_some() && packet.protocol() == IpProtocol::UDP;
         if !ours && !leasing {
             return None;
         }
@@ -1690,14 +1873,14 @@ impl<
             return None;
         }
         let protocol = packet.protocol();
-        if protocol != PROTOCOL_UDP && protocol != PROTOCOL_ICMP {
+        if protocol != IpProtocol::UDP && protocol != IpProtocol::ICMP {
             return None;
         }
         if packet.is_fragment() {
             report(events, || NetEvent::Fragment);
             return None;
         }
-        if protocol == PROTOCOL_ICMP {
+        if protocol == IpProtocol::ICMP {
             self.input_icmp(now, source, destination, packet.payload(), pool, events);
             return None;
         }
@@ -1714,7 +1897,7 @@ impl<
                     .with(&ipv4_pseudo_header(
                         source,
                         destination,
-                        PROTOCOL_UDP,
+                        IpProtocol::UDP,
                         header.length,
                     ))
                     .with(whole)
@@ -1725,7 +1908,7 @@ impl<
             return None;
         }
         let port = header.ports.destination;
-        if self.dhcp.is_some() && port == dhcp::CLIENT_PORT {
+        if self.address.client().is_some() && port == dhcp::CLIENT_PORT {
             if header.ports.source == dhcp::SERVER_PORT {
                 self.input_dhcp(now, source, data, pool, events);
             } else {
@@ -1737,47 +1920,49 @@ impl<
             return None;
         }
         let found = (0_u8..)
-            .zip(self.sockets.iter_mut())
-            .find(|(_, socket)| socket.open && socket.port == Some(port));
-        let Some((index, socket)) = found else {
+            .zip(&self.sockets)
+            .find_map(|(flow, socket)| match &socket.opened {
+                Opened::Open {
+                    port: bound, mode, ..
+                } if *bound == port => Some((flow, *mode)),
+                Opened::Open { .. } | Opened::Closed => None,
+            });
+        let Some((flow, mode)) = found else {
             report(events, || NetEvent::NoSocket);
             return None;
         };
-        if socket.send_only {
-            report(events, || NetEvent::SendOnly);
-            return None;
-        }
-        if socket.lends {
-            match holding {
-                Holding::Lendable => {
-                    // `data` lies inside `payload`, which the parse sliced.
-                    let at = data.as_ptr().addr().checked_sub(payload.as_ptr().addr());
-                    let Some((at, end)) = at.and_then(|at| Some((at, at.checked_add(data.len())?)))
-                    else {
-                        report(events, || NetEvent::Malformed);
-                        return None;
-                    };
-                    return Some(LendTo {
-                        flow: index,
-                        remote: Remote {
-                            address: source,
-                            port: header.ports.source,
-                        },
-                        data: at..end,
-                    });
-                }
-                Holding::Copied(CopyReason::Pressure) => {
-                    report(events, || NetEvent::PressureCopy);
-                    return None;
-                }
-                // The device's copy by the frame's form: into a block of the
-                // socket's group, as a copying socket takes it.
-                Holding::Copied(CopyReason::Format) => {}
+        let receives = match mode {
+            Mode::Copy => Receives::Copied,
+            Mode::Lend => Receives::Lent,
+            Mode::SendOnly => {
+                report(events, || NetEvent::SendOnly);
+                return None;
             }
-        }
+        };
+        Some(Arrived {
+            flow,
+            receives,
+            remote: Remote {
+                address: source,
+                port: header.ports.source,
+            },
+            data,
+        })
+    }
+
+    /// Copy `arrived` into a block of its socket's group.
+    fn copy_in<const BLOCKS: usize>(
+        &mut self,
+        arrived: Arrived<'_>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
+    ) {
+        let Some(socket) = self.sockets.get_mut(usize::from(arrived.flow)) else {
+            return;
+        };
         if socket.received.is_full() {
             report(events, || NetEvent::ReceiveFull);
-            return None;
+            return;
         }
         let Some(mut block) = pool.take_as(socket.group) else {
             report(events, || {
@@ -1787,63 +1972,45 @@ impl<
                     NetEvent::GroupLimit
                 }
             });
-            return None;
+            return;
         };
-        if block.fill(data).is_err() {
+        if block.fill(arrived.data).is_err() {
             pool.give(block);
             report(events, || NetEvent::TooLong);
-            return None;
+            return;
         }
         let datagram = Datagram {
-            remote: Remote {
-                address: source,
-                port: header.ports.source,
-            },
+            remote: arrived.remote,
             block,
         };
         if let Err(datagram) = socket.received.push_back(datagram) {
             pool.give(datagram.block);
             report(events, || NetEvent::ReceiveFull);
         }
-        None
     }
 
     /// A server's message to the client port.
     fn input_dhcp<const BLOCKS: usize>(
         &mut self,
         now: Instant,
-        source: [u8; 4],
+        source: Ipv4Address,
         message: &[u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        let Some(client) = &mut self.dhcp else {
+        let before = self.address.ipv4();
+        let Some(client) = self.address.client_mut() else {
             return;
         };
-        let mut serial = self.serial;
-        let taken = client.input(now, source, message, &mut serial);
-        self.serial = serial;
+        let taken = client.input(now, source, message, &mut self.serial);
         match taken {
-            Ok(change) => {
+            Ok(()) => {
                 self.configured();
-                self.apply(change, pool, events);
+                self.readdressed(before, pool, events);
+                self.forget_unneeded();
             }
             Err(drop) => report(events, || NetEvent::Dhcp(drop)),
         }
-    }
-
-    fn apply<const BLOCKS: usize>(
-        &mut self,
-        change: Option<Change>,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-        events: &mut impl EventSink<NetEvent>,
-    ) {
-        match change {
-            Some(Change::Leased(ipv4)) => self.readdress(Some(ipv4), pool, events),
-            Some(Change::Lost) => self.readdress(None, pool, events),
-            None => {}
-        }
-        self.forget_unneeded();
     }
 
     /// An ICMP message to `destination`: an echo for this interface's
@@ -1851,8 +2018,8 @@ impl<
     fn input_icmp<const BLOCKS: usize>(
         &mut self,
         now: Instant,
-        source: [u8; 4],
-        destination: [u8; 4],
+        source: Ipv4Address,
+        destination: Ipv4Address,
         message: &[u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
@@ -1865,8 +2032,8 @@ impl<
     fn owe_echo<const BLOCKS: usize>(
         &mut self,
         now: Instant,
-        source: [u8; 4],
-        destination: [u8; 4],
+        source: Ipv4Address,
+        destination: Ipv4Address,
         message: &[u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Result<(), IcmpDrop> {
@@ -1877,7 +2044,7 @@ impl<
         if echo.kind != icmp::MessageType::Echo {
             return Err(IcmpDrop::Other);
         }
-        if echo.code != 0 {
+        if echo.code != icmp::IcmpCode::ECHO {
             return Err(IcmpDrop::Malformed);
         }
         let ipv4 = self
@@ -1933,12 +2100,11 @@ impl<
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        if self.dhcp.is_some() {
+        if self.address.client().is_some() {
             self.tick_dhcp(now, pool, events);
         }
-        let mut serial = self.serial;
         let mut changes = self.neighbor_changes;
-        let dhcp = dhcp_hop(self.dhcp.as_ref(), self.ipv4);
+        let dhcp = self.address.dhcp_hop();
         // An expired neighbor some work still needs is asked again. The
         // table names its expired entries, usually none, so a turn walks no
         // work unless an entry expired.
@@ -1950,9 +2116,8 @@ impl<
             .flatten()
             .filter(|address| data_needs(sockets, echoes, *address) || dhcp == Some(*address));
         for hop in hops {
-            let next = serial.wrapping_add(1);
-            if self.neighbors.reask(now, hop, next) {
-                serial = next;
+            let neighbors = &mut self.neighbors;
+            if self.serial.next_if(|next| neighbors.reask(now, hop, next)) {
                 changes = changes.wrapping_add(1);
             }
         }
@@ -1961,16 +2126,15 @@ impl<
         if let Some(hop) = dhcp
             && !self.neighbors.holds(hop)
         {
-            serial = serial.wrapping_add(1);
+            let serial = self.serial.next();
             let (sockets, echoes) = (&self.sockets, &self.echoes);
-            let _lookup = self.neighbors.resolve(now, hop, serial, |address| {
+            self.neighbors.ask(now, hop, serial, |address| {
                 data_needs(sockets, echoes, address) || address == hop
             });
         }
-        self.serial = serial;
         let sockets = &mut self.sockets;
         let echoes = &mut self.echoes;
-        let client = &mut self.dhcp;
+        let mut client = self.address.client_mut();
         self.neighbors.tick(now, |address| {
             end_waiting(sockets, address, Outcome::Unreachable, pool);
             echoes.take_through(address, |owed| {
@@ -1980,7 +2144,7 @@ impl<
             // The server's neighbor never answered: the renewal never went,
             // so it counts as refused, and its next try comes at its time.
             if dhcp == Some(address)
-                && let Some(client) = client
+                && let Some(client) = client.as_deref_mut()
                 && let Some(owed) = client.owed()
             {
                 client.refused(now, owed);
@@ -1999,18 +2163,18 @@ impl<
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        let Some(client) = &mut self.dhcp else {
+        let address = self.address.ipv4();
+        let Some(client) = self.address.client_mut() else {
             return;
         };
-        let mut serial = self.serial;
         let before = client.state();
-        let change = client.tick(now, &mut serial);
-        let moved = change.is_some() || client.state() != before;
-        self.serial = serial;
+        client.tick(now, &mut self.serial);
+        let moved = client.state() != before;
         if moved {
             self.configured();
         }
-        self.apply(change, pool, events);
+        self.readdressed(address, pool, events);
+        self.forget_unneeded();
     }
 
     /// When [`Self::tick`] has work: a request's time, the end of the life
@@ -2018,11 +2182,11 @@ impl<
     /// makes demand appear.
     pub fn poll_deadline(&self) -> Option<Instant> {
         let (sockets, echoes) = (&self.sockets, &self.echoes);
-        let dhcp = dhcp_hop(self.dhcp.as_ref(), self.ipv4);
+        let dhcp = self.address.dhcp_hop();
         let neighbors = self
             .neighbors
             .deadline(|address| data_needs(sockets, echoes, address) || dhcp == Some(address));
-        let client = self.dhcp.as_ref().and_then(Client::deadline);
+        let client = self.address.client().and_then(Client::deadline);
         [neighbors, client].into_iter().flatten().min()
     }
 
@@ -2036,7 +2200,7 @@ impl<
     pub fn idle(&self) -> bool {
         self.replies.is_empty()
             && self.echoes.none()
-            && self.dhcp.as_ref().and_then(Client::owed).is_none()
+            && self.address.client().and_then(Client::owed).is_none()
             && self.sockets.iter().all(|socket| !socket.places.runs())
             && !self.neighbors.owes_request()
     }
@@ -2088,7 +2252,7 @@ impl<
                 ready: Ready {
                     class: Class::Control,
                     length: ARP_FRAME,
-                    peer: BROADCAST_HARDWARE,
+                    peer: Eui48::BROADCAST,
                     flow: None,
                     dscp: BEST_EFFORT,
                 },
@@ -2096,8 +2260,8 @@ impl<
                 brand,
             });
         let dhcp = self
-            .dhcp
-            .as_ref()
+            .address
+            .client()
             .and_then(|client| {
                 let serial = client.owed()?;
                 let peer = self.dhcp_peer(now, client)?;
@@ -2151,11 +2315,11 @@ impl<
     }
 
     /// The station address the client's owed message goes to.
-    fn dhcp_peer(&self, now: Instant, client: &Client) -> Option<[u8; 6]> {
+    fn dhcp_peer(&self, now: Instant, client: &Client) -> Option<Eui48> {
         match client.destination() {
-            Destination::Broadcast => Some(BROADCAST_HARDWARE),
+            Destination::Broadcast => Some(Eui48::BROADCAST),
             Destination::Server(server) => {
-                let hop = self.ipv4?.next_hop(server)?;
+                let hop = self.address.ipv4()?.next_hop(server)?;
                 self.neighbors.hardware(now, hop)
             }
         }
@@ -2166,15 +2330,16 @@ impl<
         now: Instant,
         index: usize,
         socket: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
-        number: u8,
+        number: PlaceNumber,
         place: &Place<'m, B, SIZE, T>,
     ) -> Option<Demand<B>> {
-        let (remote, hop, length) = match place.run() {
+        let (remote, hop, length) = match place.run()? {
             Run::Sending(sending) => (sending.remote, sending.hop, sending.block.octets().len()),
             Run::Declared(declared) => (declared.remote, declared.hop, declared.length),
-            Run::Free | Run::Finished(_) | Run::Ended { .. } => return None,
+            Run::Finished(_) | Run::Ended { .. } => return None,
         };
-        let found = match (hop, &socket.prepared) {
+        let serial = place.serial()?;
+        let found = match (hop, socket.opened.prepared()) {
             (None, _) => None,
             // What its socket prepared still holds: no look at the table.
             (Some(_), Some(prepared))
@@ -2187,7 +2352,7 @@ impl<
                 Some((found.holds(), found.hardware))
             }
         };
-        let peer = found.map_or(BROADCAST_HARDWARE, |(_, peer)| peer);
+        let peer = found.map_or(Eui48::BROADCAST, |(_, peer)| peer);
         Some(Demand {
             ready: Ready {
                 class: Class::Data,
@@ -2197,9 +2362,9 @@ impl<
                 dscp: socket.dscp,
             },
             work: Work::Datagram {
-                socket: u8::try_from(index).ok()?,
+                socket: SocketIndex(u8::try_from(index).ok()?),
                 place: number,
-                serial: place.serial(),
+                serial,
                 found: found.map(|(holds, _)| holds),
             },
             brand: self.brand,
@@ -2232,7 +2397,7 @@ impl<
                     .neighbors
                     .owed_requests()
                     .find(|owed| (owed.0, owed.2) == (neighbor, serial))?;
-                self.arp_frame(Operation::Request, BROADCAST_HARDWARE, [0; 6], address)
+                self.arp_frame(Operation::Request, Eui48::BROADCAST, Eui48::ZERO, address)
             }
             Work::Datagram {
                 socket,
@@ -2249,10 +2414,10 @@ impl<
     /// carrying `length` octets.
     fn ip_headers(
         &self,
-        peer: [u8; 6],
-        source: [u8; 4],
-        destination: [u8; 4],
-        protocol: u8,
+        peer: Eui48,
+        source: Ipv4Address,
+        destination: Ipv4Address,
+        protocol: IpProtocol,
         length: usize,
         writer: &mut Writer<'_>,
     ) -> Option<()> {
@@ -2281,8 +2446,8 @@ impl<
 
     #[cold]
     #[inline(never)]
-    fn dhcp_frame(&self, now: Instant, serial: u64, peer: [u8; 6]) -> Option<Frame<'_, T>> {
-        let client = self.dhcp.as_ref()?;
+    fn dhcp_frame(&self, now: Instant, serial: Serial, peer: Eui48) -> Option<Frame<'_, T>> {
+        let client = self.address.client()?;
         if self.dhcp_peer(now, client)? != peer {
             return None;
         }
@@ -2298,7 +2463,7 @@ impl<
                 total_length: 0,
                 identification: self.identification,
                 time_to_live: TIME_TO_LIVE,
-                protocol: PROTOCOL_UDP,
+                protocol: IpProtocol::UDP,
                 source: message.source,
                 destination: message.destination,
             },
@@ -2316,8 +2481,8 @@ impl<
     fn echo_frame(
         &self,
         now: Instant,
-        serial: u64,
-        peer: [u8; 6],
+        serial: Serial,
+        peer: Eui48,
         found: &Holds,
     ) -> Option<Frame<'_, T>> {
         let owed = self.echoes.get(serial)?;
@@ -2330,7 +2495,7 @@ impl<
             peer,
             self.usable(now)?.address(),
             owed.to,
-            PROTOCOL_ICMP,
+            IpProtocol::ICMP,
             owed.block.octets().len(),
             &mut Writer::new(&mut headers),
         )?;
@@ -2346,9 +2511,9 @@ impl<
     fn arp_frame(
         &self,
         operation: Operation,
-        destination: [u8; 6],
-        target_hardware: [u8; 6],
-        target_protocol: [u8; 4],
+        destination: Eui48,
+        target_hardware: Eui48,
+        target_protocol: Ipv4Address,
     ) -> Option<Frame<'_, T>> {
         let mut frame = [0; ARP_FRAME];
         let (head, rest) = frame.split_at_mut_checked(ethernet::HEADER_LEN)?;
@@ -2376,12 +2541,12 @@ impl<
     fn next_hop(
         &self,
         now: Instant,
-        hop: Option<[u8; 4]>,
+        hop: Option<Ipv4Address>,
         found: Option<&Holds>,
-        peer: [u8; 6],
-    ) -> Option<[u8; 6]> {
+        peer: Eui48,
+    ) -> Option<Eui48> {
         let Some(hop) = hop else {
-            return Some(BROADCAST_HARDWARE);
+            return Some(Eui48::BROADCAST);
         };
         match found {
             // What was found holds: it found `peer`.
@@ -2393,18 +2558,18 @@ impl<
     fn datagram_frame(
         &self,
         now: Instant,
-        socket: u8,
-        place: u8,
-        serial: u64,
-        (peer, found): ([u8; 6], Option<Holds>),
+        socket: SocketIndex,
+        place: PlaceNumber,
+        serial: Serial,
+        (peer, found): (Eui48, Option<Holds>),
     ) -> Option<Frame<'_, T>> {
         // No frame leaves from an address past its lease's end.
         let source = self.usable(now)?.address();
-        let open = self.sockets.get(usize::from(socket))?;
+        let open = self.sockets.get(socket.slot())?;
         // A socket being closed has no port: its running work sends nothing.
-        open.port?;
+        open.opened.port()?;
         let entry = open.places.of(place, serial)?;
-        let (remote, hop, data, length) = match entry.run() {
+        let (remote, hop, data, length) = match entry.run()? {
             Run::Sending(sending) => (
                 sending.remote,
                 sending.hop,
@@ -2412,15 +2577,15 @@ impl<
                 sending.block.octets().len(),
             ),
             Run::Declared(declared) => (declared.remote, declared.hop, None, declared.length),
-            Run::Free | Run::Finished(_) | Run::Ended { .. } => return None,
+            Run::Finished(_) | Run::Ended { .. } => return None,
         };
         let tag = entry.tag().copied();
-        let headers = match &open.prepared {
+        let headers = match open.opened.prepared() {
             // Prepared for this remote, and it holds: its headers.
             Some(prepared) if prepared.serves(remote, hop, self.version, &self.neighbors, now) => {
                 let next_hop = prepared
                     .found
-                    .map_or(BROADCAST_HARDWARE, |(_, hardware)| hardware);
+                    .map_or(Eui48::BROADCAST, |(_, hardware)| hardware);
                 if next_hop != peer {
                     return None;
                 }
@@ -2449,12 +2614,12 @@ impl<
         &self,
         now: Instant,
         open: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
-        (remote, hop): (Remote, Option<[u8; 4]>),
-        source: [u8; 4],
+        (remote, hop): (Remote, Option<Ipv4Address>),
+        source: Ipv4Address,
         length: usize,
-        (peer, found): ([u8; 6], Option<Holds>),
+        (peer, found): (Eui48, Option<Holds>),
     ) -> Option<UdpHeaders<'static>> {
-        let source_port = open.port?;
+        let source_port = open.opened.port()?;
         let next_hop = self.next_hop(now, hop, found.as_ref(), peer)?;
         if next_hop != peer {
             return None;
@@ -2472,7 +2637,7 @@ impl<
                 total_length: 0,
                 identification: self.identification,
                 time_to_live: TIME_TO_LIVE,
-                protocol: PROTOCOL_UDP,
+                protocol: IpProtocol::UDP,
                 source,
                 destination: remote.address,
             },
@@ -2504,8 +2669,8 @@ impl<
                     end_waiting(&mut self.sockets, address, Outcome::Rejected, pool);
                     self.echoes
                         .take_through(address, |owed| pool.give(owed.block));
-                    if dhcp_hop(self.dhcp.as_ref(), self.ipv4) == Some(address)
-                        && let Some(client) = &mut self.dhcp
+                    if self.address.dhcp_hop() == Some(address)
+                        && let Some(client) = self.address.client_mut()
                         && let Some(owed) = client.owed()
                     {
                         client.refused(now, owed);
@@ -2515,7 +2680,7 @@ impl<
             }
             Work::Datagram { .. } => self.end_published(grant, Outcome::Rejected, pool),
             Work::Dhcp { serial, .. } => {
-                if let Some(client) = &mut self.dhcp {
+                if let Some(client) = self.address.client_mut() {
                     client.refused(now, serial);
                 }
                 self.forget_unneeded();
@@ -2529,7 +2694,11 @@ impl<
     /// a new send, which [`Self::neighbors_changed`] tells.
     #[cold]
     #[inline(never)]
-    fn end_echo<const BLOCKS: usize>(&mut self, serial: u64, pool: &mut Pool<'m, B, SIZE, BLOCKS>) {
+    fn end_echo<const BLOCKS: usize>(
+        &mut self,
+        serial: Serial,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) {
         if let Some(owed) = self.echoes.take(serial) {
             pool.give(owed.block);
             self.neighbors_moved();
@@ -2541,8 +2710,8 @@ impl<
     /// its time.
     #[cold]
     #[inline(never)]
-    fn dhcp_sent(&mut self, now: Instant, serial: u64) {
-        if let Some(client) = &mut self.dhcp {
+    fn dhcp_sent(&mut self, now: Instant, serial: Serial) {
+        if let Some(client) = self.address.client_mut() {
             client.sent(now, serial);
         }
         self.forget_unneeded();
@@ -2578,10 +2747,10 @@ impl<
         else {
             return;
         };
-        self.cursor = usize::from(socket).wrapping_add(1);
+        self.cursor = socket.slot().wrapping_add(1);
         let released = self
             .sockets
-            .get_mut(usize::from(socket))
+            .get_mut(socket.slot())
             .map(|open| &mut open.places)
             .filter(|places| places.of(place, serial).is_some())
             .is_some_and(|places| places.end(place, outcome, pool));
@@ -2600,7 +2769,7 @@ impl<
         &mut self,
         now: Instant,
         grant: Grant<B>,
-        written: bool,
+        frame: FrameWritten,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Option<(WorkId, T)> {
         match grant.work {
@@ -2622,20 +2791,21 @@ impl<
                 serial,
                 ..
             } => {
-                self.cursor = usize::from(socket).wrapping_add(1);
+                self.cursor = socket.slot().wrapping_add(1);
                 self.identification = self.identification.wrapping_add(1);
-                let outcome = if written {
-                    Outcome::Accepted
-                } else {
-                    Outcome::Unknown
+                let outcome = match frame {
+                    FrameWritten::Written => Outcome::Accepted,
+                    FrameWritten::Missing => Outcome::Unknown,
                 };
                 let places = self
                     .sockets
-                    .get_mut(usize::from(socket))
+                    .get_mut(socket.slot())
                     .map(|open| &mut open.places)
                     .filter(|places| places.of(place, serial).is_some());
                 let (released, given) = match places {
-                    Some(places) if written => places.end_given(place, outcome, pool),
+                    Some(places) if frame == FrameWritten::Written => {
+                        places.end_given(place, outcome, pool)
+                    }
                     Some(places) => (places.end(place, outcome, pool), None),
                     None => (false, None),
                 };
@@ -2669,9 +2839,9 @@ impl<
         echoes.take_all(|owed| pool.give(owed.block));
         let mut received_dropped = 0_u32;
         let mut index = 0;
-        let mut results = [const { [Kept::NONE; CREDITS] }; SOCKETS];
-        let mut closes = [Kept::NONE; SOCKETS];
-        let mut generations = [0_u64; SOCKETS];
+        let mut results = [const { [Kept::Nothing; CREDITS] }; SOCKETS];
+        let mut closes = [Kept::Nothing; SOCKETS];
+        let mut generations = [Opening::Never; SOCKETS];
         for mut socket in sockets {
             if let Some(slot) = generations.get_mut(index) {
                 *slot = socket.serial;
@@ -2683,7 +2853,14 @@ impl<
             let (places, close) = socket.places.into_places();
             let close = Kept::of(close);
             let kept = places.map(|place| {
-                let (place_serial, observed, run) = place.into_parts();
+                let PlaceState::Occupied(Occupied {
+                    serial,
+                    observed,
+                    run,
+                }) = place.into_state()
+                else {
+                    return Kept::Nothing;
+                };
                 let tag = run.tag().copied();
                 let outcome = match run {
                     Run::Sending(sending) => {
@@ -2692,12 +2869,15 @@ impl<
                     }
                     Run::Declared(_) => Some(Outcome::Retired),
                     Run::Finished(outcome) | Run::Ended { outcome, .. } => Some(outcome),
-                    Run::Free => None,
                 };
-                Kept {
-                    serial: place_serial,
-                    outcome: outcome.filter(|_| observed),
-                    tag: tag.filter(|_| observed),
+                match (outcome.filter(|_| observed), tag) {
+                    (Some(outcome), Some(tag)) => Kept::Declared {
+                        serial,
+                        outcome,
+                        tag,
+                    },
+                    (Some(outcome), None) => Kept::Result { serial, outcome },
+                    (None, _) => Kept::Nothing,
                 }
             });
             if let Some(slot) = results.get_mut(index) {
@@ -2732,12 +2912,12 @@ enum DemandAt {
     /// The DHCP client's owed message.
     Dhcp,
     /// The next echo reply owed after this serial (`None`: the oldest).
-    Echoes(Option<u64>),
+    Echoes(Option<Serial>),
     /// The `offset`-th socket from the core's cursor, at running place `at`
     /// (`None`: its chain's head is next).
     Datagrams {
         offset: usize,
-        at: Option<u8>,
+        at: Option<PlaceNumber>,
     },
     Done,
 }
@@ -2804,7 +2984,7 @@ impl<
     fn next(&mut self) -> Option<Demand<B>> {
         let core = self.core;
         let brand = core.brand;
-        let control = |length: usize, peer: [u8; 6], work: Work| Demand {
+        let control = |length: usize, peer: Eui48, work: Work| Demand {
             ready: Ready {
                 class: Class::Control,
                 length,
@@ -2837,7 +3017,7 @@ impl<
                         self.at = DemandAt::Requests(after);
                         return Some(control(
                             ARP_FRAME,
-                            BROADCAST_HARDWARE,
+                            Eui48::BROADCAST,
                             Work::Request { neighbor, serial },
                         ));
                     }
@@ -2845,7 +3025,7 @@ impl<
                 },
                 DemandAt::Dhcp => {
                     self.at = DemandAt::Echoes(None);
-                    let owed = core.dhcp.as_ref().and_then(|client| {
+                    let owed = core.address.client().and_then(|client| {
                         let serial = client.owed()?;
                         let peer = core.dhcp_peer(self.now, client)?;
                         let length = client.message(self.now, serial)?.length();
@@ -2935,29 +3115,30 @@ impl<
     }
 }
 
-/// A result kept past its core, with a declared work's producer tag.
+/// A place's result kept past its core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Kept<T> {
-    serial: u64,
-    outcome: Option<Outcome>,
-    tag: Option<T>,
+enum Kept<T> {
+    /// No result, or one read.
+    Nothing,
+    /// A command's.
+    Result { serial: Serial, outcome: Outcome },
+    /// A declared work's, with its producer's tag.
+    Declared {
+        serial: Serial,
+        outcome: Outcome,
+        tag: T,
+    },
 }
 
 impl<T> Kept<T> {
-    const NONE: Self = Self {
-        serial: 0,
-        outcome: None,
-        tag: None,
-    };
-
     fn of<B, const SIZE: usize>(place: Place<'_, B, SIZE, T>) -> Self {
-        match place.into_parts() {
-            (serial, true, Run::Finished(outcome)) => Self {
+        match place.into_state() {
+            PlaceState::Occupied(Occupied {
                 serial,
-                outcome: Some(outcome),
-                tag: None,
-            },
-            _ => Self::NONE,
+                observed: true,
+                run: Run::Finished(outcome),
+            }) => Self::Result { serial, outcome },
+            _ => Self::Nothing,
         }
     }
 }
@@ -2969,7 +3150,7 @@ pub struct RetiredResults<B, const SOCKETS: usize, const CREDITS: usize, T = ()>
     closes: [Kept<T>; SOCKETS],
     /// Each slot's socket as the core retired it: a socket's results are
     /// its own only, not those of another socket in the same slot.
-    generations: [u64; SOCKETS],
+    generations: [Opening; SOCKETS],
     /// Received datagrams nobody read, which went back to the pool.
     pub received_dropped: u32,
     brand: Tag<B>,
@@ -2986,25 +3167,25 @@ impl<B, const SOCKETS: usize, const CREDITS: usize, T: Copy>
         &mut self,
         socket: &SocketId<B>,
     ) -> impl Iterator<Item = (WorkId, T, Outcome)> + '_ {
-        let index = usize::from(socket.index);
-        let own = self.generations.get(index) == Some(&socket.serial);
+        let index = socket.index.slot();
+        let own = self.generations.get(index) == Some(&Opening::Last(socket.serial));
         self.results
             .get_mut(index)
             .filter(|_| own)
             .into_iter()
             .flatten()
-            .zip(0_u8..)
+            .zip(PlaceNumber::in_order())
             .filter_map(|(kept, place)| {
-                let tag = kept.tag.take()?;
-                let outcome = kept.outcome.take()?;
-                Some((
-                    WorkId {
-                        serial: kept.serial,
-                        place,
-                    },
-                    tag,
+                let Kept::Declared {
+                    serial,
                     outcome,
-                ))
+                    tag,
+                } = *kept
+                else {
+                    return None;
+                };
+                *kept = Kept::Nothing;
+                Some((WorkId { serial, place }, tag, outcome))
             })
     }
 
@@ -3012,12 +3193,22 @@ impl<B, const SOCKETS: usize, const CREDITS: usize, T: Copy>
     pub fn take(&mut self, command: CommandId<B>) -> CommandState<B> {
         let kept = self
             .results
-            .get_mut(usize::from(command.socket))
-            .and_then(|places| places.get_mut(usize::from(command.place)))
-            .or_else(|| self.closes.get_mut(usize::from(command.socket)))
-            .filter(|kept| kept.serial == command.serial);
-        kept.and_then(|kept| kept.outcome.take())
-            .map_or(CommandState::Gone, CommandState::Finished)
+            .get_mut(command.socket.slot())
+            .and_then(|places| places.get_mut(command.place.index()))
+            .or_else(|| self.closes.get_mut(command.socket.slot()));
+        let Some(kept) = kept else {
+            return CommandState::Gone;
+        };
+        match *kept {
+            Kept::Result { serial, outcome }
+            | Kept::Declared {
+                serial, outcome, ..
+            } if serial == command.serial => {
+                *kept = Kept::Nothing;
+                CommandState::Finished(outcome)
+            }
+            Kept::Nothing | Kept::Result { .. } | Kept::Declared { .. } => CommandState::Gone,
+        }
     }
 
     /// How many results nobody has read yet.
@@ -3026,10 +3217,12 @@ impl<B, const SOCKETS: usize, const CREDITS: usize, T: Copy>
             .iter()
             .flatten()
             .chain(self.closes.iter())
-            .filter(|kept| kept.outcome.is_some())
+            .filter(|kept| !matches!(kept, Kept::Nothing))
             .count()
     }
 }
 
 #[cfg(test)]
 mod idle;
+#[cfg(test)]
+mod lengths;

@@ -43,6 +43,7 @@ fn undated_replacement_cannot_inherit_a_previous_measurement_time() {
         temperature: 20,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
     state.apply_observed_temperature_outcome(outcome, Some(100), Some(110));
     assert_eq!(
@@ -70,6 +71,7 @@ fn acquisition_provenance_fails_closed_for_unrepresentable_duration_or_reversed_
         temperature: 20,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
     state.apply_observed_temperature_outcome(outcome, Some(100), Some(99));
     assert_eq!(

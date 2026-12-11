@@ -1,6 +1,7 @@
 use super::{Management, Received, classify, observe_scan};
 use crate::scan::{ScanObservation, ScanTable};
 use oer_portable_time::Instant;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{Channel, ChannelWidth, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
 use oer_protocols_ieee80211_wire::fuzz::{FULL, QUICK, inputs};
@@ -37,7 +38,15 @@ fn data() -> Vec<u8> {
 
 fn on_channel(number: u8, rssi: RxEvidence<i8>) -> RxMeta {
     let mut meta = RxMeta::unavailable(Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap());
-    meta.rssi_dbm = rssi;
+    meta.rssi_dbm = match rssi {
+        RxEvidence::HardwareObserved(rssi) => {
+            RxEvidence::HardwareObserved(oer_protocols_ieee80211_wire::power::Dbm::new(rssi))
+        }
+        RxEvidence::ProtocolValidated(rssi) => {
+            RxEvidence::ProtocolValidated(oer_protocols_ieee80211_wire::power::Dbm::new(rssi))
+        }
+        RxEvidence::Unavailable => RxEvidence::Unavailable,
+    };
     meta
 }
 
@@ -52,11 +61,17 @@ fn classified_management(frame: &[u8]) -> Management<'_> {
 fn classify_sorts_management_from_data() {
     let beacon = management(8, &[]);
     let sorted = classified_management(&beacon);
-    assert_eq!(sorted.subtype(), 8);
+    assert_eq!(
+        sorted.subtype(),
+        oer_protocols_ieee80211_wire::frame::ManagementSubtype::Beacon
+    );
     assert_eq!(sorted.frame(), beacon.as_slice());
-    assert_eq!(sorted.header().address3(), BSSID);
+    assert_eq!(sorted.header().address3(), Eui48::new(BSSID));
     let probe = management(5, &[]);
-    assert_eq!(classified_management(&probe).subtype(), 5);
+    assert_eq!(
+        classified_management(&probe).subtype(),
+        oer_protocols_ieee80211_wire::frame::ManagementSubtype::ProbeResponse
+    );
 
     let data = data();
     match classify(&data) {

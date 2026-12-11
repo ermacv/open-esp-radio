@@ -44,8 +44,6 @@ impl fmt::Display for Kind {
             crate::Domain::Platform => "platform",
             crate::Domain::Phy => "phy",
             crate::Domain::Ieee80211 => "ieee80211",
-            crate::Domain::Bluetooth => "bluetooth",
-            crate::Domain::Ieee802154 => "ieee802154",
         };
         write!(f, "{domain}.{}", self.event)
     }

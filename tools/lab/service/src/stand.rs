@@ -4,9 +4,9 @@
 //! Each board has one owner here ([`BoardOwner`]): its operations take
 //! turns on it in the order they asked. A board's radio works only on its
 //! image's command, so a board has no end state to prove: after a lease
-//! one that resets over its USB Serial/JTAG (`usb-jtag-rts`) is reset into
-//! its image, which stops whatever the lease left running, and is ready
-//! again whatever the reset did.
+//! one that resets over its USB Serial/JTAG (`usb-jtag-rts`, wherever its
+//! ladder lists it) is reset into its image over RTS, which stops whatever
+//! the lease left running, and is ready again whatever the reset did.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -20,13 +20,17 @@ use std::{
 };
 
 use oer_tools_lab_arbiter::{
-    claims::{AIR, Claim, covers},
-    journal::{ImageIdentity, Journal},
-    readiness::{Confirmation, Emission, ROUTER, Recovery},
+    journal::Journal,
+    readiness::{Confirmation, Recovery},
 };
-use oer_tools_lab_board::stand::{Board, BoardConsole, ProfiledBoard, Via};
-use oer_tools_lab_client::protocol::{FlashVia, Operation};
+use oer_tools_lab_board::stand::{Board, BoardConsole, ProfiledBoard};
+use oer_tools_lab_client::protocol::Operation;
 use oer_tools_lab_model::{ResetStep, Stand, rom::ResetPath};
+use oer_tools_lab_records::{
+    claims::{AIR, Claim, covers},
+    journal::ImageIdentity,
+    readiness::{Emission, ROUTER},
+};
 
 use crate::service::{Drivers, OperationIo};
 
@@ -35,8 +39,15 @@ const REATTACH: Duration = Duration::from_secs(10);
 /// How often a running operation looks at its stop flag.
 const POLL: Duration = Duration::from_millis(50);
 
-/// The stand's drivers.
+/// The stand's drivers; the programs they run (`uhubctl`, OpenOCD, `ssh`)
+/// start under `parent`.
 pub struct StandDrivers {
+    parent: oer_tools_os_process::Parent,
+    /// The file system the stand file, the receipts and the inventory's
+    /// sysfs are read in and the device cache is written in. A board's
+    /// recorded chip is read, and its ports enumerated, on the host
+    /// (`oer_tools_lab_board::devices`).
+    fs: Arc<dyn oer_tools_os_durable::FileSystem>,
     /// The repository the service was built from: the chip profiles.
     root: PathBuf,
     stand_file: PathBuf,
@@ -109,8 +120,16 @@ fn text(error: impl std::fmt::Display) -> String {
 }
 
 impl StandDrivers {
-    pub fn new(root: PathBuf, stand_file: PathBuf, journal: Journal) -> Self {
+    pub fn new(
+        parent: oer_tools_os_process::Parent,
+        fs: Arc<dyn oer_tools_os_durable::FileSystem>,
+        root: PathBuf,
+        stand_file: PathBuf,
+        journal: Journal,
+    ) -> Self {
         Self {
+            parent,
+            fs,
             root,
             stand_file,
             journal,
@@ -132,8 +151,13 @@ impl StandDrivers {
         resources
     }
 
+    /// The user's receipts, in the drivers' file system.
+    fn store(&self) -> Result<oer_tools_lab_board::image::Store> {
+        oer_tools_lab_board::image::Store::open(Arc::clone(&self.fs)).map_err(text)
+    }
+
     fn stand(&self) -> Result<Stand> {
-        Stand::load(&self.stand_file).map_err(text)
+        Stand::load(self.fs.as_ref(), &self.stand_file).map_err(text)
     }
 
     /// The owner of the board with `mac`.
@@ -160,9 +184,10 @@ impl StandDrivers {
         // does not is an error, never a stand-in path a reset would open.
         let port =
             oer_tools_lab_board::discovery::wait_for(&entry.device_id().map_err(text)?, REATTACH)
+                .map_err(text)?
                 .ok_or_else(|| format!("board `{}` is not attached", entry.id))?;
         Ok((
-            Board::new(&stand, entry, port).map_err(text)?,
+            Board::new(self.parent, Arc::clone(&self.fs), &stand, entry, port).map_err(text)?,
             entry.mac.clone(),
         ))
     }
@@ -183,26 +208,28 @@ impl StandDrivers {
         Ok((board, turn))
     }
 
-    /// After a lease: reset `mac`'s board into its image when it resets
-    /// over its USB Serial/JTAG, on its turn. Nothing is proven: it is
-    /// ready whatever the reset did, and a failure is only reported.
+    /// After a lease: reset `mac`'s board into its image over RTS when its
+    /// ladder lists `usb-jtag-rts`, wherever it stands in the ladder, on its
+    /// turn. Nothing is proven: it is ready whatever the reset did, and a
+    /// failure, a stand file that could not be read included, is only
+    /// reported.
     fn settle(&self, mac: &str) -> Confirmation {
-        let resets_over_usb = self.stand().ok().is_some_and(|stand| {
-            stand
-                .resolve(mac)
-                .is_ok_and(|entry| entry.reset.contains(&ResetStep::UsbJtagRts))
-        });
-        if resets_over_usb {
-            let reset = self
-                .owner(mac)
-                .take(&AtomicBool::new(false))
-                .and_then(|_turn| {
-                    let (board, _) = self.described(mac, &[Claim::board(mac)])?;
-                    self.profiled(board)?.restart().map_err(text)
-                });
-            if let Err(error) = reset {
-                eprintln!("lab-service: board {mac} was not reset after its lease: {error}");
-            }
+        let reset = self
+            .stand()
+            .and_then(|stand| settling(&stand, mac))
+            .and_then(|path| {
+                let Some(path) = path else {
+                    return Ok(());
+                };
+                self.owner(mac)
+                    .take(&AtomicBool::new(false))
+                    .and_then(|_turn| {
+                        let (board, _) = self.described(mac, &[Claim::board(mac)])?;
+                        self.profiled(board)?.reset(path).map(drop).map_err(text)
+                    })
+            });
+        if let Err(error) = reset {
+            eprintln!("lab-service: board {mac} was not reset after its lease: {error}");
         }
         Confirmation::Ready
     }
@@ -210,9 +237,10 @@ impl StandDrivers {
     /// The chip of every attached board, its ROM asked when no earlier
     /// answer is known, on each board's turn.
     fn detect(&self, stop: &AtomicBool) -> Result<serde_json::Value> {
-        let chips = oer_tools_chip_profile::Profile::all(&self.root).map_err(text)?;
+        let chips = oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, &self.root)
+            .map_err(text)?;
         let mut found = Vec::new();
-        for device in oer_tools_lab_board::devices() {
+        for device in oer_tools_lab_board::devices().map_err(text)? {
             let mac = device.mac.to_string();
             let _turn = self.owner(&mac).take(stop)?;
             let chip = match device.chip.clone() {
@@ -225,8 +253,12 @@ impl StandDrivers {
                         .ok_or_else(|| {
                             format!("board {mac} is an {name}, which no chip profile names")
                         })?;
-                    oer_tools_lab_board::device::remember_chip(&device.mac, &profile.facts.id)
-                        .map_err(text)?;
+                    oer_tools_lab_board::device::remember_chip(
+                        self.fs.as_ref(),
+                        &device.mac,
+                        &profile.facts.id,
+                    )
+                    .map_err(text)?;
                     profile.facts.id.clone()
                 }
             };
@@ -241,20 +273,19 @@ impl StandDrivers {
         bundle: &str,
         image: &ImageIdentity,
         owner: &str,
-        via: FlashVia,
         skip_carried: bool,
     ) -> Result<serde_json::Value> {
-        let bundle = oer_tools_image_bundle::ImageBundle::load(Path::new(bundle)).map_err(text)?;
-        let store = oer_tools_lab_board::image::Store::open().map_err(text)?;
+        let bundle = oer_tools_image_bundle::ImageBundle::load(
+            &oer_tools_os_durable::Host,
+            Path::new(bundle),
+        )
+        .map_err(text)?;
+        let store = self.store()?;
         if skip_carried && let Some(receipt) = board.carries(&store, &bundle).map_err(text)? {
             return Ok(serde_json::json!({ "written": false, "receipt": receipt }));
         }
-        let via = match via {
-            FlashVia::Usb => Via::Usb,
-            FlashVia::Jtag => Via::Jtag,
-        };
         let receipt = board
-            .flash(&store, &bundle, &image.name, via, &image.origin)
+            .flash(&store, &bundle, &image.name, &image.origin)
             .map_err(text)?;
         self.journal_flash(board, owner, image, &receipt)?;
         Ok(serde_json::json!({ "written": true, "receipt": receipt }))
@@ -280,6 +311,7 @@ impl StandDrivers {
                     ..image.clone()
                 },
             )
+            .map(|appended| crate::service::report_appended(self.journal.path(), appended))
             .map_err(text)
     }
 
@@ -318,34 +350,38 @@ impl StandDrivers {
             location,
             port,
         })
-        .cycle_holding(off)
+        .cycle_holding(self.parent, off)
         .map_err(text)
     }
 }
 
+/// How `mac`'s board of `stand` is reset after a lease: over RTS when its
+/// ladder lists `usb-jtag-rts`, else not at all.
+fn settling(stand: &Stand, mac: &str) -> Result<Option<ResetPath>> {
+    let entry = stand.resolve(mac).map_err(text)?;
+    Ok(entry
+        .reset
+        .contains(&ResetStep::UsbJtagRts)
+        .then_some(ResetPath::Rts))
+}
+
 /// What `board`'s flash holds, as its receipt says; the journal is history.
-fn carried(board: &Board) -> Result<String> {
+fn carried(store: &oer_tools_lab_board::image::Store, board: &Board) -> Result<String> {
     use oer_tools_lab_board::image::State;
-    Ok(
-        match oer_tools_lab_board::image::Store::open()
-            .map_err(text)?
-            .state(board.mac())
-            .map_err(text)?
-        {
-            Some(State::Started { receipt }) => format!(
-                "{} (bundle {}), written by {}",
-                receipt.image,
-                receipt.digest.get(..12).unwrap_or(&receipt.digest),
-                receipt.by
-            ),
-            Some(State::Written { receipt }) => format!(
-                "{} written by {}, its start unconfirmed",
-                receipt.image, receipt.by
-            ),
-            Some(State::Writing { by, .. }) => format!("unknown, a write by {by} did not finish"),
-            None => "unknown".to_owned(),
-        },
-    )
+    Ok(match store.state(board.mac()).map_err(text)? {
+        Some(State::Started { receipt }) => format!(
+            "{} (bundle {}), written by {}",
+            receipt.image,
+            receipt.digest.get(..12).unwrap_or(&receipt.digest),
+            receipt.by
+        ),
+        Some(State::Written { receipt }) => format!(
+            "{} written by {}, its start unconfirmed",
+            receipt.image, receipt.by
+        ),
+        Some(State::Writing { by, .. }) => format!("unknown, a write by {by} did not finish"),
+        None => "unknown".to_owned(),
+    })
 }
 
 impl Drivers for StandDrivers {
@@ -359,7 +395,7 @@ impl Drivers for StandDrivers {
             // mac80211's defaults.
             return match self
                 .stand()
-                .and_then(|stand| crate::router::park(&stand, &self.journal))
+                .and_then(|stand| crate::router::park(self.parent, &stand, &self.journal))
             {
                 Ok(()) => Confirmation::Ready,
                 Err(error) => Confirmation::Unavailable {
@@ -374,59 +410,49 @@ impl Drivers for StandDrivers {
         }
     }
 
-    fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
+    fn inventory(&self) -> Result<Vec<oer_tools_lab_client::protocol::AttachedBoard>> {
         let stand = self.stand().ok();
-        let report = oer_tools_lab_router::hub::status().unwrap_or_default();
-        let devices = Path::new(oer_tools_lab_router::hub::SYSFS_USB_DEVICES);
-        oer_tools_lab_router::boards::attached()
-            .into_iter()
-            .map(|attached| {
-                let board = stand
-                    .as_ref()
-                    .and_then(|stand| stand.board_by_mac(&attached.mac));
-                let hub_port = oer_tools_lab_router::hub::parent(&attached.location)
-                    .map(|(hub, port)| format!("{hub}:{port}"));
-                oer_tools_lab_client::protocol::AttachedBoard {
-                    id: board.map(|board| board.id.clone()),
-                    mac: attached.mac.to_string(),
-                    location: attached.location.clone(),
-                    tty: attached.tty.as_ref().map(|tty| tty.display().to_string()),
-                    power: oer_tools_lab_router::hub::power_port(
-                        devices,
-                        &report,
-                        stand.as_ref(),
-                        &attached.location,
-                    )
-                    .map(drop)
-                    .map_err(|why| why.to_string()),
-                    warning: board
-                        .and_then(|board| board.ignored_port(hub_port.as_deref().unwrap_or("-"))),
-                    hub_port,
-                }
-            })
-            .collect()
+        // A sysfs that could not be read refuses the inventory: no board is
+        // listed as absent on it.
+        let devices = Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES);
+        let boards =
+            oer_tools_lab_board::boards::attached_in(self.fs.as_ref(), devices).map_err(text)?;
+        // Read once: a report that could not be read or parsed is every
+        // board's cause.
+        let report = oer_tools_lab_board::power::hubs(self.parent).map_err(text);
+        Ok(inventory(
+            self.fs.as_ref(),
+            stand.as_ref(),
+            report.as_deref().map_err(String::as_str),
+            devices,
+            &boards,
+        ))
     }
 
     fn hubs(&self) -> std::result::Result<String, String> {
-        oer_tools_lab_board::power::report_text().map_err(text)
+        oer_tools_lab_board::power::report_text(self.parent).map_err(text)
     }
 
     fn resources(&self) -> std::result::Result<Vec<String>, String> {
-        if !self.stand_file.exists() {
-            return Ok(Vec::new());
+        // No stand file: `cargo stand init` has not written it, and the stand
+        // has no resource. One that cannot be looked at refuses.
+        match self.fs.kind(&self.stand_file) {
+            Ok(None) => Ok(Vec::new()),
+            Ok(Some(_)) => Ok(Self::resources(&self.stand()?)),
+            Err(error) => Err(format!("{}: {error}", self.stand_file.display())),
         }
-        Ok(Self::resources(&self.stand()?))
     }
 
     fn prepare(&self, _: &str, _: &[Claim]) -> std::result::Result<(), String> {
         Ok(())
     }
 
-    fn attached(&self) -> Vec<(String, String)> {
-        oer_tools_lab_board::discovery::attached()
+    fn attached(&self) -> Result<Vec<(String, String)>> {
+        Ok(oer_tools_lab_board::discovery::attached()
+            .map_err(text)?
             .into_iter()
             .filter_map(|port| Some((port.port, port.mac?.to_string())))
-            .collect()
+            .collect())
     }
 
     fn run(
@@ -445,12 +471,11 @@ impl Drivers for StandDrivers {
                 bundle,
                 image,
                 owner,
-                via,
                 skip_carried,
             } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 let board = self.profiled(board)?;
-                self.flash(&board, bundle, image, owner, *via, *skip_carried)
+                self.flash(&board, bundle, image, owner, *skip_carried)
             }
             Operation::FlashConsole {
                 board,
@@ -460,9 +485,12 @@ impl Drivers for StandDrivers {
             } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 let board = self.profiled(board)?;
-                let bundle =
-                    oer_tools_image_bundle::ImageBundle::load(Path::new(bundle)).map_err(text)?;
-                let store = oer_tools_lab_board::image::Store::open().map_err(text)?;
+                let bundle = oer_tools_image_bundle::ImageBundle::load(
+                    &oer_tools_os_durable::Host,
+                    Path::new(bundle),
+                )
+                .map_err(text)?;
+                let store = self.store()?;
                 into_console(&mut BoardIntoConsole {
                     stand: self,
                     board: &board,
@@ -507,7 +535,9 @@ impl Drivers for StandDrivers {
             Operation::ReadConsole { board, watch_ms } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 Ok(serde_json::json!(
-                    board.console(Duration::from_millis(*watch_ms))
+                    board
+                        .console(Duration::from_millis(*watch_ms))
+                        .map_err(text)?
                 ))
             }
             Operation::PowerCycle { board } => {
@@ -530,7 +560,7 @@ impl Drivers for StandDrivers {
                 }
                 if matches!(
                     request,
-                    oer_tools_lab_client::protocol::RouterOperation::SetAirtimeLimit { .. }
+                    oer_tools_lab_records::router::RouterOperation::SetAirtimeLimit { .. }
                 ) && !covers(claims, &[Claim::exclusive(ROUTER)])
                 {
                     return Err(
@@ -541,7 +571,7 @@ impl Drivers for StandDrivers {
                 }
                 if matches!(
                     request,
-                    oer_tools_lab_client::protocol::RouterOperation::MonitorCapture { .. }
+                    oer_tools_lab_records::router::RouterOperation::MonitorCapture { .. }
                 ) && !covers(claims, &[Claim::exclusive(ROUTER)])
                 {
                     return Err(
@@ -549,13 +579,14 @@ impl Drivers for StandDrivers {
                             .to_owned(),
                     );
                 }
-                crate::router::run(request, &self.stand()?, &io, &self.journal)
+                crate::router::run(self.parent, request, &self.stand()?, &io, &self.journal)
             }
             Operation::ProbeRouter => {
                 if !covers(claims, &[Claim::shared(ROUTER)]) {
                     return Err("probing the router needs a lease that holds it".to_owned());
                 }
                 serde_json::to_value(oer_tools_lab_router::fixtures::probe_remote(
+                    self.parent,
                     &self.stand_file,
                 ))
                 .map_err(text)
@@ -569,8 +600,9 @@ impl Drivers for StandDrivers {
             Operation::Describe { board } => {
                 let (board, _) = self.described(board, claims)?;
                 let port = oer_tools_lab_board::discovery::port_of(board.mac())
-                    .map_or_else(|_| "no port".to_owned(), |port| port.display().to_string());
-                let image = carried(&board)?;
+                    .map_err(text)?
+                    .map_or_else(|| "no port".to_owned(), |port| port.display().to_string());
+                let image = carried(&self.store()?, &board)?;
                 // Why the chip-dependent operations are refused, if they are.
                 let without_profile = self.profiled(board).err();
                 Ok(serde_json::json!({
@@ -717,6 +749,48 @@ impl<'a> IntoConsole for BoardIntoConsole<'a> {
 fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
     (matches!(operation, Operation::Router { .. }) && !covers(claims, &[Claim::shared(AIR)]))
         .then(|| "a router operation radiates: the lease must hold the air".to_owned())
+}
+
+/// The attached `boards` as the inventory names them: each one's stand-file
+/// id in `stand`, its hub port and whether the stand may power-cycle it, by
+/// `uhubctl`'s `report` (or why it could not be read or parsed, which every
+/// board's `power` then names) and the sysfs USB device directory
+/// `devices`.
+fn inventory(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    stand: Option<&Stand>,
+    report: std::result::Result<&[oer_tools_lab_model::hubs::HubStatus], &str>,
+    devices: &Path,
+    boards: &[oer_tools_lab_board::boards::Attached],
+) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
+    boards
+        .iter()
+        .map(|attached| {
+            let board = stand.and_then(|stand| stand.board_by_mac(&attached.mac));
+            let hub_port = oer_tools_lab_board::hub::parent(&attached.location)
+                .map(|(hub, port)| format!("{hub}:{port}"));
+            oer_tools_lab_client::protocol::AttachedBoard {
+                id: board.map(|board| board.id.clone()),
+                mac: attached.mac.clone(),
+                location: attached.location.clone(),
+                tty: attached.tty.as_ref().map(|tty| tty.display().to_string()),
+                power: report.map_err(str::to_owned).and_then(|report| {
+                    oer_tools_lab_board::hub::power_port(
+                        fs,
+                        devices,
+                        report,
+                        stand,
+                        &attached.location,
+                    )
+                    .map(drop)
+                    .map_err(|why| why.to_string())
+                }),
+                warning: board
+                    .and_then(|board| board.ignored_port(hub_port.as_deref().unwrap_or("-"))),
+                hub_port,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

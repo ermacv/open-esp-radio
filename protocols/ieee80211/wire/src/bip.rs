@@ -8,19 +8,10 @@
 //! field zero).
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
+use crate::element::ElementId;
 use crate::frame::{FrameControl, FrameControlFields};
 
-/// Management MIC element identifier.
-pub const MANAGEMENT_MIC_ELEMENT_ID: u8 = 76;
 /// Length of a BIP-CMAC-128 MIC.
 pub const BIP_MIC_LEN: usize = 8;
 /// Length of the IGTK packet number.
@@ -29,19 +20,68 @@ pub const IPN_LEN: usize = 6;
 const MANAGEMENT_MIC_BODY_LEN: usize = 2 + IPN_LEN + BIP_MIC_LEN;
 /// The Management MIC element of BIP-CMAC-128.
 pub const MANAGEMENT_MIC_ELEMENT_LEN: usize = 2 + MANAGEMENT_MIC_BODY_LEN;
-/// The largest IPN: six octets.
-pub const IPN_MAX: u64 = (1 << 48) - 1;
 
 /// The IPN six little-endian octets carry.
-pub const fn ipn_from_bytes(bytes: [u8; IPN_LEN]) -> u64 {
-    let [b0, b1, b2, b3, b4, b5] = bytes;
-    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, 0, 0])
+pub const fn ipn_from_bytes(bytes: [u8; IPN_LEN]) -> oer_portable_wire::U64<48> {
+    IpnField::from_bytes(bytes).value()
 }
 
-/// The six little-endian octets of an IPN; its bits above 48 are dropped.
-pub const fn ipn_to_bytes(value: u64) -> [u8; IPN_LEN] {
-    let [b0, b1, b2, b3, b4, b5, _, _] = value.to_le_bytes();
-    [b0, b1, b2, b3, b4, b5]
+/// The six little-endian octets of an IPN.
+pub const fn ipn_to_bytes(value: oer_portable_wire::U64<48>) -> [u8; IPN_LEN] {
+    IpnField::from_bytes([0; IPN_LEN])
+        .with_value(value)
+        .to_bytes()
+}
+
+oer_portable_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.54 (Management MIC element:
+    /// a six-octet IPN).
+    pub struct IpnField[6] (little) {
+        pub value, with_value: (u64) = 0..48;
+    }
+}
+oer_portable_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.54 (Management MIC element:
+    /// Key ID, two octets).
+    pub struct KeyIdField[2] (little) {
+        pub key_id, with_key_id: {u16} = 0..16;
+    }
+}
+
+/// The identifier of an IGTK, 4 or 5.
+///
+/// SOURCE: IEEE Std 802.11-2020, 12.7.2 (EAPOL-Key frames: the IGTK KDE's
+/// KeyID) and 9.4.2.54 (Management MIC element).
+///
+/// A number is no identifier until it is checked:
+///
+/// ```compile_fail,E0308
+/// use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
+/// let key_id: IgtkKeyId = 4;
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IgtkKeyId {
+    Four,
+    Five,
+}
+
+impl IgtkKeyId {
+    /// The identifier `field` names; `None` for every other value.
+    pub const fn from_field(field: KeyIdField) -> Option<Self> {
+        match field.key_id() {
+            4 => Some(Self::Four),
+            5 => Some(Self::Five),
+            _ => None,
+        }
+    }
+
+    /// The Key ID field that names it.
+    pub const fn field(self) -> KeyIdField {
+        KeyIdField::from_bytes([0; 2]).with_key_id(match self {
+            Self::Four => 4,
+            Self::Five => 5,
+        })
+    }
 }
 const MANAGEMENT_HEADER_LEN: usize = 24;
 const AAD_LEN: usize = 2 + 3 * 6;
@@ -56,8 +96,6 @@ pub enum BipFormatError {
     NotManagement,
     /// The frame does not end with a BIP-CMAC-128 Management MIC element.
     MissingManagementMic,
-    /// An IPN above six octets.
-    PacketNumberOutOfRange,
 }
 
 /// `header`, when it begins a protocol-version-0 management frame.
@@ -65,7 +103,7 @@ fn management(
     header: &[u8; MANAGEMENT_HEADER_LEN],
 ) -> Result<&[u8; MANAGEMENT_HEADER_LEN], BipFormatError> {
     let [f0, f1, ..] = *header;
-    FrameControl::new(u16::from_le_bytes([f0, f1]))
+    FrameControl::new(crate::frame::FrameControlFields::from_bytes([f0, f1]))
         .filter(|control| control.is_management_frame())
         .map(|_| header)
         .ok_or(BipFormatError::NotManagement)
@@ -92,8 +130,8 @@ pub struct BipFrame<'a> {
     aad: [u8; AAD_LEN],
     body: &'a [u8],
     mme_before_mic: &'a [u8],
-    key_id: u16,
-    packet_number: u64,
+    key_id: KeyIdField,
+    packet_number: oer_portable_wire::U64<48>,
     mic: &'a [u8; BIP_MIC_LEN],
 }
 
@@ -113,7 +151,9 @@ impl<'a> BipFrame<'a> {
         let (&[id, length, key_low, key_high], ipn) = before_mic
             .split_first_chunk::<4>()
             .ok_or(BipFormatError::Truncated)?;
-        if id != MANAGEMENT_MIC_ELEMENT_ID || usize::from(length) != MANAGEMENT_MIC_BODY_LEN {
+        if ElementId::new(id) != ElementId::MANAGEMENT_MIC
+            || usize::from(length) != MANAGEMENT_MIC_BODY_LEN
+        {
             return Err(BipFormatError::MissingManagementMic);
         }
         let &ipn = <&[u8; IPN_LEN]>::try_from(ipn).map_err(|_| BipFormatError::Truncated)?;
@@ -121,19 +161,19 @@ impl<'a> BipFrame<'a> {
             aad: aad(header),
             body,
             mme_before_mic: before_mic,
-            key_id: u16::from_le_bytes([key_low, key_high]),
+            key_id: KeyIdField::from_bytes([key_low, key_high]),
             packet_number: ipn_from_bytes(ipn),
             mic,
         })
     }
 
     /// The element's Key ID field.
-    pub const fn key_id(&self) -> u16 {
+    pub const fn key_id(&self) -> KeyIdField {
         self.key_id
     }
 
     /// The element's IPN.
-    pub const fn packet_number(&self) -> u64 {
+    pub const fn packet_number(&self) -> oer_portable_wire::U64<48> {
         self.packet_number
     }
 
@@ -165,12 +205,9 @@ impl<'a> BipProtection<'a> {
     pub fn append(
         buffer: &'a mut [u8],
         length: usize,
-        key_id: u16,
-        packet_number: u64,
+        key_id: IgtkKeyId,
+        packet_number: oer_portable_wire::U64<48>,
     ) -> Result<Self, BipFormatError> {
-        if packet_number > IPN_MAX {
-            return Err(BipFormatError::PacketNumberOutOfRange);
-        }
         let protected = length
             .checked_add(MANAGEMENT_MIC_ELEMENT_LEN)
             .ok_or(BipFormatError::Truncated)?;
@@ -190,11 +227,11 @@ impl<'a> BipProtection<'a> {
         let (body, element) = covered
             .split_last_chunk_mut::<{ MANAGEMENT_MIC_ELEMENT_LEN - BIP_MIC_LEN }>()
             .ok_or(BipFormatError::Truncated)?;
-        let [k0, k1] = key_id.to_le_bytes();
+        let [k0, k1] = key_id.field().to_bytes();
         let [i0, i1, i2, i3, i4, i5] = ipn_to_bytes(packet_number);
         *element = [
-            MANAGEMENT_MIC_ELEMENT_ID,
-            MANAGEMENT_MIC_BODY_LEN as u8,
+            ElementId::MANAGEMENT_MIC.value(),
+            const { crate::encoding::octet::<MANAGEMENT_MIC_BODY_LEN>() },
             k0,
             k1,
             i0,

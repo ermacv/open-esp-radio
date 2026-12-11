@@ -6,47 +6,48 @@ fn parses_single_stream_mcs9_capability_without_optional_tails() {
     element[..3].copy_from_slice(&[255, 22, 35]);
     element[20..22].copy_from_slice(&0xfffd_u16.to_le_bytes());
     element[22..24].copy_from_slice(&0xfffd_u16.to_le_bytes());
-    let capability = parse_he20_capabilities(&element).unwrap();
-    assert_eq!(capability.receive_nss1, HeMcsNssSupport::Mcs0To9);
-    assert_eq!(capability.transmit_nss1, HeMcsNssSupport::Mcs0To9);
+    let capability = parse_he_capabilities(&element).unwrap();
+    assert_eq!(capability.receive_nss1(), HeMcsNssSupport::Mcs0To9);
+    assert_eq!(capability.transmit_nss1(), HeMcsNssSupport::Mcs0To9);
     assert!(capability.supports_bidirectional_mcs9());
     assert!(!capability.supports_one_ltf_800ns_gi());
-    assert_eq!(
-        capability.dcm_receive_constellation(),
-        HeDcmConstellation::NotSupported
-    );
+    assert_eq!(capability.dcm_receive(), HeDcmConstellation::NotSupported);
 }
 
 #[test]
 fn decodes_complete_non_mimo_sig_b_user_and_terminal_sentinel() {
-    let word = 0x10_0000 | 0x08_0000 | (9 << 15) | (1 << 14) | (5 << 11) | 0x234;
+    let word: u32 = 0x10_0000 | 0x08_0000 | (9 << 15) | (1 << 14) | (5 << 11) | 0x234;
+    let HeMuSigBNonMimoUser::Scheduled(user) =
+        HeMuSigBNonMimoUser::decode(SigBNonMimoUserFields::from_bytes(word.to_le_bytes()))
+    else {
+        panic!("a scheduled user");
+    };
+    assert_eq!(user.station_id(), 0x234);
+    assert_eq!(user.nsts(), 5);
+    assert!(user.beamformed());
+    assert_eq!(user.mcs(), 9);
+    assert!(user.dcm());
+    assert_eq!(user.coding(), SigBCoding::Ldpc);
+    let bcc = SigBNonMimoUserFields::from_bytes((word & !0x10_0000).to_le_bytes());
+    assert_eq!(bcc.coding(), SigBCoding::Bcc);
     assert_eq!(
-        HeMuSigBNonMimoUser::decode(word),
-        HeMuSigBNonMimoUser::Scheduled {
-            station_id: 0x234,
-            nsts: 5,
-            beamformed: true,
-            mcs: 9,
-            dcm: true,
-            ldpc: true,
-        }
-    );
-    assert_eq!(
-        HeMuSigBNonMimoUser::decode(0x001f_f7fe),
+        HeMuSigBNonMimoUser::decode(SigBNonMimoUserFields::from_bytes(
+            0x001f_f7fe_u32.to_le_bytes()
+        )),
         HeMuSigBNonMimoUser::NonMuMimo
     );
 }
 
 #[test]
 fn decodes_complete_mimo_sig_b_user_without_exposing_reserved_bit() {
-    let word = 0x10_0000 | 0x08_0000 | (7 << 15) | (12 << 11) | 0x345;
+    let word: u32 = 0x10_0000 | 0x08_0000 | (7 << 15) | (12 << 11) | 0x345;
     assert_eq!(
-        HeMuSigBMimoUser::decode(word),
+        HeMuSigBMimoUser::decode(SigBMimoUserFields::from_bytes(word.to_le_bytes())),
         HeMuSigBMimoUser {
             station_id: 0x345,
             spatial_configuration: 12,
             mcs: 7,
-            ldpc: true,
+            coding: SigBCoding::Ldpc,
         }
     );
 }
@@ -157,7 +158,7 @@ fn parses_optional_one_ltf_800ns_gi_capability() {
     let mut element = [0_u8; 24];
     element[..3].copy_from_slice(&[255, 22, 35]);
     element[10] = 0x40;
-    let capability = parse_he20_capabilities(&element).unwrap();
+    let capability = parse_he_capabilities(&element).unwrap();
     assert!(capability.supports_one_ltf_800ns_gi());
     assert!(!capability.supports_ldpc_coding_in_payload());
 }
@@ -167,13 +168,10 @@ fn parses_payload_ldpc_independently_from_gi_and_dcm() {
     let mut element = [0_u8; 24];
     element[..3].copy_from_slice(&[255, 22, 35]);
     element[10] = 0x20;
-    let capability = parse_he20_capabilities(&element).unwrap();
+    let capability = parse_he_capabilities(&element).unwrap();
     assert!(!capability.supports_one_ltf_800ns_gi());
     assert!(capability.supports_ldpc_coding_in_payload());
-    assert_eq!(
-        capability.dcm_receive_constellation(),
-        HeDcmConstellation::NotSupported
-    );
+    assert_eq!(capability.dcm_receive(), HeDcmConstellation::NotSupported);
 }
 
 #[test]
@@ -183,12 +181,12 @@ fn parses_independent_dcm_transmit_and_receive_constellations() {
     // Peer TX: QPSK (bits 1:0 = 2); peer RX: 16-QAM
     // (bits 4:3 = 3). NSS stays one when bits 2 and 5 are clear.
     element[12] = 0x1a;
-    let capability = parse_he20_capabilities(&element).unwrap();
-    assert_eq!(capability.dcm_transmit, HeDcmConstellation::Qpsk);
-    assert_eq!(capability.dcm_receive, HeDcmConstellation::Qam16);
-    assert!(capability.dcm_receive.supports_bpsk());
-    assert!(capability.dcm_receive.supports_qpsk());
-    assert!(capability.dcm_receive.supports_16qam());
+    let capability = parse_he_capabilities(&element).unwrap();
+    assert_eq!(capability.dcm_transmit(), HeDcmConstellation::Qpsk);
+    assert_eq!(capability.dcm_receive(), HeDcmConstellation::Qam16);
+    assert!(capability.dcm_receive().supports_bpsk());
+    assert!(capability.dcm_receive().supports_qpsk());
+    assert!(capability.dcm_receive().supports_16qam());
 }
 
 #[test]
@@ -198,13 +196,17 @@ fn parses_stbc_and_independent_cqi_feedback_capabilities() {
     element[11] = 0x0c;
     element[15] = 0x1c;
     element[18] = 0x02;
-    let capability = parse_he20_capabilities(&element).unwrap();
-    assert!(capability.stbc_transmit_under_80_mhz);
-    assert!(capability.stbc_receive_under_80_mhz);
-    assert!(capability.triggered_su_beamforming_feedback);
-    assert!(capability.triggered_mu_beamforming_partial_bandwidth_feedback);
-    assert!(capability.triggered_cqi_feedback);
-    assert!(capability.non_triggered_cqi_feedback);
+    let capability = parse_he_capabilities(&element).unwrap();
+    assert!(capability.phy.stbc_transmit_under_80_mhz());
+    assert!(capability.phy.stbc_receive_under_80_mhz());
+    assert!(capability.phy.triggered_su_beamforming_feedback());
+    assert!(
+        capability
+            .phy
+            .triggered_mu_beamforming_partial_bandwidth_feedback()
+    );
+    assert!(capability.phy.triggered_cqi_feedback());
+    assert!(capability.phy.non_triggered_cqi_feedback());
 }
 
 #[test]
@@ -213,36 +215,40 @@ fn decodes_the_vendor_s31_sta_stbc_and_cqi_advertisement() {
         0xff, 0x16, 0x23, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x0d, 0xc0,
         0x1f, 0x00, 0x02, 0x82, 0x01, 0xfd, 0xff, 0xfd, 0xff,
     ];
-    let capability = parse_he20_capabilities(&capability).unwrap();
-    assert!(!capability.stbc_transmit_under_80_mhz);
-    assert!(capability.stbc_receive_under_80_mhz);
-    assert_eq!(capability.dcm_transmit, HeDcmConstellation::Qam16);
-    assert_eq!(capability.dcm_receive, HeDcmConstellation::Qam16);
-    assert!(capability.triggered_su_beamforming_feedback);
-    assert!(capability.triggered_mu_beamforming_partial_bandwidth_feedback);
-    assert!(capability.triggered_cqi_feedback);
-    assert!(capability.non_triggered_cqi_feedback);
+    let capability = parse_he_capabilities(&capability).unwrap();
+    assert!(!capability.phy.stbc_transmit_under_80_mhz());
+    assert!(capability.phy.stbc_receive_under_80_mhz());
+    assert_eq!(capability.dcm_transmit(), HeDcmConstellation::Qam16);
+    assert_eq!(capability.dcm_receive(), HeDcmConstellation::Qam16);
+    assert!(capability.phy.triggered_su_beamforming_feedback());
+    assert!(
+        capability
+            .phy
+            .triggered_mu_beamforming_partial_bandwidth_feedback()
+    );
+    assert!(capability.phy.triggered_cqi_feedback());
+    assert!(capability.phy.non_triggered_cqi_feedback());
 }
 
 #[test]
 fn parses_disabled_partial_bss_color() {
     let element = [255, 7, 36, 0, 0, 0, 0xc5, 0xfd, 0xff];
-    let operation = parse_he20_operation(&element).unwrap();
-    assert_eq!(operation.bss_color, 5);
-    assert!(!operation.bss_color_enabled);
-    assert!(operation.partial_bss_color);
-    assert_eq!(operation.effective_bss_color(), 0);
-    assert_eq!(operation.basic_mcs_nss_map, 0xfffd);
+    let operation = parse_he_operation(&element).unwrap();
+    assert_eq!(operation.bss_color().get(), 5);
+    assert!(!operation.bss_color_enabled());
+    assert!(operation.partial_bss_color());
+    assert_eq!(operation.effective_bss_color(), BssColor::ZERO);
+    assert_eq!(operation.basic_mcs_nss_map(), 0xfffd);
 }
 
 #[test]
 fn disabled_color_matches_vendor_effective_tx_color() {
     let element = [255, 7, 36, 0, 0, 0, 0xae, 0xfd, 0xff];
-    let operation = parse_he20_operation(&element).unwrap();
-    assert_eq!(operation.bss_color, 46);
-    assert!(!operation.bss_color_enabled);
-    assert!(!operation.partial_bss_color);
-    assert_eq!(operation.effective_bss_color(), 0);
+    let operation = parse_he_operation(&element).unwrap();
+    assert_eq!(operation.bss_color().get(), 46);
+    assert!(!operation.bss_color_enabled());
+    assert!(!operation.partial_bss_color());
+    assert_eq!(operation.effective_bss_color(), BssColor::ZERO);
 }
 
 #[test]
@@ -252,25 +258,26 @@ fn recovers_vendor_ap_he20_peer_state() {
         0x95, 0x08, 0x00, 0xcc, 0x00, 0xfa, 0xff, 0xfa, 0xff, 0x19, 0x1c, 0xc7, 0x71,
     ];
     let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
-    let state = parse_he20_peer_state(&capability, &operation).unwrap();
-    assert_eq!(state.packet_padding_eight_us, 2);
-    assert_eq!(state.default_packet_extension_duration, 4);
-    assert_eq!(state.bss_color, 27);
-    assert!(state.bss_color_enabled);
-    assert!(!state.partial_bss_color);
-    assert_eq!(state.basic_mcs_nss_map, 0xfffc);
-    assert_eq!(state.rts_threshold, None);
-    assert!(state.extended_range_single_user_disabled);
+    let state = parse_he_peer_state(&capability, &operation).unwrap();
+    assert_eq!(state.packet_padding, HePacketPadding::Us16);
+    assert_eq!(
+        state.default_packet_extension_duration(),
+        DefaultPeDuration::Us16
+    );
+    assert_eq!(state.bss_color().get(), 27);
+    assert!(state.bss_color_enabled());
+    assert!(!state.partial_bss_color());
+    assert_eq!(state.basic_mcs_nss_map(), 0xfffc);
+    assert_eq!(state.rts_threshold(), None);
+    assert!(state.extended_range_single_user_disabled());
     assert!(!state.extended_range_single_user_permitted());
     assert!(
-        !parse_he20_capabilities(&capability)
+        !parse_he_capabilities(&capability)
             .unwrap()
             .supports_one_ltf_800ns_gi()
     );
     assert_eq!(
-        parse_he20_capabilities(&capability)
-            .unwrap()
-            .dcm_receive_constellation(),
+        parse_he_capabilities(&capability).unwrap().dcm_receive(),
         HeDcmConstellation::NotSupported
     );
 }
@@ -295,65 +302,65 @@ fn a_capability_announcing_ppe_thresholds_without_them_is_too_short() {
     let mut capability = minimal_capability();
     capability[15] |= 0x80;
     assert_eq!(
-        parse_he20_peer_state(&capability, &SEED_OPERATION),
+        parse_he_peer_state(&capability, &SEED_OPERATION),
         Err(HeElementError::TooShort)
     );
     let mut one_byte = [0_u8; 25];
     one_byte[..24].copy_from_slice(&capability);
     one_byte[1] = 23;
     assert_eq!(
-        parse_he20_peer_state(&one_byte, &SEED_OPERATION),
+        parse_he_peer_state(&one_byte, &SEED_OPERATION),
         Err(HeElementError::TooShort)
     );
-    assert!(parse_he20_peer_state(&SEED_CAPABILITY, &SEED_OPERATION).is_ok());
+    assert!(parse_he_peer_state(&SEED_CAPABILITY, &SEED_OPERATION).is_ok());
 }
 
 #[test]
 fn element_checks_keep_their_order() {
-    assert_eq!(parse_he20_operation(&[]), Err(HeElementError::WrongElement));
-    assert_eq!(parse_he20_operation(&[255]), Err(HeElementError::TooShort));
+    assert_eq!(parse_he_operation(&[]), Err(HeElementError::WrongElement));
+    assert_eq!(parse_he_operation(&[255]), Err(HeElementError::TooShort));
     assert_eq!(
-        parse_he20_operation(&[255, 7, 36]),
+        parse_he_operation(&[255, 7, 36]),
         Err(HeElementError::LengthMismatch)
     );
     assert_eq!(
-        parse_he20_operation(&[255, 1, 36]),
+        parse_he_operation(&[255, 1, 36]),
         Err(HeElementError::TooShort)
     );
     let mut wrong = SEED_OPERATION;
     wrong[2] = 35;
     assert_eq!(
-        parse_he20_operation(&wrong),
+        parse_he_operation(&wrong),
         Err(HeElementError::WrongExtension)
     );
 }
 
 fn parse_every_element(bytes: &[u8]) {
-    if let Ok(capability) = parse_he20_capabilities(bytes) {
+    if let Ok(capability) = parse_he_capabilities(bytes) {
         let _ = (
             capability.supports_bidirectional_mcs9(),
             capability.supports_one_ltf_800ns_gi(),
-            capability.dcm_receive_constellation(),
+            capability.dcm_receive(),
         );
     }
-    if let Ok(operation) = parse_he20_operation(bytes) {
+    if let Ok(operation) = parse_he_operation(bytes) {
         let _ = operation.effective_bss_color();
     }
     // The input as either element of the pair, with the other one valid,
     // and split at its middle into a capability and an operation.
-    let _ = parse_he20_peer_state(bytes, &SEED_OPERATION);
-    let _ = parse_he20_peer_state(&SEED_CAPABILITY, bytes);
+    let _ = parse_he_peer_state(bytes, &SEED_OPERATION);
+    let _ = parse_he_peer_state(&SEED_CAPABILITY, bytes);
     let (capability, operation) = bytes.split_at(bytes.len() / 2);
-    if let Ok(state) = parse_he20_peer_state(capability, operation) {
+    if let Ok(state) = parse_he_peer_state(capability, operation) {
         let _ = state.extended_range_single_user_permitted();
     }
 }
 
 fn run_element_parsers(count: usize) {
-    assert!(parse_he20_capabilities(&SEED_CAPABILITY).is_ok());
+    assert!(parse_he_capabilities(&SEED_CAPABILITY).is_ok());
     let minimal = minimal_capability();
-    assert!(parse_he20_capabilities(&minimal).is_ok());
-    assert!(parse_he20_operation(&SEED_OPERATION).is_ok());
+    assert!(parse_he_capabilities(&minimal).is_ok());
+    assert!(parse_he_operation(&SEED_OPERATION).is_ok());
     // The pair back to back, which the middle split of a mutated input meets.
     let pair = [SEED_CAPABILITY.as_slice(), SEED_OPERATION.as_slice()].concat();
     let seeds = [
@@ -398,8 +405,8 @@ fn a_sig_b_user_field_is_read_lsb_first_and_refused_past_the_stream() {
 }
 
 /// One-stream MCS 0..9 both ways with the given MAC and PHY fields.
-fn mcs9_local(mac: HeMacCapabilities, phy: HePhyCapabilities) -> He20LocalCapabilities {
-    He20LocalCapabilities {
+fn mcs9_local(mac: HeMacCapabilities, phy: HePhyCapabilities) -> HeLocalCapabilities {
+    HeLocalCapabilities {
         mac,
         phy,
         receive: HeMcsNssSupport::Mcs0To9,
@@ -413,24 +420,27 @@ fn an_advertised_capability_reads_back_through_the_parser() {
         .with_ldpc_coding_in_payload(true)
         .with_stbc_receive_under_80_mhz(true)
         .with_nominal_padding(HePhyCapabilities::NOMINAL_PADDING_16_US);
-    let element = he20_capability_ie(He20LocalCapabilities {
-        mac: HeMacCapabilities::from_bytes([0; 6]),
-        phy,
-        receive: HeMcsNssSupport::Mcs0To9,
-        transmit: HeMcsNssSupport::Mcs0To7,
-    });
+    let element = he_capability_ie(
+        HeLocalCapabilities {
+            mac: HeMacCapabilities::from_bytes([0; 6]),
+            phy,
+            receive: HeMcsNssSupport::Mcs0To9,
+            transmit: HeMcsNssSupport::Mcs0To7,
+        },
+        HeChannelWidthSet::MHZ20,
+    );
 
-    let capability = parse_he20_capabilities(&element).unwrap();
-    assert_eq!(capability.receive_nss1, HeMcsNssSupport::Mcs0To9);
-    assert_eq!(capability.transmit_nss1, HeMcsNssSupport::Mcs0To7);
+    let capability = parse_he_capabilities(&element).unwrap();
+    assert_eq!(capability.receive_nss1(), HeMcsNssSupport::Mcs0To9);
+    assert_eq!(capability.transmit_nss1(), HeMcsNssSupport::Mcs0To7);
     assert!(!capability.supports_bidirectional_mcs9());
     assert!(capability.supports_ldpc_coding_in_payload());
-    assert!(capability.stbc_receive_under_80_mhz);
-    assert!(!capability.stbc_transmit_under_80_mhz);
+    assert!(capability.phy.stbc_receive_under_80_mhz());
+    assert!(!capability.phy.stbc_transmit_under_80_mhz());
     assert!(!capability.supports_one_ltf_800ns_gi());
-    assert_eq!(capability.dcm_receive, HeDcmConstellation::NotSupported);
-    assert!(!capability.triggered_cqi_feedback);
-    assert!(!capability.non_triggered_cqi_feedback);
+    assert_eq!(capability.dcm_receive(), HeDcmConstellation::NotSupported);
+    assert!(!capability.phy.triggered_cqi_feedback());
+    assert!(!capability.phy.non_triggered_cqi_feedback());
 }
 
 #[test]
@@ -441,16 +451,27 @@ fn every_stream_after_the_first_is_not_supported() {
         (HeMcsNssSupport::Mcs0To11, 0xfffe),
         (HeMcsNssSupport::NotSupported, 0xffff),
     ] {
-        let element = he20_capability_ie(He20LocalCapabilities {
-            mac: HeMacCapabilities::from_bytes([0; 6]),
-            phy: HePhyCapabilities::from_bytes([0; 11]),
-            receive: support,
-            transmit: support,
-        });
-        let capability = parse_he20_capabilities(&element).unwrap();
-        assert_eq!(capability.receive_mcs_map, map, "{support:?}");
-        assert_eq!(capability.transmit_mcs_map, map, "{support:?}");
-        assert_eq!(capability.receive_nss1, support);
+        let element = he_capability_ie(
+            HeLocalCapabilities {
+                mac: HeMacCapabilities::from_bytes([0; 6]),
+                phy: HePhyCapabilities::from_bytes([0; 11]),
+                receive: support,
+                transmit: support,
+            },
+            HeChannelWidthSet::MHZ20,
+        );
+        let capability = parse_he_capabilities(&element).unwrap();
+        assert_eq!(
+            capability.receive_mcs_map,
+            HeMcsMap::from_bytes(map.to_le_bytes()),
+            "{support:?}"
+        );
+        assert_eq!(
+            capability.transmit_mcs_map,
+            HeMcsMap::from_bytes(map.to_le_bytes()),
+            "{support:?}"
+        );
+        assert_eq!(capability.receive_nss1(), support);
     }
 }
 
@@ -461,7 +482,10 @@ fn the_element_has_no_ppe_thresholds_and_a_20_mhz_only_width_set() {
     let phy = HePhyCapabilities::from_bytes([0xff; 11])
         .with_ppe_present(true)
         .with_channel_width_set(oer_portable_wire::U8::constant::<0x7f>());
-    let element = he20_capability_ie(mcs9_local(HeMacCapabilities::from_bytes([0; 6]), phy));
+    let element = he_capability_ie(
+        mcs9_local(HeMacCapabilities::from_bytes([0; 6]), phy),
+        HeChannelWidthSet::MHZ20,
+    );
 
     assert_eq!(element.len(), HE_CAPABILITIES_IE_MIN_LEN);
     let advertised = HePhyCapabilities::from_bytes(element[9..20].try_into().unwrap());
@@ -471,9 +495,11 @@ fn the_element_has_no_ppe_thresholds_and_a_20_mhz_only_width_set() {
     assert!(advertised.su_beamformee());
     assert_eq!(advertised.nominal_padding().get(), 3);
     // Without PPE Thresholds the peer state needs no bytes after the prefix
-    // and takes the nominal padding.
-    let state = parse_he20_peer_state(&element, &SEED_OPERATION).unwrap();
-    assert_eq!(state.packet_padding_eight_us, 3);
+    // and takes the nominal padding, whose code 3 is reserved.
+    assert_eq!(
+        parse_he_peer_state(&element, &SEED_OPERATION),
+        Err(HeElementError::ReservedPacketPadding)
+    );
 }
 
 #[test]
@@ -482,7 +508,10 @@ fn the_mac_capabilities_land_in_their_octets() {
         .with_htc_he(true)
         .with_trigger_frame_mac_padding(HeMacCapabilities::TRIGGER_FRAME_MAC_PADDING_16_US)
         .with_ht_and_vht_trigger_frame_rx(true);
-    let element = he20_capability_ie(mcs9_local(mac, HePhyCapabilities::from_bytes([0; 11])));
+    let element = he_capability_ie(
+        mcs9_local(mac, HePhyCapabilities::from_bytes([0; 11])),
+        HeChannelWidthSet::MHZ20,
+    );
     let advertised = HeMacCapabilities::from_bytes(element[3..9].try_into().unwrap());
     assert_eq!(advertised, mac);
     assert!(advertised.htc_he());
@@ -536,7 +565,7 @@ fn the_named_fields_reproduce_the_vendor_s31_station_element() {
         .with_nominal_padding(HePhyCapabilities::NOMINAL_PADDING_16_US)
         .with_mu_ppdu_more_than_one_ru_maximum_ltf(true);
     assert_eq!(
-        he20_capability_ie(mcs9_local(mac, phy)),
+        he_capability_ie(mcs9_local(mac, phy), HeChannelWidthSet::MHZ20),
         [
             0xff, 0x16, 0x23, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x0d,
             0xc0, 0x1f, 0x00, 0x02, 0x82, 0x01, 0xfd, 0xff, 0xfd, 0xff,
@@ -575,7 +604,7 @@ fn the_named_fields_reproduce_the_archive_station_element() {
         .with_he_ppdu_20_mhz_in_40_mhz_2g(true)
         .with_nominal_padding(HePhyCapabilities::NOMINAL_PADDING_16_US)
         .with_mu_ppdu_more_than_one_ru_maximum_ltf(true);
-    let element = he20_capability_ie(mcs9_local(mac, phy));
+    let element = he_capability_ie(mcs9_local(mac, phy), HeChannelWidthSet::MHZ20);
     assert_eq!(
         element,
         [
@@ -583,10 +612,10 @@ fn the_named_fields_reproduce_the_archive_station_element() {
             0x00, 0x00, 0x00, 0x02, 0x80, 0x01, 0xfd, 0xff, 0xfd, 0xff,
         ]
     );
-    let capability = parse_he20_capabilities(&element).unwrap();
-    assert!(!capability.triggered_su_beamforming_feedback);
-    assert!(!capability.triggered_cqi_feedback);
-    assert!(!capability.non_triggered_cqi_feedback);
+    let capability = parse_he_capabilities(&element).unwrap();
+    assert!(!capability.phy.triggered_su_beamforming_feedback());
+    assert!(!capability.phy.triggered_cqi_feedback());
+    assert!(!capability.phy.non_triggered_cqi_feedback());
     assert!(capability.supports_bidirectional_mcs9());
 }
 
@@ -598,20 +627,144 @@ fn a_co_hosted_bss_names_its_max_co_hosted_bssid_indicator() {
     ];
     // Not co-hosted: no indicator.
     let plain = [255, 7, 36, 0x04, 0x00, 0x00, 0x1b, 0xfc, 0xff];
-    let state = parse_he20_peer_state(&capability, &plain).unwrap();
+    let state = parse_he_peer_state(&capability, &plain).unwrap();
     assert_eq!(state.max_co_hosted_bssid_indicator, None);
     // Co-Hosted BSS (parameters bit 15): the octet after the fixed fields.
     let co_hosted = [255, 8, 36, 0x04, 0x80, 0x00, 0x1b, 0xfc, 0xff, 3];
-    let state = parse_he20_peer_state(&capability, &co_hosted).unwrap();
-    assert_eq!(state.max_co_hosted_bssid_indicator, Some(3));
+    let state = parse_he_peer_state(&capability, &co_hosted).unwrap();
+    assert_eq!(
+        state.max_co_hosted_bssid_indicator,
+        Some(MaxCoHostedBssidIndicator::new(3))
+    );
+    assert_eq!(
+        state
+            .max_co_hosted_bssid_indicator
+            .map(MaxCoHostedBssidIndicator::get),
+        Some(3)
+    );
     // With VHT Operation Information (bit 14): after its three octets.
     let with_vht = [255, 11, 36, 0x04, 0xc0, 0x00, 0x1b, 0xfc, 0xff, 0, 42, 0, 5];
-    let state = parse_he20_peer_state(&capability, &with_vht).unwrap();
-    assert_eq!(state.max_co_hosted_bssid_indicator, Some(5));
+    let state = parse_he_peer_state(&capability, &with_vht).unwrap();
+    assert_eq!(
+        state.max_co_hosted_bssid_indicator,
+        Some(MaxCoHostedBssidIndicator::new(5))
+    );
     // Announced but absent: the element is too short.
     let missing = [255, 7, 36, 0x04, 0x80, 0x00, 0x1b, 0xfc, 0xff];
     assert_eq!(
-        parse_he20_peer_state(&capability, &missing),
+        parse_he_peer_state(&capability, &missing),
         Err(HeElementError::TooShort)
     );
+}
+
+#[test]
+fn an_operation_s_color_is_enabled_by_its_clear_disabled_bit_and_rts_disabled_at_0_and_1023() {
+    let fields = HeOperationFields::from_bytes([0; 6])
+        .with_bss_color(oer_portable_wire::U8::constant::<5>());
+    let operation = HeOperation { fields };
+    assert!(operation.bss_color_enabled() && operation.effective_bss_color().get() == 5);
+    let operation = HeOperation {
+        fields: fields.with_bss_color_disabled(true),
+    };
+    assert!(!operation.bss_color_enabled() && operation.effective_bss_color() == BssColor::ZERO);
+    let state = |threshold| HePeerState {
+        capability_prefix: [0; HE_CAPABILITIES_IE_MIN_LEN],
+        packet_padding: HePacketPadding::None,
+        operation: fields.with_rts_threshold(threshold).unwrap(),
+        max_co_hosted_bssid_indicator: None,
+    };
+    assert_eq!(state(0).rts_threshold(), None);
+    assert_eq!(state(0x03ff).rts_threshold(), None);
+    assert_eq!(
+        state(100).rts_threshold(),
+        HeTxopDurationRtsThreshold::new(100)
+    );
+    assert!(state(0).extended_range_single_user_permitted());
+    let disabled = HePeerState {
+        operation: fields.with_er_su_disabled(true),
+        ..state(0)
+    };
+    assert!(disabled.extended_range_single_user_disabled());
+}
+
+#[test]
+fn the_element_carries_the_width_set_it_is_given() {
+    let local = mcs9_local(
+        HeMacCapabilities::from_bytes([0; 6]),
+        HePhyCapabilities::from_bytes([0; 11]),
+    );
+    for (widths, field) in [
+        (HeChannelWidthSet::MHZ20, 0),
+        (HeChannelWidthSet::GHZ2_4_MHZ40, 0b01),
+        (HeChannelWidthSet::GHZ5_MHZ40_80, 0b10),
+    ] {
+        let element = he_capability_ie(local, widths);
+        let advertised = HePhyCapabilities::from_bytes(element[9..20].try_into().unwrap());
+        assert_eq!(advertised.channel_width_set().get(), field);
+    }
+}
+
+/// The width set is its named bits in the seven-bit subfield.
+#[test]
+fn the_channel_width_set_is_its_bits() {
+    assert_eq!(HeChannelWidthSet::MHZ20.field().get(), 0);
+    assert_eq!(HeChannelWidthSet::GHZ2_4_MHZ40.field().get(), 1);
+    assert_eq!(HeChannelWidthSet::GHZ5_MHZ40_80.field().get(), 2);
+    let both = HeChannelWidthSet::GHZ2_4_MHZ40.union(HeChannelWidthSet::GHZ5_MHZ40_80);
+    assert_eq!(both.field().get(), 3);
+    assert_eq!(both.union(HeChannelWidthSet::MHZ20), both);
+    assert_eq!(
+        HeChannelWidthSet::MHZ20.union(HeChannelWidthSet::MHZ20),
+        HeChannelWidthSet::MHZ20
+    );
+}
+
+#[test]
+fn an_enabled_rts_threshold_keeps_its_units_and_spans_them_at_32_microseconds() {
+    enum Air {}
+    for units in [1, 64, 1022] {
+        let threshold = HeTxopDurationRtsThreshold::new(units).unwrap();
+        assert_eq!(threshold.units_32_us(), units);
+        assert_eq!(threshold.span::<Air>().as_micros(), u64::from(units) * 32);
+    }
+}
+
+/// The padding a peer asks for: its Nominal Packet Padding without PPE
+/// Thresholds, and with them 16 µs only for the 242-tone RU's PPET16 of
+/// none and PPET8 of zero, as the vendor's `ieee80211_parse_hecap` stores
+/// it.
+#[test]
+fn the_padding_follows_nominal_padding_or_the_ru242_ppe_exception() {
+    let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
+    let mut capability = [
+        0xff, 0x1a, 0x23, 0x05, 0x00, 0x18, 0x12, 0x00, 0x10, 0x22, 0x20, 0x02, 0xc0, 0x0f, 0x41,
+        0x95, 0x08, 0x00, 0xcc, 0x00, 0xfa, 0xff, 0xfa, 0xff, 0x19, 0x1c, 0xc7, 0x71,
+    ];
+    let padding = |capability: &[u8]| {
+        parse_he_peer_state(capability, &operation).map(|state| state.packet_padding)
+    };
+    // PPE Thresholds present: RU242 selected, PPET16 none and PPET8 zero.
+    capability[24] = 0x08;
+    capability[25] = 0x1c;
+    assert_eq!(padding(&capability), Ok(HePacketPadding::Us16));
+    capability[25] = 0x00;
+    assert_eq!(padding(&capability), Ok(HePacketPadding::None));
+    // Without PPE Thresholds the nominal code is read.
+    capability[15] &= 0x7f;
+    for (code, expected) in [
+        (0, Ok(HePacketPadding::None)),
+        (1, Ok(HePacketPadding::Us8)),
+        (2, Ok(HePacketPadding::Us16)),
+        (3, Err(HeElementError::ReservedPacketPadding)),
+    ] {
+        capability[18] = (capability[18] & 0x3f) | (code << 6);
+        assert_eq!(padding(&capability), expected, "code {code}");
+    }
+}
+
+#[test]
+fn a_packet_padding_is_its_microseconds() {
+    assert_eq!(HePacketPadding::None.micros(), 0);
+    assert_eq!(HePacketPadding::Us8.micros(), 8);
+    assert_eq!(HePacketPadding::Us16.micros(), 16);
 }

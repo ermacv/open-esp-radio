@@ -26,6 +26,7 @@ fn response_counters(world: &World<'_>, from: usize) -> Vec<u64> {
             oer_protocols_ieee80211_core_security_rsn::EapolKeyFrame::parse(&frame[start..end])
                 .unwrap()
                 .replay_counter()
+                .get()
         })
         .collect()
 }
@@ -41,7 +42,7 @@ fn deferred_m3_responds_only_to_the_latest_counter_after_the_current_m4_terminal
                     } else {
                         wpa2_associated::<2>(mint)
                     };
-                    world.hold_transmissions = true;
+                    world.switches.on(Switch::HoldTransmissions);
                     world.receive(at(50), &retry_message3(&ptk, 3, 0x99));
                     assert_eq!(world.submitted.len(), 1);
                     let before = world.frames.len();
@@ -67,11 +68,9 @@ fn deferred_m3_responds_only_to_the_latest_counter_after_the_current_m4_terminal
                             .iter()
                             .all(|event| !matches!(event, Seen::InstallPairwise(_)))
                     );
-                    world.hold_transmissions = false;
+                    world.switches.off(Switch::HoldTransmissions);
                     world.run(at(53));
                     assert!(world.station.is_connected());
-                    assert_eq!(world.station.tickets.len(), 2);
-                    assert_eq!(world.station.buffers.len(), 2);
                 });
             }
         }
@@ -84,7 +83,7 @@ fn deferred_gm1_responds_only_to_the_latest_counter_after_the_current_gm2_termin
         for outcome in exchange_terminals() {
             installed(|mint| {
                 let (mut world, ptk) = wpa2_connected::<2>(mint);
-                world.hold_transmissions = true;
+                world.switches.on(Switch::HoldTransmissions);
                 world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
                 let before = world.frames.len();
                 for counter in counters {
@@ -98,11 +97,9 @@ fn deferred_gm1_responds_only_to_the_latest_counter_after_the_current_gm2_termin
                     response_counters(&world, before),
                     [*counters.last().unwrap()]
                 );
-                world.hold_transmissions = false;
+                world.switches.off(Switch::HoldTransmissions);
                 world.run(at(53));
                 assert!(world.station.is_connected());
-                assert_eq!(world.station.tickets.len(), 2);
-                assert_eq!(world.station.buffers.len(), 2);
             });
         }
     }
@@ -114,7 +111,7 @@ fn deferred_kinds_follow_the_shared_replay_order_without_dropping_either_frame()
         for outcome in exchange_terminals() {
             installed(|mint| {
                 let (mut world, ptk) = wpa2_connected::<2>(mint);
-                world.hold_transmissions = true;
+                world.switches.on(Switch::HoldTransmissions);
                 world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
                 let before = world.frames.len();
                 if group_first {
@@ -135,15 +132,52 @@ fn deferred_kinds_follow_the_shared_replay_order_without_dropping_either_frame()
                 world.run(at(53));
                 assert_eq!(response_counters(&world, before), [4, 5]);
                 assert_eq!(security_drops(&world), 0);
-                world.hold_transmissions = false;
+                world.switches.off(Switch::HoldTransmissions);
                 world.run(at(54));
                 assert!(world.station.is_connected());
                 assert!(world.station.poll_deadline().is_none());
-                assert_eq!(world.station.tickets.len(), 2);
-                assert_eq!(world.station.buffers.len(), 2);
             });
         }
     }
+}
+
+/// The responses from `from` on: whether each answers a pairwise message
+/// (Message 4) or a group one (Group Message 2).
+fn response_kinds(world: &World<'_>, from: usize) -> Vec<bool> {
+    world.frames[from..]
+        .iter()
+        .map(|frame| {
+            let protected = frame[1] & 0x40 != 0;
+            let qos = frame[0] & 0x80 != 0;
+            let start = 32 + usize::from(qos) * 2 + usize::from(protected) * 8;
+            oer_protocols_ieee80211_core_security_rsn::EapolKeyFrame::parse(&frame[start..])
+                .unwrap()
+                .key_info()
+                .pairwise()
+        })
+        .collect()
+}
+
+/// A deferred Message 3 and Group Message 1 under one counter: the pairwise
+/// one is answered, as an equal counter is no older, and the group one is
+/// then no newer than what was installed.
+#[test]
+fn deferred_kinds_under_one_counter_answer_the_pairwise_first() {
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_connected::<2>(mint);
+        world.switches.on(Switch::HoldTransmissions);
+        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
+        let before = world.frames.len();
+        world.receive_verified(at(51), &group_message1(&ptk, 4, 2));
+        world.receive(at(51), &retry_message3(&ptk, 4, 0x99));
+        for step in [52, 53] {
+            world.outcomes.push_back((ended(End::Delivered), true));
+            world.end_transmissions(at(step));
+            world.run(at(step));
+        }
+        assert_eq!(response_counters(&world, before), [4]);
+        assert_eq!(response_kinds(&world, before), [true]);
+    });
 }
 
 fn security_drops(world: &World<'_>) -> u32 {
@@ -163,7 +197,7 @@ fn invalid_mic_and_non_increasing_counters_never_replace_a_deferred_frame() {
                 } else {
                     wpa2_connected::<2>(mint)
                 };
-                world.hold_transmissions = true;
+                world.switches.on(Switch::HoldTransmissions);
                 world.receive(at(50), &retry_message3(&ptk, 3, 0x99));
                 let before = world.frames.len();
                 let candidate = |counter| {
@@ -224,7 +258,7 @@ fn connected_deferral_has_no_station_timeout_and_waits_for_the_port_terminal() {
     for group in [false, true] {
         installed(|mint| {
             let (mut world, ptk) = wpa2_connected::<2>(mint);
-            world.hold_transmissions = true;
+            world.switches.on(Switch::HoldTransmissions);
             world.receive(at(50), &retry_message3(&ptk, 3, 0x99));
             if group {
                 world.receive_verified(at(51), &group_message1(&ptk, 4, 2));
@@ -259,7 +293,7 @@ fn original_d4_deadline_with_a_deferred_m3_fails_once_even_if_the_old_m4_later_d
     installed(|mint| {
         let (mut world, ptk) = wpa2_associated::<2>(mint);
         let deadline = world.station.poll_deadline().unwrap();
-        world.hold_transmissions = true;
+        world.switches.on(Switch::HoldTransmissions);
         world.receive(at(50), &retry_message3(&ptk, 3, 0x99));
         for counter in [4, 5] {
             world.receive(at(51), &retry_message3(&ptk, counter, 0x99));
@@ -267,7 +301,7 @@ fn original_d4_deadline_with_a_deferred_m3_fails_once_even_if_the_old_m4_later_d
         }
         let before = world.frames.len();
         world.input(deadline, StaInput::Tick);
-        world.hold_transmissions = false;
+        world.switches.off(Switch::HoldTransmissions);
         world.run(deadline);
         for _ in 0..2 {
             world.input(deadline, StaInput::Tick);
@@ -300,13 +334,11 @@ fn original_d4_deadline_with_a_deferred_m3_fails_once_even_if_the_old_m4_later_d
                 .all(|frame| frame[0] & 0xfc == 0xc0)
         );
         assert!(world.station.keys.clear());
-        assert_eq!(world.station.tickets.len(), 2);
-        assert_eq!(world.station.buffers.len(), 2);
     });
 }
 
 #[test]
-fn disabled_returns_both_deferred_frame_owners_with_the_station_resources() {
+fn disabled_returns_both_deferred_frame_owners_at_finish() {
     for initial in [false, true] {
         installed(|mint| {
             let (mut world, ptk) = if initial {
@@ -314,7 +346,7 @@ fn disabled_returns_both_deferred_frame_owners_with_the_station_resources() {
             } else {
                 wpa2_connected::<2>(mint)
             };
-            world.hold_transmissions = true;
+            world.switches.on(Switch::HoldTransmissions);
             world.receive(at(50), &retry_message3(&ptk, 3, 0x99));
             world.receive(at(51), &retry_message3(&ptk, 4, 0x99));
             world.receive_verified(at(51), &group_message1(&ptk, 5, 2));
@@ -334,21 +366,18 @@ fn disabled_returns_both_deferred_frame_owners_with_the_station_resources() {
             assert_eq!(world.frames.len(), before);
             // The service takes the link back before the station finishes.
             world.return_link();
-            let (bank, _places) = world.station.finish(StaDisconnectReason::Requested);
-            assert_eq!(bank.frame_credits(), (2, 2));
-            assert_eq!(bank.key_owners(), (1, 2, true));
-            let (_bank, deferred, _notice) = bank.into_outputs();
-            let DeferredEapol::Both { message3, group } = deferred else {
+            let _places = world.station.finish(StaDisconnectReason::Requested);
+            let DeferredEapol::Both { message3, group } = world.station.take_deferred() else {
                 panic!("disable must return both affine owners")
             };
             for (frame, counter) in [(message3.into_frame(), 4), (group.into_frame(), 5)] {
-                assert_eq!(frame.key_frame().unwrap().replay_counter(), counter);
+                assert_eq!(frame.key_frame().unwrap().replay_counter().get(), counter);
                 assert!(
                     frame
                         .key_frame()
                         .unwrap()
-                        .verify_mic(&ptk, &mut SoftwareAes128)
-                        .unwrap()
+                        .check_mic(&ptk, &mut SoftwareAes128)
+                        .is_ok()
                 );
             }
         });
@@ -406,7 +435,7 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
                     panic!()
                 };
                 let rsn = connected.rsn.as_mut().unwrap();
-                assert_eq!(rsn.supplicant.replay_counter(), 3);
+                assert_eq!(rsn.supplicant.replay_counter().get(), 3);
                 if material == 0x99 {
                     assert!(
                         world
@@ -430,8 +459,6 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
                             .is_ok()
                     );
                 }
-                assert_eq!(world.station.tickets.len(), 2);
-                assert_eq!(world.station.buffers.len(), 2);
             });
         }
     }
@@ -488,36 +515,6 @@ fn failed_initial_m4_answers_a_protected_repeat_with_a_protected_m4() {
 }
 
 #[test]
-fn a_removal_terminal_preserves_an_encoded_group_response_waiting_for_credit() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        let (pending, slot, permission) = take_group_removal(&mut world, &ptk, 3, 2, at(50));
-        let buffers = [
-            world.station.buffers.take().unwrap(),
-            world.station.buffers.take().unwrap(),
-        ];
-        world.receive_verified(at(51), &group_message1(&ptk, 4, 2));
-        let before = world.frames.len();
-        world.input(
-            at(52),
-            StaInput::GroupKeyRemoved {
-                pending,
-                slot,
-                permission,
-            },
-        );
-        for buffer in buffers {
-            world.station.buffers.put(buffer, &mut ());
-        }
-        world.run(at(52));
-        assert_eq!(world.frames.len(), before + 1);
-        assert_eq!(world.eapol.last(), Some(&(true, true)));
-        assert_eq!(world.station.tickets.len(), 2);
-        assert_eq!(world.station.buffers.len(), 2);
-    });
-}
-
-#[test]
 fn every_capacity_retains_keys_then_evicts_the_oldest_non_current_installation() {
     fn exercise<const GROUPS: usize>() {
         installed(|mint| {
@@ -531,7 +528,7 @@ fn every_capacity_retains_keys_then_evicts_the_oldest_non_current_installation()
                 assert_eq!(world.station.keys.groups.len(), index + 1);
                 assert!(world.station.keys.groups.same_material(id, &[0x99; 16]));
             }
-            assert_eq!(world.station.keys.group_slots.free.len(), 0);
+            assert_eq!(world.station.keys.free_group_places(), 0);
             assert!(
                 world
                     .seen
@@ -609,7 +606,7 @@ fn damaged_deferred_eapol_disconnects_on_both_rx_and_tx_terminal_paths() {
     for rx in [true, false] {
         installed(|mint| {
             let (mut world, ptk) = wpa2_connected::<2>(mint);
-            world.hold_transmissions = true;
+            world.switches.on(Switch::HoldTransmissions);
             world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
             world.receive(at(51), &retry_message3(&ptk, 4, 0x99));
             world.take();
@@ -646,7 +643,7 @@ fn damaged_deferred_eapol_disconnects_on_both_rx_and_tx_terminal_paths() {
             } else {
                 world.outcomes.push_back((ended(End::Delivered), true));
             }
-            world.hold_transmissions = false;
+            world.switches.off(Switch::HoldTransmissions);
             world.end_transmissions(at(52));
             world.run(at(52));
             assert!(!world.station.is_connected());

@@ -1,17 +1,33 @@
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    elided_lifetimes_in_paths,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test code: a test may panic"
+)]
 //! Structural rules read from package manifests and sources: names, the
 //! unsafe boundary, layer roles and their dependencies, protocol core/runtime
 //! isolation from backends, and the HAL's atoms (`README.md`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// The name of the package at `path`: `oer-` and its whole path, the root
 /// included; the application entry (`oer/`) is `oer`.
-fn expected_name(path: &str, _executable: bool) -> String {
+fn expected_name(path: &str) -> String {
     if path == "oer" {
         return "oer".to_owned();
     }
@@ -20,67 +36,45 @@ fn expected_name(path: &str, _executable: bool) -> String {
 
 #[test]
 fn the_name_follows_the_path() {
-    for (path, executable, name) in [
-        ("portable/time", false, "oer-portable-time"),
+    for (path, name) in [
+        ("portable/time", "oer-portable-time"),
         (
             "protocols/ieee80211/core/roles/sta",
-            false,
             "oer-protocols-ieee80211-core-roles-sta",
         ),
         (
-            "chips/esp32s31/radio/ieee80211/backend",
-            false,
-            "oer-chips-esp32s31-radio-ieee80211-backend",
+            "chips/esp32s31/radio/ieee80211/port",
+            "oer-chips-esp32s31-radio-ieee80211-port",
         ),
         (
             "hil/probes/esp32s31-boot-smoke",
-            true,
             "oer-hil-probes-esp32s31-boot-smoke",
         ),
-        ("hil/scenarios/aes", true, "oer-hil-scenarios-aes"),
-        ("hil/services/aes", false, "oer-hil-services-aes"),
-        ("hil/services/load", false, "oer-hil-services-load"),
-        (
-            "hil/scenarios/wifi-load",
-            true,
-            "oer-hil-scenarios-wifi-load",
-        ),
+        ("hil/scenarios/aes", "oer-hil-scenarios-aes"),
+        ("hil/services/aes", "oer-hil-services-aes"),
+        ("hil/scenarios/radio-pair", "oer-hil-scenarios-radio-pair"),
+        ("hil/services/radio-pair", "oer-hil-services-radio-pair"),
+        ("hil/services/load", "oer-hil-services-load"),
+        ("hil/scenarios/wifi-load", "oer-hil-scenarios-wifi-load"),
         (
             "hil/scenarios/wifi-station",
-            true,
             "oer-hil-scenarios-wifi-station",
         ),
-        (
-            "hil/services/wifi-station",
-            false,
-            "oer-hil-services-wifi-station",
-        ),
+        ("hil/services/wifi-station", "oer-hil-services-wifi-station"),
         (
             "hil/scenarios/wifi-access-point",
-            true,
             "oer-hil-scenarios-wifi-access-point",
         ),
         (
             "hil/services/wifi-access-point",
-            false,
             "oer-hil-services-wifi-access-point",
         ),
-        ("tools/image/build", false, "oer-tools-image-build"),
-        ("tools/image/bundle", false, "oer-tools-image-bundle"),
-        ("tools/vendor/scenario", false, "oer-tools-vendor-scenario"),
-        (
-            "tools/vendor/scenario-cli",
-            true,
-            "oer-tools-vendor-scenario-cli",
-        ),
-        ("tools/image/cli", true, "oer-tools-image-cli"),
-        (
-            "tools/image/large-values",
-            true,
-            "oer-tools-image-large-values",
-        ),
+        ("tools/image/build", "oer-tools-image-build"),
+        ("tools/image/bundle", "oer-tools-image-bundle"),
+        ("tools/image/cli", "oer-tools-image-cli"),
+        ("tools/image/large-values", "oer-tools-image-large-values"),
     ] {
-        assert_eq!(expected_name(path, executable), name);
+        assert_eq!(expected_name(path), name);
     }
 }
 
@@ -91,7 +85,7 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
             .expect("the compiler reporter has a manifest");
     assert_eq!(
         manifest["package"]["name"].as_str(),
-        Some(expected_name("tools/image/large-values", true).as_str())
+        Some(expected_name("tools/image/large-values").as_str())
     );
     let main = include_str!("../../../image/large-values/src/main.rs");
     assert!(main.contains("#![forbid(unsafe_code)]"));
@@ -128,6 +122,7 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "chips/family/platform/layout",
     "chips/family/platform/runtime",
     "chips/family/platform/executor",
+    "portable/hand-over",
     "portable/memory",
     "portable/mmio",
     "portable/riscv",
@@ -135,7 +130,6 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "chips/family/platform/interrupt-table",
     "tools/os/process",
     "tools/os/serial",
-    "tools/vendor/ieee802154-esp32s31",
     "chips/esp32s31/platform/bootstrap",
     "hil/probes/",
 ];
@@ -155,12 +149,12 @@ fn the_boundary_is_named_by_package_or_domain() {
         "chips/esp32s31/hal",
         "chips/family/platform/runtime",
         "tools/os/serial",
-        "hil/probes/esp32s31-radio",
+        "hil/probes/esp32s31-case-c-sender",
     ] {
         assert!(below_the_boundary(package), "{package}");
     }
     for package in [
-        "chips/esp32s31/radio/bluetooth/backend",
+        "chips/esp32s31/radio/ieee80211/port",
         "chips/esp32s31/radio/phy",
         "portable/trace",
         "portable/embassy/net",
@@ -170,7 +164,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "tools/hil/link",
         "examples/wifi-station",
         "hil/images/aes",
-        "tools/lab/fixture-install",
+        "tools/lab/fixture-helpers",
     ] {
         assert!(!below_the_boundary(package), "{package}");
     }
@@ -178,18 +172,17 @@ fn the_boundary_is_named_by_package_or_domain() {
 
 // The metadata-derived Espressif value/algorithm crates in docs/architecture.md.
 const ESPRESSIF_SANS_IO: &[&str] = &[
+    "chips/family/drivers/receive-list",
     "chips/family/drivers/regi2c",
+    "chips/family/registers/analog-i2c",
     "chips/family/boot",
     "chips/family/radio/coex",
     "chips/family/drivers/efuse",
     "chips/family/facts",
     "chips/family/radio/ieee80211/policy",
-    "chips/family/radio/ieee802154/engine",
-    "chips/family/radio/ieee802154/values",
     "chips/family/radio/modem-clock",
     "chips/family/radio/power",
     "chips/family/radio/phy",
-    "chips/family/radio/bluetooth/ports",
     "chips/family/drivers/system-timer",
 ];
 
@@ -199,6 +192,7 @@ fn sans_io(package: &str) -> bool {
             && ![
                 "portable/mmio",
                 "portable/riscv",
+                "portable/hand-over",
                 "portable/memory",
                 "portable/waker",
             ]
@@ -211,6 +205,31 @@ fn root() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .expect("repository root")
+}
+
+/// What `path` names in the tree `fs` holds, through a symbolic link; `None`
+/// where nothing answers.
+fn kind(fs: &dyn FileSystem, path: &Path) -> Option<Kind> {
+    fs.metadata(path).ok().map(|metadata| metadata.kind)
+}
+
+/// The text of the file `path` in the tree `fs` holds.
+fn read_to_string(fs: &dyn FileSystem, path: &Path) -> io::Result<String> {
+    String::from_utf8(fs.read(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// The synthetic trees' root.
+const TREE: &str = "/tree";
+
+/// A tree of `files`, each a path below [`TREE`] with its text.
+fn tree(files: &[(&str, &str)]) -> Memory {
+    let fs = Memory::new();
+    for (path, text) in files {
+        fs.put(&Path::new(TREE).join(path), text.as_bytes())
+            .expect("fixture file");
+    }
+    fs
 }
 
 fn read_toml(path: &Path) -> toml::Value {
@@ -406,10 +425,70 @@ fn scoped_dependencies(
         .collect()
 }
 
+/// Every manifest under `directory`, `target` aside.
+fn manifests(directory: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|name| name != "target") {
+                manifests(&path, found);
+            }
+        } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
+            found.push(path);
+        }
+    }
+}
+
+/// "Portable protocols take no `critical-section` and no blocking mutex"
+/// (`CLAUDE.md`, Execution), read from the manifests: no crate under
+/// `protocols/`, in the workspace or outside it, names `critical-section`
+/// or `embassy-sync` among its direct dependencies or dev-dependencies,
+/// target-specific ones included. A dependency's own dependencies are not
+/// read: the rule states what a protocol takes itself.
+#[test]
+fn no_protocol_names_a_critical_section_or_a_blocking_mutex() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let mut found = Vec::new();
+    manifests(&root.join("protocols"), &mut found);
+    assert!(!found.is_empty(), "the protocols have manifests");
+    let offending: Vec<String> = found
+        .iter()
+        .flat_map(|path| {
+            let manifest = read_toml(path);
+            let named: BTreeSet<String> = ["dependencies", "dev-dependencies"]
+                .into_iter()
+                .flat_map(|table| scoped_dependencies(&manifest, &workspace, table))
+                .filter(|name| name == "critical-section" || name == "embassy-sync")
+                .collect();
+            let relative = path
+                .strip_prefix(&root)
+                .unwrap_or(path)
+                .display()
+                .to_string();
+            named
+                .into_iter()
+                .map(move |name| std::format!("{relative}: {name}"))
+        })
+        .collect();
+    assert!(offending.is_empty(), "{offending:#?}");
+}
+
+/// A package a sans-IO crate never reaches: a terminal-fault or platform
+/// owner, by a part of its name, and the architecture's instructions
+/// (`oer-portable-riscv`) by its exact name. A package whose name merely
+/// holds `riscv` is not one: the ISA string's reader
+/// (`oer-portable-riscv-isa`) is portable data, and the `riscv-*` crates of
+/// `tools/analysis` are host tools, which no product reaches
+/// (`no_product_package_reaches_a_host_tool`).
 fn forbidden_dependency(name: &str) -> bool {
     name.split('-')
-        .any(|part| ["fatal", "reset", "hal", "pac", "mmio", "riscv"].contains(&part))
+        .any(|part| ["fatal", "reset", "hal", "pac", "mmio"].contains(&part))
         || name.contains("retained-record")
+        || name == "oer-portable-riscv"
 }
 
 fn forbidden_paths(
@@ -475,52 +554,57 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
 }
 
 #[test]
-fn ieee802154_engine_has_no_terminal_custody_or_retained_policy() {
-    let root = root();
-    let packages = packages(&root);
-    let workspace = read_toml(&root.join("Cargo.toml"));
-    let graph = packages
-        .values()
-        .map(|manifest| {
-            (
-                manifest["package"]["name"]
-                    .as_str()
-                    .expect("package name")
-                    .to_owned(),
-                normal_dependencies(manifest, &workspace["workspace"]),
-            )
-        })
-        .collect();
-    assert!(
-        forbidden_paths(&graph, "oer-chips-family-radio-ieee802154-engine", |name| {
-            forbidden_dependency(name) || name == "oer-chips-family-platform-runtime"
-        })
-        .is_empty()
+fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_riscv_tool() {
+    let facts = "chips/family/facts";
+    assert!(sans_io(facts));
+    let graph = |dependency: &str| {
+        BTreeMap::from([
+            ("facts".to_owned(), BTreeSet::from([dependency.to_owned()])),
+            (dependency.to_owned(), BTreeSet::new()),
+        ])
+    };
+    // The architecture's instructions: refused by name.
+    assert_eq!(
+        forbidden_paths(&graph("oer-portable-riscv"), "facts", forbidden_dependency),
+        ["facts -> oer-portable-riscv"]
     );
-    let mut pending = vec![root.join("chips/family/radio/ieee802154/engine/src")];
-    while let Some(path) = pending.pop() {
-        if path.is_dir() {
-            pending.extend(
-                std::fs::read_dir(path)
-                    .expect("engine sources")
-                    .map(|entry| entry.expect("source entry").path()),
-            );
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let source = std::fs::read_to_string(&path).expect("source text");
-            for terminal in [
-                "Quarantined",
-                "FaultRecord",
-                "retained_static",
-                "reset_recording",
-                "fatal::",
-            ] {
-                assert!(
-                    !source.contains(terminal),
-                    "{} contains {terminal}",
-                    path.display()
-                );
-            }
-        }
+    // The ISA string's reader: taken.
+    assert_eq!(
+        forbidden_paths(
+            &graph("oer-portable-riscv-isa"),
+            "facts",
+            forbidden_dependency
+        ),
+        Vec::<String>::new()
+    );
+    // A riscv-* crate of the tools: not by its name any more, but by its
+    // role, as every host tool.
+    let decode = "tools/analysis/riscv-decode";
+    assert!(!forbidden_dependency("oer-tools-analysis-riscv-decode"));
+    let member = |path: &str, dependencies: &[&str]| Member {
+        path: path.to_owned(),
+        name: path.to_owned(),
+        executable: false,
+        dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
+        build_dependencies: BTreeSet::new(),
+    };
+    let isa = "portable/riscv-isa";
+    let members = [
+        member(facts, &[isa, decode]),
+        member(isa, &[]),
+        member(decode, &[isa]),
+    ];
+    assert_eq!(
+        forbidden_edges(&members, product_reaches_a_tool),
+        BTreeSet::from([(facts.to_owned(), decode.to_owned())])
+    );
+    // The other parts still refuse.
+    for name in [
+        "oer-chips-esp32s31-hal",
+        "oer-portable-mmio",
+        "oer-chips-family-fatal",
+    ] {
+        assert!(forbidden_dependency(name), "{name}");
     }
 }
 
@@ -600,6 +684,26 @@ fn clippy_configs(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// The common method bans: the root's entries that carry their reason. The
+/// rest of the root's list is the catalogue of methods that panic.
+fn common_method_bans(root: &toml::Value) -> BTreeSet<String> {
+    root.get("disallowed-methods")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("path").and_then(toml::Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The common method bans a `clippy.toml` lacks.
+fn lost_method_bans(config: &toml::Value, common: &toml::Value) -> BTreeSet<String> {
+    common_method_bans(common)
+        .difference(&lint_paths(config, "disallowed-methods"))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+}
+
 #[test]
 fn every_clippy_config_retains_all_common_method_bans() {
     let root = root();
@@ -609,7 +713,7 @@ fn every_clippy_config_retains_all_common_method_bans() {
     let missing = configs
         .into_iter()
         .filter_map(|path| {
-            let missing = missing_lints(&read_toml(&path), &common, "disallowed-methods");
+            let missing = lost_method_bans(&read_toml(&path), &common);
             (!missing.is_empty()).then(|| format!("{}: {missing:?}", path.display()))
         })
         .collect::<Vec<_>>();
@@ -620,71 +724,154 @@ fn every_clippy_config_retains_all_common_method_bans() {
     );
 }
 
-fn requires_sans_io_catalogue(source: &str) -> bool {
-    ["clippy::disallowed_methods", "clippy::disallowed_macros"]
-        .iter()
-        .all(|lint| root_lint(source, "deny", lint))
-}
-
 #[test]
-fn both_explicit_root_denies_mark_a_cleaned_sans_io_crate() {
-    for source in [
-        "#![deny(clippy::disallowed_methods, clippy::disallowed_macros)]",
-        "#![deny(clippy::disallowed_methods)] #![deny(clippy::disallowed_macros)]",
-    ] {
-        assert!(requires_sans_io_catalogue(source));
-    }
-    for source in [
-        "",
-        "#![deny(clippy::disallowed_methods)]",
-        "#![deny(clippy::disallowed_macros)]",
-        "#![deny(clippy::disallowed_macros)] // #![deny(clippy::disallowed_methods)]",
-        "#![deny(clippy::disallowed_macros)] mod nested { #![deny(clippy::disallowed_methods)] }",
-    ] {
-        assert!(!requires_sans_io_catalogue(source));
-    }
-}
-
-#[test]
-fn sans_io_crate_root_denies_require_the_complete_canonical_catalogue() {
+/// The root's `clippy.toml` holds the bans for every product crate: a
+/// sans-IO package has no configuration of its own, and a local file of
+/// another package names in its first line what removes it.
+fn a_local_clippy_configuration_is_the_exception_and_names_its_step() {
     let root = root();
-    let required: toml::Value =
-        toml::from_str(include_str!("../sans-io-lints.toml")).expect("canonical lint data");
-    let mut violations = Vec::new();
-    for (package, manifest) in packages(&root)
-        .iter()
-        .filter(|(package, _)| sans_io(package))
-    {
-        let opted_in = crate_roots(&root.join(package), manifest)
-            .into_iter()
-            .any(|path| {
-                let source = std::fs::read_to_string(path).expect("crate root");
-                requires_sans_io_catalogue(&source)
-            });
-        if !opted_in {
+    let mut problems = Vec::new();
+    for (package, _) in packages(&root) {
+        let path = root.join(&package).join("clippy.toml");
+        if !path.is_file() {
             continue;
         }
-        let path = root.join(package).join("clippy.toml");
-        let config = if path.is_file() {
-            read_toml(&path)
-        } else {
-            read_toml(&root.join("clippy.toml"))
-        };
-        for key in ["disallowed-methods", "disallowed-macros"] {
-            let missing = missing_lints(&config, &required, key);
-            if !missing.is_empty() {
-                violations.push(format!(
-                    "{package}: {key}: {} missing, e.g. {:?}",
-                    missing.len(),
-                    missing.iter().take(3).collect::<Vec<_>>()
-                ));
-            }
+        if sans_io(&package) && !package.split('/').any(|part| part == "testing") {
+            problems.push(std::format!(
+                "{package}: a sans-IO package has no clippy.toml"
+            ));
+        }
+        let text = std::fs::read_to_string(&path).expect("read clippy.toml");
+        if !text.starts_with("# ") {
+            problems.push(std::format!(
+                "{package}: its clippy.toml does not name in its first line what removes it"
+            ));
         }
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The lists of a `clippy.toml` whose entries are bans.
+const BAN_LISTS: [&str; 4] = [
+    "disallowed-methods",
+    "disallowed-macros",
+    "disallowed-types",
+    "await-holding-invalid-types",
+];
+
+/// The bans a configuration holds, each as `list: path`.
+fn bans(config: &toml::Value) -> BTreeSet<String> {
+    BAN_LISTS
+        .iter()
+        .flat_map(|list| {
+            lint_paths(config, list)
+                .into_iter()
+                .map(move |path| std::format!("{list}: {path}"))
+        })
+        .collect()
+}
+
+/// The paths a local file's first line names as its debt, each written in
+/// backticks. The first line is the file's leading comment, continued over
+/// its `#` lines up to the first line that is not a comment.
+fn named_debts(text: &str) -> BTreeSet<String> {
+    let first = text
+        .lines()
+        .take_while(|line| line.starts_with('#'))
+        .map(|line| line.trim_start_matches('#'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    first
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The root's bans a local file lacks and its first line does not name as
+/// its debt.
+fn unnamed_lost_bans(local: &str, root: &toml::Value) -> BTreeSet<String> {
+    let config: toml::Value = toml::from_str(local).expect("valid clippy.toml");
+    let debts = named_debts(local);
+    bans(root)
+        .difference(&bans(&config))
+        .filter(|ban| {
+            let path = ban.split_once(": ").map_or(ban.as_str(), |(_, path)| path);
+            !debts.contains(path)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Clippy reads the nearest `clippy.toml` and never merges two, so a local
+/// file of a product package carries every ban of the root's: a ban it
+/// lacks is named in its first line as its debt, with the step that removes
+/// it. The tools read `tools/clippy.toml`, which is outside this rule.
+#[test]
+fn every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt() {
+    let root = root();
+    let common = read_toml(&root.join("clippy.toml"));
+    let mut configs = Vec::new();
+    clippy_configs(&root, &mut configs);
+    let lost = configs
+        .into_iter()
+        .filter(|path| *path != root.join("clippy.toml") && !path.starts_with(root.join("tools")))
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(&path).expect("read clippy.toml");
+            let lost = unnamed_lost_bans(&text, &common);
+            (!lost.is_empty()).then(|| std::format!("{}: {lost:?}", path.display()))
+        })
+        .collect::<Vec<_>>();
     assert!(
-        violations.is_empty(),
-        "incomplete sans-IO catalogue:\n{}",
-        violations.join("\n")
+        lost.is_empty(),
+        "root bans a local clippy.toml lacks without naming them as debt:\n{}",
+        lost.join("\n")
+    );
+}
+
+#[test]
+fn a_lost_root_ban_fails_unless_the_first_line_names_it() {
+    let root: toml::Value = toml::from_str(
+        "disallowed-macros = ['core::assert']\n\
+         disallowed-types = [{ path = 'core::cell::RefCell', reason = 'one owner' }]\n\
+         await-holding-invalid-types = [\n\
+             { path = 'critical_section::CriticalSection', reason = 'no wait' },\n\
+         ]",
+    )
+    .expect("root config");
+    let body = "await-holding-invalid-types = ['critical_section::CriticalSection']";
+    let lacking = std::format!("# Removed by step 9.\n{body}");
+    assert_eq!(
+        unnamed_lost_bans(&lacking, &root),
+        BTreeSet::from([
+            "disallowed-macros: core::assert".to_owned(),
+            "disallowed-types: core::cell::RefCell".to_owned(),
+        ]),
+        "a ban the file lacks and does not name"
+    );
+    let named = std::format!(
+        "# Removed by step 9: its `core::assert`s and its\n# `core::cell::RefCell`.\n{body}"
+    );
+    assert!(
+        unnamed_lost_bans(&named, &root).is_empty(),
+        "the first line, over two comment lines, names both as debt"
+    );
+    let later =
+        std::format!("# Removed by step 9.\n\n# `core::assert` `core::cell::RefCell`\n{body}");
+    assert_eq!(
+        unnamed_lost_bans(&later, &root).len(),
+        2,
+        "a comment after the first line names no debt"
+    );
+    let complete = std::format!(
+        "# Removed by step 9.\n\
+         disallowed-macros = ['core::assert']\n\
+         disallowed-types = ['core::cell::RefCell']\n{body}"
+    );
+    assert!(
+        unnamed_lost_bans(&complete, &root).is_empty(),
+        "a file with every ban, written as plain strings, lacks none"
     );
 }
 
@@ -704,135 +891,21 @@ fn lint_catalogue_comparison_accepts_tables_and_strings_and_rejects_missing_path
         missing_lints(&empty, &common, "disallowed-methods"),
         BTreeSet::from(["oer_portable_mmio::assume_owned".into()])
     );
-}
-
-/// Neither low-level HAL transactions nor chip facts may pull in the engine,
-/// including through target-specific, optional or indirect normal dependencies.
-#[test]
-fn hal_and_knowledge_do_not_reach_the_ieee802154_engine_or_driver() {
-    let root = root();
-    let workspace = read_toml(&root.join("Cargo.toml"));
-    let graph = packages(&root)
-        .values()
-        .map(|manifest| {
-            (
-                manifest["package"]["name"]
-                    .as_str()
-                    .expect("name")
-                    .to_owned(),
-                normal_dependencies(manifest, &workspace["workspace"]),
-            )
-        })
-        .collect();
-    for owner in ["oer-chips-esp32s31-hal", "oer-chips-esp32s31-knowledge"] {
-        let violations = forbidden_paths(&graph, owner, ieee802154_execution);
-        assert!(violations.is_empty(), "{owner}: {violations:?}");
-    }
-}
-
-fn ieee802154_execution(name: &str) -> bool {
-    matches!(
-        name,
-        "oer-chips-family-radio-ieee802154-engine" | "oer-chips-esp32s31-radio-ieee802154-backend"
-    )
-}
-
-#[test]
-fn the_ieee802154_boundary_rejects_the_indirect_knowledge_path() {
-    let graph = BTreeMap::from([
-        ("hal".into(), BTreeSet::from(["knowledge".into()])),
-        (
-            "knowledge".into(),
-            BTreeSet::from([
-                "hal".into(),
-                "oer-chips-family-radio-ieee802154-engine".into(),
-            ]),
-        ),
-    ]);
+    // The common bans are the reasoned entries; the catalogue's strings
+    // are not among them.
     assert_eq!(
-        forbidden_paths(&graph, "hal", ieee802154_execution),
-        ["hal -> knowledge -> oer-chips-family-radio-ieee802154-engine"],
+        common_method_bans(&complete),
+        BTreeSet::new(),
+        "a plain catalogue entry is no common ban"
     );
-    assert!(forbidden_paths(&graph, "unrelated", ieee802154_execution).is_empty());
-}
-
-/// The shared RF owner consumes client contracts, never the chip adapters of
-/// the protocols, including optional, target-specific and transitive normal
-/// dependencies.
-#[test]
-fn radio_systems_do_not_reach_protocol_drivers() {
-    let graph = workspace_dependency_graph();
-    let roles = workspace_roles();
-    let services = roles
-        .iter()
-        .filter(|(_, role)| **role == Role::Service)
-        .map(|(name, _)| name.as_str())
-        .collect::<Vec<_>>();
-    assert!(
-        !services.is_empty(),
-        "the radio system has the service role"
-    );
-    for owner in services {
-        let violations = forbidden_paths(&graph, owner, |name| {
-            roles.get(name) == Some(&Role::ChipAdapter)
-        });
-        assert!(violations.is_empty(), "{owner}: {violations:?}");
-    }
-}
-
-#[test]
-fn radio_system_boundary_rejects_optional_target_and_transitive_driver_paths() {
-    let manifest: toml::Value = toml::from_str(
-        r#"
-[dependencies]
-bluetooth = { package = "bluetooth-driver", version = "1", optional = true }
-client = "1"
-[target.'cfg(target_arch = "riscv32")'.dependencies]
-wifi = { workspace = true }
-[dev-dependencies]
-test-driver = "1"
-[build-dependencies]
-build-driver = "1"
-"#,
-    )
-    .expect("manifest");
-    let workspace: toml::Value =
-        toml::from_str("[dependencies]\nwifi = { package = 'wifi-driver', version = '1' }")
-            .expect("workspace");
-    let graph = BTreeMap::from([
-        ("system".into(), normal_dependencies(&manifest, &workspace)),
-        (
-            "client".into(),
-            BTreeSet::from(["hal".into(), "phy".into()]),
-        ),
-        (
-            "phy".into(),
-            BTreeSet::from(["client".into(), "ieee802154-driver".into()]),
-        ),
-        ("allowed".into(), BTreeSet::from(["hal".into()])),
-    ]);
-    let roles = BTreeMap::from([
-        ("bluetooth-driver", Role::ChipAdapter),
-        ("wifi-driver", Role::ChipAdapter),
-        ("ieee802154-driver", Role::ChipAdapter),
-        ("client", Role::ServiceClient),
-        ("phy", Role::HardwareDriver),
-        ("hal", Role::Hal),
-    ]);
-    let driver = |name: &str| roles.get(name) == Some(&Role::ChipAdapter);
     assert_eq!(
-        forbidden_paths(&graph, "system", driver),
-        [
-            "system -> bluetooth-driver",
-            "system -> client -> phy -> ieee802154-driver",
-            "system -> wifi-driver",
-        ]
+        common_method_bans(&common),
+        BTreeSet::from(["oer_portable_mmio::assume_owned".into()])
     );
-    assert!(forbidden_paths(&graph, "allowed", driver).is_empty());
 }
 
 /// Protocol roles follow the leaf directory, including nested protocols such
-/// as bluetooth/le. Shared radio, network and HIL vocabulary and the bridges
+/// as ieee80211. Shared radio, network and HIL vocabulary and the bridges
 /// between formats are infrastructure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ProtocolRole {
@@ -846,11 +919,6 @@ enum ProtocolRole {
     /// A backend conformance suite under `testing/`: cases and observation
     /// checks over the port, which backends and models run.
     Conformance,
-    /// A testing package under `testing/` that joins a core with a port:
-    /// the installation machine over a real port. It may take the
-    /// installation core; the backends and the model take it as a
-    /// dev-dependency only.
-    CoreTesting,
     Model,
     Runtime,
 }
@@ -872,7 +940,6 @@ fn protocol_role(path: &str) -> Option<ProtocolRole> {
         (Some("contracts"), "port") => return Some(ProtocolRole::Port),
         (Some("contracts"), _) => return Some(ProtocolRole::Contract),
         (Some("testing"), "conformance") => return Some(ProtocolRole::Conformance),
-        (Some("testing"), "installation") => return Some(ProtocolRole::CoreTesting),
         _ => {}
     }
     Some(match leaf {
@@ -907,10 +974,6 @@ enum Role {
     ChipAdapter,
     /// Family policy that sits above the backend with the protocol cores.
     CoreSidePolicy,
-    /// The client contract of a chip service.
-    ServiceClient,
-    /// The one owner of a shared resource for its clients.
-    Service,
     /// Family platform contracts that the HAL implements or names: the
     /// platform port, the interrupt table and the staged layout.
     PlatformContract,
@@ -918,10 +981,8 @@ enum Role {
     Platform,
     /// The chip's side of an image: it may assemble runtimes and backends.
     Composition,
-    /// A product facade over a protocol runtime and its chip backend.
-    Facade,
     /// A family's application entry: for the chip its feature selects, it
-    /// places drivers, services, facades and their tasks for an image.
+    /// places drivers, the composition and their tasks for an image.
     Sdk,
     /// An instrumentation event vocabulary: values, no owner.
     ObservationContract,
@@ -929,7 +990,7 @@ enum Role {
     HilProtocol,
     /// The device-side HIL library: transport, services, lifecycle.
     HilAgent,
-    /// The HIL dictionary beside one facade.
+    /// The dictionary of one HIL service.
     HilBinding,
     /// The HIL agent on a family's application entry: the console, boot
     /// evidence and request hand-over of a test image built on the SDK.
@@ -948,6 +1009,10 @@ enum Role {
     /// `portable/mmio` and `portable/riscv`: volatile register access and
     /// architectural instructions.
     HardwareAccess,
+    /// A host library that only tests build into a product package: what it
+    /// gives is reached through that package's `test-support` feature
+    /// ([`test_support_breaches`]).
+    TestSupport,
     Image,
     Tool,
 }
@@ -957,33 +1022,28 @@ enum Role {
 const ROLES: &[(&str, Role)] = &[
     ("chips/family/facts", Role::Facts),
     ("chips/family/drivers/efuse", Role::Facts),
-    ("chips/family/radio/ieee802154/values", Role::Facts),
     ("chips/esp32s31/knowledge", Role::Facts),
     ("chips/esp32s31/pac", Role::Pac),
     ("chips/esp32s31/hal", Role::Hal),
+    ("chips/family/registers/analog-i2c", Role::Facts),
+    ("chips/family/drivers/receive-list", Role::HardwareDriver),
     ("chips/family/drivers/regi2c", Role::HardwareDriver),
     ("chips/family/boot", Role::HardwareDriver),
     ("chips/family/radio/coex", Role::HardwareDriver),
-    ("chips/family/radio/ieee802154/engine", Role::HardwareDriver),
     ("chips/family/radio/modem-clock", Role::HardwareDriver),
     ("chips/family/radio/power", Role::HardwareDriver),
     ("chips/family/radio/phy", Role::HardwareDriver),
-    ("chips/family/radio/bluetooth/ports", Role::HardwareDriver),
     ("chips/family/drivers/usb-serial-jtag", Role::HardwareDriver),
     ("chips/family/drivers/watchdog", Role::HardwareDriver),
     ("chips/family/drivers/system-timer", Role::HardwareDriver),
     ("chips/family/drivers/pmu", Role::HardwareDriver),
     ("chips/esp32s31/radio/phy", Role::HardwareDriver),
+    ("chips/esp32s31/radio/ieee80211/port", Role::ChipAdapter),
     ("chips/esp32s31/drivers/aes", Role::HardwareDriver),
-    ("chips/esp32s31/radio/bluetooth/backend", Role::ChipAdapter),
-    ("chips/esp32s31/radio/ieee80211/backend", Role::ChipAdapter),
-    ("chips/esp32s31/radio/ieee802154/backend", Role::ChipAdapter),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
     // above the backend with the cores.
     ("chips/family/radio/ieee80211/policy", Role::CoreSidePolicy),
-    ("chips/esp32s31/radio/client", Role::ServiceClient),
-    ("chips/esp32s31/radio/system", Role::Service),
     (
         "chips/family/platform/interrupt-table",
         Role::PlatformContract,
@@ -997,7 +1057,6 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/platform/bootstrap", Role::Image),
     ("chips/esp32s31/platform/layout", Role::Platform),
     ("chips/esp32s31/platform/runtime", Role::Composition),
-    ("chips/esp32s31/radio/ieee80211/station", Role::Facade),
     ("oer", Role::Sdk),
     ("chips/family/app", Role::Sdk),
     ("chips/esp32s31/app", Role::Sdk),
@@ -1005,19 +1064,16 @@ const ROLES: &[(&str, Role)] = &[
     ("protocols/hil/agent", Role::HilAgent),
     ("hil/agent", Role::HilSdkAgent),
     ("hil/images/aes", Role::HilImage),
-    ("hil/images/wifi-station", Role::HilImage),
-    ("hil/images/wifi-access-point", Role::HilImage),
     ("hil/services/aes", Role::HilBinding),
-    ("hil/services/fault", Role::HilBinding),
-    ("hil/services/load", Role::HilBinding),
-    ("hil/services/sdk-station", Role::HilBinding),
-    ("hil/services/wifi-station", Role::HilBinding),
-    ("hil/services/wifi-access-point", Role::HilBinding),
+    ("hil/services/radio-pair", Role::HilBinding),
+    ("hil/services/timer-facts", Role::HilBinding),
     ("hil/scenarios/aes", Role::Tool),
-    ("hil/scenarios/sdk-station", Role::Tool),
-    ("hil/scenarios/wifi-station", Role::Tool),
-    ("hil/scenarios/wifi-load", Role::Tool),
-    ("hil/scenarios/wifi-access-point", Role::Tool),
+    ("hil/scenarios/radio-pair", Role::Tool),
+    ("hil/scenarios/timer-facts", Role::Tool),
+    // The register journal's record, memories and comparison: the HAL's
+    // `test-support` names it for the device models it gives its own and
+    // the radio crates' tests.
+    ("tools/test/journal", Role::TestSupport),
 ];
 
 /// Roles fixed before their package exists, with what creates it. When the
@@ -1075,7 +1131,7 @@ fn role(path: &str) -> Option<Role> {
 fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     use ProtocolRole::{Cipher, Contract, Core, Port, Runtime, Wire};
     let family_driver = to == Role::HardwareDriver && to_path.starts_with("chips/family/");
-    // What a driver, an adapter or a service stands on.
+    // What a driver or an adapter stands on.
     let below_a_driver = matches!(
         to,
         Role::Hal
@@ -1094,8 +1150,6 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::HardwareDriver
             | Role::ChipAdapter
             | Role::CoreSidePolicy
-            | Role::ServiceClient
-            | Role::Service
             | Role::PlatformContract
             | Role::Platform
             | Role::Facts
@@ -1125,7 +1179,8 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             Role::PlatformContract | Role::Facts | Role::Portable | Role::HardwareAccess
         ),
         // The HAL implements the register ports of the family drivers; it
-        // runs no chip driver and no protocol.
+        // runs no chip driver and no protocol. It alone takes test support,
+        // under its `test-support` feature.
         Role::Hal => {
             family_driver
                 || matches!(
@@ -1135,13 +1190,13 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::Facts
                         | Role::Portable
                         | Role::HardwareAccess
+                        | Role::TestSupport
                 )
         }
-        Role::HardwareDriver | Role::ServiceClient => below_a_driver,
-        Role::ChipAdapter => {
-            below_a_driver || matches!(to, Role::ChipAdapter | Role::ServiceClient)
-        }
-        Role::Service => below_a_driver || to == Role::ServiceClient,
+        // Test support records what hooked placements load and store.
+        Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
+        Role::HardwareDriver => below_a_driver,
+        Role::ChipAdapter => below_a_driver || to == Role::ChipAdapter,
         Role::CoreSidePolicy => matches!(
             to,
             Role::Protocol(Wire | Port | Cipher | Contract | Core)
@@ -1164,16 +1219,16 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 )
         }
         Role::Composition => assembled,
-        Role::Facade => assembled || to == Role::Composition,
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
-        Role::Sdk => assembled || matches!(to, Role::Composition | Role::Facade | Role::Sdk),
+        Role::Sdk => assembled || matches!(to, Role::Composition | Role::Sdk),
         Role::HilProtocol => to == Role::Portable,
         Role::HilAgent => matches!(to, Role::HilProtocol | Role::Portable),
-        // It serves the HIL console over the SDK's console and evidence; the
-        // composition writes notes before the console opens, the platform
-        // places the console and names the image, and `oer-portable-riscv` raises the
-        // fault a test requests.
+        // The one agent of probes and images, below the entry: it serves the
+        // HIL console over the console and the records its image hands it;
+        // the composition writes notes before the console opens and names
+        // the records' types, the platform places the console and names the
+        // image, and `oer-portable-riscv` raises the fault a test requests.
         Role::HilSdkAgent => {
             matches!(
                 to,
@@ -1190,18 +1245,18 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             to,
             Role::Protocol(Wire) | Role::SharedVocabulary | Role::Portable
         ),
-        // A binding is a dictionary without a clock: no time crate.
+        // A binding is a dictionary without a clock: the values of time, not
+        // its ports.
         Role::HilBinding => {
             matches!(
                 to,
                 Role::HilProtocol
                     | Role::HilAgent
-                    | Role::Facade
                     | Role::ObservationContract
                     | Role::SharedVocabulary
                     | Role::Protocol(Wire | Port | Runtime)
             ) || (to == Role::Portable
-                && !["portable/time", "portable/time-virtual"].contains(&to_path))
+                && !["portable/clock", "portable/time-virtual"].contains(&to_path))
         }
         // A HIL image is an application of the entry: besides it, only the
         // HIL agent on the entry, the HIL protocol and agent and its
@@ -1227,7 +1282,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
 }
 
 /// Whether a package of `role` keeps the backend rule: no normal path to a
-/// protocol core or runtime. Only a composition and a facade assemble them.
+/// protocol core or runtime. Only a composition assembles them.
 fn keeps_the_backend_rule(role: Role) -> bool {
     matches!(
         role,
@@ -1236,8 +1291,6 @@ fn keeps_the_backend_rule(role: Role) -> bool {
             | Role::Hal
             | Role::HardwareDriver
             | Role::ChipAdapter
-            | Role::ServiceClient
-            | Role::Service
             | Role::PlatformContract
             | Role::Platform
             | Role::ObservationContract
@@ -1323,11 +1376,7 @@ fn every_chip_and_hil_package_has_a_listed_role() {
 
 #[test]
 fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
-    for prefix in [
-        "protocols/ieee802154",
-        "protocols/bluetooth/le",
-        "protocols/example",
-    ] {
+    for prefix in ["protocols/example"] {
         for (directory, protocol) in [
             ("wire", ProtocolRole::Wire),
             ("cipher", ProtocolRole::Cipher),
@@ -1340,7 +1389,6 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
             ("contracts/keys", ProtocolRole::Contract),
             ("contracts/port", ProtocolRole::Port),
             ("testing/conformance", ProtocolRole::Conformance),
-            ("testing/installation", ProtocolRole::CoreTesting),
             ("testing/model", ProtocolRole::Model),
             ("core/upper-mac", ProtocolRole::Core),
             ("core/security/cipher", ProtocolRole::Cipher),
@@ -1352,7 +1400,7 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         assert_eq!(role(&format!("{prefix}/hil")), None);
     }
     assert_eq!(
-        protocol_role("protocols/bluetooth/hci"),
+        protocol_role("protocols/ieee80211/core/datapath"),
         Some(ProtocolRole::Core)
     );
     for path in [
@@ -1383,13 +1431,7 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
             "chips/family/radio/ieee80211/policy",
             Some(Role::CoreSidePolicy),
         ),
-        (
-            "chips/esp32s31/radio/ieee80211/backend",
-            Some(Role::ChipAdapter),
-        ),
-        ("chips/esp32s31/radio/system", Some(Role::Service)),
         ("chips/esp32s31/platform/runtime", Some(Role::Composition)),
-        ("chips/esp32s31/radio/ieee80211/station", Some(Role::Facade)),
         // A new chip package has no role until it is listed, whatever its
         // directory says.
         ("chips/esp32s31/new/driver", None),
@@ -1477,52 +1519,13 @@ build-core = "1"
     );
 }
 
-#[test]
-fn bluetooth_backend_core_edges_have_no_exemption() {
-    let graph = BTreeMap::from([(
-        "oer-chips-esp32s31-radio-bluetooth-backend".into(),
-        BTreeSet::from([
-            "oer-protocols-bluetooth-le-ll".into(),
-            "oer-protocols-bluetooth-hci".into(),
-            "oer-protocols-bluetooth-le-port".into(),
-            "oer-protocols-bluetooth-le-wire".into(),
-        ]),
-    )]);
-    let roles = BTreeMap::from([
-        (
-            "oer-protocols-bluetooth-le-ll".into(),
-            Role::Protocol(ProtocolRole::Core),
-        ),
-        (
-            "oer-protocols-bluetooth-hci".into(),
-            Role::Protocol(ProtocolRole::Core),
-        ),
-        (
-            "oer-protocols-bluetooth-le-port".into(),
-            Role::Protocol(ProtocolRole::Port),
-        ),
-        (
-            "oer-protocols-bluetooth-le-wire".into(),
-            Role::Protocol(ProtocolRole::Wire),
-        ),
-    ]);
-    assert_eq!(
-        backend_core_paths(&graph, &roles, "oer-chips-esp32s31-radio-bluetooth-backend"),
-        [
-            "oer-chips-esp32s31-radio-bluetooth-backend -> oer-protocols-bluetooth-hci",
-            "oer-chips-esp32s31-radio-bluetooth-backend -> oer-protocols-bluetooth-le-ll",
-        ]
-    );
-}
-
 /// The IEEE 802.11 cores above the lower-MAC port.
-const IEEE80211_CORES: [&str; 7] = [
+const IEEE80211_CORES: [&str; 6] = [
     "oer-protocols-ieee80211-core-upper-mac",
     "oer-protocols-ieee80211-core-security-rsn",
     "oer-protocols-ieee80211-core-roles-sta",
     "oer-protocols-ieee80211-core-roles-ap",
     "oer-protocols-ieee80211-core-arbiter",
-    "oer-protocols-ieee80211-core-extensions-esp-now",
     "oer-protocols-ieee80211-runtime",
 ];
 
@@ -1605,10 +1608,11 @@ model = { package = "oer-protocols-ieee80211-core-upper-mac", version = "1" }
     );
 }
 
-/// What the IEEE 802.11 wire formats may not reach: time, which belongs to
-/// the cores and runtimes, and every IEEE 802.11 crate above the formats.
+/// What the IEEE 802.11 wire formats may not reach: the ports of time, which
+/// belong to the runtimes, and every IEEE 802.11 crate above the formats.
+/// The values of time are a codec's.
 fn above_ieee80211_wire(name: &str) -> bool {
-    name == "oer-portable-time"
+    name == "oer-portable-clock"
         || (name.starts_with("oer-protocols-ieee80211-") && name != "oer-protocols-ieee80211-wire")
 }
 
@@ -1629,34 +1633,201 @@ fn workspace_dependency_graph() -> BTreeMap<String, BTreeSet<String>> {
         .collect()
 }
 
-/// The wire crate holds only formats and standard constants: no normal
-/// dependency of it, optional, target-specific or transitive, reaches time
-/// or an IEEE 802.11 crate above it.
+/// Who may make the one busy-wait of a driver: hardware code. The chip's
+/// HAL, drivers and radio crates, the family's drivers and radio crates, the
+/// probes, and virtual time for its counter.
+fn may_settle(path: &str) -> bool {
+    path == "chips/esp32s31/hal"
+        || path.starts_with("chips/esp32s31/drivers/")
+        || path.starts_with("chips/esp32s31/radio/")
+        || path.starts_with("chips/family/drivers/")
+        || path.starts_with("chips/family/radio/")
+        || path.starts_with("hil/probes/")
+        || path == "portable/time-virtual"
+        // A host tool lends a settle counter to the hardware code it runs on
+        // the host (`tools/analysis/vendor-run`); it reaches no image.
+        || role(path) == Some(Role::Tool)
+}
+
+/// The packages whose normal or build dependencies name the settle and may
+/// not.
+fn settling(packages: &BTreeMap<String, toml::Value>, workspace: &toml::Value) -> BTreeSet<String> {
+    packages
+        .iter()
+        .filter(|(path, _)| !may_settle(path))
+        .filter(|(_, manifest)| {
+            ["dependencies", "build-dependencies"].iter().any(|table| {
+                scoped_dependencies(manifest, workspace, table).contains("oer-portable-settle")
+            })
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
+/// No package but hardware code names `portable/settle`, no protocol package
+/// among them.
 #[test]
-fn the_ieee80211_wire_reaches_neither_time_nor_a_crate_above_it() {
+fn only_hardware_code_settles() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let packages = packages(&root);
+    assert!(packages.contains_key("portable/settle"));
+    let violations = settling(&packages, &workspace["workspace"]);
+    assert!(violations.is_empty(), "not hardware code: {violations:?}");
+}
+
+#[test]
+fn the_settle_rule_refuses_a_protocol_and_a_platform_and_takes_a_driver() {
+    let manifest: toml::Value = toml::from_str(
+        r#"
+[dependencies]
+pause = { package = "oer-portable-settle", version = "1", optional = true }
+"#,
+    )
+    .expect("manifest");
+    let workspace: toml::Value = toml::from_str("[dependencies]").expect("workspace");
+    let of = |paths: &[&str]| {
+        let packages = paths
+            .iter()
+            .map(|path| ((*path).to_owned(), manifest.clone()))
+            .collect();
+        settling(&packages, &workspace)
+    };
+    for hardware in [
+        "chips/esp32s31/hal",
+        "chips/esp32s31/drivers/aes",
+        "chips/esp32s31/radio/phy",
+        "chips/family/drivers/watchdog",
+        "chips/family/radio/power",
+        "hil/probes/esp32s31-case-c-sender",
+        "portable/time-virtual",
+        "tools/analysis/vendor-run",
+    ] {
+        assert!(of(&[hardware]).is_empty(), "{hardware}");
+    }
+    for other in [
+        "protocols/ieee80211/wire",
+        "protocols/network/runtime",
+        "protocols/radio/port",
+        "chips/family/platform/executor",
+        "chips/esp32s31/app",
+        "chips/esp32s31/platform/runtime",
+        "portable/memory",
+        "hil/images/aes",
+        "oer",
+    ] {
+        assert_eq!(of(&[other]).len(), 1, "{other}");
+    }
+}
+
+/// What a package that must not wait may not depend on: the ports of time
+/// and the settle. A core takes time as a value and never reads a clock,
+/// waits on a timer or holds the CPU.
+fn waits_by_its_dependencies(name: &str) -> bool {
+    matches!(name, "oer-portable-clock" | "oer-portable-settle")
+}
+
+/// The packages that must not wait whose normal or build dependencies name
+/// the ports of time or the settle, each with what it names.
+fn waiting_dependencies(
+    packages: &BTreeMap<String, toml::Value>,
+    workspace: &toml::Value,
+) -> BTreeSet<Edge> {
+    packages
+        .iter()
+        .filter(|(path, _)| must_not_wait(path))
+        .flat_map(|(path, manifest)| {
+            ["dependencies", "build-dependencies"]
+                .iter()
+                .flat_map(|table| scoped_dependencies(manifest, workspace, table))
+                .filter(|name| waits_by_its_dependencies(name))
+                .map(|name| (path.clone(), name))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// No package that must not wait depends on the ports of time or on the
+/// settle.
+#[test]
+fn a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let packages = packages(&root);
+    for path in ["portable/clock", "portable/settle"] {
+        assert!(packages.contains_key(path), "{path}");
+    }
+    let violations = waiting_dependencies(&packages, &workspace["workspace"]);
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[test]
+fn the_waiting_dependency_rule_refuses_optional_and_build_edges_and_spares_tests_and_runtimes() {
+    let manifest: toml::Value = toml::from_str(
+        r#"
+[dependencies]
+values = { package = "oer-portable-time", version = "1" }
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+clock = { package = "oer-portable-clock", version = "1", optional = true }
+[build-dependencies]
+pause = { package = "oer-portable-settle", version = "1" }
+[dev-dependencies]
+test-clock = { package = "oer-portable-clock", version = "1" }
+"#,
+    )
+    .expect("manifest");
+    let tests_only: toml::Value =
+        toml::from_str("[dev-dependencies]\noer-portable-clock = '1'").expect("dev manifest");
+    let workspace: toml::Value = toml::from_str("[dependencies]").expect("workspace");
+    let packages = BTreeMap::from([
+        (
+            "protocols/ieee80211/core/upper-mac".to_owned(),
+            manifest.clone(),
+        ),
+        ("protocols/network/core".to_owned(), tests_only),
+        ("protocols/network/runtime".to_owned(), manifest.clone()),
+        ("chips/family/drivers/watchdog".to_owned(), manifest),
+    ]);
+    let core = |name: &str| {
+        (
+            "protocols/ieee80211/core/upper-mac".to_owned(),
+            name.to_owned(),
+        )
+    };
+    assert_eq!(
+        waiting_dependencies(&packages, &workspace),
+        BTreeSet::from([core("oer-portable-clock"), core("oer-portable-settle")])
+    );
+}
+
+/// The wire crate holds only formats, standard constants and the values of
+/// time: no normal dependency of it, optional, target-specific or
+/// transitive, reaches the ports of time or an IEEE 802.11 crate above it.
+#[test]
+fn the_ieee80211_wire_reaches_neither_the_clock_nor_a_crate_above_it() {
     let graph = workspace_dependency_graph();
     for name in [
         "oer-protocols-ieee80211-wire",
         "oer-protocols-ieee80211-contracts-port",
-        "oer-portable-time",
+        "oer-portable-clock",
     ] {
         assert!(graph.contains_key(name), "{name} is a workspace package");
     }
     let violations = forbidden_paths(&graph, "oer-protocols-ieee80211-wire", above_ieee80211_wire);
     assert!(
         violations.is_empty(),
-        "wire reaches time or a crate above it: {violations:?}"
+        "wire reaches the clock or a crate above it: {violations:?}"
     );
 }
 
 #[test]
-fn the_ieee80211_wire_rule_rejects_direct_and_transitive_time_and_upper_paths() {
+fn the_ieee80211_wire_rule_rejects_direct_and_transitive_clock_and_upper_paths() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
 format = { package = "oer-portable-wire", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-clock = { package = "oer-portable-time", version = "1", optional = true }
+clock = { package = "oer-portable-clock", version = "1", optional = true }
 [dev-dependencies]
 model = { package = "oer-protocols-ieee80211-testing-model", version = "1" }
 "#,
@@ -1680,13 +1851,14 @@ model = { package = "oer-protocols-ieee80211-testing-model", version = "1" }
     assert_eq!(
         forbidden_paths(&graph, "oer-protocols-ieee80211-wire", above_ieee80211_wire),
         [
-            "oer-protocols-ieee80211-wire -> oer-portable-time",
+            "oer-protocols-ieee80211-wire -> oer-portable-clock",
             "oer-protocols-ieee80211-wire -> oer-portable-wire -> helper -> oer-protocols-ieee80211-contracts-port",
         ]
     );
     let clean = BTreeMap::from([(
         "oer-protocols-ieee80211-wire".into(),
         BTreeSet::from([
+            "oer-portable-time".into(),
             "oer-portable-wire".into(),
             "oer-protocols-radio-regulatory".into(),
         ]),
@@ -1728,25 +1900,29 @@ fn portable_or_radio(path: &str) -> bool {
 }
 
 /// The layer table of `docs/repository-layout.md`: the frame cipher takes
-/// only the wire formats, the security contract and portable support; the
+/// only the wire formats (the IEEE 802 and IEEE 802.11 wires), the security contract and portable support; the
 /// port takes the wire formats, the security contract, portable support and
-/// the radio vocabulary; the conformance suite takes the port, the formats
-/// and portable support; the reference model takes the port, its
+/// the radio vocabulary; the conformance suite takes the port, the formats,
+/// the security contract (the key a run installs) and portable support; the reference model takes the port, its
 /// conformance suite, the formats, the contract and the cipher beside them.
 fn ieee80211_layer_allows(package: &str, name: &str, path: &str) -> bool {
     const CONTRACT: &str = "oer-protocols-ieee80211-contracts-security";
+    const ADDRESSES: &str = "oer-protocols-ieee802-wire";
     match package {
         "oer-protocols-ieee80211-core-security-cipher" => {
-            ["oer-protocols-ieee80211-wire", CONTRACT].contains(&name)
+            ["oer-protocols-ieee80211-wire", ADDRESSES, CONTRACT].contains(&name)
                 || path.starts_with("portable/")
         }
         "oer-protocols-ieee80211-contracts-port" => {
-            ["oer-protocols-ieee80211-wire", CONTRACT].contains(&name) || portable_or_radio(path)
+            ["oer-protocols-ieee80211-wire", ADDRESSES, CONTRACT].contains(&name)
+                || portable_or_radio(path)
         }
         "oer-protocols-ieee80211-testing-conformance" => {
             [
                 "oer-protocols-ieee80211-contracts-port",
                 "oer-protocols-ieee80211-wire",
+                ADDRESSES,
+                CONTRACT,
             ]
             .contains(&name)
                 || path.starts_with("portable/")
@@ -1756,6 +1932,7 @@ fn ieee80211_layer_allows(package: &str, name: &str, path: &str) -> bool {
                 "oer-protocols-ieee80211-contracts-port",
                 "oer-protocols-ieee80211-testing-conformance",
                 "oer-protocols-ieee80211-wire",
+                ADDRESSES,
                 "oer-protocols-ieee80211-core-security-cipher",
                 CONTRACT,
             ]
@@ -1795,6 +1972,10 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
             "protocols/ieee80211/wire".into(),
         ),
         (
+            "oer-protocols-ieee802-wire".into(),
+            "protocols/ieee802/wire".into(),
+        ),
+        (
             "oer-protocols-ieee80211-contracts-port".into(),
             "protocols/ieee80211/contracts/port".into(),
         ),
@@ -1817,6 +1998,7 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
         r#"
 [dependencies]
 format = { package = "oer-protocols-ieee80211-wire", version = "1" }
+addresses = { package = "oer-protocols-ieee802-wire", version = "1" }
 port = { package = "oer-protocols-ieee80211-contracts-port", version = "1" }
 support = { package = "oer-portable-wire", version = "1" }
 aes = "0.8"
@@ -1964,18 +2146,11 @@ fn must_not_wait(path: &str) -> bool {
 /// with their exact marker counts and the change that removes each. The
 /// list only shrinks: a lower count lowers its entry, and a file without
 /// markers leaves it. No new file belongs here.
-const WAITING_DEVIATIONS: &[(&str, usize, &str)] = &[
-    (
-        "protocols/network/core/src/owner.rs",
-        2,
-        "the network owner in the network runtime (phase C): `register_port` takes a `Context`",
-    ),
-    (
-        "protocols/hil/protocol/src/io.rs",
-        1,
-        "the async `write_frame` out of the wire protocol, to the HIL agent's transport; it has no caller in the workspace",
-    ),
-];
+const WAITING_DEVIATIONS: &[(&str, usize, &str)] = &[(
+    "protocols/network/core/src/owner.rs",
+    2,
+    "the pump, the entry and the images, the network owner in the network runtime: `register_port` takes a `Context`",
+)];
 
 /// The identifiers of waiting: an `async` item and the task vocabulary.
 const WAITING: [&str; 5] = ["async", "Future", "Poll", "Waker", "Context"];
@@ -2041,7 +2216,22 @@ type Visit<'v> = dyn FnMut(&Path, Seen<'_>) + 'v;
 /// own directory, inside an inline module to that module's directory. Each
 /// token is shown to `visit` before its group is walked, and each attribute
 /// of a production item before the item.
-fn walk(tokens: TokenStream, directory: &Path, file: &Path, top_level: bool, visit: &mut Visit) {
+/// Where a walked module body is: a file's top, whose `#[path]` is relative
+/// to the file's own directory, or an inline module.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nesting {
+    FileTop,
+    Inline,
+}
+
+fn walk(
+    fs: &dyn FileSystem,
+    tokens: TokenStream,
+    directory: &Path,
+    file: &Path,
+    nesting: Nesting,
+    visit: &mut Visit,
+) {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
     let mut index = 0;
     let mut attributes = Vec::new();
@@ -2069,6 +2259,11 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, top_level: bool, vis
             TokenTree::Ident(word) if word == "mod" => {
                 let test = attributes.iter().any(test_only);
                 let path = attributes.iter().find_map(path_attribute);
+                if !test {
+                    for attribute in &attributes {
+                        visit(file, Seen::Attribute(attribute));
+                    }
+                }
                 attributes.clear();
                 let (Some(TokenTree::Ident(name)), Some(body)) =
                     (tokens.get(index), tokens.get(index + 1))
@@ -2082,25 +2277,28 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, top_level: bool, vis
                 match body {
                     TokenTree::Group(inline) if inline.delimiter() == Delimiter::Brace => {
                         walk(
+                            fs,
                             inline.stream(),
                             &directory.join(name.to_string()),
                             file,
-                            false,
+                            Nesting::Inline,
                             visit,
                         );
                     }
                     _ => {
                         let child = match path {
-                            Some(path) if top_level => {
+                            Some(path) if nesting == Nesting::FileTop => {
                                 file.parent().unwrap_or(directory).join(path)
                             }
                             Some(path) => directory.join(path),
-                            None if directory.join(format!("{name}.rs")).is_file() => {
+                            None if kind(fs, &directory.join(format!("{name}.rs")))
+                                == Some(Kind::File) =>
+                            {
                                 directory.join(format!("{name}.rs"))
                             }
                             None => directory.join(name.to_string()).join("mod.rs"),
                         };
-                        walk_file(&child, visit);
+                        walk_file(fs, &child, visit);
                     }
                 }
                 continue;
@@ -2129,15 +2327,15 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, top_level: bool, vis
         visit(file, Seen::Token(&tokens, index - 1));
         // Item bodies (`impl`, `fn`, blocks) skip their test-only items too.
         if let TokenTree::Group(group) = token {
-            walk(group.stream(), directory, file, false, visit);
+            walk(fs, group.stream(), directory, file, Nesting::Inline, visit);
         }
     }
 }
 
 /// Walk a module file: `lib.rs` and `mod.rs` own their directory; another
 /// file `name.rs` owns `name/`.
-fn walk_file(file: &Path, visit: &mut Visit) {
-    let tokens = std::fs::read_to_string(file)
+fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+    let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
     let (Some(tokens), Some(stem), Some(parent)) = (tokens, file.file_stem(), file.parent()) else {
@@ -2151,20 +2349,20 @@ fn walk_file(file: &Path, visit: &mut Visit) {
     } else {
         parent.join(stem.as_ref())
     };
-    walk(tokens, &directory, file, true, visit);
+    walk(fs, tokens, &directory, file, Nesting::FileTop, visit);
 }
 
 /// Walk a crate root: it owns its directory, whatever its name (a binary's
 /// `src/hardware.rs` declares its modules beside it).
-fn walk_crate_root(file: &Path, visit: &mut Visit) {
-    let tokens = std::fs::read_to_string(file)
+fn walk_crate_root(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+    let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
     let (Some(tokens), Some(parent)) = (tokens, file.parent()) else {
         visit(file, Seen::Unreadable);
         return;
     };
-    walk(tokens, parent, file, true, visit);
+    walk(fs, tokens, parent, file, Nesting::FileTop, visit);
 }
 
 /// The identifiers `marker` accepts in a walk, each with its file; a module
@@ -2210,13 +2408,18 @@ fn markers<'m>(marker: &'m Marker, found: &'m mut Vec<String>) -> impl FnMut(&Pa
 
 /// The identifiers `marker` accepts in the production module `file` and the
 /// modules it reaches.
-fn production_file_markers(file: &Path, marker: &Marker, found: &mut Vec<String>) {
-    walk_file(file, &mut markers(marker, found));
+fn production_file_markers(
+    fs: &dyn FileSystem,
+    file: &Path,
+    marker: &Marker,
+    found: &mut Vec<String>,
+) {
+    walk_file(fs, file, &mut markers(marker, found));
 }
 
 /// The identifiers `marker` accepts from a crate root.
-fn crate_root_markers(file: &Path, marker: &Marker, found: &mut Vec<String>) {
-    walk_crate_root(file, &mut markers(marker, found));
+fn crate_root_markers(fs: &dyn FileSystem, file: &Path, marker: &Marker, found: &mut Vec<String>) {
+    walk_crate_root(fs, file, &mut markers(marker, found));
 }
 
 fn waiting(word: &str) -> bool {
@@ -2234,11 +2437,11 @@ fn protocol_cores_never_wait_outside_their_tests() {
     {
         cores += 1;
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            found.extend(marker_counts(&root, &crate_root, &waiting));
+            found.extend(marker_counts(&Host, &root, &crate_root, &waiting));
         }
     }
     // The rule takes the cores the tree has today, and more as they come.
-    assert!(cores >= 22, "only {cores} packages must not wait");
+    assert!(cores >= 17, "only {cores} packages must not wait");
     let known = WAITING_DEVIATIONS
         .iter()
         .map(|(file, count, _)| (*file, *count))
@@ -2265,7 +2468,7 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
     for other in [
         "protocols/ieee80211/runtime",
         "protocols/network/port",
-        "protocols/bluetooth/le/model",
+        "protocols/example/model",
         "protocols/hil/agent",
         "protocols/ieee80211/testing/conformance",
         "protocols/network/testing/model",
@@ -2279,12 +2482,15 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
 
 #[test]
 fn the_waiting_scan_skips_tests_and_follows_production_modules() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("src");
-    std::fs::create_dir_all(source.join("machine")).expect("module directory");
-    std::fs::write(
-        source.join("lib.rs"),
-        r#"
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("src");
+    fs.create_dir(Path::new(TREE)).expect("tree");
+    fs.create_dir(&source).expect("source directory");
+    fs.create_dir(&source.join("machine"))
+        .expect("module directory");
+    fs.put(
+        &source.join("lib.rs"),
+        br#"
 pub mod machine;
 #[cfg(test)]
 mod tests;
@@ -2297,20 +2503,23 @@ pub const NAME: &str = "async";
 "#,
     )
     .expect("root");
-    std::fs::write(
-        source.join("machine.rs"),
-        "pub struct StaTxContext;\nmod inner { pub async fn wait() {} }\n#[path = \"beside.rs\"]\npub(crate) mod beside;\n#[cfg(test)]\npub mod checks { async fn f() {} }\nimpl StaTxContext {\n    #[cfg(test)]\n    pub(crate) fn fixture() { loop {} }\n    pub fn live(&self) -> Poll { todo!() }\n}\n",
+    fs.put(
+        &source.join("machine.rs"),
+        b"pub struct StaTxContext;\nmod inner { pub async fn wait() {} }\n#[path = \"beside.rs\"]\npub(crate) mod beside;\n#[cfg(test)]\npub mod checks { async fn f() {} }\nimpl StaTxContext {\n    #[cfg(test)]\n    pub(crate) fn fixture() { loop {} }\n    pub fn live(&self) -> Poll { todo!() }\n}\n",
     )
     .expect("module");
-    std::fs::write(source.join("beside.rs"), "pub fn poll_beside() -> Poll {}")
-        .expect("module beside its parent");
-    std::fs::write(
-        source.join("tests.rs"),
-        "fn poll() -> core::task::Poll<()> { core::task::Poll::Pending }",
+    fs.put(
+        &source.join("beside.rs"),
+        b"pub fn poll_beside() -> Poll {}",
+    )
+    .expect("module beside its parent");
+    fs.put(
+        &source.join("tests.rs"),
+        b"fn poll() -> core::task::Poll<()> { core::task::Poll::Pending }",
     )
     .expect("tests");
     let mut found = Vec::new();
-    production_file_markers(&source.join("lib.rs"), &waiting, &mut found);
+    production_file_markers(&fs, &source.join("lib.rs"), &waiting, &mut found);
     assert_eq!(
         found,
         [
@@ -2334,16 +2543,17 @@ struct Member {
 
 /// Whether the package has a binary target: `src/main.rs`, `src/bin/*` or a
 /// `[[bin]]` entry.
-fn has_binary(directory: &Path, manifest: &toml::Value) -> bool {
+fn has_binary(fs: &dyn FileSystem, directory: &Path, manifest: &toml::Value) -> bool {
     let autobins = manifest
         .get("package")
         .and_then(|package| package.get("autobins"))
         .and_then(toml::Value::as_bool)
         != Some(false);
     let automatic = autobins
-        && (directory.join("src/main.rs").is_file()
-            || std::fs::read_dir(directory.join("src/bin"))
-                .is_ok_and(|mut entries| entries.next().is_some()));
+        && (kind(fs, &directory.join("src/main.rs")) == Some(Kind::File)
+            || fs
+                .read_dir(&directory.join("src/bin"))
+                .is_ok_and(|entries| !entries.is_empty()));
     automatic
         || manifest
             .get("bin")
@@ -2360,7 +2570,7 @@ fn workspace_members() -> Vec<Member> {
     packages(&root)
         .into_iter()
         .map(|(path, manifest)| Member {
-            executable: has_binary(&root.join(&path), &manifest),
+            executable: has_binary(&Host, &root.join(&path), &manifest),
             name: manifest
                 .get("package")
                 .and_then(|package| package.get("name"))
@@ -2379,7 +2589,7 @@ fn name_violations(members: &[Member]) -> Vec<String> {
     members
         .iter()
         .filter_map(|member| {
-            let expected = expected_name(&member.path, member.executable);
+            let expected = expected_name(&member.path);
             (member.name != expected).then(|| {
                 format!(
                     "{}: named {}, expected {expected}",
@@ -2402,19 +2612,26 @@ fn every_package_is_named_by_its_path() {
     );
 }
 
-fn member(path: &str, name: &str, executable: bool, dependencies: &[&str]) -> Member {
+/// What a test member builds: an executable or a library.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Built {
+    Executable,
+    Library,
+}
+
+fn member(path: &str, name: &str, built: Built, dependencies: &[&str]) -> Member {
     Member {
         path: path.to_owned(),
         name: name.to_owned(),
-        executable,
+        executable: built == Built::Executable,
         dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
         build_dependencies: BTreeSet::new(),
     }
 }
 
-/// Direct normal uses of external async crates. Transitive dependencies of
-/// the network stack and bt-hci are outside this rule; dev dependencies are
-/// outside `Member::dependencies`.
+/// Direct normal uses of external async crates and of the RustCrypto AES
+/// cipher. Transitive dependencies of the network stack and bt-hci are
+/// outside this rule; dev dependencies are outside `Member::dependencies`.
 fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
     match dependency {
         "embassy-futures" => !matches!(
@@ -2433,11 +2650,10 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         }
         "embassy-time-driver" => path == "chips/family/platform/executor",
         "trouble-host" => path == "portable/embassy/trouble" || image_path(path),
-        "bt-hci" => {
-            path == "protocols/bluetooth/hci"
-                || path == "portable/embassy/trouble"
-                || path.starts_with("tools/")
-        }
+        "bt-hci" => false,
+        // The RustCrypto cipher is a product dependency of the software AES
+        // engine alone; a host tool may take it as its reference.
+        "aes" => path == "portable/aes-software" || role == Role::Tool,
         _ => true,
     }
 }
@@ -2458,11 +2674,7 @@ fn external_crate_violations(members: &[Member]) -> Result<BTreeSet<Edge>, Strin
 }
 
 /// Remaining direct embassy-sync edges and the change that removes them.
-const EXTERNAL_ASYNC_CRATES: &[Deviation] = &[(
-    "protocols/hil/agent",
-    "embassy-sync",
-    "console on owned queues and waiter slots (#848)",
-)];
+const EXTERNAL_ASYNC_CRATES: &[Deviation] = &[];
 
 #[test]
 fn external_embassy_crates_follow_the_role_table() {
@@ -2500,7 +2712,7 @@ embassy-sync = "1"
     let path = "protocols/ieee80211/runtime";
     let runtime = Member {
         dependencies: dependencies.clone(),
-        ..member(path, "oer-protocols-ieee80211-runtime", false, &[])
+        ..member(path, "oer-protocols-ieee80211-runtime", Built::Library, &[])
     };
     assert_eq!(
         external_crate_violations(&[runtime]).expect("runtime role"),
@@ -2519,7 +2731,7 @@ embassy-sync = "1"
         ..member(
             "protocols/ieee80211/core/roles/sta",
             "oer-protocols-ieee80211-core-roles-sta",
-            false,
+            Built::Library,
             &[],
         )
     };
@@ -2544,7 +2756,7 @@ embassy-sync = "1"
 /// What an IEEE 802.11 protocol package never takes as a direct normal
 /// dependency: trace records, transport serialization, HIL and the network
 /// codec. Its owners report to the sink their caller lends a call
-/// (`oer-portable-events`); a facade or an image chooses what an event becomes and how
+/// (`oer-portable-events`); a composition or an image chooses what an event becomes and how
 /// it leaves the device. Network fields reach it only through the bridge
 /// (`protocols/bridges/ieee80211-ethernet`).
 fn ieee80211_foreign_dependency(dependency: &str) -> bool {
@@ -2572,30 +2784,57 @@ fn ieee80211_foreign_edges(members: &[Member]) -> BTreeSet<Edge> {
         .collect()
 }
 
-/// The codecs whose every normal and build dependency is `oer-portable-wire`.
-const STRICT_CODECS: [&str; 2] = ["protocols/ieee80211/wire", "protocols/network/wire"];
+/// The strict codecs, each with its every normal and build dependency: the
+/// IEEE 802 wire stands on `oer-portable-wire`, the two wires that carry its
+/// addresses on both; each may take the values of time, never its ports.
+const STRICT_CODECS: [(&str, &[&str]); 3] = [
+    (
+        "protocols/ieee802/wire",
+        &["oer-portable-time", "oer-portable-wire"],
+    ),
+    (
+        "protocols/ieee80211/wire",
+        &[
+            "oer-portable-time",
+            "oer-portable-wire",
+            "oer-protocols-ieee802-wire",
+        ],
+    ),
+    (
+        "protocols/network/wire",
+        &[
+            "oer-portable-time",
+            "oer-portable-wire",
+            "oer-protocols-ieee802-wire",
+        ],
+    ),
+];
 
-/// A strict codec's dependencies other than `oer-portable-wire`, normal or build,
+/// A strict codec's dependencies other than its own list's, normal or build,
 /// optional or target-specific.
 fn strict_codec_edges(members: &[Member]) -> BTreeSet<Edge> {
-    members
+    STRICT_CODECS
         .iter()
-        .filter(|member| STRICT_CODECS.contains(&member.path.as_str()))
-        .flat_map(|member| {
-            member
-                .dependencies
+        .flat_map(|(path, allowed)| {
+            members
                 .iter()
-                .chain(&member.build_dependencies)
-                .filter(|dependency| *dependency != "oer-portable-wire")
-                .map(|dependency| (member.path.clone(), dependency.clone()))
+                .filter(move |member| member.path == *path)
+                .flat_map(move |member| {
+                    member
+                        .dependencies
+                        .iter()
+                        .chain(&member.build_dependencies)
+                        .filter(|dependency| !allowed.contains(&dependency.as_str()))
+                        .map(|dependency| (member.path.clone(), dependency.clone()))
+                })
         })
         .collect()
 }
 
 #[test]
-fn the_ieee80211_and_network_codecs_depend_on_oer_wire_alone() {
+fn the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone() {
     let members = workspace_members();
-    for path in STRICT_CODECS {
+    for (path, _) in STRICT_CODECS {
         assert!(members.iter().any(|member| member.path == path), "{path}");
     }
     let edges = strict_codec_edges(&members);
@@ -2608,6 +2847,9 @@ fn a_strict_codec_refuses_optional_target_and_build_dependencies() {
         r#"
 [dependencies]
 oer-portable-wire = { path = "../../../portable/wire" }
+oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
+oer-portable-time = { path = "../../../portable/time" }
+clock = { package = "oer-portable-clock", path = "../../../portable/clock", optional = true }
 regulatory = { package = "oer-protocols-radio-regulatory", path = "../../radio/regulatory", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 zeroize = "1"
@@ -2625,20 +2867,48 @@ tempfile = "3"
         ..member(
             "protocols/ieee80211/wire",
             "oer-protocols-ieee80211-wire",
-            false,
+            Built::Library,
             &[],
         )
     };
     let other = member(
         "protocols/ieee80211/core/roles/sta",
         "oer-protocols-ieee80211-core-roles-sta",
-        false,
+        Built::Library,
         &["zeroize"],
     );
     assert_eq!(
         strict_codec_edges(&[codec, other]),
-        ["cc", "oer-protocols-radio-regulatory", "zeroize"]
-            .map(|dependency| ("protocols/ieee80211/wire".to_owned(), dependency.to_owned()))
+        [
+            "cc",
+            "oer-portable-clock",
+            "oer-protocols-radio-regulatory",
+            "zeroize",
+        ]
+        .map(|dependency| ("protocols/ieee80211/wire".to_owned(), dependency.to_owned()))
+        .into()
+    );
+    // The addresses' crate stands below both wires and takes neither.
+    let addresses = member(
+        "protocols/ieee802/wire",
+        "oer-protocols-ieee802-wire",
+        Built::Library,
+        &["oer-portable-wire", "oer-protocols-ieee80211-wire"],
+    );
+    let network = member(
+        "protocols/network/wire",
+        "oer-protocols-network-wire",
+        Built::Library,
+        &[
+            "oer-portable-wire",
+            "oer-protocols-ieee802-wire",
+            "oer-protocols-ieee80211-wire",
+        ],
+    );
+    assert_eq!(
+        strict_codec_edges(&[addresses, network]),
+        ["protocols/ieee802/wire", "protocols/network/wire"]
+            .map(|path| (path.to_owned(), "oer-protocols-ieee80211-wire".to_owned()))
             .into()
     );
 }
@@ -2680,7 +2950,7 @@ fn a_contract_edge_to_a_wire_or_core_is_found_and_portable_support_is_not() {
     let contract = member(
         "protocols/ieee80211/contracts/security",
         "oer-protocols-ieee80211-contracts-security",
-        false,
+        Built::Library,
         &[
             "oer-portable-wire",
             "oer-protocols-ieee80211-wire",
@@ -2743,21 +3013,21 @@ serde = "1"
         ..member(
             "protocols/ieee80211/runtime",
             "oer-protocols-ieee80211-runtime",
-            false,
+            Built::Library,
             &[],
         )
     };
-    let facade = Member {
+    let port = Member {
         dependencies,
         ..member(
-            "chips/esp32s31/radio/ieee80211/station",
-            "oer-chips-esp32s31-radio-ieee80211-station",
-            false,
+            "chips/esp32s31/radio/ieee80211/port",
+            "oer-chips-esp32s31-radio-ieee80211-port",
+            Built::Library,
             &[],
         )
     };
     assert_eq!(
-        ieee80211_foreign_edges(&[runtime, facade]),
+        ieee80211_foreign_edges(&[runtime, port]),
         [
             "oer-protocols-hil-agent",
             "oer-protocols-network-wire",
@@ -2782,16 +3052,12 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ),
         (
             "trouble-host",
-            vec!["portable/embassy/trouble", "hil/probes/esp32s31-radio-root"],
-        ),
-        (
-            "bt-hci",
             vec![
-                "protocols/bluetooth/hci",
                 "portable/embassy/trouble",
-                "tools/lab/fixture-helpers",
+                "hil/probes/esp32s31-peer-overdue",
             ],
         ),
+        ("bt-hci", vec![]),
     ] {
         for path in allowed {
             assert!(
@@ -2801,8 +3067,9 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         }
         for path in [
             "portable/embassy/other",
-            "protocols/bluetooth/le/runtime",
+            "protocols/ieee80211/runtime",
             "chips/esp32s31/hal",
+            "tools/lab/fixture-helpers",
         ] {
             assert!(
                 !external_crate_allowed(path, role(path).unwrap(), dependency),
@@ -2810,21 +3077,47 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             );
         }
     }
+    // The RustCrypto AES cipher: the software engine and host tools take it;
+    // the cipher, the cores, the drivers and the HIL services that carried a
+    // software block take the engine's crate instead.
+    for path in [
+        "portable/aes-software",
+        "hil/scenarios/aes",
+        "tools/lab/fixture-helpers",
+    ] {
+        assert!(
+            external_crate_allowed(path, role(path).unwrap(), "aes"),
+            "{path} -> aes"
+        );
+    }
+    for path in [
+        "protocols/ieee80211/core/security/cipher",
+        "protocols/ieee80211/core/security/rsn",
+        "protocols/ieee80211/core/roles/ap",
+        "chips/esp32s31/drivers/aes",
+        "hil/services/aes",
+        "hil/probes/esp32s31-case-c-sender",
+        "portable/crypto",
+    ] {
+        assert!(
+            !external_crate_allowed(path, role(path).unwrap(), "aes"),
+            "{path} -> aes"
+        );
+    }
     for (path, allowed) in [
-        ("protocols/bluetooth/le/wire", false),
+        ("protocols/ieee80211/wire", false),
         ("protocols/ieee80211/core/security/cipher", false),
-        ("protocols/bluetooth/le/controller", false),
+        ("protocols/ieee80211/core/upper-mac", false),
         ("chips/family/radio/ieee80211/policy", false),
         ("chips/family/facts", false),
         ("chips/esp32s31/pac", false),
         ("chips/esp32s31/hal", false),
-        ("protocols/bluetooth/le/runtime", true),
-        ("protocols/bluetooth/le/port", true),
-        ("protocols/bluetooth/le/model", true),
+        ("protocols/ieee80211/runtime", true),
+        ("protocols/ieee80211/contracts/port", true),
+        ("protocols/network/testing/model", true),
         ("portable/cooperate", true),
         ("portable/embassy/net", true),
-        ("chips/esp32s31/radio/bluetooth/backend", true),
-        ("hil/probes/esp32s31-radio-root", true),
+        ("hil/probes/esp32s31-peer-overdue", true),
         ("tools/lab/fixture-helpers", true),
     ] {
         assert_eq!(
@@ -2841,19 +3134,26 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
 
 /// Token paths, including a grouped `use bt_hci::{controller::...}`.
 /// Comments and strings do not count as uses of the async Controller API.
-fn bt_hci_controller(tokens: TokenStream, in_bt_hci: bool) -> bool {
+/// Where a token group stands: inside a `bt_hci::{…}` path, or elsewhere.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BtHci {
+    Inside,
+    Elsewhere,
+}
+
+fn bt_hci_controller(tokens: TokenStream, at: BtHci) -> bool {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
-    (in_bt_hci
+    (at == BtHci::Inside
         && tokens.iter().any(|token| matches!(token, TokenTree::Ident(name) if name == "controller")))
         || tokens.iter().any(|token| {
-            matches!(token, TokenTree::Group(group) if bt_hci_controller(group.stream(), false))
+            matches!(token, TokenTree::Group(group) if bt_hci_controller(group.stream(), BtHci::Elsewhere))
         })
         || tokens.windows(4).any(|path| match path {
             [TokenTree::Ident(name), TokenTree::Punct(first), TokenTree::Punct(second), next]
                 if name == "bt_hci" && first.as_char() == ':' && second.as_char() == ':' => {
                 match next {
                     TokenTree::Ident(name) => name == "controller",
-                    TokenTree::Group(group) => bt_hci_controller(group.stream(), true),
+                    TokenTree::Group(group) => bt_hci_controller(group.stream(), BtHci::Inside),
                     _ => false,
                 }
             }
@@ -2876,7 +3176,7 @@ fn bt_hci_controller_sources(directory: &Path, found: &mut Vec<PathBuf>) -> Resu
             let tokens = source
                 .parse::<TokenStream>()
                 .map_err(|error| format!("{} does not tokenize: {error}", path.display()))?;
-            if bt_hci_controller(tokens, false) {
+            if bt_hci_controller(tokens, BtHci::Elsewhere) {
                 found.push(path);
             }
         }
@@ -2900,7 +3200,7 @@ fn bt_hci_controller_scan_checks_paths_and_grouped_imports_not_comments_or_strin
         "mod nested { use bt_hci::controller; }",
     ] {
         assert!(
-            bt_hci_controller(source.parse().unwrap(), false),
+            bt_hci_controller(source.parse().unwrap(), BtHci::Elsewhere),
             "{source}"
         );
     }
@@ -2911,7 +3211,7 @@ fn bt_hci_controller_scan_checks_paths_and_grouped_imports_not_comments_or_strin
         "mod controller {} use crate::controller::Command;",
     ] {
         assert!(
-            !bt_hci_controller(source.parse().unwrap(), false),
+            !bt_hci_controller(source.parse().unwrap(), BtHci::Elsewhere),
             "{source}"
         );
     }
@@ -2923,21 +3223,46 @@ fn the_name_rule_tells_libraries_from_programs_by_their_binary_targets() {
         member(
             "protocols/ieee80211/wire",
             "oer-protocols-ieee80211-wire",
-            false,
+            Built::Library,
             &[],
         ),
-        member("protocols/ieee80211/core/roles/sta", "oer-sta", false, &[]),
+        member(
+            "protocols/ieee80211/core/roles/sta",
+            "oer-sta",
+            Built::Library,
+            &[],
+        ),
         member(
             "hil/probes/esp32s31-boot-smoke",
             "oer-hil-probes-esp32s31-boot-smoke",
-            true,
+            Built::Executable,
             &[],
         ),
-        member("examples/example", "oer-apps-example", true, &[]),
-        member("tools/image/build", "oer-tools-image-build", false, &[]),
-        member("tools/image/cli", "oer-tools-image-cli", true, &[]),
-        member("tools/image/bundle", "oer-tool-image-bundle", false, &[]),
-        member("tools/pins", "oer-pins", true, &[]),
+        member(
+            "examples/example",
+            "oer-apps-example",
+            Built::Executable,
+            &[],
+        ),
+        member(
+            "tools/image/build",
+            "oer-tools-image-build",
+            Built::Library,
+            &[],
+        ),
+        member(
+            "tools/image/cli",
+            "oer-tools-image-cli",
+            Built::Executable,
+            &[],
+        ),
+        member(
+            "tools/image/bundle",
+            "oer-tool-image-bundle",
+            Built::Library,
+            &[],
+        ),
+        member("tools/pins", "oer-pins", Built::Executable, &[]),
     ];
     assert_eq!(
         name_violations(&members),
@@ -2952,16 +3277,15 @@ fn the_name_rule_tells_libraries_from_programs_by_their_binary_targets() {
 
 #[test]
 fn a_binary_target_is_found_by_auto_discovery_and_by_manifest_entries() {
-    let directory = tempfile::tempdir().expect("temporary directory");
+    let fs = Memory::new();
     let package = |name: &str, files: &[&str], extra: &str| {
-        let path = directory.path().join(name);
+        let path = Path::new(TREE).join(name);
         for file in files {
-            std::fs::create_dir_all(path.join(file).parent().expect("parent")).expect("directory");
-            std::fs::write(path.join(file), "").expect("file");
+            fs.put(&path.join(file), b"").expect("file");
         }
         let manifest: toml::Value =
             toml::from_str(&format!("[package]\nname = \"{name}\"\n{extra}")).expect("manifest");
-        has_binary(&path, &manifest)
+        has_binary(&fs, &path, &manifest)
     };
     assert!(!package("lib", &["src/lib.rs"], ""));
     assert!(package("main", &["src/lib.rs", "src/main.rs"], ""));
@@ -3053,6 +3377,14 @@ fn portable_reaches_a_protocol_or_a_chip(from: &Member, to: &Member) -> bool {
         && ((!embassy && to.path.starts_with("protocols/")) || to.path.starts_with("chips/"))
 }
 
+/// A package that is no host tool depends on no host tool (role `Tool`,
+/// `hil/scenarios/*` among them) through a normal dependency: so what a host
+/// tool takes, test support and a dependency's `test-support` among it,
+/// reaches no image and no library build of a product package.
+fn product_reaches_a_tool(from: &Member, to: &Member) -> bool {
+    role(&to.path) == Some(Role::Tool) && role(&from.path) != Some(Role::Tool)
+}
+
 /// Nothing depends on an image or on a program of `tools/` (a package with a
 /// binary target) through a normal dependency.
 const NO_EDGE_ON_AN_IMAGE_OR_PROGRAM: &[Deviation] = &[];
@@ -3064,6 +3396,45 @@ const FAMILY_BELOW_THE_CHIPS: &[Deviation] = &[];
 /// `portable` depends on no protocol and no chip; `portable/embassy` alone
 /// adapts protocol boundaries.
 const PORTABLE_BELOW_THE_PROTOCOLS: &[Deviation] = &[];
+
+#[test]
+fn no_product_package_reaches_a_host_tool() {
+    let found = forbidden_edges(&workspace_members(), product_reaches_a_tool);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
+    let member = |path: &str, dependencies: &[&str]| Member {
+        path: path.to_owned(),
+        name: path.to_owned(),
+        executable: false,
+        dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
+        build_dependencies: BTreeSet::new(),
+    };
+    let tool = "tools/analysis/vendor-run";
+    let members = [
+        member(tool, &["tools/test/journal", "tools/analysis/elf"]),
+        member("tools/analysis/elf", &[]),
+        member("hil/scenarios/aes", &["tools/analysis/elf"]),
+        member("chips/esp32s31/hal", &["tools/test/journal", tool]),
+        member("portable/time", &["tools/analysis/elf"]),
+        member("tools/test/journal", &["tools/analysis/elf"]),
+        member("examples/wifi-station", &["hil/scenarios/aes"]),
+    ];
+    assert_eq!(
+        forbidden_edges(&members, product_reaches_a_tool),
+        BTreeSet::from(
+            [
+                ("chips/esp32s31/hal", tool),
+                ("portable/time", "tools/analysis/elf"),
+                ("tools/test/journal", "tools/analysis/elf"),
+                ("examples/wifi-station", "hil/scenarios/aes"),
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
+}
 
 #[test]
 fn no_normal_edge_reaches_an_image_or_a_program() {
@@ -3100,7 +3471,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
         member(
             "chips/family/drivers/regi2c",
             "oer-chips-family-drivers-regi2c",
-            false,
+            Built::Library,
             &[],
         ),
         Member {
@@ -3109,7 +3480,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
 [dependencies]
 hal = { package = "oer-chips-esp32s31-hal", version = "1", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-app = { package = "oer-hil-probes-esp32s31-radio-root", version = "1" }
+app = { package = "oer-hil-probes-esp32s31-peer-overdue", version = "1" }
 [dev-dependencies]
 tool = { package = "oer-tool-pins", version = "1" }
 "#,
@@ -3117,35 +3488,45 @@ tool = { package = "oer-tool-pins", version = "1" }
             ..member(
                 "chips/family/platform/executor",
                 "oer-chips-family-platform-executor",
-                false,
+                Built::Library,
                 &[],
             )
         },
-        member("chips/esp32s31/hal", "oer-chips-esp32s31-hal", false, &[]),
         member(
-            "hil/probes/esp32s31-radio-root",
-            "oer-hil-probes-esp32s31-radio-root",
-            true,
+            "chips/esp32s31/hal",
+            "oer-chips-esp32s31-hal",
+            Built::Library,
             &[],
         ),
-        member("tools/pins", "oer-tool-pins", true, &[]),
-        member("tools/image/build", "oer-tools-image-build", false, &[]),
+        member(
+            "hil/probes/esp32s31-peer-overdue",
+            "oer-hil-probes-esp32s31-peer-overdue",
+            Built::Executable,
+            &[],
+        ),
+        member("tools/pins", "oer-tool-pins", Built::Executable, &[]),
+        member(
+            "tools/image/build",
+            "oer-tools-image-build",
+            Built::Library,
+            &[],
+        ),
         member(
             "tools/image/checks",
             "oer-tools-image-checks",
-            false,
+            Built::Library,
             &["oer-tool-pins", "oer-tools-image-build"],
         ),
         member(
             "portable/time",
             "oer-portable-time",
-            false,
+            Built::Library,
             &["oer-protocols-ieee80211-wire", "oer-chips-esp32s31-hal"],
         ),
         member(
             "protocols/ieee80211/wire",
             "oer-protocols-ieee80211-wire",
-            false,
+            Built::Library,
             &[],
         ),
     ];
@@ -3155,7 +3536,7 @@ tool = { package = "oer-tool-pins", version = "1" }
         BTreeSet::from([
             edge(
                 "chips/family/platform/executor",
-                "hil/probes/esp32s31-radio-root"
+                "hil/probes/esp32s31-peer-overdue"
             ),
             edge("tools/image/checks", "tools/pins"),
         ])
@@ -3196,24 +3577,34 @@ hal = { package = "oer-chips-esp32s31-hal", version = "1" }
             ..member(
                 "chips/family/platform/runtime",
                 "oer-chips-family-platform-runtime",
-                false,
+                Built::Library,
                 &[],
             )
         },
         member(
             "chips/family/platform/port",
             "oer-chips-family-platform-port",
-            false,
+            Built::Library,
             &[],
         ),
-        member("chips/family/facts", "oer-chips-family-facts", false, &[]),
+        member(
+            "chips/family/facts",
+            "oer-chips-family-facts",
+            Built::Library,
+            &[],
+        ),
         member(
             "chips/esp32s31/platform/layout",
             "oer-chips-esp32s31-platform-layout",
-            false,
+            Built::Library,
             &[],
         ),
-        member("chips/esp32s31/hal", "oer-chips-esp32s31-hal", false, &[]),
+        member(
+            "chips/esp32s31/hal",
+            "oer-chips-esp32s31-hal",
+            Built::Library,
+            &[],
+        ),
     ];
     assert!(forbidden_edges(&members, family_reaches_a_chip).is_empty());
     assert_eq!(
@@ -3249,29 +3640,381 @@ fn outside_its_role(from: &Member, to: &Member) -> bool {
 }
 
 /// Direct normal edges against [`role_allows`], with what removes each.
-const OUTSIDE_THE_ROLES: &[Deviation] = &[
-    (
-        "chips/esp32s31/hal",
-        "protocols/radio/coex",
-        "radio/coex merges into the HAL (#848)",
-    ),
-    (
-        "chips/esp32s31/radio/ieee802154/backend",
-        "portable/mmio",
-        "IEEE 802.15.4 lifecycle out of the HAL (#848)",
-    ),
-    (
-        "chips/esp32s31/pac",
-        "chips/family/drivers/regi2c",
-        "analog-I2C model types out of the family driver (#848)",
-    ),
-];
+const OUTSIDE_THE_ROLES: &[Deviation] = &[(
+    "chips/esp32s31/hal",
+    "protocols/radio/coex",
+    "the port in the radio's task; receive: radio/coex merges into the HAL",
+)];
 
 #[test]
 fn every_chip_and_hil_package_depends_only_on_what_its_role_allows() {
     let found = forbidden_edges(&workspace_members(), outside_its_role);
     let differences = deviation_differences(&found, OUTSIDE_THE_ROLES);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// The feature through which a package gives its tests' support to the
+/// tests of the packages above it.
+const TEST_SUPPORT: &str = "test-support";
+
+/// A manifest's normal and build dependency entries, target-specific ones
+/// included: `(alias, package, entry)`, an inherited entry read from the
+/// workspace with the member's own keys over it.
+fn dependency_entries(
+    manifest: &toml::Value,
+    workspace: &toml::Value,
+) -> Vec<(String, String, toml::Table)> {
+    let targets = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|targets| targets.values());
+    core::iter::once(manifest)
+        .chain(targets)
+        .flat_map(|scope| {
+            ["dependencies", "build-dependencies"]
+                .into_iter()
+                .filter_map(move |table| scope.get(table).and_then(toml::Value::as_table))
+        })
+        .flat_map(|dependencies| dependencies.iter())
+        .map(|(alias, spec)| {
+            let own = spec.as_table().cloned().unwrap_or_default();
+            let mut entry = if own.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                workspace
+                    .get("dependencies")
+                    .and_then(|dependencies| dependencies.get(alias))
+                    .and_then(toml::Value::as_table)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                toml::Table::new()
+            };
+            for (key, value) in own {
+                match (key.as_str(), entry.get_mut("features"), &value) {
+                    ("features", Some(toml::Value::Array(features)), toml::Value::Array(more)) => {
+                        features.extend(more.iter().cloned());
+                    }
+                    _ => {
+                        entry.insert(key, value);
+                    }
+                }
+            }
+            let package = entry
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(alias)
+                .to_owned();
+            (alias.clone(), package, entry)
+        })
+        .collect()
+}
+
+/// Whether the feature value `entry` names the dependency `alias`: enables it
+/// (`dep:alias`, `alias`) or one of its features (`alias/f`, `alias?/f`).
+fn feature_names_dependency(entry: &str, alias: &str) -> bool {
+    entry == alias
+        || entry.strip_prefix("dep:") == Some(alias)
+        || entry
+            .split_once('/')
+            .is_some_and(|(name, _)| name.strip_suffix('?').unwrap_or(name) == alias)
+}
+
+/// Whether the feature value `entry` enables a dependency's `test-support`.
+fn feature_enables_test_support(entry: &str) -> bool {
+    entry
+        .split_once('/')
+        .is_some_and(|(_, feature)| feature == TEST_SUPPORT)
+}
+
+/// What the package at `path` breaks of the test-support rules:
+/// - only the HAL has a normal edge to a [`Role::TestSupport`] package; the
+///   edge is optional, and only the HAL's own `test-support` feature names
+///   it, as `dep:`;
+/// - outside the host tools and the test-support packages, a dependency's
+///   `test-support` is enabled only by a dev-dependency or by the package's
+///   own `test-support` feature, and `default` does not contain it, so no
+///   image or library build of a product package reaches test support. A
+///   host tool (`tools/registers/model-rendered`'s build-dependency is the
+///   one today) and a test-support package (`tools/test/journal` takes
+///   `portable/mmio`'s) are built for the host alone.
+fn test_support_breaches(
+    path: &str,
+    manifest: &toml::Value,
+    workspace: &toml::Value,
+    role_of_package: impl Fn(&str) -> Option<Role>,
+) -> Vec<String> {
+    let features = manifest
+        .get("features")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default();
+    let feature_entries = |name: &str| -> Vec<String> {
+        features
+            .get(name)
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut breaches = Vec::new();
+    let entries = dependency_entries(manifest, workspace);
+    for (alias, package, entry) in &entries {
+        // A host tool reaches no image: it takes test support as a normal
+        // dependency (`tools/analysis/vendor-run` runs the HAL's models).
+        if role_of_package(package) != Some(Role::TestSupport) || role(path) == Some(Role::Tool) {
+            continue;
+        }
+        if role(path) != Some(Role::Hal) {
+            breaches.push(format!("{path}: only the HAL takes {alias}"));
+        }
+        if entry.get("optional").and_then(toml::Value::as_bool) != Some(true) {
+            breaches.push(format!("{path}: {alias} is not optional"));
+        }
+        for (name, _) in &features {
+            let names = feature_entries(name)
+                .iter()
+                .any(|value| feature_names_dependency(value, alias));
+            if names && name != TEST_SUPPORT {
+                breaches.push(format!("{path}: feature {name} names {alias}"));
+            }
+        }
+        if !feature_entries(TEST_SUPPORT).contains(&format!("dep:{alias}")) {
+            breaches.push(format!("{path}: {TEST_SUPPORT} does not name dep:{alias}"));
+        }
+    }
+    if matches!(role(path), Some(Role::Tool | Role::TestSupport)) {
+        return breaches;
+    }
+    for (alias, _, entry) in &entries {
+        let enables = entry
+            .get("features")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|feature| feature.as_str() == Some(TEST_SUPPORT));
+        if enables {
+            breaches.push(format!("{path}: {alias} is taken with {TEST_SUPPORT}"));
+        }
+    }
+    for (name, _) in &features {
+        let values = feature_entries(name);
+        if name != TEST_SUPPORT {
+            for value in values
+                .iter()
+                .filter(|value| feature_enables_test_support(value))
+            {
+                breaches.push(format!("{path}: feature {name} enables {value}"));
+            }
+        }
+        if name == "default" && values.iter().any(|value| value == TEST_SUPPORT) {
+            breaches.push(format!("{path}: default contains {TEST_SUPPORT}"));
+        }
+    }
+    breaches
+}
+
+/// The packages of the workspace by name, each with its role.
+fn role_by_package(root: &Path) -> BTreeMap<String, Role> {
+    packages(root)
+        .into_iter()
+        .filter_map(|(path, manifest)| {
+            let name = manifest
+                .get("package")
+                .and_then(|package| package.get("name"))
+                .and_then(toml::Value::as_str)?
+                .to_owned();
+            Some((name, role(&path)?))
+        })
+        .collect()
+}
+
+#[test]
+fn test_support_is_reached_only_by_tests() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"))
+        .get("workspace")
+        .cloned()
+        .unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
+    let roles = role_by_package(&root);
+    let breaches: Vec<String> = packages(&root)
+        .iter()
+        .flat_map(|(path, manifest)| {
+            test_support_breaches(path, manifest, &workspace, |name| roles.get(name).copied())
+        })
+        .collect();
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn only_the_hal_takes_test_support() {
+    let journal = "tools/test/journal";
+    assert_eq!(role(journal), Some(Role::TestSupport));
+    assert!(role_allows(Role::Hal, Role::TestSupport, journal));
+    for from in [
+        Role::Facts,
+        Role::Pac,
+        Role::HardwareDriver,
+        Role::ChipAdapter,
+        Role::CoreSidePolicy,
+        Role::PlatformContract,
+        Role::Platform,
+        Role::Composition,
+        Role::Sdk,
+        Role::ObservationContract,
+        Role::HilProtocol,
+        Role::HilAgent,
+        Role::HilBinding,
+        Role::HilSdkAgent,
+        Role::HilImage,
+        Role::Bridge,
+        Role::TestSupport,
+    ] {
+        assert!(!role_allows(from, Role::TestSupport, journal), "{from:?}");
+    }
+    assert!(role_allows(
+        Role::TestSupport,
+        Role::HardwareAccess,
+        "portable/mmio"
+    ));
+    assert!(!role_allows(
+        Role::TestSupport,
+        Role::Hal,
+        "chips/esp32s31/hal"
+    ));
+}
+
+#[test]
+fn a_test_support_edge_or_feature_outside_tests_is_refused() {
+    let workspace = toml::Value::Table(toml::Table::new());
+    let role_of = |name: &str| (name == "support").then_some(Role::TestSupport);
+    let hal = "chips/esp32s31/hal";
+    let breaches = |path: &str, source: &str| {
+        let manifest: toml::Value = toml::from_str(source).expect("manifest");
+        test_support_breaches(path, &manifest, &workspace, role_of)
+    };
+    let kept = r#"
+[features]
+test-support = ["dep:support", "below/test-support"]
+[dependencies]
+support = { path = "s", optional = true }
+below = { path = "b" }
+[dev-dependencies]
+below = { path = "b", features = ["test-support"] }
+"#;
+    assert!(breaches(hal, kept).is_empty());
+    assert_eq!(
+        breaches("chips/esp32s31/radio/phy", kept),
+        ["chips/esp32s31/radio/phy: only the HAL takes support"]
+    );
+    // A host tool takes test support as a normal dependency, with a
+    // dependency's test-support; a package that is not one may not.
+    let tool = r#"
+[dependencies]
+support = { path = "s" }
+below = { path = "b", features = ["test-support"] }
+"#;
+    assert!(breaches("tools/analysis/vendor-run", tool).is_empty());
+    assert_eq!(
+        breaches("chips/esp32s31/radio/phy", tool),
+        [
+            "chips/esp32s31/radio/phy: only the HAL takes support",
+            "chips/esp32s31/radio/phy: support is not optional",
+            "chips/esp32s31/radio/phy: test-support does not name dep:support",
+            "chips/esp32s31/radio/phy: below is taken with test-support",
+        ]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[features]
+test-support = []
+[dependencies]
+support = { path = "s" }
+"#
+        ),
+        [
+            "chips/esp32s31/hal: support is not optional",
+            "chips/esp32s31/hal: test-support does not name dep:support"
+        ]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[features]
+test-support = ["dep:support"]
+journal = ["support?/record"]
+[dependencies]
+support = { path = "s", optional = true }
+"#
+        ),
+        ["chips/esp32s31/hal: feature journal names support"]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[target.'cfg(not(target_os = "none"))'.dependencies]
+below = { path = "b", features = ["test-support"] }
+"#
+        ),
+        ["chips/esp32s31/hal: below is taken with test-support"]
+    );
+    assert_eq!(
+        breaches(
+            hal,
+            r#"
+[features]
+default = ["test-support"]
+host = ["below/test-support"]
+test-support = []
+[dependencies]
+below = { path = "b" }
+"#
+        ),
+        [
+            "chips/esp32s31/hal: default contains test-support",
+            "chips/esp32s31/hal: feature host enables below/test-support"
+        ]
+    );
+    let inherited = toml::Value::Table(
+        toml::from_str(r#"dependencies = { below = { path = "b", features = ["test-support"] } }"#)
+            .expect("workspace"),
+    );
+    let manifest: toml::Value =
+        toml::from_str("[build-dependencies]\nbelow = { workspace = true }").expect("manifest");
+    assert_eq!(
+        test_support_breaches(hal, &manifest, &inherited, role_of),
+        ["chips/esp32s31/hal: below is taken with test-support"]
+    );
+    // A host tool and a test-support package take a dependency's
+    // test-support; a product package with the same entry does not.
+    let takes = r#"
+[dependencies]
+below = { path = "b", features = ["test-support"] }
+"#;
+    assert!(
+        breaches(
+            "tools/image/x",
+            r#"
+[build-dependencies]
+below = { path = "b", features = ["test-support"] }
+"#
+        )
+        .is_empty()
+    );
+    assert!(breaches("tools/test/journal", takes).is_empty());
+    assert_eq!(
+        breaches(hal, takes),
+        ["chips/esp32s31/hal: below is taken with test-support"]
+    );
+    assert_eq!(
+        breaches("portable/mmio", takes),
+        ["portable/mmio: below is taken with test-support"]
+    );
 }
 
 /// A role's allowed and forbidden direct dependencies: `(dependency role,
@@ -3303,7 +4046,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Portable, "portable/memory", true),
             (Role::Hal, "chips/esp32s31/hal", false),
             (Role::HardwareDriver, "chips/family/drivers/regi2c", false),
-            (PROTOCOL_PORT, "protocols/ieee802154/port", false),
+            (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
         ],
     );
     assert_role_cases(
@@ -3337,10 +4080,9 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
             (Role::HardwareDriver, "chips/esp32s31/radio/phy", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
-            (Role::Service, "chips/esp32s31/radio/system", false),
             (Role::Platform, "chips/family/platform/runtime", false),
             (Role::SharedVocabulary, "protocols/radio/coex", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -3375,46 +4117,18 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Pac, "chips/esp32s31/pac", false),
         (Role::HardwareAccess, "portable/mmio", false),
         (Role::Platform, "chips/family/platform/runtime", false),
-        (Role::Service, "chips/esp32s31/radio/system", false),
         (Role::Composition, "chips/esp32s31/platform/runtime", false),
-        (
-            Role::Facade,
-            "chips/esp32s31/radio/ieee80211/station",
-            false,
-        ),
         (Role::HilAgent, "protocols/hil/agent", false),
     ];
-    for from in [
-        Role::HardwareDriver,
-        Role::ChipAdapter,
-        Role::ServiceClient,
-        Role::Service,
-    ] {
+    for from in [Role::HardwareDriver, Role::ChipAdapter] {
         for (to, path, allowed) in below {
             assert_eq!(role_allows(from, to, path), allowed, "{from:?} -> {path}");
         }
     }
-    for (from, allowed) in [
-        (Role::HardwareDriver, false),
-        (Role::ChipAdapter, true),
-        (Role::ServiceClient, false),
-        (Role::Service, true),
-    ] {
-        assert_eq!(
-            role_allows(from, Role::ServiceClient, "chips/esp32s31/radio/client"),
-            allowed,
-            "{from:?}"
-        );
-    }
     assert!(role_allows(
         Role::ChipAdapter,
         Role::ChipAdapter,
-        "chips/esp32s31/radio/ieee80211/backend"
-    ));
-    assert!(!role_allows(
-        Role::Service,
-        Role::ChipAdapter,
-        "chips/esp32s31/radio/ieee80211/backend"
+        "chips/esp32s31/radio/ieee80211/port"
     ));
 }
 
@@ -3437,7 +4151,7 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
             (Role::Hal, "chips/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -3446,46 +4160,31 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
 }
 
 #[test]
-fn only_a_composition_and_a_facade_assemble_runtimes_and_backends() {
-    for from in [Role::Composition, Role::Facade] {
-        assert_role_cases(
-            from,
-            &[
-                (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
-                (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
-                (
-                    Role::ChipAdapter,
-                    "chips/esp32s31/radio/ieee80211/backend",
-                    true,
-                ),
-                (Role::Service, "chips/esp32s31/radio/system", true),
-                (Role::Platform, "chips/family/platform/executor", true),
-                (Role::Pac, "chips/esp32s31/pac", false),
-                (Role::HilAgent, "protocols/hil/agent", false),
-                (Role::HilImage, "hil/images/aes", false),
-                (Role::Image, "hil/probes/esp32s31-radio-root", false),
-            ],
-        );
-        assert!(!keeps_the_backend_rule(from), "{from:?}");
-    }
-    assert!(role_allows(
-        Role::Facade,
+fn only_a_composition_assembles_runtimes_and_backends() {
+    assert_role_cases(
         Role::Composition,
-        "chips/esp32s31/platform/runtime"
-    ));
-    assert!(!role_allows(
-        Role::Composition,
-        Role::Facade,
-        "chips/esp32s31/radio/ieee80211/station"
-    ));
+        &[
+            (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
+            (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
+            (
+                Role::ChipAdapter,
+                "chips/esp32s31/radio/ieee80211/port",
+                true,
+            ),
+            (Role::Platform, "chips/family/platform/executor", true),
+            (Role::Pac, "chips/esp32s31/pac", false),
+            (Role::HilAgent, "protocols/hil/agent", false),
+            (Role::HilImage, "hil/images/aes", false),
+            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
+        ],
+    );
+    assert!(!keeps_the_backend_rule(Role::Composition));
     for keeps in [
         Role::Facts,
         Role::Pac,
         Role::Hal,
         Role::HardwareDriver,
         Role::ChipAdapter,
-        Role::ServiceClient,
-        Role::Service,
         Role::PlatformContract,
         Role::Platform,
         Role::ObservationContract,
@@ -3497,14 +4196,14 @@ fn only_a_composition_and_a_facade_assemble_runtimes_and_backends() {
     let roles = BTreeMap::from([
         ("adapter".into(), Role::ChipAdapter),
         ("driver".into(), Role::HardwareDriver),
-        ("facade".into(), Role::Facade),
+        ("composition".into(), Role::Composition),
         ("runtime".into(), PROTOCOL_RUNTIME),
     ]);
     let graph = BTreeMap::from([
         ("adapter".into(), BTreeSet::from(["driver".into()])),
         ("driver".into(), BTreeSet::from(["runtime".into()])),
         (
-            "facade".into(),
+            "composition".into(),
             BTreeSet::from(["adapter".into(), "runtime".into()]),
         ),
     ]);
@@ -3531,7 +4230,7 @@ fn an_observation_contract_names_values_and_no_owner() {
             (Role::Hal, "chips/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (Role::Platform, "chips/family/platform/runtime", false),
@@ -3540,7 +4239,7 @@ fn an_observation_contract_names_values_and_no_owner() {
 }
 
 #[test]
-fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
+fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
     assert_role_cases(
         Role::HilProtocol,
         &[
@@ -3558,7 +4257,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (Role::HardwareAccess, "portable/mmio", false),
@@ -3573,11 +4272,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::Platform, "chips/family/platform/runtime", true),
             (Role::HardwareAccess, "portable/riscv", true),
             (Role::HardwareAccess, "portable/mmio", false),
-            (
-                Role::Facade,
-                "chips/esp32s31/radio/ieee80211/station",
-                false,
-            ),
             (Role::HilBinding, "hil/services/sdk-station", false),
             (Role::Hal, "chips/esp32s31/hal", false),
         ],
@@ -3586,15 +4280,15 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
         Role::HilBinding,
         &[
             (Role::HilAgent, "protocols/hil/agent", true),
-            (Role::Facade, "chips/esp32s31/radio/ieee80211/station", true),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
             (Role::Portable, "portable/memory", true),
-            (Role::Portable, "portable/time", false),
+            (Role::Portable, "portable/time", true),
+            (Role::Portable, "portable/clock", false),
             (Role::EmbassyAdapter, "portable/embassy/time", false),
             (Role::Hal, "chips/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
         ],
@@ -3607,11 +4301,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::HilSdkAgent, "hil/agent", true),
             (Role::EmbassyAdapter, "portable/embassy/net", true),
             (Role::Composition, "chips/esp32s31/platform/runtime", false),
-            (
-                Role::Facade,
-                "chips/esp32s31/radio/ieee80211/station",
-                false,
-            ),
             (Role::Platform, "chips/family/platform/executor", false),
             (
                 Role::ObservationContract,
@@ -3623,20 +4312,19 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::HardwareDriver, "chips/esp32s31/radio/phy", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
-            (Role::Service, "chips/esp32s31/radio/system", false),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
-            (Role::Image, "hil/probes/esp32s31-radio-root", false),
+            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
         ],
     );
 }
 
 /// What an image built on the application entry may take besides it. The
-/// entry places the compositions, facades, platform and interrupt table,
+/// entry places the composition, platform and interrupt table,
 /// so an example and a HIL test image of one function build it the same
 /// way; a HIL image adds only the HIL agent on the entry, the HIL protocol
 /// and agent, and its services' dictionaries.
@@ -3682,10 +4370,8 @@ fn an_image_on_the_application_entry_takes_nothing_the_entry_places() {
         (Role::Image, Role::Sdk, true),
         (Role::Image, Role::HilSdkAgent, false),
         (Role::HilImage, Role::Composition, false),
-        (Role::HilImage, Role::Facade, false),
         (Role::HilImage, Role::Platform, false),
         (Role::HilImage, Role::PlatformContract, false),
-        (Role::Image, Role::Facade, false),
     ] {
         assert_eq!(beside_the_entry(from, to), allowed, "{from:?} -> {to:?}");
     }
@@ -3695,29 +4381,29 @@ fn an_image_on_the_application_entry_takes_nothing_the_entry_places() {
 fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
     let members = [
         member(
-            "hil/images/wifi-station",
+            "hil/images/aes",
             "image",
-            true,
+            Built::Executable,
             &["oer", "oer-chips-esp32s31-platform-runtime"],
         ),
         member(
-            "hil/images/aes",
+            "hil/probes/esp32s31-boot-smoke",
             "hand-built",
-            true,
+            Built::Executable,
             &["oer-chips-esp32s31-platform-runtime"],
         ),
-        member("oer", "oer", false, &[]),
+        member("oer", "oer", Built::Library, &[]),
         member(
             "chips/esp32s31/platform/runtime",
             "oer-chips-esp32s31-platform-runtime",
-            false,
+            Built::Library,
             &[],
         ),
     ];
     assert_eq!(
         outside_the_entry(&members),
         BTreeSet::from([(
-            "hil/images/wifi-station".to_owned(),
+            "hil/images/aes".to_owned(),
             "chips/esp32s31/platform/runtime".to_owned(),
         )])
     );
@@ -3750,24 +4436,29 @@ fn every_hil_image_is_an_application_of_the_entry() {
 #[test]
 fn a_hil_image_without_the_entry_is_named_and_another_image_is_not() {
     let members = [
-        member("hil/images/wifi-station", "station", true, &["oer"]),
+        member(
+            "hil/images/wifi-station",
+            "station",
+            Built::Executable,
+            &["oer"],
+        ),
         member(
             "hil/images/aes",
             "hand-built",
-            true,
+            Built::Executable,
             &["oer-chips-esp32s31-platform-runtime"],
         ),
         member(
-            "hil/probes/esp32s31-radio-root",
+            "hil/probes/esp32s31-peer-overdue",
             "radio-root",
-            true,
+            Built::Executable,
             &["oer-chips-esp32s31-platform-runtime"],
         ),
-        member("oer", "oer", false, &[]),
+        member("oer", "oer", Built::Library, &[]),
         member(
             "chips/esp32s31/platform/runtime",
             "oer-chips-esp32s31-platform-runtime",
-            false,
+            Built::Library,
             &[],
         ),
     ];
@@ -3793,57 +4484,46 @@ pac = { package = "oer-chips-esp32s31-pac", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 phy = { package = "oer-chips-esp32s31-radio-phy", version = "1", optional = true }
 [dev-dependencies]
-adapter = { package = "oer-chips-esp32s31-radio-ieee80211-backend", version = "1" }
+adapter = { package = "oer-chips-esp32s31-radio-ieee80211-port", version = "1" }
 "#,
             ),
-            ..member("chips/esp32s31/hal", "oer-chips-esp32s31-hal", false, &[])
+            ..member(
+                "chips/esp32s31/hal",
+                "oer-chips-esp32s31-hal",
+                Built::Library,
+                &[],
+            )
         },
-        member("chips/esp32s31/pac", "oer-chips-esp32s31-pac", false, &[]),
         member(
-            "chips/esp32s31/radio/phy",
-            "oer-chips-esp32s31-radio-phy",
-            false,
+            "chips/esp32s31/pac",
+            "oer-chips-esp32s31-pac",
+            Built::Library,
             &[],
         ),
         member(
-            "chips/esp32s31/radio/ieee80211/backend",
-            "oer-chips-esp32s31-radio-ieee80211-backend",
-            false,
-            &[
-                "oer-protocols-ieee80211-runtime",
-                "oer-chips-esp32s31-radio-phy",
-            ],
+            "chips/esp32s31/radio/phy",
+            "oer-chips-esp32s31-radio-phy",
+            Built::Library,
+            &[],
         ),
         member(
             "protocols/ieee80211/runtime",
             "oer-protocols-ieee80211-runtime",
-            false,
+            Built::Library,
             &[],
-        ),
-        member(
-            "chips/esp32s31/radio/ieee80211/station",
-            "oer-chips-esp32s31-radio-ieee80211-station",
-            false,
-            &[
-                "oer-protocols-ieee80211-runtime",
-                "oer-chips-esp32s31-radio-ieee80211-backend",
-            ],
         ),
         member(
             "hil/images/aes",
             "oer-firmware-hil-esp32s31",
-            true,
-            &[
-                "oer-chips-esp32s31-radio-ieee80211-station",
-                "oer-chips-esp32s31-hal",
-            ],
+            Built::Executable,
+            &["oer-chips-esp32s31-hal"],
         ),
         // A package without a listed role is the completeness rule's failure,
         // not an allowed edge.
         member(
             "chips/esp32s31/unlisted",
             "oer-esp32s31-unlisted",
-            false,
+            Built::Library,
             &["oer-protocols-ieee80211-runtime"],
         ),
     ];
@@ -3852,12 +4532,7 @@ adapter = { package = "oer-chips-esp32s31-radio-ieee80211-backend", version = "1
         forbidden_edges(&members, outside_its_role),
         BTreeSet::from([
             edge("chips/esp32s31/hal", "chips/esp32s31/radio/phy"),
-            edge(
-                "chips/esp32s31/radio/ieee80211/backend",
-                "protocols/ieee80211/runtime"
-            ),
             edge("hil/images/aes", "chips/esp32s31/hal"),
-            edge("hil/images/aes", "chips/esp32s31/radio/ieee80211/station"),
         ])
     );
 }
@@ -3908,30 +4583,27 @@ fn firmware_paths(tokens: TokenStream, root: &Path, file: &Path, found: &mut BTr
 /// The inclusions of image sources in the Rust files below `directory`; an
 /// unreadable entry or a file that does not tokenize is an error.
 fn firmware_inclusions(
+    fs: &dyn FileSystem,
     root: &Path,
     directory: &Path,
     found: &mut BTreeSet<Inclusion>,
 ) -> Result<(), String> {
-    let entries = std::fs::read_dir(directory)
+    let entries = fs
+        .read_dir(directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
-    for entry in entries {
-        let path = entry
-            .map_err(|error| format!("{}: {error}", directory.display()))?
-            .path();
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        if path.is_dir() {
-            if ![".git", "target"].contains(&name.as_deref().unwrap_or_default()) {
-                firmware_inclusions(root, &path, found)?;
+    for name in entries {
+        let path = directory.join(&name);
+        if kind(fs, &path) == Some(Kind::Directory) {
+            if ![".git", "target"].contains(&name.to_string_lossy().as_ref()) {
+                firmware_inclusions(fs, root, &path, found)?;
             }
             continue;
         }
         if path.extension().is_none_or(|extension| extension != "rs") {
             continue;
         }
-        let source = std::fs::read_to_string(&path)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let source =
+            read_to_string(fs, &path).map_err(|error| format!("{}: {error}", path.display()))?;
         if !source.contains("path") {
             continue;
         }
@@ -3952,7 +4624,7 @@ fn no_package_outside_firmware_includes_an_image_source() {
     let root = root();
     let mut found = BTreeSet::new();
     for directory in ["protocols", "portable", "chips", "tools", "oer"] {
-        firmware_inclusions(&root, &root.join(directory), &mut found)
+        firmware_inclusions(&Host, &root, &root.join(directory), &mut found)
             .expect("the sources are readable");
     }
     let differences = deviation_differences(&found, FIRMWARE_SOURCES_INCLUDED);
@@ -3961,13 +4633,12 @@ fn no_package_outside_firmware_includes_an_image_source() {
 
 #[test]
 fn the_inclusion_scan_resolves_nested_path_attributes_into_firmware() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let root = directory.path();
+    let fs = Memory::new();
+    let root = Path::new(TREE);
     let tests = root.join("tools/example/tests");
-    std::fs::create_dir_all(&tests).expect("test directory");
-    std::fs::write(
-        tests.join("cases.rs"),
-        r##"
+    fs.put(
+        &tests.join("cases.rs"),
+        br##"
 #[path = "../../../hil/images/image/src/cache.rs"]
 mod cache;
 mod nested {
@@ -3982,7 +4653,8 @@ const TEXT: &str = "#[path = \"../../../hil/probes/esp32s31-boot-smoke/src/strin
     )
     .expect("source");
     let mut found = BTreeSet::new();
-    firmware_inclusions(root, &root.join("tools"), &mut found).expect("the sources are readable");
+    firmware_inclusions(&fs, root, &root.join("tools"), &mut found)
+        .expect("the sources are readable");
     let inclusion = |included: &str| {
         (
             "tools/example/tests/cases.rs".to_owned(),
@@ -4022,71 +4694,29 @@ fn hal_sequence_marker(word: &str) -> bool {
 /// marker counts. The list only shrinks: a lower count lowers its entry, and
 /// a file without markers leaves it. No new file belongs here.
 const HAL_SEQUENCES: &[(&str, usize)] = &[
-    ("chips/esp32s31/hal/src/radio/bluetooth.rs", 10),
-    ("chips/esp32s31/hal/src/radio/bluetooth/engine/lease.rs", 4),
-    ("chips/esp32s31/hal/src/radio/bluetooth/engine/live.rs", 27),
-    ("chips/esp32s31/hal/src/radio/bluetooth/engine/owner.rs", 6),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/hardware.rs",
-        13,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/hardware/live.rs",
-        17,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/interrupt.rs",
-        45,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/timing.rs",
-        1,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/modem_timer.rs",
-        10,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/scheduler_execution_lock.rs",
-        11,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/scheduler_execution_modify.rs",
-        26,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/scheduler_stop.rs",
-        12,
-    ),
     ("chips/esp32s31/hal/src/system/boot.rs", 16),
     ("chips/esp32s31/hal/src/radio/ieee80211/init.rs", 5),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/init/cold/handshake.rs",
         8,
     ),
-    ("chips/esp32s31/hal/src/peripherals/entropy.rs", 2),
 ];
 
 /// The change that moves the driver code out of each HAL module, by path
 /// prefix below `chips/esp32s31/hal/src/`.
 const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[
     (
-        "radio/bluetooth",
-        "Bluetooth controller driver out of the HAL (#848)",
-    ),
-    (
         "system/boot",
-        "boot block drivers and the cold-start sequence (#848)",
+        "the rows no step rewrites: the boot block drivers and the cold-start sequence",
     ),
     (
         "radio/ieee80211",
-        "Wi-Fi hardware engine out of the HAL (#844, #848)",
+        "the radio's life: the Wi-Fi hardware engine's life out of the HAL",
     ),
     (
-        "peripherals/entropy.rs",
-        "the entropy read gap in a driver (#848)",
+        "phy",
+        "the PHY under one owner: the PHY analog bus and delays in the PHY driver",
     ),
-    ("phy", "PHY analog bus and delays in the PHY driver (#848)"),
 ];
 
 /// HAL files whose markers a review found to be atoms, not waits or
@@ -4100,13 +4730,8 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/hal/src/peripherals/watchdog.rs",
-        9,
+        8,
         "the family watchdog driver's deadline types over the HAL's register port",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/phy/prelude.rs",
-        2,
-        "the SDM deadline counter register, sampled",
     ),
     (
         "chips/esp32s31/hal/src/radio/phy/registers.rs",
@@ -4120,80 +4745,468 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
     ),
 ];
 
-/// The calls that make a proof of a port's installation state.
-const PROOF_ISSUES: [&str; 4] = [
-    "Stopped::issue",
-    "Starting::issue",
-    "Retired::issue",
-    "Recovering::issue",
-];
-
-fn issues_a_proof(word: &str) -> bool {
-    PROOF_ISSUES.contains(&word)
+/// The packages of a manifest's `table` whose entry turns on `feature` of
+/// `package`, by the manifest's own features or the workspace entry it
+/// inherits; target-specific entries included.
+fn enables_feature(
+    manifest: &toml::Value,
+    workspace: &toml::Value,
+    table: &str,
+    package: &str,
+    feature: &str,
+) -> bool {
+    enables_feature_where(manifest, workspace, table, package, feature, |_| true)
 }
 
-/// Whether production code of the package at `path`, in `file`, may make a
-/// proof: a port's implementation (the S31 backend's port) and the testing
-/// packages (the reference model, the conformance suite's forged proof).
-fn may_issue_proofs(file: &str) -> bool {
-    file.starts_with("chips/esp32s31/radio/ieee80211/backend/src/port")
-        || file.starts_with("protocols/ieee80211/testing/")
+/// [`enables_feature`] over the manifest's own table and those of its
+/// `[target.'…']` tables whose key `admits` takes.
+fn enables_feature_where(
+    manifest: &toml::Value,
+    workspace: &toml::Value,
+    table: &str,
+    package: &str,
+    feature: &str,
+    admits: impl Fn(&str) -> bool,
+) -> bool {
+    let targets = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|targets| targets.iter())
+        .filter(|(key, _)| admits(key))
+        .map(|(_, scope)| scope);
+    let names = |spec: &toml::Value| {
+        spec.get("features")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(feature)))
+    };
+    core::iter::once(manifest)
+        .chain(targets)
+        .filter_map(|scope| scope.get(table).and_then(toml::Value::as_table))
+        .flat_map(|dependencies| dependencies.iter())
+        .any(|(alias, spec)| {
+            let inherited = (spec.get("workspace").and_then(toml::Value::as_bool) == Some(true))
+                .then(|| {
+                    workspace
+                        .get("dependencies")
+                        .and_then(|dependencies| dependencies.get(alias))
+                })
+                .flatten();
+            let name = inherited
+                .unwrap_or(spec)
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(alias);
+            name == package && (names(spec) || inherited.is_some_and(names))
+        })
 }
 
-/// Only a port issues a proof of its state: outside its implementation and
-/// the tests, no production code makes one, so none skips the transition
-/// the proof stands for. The list of exceptions is empty.
+/// A right is made only by its owner; each door around it exists only with
+/// its package's `test-support` feature:
+///
+/// - a right of the radio's life is made only by the port contract's key,
+///   which only an installation's mint hands out; the door is `forge`;
+/// - a parent of a child process is only what `oer-tools-os-process`'s
+///   `route` hands a tool's `main`; the door is `Parent::test_owner`, and
+///   `declared_dependencies.rs` finds no name of it outside test code.
+///
+/// No normal or build dependency of any package turns a door's feature on,
+/// directly or through a feature of its own that forwards to it, and no
+/// package turns such a feature on by default; a dev-dependency does (the
+/// tests), so the scan reads the manifests it names.
 #[test]
-fn only_a_port_and_its_tests_issue_its_proofs() {
+fn a_right_is_forged_only_by_tests() {
+    const DOORS: [(&str, &str); 2] = [
+        ("oer-protocols-ieee80211-contracts-port", "test-support"),
+        ("oer-tools-os-process", "test-support"),
+    ];
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
-    let mut found = BTreeMap::new();
-    let mut issuers = 0;
-    // The proofs are the port contract's: only it and its dependents can
-    // name them.
-    let contract = "oer-protocols-ieee80211-contracts-port";
-    for (path, manifest) in packages(&root).into_iter().filter(|(_, manifest)| {
-        manifest["package"]["name"].as_str() == Some(contract)
-            || normal_dependencies(manifest, &workspace["workspace"]).contains(contract)
-    }) {
-        for crate_root in crate_roots(&root.join(&path), &manifest) {
-            for (file, count) in marker_counts(&root, &crate_root, &issues_a_proof) {
-                if may_issue_proofs(&file) {
-                    issuers += count;
-                } else {
-                    found.insert(file, count);
+    let workspace = &workspace["workspace"];
+    let packages = packages(&root);
+    for door in DOORS {
+        let reaching = features_reaching(&packages, door);
+        let mut found = Vec::new();
+        let mut tests = 0;
+        for (path, manifest) in &packages {
+            for (package, feature) in &reaching {
+                for table in ["dependencies", "build-dependencies"] {
+                    if enables_feature(manifest, workspace, table, package, feature) {
+                        found.push(format!("{path} [{table}] {package}/{feature}"));
+                    }
+                }
+                if enables_feature(manifest, workspace, "dev-dependencies", package, feature) {
+                    tests += 1;
+                }
+                if manifest["package"]["name"].as_str() == Some(package.as_str()) {
+                    let defaults = manifest
+                        .get("features")
+                        .and_then(|features| features.get("default"))
+                        .and_then(toml::Value::as_array);
+                    assert!(
+                        !defaults.is_some_and(|defaults| defaults
+                            .iter()
+                            .any(|f| f.as_str() == Some(feature.as_str()))),
+                        "{package} turns {feature}, which reaches {}/{}, on by default",
+                        door.0,
+                        door.1
+                    );
                 }
             }
         }
+        found.sort();
+        found.dedup();
+        assert!(tests > 0, "no test turns {}/{} on", door.0, door.1);
+        assert!(
+            found.is_empty(),
+            "a product reaches {}/{}: {found:?}",
+            door.0,
+            door.1
+        );
     }
-    // The scan sees the ports' own issues: it reads the paths it names.
-    assert!(issuers > 0, "no port issues a proof");
-    assert!(found.is_empty(), "proofs made outside a port: {found:?}");
+}
+
+/// The package a manifest's dependency `alias` names, in any of its tables.
+fn dependency_package(manifest: &toml::Value, alias: &str) -> Option<String> {
+    let targets = manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|targets| targets.values());
+    core::iter::once(manifest)
+        .chain(targets)
+        .flat_map(|scope| {
+            ["dependencies", "build-dependencies", "dev-dependencies"]
+                .into_iter()
+                .filter_map(move |table| scope.get(table).and_then(toml::Value::as_table))
+        })
+        .find_map(|dependencies| dependencies.get(alias))
+        .map(|spec| {
+            spec.get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(alias)
+                .to_owned()
+        })
+}
+
+/// The features that turn `door` on: `door` itself and every package
+/// feature that forwards to one of them, to a fixed point.
+fn features_reaching(
+    packages: &BTreeMap<String, toml::Value>,
+    door: (&str, &str),
+) -> BTreeSet<(String, String)> {
+    let mut reaching = BTreeSet::from([(door.0.to_owned(), door.1.to_owned())]);
+    loop {
+        let mut added = false;
+        for manifest in packages.values() {
+            let Some(name) = manifest["package"]["name"].as_str() else {
+                continue;
+            };
+            let Some(features) = manifest.get("features").and_then(toml::Value::as_table) else {
+                continue;
+            };
+            for (feature, items) in features {
+                let forwards = items.as_array().into_iter().flatten().any(|item| {
+                    item.as_str()
+                        .and_then(|item| item.split_once('/'))
+                        .and_then(|(alias, target)| {
+                            dependency_package(manifest, alias.trim_end_matches('?'))
+                                .map(|package| (package, target.to_owned()))
+                        })
+                        .is_some_and(|forwarded| reaching.contains(&forwarded))
+                });
+                if forwards && reaching.insert((name.to_owned(), feature.clone())) {
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            return reaching;
+        }
+    }
+}
+
+/// The HAL's `test-support` feature is the door of its host constructors,
+/// `MacBlockReset::for_host_model` among them, which make what only an
+/// operation on the hardware may make. No normal or build dependency of
+/// any package turns it on, directly or through a feature of its own that
+/// forwards to it, and no package turns such a feature on by default; a
+/// dev-dependency does (the tests).
+///
+/// A table under `[target.'…']` whose platform is false for the image's
+/// target cannot enter an image and is a host table: it does not count
+/// ([`reaches_the_image`]).
+#[test]
+fn the_hals_host_constructors_are_reached_only_by_tests() {
+    const HAL: &str = "oer-chips-esp32s31-hal";
+    const FEATURE: &str = "test-support";
+    let root = root();
+    let image = ImageTarget::of(&root);
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let workspace = &workspace["workspace"];
+    let packages = packages(&root);
+    let reaching = features_reaching(&packages, (HAL, FEATURE));
+    let mut found = Vec::new();
+    let mut tests = 0;
+    for (path, manifest) in &packages {
+        // A host tool runs the HAL's models on the host and reaches no
+        // image (`tools/analysis/vendor-run`).
+        let tool = role(path) == Some(Role::Tool);
+        for (package, feature) in &reaching {
+            for table in ["dependencies", "build-dependencies"] {
+                if tool {
+                    continue;
+                }
+                if enables_feature_where(manifest, workspace, table, package, feature, |key| {
+                    image.reaches(key)
+                }) {
+                    found.push(format!("{path} [{table}]"));
+                }
+            }
+            if enables_feature(manifest, workspace, "dev-dependencies", package, feature) {
+                tests += 1;
+            }
+            if manifest["package"]["name"].as_str() == Some(package.as_str()) {
+                let defaults = manifest
+                    .get("features")
+                    .and_then(|features| features.get("default"))
+                    .and_then(toml::Value::as_array);
+                assert!(
+                    !defaults.is_some_and(|defaults| defaults
+                        .iter()
+                        .any(|f| f.as_str() == Some(feature.as_str()))),
+                    "{package} turns {feature}, which reaches the HAL's {FEATURE}, on by default"
+                );
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    assert!(tests > 0, "no test turns the HAL's host constructors on");
+    assert!(
+        found.is_empty(),
+        "a product reaches the HAL's host constructors: {found:?}"
+    );
+}
+
+/// The image's target's `cfg` set, as `rustc --print cfg --target
+/// riscv32imafc-unknown-none-elf` of the pinned toolchain prints it,
+/// `debug_assertions` left out (a release image has none);
+/// [`the_image_cfg_set_is_the_pinned_compilers`] compares the two.
+const IMAGE_CFG: &[&str] = &[
+    r#"panic="abort""#,
+    r#"target_abi="""#,
+    r#"target_arch="riscv32""#,
+    r#"target_endian="little""#,
+    r#"target_env="""#,
+    r#"target_feature="a""#,
+    r#"target_feature="c""#,
+    r#"target_feature="m""#,
+    r#"target_feature="zaamo""#,
+    r#"target_feature="zalrsc""#,
+    r#"target_feature="zca""#,
+    r#"target_feature="zicsr""#,
+    r#"target_has_atomic="16""#,
+    r#"target_has_atomic="32""#,
+    r#"target_has_atomic="8""#,
+    r#"target_has_atomic="ptr""#,
+    r#"target_has_atomic_primitive_alignment="16""#,
+    r#"target_has_atomic_primitive_alignment="32""#,
+    r#"target_has_atomic_primitive_alignment="8""#,
+    r#"target_has_atomic_primitive_alignment="ptr""#,
+    r#"target_os="none""#,
+    r#"target_pointer_width="32""#,
+    r#"target_vendor="unknown""#,
+];
+
+/// The guard's `cfg` set is the pinned compiler's for the image's target:
+/// a copy that went stale at a toolchain change would let the guard pass a
+/// table it should count.
+#[test]
+fn the_image_cfg_set_is_the_pinned_compilers() {
+    let root = root();
+    let target = ImageTarget::of(&root);
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = std::process::Command::new(rustc)
+        .current_dir(&root)
+        .args(["--print", "cfg", "--target", &target.name])
+        .output()
+        .expect("the pinned rustc runs");
+    assert!(output.status.success(), "rustc --print cfg failed");
+    let printed: BTreeSet<String> = String::from_utf8(output.stdout)
+        .expect("UTF-8 cfg lines")
+        .lines()
+        .filter(|line| *line != "debug_assertions")
+        .map(str::to_owned)
+        .collect();
+    let listed: BTreeSet<String> = IMAGE_CFG.iter().map(|cfg| (*cfg).to_owned()).collect();
+    assert_eq!(listed, printed, "the image's cfg set differs from rustc's");
+}
+
+/// The image's target: its triple from the ISA's facts and its `cfg` set.
+struct ImageTarget {
+    name: String,
+    cfg: Vec<cargo_platform::Cfg>,
+}
+
+impl ImageTarget {
+    /// SOURCE: `chips/family/facts/layers/isa/rv32imafc.toml` (`rust-target`)
+    /// and `rustc --print cfg --target riscv32imafc-unknown-none-elf` of the
+    /// pinned toolchain (the image's `cfg`, `debug_assertions` left out: a
+    /// release image has none).
+    fn of(root: &Path) -> Self {
+        let isa = read_toml(&root.join("chips/family/facts/layers/isa/rv32imafc.toml"));
+        let name = isa["rust-target"]
+            .as_str()
+            .expect("the ISA names its Rust target")
+            .to_owned();
+        Self::named(name)
+    }
+
+    fn named(name: String) -> Self {
+        let cfg = IMAGE_CFG
+            .iter()
+            .map(|cfg| cfg.parse().expect("a cfg of the image's target"))
+            .collect();
+        Self { name, cfg }
+    }
+
+    /// Whether a `[target.'key']` table can enter an image: its platform
+    /// holds for the image's target, or cannot be decided.
+    fn reaches(&self, key: &str) -> bool {
+        key.parse::<cargo_platform::Platform>()
+            .map_or(true, |platform| platform.matches(&self.name, &self.cfg))
+    }
 }
 
 #[test]
-fn the_proof_scan_reads_qualified_calls_and_skips_tests() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
-        &source,
-        "fn forge() -> Retired<'static> { Retired::issue(StateSerial::FIRST) }
-         fn other() { slot.issue(3); Stopped::is_of(&p, s); }
-         #[cfg(test)]
-mod tests { fn t() { let _ = Stopped::issue(FIRST); } }
-",
+fn a_target_table_counts_only_where_it_can_enter_the_image() {
+    let image = ImageTarget::named("riscv32imafc-unknown-none-elf".to_owned());
+    let workspace: toml::Value = toml::from_str("").expect("workspace");
+    let manifest: toml::Value = toml::from_str(
+        r#"[target.'cfg(not(target_arch = "riscv32"))'.dependencies]
+        hal = { path = "x", features = ["test-support"] }"#,
     )
-    .expect("source");
-    let mut found = Vec::new();
-    production_file_markers(&source, &issues_a_proof, &mut found);
-    assert_eq!(found, [format!("{}: Retired::issue", source.display())]);
+    .expect("manifest");
+    let reaches = |manifest: &toml::Value| {
+        enables_feature_where(
+            manifest,
+            &workspace,
+            "dependencies",
+            "hal",
+            "test-support",
+            |key| image.reaches(key),
+        )
+    };
+    assert!(!reaches(&manifest), "a host table");
+    let held: toml::Value = toml::from_str(
+        r#"[target.'cfg(all(target_arch = "riscv32", target_os = "none"))'.dependencies]
+        hal = { path = "x", features = ["test-support"] }"#,
+    )
+    .expect("manifest");
+    assert!(reaches(&held), "a table for the image's target");
+    let named: toml::Value = toml::from_str(
+        r#"[target.riscv32imafc-unknown-none-elf.dependencies]
+        hal = { path = "x", features = ["test-support"] }"#,
+    )
+    .expect("manifest");
+    assert!(reaches(&named), "a table named by the image's triple");
+    assert!(image.reaches("cfg(not"), "an undecidable key counts");
+}
+
+#[test]
+fn a_feature_forwarding_to_a_door_reaches_it() {
+    let manifest = |text: &str| toml::from_str::<toml::Value>(text).expect("manifest");
+    let packages = BTreeMap::from([
+        (
+            "hal".to_owned(),
+            manifest("[package]\nname = \"hal\"\n[features]\ntest-support = []"),
+        ),
+        (
+            "backend".to_owned(),
+            manifest(
+                "[package]\nname = \"backend\"\n[dependencies]\nh = { package = \"hal\", path = \"x\" }\n[features]\ntest-support = [\"h?/test-support\"]\nother = []",
+            ),
+        ),
+        (
+            "station".to_owned(),
+            manifest(
+                "[package]\nname = \"station\"\n[dependencies]\nbackend = { path = \"y\" }\n[features]\nhost = [\"backend/test-support\"]",
+            ),
+        ),
+    ]);
+    let reaching = features_reaching(&packages, ("hal", "test-support"));
+    let pairs = |names: &[(&str, &str)]| {
+        names
+            .iter()
+            .map(|(p, f)| ((*p).to_owned(), (*f).to_owned()))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        reaching,
+        pairs(&[
+            ("hal", "test-support"),
+            ("backend", "test-support"),
+            ("station", "host"),
+        ])
+    );
+}
+
+#[test]
+fn a_feature_turned_on_by_an_inherited_or_a_target_entry_is_found() {
+    let workspace: toml::Value = toml::from_str(
+        r#"[dependencies]
+        port = { package = "contract", path = "x", features = ["test-support"] }"#,
+    )
+    .expect("workspace");
+    let inherited: toml::Value = toml::from_str(
+        r#"[dependencies]
+        port = { workspace = true }"#,
+    )
+    .expect("manifest");
+    assert!(enables_feature(
+        &inherited,
+        &workspace,
+        "dependencies",
+        "contract",
+        "test-support"
+    ));
+    let target: toml::Value = toml::from_str(
+        r#"[target.'cfg(test)'.dependencies]
+        contract = { path = "x", features = ["test-support"] }"#,
+    )
+    .expect("manifest");
+    assert!(enables_feature(
+        &target,
+        &workspace,
+        "dependencies",
+        "contract",
+        "test-support"
+    ));
+    let plain: toml::Value = toml::from_str(
+        r#"[dependencies]
+        contract = { path = "x" }"#,
+    )
+    .expect("manifest");
+    assert!(!enables_feature(
+        &plain,
+        &workspace,
+        "dependencies",
+        "contract",
+        "test-support"
+    ));
 }
 
 /// Marker counts of the production files reachable from `crate_root`, by
 /// path below `root`.
-fn marker_counts(root: &Path, crate_root: &Path, marker: &Marker) -> BTreeMap<String, usize> {
+fn marker_counts(
+    fs: &dyn FileSystem,
+    root: &Path,
+    crate_root: &Path,
+    marker: &Marker,
+) -> BTreeMap<String, usize> {
     let mut found = Vec::new();
-    crate_root_markers(crate_root, marker, &mut found);
+    crate_root_markers(fs, crate_root, marker, &mut found);
     let unreadable = found
         .iter()
         .filter(|entry| entry.ends_with(": unreadable module"))
@@ -4247,7 +5260,12 @@ fn hal_production_code_gains_no_waits_or_sequences() {
         .expect("the HAL is a workspace member");
     let mut found = BTreeMap::new();
     for crate_root in crate_roots(&root.join(package), &manifest) {
-        found.extend(marker_counts(&root, &crate_root, &hal_sequence_marker));
+        found.extend(marker_counts(
+            &Host,
+            &root,
+            &crate_root,
+            &hal_sequence_marker,
+        ));
     }
     let known = HAL_SEQUENCES
         .iter()
@@ -4276,9 +5294,12 @@ fn hal_production_code_gains_no_waits_or_sequences() {
 }
 
 /// The removal of the Wi-Fi DMA's machines from the HAL.
-const WIFI_DMA: &str = "Wi-Fi DMA ownership out of the HAL, with the Wi-Fi quarantines";
+const WIFI_DMA: &str = "transmit: the Wi-Fi DMA ownership out of the HAL, with its quarantines";
+/// The receive ring's atoms over the arena: the HAL's custody
+/// of the walker's buffers, which the old receive machines give way to.
+const RX_RING_ATOMS: &str = "the port in the radio's task; receive: the receive ring's atoms over the arena; the old receive machines leave with the walker's registers";
 /// The removal of the PHY's calibration machines and temperature resource.
-const PHY_DRIVER: &str = "to the PHY driver, with the PHY's poison";
+const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the PHY's poison";
 
 /// HAL production code that decides (state machines, error policy,
 /// quarantine) beside its owners and atoms, by path below
@@ -4287,28 +5308,15 @@ const PHY_DRIVER: &str = "to the PHY driver, with the PHY's poison";
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 362, WIFI_DMA),
-    ("radio/ieee80211/dma/ring_index.rs", 72, WIFI_DMA),
-    ("radio/ieee80211/dma/rx_dma.rs", 527, WIFI_DMA),
-    ("radio/ieee80211/dma/rx_dma/model.rs", 881, WIFI_DMA),
-    ("radio/ieee80211/dma/rx_ring.rs", 3073, WIFI_DMA),
-    ("radio/ieee80211/dma/rx_storage.rs", 1198, WIFI_DMA),
-    ("radio/ieee80211/dma/rx_storage/buffers.rs", 511, WIFI_DMA),
-    ("radio/ieee80211/dma/rx_storage/host_dma.rs", 203, WIFI_DMA),
-    ("radio/ieee80211/dma/space.rs", 95, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_ampdu_storage.rs", 1375, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_storage.rs", 565, WIFI_DMA),
-    (
-        "radio/bluetooth/engine/",
-        15925,
-        "Bluetooth controller driver out of the HAL (#848)",
-    ),
-    ("radio/phy/i2c.rs", 685, PHY_DRIVER),
-    ("radio/phy/restore.rs", 368, PHY_DRIVER),
-    ("radio/phy/temperature.rs", 152, PHY_DRIVER),
-    ("radio/phy/temperature/", 78, PHY_DRIVER),
-    ("radio/domain/transaction.rs", 542, PHY_DRIVER),
-    ("radio/domain/transaction/", 321, PHY_DRIVER),
+    ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
+    ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
+    ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
+    ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
+    ("radio/phy/i2c.rs", 537, PHY_DRIVER),
+    ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
+    ("radio/phy/restore.rs", 252, PHY_DRIVER),
+    ("radio/phy/temperature.rs", 159, PHY_DRIVER),
+    ("radio/phy/temperature/", 79, PHY_DRIVER),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
@@ -4318,7 +5326,7 @@ const HAL_DECISION_FILE_ROOTS: &[&str] = &["radio/ieee80211/dma/"];
 /// The production files reachable from `crate_root`, by path below `root`:
 /// every module the production tree follows, its test modules skipped.
 fn production_files(root: &Path, crate_root: &Path) -> BTreeSet<String> {
-    marker_counts(root, crate_root, &|_: &str| true)
+    marker_counts(&Host, root, crate_root, &|_: &str| true)
         .into_keys()
         .collect()
 }
@@ -4328,6 +5336,7 @@ fn production_files(root: &Path, crate_root: &Path) -> BTreeSet<String> {
 /// directory's production files summed; and each production file below a
 /// file root that has no entry of its own, by itself.
 fn decision_lines(
+    fs: &dyn FileSystem,
     root: &Path,
     prefix: &str,
     files: &BTreeSet<String>,
@@ -4335,7 +5344,7 @@ fn decision_lines(
     file_roots: &[&str],
 ) -> BTreeMap<String, usize> {
     let lines = |file: &str| {
-        std::fs::read_to_string(root.join(file)).map_or(0, |source| source.lines().count())
+        read_to_string(fs, &root.join(file)).map_or(0, |source| source.lines().count())
     };
     let mut found = BTreeMap::new();
     for (entry, _, _) in known {
@@ -4380,6 +5389,7 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
         files.extend(production_files(&root, &crate_root));
     }
     let found = decision_lines(
+        &Host,
         &root,
         "chips/esp32s31/hal/src/",
         &files,
@@ -4396,8 +5406,8 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
 
 #[test]
 fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file_root() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let root = directory.path();
+    let fs = Memory::new();
+    let root = Path::new(TREE);
     for (file, lines) in [
         ("src/dma/ring.rs", 3),
         ("src/dma/new.rs", 2),
@@ -4405,9 +5415,8 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
         ("src/engine/b/c.rs", 5),
         ("src/other.rs", 7),
     ] {
-        let path = root.join(file);
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("directory");
-        std::fs::write(path, "x\n".repeat(lines)).expect("file");
+        fs.put(&root.join(file), "x\n".repeat(lines).as_bytes())
+            .expect("file");
     }
     let files = [
         "src/dma/ring.rs",
@@ -4420,7 +5429,7 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
     .map(str::to_owned)
     .collect::<BTreeSet<_>>();
     let known: &[(&str, usize, &str)] = &[("dma/ring.rs", 3, "x"), ("engine/", 9, "y")];
-    let found = decision_lines(root, "src/", &files, known, &["dma/"]);
+    let found = decision_lines(&fs, root, "src/", &files, known, &["dma/"]);
     let known = known
         .iter()
         .map(|(entry, lines, _)| (*entry, *lines))
@@ -4455,42 +5464,16 @@ fn trait_object(word: &str) -> bool {
 /// with their exact `dyn` counts and why each stays or what removes it. The
 /// list only shrinks.
 const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
-    // Product code: each goes with a generic parameter or an enum (T8b).
+    // Product code: each goes with a generic parameter or an enum.
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
         2,
-        "product: `&mut dyn FnMut(&[u8])` of `read_chain`, removed in T8b",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        1,
-        "product: `&mut dyn FnMut(&[u8])` of `read_chain`, removed in T8b",
+        "chips/esp32s31/hal: `&mut dyn FnMut(&[u8])` of `read_chain`, removed by transmit",
     ),
     (
         "chips/esp32s31/platform/runtime/src/sampler.rs",
         1,
-        "product: `&mut dyn FnMut()` of the masked section, removed in T8b",
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/port/unconsumed.rs",
-        1,
-        "product: `&mut dyn FindOldest`, removed in T8b",
-    ),
-    (
-        "protocols/ieee802154/port/src/owner.rs",
-        1,
-        "product: `&dyn Release`, removed in T8b",
-    ),
-    // Never in an image: each stays.
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_dma/model.rs",
-        2,
-        "stays: the receive walker's host model, behind `cfg(any(test, feature = \"test-support\"))`",
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/hardware_model.rs",
-        2,
-        "stays: the hardware model, behind `test` or host `test-support`",
+        "chips/esp32s31/hal: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
     ),
     (
         "chips/esp32s31/platform/layout/src/lib.rs",
@@ -4512,21 +5495,6 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
         2,
         "stays: the facts' layer loader, a build-dependency of image crates and a host tool's",
     ),
-    (
-        "protocols/ieee80211/testing/model/src/air_time.rs",
-        2,
-        "stays: the IEEE 802.11 reference model, a testing package",
-    ),
-    (
-        "protocols/ieee80211/testing/model/src/data_port.rs",
-        1,
-        "stays: the IEEE 802.11 reference model, a testing package",
-    ),
-    (
-        "protocols/ieee80211/testing/model/src/lib.rs",
-        3,
-        "stays: the IEEE 802.11 reference model, a testing package",
-    ),
 ];
 
 #[test]
@@ -4545,20 +5513,18 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     for other in [
         "tools/image/build",
         "hil/scenarios/wifi-load",
-        "hil/probes/esp32s31-mcycle",
+        "hil/probes/esp32s31-rx-ring",
         "examples/wifi-station",
     ] {
         assert!(!reaches_images(other), "{other}");
     }
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
-        &source,
+    let fs = tree(&[(
+        "lib.rs",
         "pub fn run(f: &mut dyn FnMut()) {}\n#[cfg(test)]\nmod tests { fn t(_: &dyn Fn()) {} }\n// a dyn in a comment\n",
-    )
-    .expect("source");
+    )]);
+    let source = Path::new(TREE).join("lib.rs");
     let mut found = Vec::new();
-    production_file_markers(&source, &trait_object, &mut found);
+    production_file_markers(&fs, &source, &trait_object, &mut found);
     assert_eq!(found, [format!("{}: dyn", source.display())]);
 }
 
@@ -4571,7 +5537,7 @@ fn library_code_holds_no_trait_object() {
         .filter(|(path, _)| reaches_images(path))
     {
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            found.extend(marker_counts(&root, &crate_root, &trait_object));
+            found.extend(marker_counts(&Host, &root, &crate_root, &trait_object));
         }
     }
     let known = TRAIT_OBJECTS
@@ -4672,23 +5638,9 @@ fn bool_methods(name: &str, body: TokenStream, found: &mut BTreeSet<String>) {
 /// a decision with the package that removes it. The list only shrinks.
 /// A register or hardware port's sampled bit: a predicate of one fact.
 const SAMPLED_BIT: &str = "predicate: a sampled bit of the hardware";
-/// A conformance harness's observation, in a testing package.
-const HARNESS: &str = "predicate: a test harness observation (testing package)";
-const P1: &str = "decision: P1, the installation in the port contract";
-const P2: &str = "decision: P2, the installation machine and the composition";
-const P3: &str = "decision: P3, the engine";
-const PHASE_C: &str = "decision: phase C, the network owner in the network runtime";
-const RADIO_SYSTEM: &str = "decision: no package yet (the radio system and Bluetooth)";
+const PHASE_C: &str = "decision: the pump, the entry and the images";
 
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
-    ("AccessPointHarness::holds_beacon", HARNESS),
-    ("AccessPointHarness::idle", HARNESS),
-    ("AccessPointHarness::install_station_key", HARNESS),
-    ("AccessPointHarness::take_station_configured", HARNESS),
-    (
-        "AirWorld::land",
-        "predicate: a frame landed (reference model, testing package)",
-    ),
     ("Alarm::alarm_at", SAMPLED_BIT),
     ("Alarm::start", SAMPLED_BIT),
     ("AnalogI2cPowerAccess::analog_i2c_is_powered", SAMPLED_BIT),
@@ -4696,81 +5648,14 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "AnalogI2cPowerAccess::analog_i2c_reset_is_released",
         SAMPLED_BIT,
     ),
-    ("BankControl::fault_acknowledged", SAMPLED_BIT),
-    ("BluetoothBackend::admits", RADIO_SYSTEM),
-    (
-        "BluetoothBackend::is_stopped",
-        "predicate: the backend stopped",
-    ),
-    (
-        "BluetoothSchedulerCancellationControl::observe_status_0208",
-        SAMPLED_BIT,
-    ),
-    (
-        "BluetoothSchedulerCancellationControl::observe_status_0324",
-        SAMPLED_BIT,
-    ),
-    (
-        "BluetoothSchedulerInsertionExecutionObservationControl::observe_execution_lock_ready",
-        SAMPLED_BIT,
-    ),
-    (
-        "BluetoothSchedulerInsertionExecutionObservationControl::observe_execution_modify_ready",
-        SAMPLED_BIT,
-    ),
-    (
-        "BluetoothSchedulerInsertionExecutionObservationControl::observe_execution_modify_rejected",
-        SAMPLED_BIT,
-    ),
-    (
-        "BluetoothSchedulerSoftwareListRemovalControl::read_command_0_status_26",
-        SAMPLED_BIT,
-    ),
-    (
-        "BluetoothSchedulerSoftwareListRemovalControl::read_command_1_status_18",
-        SAMPLED_BIT,
-    ),
     ("CacheSyncRegisters::done", SAMPLED_BIT),
-    (
-        "Capability::supported",
-        "predicate: a capability is supported",
-    ),
-    ("CcmpKeyHardware::ccmp_entry_is_valid", SAMPLED_BIT),
-    ("ClientBackend::admits", RADIO_SYSTEM),
     ("ClockUpdate::update_pending", SAMPLED_BIT),
-    ("Control::btbb_held", SAMPLED_BIT),
-    ("Control::commands_ready", SAMPLED_BIT),
-    ("Control::engines_idle", SAMPLED_BIT),
-    ("Control::is_busy", SAMPLED_BIT),
-    ("Control::ready", SAMPLED_BIT),
-    ("Control::rejected", SAMPLED_BIT),
-    ("Control::reset_released", SAMPLED_BIT),
-    ("Control::time_pending", SAMPLED_BIT),
-    ("Control::timer_separated", SAMPLED_BIT),
-    (
-        "ControllerTimeRegisters::latch_request_pending",
-        SAMPLED_BIT,
-    ),
-    (
-        "Correlation::is_backend_reserved",
-        "predicate: the correlation is the backend's",
-    ),
     ("Count::on", "predicate: the switchable diagnostics are on"),
     ("CounterLatch::valid", SAMPLED_BIT),
-    ("DataPort::lend_room", P3),
-    ("DataPortHarness::publish_held_arena", HARNESS),
-    ("DataPortHarness::take_configured", HARNESS),
-    ("Device::cut_held_by_units", P3),
-    ("Device::event_waiting", P3),
-    ("Device::is_running", P2),
-    ("Device::returns_quiet", P3),
     (
         "Diagnostics::on",
         "predicate: the switchable diagnostics are on",
     ),
-    ("DriverEnv::halted", P2),
-    ("DriverEnv::reject_group_replacement", P3),
-    ("DriverEnv::stopping", P2),
     ("EarlyText::text", "predicate: the bytes are whole text"),
     ("EndpointRegisters::has_data", SAMPLED_BIT),
     ("EndpointRegisters::has_room", SAMPLED_BIT),
@@ -4790,20 +5675,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "predicate: whether the port ended the frame",
     ),
     ("FrameSource::register", PHASE_C),
-    ("Hooks::observing", "predicate: the trace observes"),
-    (
-        "Hooks::recycled_probe_pending",
-        "predicate: a probe is pending (trace hooks)",
-    ),
-    ("Ieee802154LowLevel::cca_busy", SAMPLED_BIT),
-    ("Ieee802154LowLevel::etm_channel_enabled", SAMPLED_BIT),
-    ("Ieee802154LowLevel::is_current_rx_frame", SAMPLED_BIT),
-    ("Ieee802154LowLevel::pending_mode", SAMPLED_BIT),
-    ("Ieee802154LowLevel::rx_auto_ack", SAMPLED_BIT),
-    ("Ieee802154LowLevel::tx_auto_ack", SAMPLED_BIT),
-    ("Ieee802154LowLevel::tx_enhanced_ack", SAMPLED_BIT),
-    ("InTransit::holds", P3),
-    ("Io::ready", SAMPLED_BIT),
     ("Local::again", PHASE_C),
     ("Local::deliver", PHASE_C),
     ("Local::offers", PHASE_C),
@@ -4813,90 +5684,25 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         SAMPLED_BIT,
     ),
     (
-        "MacRuntimeLowRateHardware::phy_low_rate_enabled",
-        SAMPLED_BIT,
-    ),
-    (
         "Mask::take_interrupts",
         "predicate: interrupts were enabled before the mask",
     ),
-    ("Memory::retirement_ready", SAMPLED_BIT),
-    ("Memory::scheduler_stopped", SAMPLED_BIT),
-    (
-        "ModemClockDependency::refcounted",
-        "predicate: a fact of the modem clock's dependency (chip knowledge)",
-    ),
-    (
-        "ModemClockDependency::retained_while_wifi_initialized",
-        "predicate: a fact of the modem clock's dependency (chip knowledge)",
-    ),
-    (
-        "ModemLpTimerHandlerRegisterTransaction::sample_state_0024_low_byte_nonzero",
-        SAMPLED_BIT,
-    ),
-    (
-        "ModemLpTimerHandlerRegisterTransaction::sample_state_002c_low_byte_nonzero",
-        SAMPLED_BIT,
-    ),
-    (
-        "ModemLpTimerInterruptTransaction::control_0058_bit_2_is_set",
-        SAMPLED_BIT,
-    ),
-    (
-        "ModemLpTimerLowPowerInitTransaction::control_2_is_set",
-        SAMPLED_BIT,
-    ),
-    (
-        "ModemLpTimerRuntimeTransaction::rollover_low_byte_nonzero",
-        SAMPLED_BIT,
-    ),
-    ("NetworkStop::takes_frames", P2),
-    ("Observation::rx_walker_enabled", SAMPLED_BIT),
     ("OwnedTransmit::notice_waiting", PHASE_C),
-    ("ParallelAnalogBus::is_busy", SAMPLED_BIT),
-    ("PbusAccess::is_busy", SAMPLED_BIT),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("PhyI2cParallelAccess::is_busy", SAMPLED_BIT),
-    (
-        "PhyShortDelay::settle_micros",
-        "decision: whether a short settle was taken; no package yet (the PHY driver, with the PHY's poison)",
-    ),
     ("PllRegisters::calibration_done", SAMPLED_BIT),
-    (
-        "PowerBaselinePort::bus_matches",
-        "predicate: a register matches the cold baseline",
-    ),
-    (
-        "PowerBaselinePort::source_matches",
-        "predicate: a register matches the cold baseline",
-    ),
-    (
-        "PowerBaselinePort::syscon_matches",
-        "predicate: a register matches the cold baseline",
-    ),
     ("Produce::current", PHASE_C),
     ("Produce::register", PHASE_C),
     ("PsramCommandRegisters::busy", SAMPLED_BIT),
-    ("RadioController::can_prepare", RADIO_SYSTEM),
-    (
-        "RadioController::is_retired",
-        "predicate: the controller retired",
-    ),
     ("Registers::mode1_reset", SAMPLED_BIT),
     ("Registers::mode1_software", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),
-    ("RxDma::reload_pending", SAMPLED_BIT),
-    ("RxDma::walker_enabled", SAMPLED_BIT),
     ("SamplePort::is_busy", SAMPLED_BIT),
     ("SamplerTimer::acknowledge", SAMPLED_BIT),
     ("SamplerTimer::alarm_at", SAMPLED_BIT),
     ("SamplerTimer::arm_after", SAMPLED_BIT),
-    ("SchedulerRoleStorage::admits", RADIO_SYSTEM),
-    ("SchedulerTaskPort::commands_ready", SAMPLED_BIT),
-    ("SchedulerTaskPort::execution_modify_ready", SAMPLED_BIT),
-    ("SchedulerTaskPort::execution_modify_rejected", SAMPLED_BIT),
     ("SecondaryFetchRegisters::autoload_done", SAMPLED_BIT),
     ("SecondaryFetchRegisters::autoload_enabled", SAMPLED_BIT),
     ("SecondaryFetchRegisters::freeze_done", SAMPLED_BIT),
@@ -4908,13 +5714,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("SharedPhyAccess::analog_i2c_is_powered", SAMPLED_BIT),
     ("SharedPhyAccess::analog_i2c_reset_is_released", SAMPLED_BIT),
     ("SharedPhyAccess::tx_dc_measurement_is_ready", SAMPLED_BIT),
-    ("TaskControl::head_present", SAMPLED_BIT),
-    ("TxArena::claim_arenas", P3),
-    ("TxArena::event_waiting", P3),
-    (
-        "TxHardware::begin_tx_timeout_abort",
-        "decision: P3, the transmit slot the hardware never ends",
-    ),
 ];
 
 #[test]
@@ -5002,36 +5801,28 @@ fn hal_markers_name_waits_and_leave_settles_and_const_iteration() {
     ] {
         assert!(!hal_sequence_marker(word), "{word}");
     }
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("src");
-    std::fs::create_dir_all(source.join("boot")).expect("module directory");
-    std::fs::write(
-        source.join("lib.rs"),
-        "pub mod boot;\npub mod atoms;\n#[cfg(test)]\nmod tests;\n",
-    )
-    .expect("root");
-    std::fs::write(
-        source.join("boot.rs"),
-        "pub mod wait;\npub fn select(deadline: &BootDeadline) { loop {} }\n",
-    )
-    .expect("boot");
-    std::fs::write(
-        source.join("boot/wait.rs"),
-        "pub async fn ready() { poll().await }\n",
-    )
-    .expect("wait");
-    std::fs::write(
-        source.join("atoms.rs"),
-        "pub const fn mask(v: &[u8]) { let mut i = 0; while i < v.len() { i += 1; } }\n",
-    )
-    .expect("atoms");
-    std::fs::write(source.join("tests.rs"), "async fn fixture() {}").expect("tests");
-    assert_eq!(
-        marker_counts(
-            directory.path(),
-            &source.join("lib.rs"),
-            &hal_sequence_marker
+    let fs = tree(&[
+        (
+            "src/lib.rs",
+            "pub mod boot;\npub mod atoms;\n#[cfg(test)]\nmod tests;\n",
         ),
+        (
+            "src/boot.rs",
+            "pub mod wait;\npub fn select(deadline: &BootDeadline) { loop {} }\n",
+        ),
+        (
+            "src/boot/wait.rs",
+            "pub async fn ready() { poll().await }\n",
+        ),
+        (
+            "src/atoms.rs",
+            "pub const fn mask(v: &[u8]) { let mut i = 0; while i < v.len() { i += 1; } }\n",
+        ),
+        ("src/tests.rs", "async fn fixture() {}"),
+    ]);
+    let root = Path::new(TREE);
+    assert_eq!(
+        marker_counts(&fs, root, &root.join("src/lib.rs"), &hal_sequence_marker),
         BTreeMap::from([("src/boot.rs".into(), 3), ("src/boot/wait.rs".into(), 2)])
     );
 }
@@ -5078,7 +5869,7 @@ fn the_hal_ratchet_fails_on_a_new_file_a_changed_count_and_a_gone_entry() {
 fn testing_role(role: Role) -> bool {
     matches!(
         role,
-        Role::Protocol(ProtocolRole::Conformance | ProtocolRole::Model | ProtocolRole::CoreTesting)
+        Role::Protocol(ProtocolRole::Conformance | ProtocolRole::Model)
     )
 }
 
@@ -5111,47 +5902,18 @@ fn no_product_package_depends_on_a_conformance_suite_or_a_model() {
     assert!(edges.is_empty(), "{edges:?}");
 }
 
-/// The installation core over a real port joins a core with a port: no
-/// package takes it as a normal or build dependency, a model or a
-/// conformance suite included; the backends and the model run it as a
-/// dev-dependency.
-#[test]
-fn only_dev_dependencies_take_a_core_testing_package() {
-    let members = workspace_members();
-    let roles = workspace_roles();
-    assert!(
-        roles
-            .values()
-            .any(|role| *role == Role::Protocol(ProtocolRole::CoreTesting))
-    );
-    let edges: BTreeSet<Edge> = members
-        .iter()
-        .flat_map(|member| {
-            member
-                .dependencies
-                .iter()
-                .chain(&member.build_dependencies)
-                .filter(|dependency| {
-                    roles.get(*dependency) == Some(&Role::Protocol(ProtocolRole::CoreTesting))
-                })
-                .map(|dependency| (member.path.clone(), dependency.clone()))
-        })
-        .collect();
-    assert!(edges.is_empty(), "{edges:?}");
-}
-
 #[test]
 fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
     let model = member(
         "protocols/ieee80211/testing/model",
         "oer-protocols-ieee80211-testing-model",
-        false,
+        Built::Library,
         &["oer-protocols-ieee80211-testing-conformance"],
     );
     let mut runtime = member(
         "protocols/ieee80211/runtime",
         "oer-protocols-ieee80211-runtime",
-        false,
+        Built::Library,
         &["oer-protocols-ieee80211-contracts-port"],
     );
     runtime
@@ -5160,7 +5922,7 @@ fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
     let core = member(
         "protocols/ieee80211/core/upper-mac",
         "oer-protocols-ieee80211-core-upper-mac",
-        false,
+        Built::Library,
         &["oer-protocols-ieee80211-testing-conformance"],
     );
     let roles = BTreeMap::from([
@@ -5195,16 +5957,28 @@ fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
 }
 
 /// Every network package and the workspace packages it may take, normal or
-/// build: the codec stands on `oer-portable-wire` alone and the contract on the codec.
+/// build: the codec stands on `oer-portable-wire` and the IEEE 802 wire alone
+/// and the contract on the two.
 const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
-    ("protocols/network/wire", &["oer-portable-wire"]),
-    ("protocols/network/port", &["oer-protocols-network-wire"]),
+    (
+        "protocols/network/wire",
+        &[
+            "oer-portable-time",
+            "oer-portable-wire",
+            "oer-protocols-ieee802-wire",
+        ],
+    ),
+    (
+        "protocols/network/port",
+        &["oer-protocols-ieee802-wire", "oer-protocols-network-wire"],
+    ),
     (
         "protocols/network/core",
         &[
             "oer-portable-events",
             "oer-portable-time",
             "oer-portable-wire",
+            "oer-protocols-ieee802-wire",
             "oer-protocols-network-port",
             "oer-protocols-network-wire",
         ],
@@ -5212,6 +5986,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/runtime",
         &[
+            "oer-portable-clock",
             "oer-portable-events",
             "oer-portable-memory",
             "oer-portable-time",
@@ -5223,9 +5998,11 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/testing/model",
         &[
+            "oer-portable-clock",
             "oer-portable-time",
             "oer-protocols-ieee80211-core-upper-mac",
             "oer-protocols-ieee80211-runtime",
+            "oer-protocols-ieee802-wire",
             "oer-protocols-network-port",
             "oer-protocols-network-wire",
         ],
@@ -5284,7 +6061,7 @@ fn an_unlisted_network_package_and_a_contract_on_another_protocol_are_found() {
     let port = member(
         "protocols/network/port",
         "oer-protocols-network-port",
-        false,
+        Built::Library,
         &[
             "oer-protocols-network-wire",
             "oer-protocols-ieee80211-wire",
@@ -5294,10 +6071,15 @@ fn an_unlisted_network_package_and_a_contract_on_another_protocol_are_found() {
     let codec = member(
         "protocols/network/wire",
         "oer-protocols-network-wire",
-        false,
+        Built::Library,
         &["oer-portable-wire"],
     );
-    let stack = member("protocols/network/stack", "oer-network-stack", false, &[]);
+    let stack = member(
+        "protocols/network/stack",
+        "oer-network-stack",
+        Built::Library,
+        &[],
+    );
     let workspace = [
         "oer-protocols-network-wire",
         "oer-protocols-network-port",
@@ -5345,7 +6127,7 @@ fn scan_hits(
             continue;
         }
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            walk_crate_root(&crate_root, &mut |file: &Path, seen: Seen<'_>| {
+            walk_crate_root(&Host, &crate_root, &mut |file: &Path, seen: Seen<'_>| {
                 let file = file.strip_prefix(&root).map_or_else(
                     |_| file.display().to_string(),
                     |file| file.display().to_string(),
@@ -5441,13 +6223,9 @@ fn enum_at(tokens: &[TokenTree], at: usize) -> Option<(String, Vec<String>)> {
     Some((name, variants))
 }
 
-/// S1: the packages of the claims, the entry and the facade.
+/// S1: the packages of the claims: the entry.
 fn claims_scope(path: &str) -> bool {
-    [
-        "chips/esp32s31/app",
-        "chips/esp32s31/radio/ieee80211/station",
-    ]
-    .contains(&path)
+    ["chips/esp32s31/app"].contains(&path)
 }
 
 /// S1: a place claimed at run time: `try_take`, `try_init`, `try_uninit`
@@ -5471,17 +6249,6 @@ fn claim_at(tokens: &[TokenTree], at: usize) -> Option<String> {
         return refused.then(|| "take refused".to_owned());
     }
     None
-}
-
-/// S2: the runtime's violation enums.
-const VIOLATIONS: [&str; 3] = ["ActorViolation", "LifecycleViolation", "ApContract"];
-
-/// S2: a site that makes or matches a violation: `Enum::Variant`.
-fn violation_site_at(tokens: &[TokenTree], at: usize) -> Option<String> {
-    let owner = path_owner(tokens, at)?;
-    VIOLATIONS
-        .contains(&owner.as_str())
-        .then(|| format!("{owner}::{}", ident_at(tokens, at).unwrap_or_default()))
 }
 
 /// S3: a name of an error type.
@@ -5608,6 +6375,32 @@ fn dropped_result_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     }
 }
 
+/// S5: a value bound to a name that says it is unused, `let _name = …;`: the
+/// binding's name. An initializer that ends in `?` passes its error up, and
+/// is not one; nor is a scope's `let _ = …;`, which a lint holds.
+fn named_discard_at(tokens: &[TokenTree], at: usize) -> Option<String> {
+    if ident_at(tokens, at)? != "let" {
+        return None;
+    }
+    let mutable = usize::from(ident_at(tokens, at + 1).is_some_and(|word| word == "mut"));
+    let pattern = at + 1 + mutable;
+    let name = ident_at(tokens, pattern).filter(|name| name.len() > 1 && name.starts_with('_'))?;
+    if !punct_at(tokens, pattern + 1, '=') && !punct_at(tokens, pattern + 1, ':') {
+        return None;
+    }
+    let end = (pattern + 1..tokens.len()).find(|&end| punct_at(tokens, end, ';'))?;
+    let given = (pattern + 1..end).any(|equals| punct_at(tokens, equals, '='));
+    (given && !punct_at(tokens, end - 1, '?')).then_some(name)
+}
+
+/// S5: the named discards of product code, keyed by the file and the name.
+fn named_discards() -> Vec<(String, String)> {
+    scan_hits(&product_code, &named_discard_at, NO_ATTRIBUTE)
+        .into_iter()
+        .map(|(file, name)| (format!("{file}::{name}"), name))
+        .collect()
+}
+
 /// S6: memory kept out of its owner, and a quarantine by name.
 fn kept_out_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     let word = ident_at(tokens, at)?;
@@ -5621,9 +6414,14 @@ fn kept_out_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     found.then_some(word)
 }
 
-/// S7: a compatibility layer: a renamed re-export, `pub use … as …`.
+/// S7: a compatibility layer: a renamed re-export, `pub use … as …`. A
+/// publication of a generated name (a path from a PAC crate, `…_pac::`) is
+/// the HAL's API taking that name, not a layer kept for old callers.
 fn compatibility_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     if ident_at(tokens, at)? != "use" {
+        return None;
+    }
+    if ident_at(tokens, at + 1).is_some_and(|root| root.ends_with("_pac")) {
         return None;
     }
     let public = ident_at(tokens, at.checked_sub(1)?).is_some_and(|word| word == "pub")
@@ -5682,26 +6480,18 @@ fn register_code(path: &str) -> bool {
     .any(|prefix| path.starts_with(prefix))
 }
 
-/// S8a: a call of the PAC's raw conversions and word accessors: `from_bits`,
-/// `.bits()`, `set_bits_…`, `with_bits_…`, `read_word_…`, `modify_word_…`,
-/// `write_word_…`.
+/// S8a: a call of the PAC's raw conversions, `from_bits` and `.bits()`. The
+/// accessors of a register or field the model names `WORD_…_OPAQUE` or
+/// `BITS_…_OPAQUE` are typed, and the model lists its opaque names itself.
 fn raw_register_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     let word = ident_at(tokens, at)?;
     group_at(tokens, at + 1, Delimiter::Parenthesis)?;
     let method = at
         .checked_sub(1)
         .is_some_and(|before| punct_at(tokens, before, '.'));
-    let raw = word == "from_bits"
-        || (word == "bits" && method)
-        || [
-            "set_bits_",
-            "with_bits_",
-            "read_word_",
-            "modify_word_",
-            "write_word_",
-        ]
-        .iter()
-        .any(|prefix| word.starts_with(prefix));
+    // The raw conversions alone: an accessor of a register or field the
+    // model names `WORD_…_OPAQUE` or `BITS_…_OPAQUE` is a typed one.
+    let raw = word == "from_bits" || (word == "bits" && method);
     raw.then_some(word)
 }
 
@@ -5719,6 +6509,14 @@ fn protocol_code(path: &str) -> bool {
 /// `data`, `memory`).
 fn raw_bytes_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     let word = ident_at(tokens, at)?;
+    // A lifetime (`&'frame [u8]`) names no value: the slice after it is a
+    // type, not an index.
+    if at
+        .checked_sub(1)
+        .is_some_and(|before| punct_at(tokens, before, '\''))
+    {
+        return None;
+    }
     if [
         "from_le_bytes",
         "from_be_bytes",
@@ -5747,304 +6545,262 @@ fn by_file(hits: &[(String, String)]) -> BTreeMap<String, usize> {
     counts
 }
 
-/// What removes a list's entry, by where it is.
-const BY_P2: &str = "P2, the installation machine and the composition";
-const BY_P3: &str = "P3, the engine";
-const BY_PHY: &str = "the PHY, after the Wi-Fi path";
-const BY_RADIO_SYSTEM: &str = "no package yet: the radio system and Bluetooth";
-const BY_PHASE_C: &str = "phase C, the network owner in the network runtime";
-const BY_NONE: &str = "no package yet";
+/// What removes a list's entry: the step of the plan that writes its code
+/// last (`design/plan-2026-11-24.md`, section 4), or why it stays.
+const BY_FINAL_CRATES: &str = "the final crates cleaned";
+const BY_TYPES: &str = "addresses, time and the Wi-Fi dictionaries as types";
+const BY_PHY_OWNER: &str = "the PHY under one owner: its state, its operations, clocks and power";
+const BY_RECEIVE: &str = "the port in the radio's task; receive";
+const BY_TRANSMIT: &str = "transmit";
+const BY_RADIO_LIFE: &str = "the radio's life";
+const BY_CONFORMANCE: &str = "the port type and the conformance suite";
+const BY_CONTROLLER: &str = "the radio's controller and the roles";
+const BY_PUMP: &str = "the pump, the entry and the images";
+const BY_EXCEPTION_PATH: &str = "the CPU exception path as one module";
+const BY_PHY_PROGRAMS: &str = "the PHY's procedures as programs";
+const BY_PAC_CONVERSIONS: &str = "the PAC's raw conversions closed by the language";
+const BY_UNOWNED_ROWS: &str = "the rows no step rewrites";
+const BY_PROBE: &str = "the probe's first change: deleted, or moved onto HIL";
+const CORRECT: &str = "correct code: named in the pull request that deletes the scan (`design/name-keyed-lists-2026-11-23.md`)";
+const IN_ITS_HOME: &str = "a door in its home: stays when S6 becomes the check of doors (`design/name-keyed-lists-2026-11-23.md`, 4.4)";
 
-/// The package that removes a list's entry in `file`, by its place: the
-/// first assignment, which a package that removes one corrects.
+/// The step that writes a file's code last, by its place: the first
+/// match is the printed lists' first assignment, which a pull request
+/// that removes an entry corrects.
+const STEP_BY_PLACE: &[(&str, &str)] = &[
+    (
+        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs",
+        BY_CONTROLLER,
+    ),
+    ("protocols/network/core/src/owner.rs", BY_PUMP),
+    ("portable/memory/src/waking_spsc", CORRECT),
+    ("portable/memory/src/pinned_tx", BY_TRANSMIT),
+    (
+        "chips/family/drivers/watchdog/src/policy.rs",
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/dma/receive",
+        BY_RECEIVE,
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/registers/coex",
+        BY_RECEIVE,
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/registers/interrupt",
+        BY_RECEIVE,
+    ),
+    ("chips/esp32s31/hal/src/radio/coex", BY_RECEIVE),
+    ("chips/esp32s31/hal/src/radio/ieee80211/dma/", BY_TRANSMIT),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/registers/",
+        BY_TRANSMIT,
+    ),
+    ("chips/esp32s31/hal/src/radio/ieee80211/init", BY_RADIO_LIFE),
+    ("chips/esp32s31/hal/src/radio/domain", BY_PHY_OWNER),
+    ("chips/esp32s31/hal/src/radio/phy/", BY_PHY_OWNER),
+    (
+        "chips/esp32s31/hal/src/system/platform/interrupt_controller",
+        BY_PUMP,
+    ),
+    ("chips/esp32s31/hal/src/system/cores", BY_PUMP),
+    ("chips/esp32s31/hal/src/system/boot", BY_UNOWNED_ROWS),
+    (
+        "chips/esp32s31/hal/src/peripherals/watchdog",
+        BY_UNOWNED_ROWS,
+    ),
+    ("chips/esp32s31/hal", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/radio/phy", BY_PHY_PROGRAMS),
+    ("chips/family/radio/phy", BY_PHY_PROGRAMS),
+    ("chips/family/drivers/regi2c", BY_PHY_PROGRAMS),
+    ("protocols/radio/port", BY_PHY_OWNER),
+    ("chips/family/radio/coex", BY_RECEIVE),
+    ("protocols/radio/coex", BY_RECEIVE),
+    ("chips/family/platform/interrupt-table", BY_PUMP),
+    ("chips/family/platform/executor", BY_PUMP),
+    ("chips/family/platform/runtime", BY_EXCEPTION_PATH),
+    ("chips/esp32s31/platform/runtime/src/sampler", BY_PUMP),
+    ("chips/esp32s31/platform/runtime", BY_EXCEPTION_PATH),
+    ("chips/family/platform/bootstrap", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/platform/bootstrap", BY_UNOWNED_ROWS),
+    ("chips/family/platform/layout", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/platform/layout", BY_UNOWNED_ROWS),
+    ("chips/family/boot", BY_UNOWNED_ROWS),
+    ("chips/family/drivers/", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
+    ("hil/scenarios/aes", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/knowledge", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/app", BY_PUMP),
+    ("chips/family/app", BY_PUMP),
+    ("oer/", BY_PUMP),
+    ("protocols/network/runtime", BY_PUMP),
+    ("protocols/network/testing", BY_PUMP),
+    ("hil/scenarios/sdk-station", BY_PUMP),
+    ("hil/scenarios/wifi-access-point", BY_PUMP),
+    ("protocols/ieee80211/core/arbiter", BY_CONTROLLER),
+    ("protocols/ieee80211/core/roles", BY_CONTROLLER),
+    ("protocols/ieee80211/core/datapath", BY_CONTROLLER),
+    ("protocols/ieee80211/testing", BY_CONFORMANCE),
+    ("hil/probes/", BY_PROBE),
+    ("portable/memory", BY_TRANSMIT),
+    ("portable/time", BY_PUMP),
+    ("portable/riscv", BY_UNOWNED_ROWS),
+    ("portable/diagnostics", BY_UNOWNED_ROWS),
+    ("portable/trace", BY_UNOWNED_ROWS),
+    ("portable/wire", BY_UNOWNED_ROWS),
+    ("portable/waker", BY_UNOWNED_ROWS),
+    ("protocols/radio/regulatory", BY_UNOWNED_ROWS),
+    ("protocols/ieee80211/wire/", BY_FINAL_CRATES),
+    ("protocols/ieee80211/core/upper-mac/", BY_FINAL_CRATES),
+    ("protocols/ieee80211/core/security/rsn/", BY_FINAL_CRATES),
+    ("protocols/ieee80211/contracts/port/", BY_FINAL_CRATES),
+    ("protocols/network/wire/", BY_FINAL_CRATES),
+    ("protocols/network/core/", BY_FINAL_CRATES),
+    ("protocols/network/port/", BY_FINAL_CRATES),
+    ("protocols/hil/", BY_FINAL_CRATES),
+    ("chips/family/radio/ieee80211/policy/", BY_FINAL_CRATES),
+    ("chips/family/facts/", BY_FINAL_CRATES),
+];
+
+/// The step that removes a list's entry in `file`.
 fn remover(file: &str) -> &'static str {
-    let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| file.starts_with(prefix));
-    if starts(&[
-        "chips/esp32s31/hal/src/radio/phy",
-        "chips/esp32s31/hal/src/radio/domain",
-        "chips/esp32s31/radio/phy/",
-        "chips/family/radio/phy",
-    ]) {
-        BY_PHY
-    } else if file.contains("bluetooth")
-        || file.contains("coex")
-        || starts(&[
-            "chips/esp32s31/hal/src/radio/modem",
-            "chips/esp32s31/hal/src/radio.rs",
-            "chips/esp32s31/radio/system/",
-            "chips/esp32s31/radio/client/",
-            "chips/family/radio/modem-clock/",
-            "chips/family/radio/power/",
-            "protocols/radio/",
-        ])
-    {
-        BY_RADIO_SYSTEM
-    } else if starts(&[
-        "protocols/ieee80211/runtime/",
-        "chips/esp32s31/radio/ieee80211/station/",
-        "chips/esp32s31/app/",
-        "oer/",
-    ]) {
-        BY_P2
-    } else if starts(&[
-        "chips/esp32s31/radio/ieee80211/",
-        "chips/family/radio/ieee80211/",
-        "protocols/ieee80211/",
-        "chips/esp32s31/hal/src/radio/ieee80211/",
-    ]) {
-        BY_P3
-    } else if starts(&["protocols/network/"]) {
-        BY_PHASE_C
-    } else {
-        BY_NONE
-    }
+    STEP_BY_PLACE
+        .iter()
+        .find(|(place, _)| file.starts_with(place))
+        .map_or(NO_STEP, |(_, step)| step)
 }
 
+/// What the printed lists write for `file`'s remover.
 fn remover_name(file: &str) -> &'static str {
-    match remover(file) {
-        BY_P2 => "BY_P2",
-        BY_P3 => "BY_P3",
-        BY_PHY => "BY_PHY",
-        BY_RADIO_SYSTEM => "BY_RADIO_SYSTEM",
-        BY_PHASE_C => "BY_PHASE_C",
-        _ => "BY_NONE",
-    }
+    [
+        ("BY_FINAL_CRATES", BY_FINAL_CRATES),
+        ("BY_TYPES", BY_TYPES),
+        ("BY_PHY_OWNER", BY_PHY_OWNER),
+        ("BY_RECEIVE", BY_RECEIVE),
+        ("BY_TRANSMIT", BY_TRANSMIT),
+        ("BY_RADIO_LIFE", BY_RADIO_LIFE),
+        ("BY_CONFORMANCE", BY_CONFORMANCE),
+        ("BY_CONTROLLER", BY_CONTROLLER),
+        ("BY_PUMP", BY_PUMP),
+        ("BY_EXCEPTION_PATH", BY_EXCEPTION_PATH),
+        ("BY_PHY_PROGRAMS", BY_PHY_PROGRAMS),
+        ("BY_PAC_CONVERSIONS", BY_PAC_CONVERSIONS),
+        ("BY_UNOWNED_ROWS", BY_UNOWNED_ROWS),
+        ("BY_PROBE", BY_PROBE),
+        ("CORRECT", CORRECT),
+        ("IN_ITS_HOME", IN_ITS_HOME),
+    ]
+    .iter()
+    .find(|(_, text)| *text == remover(file))
+    .map_or("NO_STEP", |(name, _)| name)
 }
 
-/// S1: places claimed at run time in the entry and the facade (`try_take`,
+/// A place no step of the plan names: the plan is changed first.
+const NO_STEP: &str = "no step: name it in the plan";
+
+/// S1: places claimed at run time in the entry (`try_take`,
 /// `try_init`, `try_uninit`, an option's `take()` answered by a refusal), by
 /// file with their count. The list only shrinks.
-const CLAIMS: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/lib.rs", 1, BY_P2),
-    ("chips/esp32s31/app/src/observed.rs", 3, BY_P2),
-    ("chips/esp32s31/app/src/wifi.rs", 7, BY_P2),
-    ("chips/esp32s31/app/src/wifi/access_point.rs", 1, BY_P2),
-    ("chips/esp32s31/app/src/wifi/network.rs", 1, BY_P2),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/access_point.rs",
-        1,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/chip.rs",
-        1,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/dma.rs",
-        9,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/lib.rs",
-        1,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/radio.rs",
-        5,
-        BY_P2,
-    ),
-];
+const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP)];
 /// S3: error types that name the caller's state (an enum named `…Error`,
 /// `…Refused`, `…Refusal`, `…Failure`, `…Fault` or `…Unavailable` with a
 /// variant `Already…`, `Not…` of a state, `Running`, `Stopped`, `Closed`,
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/lib.rs", 1, BY_P2),
-    ("chips/esp32s31/app/src/wifi/station.rs", 1, BY_P2),
-    ("chips/esp32s31/hal/src/power/radio.rs", 1, BY_NONE),
+    ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
+    ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
+    ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 1, BY_PHY_OWNER),
     (
-        "chips/esp32s31/hal/src/radio/bluetooth/controller_time.rs",
+        "chips/esp32s31/hal/src/radio/phy/temperature.rs",
         1,
-        BY_RADIO_SYSTEM,
+        BY_PHY_OWNER,
     ),
+    ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/live.rs",
+        "chips/esp32s31/radio/phy/src/analog/i2c.rs",
         1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/owner.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/executor.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/interrupt.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    ("chips/esp32s31/hal/src/radio/coex.rs", 2, BY_RADIO_SYSTEM),
-    ("chips/esp32s31/hal/src/radio/domain.rs", 3, BY_PHY),
-    ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 2, BY_PHY),
-    ("chips/esp32s31/hal/src/radio/phy/temperature.rs", 1, BY_PHY),
-    ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_NONE),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/interrupt/gate.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/port.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/rx/frontier/state.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/access_point.rs",
-        1,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/failure.rs",
-        5,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
-        5,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/analog/dcode.rs", 1, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/analog/frequency.rs",
-        4,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/analog/i2c.rs", 7, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/analog/pbus.rs", 3, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/analog/pbus/memory.rs",
-        2,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/analog/rfpll.rs", 1, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/analog/temperature.rs",
-        1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
         2,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/bluetooth.rs",
         2,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/cold.rs",
-        3,
-        BY_PHY,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
-        1,
-        BY_PHY,
+        2,
+        BY_PHY_PROGRAMS,
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    ("chips/esp32s31/radio/phy/src/channel.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/concurrent.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/lifecycle.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/rx/dc_offset.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/rx/iq.rs", 7, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/rx/saturation.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/rx/signal_power.rs", 1, BY_PHY),
+    (
+        "chips/esp32s31/radio/phy/src/channel.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lifecycle.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    ("chips/esp32s31/radio/phy/src/tracking/i2c.rs", 1, BY_PHY),
+    (
+        "chips/esp32s31/radio/phy/src/tracking/i2c.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
     (
         "chips/esp32s31/radio/phy/src/tracking/parameters.rs",
         1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    ("chips/esp32s31/radio/phy/src/tracking/power.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/tracking/rfpll.rs", 1, BY_PHY),
+    (
+        "chips/esp32s31/radio/phy/src/tracking/power.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/tracking/rfpll.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
     (
         "chips/esp32s31/radio/phy/src/tracking/rfpll/search.rs",
         1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    ("chips/esp32s31/radio/phy/src/tx/calibration.rs", 5, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/tx/dc_offset.rs", 1, BY_PHY),
     (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        2,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/tx/iq.rs", 6, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/tx/power.rs", 2, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power_detector.rs",
-        2,
-        BY_PHY,
-    ),
-    ("chips/family/drivers/regi2c/src/lib.rs", 1, BY_NONE),
-    ("chips/family/radio/power/src/domain.rs", 2, BY_RADIO_SYSTEM),
-    (
-        "chips/family/radio/power/src/membership.rs",
+        "chips/family/drivers/watchdog/src/policy.rs",
         1,
-        BY_RADIO_SYSTEM,
+        BY_UNOWNED_ROWS,
     ),
-    ("chips/family/radio/power/src/modem.rs", 1, BY_RADIO_SYSTEM),
-    ("portable/memory/src/waking_spsc/closing.rs", 1, BY_NONE),
-    ("portable/time/src/connected_tasks.rs", 1, BY_NONE),
-    ("portable/time/src/deadline.rs", 1, BY_NONE),
     (
-        "protocols/ieee80211/contracts/port/src/installation.rs",
+        "protocols/ieee80211/core/arbiter/src/lib.rs",
         1,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/core/arbiter/src/lib.rs", 1, BY_P3),
-    (
-        "protocols/ieee80211/core/extensions/esp-now/src/extensions/espressif/esp_now/security.rs",
-        1,
-        BY_P3,
+        BY_CONTROLLER,
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/commands.rs",
         1,
-        BY_P3,
+        BY_CONTROLLER,
     ),
-    ("protocols/ieee80211/runtime/src/datapath.rs", 1, BY_P2),
-    (
-        "protocols/ieee80211/runtime/src/monitor/injection.rs",
-        1,
-        BY_P2,
-    ),
-    (
-        "protocols/ieee80211/runtime/src/station/contract.rs",
-        2,
-        BY_P2,
-    ),
-    (
-        "protocols/ieee80211/runtime/src/station/control.rs",
-        1,
-        BY_P2,
-    ),
-    ("protocols/ieee802154/port/src/work.rs", 1, BY_NONE),
-    ("protocols/network/runtime/src/local.rs", 1, BY_PHASE_C),
-    ("protocols/network/runtime/src/returns.rs", 1, BY_PHASE_C),
-    ("protocols/network/runtime/src/socket.rs", 1, BY_PHASE_C),
+    ("protocols/network/runtime/src/local.rs", 1, BY_PUMP),
+    ("protocols/network/runtime/src/returns.rs", 1, BY_PUMP),
+    ("protocols/network/runtime/src/socket.rs", 1, BY_PUMP),
 ];
 /// S4: statuses that hold a failure and are no outcome (an enum named
 /// `…Step`, `…Phase`, `…State`, `…Progress`, `…Poll`, `…Collected` or
@@ -6052,1169 +6808,516 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
 /// count of failure variants. The list only shrinks.
 const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
-        "chips/esp32s31/radio/bluetooth/backend/src/controller_time.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/radio.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/lower_mac/lifecycle/bank.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/tx.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/port/engines.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
-        5,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/analog/dcode.rs", 1, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/analog/frequency.rs",
-        1,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/analog/rfpll.rs", 1, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/analog/temperature.rs",
-        1,
-        BY_PHY,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
         2,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/bluetooth.rs",
         3,
-        BY_PHY,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
-        1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         2,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    ("chips/esp32s31/radio/phy/src/channel.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/executor/step.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/rx/dc_offset.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/rx/iq.rs", 6, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/rx/signal_power.rs", 1, BY_PHY),
+    (
+        "chips/esp32s31/radio/phy/src/channel.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/executor/step.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/observation/health.rs",
-        1,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/tx/calibration.rs", 5, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/tx/dc_offset.rs", 1, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        2,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/tx/iq.rs", 5, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/tx/power.rs", 2, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power_detector.rs",
-        1,
-        BY_PHY,
-    ),
-    ("chips/family/app/src/observe/connect.rs", 1, BY_NONE),
-    ("chips/family/drivers/regi2c/src/lib.rs", 2, BY_NONE),
     (
         "chips/family/platform/executor/src/observation/timer.rs",
         1,
-        BY_NONE,
+        BY_PUMP,
     ),
     (
-        "chips/family/radio/ieee80211/policy/src/rate_control.rs",
+        "protocols/ieee80211/core/roles/sta/src/ftm.rs",
         1,
-        BY_P3,
+        BY_CONTROLLER,
     ),
-    ("portable/memory/src/rx_external_handoff.rs", 1, BY_NONE),
-    (
-        "protocols/bluetooth/le/ll/src/security.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/ieee80211/contracts/port/src/access_point.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/contracts/port/src/data_port.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/contracts/port/src/installation.rs",
-        1,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/core/roles/sta/src/ftm.rs", 1, BY_P3),
     (
         "protocols/ieee80211/core/roles/sta/src/join/association.rs",
         1,
-        BY_P3,
+        BY_CONTROLLER,
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/sa_query.rs",
         1,
-        BY_P3,
+        BY_CONTROLLER,
     ),
-    (
-        "protocols/ieee80211/core/security/rsn/src/state/authenticator.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/security/rsn/src/state/supplicant.rs",
-        1,
-        BY_P3,
-    ),
-    ("protocols/radio/port/src/slot.rs", 1, BY_RADIO_SYSTEM),
 ];
 /// S5: results dropped or replaced (a statement `.ok();`, an
 /// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`), by file with their
 /// count. The list only shrinks; each site is read by the inventory.
 const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/wifi.rs", 1, BY_P2),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/dtm/codec.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/executor/live.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_dma/model.rs",
-        1,
-        BY_P3,
-    ),
     (
         "chips/esp32s31/platform/runtime/src/exception.rs",
         1,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/port/lifecycle.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/rx/counters/stall.rs",
-        3,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/rx/receive.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/access_point.rs",
-        2,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/chip.rs",
-        3,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/station.rs",
-        1,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/supply.rs",
-        1,
-        BY_P2,
+        BY_EXCEPTION_PATH,
     ),
     (
         "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
         1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    ("chips/family/facts/src/generate.rs", 1, BY_NONE),
-    ("chips/family/facts/src/layers.rs", 1, BY_NONE),
-    ("chips/family/platform/bootstrap/src/startup.rs", 3, BY_NONE),
-    ("chips/family/platform/executor/src/executor.rs", 2, BY_NONE),
-    ("chips/family/platform/runtime/src/panic.rs", 2, BY_NONE),
-    ("portable/memory/src/pinned_tx.rs", 2, BY_NONE),
     (
-        "protocols/ieee80211/core/extensions/esp-now/src/extensions/espressif/esp_now/protocol.rs",
+        "chips/family/platform/bootstrap/src/startup.rs",
+        3,
+        BY_UNOWNED_ROWS,
+    ),
+    ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
+    (
+        "chips/family/platform/runtime/src/panic.rs",
         2,
-        BY_P3,
+        BY_EXCEPTION_PATH,
     ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/data/plane.rs",
-        1,
-        BY_P3,
-    ),
+    ("portable/memory/src/pinned_tx.rs", 2, BY_TRANSMIT),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
         2,
-        BY_P3,
+        BY_CONTROLLER,
+    ),
+    ("protocols/network/runtime/src/service.rs", 1, BY_PUMP),
+];
+/// S5: values bound to a name that says they are unused (`let _name = …;`),
+/// by file and name with their count, so a rename is a new entry. A dropped
+/// result names the step that writes its code last; a correct binding says
+/// what it holds. The list only shrinks.
+const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
+    ("chips/esp32s31/app/src/lib.rs::_hart1", 1, BY_PUMP),
+    ("chips/esp32s31/app/src/lib.rs::_note", 1, BY_PUMP),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs::_leaked",
+        1,
+        BY_TRANSMIT,
     ),
     (
-        "protocols/ieee80211/core/upper-mac/src/monitor.rs",
+        "chips/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
         1,
-        BY_P3,
+        "correct: the vendor's separate first read of the word, kept for its effect (the method's SOURCE)",
     ),
-    ("protocols/ieee80211/runtime/src/datapath/turn.rs", 1, BY_P2),
-    ("protocols/ieee802154/port/src/link_metrics.rs", 1, BY_NONE),
-    ("protocols/network/core/src/block.rs", 1, BY_PHASE_C),
-    ("protocols/network/core/src/dhcp.rs", 1, BY_PHASE_C),
-    ("protocols/network/runtime/src/service.rs", 1, BY_PHASE_C),
+    ("chips/esp32s31/hal/src/system/cores.rs::_clock", 1, BY_PUMP),
+    (
+        "chips/esp32s31/hal/src/system/cores.rs::_held_or_written",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
+        1,
+        "correct: evaluates the const proof that the line's byte lies in the CLIC",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_installed",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_published",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/esp32s31/hal/src/system/platform/port.rs::_unmade",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/platform/bootstrap/src/profile/startup.rs::_stopped",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/exception.rs::_committed",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/exception.rs::_observed",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/exception.rs::_reported",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/exception.rs::_written",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/reset_causes.rs::_reported",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/sampler.rs::_stale",
+        1,
+        "correct: the observation of an interrupt from before the timer's program: acknowledging it is the effect",
+    ),
+    (
+        "chips/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/bootstrap/src/startup.rs::_rates",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/executor/src/doorbell.rs::_bound",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/executor/src/peer.rs::_pended",
+        2,
+        "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
+    ),
+    (
+        "chips/family/platform/executor/src/peer/liveness.rs::_changed",
+        1,
+        "correct: the mark is cleared before the scan, which reads every seat whether it was set or not",
+    ),
+    (
+        "chips/family/platform/executor/src/peer/obligation.rs::_held",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/router.rs::_consumed",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/signal.rs::_pended",
+        1,
+        "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/signal.rs::_registered",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/runtime/src/fatal.rs::_committed",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/platform/runtime/src/panic.rs::_committed",
+        3,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/platform/runtime/src/panic.rs::_reported",
+        2,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/platform/runtime/src/secondary.rs::_never",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/platform/runtime/src/trap.rs::_committed",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/radio/ieee80211/policy/src/rate_selection.rs::_unavailable",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "portable/memory/src/context_cell.rs::_borrow",
+        1,
+        "correct: a guard held to the end of its scope: it clears the borrow flag",
+    ),
+    (
+        "portable/memory/src/init_in_place.rs::__field",
+        2,
+        "correct: a macro's own name, read further on in it",
+    ),
+    (
+        "portable/memory/src/init_in_place.rs::__fields",
+        1,
+        "correct: a macro's own name, read further on in it",
+    ),
+    (
+        "portable/memory/src/init_in_place.rs::__initialize",
+        1,
+        "correct: a macro's own name, read further on in it",
+    ),
+    (
+        "portable/memory/src/init_in_place.rs::__pointer",
+        1,
+        "correct: a macro's own name, read further on in it",
+    ),
+    (
+        "portable/memory/src/init_in_place.rs::__storage",
+        1,
+        "correct: a macro's own name, read further on in it",
+    ),
+    (
+        "portable/memory/src/init_in_place.rs::__value",
+        1,
+        "correct: a macro's own name, read further on in it",
+    ),
+    (
+        "portable/memory/src/placed.rs::__value",
+        2,
+        "correct: a macro's own name, read further on in it",
+    ),
+    (
+        "portable/riscv/src/instructions.rs::_restore",
+        1,
+        "correct: a guard held to the end of its scope: it restores the interrupt enable",
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/engine.rs::_begun",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/engine.rs::_number",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::_queued",
+        2,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::_sent",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/runtime/src/installation.rs::_released",
+        1,
+        BY_RADIO_LIFE,
+    ),
+    ("protocols/network/runtime/src/device.rs::_room", 1, BY_PUMP),
+    (
+        "protocols/network/runtime/src/returns.rs::_any",
+        1,
+        "correct: whether anything came home: bringing it is the effect",
+    ),
+    (
+        "protocols/network/runtime/src/returns.rs::_first",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/returns.rs::_free_or_held",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::_any",
+        2,
+        "correct: whether anything came home: bringing it is the effect",
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::_first",
+        1,
+        "correct: which of the two waits ended first: what waits is read after it",
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::_ready",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::_room_is_proven",
+        2,
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::_settled",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::_socket_closed",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/socket.rs::_any",
+        3,
+        "correct: which of the waits ended first, twice, and whether a loan came back: each is read after it",
+    ),
+    (
+        "protocols/network/runtime/src/socket.rs::_either",
+        1,
+        "correct: which of the waits ended first: what waits is read after it",
+    ),
+    (
+        "protocols/network/runtime/src/socket.rs::_first_use",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/socket/lent.rs::_any",
+        1,
+        "correct: which of the waits ended first: what waits is read after it",
+    ),
+    (
+        "protocols/network/runtime/src/watch.rs::_previous",
+        1,
+        "correct: the count before the advance; the advance is the effect",
+    ),
 ];
 /// S6: memory kept out of its owner and quarantines by name
 /// (`ManuallyDrop`, `mem::forget`, `Box::leak`, a name `Poison…`,
 /// `Quarantin…`, `ResetRequired…`, `Unfinished…`), mentions by file. The
 /// list only shrinks.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/wifi/station.rs", 1, BY_P2),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/access.rs",
-        7,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/finished.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/live.rs",
-        13,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/owner.rs",
-        6,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler/interrupt.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    ("chips/esp32s31/hal/src/radio/domain.rs", 4, BY_PHY),
-    (
-        "chips/esp32s31/hal/src/radio/domain/transaction.rs",
-        9,
-        BY_PHY,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_ring.rs",
-        13,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_storage.rs",
-        7,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_storage/buffers.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        11,
-        BY_P3,
-    ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        12,
-        BY_P3,
-    ),
-    ("chips/esp32s31/hal/src/radio/phy/temperature.rs", 3, BY_PHY),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/port.rs",
         4,
-        BY_RADIO_SYSTEM,
+        BY_TRANSMIT,
     ),
+    ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
+    ("chips/family/platform/executor/src/fault.rs", 4, BY_PUMP),
+    ("chips/family/platform/executor/src/task.rs", 5, BY_PUMP),
     (
-        "chips/esp32s31/radio/bluetooth/backend/src/port/lifecycle.rs",
-        13,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/port/mailbox.rs",
-        8,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/port/owned.rs",
-        6,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/roles.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/client/src/bluetooth.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/client/src/lib.rs",
-        14,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/client/src/poison.rs",
-        8,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/client/src/poison/diagnostic_path.rs",
-        6,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/hardware_model.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/lower_mac.rs",
-        8,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/lower_mac/arena.rs",
+        "chips/family/platform/executor/src/time_driver.rs",
         4,
-        BY_P3,
+        BY_PUMP,
     ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/lower_mac/keys.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/lower_mac/lifecycle.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/irq/epoch.rs",
-        7,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/rx.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/rx/prefix.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/tx.rs",
-        4,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/tx/ampdu.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/tx/ampdu/lifecycle.rs",
-        5,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/tx/ampdu/owner.rs",
-        18,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/tx/test_support.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/ordinary_tx.rs",
-        7,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/port/device.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/port/driver.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/port/engines.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/runtime.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/rx/control.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/rx/counters.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/rx/receive.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/access_point.rs",
-        9,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/access_point_end.rs",
-        15,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/failure.rs",
-        7,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/failure/convert.rs",
-        21,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/failure/path.rs",
-        2,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/lib.rs",
-        6,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/radio.rs",
-        8,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/station.rs",
-        10,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/station_end.rs",
-        14,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/unfinished.rs",
-        2,
-        BY_P2,
-    ),
-    (
-        "chips/esp32s31/radio/ieee802154/backend/src/engine.rs",
-        8,
-        BY_NONE,
-    ),
-    ("chips/esp32s31/radio/phy/src/concurrent.rs", 22, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/diagnostic_path.rs", 1, BY_PHY),
-    (
-        "chips/esp32s31/radio/phy/src/target_port/concurrent.rs",
-        9,
-        BY_PHY,
-    ),
-    (
-        "chips/esp32s31/radio/system/src/actor_core.rs",
-        13,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/system/src/bluetooth.rs",
-        5,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/system/src/esp32s31.rs",
-        44,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/system/src/esp32s31/bluetooth.rs",
-        31,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/system/src/lib.rs",
-        35,
-        BY_RADIO_SYSTEM,
-    ),
-    ("chips/family/platform/executor/src/fault.rs", 4, BY_NONE),
-    ("chips/family/platform/executor/src/task.rs", 6, BY_NONE),
     (
         "chips/family/platform/interrupt-table/src/binding.rs",
-        12,
-        BY_NONE,
+        9,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/lib.rs",
         1,
-        BY_NONE,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/router.rs",
-        5,
-        BY_NONE,
+        4,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/signal.rs",
         7,
-        BY_NONE,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/runtime/src/interrupts.rs",
-        1,
-        BY_NONE,
+        2,
+        BY_EXCEPTION_PATH,
     ),
     (
         "chips/family/platform/runtime/src/retained_fault.rs",
         1,
-        BY_NONE,
+        BY_EXCEPTION_PATH,
     ),
-    (
-        "chips/family/radio/modem-clock/src/execution.rs",
-        4,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/family/radio/modem-clock/src/lib.rs",
-        12,
-        BY_RADIO_SYSTEM,
-    ),
-    ("chips/family/radio/power/src/modem.rs", 8, BY_RADIO_SYSTEM),
-    ("portable/memory/src/indexed_custody.rs", 7, BY_NONE),
-    ("portable/memory/src/init_in_place.rs", 1, BY_NONE),
-    ("portable/memory/src/lib.rs", 1, BY_NONE),
-    ("portable/memory/src/placed.rs", 2, BY_NONE),
-    ("portable/memory/src/request_slot.rs", 4, BY_NONE),
-    ("portable/time/src/connected_tasks.rs", 3, BY_NONE),
-    ("portable/waker/src/lib.rs", 4, BY_NONE),
-    (
-        "protocols/bluetooth/le/controller/src/dtm.rs",
-        9,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/port/src/conformance.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    ("protocols/bluetooth/le/port/src/lib.rs", 1, BY_RADIO_SYSTEM),
-    (
-        "protocols/bluetooth/le/runtime/src/host.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    ("protocols/ieee80211/contracts/port/src/arena.rs", 1, BY_P3),
-    ("protocols/ieee80211/contracts/port/src/lib.rs", 1, BY_P3),
-    ("protocols/ieee80211/runtime/src/datapath/data.rs", 2, BY_P2),
-    (
-        "protocols/ieee80211/runtime/src/lifecycle/inbox.rs",
-        3,
-        BY_P2,
-    ),
-    (
-        "protocols/ieee80211/runtime/src/network_return.rs",
-        2,
-        BY_P2,
-    ),
-    (
-        "protocols/ieee80211/runtime/src/station/local_tx.rs",
-        1,
-        BY_P2,
-    ),
-    ("protocols/ieee802154/port/src/config.rs", 1, BY_NONE),
-    ("protocols/ieee802154/port/src/lib.rs", 1, BY_NONE),
-    ("protocols/ieee802154/port/src/owner.rs", 6, BY_NONE),
-    (
-        "protocols/radio/port/src/conformance/registration.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    ("protocols/radio/port/src/lib.rs", 3, BY_RADIO_SYSTEM),
-    ("protocols/radio/port/src/lifecycle.rs", 24, BY_RADIO_SYSTEM),
-    ("protocols/radio/port/src/slot.rs", 21, BY_RADIO_SYSTEM),
+    ("portable/memory/src/init_in_place.rs", 1, IN_ITS_HOME),
+    ("portable/memory/src/placed.rs", 1, IN_ITS_HOME),
 ];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
 /// their count. The list only shrinks.
 const COMPATIBILITY: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/console.rs", 1, BY_P2),
-    ("chips/esp32s31/app/src/cpu.rs", 1, BY_P2),
-    ("chips/esp32s31/app/src/lib.rs", 2, BY_P2),
-    ("chips/esp32s31/app/src/wifi/network.rs", 1, BY_P2),
-    ("chips/esp32s31/app/src/wifi/station.rs", 1, BY_P2),
-    ("chips/esp32s31/hal/src/peripherals/aes.rs", 1, BY_NONE),
+    ("chips/esp32s31/app/src/console.rs", 1, BY_PUMP),
+    ("chips/esp32s31/app/src/cpu.rs", 1, BY_PUMP),
+    ("chips/esp32s31/app/src/lib.rs", 2, BY_PUMP),
+    ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY_PROGRAMS),
     (
-        "chips/esp32s31/hal/src/radio/domain/transaction.rs",
-        1,
-        BY_PHY,
+        "chips/esp32s31/radio/phy/src/tracking.rs",
+        2,
+        BY_PHY_PROGRAMS,
     ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        1,
-        BY_P3,
-    ),
-    ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 1, BY_PHY),
-    (
-        "chips/esp32s31/hal/src/system/boot/clock/lp_fast.rs",
-        1,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/station/src/observation.rs",
-        1,
-        BY_P2,
-    ),
-    ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/target_port.rs", 1, BY_PHY),
-    ("chips/esp32s31/radio/phy/src/tracking.rs", 2, BY_PHY),
     (
         "chips/esp32s31/radio/phy/src/tracking/rfpll/search.rs",
         1,
-        BY_PHY,
+        BY_PHY_PROGRAMS,
     ),
-    ("chips/family/facts/src/lib.rs", 19, BY_NONE),
-    ("chips/family/facts/src/model.rs", 27, BY_NONE),
+    ("chips/family/platform/executor/src/lib.rs", 1, BY_PUMP),
     (
-        "chips/family/platform/executor/src/installations.rs",
-        1,
-        BY_NONE,
+        "chips/family/platform/runtime/src/lib.rs",
+        4,
+        BY_EXCEPTION_PATH,
     ),
-    ("chips/family/platform/executor/src/lib.rs", 1, BY_NONE),
-    ("chips/family/platform/runtime/src/lib.rs", 4, BY_NONE),
-    ("oer/src/print.rs", 1, BY_P2),
-    ("portable/trace-recorder/src/lib.rs", 1, BY_NONE),
-    ("protocols/hil/agent/src/lib.rs", 1, BY_NONE),
-    ("protocols/hil/protocol/src/base/boot.rs", 3, BY_NONE),
-    ("protocols/hil/protocol/src/lib.rs", 2, BY_NONE),
-    ("protocols/ieee80211/core/roles/ap/src/engine.rs", 1, BY_P3),
-    ("protocols/ieee80211/runtime/src/lib.rs", 1, BY_P2),
-    ("protocols/network/core/src/lib.rs", 1, BY_PHASE_C),
+    ("oer/src/print.rs", 1, BY_PUMP),
+    (
+        "protocols/ieee80211/core/roles/ap/src/engine.rs",
+        1,
+        BY_CONTROLLER,
+    ),
 ];
-/// S2: the variants of the runtime's violation enums, each with the count of
-/// the production sites that make or match it, and what removes it by what
-/// it guards. The list only shrinks; a variant without an entry fails.
-const VIOLATION_VARIANTS: &[(&str, usize, &str)] = &[
-    ("ActorViolation::OutboxFull", 2, BY_P3),
-    ("ActorViolation::LifecycleClosed", 7, BY_P2),
-    ("ActorViolation::ArenaClaim", 3, BY_P3),
-    ("ActorViolation::ArenaCompletion", 2, BY_P3),
-    ("ActorViolation::LinkMailbox", 3, BY_P2),
-    ("ActorViolation::ParcelMissing", 1, BY_P3),
-    ("ActorViolation::RetireRunning", 1, BY_P2),
-    ("ActorViolation::LinkReturn", 1, BY_P2),
-    ("ActorViolation::PairwiseCustody", 5, BY_P2),
-    ("ActorViolation::ReorderOverflow", 1, BY_P3),
-    ("LifecycleViolation::Returned", 12, BY_P2),
-    ("LifecycleViolation::Missing", 8, BY_P2),
-    ("LifecycleViolation::QueueFull", 1, BY_P2),
-    ("LifecycleViolation::ActorClosed", 3, BY_P2),
-    ("LifecycleViolation::RetuneWithoutRequest", 2, BY_P2),
-    ("ApContract::UnknownTicket", 9, BY_P3),
-    ("ApContract::BufferClass", 10, BY_P3),
-    ("ApContract::ForeignKey", 14, BY_P3),
-    ("ApContract::Engine", 1, BY_P3),
-    ("ApContract::CommandRefused", 2, BY_P3),
-    ("ApContract::Permission", 6, BY_P3),
-    ("ApContract::CutUnits", 1, BY_P3),
-    ("ApContract::NetworkAdmission", 4, BY_P3),
-];
-
-/// S8a: the PAC's raw conversions and word accessors outside the PAC, in
+/// S8a: the PAC's raw conversions outside the PAC, in
 /// the HAL, the radio crates and the platform, by file with their count:
 /// a value reaches a register by hand only through these. An entry that is
 /// a policy `whole-word` image or a hardware-consumed layout says so. The
 /// list only shrinks.
 const RAW_REGISTERS: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/hal/src/peripherals/aes.rs", 4, BY_NONE),
-    ("chips/esp32s31/hal/src/peripherals/aes_dma.rs", 6, BY_NONE),
-    (
-        "chips/esp32s31/hal/src/peripherals/watchdog/registers.rs",
-        3,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/controller_time.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/advertising_image.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/ble_phy_engine.rs",
-        9,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/connectable_advertising.rs",
-        14,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/direction_finding_workspace.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/dtm/codec.rs",
-        15,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/dtm_image.rs",
-        10,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/dtm_rx_result.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/le_phy_packet.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/le_rx_packet.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/le_tx_packet.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/legacy_advertising.rs",
-        11,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/legacy_scanning.rs",
-        14,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/peripheral_connection.rs",
-        15,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/rx_memory_list.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/rx_packet_bytes.rs",
-        6,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/scheduler_item.rs",
-        12,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/engine/sram_link.rs",
-        4,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/observation.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/baseband.rs",
-        165,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/controller/init.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/controller/time.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/interrupt.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/interrupt/retirement.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/modem_timer.rs",
-        29,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/phy.rs",
-        35,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/scheduler.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/scheduler/cancellation.rs",
-        8,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/scheduler/lock_modify.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/scheduler/runtime.rs",
-        5,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/bluetooth/registers/scheduler/stop.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RADIO_SYSTEM),
-    (
-        "chips/esp32s31/hal/src/radio/coex/external.rs",
-        8,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/coex/ports.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/descriptor.rs",
         2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_dma.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/rx_ring.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        4,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/block_ack.rs",
-        11,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/channel.rs",
-        2,
-        BY_P3,
+        BY_TRANSMIT,
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/registers/coex/runtime.rs",
-        4,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/crypto.rs",
-        13,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/enable.rs",
-        4,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/hal_init_tail.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/he/beamforming.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/he/init.rs",
-        8,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/he/init_suffix.rs",
-        5,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs",
-        5,
-        BY_P3,
+        1,
+        BY_RECEIVE,
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/registers/he/peer.rs",
-        5,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/interface_address.rs",
         1,
-        BY_P3,
+        BY_TRANSMIT,
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/registers/interrupt.rs",
-        10,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/last_rx_buffer.rs",
-        5,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/rx/dma.rs",
-        5,
-        BY_P3,
+        3,
+        BY_RECEIVE,
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/registers/tx.rs",
-        79,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/tx/power_init.rs",
-        20,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/tx/queue.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/txrx_init.rs",
-        22,
-        BY_P3,
+        2,
+        BY_TRANSMIT,
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/registers/values.rs",
-        23,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee802154/mac/codes.rs",
-        1,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee802154/mac/etm.rs",
-        4,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee802154/mac/task.rs",
-        1,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/modem/ops.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/modem/platform.rs",
-        8,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/modem/syscon.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/modem/values.rs",
-        22,
-        BY_RADIO_SYSTEM,
-    ),
-    ("chips/esp32s31/hal/src/radio/phy/agc/ops.rs", 37, BY_PHY),
-    (
-        "chips/esp32s31/hal/src/radio/phy/baseband/ops.rs",
-        88,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/hal/src/radio/phy/clock/ops.rs", 14, BY_PHY),
-    (
-        "chips/esp32s31/hal/src/radio/phy/frequency/ops.rs",
-        20,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/hal/src/radio/phy/i2c/master.rs", 5, BY_PHY),
-    (
-        "chips/esp32s31/hal/src/radio/phy/iq_estimator/ops.rs",
-        8,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/hal/src/radio/phy/memory/ops.rs", 1, BY_PHY),
-    ("chips/esp32s31/hal/src/radio/phy/pbus/ops.rs", 1, BY_PHY),
-    ("chips/esp32s31/hal/src/radio/phy/rx_dco.rs", 2, BY_PHY),
-    ("chips/esp32s31/hal/src/system/boot.rs", 6, BY_NONE),
-    (
-        "chips/esp32s31/hal/src/system/boot/clock/lp_fast.rs",
-        1,
-        BY_NONE,
-    ),
-    ("chips/esp32s31/hal/src/system/boot/psram.rs", 2, BY_NONE),
-    (
-        "chips/esp32s31/hal/src/system/memory/dma_address.rs",
-        6,
-        BY_NONE,
+        14,
+        BY_TRANSMIT,
     ),
     (
         "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
-        4,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/platform/runtime/src/exception.rs",
-        1,
-        BY_NONE,
-    ),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/controller_time.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/bluetooth/backend/src/modem_lp_timer_queue.rs",
-        8,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/hardware_model.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/lower_mac/arena.rs",
         3,
-        BY_P3,
+        BY_PAC_CONVERSIONS,
     ),
     (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/rx/prefix.rs",
+        "chips/esp32s31/radio/phy/src/analog/rfpll.rs",
         1,
-        BY_P3,
+        BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/ieee80211/backend/src/mac/tx/metadata.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/port/engines.rs",
-        3,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/ieee80211/backend/src/rx/receive.rs",
+        "chips/family/platform/interrupt-table/src/router.rs",
         1,
-        BY_P3,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/frequency.rs",
-        25,
-        BY_PHY,
-    ),
-    ("chips/esp32s31/radio/phy/src/analog/rfpll.rs", 3, BY_PHY),
-    (
-        "chips/esp32s31/radio/system/src/observation.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    ("chips/family/platform/executor/src/fault.rs", 1, BY_NONE),
-    (
-        "chips/family/platform/interrupt-table/src/binding.rs",
-        1,
-        BY_NONE,
+        BY_PAC_CONVERSIONS,
     ),
 ];
 
@@ -7225,293 +7328,20 @@ const RAW_REGISTERS: &[(&str, usize, &str)] = &[
 /// of a slice of bytes named otherwise. The list only shrinks.
 const RAW_BYTES: &[(&str, usize, &str)] = &[
     (
-        "protocols/bluetooth/hci/src/controller/bootstrap/reset.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/bootstrap/response.rs",
-        7,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/le/accept_list.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/le/acl.rs",
-        13,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/le/advertising.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/le/data_length.rs",
-        14,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/le/dtm.rs",
-        10,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/le/peripheral.rs",
-        35,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/le/scanning.rs",
-        11,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/random.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/controller/response.rs",
-        3,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/hci/src/transport/packet.rs",
-        2,
-        BY_RADIO_SYSTEM,
-    ),
-    ("protocols/bluetooth/hci/src/wire.rs", 1, BY_RADIO_SYSTEM),
-    (
-        "protocols/bluetooth/le/cipher/src/lib.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/controller/src/bootstrap.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/ll/src/connection.rs",
-        4,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/ll/src/control.rs",
-        11,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/port/src/request.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/wire/src/connection.rs",
-        14,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/wire/src/control.rs",
-        10,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/wire/src/data_length.rs",
-        8,
-        BY_RADIO_SYSTEM,
-    ),
-    (
-        "protocols/bluetooth/le/wire/src/encryption.rs",
-        1,
-        BY_RADIO_SYSTEM,
-    ),
-    ("protocols/hil/agent/src/postmortem.rs", 3, BY_NONE),
-    ("protocols/hil/protocol/src/framing.rs", 12, BY_NONE),
-    ("protocols/hil/protocol/src/key.rs", 1, BY_NONE),
-    (
-        "protocols/ieee80211/contracts/port/src/monitor.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/extensions/esp-now/src/extensions/espressif/esp_now/protocol.rs",
-        6,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/extensions/esp-now/src/extensions/espressif/esp_now/security.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/association.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/data/ethernet.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/data/plane.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs",
-        1,
-        BY_P3,
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine/management.rs",
-        3,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/receive.rs",
         1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/sa_query.rs",
-        3,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/security.rs",
-        2,
-        BY_P3,
+        BY_CONTROLLER,
     ),
     (
         "protocols/ieee80211/core/security/rsn/src/crypto.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/security/rsn/src/crypto/pbkdf2.rs",
-        1,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/core/security/rsn/src/kdf.rs", 2, BY_P3),
-    ("protocols/ieee80211/core/security/rsn/src/sae.rs", 7, BY_P3),
-    (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs",
-        2,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/upper-mac/src/fragmentation/reassembly.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/core/upper-mac/src/receive.rs",
         4,
-        BY_P3,
+        "a door in its home: the octet string of a number and back, RFC 8017 4.1 (I2OSP) and 4.2 (OS2IP) (tasks/403)",
     ),
-    ("protocols/ieee80211/runtime/src/access_point.rs", 1, BY_P2),
     (
-        "protocols/ieee80211/runtime/src/station/contract/diagnostic_path.rs",
+        "protocols/network/wire/src/checksum.rs",
         2,
-        BY_P2,
+        "correct: the sum's words are numbers made of two octets, not a format (RFC 1071, 1)",
     ),
-    ("protocols/ieee80211/wire/src/ap.rs", 38, BY_P3),
-    ("protocols/ieee80211/wire/src/ap/probe.rs", 2, BY_P3),
-    ("protocols/ieee80211/wire/src/ap/profile.rs", 3, BY_P3),
-    ("protocols/ieee80211/wire/src/beacon.rs", 5, BY_P3),
-    ("protocols/ieee80211/wire/src/bip.rs", 5, BY_P3),
-    ("protocols/ieee80211/wire/src/block_ack/frame.rs", 23, BY_P3),
-    ("protocols/ieee80211/wire/src/ccmp.rs", 16, BY_P3),
-    ("protocols/ieee80211/wire/src/ccmp/protected.rs", 4, BY_P3),
-    ("protocols/ieee80211/wire/src/data.rs", 8, BY_P3),
-    ("protocols/ieee80211/wire/src/eapol.rs", 11, BY_P3),
-    ("protocols/ieee80211/wire/src/encoding.rs", 2, BY_P3),
-    (
-        "protocols/ieee80211/wire/src/extensions/espressif/esp_now.rs",
-        55,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/wire/src/extensions/espressif/esp_now/v2.rs",
-        16,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/wire/src/fragmentation.rs", 3, BY_P3),
-    (
-        "protocols/ieee80211/wire/src/fragmentation/parsing.rs",
-        10,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/wire/src/frame.rs", 17, BY_P3),
-    ("protocols/ieee80211/wire/src/ftm.rs", 19, BY_P3),
-    ("protocols/ieee80211/wire/src/he.rs", 11, BY_P3),
-    ("protocols/ieee80211/wire/src/ht.rs", 6, BY_P3),
-    ("protocols/ieee80211/wire/src/management.rs", 4, BY_P3),
-    (
-        "protocols/ieee80211/wire/src/monitor_injection.rs",
-        3,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/wire/src/ndpa.rs", 19, BY_P3),
-    ("protocols/ieee80211/wire/src/sae.rs", 3, BY_P3),
-    ("protocols/ieee80211/wire/src/scan.rs", 5, BY_P3),
-    ("protocols/ieee80211/wire/src/security/rsn.rs", 8, BY_P3),
-    ("protocols/ieee80211/wire/src/sequence.rs", 3, BY_P3),
-    ("protocols/ieee80211/wire/src/station.rs", 6, BY_P3),
-    (
-        "protocols/ieee80211/wire/src/station/association.rs",
-        6,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/wire/src/station/data.rs", 2, BY_P3),
-    (
-        "protocols/ieee80211/wire/src/station/data/amsdu.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/wire/src/station/data/template.rs",
-        1,
-        BY_P3,
-    ),
-    (
-        "protocols/ieee80211/wire/src/station/management.rs",
-        10,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/wire/src/station/security.rs", 3, BY_P3),
-    ("protocols/ieee80211/wire/src/station_beacon.rs", 4, BY_P3),
-    (
-        "protocols/ieee80211/wire/src/station_power_save.rs",
-        2,
-        BY_P3,
-    ),
-    ("protocols/ieee80211/wire/src/trigger.rs", 10, BY_P3),
-    ("protocols/ieee80211/wire/src/tsf.rs", 2, BY_P3),
-    ("protocols/ieee80211/wire/src/twt.rs", 16, BY_P3),
-    ("protocols/ieee802154/port/src/link_metrics.rs", 1, BY_NONE),
-    ("protocols/ieee802154/wire/src/csl.rs", 5, BY_NONE),
-    ("protocols/ieee802154/wire/src/enhanced_ack.rs", 4, BY_NONE),
-    ("protocols/ieee802154/wire/src/frame.rs", 3, BY_NONE),
-    ("protocols/ieee802154/wire/src/link_metrics.rs", 4, BY_NONE),
-    ("protocols/ieee802154/wire/src/security.rs", 1, BY_NONE),
-    ("protocols/ieee802154/wire/src/time_sync.rs", 1, BY_NONE),
-    ("protocols/network/core/src/dhcp.rs", 3, BY_PHASE_C),
-    ("protocols/network/core/src/interface.rs", 4, BY_PHASE_C),
-    ("protocols/network/wire/src/arp.rs", 3, BY_PHASE_C),
-    ("protocols/network/wire/src/checksum.rs", 3, BY_PHASE_C),
-    ("protocols/network/wire/src/dhcp.rs", 3, BY_PHASE_C),
-    ("protocols/network/wire/src/ethernet.rs", 2, BY_PHASE_C),
-    ("protocols/network/wire/src/icmp.rs", 6, BY_PHASE_C),
-    ("protocols/network/wire/src/ip.rs", 5, BY_PHASE_C),
-    ("protocols/network/wire/src/transport.rs", 13, BY_PHASE_C),
-    ("protocols/network/wire/src/udp_frame.rs", 5, BY_PHASE_C),
 ];
 
 /// The hits of a scan against its list: a new file, a grown count and an
@@ -7537,57 +7367,6 @@ fn places_claimed_at_run_time_are_listed_and_only_shrink() {
 }
 
 #[test]
-fn violation_variants_and_their_sites_are_listed_and_only_shrink() {
-    let mut sites = BTreeMap::<String, usize>::new();
-    for (_, site) in scan_hits(&product_code, &violation_site_at, NO_ATTRIBUTE) {
-        *sites.entry(site).or_insert(0) += 1;
-    }
-    // Every variant has an entry, with no site too.
-    for (_, definition) in scan_hits(
-        &|path| path == "protocols/ieee80211/runtime",
-        &|tokens, at| {
-            let (name, variants) = enum_at(tokens, at)?;
-            VIOLATIONS.contains(&name.as_str()).then(|| {
-                variants
-                    .iter()
-                    .map(|variant| format!("{name}::{variant}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-        },
-        NO_ATTRIBUTE,
-    ) {
-        for variant in definition.split(' ') {
-            sites.entry(variant.to_owned()).or_insert(0);
-        }
-    }
-    let known = VIOLATION_VARIANTS
-        .iter()
-        .map(|(variant, count, _)| ((*variant).to_owned(), *count))
-        .collect::<BTreeMap<_, _>>();
-    let new = sites
-        .keys()
-        .filter(|variant| !known.contains_key(*variant))
-        .collect::<Vec<_>>();
-    let grown = sites
-        .iter()
-        .filter(|(variant, count)| known.get(*variant).is_some_and(|known| *count > known))
-        .collect::<Vec<_>>();
-    let lower = sites
-        .iter()
-        .filter(|(variant, count)| known.get(*variant).is_some_and(|known| *count < known))
-        .collect::<Vec<_>>();
-    let gone = known
-        .keys()
-        .filter(|variant| !sites.contains_key(*variant))
-        .collect::<Vec<_>>();
-    assert!(
-        new.is_empty() && grown.is_empty() && lower.is_empty() && gone.is_empty(),
-        "new {new:?}, grown {grown:?}, lower the entry {lower:?}, gone {gone:?}"
-    );
-}
-
-#[test]
 fn error_types_that_name_the_callers_state_are_listed_and_only_shrink() {
     assert_scan(
         &scan_hits(&product_code, &error_state_at, NO_ATTRIBUTE),
@@ -7609,6 +7388,11 @@ fn results_dropped_or_replaced_are_listed_and_only_shrink() {
         &scan_hits(&product_code, &dropped_result_at, NO_ATTRIBUTE),
         DROPPED_RESULTS,
     );
+}
+
+#[test]
+fn named_discards_are_listed_and_only_shrink() {
+    assert_scan(&named_discards(), NAMED_DISCARDS);
 }
 
 #[test]
@@ -7649,25 +7433,30 @@ fn compatibility_layers_are_listed_and_only_shrink() {
 fn the_rule_lists_name_their_removers() {
     for list in [
         CLAIMS,
-        VIOLATION_VARIANTS,
         ERROR_STATES,
         STATUS_FAILURES,
         DROPPED_RESULTS,
+        NAMED_DISCARDS,
         KEPT_OUT,
         COMPATIBILITY,
         RAW_REGISTERS,
         RAW_BYTES,
+        HIDDEN_FLAGS,
+        HIDDEN_BOOL_PARAMETERS,
     ] {
         for (entry, _, remover) in list {
             assert!(!remover.is_empty(), "{entry}");
         }
+    }
+    for (entry, remover) in OPTION_SLOTS {
+        assert!(!remover.is_empty(), "{entry}");
     }
     let hits = [
         ("a.rs".to_owned(), "x".to_owned()),
         ("b.rs".to_owned(), "y".to_owned()),
     ];
     assert_eq!(
-        scan_differences(&hits, &[("a.rs", 2, BY_NONE), ("c.rs", 1, BY_NONE)]),
+        scan_differences(&hits, &[("a.rs", 2, NO_STEP), ("c.rs", 1, NO_STEP)]),
         [
             "lower the entry: a.rs (2 -> 1)",
             "new: b.rs (1)",
@@ -7676,19 +7465,78 @@ fn the_rule_lists_name_their_removers() {
     );
 }
 
+/// A named discard is found by its form, and a renamed one is not the entry
+/// it was.
+#[test]
+fn a_named_discard_is_found_and_a_rename_is_a_new_one() {
+    let found = |source: &str| {
+        let fs = tree(&[("lib.rs", source)]);
+        let mut hits = Vec::new();
+        walk_file(&fs, &Path::new(TREE).join("lib.rs"), &mut |_: &Path,
+                                                              seen: Seen<
+            '_,
+        >| {
+            if let Seen::Token(tokens, at) = seen
+                && let Some(name) = named_discard_at(tokens, at)
+            {
+                hits.push((format!("lib.rs::{name}"), name));
+            }
+        });
+        hits
+    };
+    let names = |source: &str| {
+        found(source)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(
+            "fn f() -> R {
+                let _fits = list.push(1);
+                let mut _guard = lock();
+                let _typed: Result<u8, E> = made();
+                let _asked = made()?.then();
+                let _block = { made()? };
+                if ready { let _inner = made(); }
+                let _up = made()?;
+                let _ = made();
+                let _late;
+                let kept = made();
+                let (_one, two) = made();
+            }
+            #[cfg(test)]
+            mod tests { fn t() { let _fits = made(); } }"
+        ),
+        ["_fits", "_guard", "_typed", "_asked", "_block", "_inner"]
+    );
+    let list = [("lib.rs::_fits", 1, NO_STEP)];
+    let before = found("fn f() { let _fits = list.push(1); }");
+    assert!(scan_differences(&before, &list).is_empty());
+    let renamed = found("fn f() { let _room = list.push(1); }");
+    assert_eq!(
+        scan_differences(&renamed, &list),
+        [
+            "new: lib.rs::_room (1)",
+            "gone, drop the entry: lib.rs::_fits"
+        ]
+    );
+}
+
 /// The finders take their shapes in production code and skip what tests
 /// hold.
 #[test]
 fn the_rule_scans_find_their_shapes_and_skip_tests() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("lib.rs");
+    fs.put(
         &source,
-        r#"
+        br#"
 pub enum StartError { AlreadyRunning, NotStarted, Device }
 pub enum PollStep { Done, Failed }
 pub enum Quiet { Running }
 pub use inner::Thing as Other;
+pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::Interface as MacInterface;
 #[serde(default)]
 pub struct Config { #[deprecated] old: u8 }
 fn f(cell: &mut Option<u8>, r: Result<u8, ()>) -> Result<u8, ()> {
@@ -7703,6 +7551,7 @@ fn f(cell: &mut Option<u8>, r: Result<u8, ()>) -> Result<u8, ()> {
     let _wide = u16::from_le_bytes([payload[0], value]);
     Ok(value)
 }
+fn g<'frame>(frame: &'frame [u8]) -> u8 { frame[1] }
 #[cfg(test)]
 mod tests {
     pub enum TestError { AlreadyRunning }
@@ -7722,7 +7571,7 @@ mod tests {
         ("registers", &raw_register_at),
         ("bytes", &raw_bytes_at),
     ];
-    walk_file(&source, &mut |_: &Path, seen: Seen<'_>| match seen {
+    walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| match seen {
         Seen::Token(tokens, at) => {
             for (name, find) in &finders {
                 if let Some(hit) = find(tokens, at) {
@@ -7750,16 +7599,15 @@ mod tests {
         ["pub use … as", "serde(default)", "deprecated"]
     );
     assert_eq!(found["registers"], ["from_bits", "bits"]);
-    assert_eq!(found["bytes"], ["from_le_bytes", "index"]);
+    assert_eq!(found["bytes"], ["from_le_bytes", "index", "index"]);
 }
 
 #[test]
 #[ignore = "prints the T8c lists from the scans' hits"]
 fn t8c_print() {
     let none: &AttributeFinder = &|_| None;
-    let scans: [Scan<'_>; 9] = [
+    let scans: [Scan<'_>; 8] = [
         ("CLAIMS", &claims_scope, &claim_at, none),
-        ("VIOLATION_SITES", &product_code, &violation_site_at, none),
         ("ERROR_STATES", &product_code, &error_state_at, none),
         ("STATUS_FAILURES", &product_code, &status_failure_at, none),
         ("DROPPED_RESULTS", &product_code, &dropped_result_at, none),
@@ -7781,4 +7629,4655 @@ fn t8c_print() {
         }
         std::println!("];");
     }
+    std::println!("const NAMED_DISCARDS: &[(&str, usize, &str)] = &[");
+    for (entry, count) in by_file(&named_discards()) {
+        std::println!("    (\"{entry}\", {count}, {}),", remover_name(&entry));
+    }
+    std::println!("];");
 }
+
+// ---- K0: a state is a sum, and one function calls a port's transition -----
+
+/// K0's packages: the protocols, the Wi-Fi radio crates, the applications'
+/// entries and `oer`, but testing packages and models.
+fn state_code(path: &str) -> bool {
+    let wifi = path.starts_with("chips/") && path.contains("/radio/ieee80211");
+    let app = path.starts_with("chips/") && path.ends_with("/app");
+    (path.starts_with("protocols/") || wifi || app || path == "oer")
+        && !path.split('/').any(|part| part == "testing")
+        && !path.ends_with("/model")
+}
+
+/// The parts of `tokens` between top-level commas, the angle brackets of a
+/// type counted (an arrow's `>` is not one).
+fn comma_parts(tokens: &[TokenTree]) -> Vec<&[TokenTree]> {
+    let mut parts = Vec::new();
+    let mut depth = 0_i32;
+    let mut start = 0;
+    for (index, token) in tokens.iter().enumerate() {
+        if let TokenTree::Punct(punct) = token {
+            let arrow = index
+                .checked_sub(1)
+                .is_some_and(|before| punct_at(tokens, before, '-'));
+            match punct.as_char() {
+                '<' => depth += 1,
+                '>' if !arrow => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.extend(tokens.get(start..index));
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if start < tokens.len() {
+        parts.extend(tokens.get(start..));
+    }
+    parts
+}
+
+/// The attributes and the visibility at the start of a field, a variant or
+/// a parameter, passed over: the index after them.
+fn past_attributes(part: &[TokenTree]) -> usize {
+    let mut at = 0;
+    loop {
+        match part.get(at) {
+            Some(TokenTree::Punct(hash)) if hash.as_char() == '#' => at += 2,
+            Some(TokenTree::Ident(word)) if word == "pub" || word == "mut" => {
+                at += 1;
+                if group_at(part, at, Delimiter::Parenthesis).is_some() {
+                    at += 1;
+                }
+            }
+            _ => return at,
+        }
+    }
+}
+
+/// A named field or a parameter: its name and its type's tokens.
+fn named_part(part: &[TokenTree]) -> Option<(String, &[TokenTree])> {
+    let at = past_attributes(part);
+    let name = ident_at(part, at)?;
+    (punct_at(part, at + 1, ':') && !punct_at(part, at + 2, ':'))
+        .then(|| (name, part.get(at + 2..).unwrap_or(&[])))
+}
+
+/// Whether a type's tokens are `bool`, the one spelling the lints count.
+fn is_bool(ty: &[TokenTree]) -> bool {
+    matches!(ty, [TokenTree::Ident(word)] if word == "bool")
+}
+
+/// Whether a type's tokens mention `bool` anywhere but as a function's
+/// result (after `->`): `bool`, `Option<bool>`, `Cell<bool>`, `[bool; N]`,
+/// a tuple with one. Groups are searched.
+fn mentions_bool(ty: &[TokenTree]) -> bool {
+    let mut depth = 0_i32;
+    let mut skip_from: Option<i32> = None;
+    for (index, token) in ty.iter().enumerate() {
+        match token {
+            TokenTree::Punct(punct) => {
+                let arrow = index
+                    .checked_sub(1)
+                    .is_some_and(|before| punct_at(ty, before, '-'));
+                match punct.as_char() {
+                    '>' if arrow => {
+                        skip_from.get_or_insert(depth);
+                    }
+                    '<' => depth += 1,
+                    '>' => {
+                        depth -= 1;
+                        if skip_from.is_some_and(|from| depth < from) {
+                            skip_from = None;
+                        }
+                    }
+                    ',' if skip_from == Some(depth) => skip_from = None,
+                    _ => {}
+                }
+            }
+            _ if skip_from.is_some() => {}
+            TokenTree::Ident(word) if word == "bool" => return true,
+            TokenTree::Group(group)
+                if mentions_bool(&group.stream().into_iter().collect::<Vec<_>>()) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether a type's tokens are an `Option<…>`.
+fn is_option(ty: &[TokenTree]) -> bool {
+    let words = ty
+        .iter()
+        .take_while(|token| !matches!(token, TokenTree::Punct(punct) if punct.as_char() == '<'))
+        .filter_map(|token| match token {
+            TokenTree::Ident(word) => Some(word.to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    words.last().is_some_and(|word| word == "Option")
+        && ty
+            .iter()
+            .any(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == '<'))
+}
+
+/// The item named after the keyword `keyword` at `at`, and its first group
+/// after its name and generics, before a `;` or a body of another kind.
+fn item_group<'t>(
+    tokens: &'t [TokenTree],
+    at: usize,
+    keyword: &str,
+) -> Option<(String, &'t proc_macro2::Group)> {
+    if ident_at(tokens, at)? != keyword {
+        return None;
+    }
+    let name = ident_at(tokens, at + 1)?;
+    let mut index = at + 2;
+    while let Some(token) = tokens.get(index) {
+        match token {
+            TokenTree::Group(group)
+                if matches!(group.delimiter(), Delimiter::Brace | Delimiter::Parenthesis) =>
+            {
+                return Some((name, group));
+            }
+            TokenTree::Punct(punct) if punct.as_char() == ';' => return None,
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// The fields of a body (a struct's or a variant's), named or not: each
+/// with its name (`0`, `1`, … for a tuple's) and its type.
+fn body_fields(body: &proc_macro2::Group) -> Vec<(String, Vec<TokenTree>)> {
+    let tokens = body.stream().into_iter().collect::<Vec<_>>();
+    comma_parts(&tokens)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, part)| match body.delimiter() {
+            Delimiter::Brace => named_part(part).map(|(name, ty)| (name, ty.to_vec())),
+            _ => Some((
+                index.to_string(),
+                part.get(past_attributes(part)..)?.to_vec(),
+            )),
+        })
+        .collect()
+}
+
+/// A struct's name and its fields.
+type Fields = (String, Vec<(String, Vec<TokenTree>)>);
+
+/// The fields of the struct at `at`, named or a tuple's.
+fn struct_fields(tokens: &[TokenTree], at: usize) -> Option<Fields> {
+    let (name, body) = item_group(tokens, at, "struct")?;
+    Some((name, body_fields(body)))
+}
+
+/// The number of a body's flags (fields whose type mentions `bool`), when
+/// no lint sees them: two or more, and at most one a plain `bool`
+/// (`struct_excessive_bools` counts plain `bool` fields of a struct, and
+/// sees no enum's variant).
+/// The body whose flags are counted: a struct's, whose plain `bool` fields
+/// the lint counts, or an enum variant's, which it does not see.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Body {
+    Struct,
+    Variant,
+}
+
+fn unseen_flags(fields: &[(String, Vec<TokenTree>)], body: Body) -> Option<usize> {
+    let flags = fields.iter().filter(|(_, ty)| mentions_bool(ty)).count();
+    let plain = fields.iter().filter(|(_, ty)| is_bool(ty)).count();
+    (flags >= 2 && !(body == Body::Struct && plain >= 2)).then_some(flags)
+}
+
+/// `STATE_FLAGS`: what `struct_excessive_bools` does not see of a state kept
+/// as flags: a struct's or an enum variant's fields that mention `bool`,
+/// two or more, as `Name N` or `Enum::Variant N`.
+fn state_flags_at(tokens: &[TokenTree], at: usize) -> Vec<String> {
+    if let Some((name, fields)) = struct_fields(tokens, at) {
+        return unseen_flags(&fields, Body::Struct)
+            .map(|flags| std::format!("{name} {flags}"))
+            .into_iter()
+            .collect();
+    }
+    let Some((name, body)) = item_group(tokens, at, "enum") else {
+        return Vec::new();
+    };
+    let variants = body.stream().into_iter().collect::<Vec<_>>();
+    comma_parts(&variants)
+        .into_iter()
+        .filter_map(|variant| {
+            let at = past_attributes(variant);
+            let variant_name = ident_at(variant, at)?;
+            let fields = match variant.get(at + 1) {
+                Some(TokenTree::Group(group)) => body_fields(group),
+                _ => return None,
+            };
+            unseen_flags(&fields, Body::Variant)
+                .map(|flags| std::format!("{name}::{variant_name} {flags}"))
+        })
+        .collect()
+}
+
+/// `BOOL_PARAMETERS`: what `fn_params_excessive_bools` does not see of a
+/// parameter that selects behaviour: one whose type mentions `bool` but is
+/// not a plain `bool`, as `name N`.
+fn bool_parameter_at(tokens: &[TokenTree], at: usize) -> Option<String> {
+    let (name, parameters) = item_group(tokens, at, "fn")?;
+    if parameters.delimiter() != Delimiter::Parenthesis {
+        return None;
+    }
+    let parameters = parameters.stream().into_iter().collect::<Vec<_>>();
+    let unseen = comma_parts(&parameters)
+        .into_iter()
+        .filter_map(named_part)
+        .filter(|(_, ty)| mentions_bool(ty) && !is_bool(ty))
+        .count();
+    (unseen > 0).then(|| std::format!("{name} {unseen}"))
+}
+
+/// `bool_parameter_at`, as the counted scans read it.
+fn bool_parameters_at(tokens: &[TokenTree], at: usize) -> Vec<String> {
+    bool_parameter_at(tokens, at).into_iter().collect()
+}
+
+/// What a slot's use at `at` does to the field it names: `.field.take()`,
+/// `.replace(…)`, `.insert(…)`, `.get_or_insert…`; any assignment
+/// `.field = …`; and `&mut ….field`, what `mem::take`, `mem::replace` and an
+/// alias go through.
+fn slot_use_at(tokens: &[TokenTree], at: usize) -> Option<String> {
+    if punct_at(tokens, at, '&') && ident_at(tokens, at + 1).is_some_and(|word| word == "mut") {
+        // The place borrowed: its last field.
+        let mut index = at + 2;
+        let mut field = None;
+        while ident_at(tokens, index).is_some() {
+            if punct_at(tokens, index + 1, '.') {
+                index += 2;
+                field = ident_at(tokens, index).or(field);
+            } else {
+                break;
+            }
+        }
+        return field;
+    }
+    if !punct_at(tokens, at, '.') {
+        return None;
+    }
+    let field = ident_at(tokens, at + 1)?;
+    if punct_at(tokens, at + 2, '.') {
+        let method = ident_at(tokens, at + 3)?;
+        let fills = ["take", "replace", "insert"].contains(&method.as_str())
+            || method.starts_with("get_or_insert");
+        return (fills && group_at(tokens, at + 4, Delimiter::Parenthesis).is_some())
+            .then_some(field);
+    }
+    let assigns = matches!(
+        tokens.get(at + 2),
+        Some(TokenTree::Punct(equals)) if equals.as_char() == '='
+            && equals.spacing() == proc_macro2::Spacing::Alone
+    );
+    assigns.then_some(field)
+}
+
+/// The production code of the packages `select` takes, by crate: what
+/// `find` reports of each token, with its file below the root.
+fn crate_hits(select: &Select, find: &Finder) -> Vec<Vec<(String, String)>> {
+    let root = root();
+    let mut crates = Vec::new();
+    for (path, manifest) in packages(&root) {
+        if !select(&path) {
+            continue;
+        }
+        for crate_root in crate_roots(&root.join(&path), &manifest) {
+            let mut hits = Vec::new();
+            walk_crate_root(&Host, &crate_root, &mut |file: &Path, seen: Seen<'_>| {
+                let file = file.strip_prefix(&root).map_or_else(
+                    |_| file.display().to_string(),
+                    |file| file.display().to_string(),
+                );
+                if let Seen::Token(tokens, at) = seen
+                    && let Some(what) = find(tokens, at)
+                {
+                    hits.push((file, what));
+                }
+            });
+            crates.push(hits);
+        }
+    }
+    crates
+}
+
+/// `OPTION_SLOTS`: an `Option` field its own crate fills, takes, assigns or
+/// borrows `&mut`, as `file::Struct.field`.
+fn option_slots(select: &Select) -> BTreeSet<String> {
+    let fields: &Finder = &|tokens, at| {
+        let (name, fields) = struct_fields(tokens, at)?;
+        let options = fields
+            .iter()
+            .filter(|(_, ty)| is_option(ty))
+            .map(|(field, _)| field.as_str())
+            .collect::<Vec<_>>();
+        (!options.is_empty()).then(|| std::format!("{name} {}", options.join(" ")))
+    };
+    let uses: &Finder = &|tokens, at| slot_use_at(tokens, at).map(|field| std::format!(".{field}"));
+    let both: &Finder = &|tokens, at| fields(tokens, at).or_else(|| uses(tokens, at));
+    let mut slots = BTreeSet::new();
+    for hits in crate_hits(select, both) {
+        let used = hits
+            .iter()
+            .filter_map(|(_, what)| what.strip_prefix('.'))
+            .collect::<BTreeSet<_>>();
+        for (file, what) in &hits {
+            let mut words = what.split(' ');
+            let Some(name) = words.next().filter(|name| !name.starts_with('.')) else {
+                continue;
+            };
+            for field in words.filter(|field| used.contains(field)) {
+                slots.insert(std::format!("{file}::{name}.{field}"));
+            }
+        }
+    }
+    slots
+}
+
+/// The hits of a finder that reports `name N`, as `file::name` repeated `N`
+/// times: a list of paths with their counts, where a path gaining one
+/// fails as a file gaining a hit does.
+fn counted_paths(
+    select: &Select,
+    find: fn(&[TokenTree], usize) -> Vec<String>,
+) -> Vec<(String, String)> {
+    let finder: &Finder = &move |tokens, at| {
+        let found = find(tokens, at);
+        (!found.is_empty()).then(|| found.join("\n"))
+    };
+    let mut hits = Vec::new();
+    for (file, found) in scan_hits(select, finder, NO_ATTRIBUTE) {
+        for entry in found.lines() {
+            let Some((name, count)) = entry.rsplit_once(' ') else {
+                continue;
+            };
+            for _ in 0..count.parse::<usize>().unwrap_or(1) {
+                hits.push((std::format!("{file}::{name}"), String::new()));
+            }
+        }
+    }
+    hits
+}
+
+/// The paths of a scan against its list: a new one and an entry with no
+/// hit both fail.
+fn assert_paths(found: &BTreeSet<String>, list: &[(&str, &str)]) {
+    let listed = list.iter().map(|(path, _)| *path).collect::<BTreeSet<_>>();
+    let new = found
+        .iter()
+        .filter(|path| !listed.contains(path.as_str()))
+        .map(|path| std::format!("new: {path}"));
+    let gone = listed
+        .iter()
+        .filter(|path| !found.contains(**path))
+        .map(|path| std::format!("gone, remove its entry: {path}"));
+    let differences = new.chain(gone).collect::<Vec<_>>();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// The two lints of the rule, spelled so that this file names neither.
+fn bool_lints() -> [String; 2] {
+    [
+        ["struct", "_excessive_bools"].concat(),
+        ["fn_params", "_excessive_bools"].concat(),
+    ]
+}
+
+/// The lints an attribute must not name: the two, and the one group of
+/// Clippy that holds them (`clippy-driver rustc -W help`, its lint groups:
+/// `clippy::pedantic` alone).
+fn bool_lint_names() -> [String; 3] {
+    let [structs, parameters] = bool_lints();
+    [
+        std::format!("clippy::{structs}"),
+        std::format!("clippy::{parameters}"),
+        ["clippy::", "pedantic"].concat(),
+    ]
+}
+
+/// Whether `source` holds an `allow`, `expect` or `warn` of one of the two
+/// lints or of their group, an attribute's or a `cfg_attr`'s, of an item or
+/// of a crate: each switches the denied lint off or lowers it.
+fn silences_a_bool_lint(source: &str) -> bool {
+    let names = bool_lint_names();
+    ["allow(", "expect(", "warn("].iter().any(|attribute| {
+        source.match_indices(attribute).any(|(at, _)| {
+            let inside = source
+                .get(at..)
+                .and_then(|rest| rest.split(')').next())
+                .unwrap_or("");
+            names.iter().any(|name| inside.contains(name.as_str()))
+        })
+    })
+}
+
+/// The files that build a diagnostic record from a register's whole word:
+/// the one door of `record_word`, the method a `record-words` entry of the
+/// register model gives a read value. A word decides nothing, so a new
+/// caller fails here; the developer's tools are aside.
+const RECORD_WORD_CALLERS: &[&str] = &[
+    "chips/esp32s31/hal/src/power/active_power.rs",
+    "chips/esp32s31/hal/src/power/platform.rs",
+    "chips/esp32s31/hal/src/radio/phy/power_words.rs",
+    "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
+    // The radio pair's cold snapshot keeps the console's words as received
+    // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
+    "hil/probes/esp32s31-case-c-sender/src/pair.rs",
+    "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/pair.rs",
+];
+
+/// A call of `.record_word()`.
+fn record_word_at(tokens: &[TokenTree], at: usize) -> Option<String> {
+    let called = ident_at(tokens, at)? == "record_word"
+        && group_at(tokens, at + 1, Delimiter::Parenthesis).is_some()
+        && at
+            .checked_sub(1)
+            .is_some_and(|before| punct_at(tokens, before, '.'));
+    called.then(|| "record_word".to_owned())
+}
+
+#[test]
+fn a_registers_record_word_is_taken_only_where_a_record_is_built() {
+    // Every package's code, tests among it; the developer's tools aside.
+    let callers = scan_hits(
+        &|path: &str| !path.starts_with("tools/"),
+        &record_word_at,
+        NO_ATTRIBUTE,
+    )
+    .into_iter()
+    .map(|(file, _)| file)
+    .collect::<BTreeSet<_>>();
+    let listed = RECORD_WORD_CALLERS
+        .iter()
+        .map(|file| (*file).to_owned())
+        .collect::<BTreeSet<_>>();
+    let new = callers.difference(&listed).collect::<Vec<_>>();
+    let gone = listed.difference(&callers).collect::<Vec<_>>();
+    assert!(
+        new.is_empty() && gone.is_empty(),
+        "new callers {new:?}; listed without a call {gone:?}"
+    );
+}
+
+/// Every Rust file under `directory`, `target` and `.git` aside.
+fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if ![".git", "target"].contains(&entry.file_name().to_string_lossy().as_ref()) {
+                rust_files(&path, found);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+/// The packages outside the two lints: the developer's machine
+/// (`tools/`), which reads `tools/clippy.toml`.
+fn outside_the_bool_lints(path: &str) -> bool {
+    path.starts_with("tools/")
+}
+
+/// The Wi-Fi path, never deferred: every package under
+/// `protocols/ieee80211`, every one whose path holds `radio/ieee80211`,
+/// `oer` and the entries.
+fn wifi_path(path: &str) -> bool {
+    path.starts_with("protocols/ieee80211/")
+        || path.contains("radio/ieee80211")
+        || path == "oer"
+        || path == "chips/family/app"
+        || (path.starts_with("chips/") && path.ends_with("/app"))
+}
+
+/// The packages outside the Wi-Fi path and the tools not yet clean of the
+/// two lints, which expect them at their crate root with the step that
+/// cleans them as the reason: each with its sites of
+/// `struct_excessive_bools` and of `fn_params_excessive_bools` (one Clippy
+/// run of the branch, host and chip, the lints as warnings; a record, not
+/// checked) and what cleans it. An entry leaves in the change that cleans
+/// its package; none is added. The list is emptied after the stand
+/// campaign.
+const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
+    ("chips/esp32s31/drivers/aes", 2, 0, BY_UNOWNED_ROWS),
+    ("chips/esp32s31/hal", 43, 15, BY_PAC_CONVERSIONS),
+    ("chips/esp32s31/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
+    ("chips/esp32s31/radio/phy", 38, 5, BY_PHY_PROGRAMS),
+    ("chips/family/boot", 5, 2, BY_UNOWNED_ROWS),
+    ("chips/family/drivers/pmu", 2, 0, BY_UNOWNED_ROWS),
+    (
+        "chips/family/drivers/usb-serial-jtag",
+        2,
+        0,
+        BY_UNOWNED_ROWS,
+    ),
+    ("chips/family/drivers/watchdog", 1, 2, BY_UNOWNED_ROWS),
+    ("chips/family/platform/executor", 0, 3, BY_PUMP),
+    ("chips/family/platform/interrupt-table", 0, 1, BY_PUMP),
+    ("chips/family/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
+    ("chips/family/radio/coex", 1, 0, BY_RECEIVE),
+    ("chips/family/radio/phy", 2, 1, BY_PHY_PROGRAMS),
+];
+
+/// The package whose one `bool` parameter is a bit's value: the PAC (the
+/// layer tests' role `Pac`), whose generated setters take it. It expects
+/// `fn_params_excessive_bools` at its crate root for good.
+fn bit_parameters(path: &str) -> bool {
+    matches!(role(path), Some(Role::Pac))
+}
+
+/// Whether `file` may expect the bool lints: the crate root of a deferred
+/// package, or of a package whose `bool` parameters are bits (that lint
+/// alone), by `expect` and never `allow`.
+fn may_expect_a_bool_lint(file: &str, source: &str) -> bool {
+    let Some(package) = file
+        .strip_suffix("/src/lib.rs")
+        .or_else(|| file.strip_suffix("/src/main.rs"))
+    else {
+        return false;
+    };
+    let [structs, _] = bool_lints();
+    let deferred = DEFERRED_BOOL_LINTS
+        .iter()
+        .any(|(entry, ..)| *entry == package);
+    let only_parameters = bit_parameters(package) && !source.contains(structs.as_str());
+    let expected_only = !["allow(", "warn("].iter().any(|attribute| {
+        source.match_indices(attribute).any(|(at, _)| {
+            let inside = source
+                .get(at..)
+                .and_then(|rest| rest.split(')').next())
+                .unwrap_or("");
+            bool_lint_names()
+                .iter()
+                .any(|name| inside.contains(name.as_str()))
+        })
+    });
+    (deferred || only_parameters) && expected_only
+}
+
+/// The Clippy configuration a package reads, as Clippy finds it: the
+/// nearest `clippy.toml` from the package's directory up to the root.
+fn clippy_config_of(path: &str) -> (PathBuf, toml::Value) {
+    let root = root();
+    let mut directory = root.join(path);
+    let file = loop {
+        let candidate = directory.join("clippy.toml");
+        if candidate.is_file() || directory == root {
+            break candidate;
+        }
+        match directory.parent() {
+            Some(parent) => directory = parent.to_path_buf(),
+            None => break root.join("clippy.toml"),
+        }
+    };
+    let config = read_toml(&file);
+    (file, config)
+}
+
+#[test]
+fn no_source_allows_or_expects_a_bool_lint() {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files);
+    let silenced = files
+        .into_iter()
+        .filter_map(|file| {
+            let source = std::fs::read_to_string(&file).ok()?;
+            let relative = file
+                .strip_prefix(&root)
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            (silences_a_bool_lint(&source) && !may_expect_a_bool_lint(&relative, &source))
+                .then_some(relative)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        silenced.is_empty(),
+        "the bool lints are silenced in:\n{}",
+        silenced.join("\n")
+    );
+}
+
+#[test]
+fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
+    let [structs, parameters] = bool_lints();
+    let expect = |lint: &str| std::format!("#![expect(clippy::{lint}, reason = \"x\")]");
+    let allow = |lint: &str| std::format!("#![allow(clippy::{lint})]");
+    // A deferred package's root expects either lint.
+    assert!(may_expect_a_bool_lint(
+        "chips/family/boot/src/lib.rs",
+        &expect(&structs)
+    ));
+    assert!(may_expect_a_bool_lint(
+        "chips/family/boot/src/lib.rs",
+        &expect(&parameters)
+    ));
+    // Never by `allow`, and never below the root.
+    assert!(!may_expect_a_bool_lint(
+        "chips/family/boot/src/lib.rs",
+        &allow(&structs)
+    ));
+    assert!(!may_expect_a_bool_lint(
+        "chips/family/boot/src/model.rs",
+        &expect(&structs)
+    ));
+    // A package whose parameters are bits expects that lint alone.
+    assert!(may_expect_a_bool_lint(
+        "chips/esp32s31/pac/src/lib.rs",
+        &expect(&parameters)
+    ));
+    assert!(!may_expect_a_bool_lint(
+        "chips/esp32s31/pac/src/lib.rs",
+        &expect(&structs)
+    ));
+    // A HAL or a driver is no exception: its parameters are not bits.
+    assert!(!may_expect_a_bool_lint(
+        "chips/family/drivers/regi2c/src/lib.rs",
+        &expect(&parameters)
+    ));
+    // A package neither deferred nor of bits expects neither.
+    assert!(!may_expect_a_bool_lint(
+        "protocols/network/core/src/lib.rs",
+        &expect(&parameters)
+    ));
+}
+
+#[test]
+fn a_bool_lint_silenced_by_any_spelling_is_found() {
+    let [structs, parameters] = bool_lints();
+    for source in [
+        std::format!("#[allow(clippy::{structs})]"),
+        std::format!("#[expect(clippy::{parameters}, reason = \"x\")]"),
+        std::format!("#![allow(clippy::{structs})]"),
+        std::format!("#[cfg_attr(test, allow(clippy::{parameters}))]"),
+        std::format!("#[expect(\n    clippy::{structs},\n    reason = \"x\"\n)]"),
+        std::format!("#[warn(clippy::{structs})]"),
+        ["#[allow(clippy::", "pedantic)]"].concat(),
+        ["#![warn(clippy::", "pedantic)]"].concat(),
+    ] {
+        assert!(silences_a_bool_lint(&source), "{source}");
+    }
+    assert!(!silences_a_bool_lint(
+        "#[allow(clippy::large_enum_variant)]"
+    ));
+}
+
+#[test]
+fn every_clippy_config_holds_the_rules_thresholds() {
+    let root = root();
+    let common = read_toml(&root.join("clippy.toml"));
+    let mut problems = Vec::new();
+    for (path, _) in packages(&root) {
+        let (file, config) = clippy_config_of(&path);
+        // One threshold for every package: the tools' file never fires;
+        // a package with sites left expects the lints at its root.
+        let (struct_bools, fn_bools) = if outside_the_bool_lints(&path) {
+            (255, 255)
+        } else {
+            (1, 0)
+        };
+        // The file the package reads keeps every common ban, wherever it
+        // stands: one between the root and the package checks for each
+        // package below it.
+        let missing = lost_method_bans(&config, &common);
+        if !missing.is_empty() {
+            problems.push(std::format!(
+                "{path}: {} lost common bans: {missing:?}",
+                file.display()
+            ));
+        }
+        if config
+            .get("max-struct-bools")
+            .and_then(toml::Value::as_integer)
+            != Some(struct_bools)
+        {
+            problems.push(std::format!(
+                "{path}: max-struct-bools is not {struct_bools} in {}",
+                file.display()
+            ));
+        }
+        if config
+            .get("max-fn-params-bools")
+            .and_then(toml::Value::as_integer)
+            != Some(fn_bools)
+        {
+            problems.push(std::format!(
+                "{path}: max-fn-params-bools is not {fn_bools} in {}",
+                file.display()
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn every_deferred_package_is_a_package_outside_the_wifi_path_and_the_tools() {
+    let packages = packages(&root());
+    let wrong = DEFERRED_BOOL_LINTS
+        .iter()
+        .map(|(path, ..)| *path)
+        .filter(|path| {
+            !packages.contains_key(*path) || wifi_path(path) || outside_the_bool_lints(path)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        wrong.is_empty(),
+        "deferred, but no package, on the Wi-Fi path or a tool: {wrong:?}"
+    );
+}
+
+#[test]
+fn every_package_inherits_the_workspace_lints_and_no_more() {
+    let wrong = packages(&root())
+        .into_iter()
+        .filter(|(_, manifest)| {
+            let lints = manifest.get("lints").and_then(toml::Value::as_table);
+            lints.is_none_or(|lints| {
+                lints.len() != 1
+                    || lints.get("workspace").and_then(toml::Value::as_bool) != Some(true)
+            })
+        })
+        .map(|(path, _)| path)
+        .collect::<Vec<_>>();
+    assert!(
+        wrong.is_empty(),
+        "not `[lints] workspace = true` alone:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Whether `file` is a Clippy configuration the checks would not read: a
+/// `.clippy.toml`, which Clippy reads before a `clippy.toml` beside it.
+fn clippy_config_hidden(file: &Path) -> bool {
+    file.file_name().and_then(std::ffi::OsStr::to_str) == Some(".clippy.toml")
+}
+
+/// Whether a Cargo configuration names one of the two lints, a Clippy lint
+/// or group after `-A` or `-W`, or `cap-lints`.
+fn cargo_config_lowers_a_lint(source: &str) -> bool {
+    let [structs, parameters] = bool_lints();
+    source.contains(&structs)
+        || source.contains(&parameters)
+        || source.contains("cap-lints")
+        || ["-A", "-W"].iter().any(|flag| {
+            source.match_indices(flag).any(|(at, _)| {
+                source.get(at + flag.len()..).is_some_and(|rest| {
+                    rest.trim_start_matches([' ', '"', '\'', ','])
+                        .starts_with("clippy::")
+                })
+            })
+        })
+}
+
+/// Every file under `directory`, `target` and `.git` aside.
+fn every_file(directory: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if !["target", ".git"].contains(&entry.file_name().to_string_lossy().as_ref()) {
+                every_file(&path, found);
+            }
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint() {
+    let root = root();
+    let mut files = Vec::new();
+    every_file(&root, &mut files);
+    let relative = |file: &PathBuf| {
+        file.strip_prefix(&root)
+            .unwrap_or(file)
+            .display()
+            .to_string()
+    };
+    let hidden = files
+        .iter()
+        .filter(|file| clippy_config_hidden(file))
+        .map(relative)
+        .collect::<Vec<_>>();
+    assert!(
+        hidden.is_empty(),
+        "a `.clippy.toml`:\n{}",
+        hidden.join("\n")
+    );
+    let lowering = files
+        .iter()
+        .filter(|file| {
+            file.strip_prefix(&root)
+                .is_ok_and(|file| file.starts_with(".cargo"))
+        })
+        .filter(|file| {
+            std::fs::read_to_string(file).is_ok_and(|source| cargo_config_lowers_a_lint(&source))
+        })
+        .map(relative)
+        .collect::<Vec<_>>();
+    assert!(
+        lowering.is_empty(),
+        "a Cargo configuration lowers a lint:\n{}",
+        lowering.join("\n")
+    );
+}
+
+#[test]
+fn the_workspace_denies_both_bool_lints() {
+    let manifest = read_toml(&root().join("Cargo.toml"));
+    let table = manifest
+        .get("workspace")
+        .and_then(|workspace| workspace.get("lints"))
+        .and_then(|lints| lints.get("clippy"));
+    for lint in bool_lints() {
+        let level = table
+            .and_then(|table| table.get(lint.as_str()))
+            .and_then(|level| {
+                level
+                    .as_str()
+                    .or_else(|| level.get("level").and_then(toml::Value::as_str))
+            });
+        assert!(
+            matches!(level, Some("deny" | "forbid")),
+            "clippy::{lint} is {level:?} in the workspace's table"
+        );
+    }
+}
+
+#[test]
+fn a_hidden_or_lowering_configuration_is_found() {
+    assert!(clippy_config_hidden(Path::new("/r/a/b/.clippy.toml")));
+    assert!(clippy_config_hidden(Path::new("/r/.clippy.toml")));
+    assert!(!clippy_config_hidden(Path::new("/r/a/clippy.toml")));
+    let [structs, _] = bool_lints();
+    for source in [
+        std::format!("rustflags = [\"-A\", \"clippy::{structs}\"]"),
+        "rustflags = [\"-W\", \"clippy::pedantic\"]".to_owned(),
+        "rustflags = [\"-Wclippy::all\"]".to_owned(),
+        "rustflags = [\"--cap-lints\", \"warn\"]".to_owned(),
+    ] {
+        assert!(cargo_config_lowers_a_lint(&source), "{source}");
+    }
+    assert!(!cargo_config_lowers_a_lint(
+        "rustflags = [\"-C\", \"force-frame-pointers=yes\"]"
+    ));
+}
+
+#[test]
+fn hidden_flags_are_listed_and_only_shrink() {
+    assert_scan(&counted_paths(&state_code, state_flags_at), HIDDEN_FLAGS);
+}
+
+#[test]
+fn hidden_bool_parameters_are_listed_and_only_shrink() {
+    assert_scan(
+        &counted_paths(&state_code, bool_parameters_at),
+        HIDDEN_BOOL_PARAMETERS,
+    );
+}
+
+#[test]
+fn option_slots_are_listed_and_only_shrink() {
+    assert_paths(&option_slots(&state_code), OPTION_SLOTS);
+}
+
+/// The K0 finders on a source of each shape, its tests skipped.
+#[test]
+fn the_state_scans_find_their_shapes_and_skip_tests() {
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("lib.rs");
+    fs.put(
+        &source,
+        br#"
+pub struct Plain { a: bool, b: bool }
+pub struct Hidden { running: Option<bool>, stopping: core::cell::Cell<bool>, one: bool }
+pub struct Tuple(bool, [bool; 2]);
+pub enum Phase { Idle, Busy { started: bool, stopped: Option<bool> }, Done(bool, (u8, bool)) }
+pub struct Calls { f: fn(u8) -> bool, g: Option<fn() -> bool> }
+pub struct Slots { taken: Option<u8>, set: Option<u8>, borrowed: Option<u8>, read: Option<u8> }
+fn f(this: &mut Slots, on: Option<bool>, plain: bool, cb: fn(u8) -> bool, v: Option<u8>) {
+    let _ = this.taken.take();
+    this.set = v;
+    let _ = core::mem::take(&mut this.borrowed);
+    let _ = this.read.as_ref();
+}
+#[cfg(test)]
+mod tests {
+    struct T { a: Option<bool>, b: Option<bool> }
+    fn t(x: Option<bool>) {}
+}
+"#,
+    )
+    .expect("source");
+    let mut flags = Vec::new();
+    let mut parameters = Vec::new();
+    let mut uses = Vec::new();
+    walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| {
+        if let Seen::Token(tokens, at) = seen {
+            flags.extend(state_flags_at(tokens, at));
+            parameters.extend(bool_parameter_at(tokens, at));
+            uses.extend(slot_use_at(tokens, at));
+        }
+    });
+    // `Plain` is the lint's; a function's result is no flag.
+    assert_eq!(
+        flags,
+        ["Hidden 3", "Tuple 2", "Phase::Busy 2", "Phase::Done 2"]
+    );
+    assert_eq!(parameters, ["f 1"]);
+    assert_eq!(uses, ["taken", "set", "borrowed"]);
+}
+
+#[test]
+#[ignore = "prints the K0 lists from the scans' hits"]
+fn k0_print() {
+    let counted = |name: &str, hits: Vec<(String, String)>| {
+        std::println!("const {name}: &[(&str, usize, &str)] = &[");
+        for (path, count) in by_file(&hits) {
+            std::println!("    ({path:?}, {count}, {}),", remover_name(&path));
+        }
+        std::println!("];");
+    };
+    counted("HIDDEN_FLAGS", counted_paths(&state_code, state_flags_at));
+    counted(
+        "HIDDEN_BOOL_PARAMETERS",
+        counted_paths(&state_code, bool_parameters_at),
+    );
+    std::println!("const OPTION_SLOTS: &[(&str, &str)] = &[");
+    for path in option_slots(&state_code) {
+        std::println!("    ({path:?}, {}),", remover_name(&path));
+    }
+    std::println!("];");
+}
+
+/// K0, `HIDDEN_FLAGS`: what `struct_excessive_bools` does not see of a state
+/// kept as flags (an enum variant's fields; a struct's fields whose type
+/// mentions `bool` without being it), by `file::Struct` or
+/// `file::Enum::Variant` with the number of flags. It misses a flag behind
+/// a type alias (`type Flag = bool`). The list only shrinks.
+const HIDDEN_FLAGS: &[(&str, usize, &str)] = &[];
+
+/// K0, `HIDDEN_BOOL_PARAMETERS`: what `fn_params_excessive_bools` does not
+/// see of a parameter that selects behaviour (a type that mentions `bool`
+/// without being it), by `file::function` with their number. It misses a
+/// `bool` behind a type alias, and a closure's parameter. The list only
+/// shrinks.
+const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
+
+/// K0, `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
+/// inserts into, assigns or borrows `&mut`, by `file::Struct.field`: a slot
+/// filled and taken. It names a field by its name in the crate, so a field
+/// of another struct of that name counts it; it misses a slot filled
+/// through a method of the field's own type that takes `&mut self` (an
+/// `Option` wrapped in a newtype). The list only shrinks.
+const OPTION_SLOTS: &[(&str, &str)] = &[
+    ("chips/esp32s31/app/src/lib.rs::Boot.app_alarm", BY_PUMP),
+    ("chips/esp32s31/app/src/lib.rs::Boot.entropy", BY_PUMP),
+    ("chips/esp32s31/app/src/lib.rs::Boot.timer", BY_PUMP),
+    ("chips/esp32s31/app/src/lib.rs::Boot.timers", BY_PUMP),
+    (
+        "chips/family/radio/ieee80211/policy/src/rate_control.rs::StaRateControlAssociation.ampdu_runtime",
+        "correct: the A-MPDU walk of an HT or HE link, which no other link has (tasks/432)",
+    ),
+    (
+        "chips/family/radio/ieee80211/policy/src/rate_selection.rs::EspressifRateSelection.control",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiConfig.access_point",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiConfig.monitor",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiPlan.access_point",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiPlan.monitor",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/coordinator.rs::ChannelCoordinator.last_follow",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::AbsenceTerminal.then_leave",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.absence",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.cycle",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.next_id",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.primary",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Lease.access_point",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.absence_end",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.absence_started",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.announce",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.leave",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.moved",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.primary_end",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.primary_started",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Outbox.start",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::StationPlaceReturns.absence",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::StationPlaceReturns.lease",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs::StoppedArbiter.next_id",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/beacon.rs::ApBeacon.channel_switch",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/beacon.rs::ApBeacon.next_publication",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/engine.rs::ApEngine.probe_after",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/engine.rs::ApEngine.tsf_epoch",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/service.rs::ApAssociationCapabilities.ht",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.ht",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.pmk",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.pmkid",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.wpa2_retry_alarm",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeerStatus.ht",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/plane.rs::ArenaBook.published",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/plane.rs::DataPlane.rate",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/events.rs::AggregateSettled.rate",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/ftm.rs::FtmPartialResult.pending",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/ftm.rs::SessionData.last_measurement",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/ftm.rs::SessionData.pending",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/link.rs::LinkHandover.data",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/link.rs::RxLink.replay",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/numbers.rs::TxNumbers.tids",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/link_monitor.rs::StaBeaconMonitor.deadline",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/link_monitor.rs::StaBeaconMonitor.last_observation",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.background",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.block_ack",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.confirmation",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.report",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.rsn",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.fault",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.management",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.replay",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.management",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.supplicant",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::NewConnection.confirmation",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::NewHandshake.management",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::NewHandshake.supplicant",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Scan.access_point",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::StaConfig.tx_block_ack",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.absence",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.absence_place",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.epoch",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.place",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.profile",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.absence",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.absence_place",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.epoch",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.place",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.profile",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/group_keys.rs::GroupKeys.current",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.group",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.request",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.response",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/tx_block_ack.rs::StaTxBlockAck.pending",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/tx_block_ack.rs::StaTxBlockAck.timing",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/request.rs::StationScanChannelOrderIter.preferred",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/sa_query.rs::ActiveSaQuery.next_retry",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/sa_query.rs::StationSaQuery.active",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::Header.association",
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",
+        "correct: a beacon's DS Parameter Set, absent when it carries none (tasks/402)",
+    ),
+    (
+        "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ht_capability_ie",
+        "correct: a beacon's HT Capabilities element, absent when it carries none (tasks/402)",
+    ),
+    (
+        "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ht_operation_ie",
+        "correct: a beacon's HT Operation element, absent when it carries none (tasks/402)",
+    ),
+    (
+        "protocols/ieee80211/wire/src/security.rs::RsnAssociation.pmkid",
+        "correct: the PMKSA an association resumes, absent when it resumes none (tasks/402)",
+    ),
+    (
+        "protocols/ieee80211/wire/src/station_beacon.rs::StaBeaconProtection.he_txop_rts_threshold",
+        "correct: a beacon's HE TXOP RTS threshold, absent when it names none (tasks/402)",
+    ),
+    (
+        "protocols/network/core/src/owner.rs::Transmitted.ended",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/port/src/slot.rs::Slot.held",
+        "correct: the run the port knows its buffer holds, absent when it knows of none (tasks/429)",
+    ),
+    (
+        "protocols/network/runtime/src/local.rs::Producer.at",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/local.rs::Producer.ends",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/local.rs::Producer.hold",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/local.rs::Producer.socket",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::Bound.closing",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::Bound.lent",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::Bound.open",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/socket.rs::Inbound.stopped",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/socket.rs::LateSocket.loans",
+        BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/socket.rs::Socket.inbound",
+        BY_PUMP,
+    ),
+];
+
+// ---- S8d: an attribute that silences a lint is listed --------------------
+
+/// The lints one attribute silences, each with the attribute's `reason`
+/// when it gives one: `allow(…)`, `expect(…)`, and either inside a
+/// `cfg_attr` that is not for tests. `None` for any other attribute.
+fn silenced_lints(attribute: &TokenStream) -> Option<Vec<(String, Option<String>)>> {
+    let tokens = attribute.clone().into_iter().collect::<Vec<_>>();
+    let mut silenced = Vec::new();
+    match (tokens.first(), tokens.get(1)) {
+        (Some(TokenTree::Ident(word)), Some(TokenTree::Group(arguments)))
+            if (word == "allow" || word == "expect")
+                && arguments.delimiter() == Delimiter::Parenthesis =>
+        {
+            silenced.extend(lint_arguments(&arguments.stream()));
+        }
+        (Some(TokenTree::Ident(word)), Some(TokenTree::Group(arguments)))
+            if word == "cfg_attr" && arguments.delimiter() == Delimiter::Parenthesis =>
+        {
+            let parts = split_commas(&arguments.stream());
+            let (condition, attributes) = parts.split_first()?;
+            if is_test_condition(condition) {
+                return None;
+            }
+            for attribute in attributes {
+                if let Some(lints) = silenced_lints(&attribute.iter().cloned().collect()) {
+                    silenced.extend(lints);
+                }
+            }
+        }
+        _ => {}
+    }
+    (!silenced.is_empty()).then_some(silenced)
+}
+
+/// `test`, or `all(test, …)`: a condition only tests meet.
+fn is_test_condition(condition: &[TokenTree]) -> bool {
+    match condition {
+        [TokenTree::Ident(word)] => word == "test",
+        [TokenTree::Ident(word), TokenTree::Group(inner)] if word == "all" => {
+            split_commas(&inner.stream())
+                .iter()
+                .any(|part| is_test_condition(part))
+        }
+        _ => false,
+    }
+}
+
+fn split_commas(stream: &TokenStream) -> Vec<Vec<TokenTree>> {
+    let mut parts = vec![Vec::new()];
+    for token in stream.clone() {
+        match &token {
+            TokenTree::Punct(comma) if comma.as_char() == ',' => parts.push(Vec::new()),
+            _ => {
+                if let Some(last) = parts.last_mut() {
+                    last.push(token);
+                }
+            }
+        }
+    }
+    parts.retain(|part| !part.is_empty());
+    parts
+}
+
+/// The lints of `allow(…)`/`expect(…)`'s arguments, each with the
+/// arguments' `reason`.
+fn lint_arguments(arguments: &TokenStream) -> Vec<(String, Option<String>)> {
+    let parts = split_commas(arguments);
+    let reason = parts.iter().find_map(|part| match part.as_slice() {
+        [
+            TokenTree::Ident(word),
+            TokenTree::Punct(equals),
+            TokenTree::Literal(text),
+        ] if word == "reason" && equals.as_char() == '=' => {
+            // A string continued over lines (`\` at a line's end) is one line.
+            let text = text.to_string();
+            let text = text.trim_matches('"').split("\\\n").map(str::trim_start);
+            Some(text.collect::<Vec<_>>().join(""))
+        }
+        _ => None,
+    });
+    parts
+        .iter()
+        .filter(|part| !matches!(part.first(), Some(TokenTree::Ident(word)) if word == "reason"))
+        .map(|part| {
+            let lint = part.iter().map(ToString::to_string).collect::<String>();
+            (lint, reason.clone())
+        })
+        .collect()
+}
+
+/// Every lint an attribute silences in the built code outside tests, one
+/// hit a lint, `file: lint`, with the attribute's reason. Outer attributes
+/// come from the walk; an inner one (`#![…]`) is a `#` token followed by
+/// `!` and its bracket.
+fn silencing_hits() -> Vec<(String, String, Option<String>)> {
+    // A hit carries its lints as lines of `lint` and `reason`, tab apart.
+    fn encode(lints: Vec<(String, Option<String>)>) -> String {
+        lints
+            .into_iter()
+            .map(|(lint, reason)| format!("{lint}\t{}", reason.unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    let inner: &Finder = &|tokens, at| {
+        if !punct_at(tokens, at, '#') || !punct_at(tokens, at + 1, '!') {
+            return None;
+        }
+        let attribute = group_at(tokens, at + 2, Delimiter::Bracket)?;
+        silenced_lints(&attribute.stream()).map(encode)
+    };
+    let outer: &AttributeFinder = &|attribute| silenced_lints(attribute).map(encode);
+    scan_hits(&|_| true, inner, outer)
+        .into_iter()
+        .flat_map(|(file, lints)| {
+            lints
+                .lines()
+                .map(|line| {
+                    let (lint, reason) = line.split_once('\t').unwrap_or((line, ""));
+                    (
+                        file.clone(),
+                        lint.to_owned(),
+                        (!reason.is_empty()).then(|| reason.to_owned()),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Every attribute that silences a lint (`allow`, `expect`, and either
+/// under a `cfg_attr` not for tests) in the built code outside tests is
+/// listed by file and lint with its reason; the list only shrinks.
+#[test]
+fn attributes_that_silence_a_lint_are_listed_and_only_shrink() {
+    let hits = silencing_hits()
+        .into_iter()
+        .map(|(file, lint, _)| (format!("{file}: {lint}"), String::new()))
+        .collect::<Vec<_>>();
+    let known = SILENCED
+        .iter()
+        .map(|(file, lint, count, _)| (format!("{file}: {lint}"), *count))
+        .collect::<Vec<_>>();
+    let known = known
+        .iter()
+        .map(|(key, count)| (key.as_str(), *count))
+        .collect::<Vec<_>>();
+    let differences = count_differences(&by_file(&hits), &known);
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    for (file, lint, _, reason) in SILENCED {
+        assert!(!reason.is_empty(), "{file}: {lint}");
+    }
+}
+
+#[test]
+fn a_silencing_attribute_is_found_in_each_of_its_forms() {
+    let lints = |source: &str| {
+        silenced_lints(&source.parse().expect("an attribute"))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(lint, reason)| format!("{lint}|{}", reason.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lints("allow(dead_code)"), ["dead_code|"]);
+    assert_eq!(
+        lints("expect(clippy::cast_sign_loss, unsafe_code, reason = \"R2\")"),
+        ["clippy::cast_sign_loss|R2", "unsafe_code|R2"]
+    );
+    assert_eq!(
+        lints("cfg_attr(target_arch = \"riscv32\", allow(clippy::panic))"),
+        ["clippy::panic|"]
+    );
+    assert!(lints("cfg_attr(test, allow(clippy::panic))").is_empty());
+    assert!(lints("cfg_attr(all(test, feature = \"x\"), allow(clippy::panic))").is_empty());
+    assert!(lints("deny(clippy::panic)").is_empty());
+    assert!(lints("forbid(unsafe_code)").is_empty());
+    assert!(lints("doc = \"allow(dead_code)\"").is_empty());
+}
+
+/// S8d: every attribute that silences a lint in the built code outside
+/// tests: file, lint, count, reason.
+const SILENCED: &[(&str, &str, usize, &str)] = &[
+    (
+        "chips/esp32s31/app/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/esp32s31/app/src/lib.rs",
+        "dead_code",
+        1,
+        "only a trace build asks a task set for its observer",
+    ),
+    (
+        "chips/esp32s31/app/src/lib.rs",
+        "unused_variables",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::panic",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::struct_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/lib.rs",
+        "clippy::unreachable",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/hal/src/peripherals/aes_dma.rs",
+        "unsafe_code",
+        1,
+        "DMA storage is placed through the HAL macro",
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
+        "unsafe_code",
+        3,
+        "the receive ring's borrowed release: a completed unit / the receive ring's release proof: a completed unit / the receive ring's release proof: the block's reset",
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
+        "clippy::disallowed_types",
+        4,
+        "leaked lease: removed by step 12",
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
+        "unsafe_code",
+        2,
+        "publication token retains the initialized software-owned descriptor / start token is exposed only after the owner records hardware ownership",
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/phy/registers.rs",
+        "dead_code",
+        11,
+        "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/boot/psram.rs",
+        "unsafe_code",
+        1,
+        "the consumed HAL partition owns this PSRAM mapping",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/cores.rs",
+        "clippy::disallowed_methods",
+        2,
+        "the host has no WFI; this fatal path is terminal / the host has no WFI; this reset path is terminal",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/cores.rs",
+        "clippy::infinite_loop",
+        2,
+        "after the reset trigger the hart waits for the reset; the path that cannot reset returns `AwaitWatchdog` / the terminal wait: it returns `Infallible`, the type the fatal path's halt parameter takes",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/memory/dma_address.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the one module that makes typed DMA addresses",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/memory/dma_address.rs",
+        "unsafe_code",
+        9,
+        "a byte of a placed region / a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / synthetic host identities are never dereferenced / the checked subrange of the consumed Placed / the placed source of typed DMA addresses",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/memory/dma_static.rs",
+        "unsafe_code",
+        5,
+        "the caller promises the placement / the consumed Placed proves static DMA storage / the placed source of the claimed value's address / the placement constructor's claim: a DMA static gives its value once, with its address / the stability is the wrapped lease's",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/root.rs",
+        "clippy::disallowed_methods",
+        1,
+        "a host-test root claims the typed blocks of its fictitious chip",
+    ),
+    (
+        "chips/esp32s31/hal/src/system/root.rs",
+        "unsafe_code",
+        1,
+        "a host-test root claims the typed blocks of its fictitious chip",
+    ),
+    (
+        "chips/esp32s31/pac/src/lib.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the PAC root takes its one claim",
+    ),
+    (
+        "chips/esp32s31/pac/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        "generated: a field setter's one bool parameter is the bit's value",
+    ),
+    (
+        "chips/esp32s31/pac/src/lib.rs",
+        "unsafe_code",
+        1,
+        "the PAC root takes its one claim",
+    ),
+    (
+        "chips/esp32s31/platform/board/src/lib.rs",
+        "unsafe_code",
+        1,
+        "adopting the bootstrap's PSRAM mapping",
+    ),
+    (
+        "chips/esp32s31/platform/bootstrap/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/esp32s31/platform/bootstrap/src/main.rs",
+        "dead_code",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/exception.rs",
+        "clippy::disallowed_macros",
+        1,
+        "bytemuck's derive asserts the layout at build time",
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/esp32s31/platform/runtime/src/sampler.rs",
+        "unused_variables",
+        1,
+        "only a trace build reports samples",
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/calibration/registration.rs",
+        "clippy::result_large_err",
+        1,
+        "failure must return the unique allocation-free registration owner",
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::struct_excessive_bools",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/lib.rs",
+        "clippy::panic",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/target_port/domain.rs",
+        "clippy::result_large_err",
+        1,
+        "a registration's failure is its report, made once an operation",
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
+        "clippy::result_large_err",
+        1,
+        "the pending variant must return the allocation-free complete channel owner",
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/tracking/parameters.rs",
+        "dead_code",
+        1,
+        "the pinned ESP32-S31 policy disables diagnostic printing",
+    ),
+    (
+        "chips/family/app/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/boot/src/flash.rs",
+        "clippy::too_many_arguments",
+        1,
+        "one sweep over the owners, the references and its waits",
+    ),
+    (
+        "chips/family/boot/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/boot/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/boot/src/lib.rs",
+        "clippy::struct_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/drivers/pmu/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/drivers/pmu/src/lib.rs",
+        "clippy::struct_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/drivers/usb-serial-jtag/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/drivers/usb-serial-jtag/src/lib.rs",
+        "clippy::struct_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/drivers/watchdog/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/drivers/watchdog/src/lib.rs",
+        "clippy::struct_excessive_bools",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/bootstrap/src/app_descriptor.rs",
+        "unsafe_code",
+        1,
+        "application descriptor export and linker placement",
+    ),
+    (
+        "chips/family/platform/bootstrap/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/bootstrap/src/lib.rs",
+        "unsafe_code",
+        1,
+        "reset entry before the Rust stack exists",
+    ),
+    (
+        "chips/family/platform/bootstrap/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/bootstrap/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/bootstrap/src/runtime.rs",
+        "unsafe_code",
+        1,
+        "publishes and enters the stage-two image",
+    ),
+    (
+        "chips/family/platform/executor/src/binding.rs",
+        "clippy::new_without_default",
+        2,
+        "the one driver is a static, built in a const context / the one storage is a static, built in a const context",
+    ),
+    (
+        "chips/family/platform/executor/src/executor.rs",
+        "clippy::infinite_loop",
+        1,
+        "the executor runs for good once set up; its `Result<Infallible, Failure>` is the set-up's refusal",
+    ),
+    (
+        "chips/family/platform/executor/src/executor.rs",
+        "clippy::too_many_arguments",
+        1,
+        "each is one capability the run consumes",
+    ),
+    (
+        "chips/family/platform/executor/src/executor.rs",
+        "unsafe_code",
+        6,
+        "board linker owns this exported executor core-state section / the executor's signal context contract / zero wake flags are zero bytes",
+    ),
+    (
+        "chips/family/platform/executor/src/fault.rs",
+        "clippy::disallowed_types",
+        3,
+        "kept owners: removed by step 17",
+    ),
+    (
+        "chips/family/platform/executor/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/executor/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/executor/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/executor/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/executor/src/software_line.rs",
+        "dead_code",
+        1,
+        "the chip's executor and doorbell raise",
+    ),
+    (
+        "chips/family/platform/executor/src/task.rs",
+        "clippy::disallowed_types",
+        3,
+        "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written",
+    ),
+    (
+        "chips/family/platform/executor/src/task.rs",
+        "unsafe_code",
+        1,
+        "task slots hold their futures in static storage polled in place, and the executor's one waker vtable",
+    ),
+    (
+        "chips/family/platform/executor/src/level/place.rs",
+        "unsafe_code",
+        1,
+        "a level task's place is a static that its line's entry and its owner enter at disjoint times",
+    ),
+    (
+        "chips/family/platform/executor/src/static_ref.rs",
+        "unsafe_code",
+        1,
+        "an atomic pointer is the lock-free form of a static reference",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/binding.rs",
+        "clippy::disallowed_types",
+        4,
+        "kept binding: removed by step 17",
+    ),
+    (
+        "chips/family/platform/layout/src/build.rs",
+        "clippy::print_stdout",
+        1,
+        "the directives it prints are the build script's output to Cargo",
+    ),
+    (
+        "chips/family/platform/runtime/src/hart.rs",
+        "unsafe_code",
+        1,
+        "the hand-off's identity of the hart is the promise `assume` asks",
+    ),
+    (
+        "chips/family/platform/executor/src/level.rs",
+        "unsafe_code",
+        1,
+        "a level task's place holds its future in static storage entered by its line's entry and its owner at disjoint times, and the one vtable's level kind dereferences the place's wake slot",
+    ),
+    (
+        "chips/family/platform/executor/src/task.rs",
+        "unused_doc_comments",
+        1,
+        "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled",
+    ),
+    (
+        "chips/family/platform/executor/src/time_driver.rs",
+        "unsafe_code",
+        1,
+        "the slot access proof replaces its Sync promise",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/here.rs",
+        "unsafe_code",
+        1,
+        "the promise of an entry's vector, which runs on its hart by construction",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/lib.rs",
+        "clippy::disallowed_methods",
+        5,
+        "the entry's vector is its entry point's one caller / the table owns its handler and cell mapping / the table's once gate admits one token per entry and image",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/lib.rs",
+        "dead_code",
+        3,
+        "an image without bindings takes no token / no build binds the absent part",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/lib.rs",
+        "non_upper_case_globals",
+        1,
+        "image contexts are named by role",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/lib.rs",
+        "unsafe_code",
+        3,
+        "the interrupt table owns its existing exemption ABI / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "chips/family/platform/layout/src/handoff.rs",
+        "unsafe_code",
+        3,
+        "minting the entry is the runtime's generated-entry promise / minting the proof is the runtime entry's promise / the trait carries the board's adoption promise",
+    ),
+    (
+        "chips/family/platform/layout/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/layout/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/layout/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "chips/family/platform/runtime/src/default_handlers.rs",
+        "clippy::panic",
+        1,
+        "fail-stop: an interrupt without a handler is an image defect; the panic handler records it",
+    ),
+    (
+        "chips/family/platform/runtime/src/interrupts.rs",
+        "clippy::disallowed_types",
+        1,
+        "kept binding: removed by step 17",
+    ),
+    (
+        "chips/family/platform/runtime/src/layout.rs",
+        "unsafe_code",
+        1,
+        "the linker script symbols",
+    ),
+    (
+        "chips/family/platform/runtime/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/platform/runtime/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/platform/runtime/src/lib.rs",
+        "dead_code",
+        1,
+        "the host builds the chip-independent parts for their tests",
+    ),
+    (
+        "chips/family/platform/runtime/src/lib.rs",
+        "unsafe_code",
+        7,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the runtime defines the stack-protector guard symbol / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+    ),
+    (
+        "chips/family/platform/runtime/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "chips/family/platform/runtime/src/secondary.rs",
+        "clippy::new_without_default",
+        1,
+        "the one mailbox is a static, built in a const context",
+    ),
+    (
+        "chips/family/platform/runtime/src/secondary.rs",
+        "clippy::too_many_arguments",
+        1,
+        "the launch's ordered steps",
+    ),
+    (
+        "chips/family/platform/runtime/src/retained_fault.rs",
+        "clippy::mem_forget",
+        1,
+        "the record keeps the cell's claim, so that no later commit of this boot overwrites it; the CPU exception path as one module",
+    ),
+    (
+        "chips/family/platform/runtime/src/secondary.rs",
+        "dead_code",
+        3,
+        "the chip's launch hands over / the hart's code alone reports",
+    ),
+    (
+        "chips/family/platform/runtime/src/secondary.rs",
+        "unsafe_code",
+        1,
+        "the handshake is placed in internal SRAM",
+    ),
+    (
+        "chips/family/platform/runtime/src/stacks.rs",
+        "clippy::panic",
+        1,
+        "fail-stop on a corrupt `mhartid` read before the interrupt stack exists; no caller input",
+    ),
+    (
+        "chips/family/platform/runtime/src/stacks.rs",
+        "dead_code",
+        3,
+        "the hart's code alone guards / the hart's code alone paints / the hart's vectors alone take the shift",
+    ),
+    (
+        "chips/family/radio/phy/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "chips/family/radio/phy/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "hil/probes/esp32s31-boot-smoke/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-boot-smoke/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image.rs",
+        "clippy::infinite_loop",
+        1,
+        "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`",
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
+        "clippy::manual_clamp",
+        1,
+        "`Ord::clamp` asserts its bounds at run time; this form has no panic path",
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/main.rs",
+        "clippy::cast_sign_loss",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/main.rs",
+        "dead_code",
+        2,
+        "the receiver's half is esp32s31-rx-ring's / the two probes share the radio module, each reading its own part: the receive phase is the receive ring's",
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image.rs",
+        "clippy::large_enum_variant",
+        1,
+        "the hand-over's outcome is one answer by value or the end a restart asked; its place is sized for the answer",
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/radio.rs",
+        "clippy::too_many_arguments",
+        1,
+        "each is one owner the preparation borrows",
+    ),
+    (
+        "hil/probes/esp32s31-peer-overdue/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-peer-overdue/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
+        "clippy::too_many_arguments",
+        1,
+        "each is one owner the preparation borrows",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "clippy::infinite_loop",
+        1,
+        "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "clippy::large_enum_variant",
+        2,
+        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "unsafe_code",
+        1,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/main.rs",
+        "dead_code",
+        2,
+        "the sender's half is esp32s31-case-c-sender's / the two probes share the radio module, each reading its own part: the sender's stop is not this probe's",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_PROBE,
+    ),
+    (
+        "hil/probes/esp32s31-timer-facts/src/comparators.rs",
+        "clippy::disallowed_methods",
+        1,
+        "tasks/380: the probe's second claim of the system timer, approved by the architect",
+    ),
+    (
+        "hil/probes/esp32s31-timer-facts/src/comparators.rs",
+        "unsafe_code",
+        1,
+        "tasks/380: the probe's second claim of the system timer, approved by the architect",
+    ),
+    (
+        "hil/scenarios/aes/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "hil/scenarios/aes/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "hil/scenarios/radio-pair/src/bin/compare.rs",
+        "clippy::print_stderr",
+        1,
+        "its usage and read errors are its output",
+    ),
+    (
+        "hil/scenarios/radio-pair/src/bin/compare.rs",
+        "clippy::print_stdout",
+        1,
+        "the differences it prints are its output",
+    ),
+    (
+        "hil/services/radio-pair/src/lib.rs",
+        "clippy::large_enum_variant",
+        5,
+        "a message: the image builds its answer once and publishes it",
+    ),
+    (
+        "portable/crypto/src/conformance.rs",
+        "clippy::disallowed_macros",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "portable/crypto/src/conformance.rs",
+        "clippy::expect_used",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "portable/crypto/src/conformance.rs",
+        "clippy::indexing_slicing",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "portable/crypto/src/conformance.rs",
+        "clippy::panic",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "portable/crypto/src/conformance.rs",
+        "clippy::unwrap_used",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "portable/diagnostics/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "portable/diagnostics/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "portable/diagnostics/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "portable/diagnostics/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "portable/hand-over/src/queue.rs",
+        "clippy::indexing_slicing",
+        1,
+        "internal invariant: a cursor reduced modulo DEPTH is below DEPTH",
+    ),
+    (
+        "portable/hand-over/src/queue.rs",
+        "unsafe_code",
+        6,
+        "a cursor-visible slot holds one published affine value / bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the producer's Release cursor published this slot's value / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
+    ),
+    (
+        "portable/memory/src/arena.rs",
+        "clippy::mut_from_ref",
+        1,
+        "a claim-once static: the claim makes this the only reference",
+    ),
+    (
+        "portable/memory/src/arena.rs",
+        "unsafe_code",
+        8,
+        "a brand names its one place / a held buffer's CPU bytes / a held buffer's floor, copied out / a release proof is a claim about the hardware / the borrowed release proof's one constructor / the place's bytes are reached only by custody / the placement proves the address of its static",
+    ),
+    (
+        "portable/memory/src/claim_cell.rs",
+        "unsafe_code",
+        1,
+        "the cell lends or moves its value under one winning exchange",
+    ),
+    (
+        "portable/memory/src/context_cell.rs",
+        "unsafe_code",
+        3,
+        "the owner proves serialization of each cell / the private proof confines access to one context / the proof and borrow flag admit one reference",
+    ),
+    (
+        "portable/memory/src/dma_address.rs",
+        "unsafe_code",
+        2,
+        "the caller promises a placed address / the caller promises a placed layout",
+    ),
+    (
+        "portable/memory/src/dma_bytes.rs",
+        "unsafe_code",
+        1,
+        "memory a DMA engine writes is reached only by volatile copies",
+    ),
+    (
+        "portable/memory/src/execution_context.rs",
+        "unsafe_code",
+        4,
+        "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/handler_cell.rs",
+        "unsafe_code",
+        3,
+        "the cell carries a reference to its value / the cell lends its value to one call at a time / the winning exchange lends the only reference",
+    ),
+    (
+        "portable/memory/src/init_in_place.rs",
+        "unsafe_code",
+        3,
+        "only the placement macro creates field guards / the guard owns this initialized field / the placement macro owns this field's storage",
+    ),
+    (
+        "portable/memory/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_TRANSMIT,
+    ),
+    (
+        "portable/memory/src/lib.rs",
+        "unsafe_code",
+        5,
+        "TX prepare authority is implemented only by audited DMA owners / TX start authority is implemented only by audited DMA owners / constructor is the audited DMA-address authority boundary / constructor is the single stable-address proof boundary / implementing the stable-address invariant requires an audited pinned pool",
+    ),
+    (
+        "portable/memory/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_TRANSMIT,
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/link.rs",
+        "unsafe_code",
+        1,
+        "slot owners attest symbol names, kinds and exact ABI types",
+    ),
+    (
+        "portable/memory/src/occupied.rs",
+        "unsafe_code",
+        1,
+        "the handle's borrow of its place is the proof that the place holds a value",
+    ),
+    (
+        "portable/memory/src/once_value.rs",
+        "unsafe_code",
+        5,
+        "Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
+    ),
+    (
+        "portable/memory/src/pinned_tx.rs",
+        "unsafe_code",
+        8,
+        "TX slot exposes its contiguous storage to a typed lease / TX slot state machine is its Sync boundary / metadata wrapper retains the same audited stable DMA owner / network lease uniquely initializes its TX slot / radio lease proves the stable DMA backing contract / radio lease retains the pinned allocation / radio lease uniquely owns its pinned TX slot / wrapper retains the same audited stable DMA owner",
+    ),
+    (
+        "portable/memory/src/placed.rs",
+        "clippy::disallowed_types",
+        1,
+        "the loan passes the value's destruction to its caller with the pointer: nothing is forgotten",
+    ),
+    (
+        "portable/memory/src/placed.rs",
+        "clippy::expect_used",
+        1,
+        "internal invariant: the placement macros project fields of a live parent, whose pointers are non-null",
+    ),
+    (
+        "portable/memory/src/placed.rs",
+        "unsafe_code",
+        1,
+        "the owner tracks initialization of borrowed storage",
+    ),
+    (
+        "portable/memory/src/request_slot.rs",
+        "unsafe_code",
+        8,
+        "ANSWERED follows an initialized request / ANSWERED grants the unique client the completed exchange / POSTED follows an initialized request / WORKING grants the server exclusive in-place access / the IDLE slot's token holder owns the request place / the slot's state protocol gives each payload place one accessor at a time / the state protocol grants exclusive access to the request's place / the state protocol says the request is initialized",
+    ),
+    (
+        "portable/memory/src/retained.rs",
+        "clippy::new_without_default",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "portable/memory/src/retained.rs",
+        "unsafe_code",
+        1,
+        "reading retained memory as a value needs the any-bits promise",
+    ),
+    (
+        "portable/mmio/src/volatile.rs",
+        "unsafe_code",
+        2,
+        "a volatile load of a shared borrow / a volatile store through an exclusive borrow",
+    ),
+    (
+        "portable/memory/src/volatile_cell.rs",
+        "unsafe_code",
+        1,
+        "the volatile accesses of a cell's own value",
+    ),
+    (
+        "portable/memory/src/zeroed.rs",
+        "clippy::expect_used",
+        1,
+        "documented panic: a second claim of a once-claimed static is a defect of the caller",
+    ),
+    (
+        "portable/memory/src/zeroed.rs",
+        "clippy::mut_from_ref",
+        1,
+        "a take-once cell: the swap of `taken` makes this the only reference",
+    ),
+    (
+        "portable/memory/src/zeroed.rs",
+        "unsafe_code",
+        6,
+        "a ready cell owns its value / the cell hands its value to one claimant / the first claimant receives the only reference / the value is read only after its publication / the value is shared only once written / the winning exchange is the only writer",
+    ),
+    (
+        "portable/mmio/src/lib.rs",
+        "clippy::type_complexity",
+        1,
+        "the refusal returns both parts unchanged",
+    ),
+    (
+        "portable/mmio/src/lib.rs",
+        "non_snake_case",
+        1,
+        "one binding per part type",
+    ),
+    (
+        "portable/mmio/src/lib.rs",
+        "unsafe_code",
+        3,
+        "the caller promises exclusive registers / the two volatile operations on checked register bytes / the two volatile operations on checked register words",
+    ),
+    (
+        "portable/riscv/src/hart.rs",
+        "unsafe_code",
+        1,
+        "the promise of code that runs on its hart by construction",
+    ),
+    (
+        "portable/riscv/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "portable/riscv/src/lib.rs",
+        "unsafe_code",
+        4,
+        "an ordering instruction / architectural CSR and wait instructions",
+    ),
+    (
+        "portable/settle/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "portable/trace/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "portable/waker/src/lib.rs",
+        "unsafe_code",
+        5,
+        "the caller holds the cell / the waker is reached only under the state word / the winning exchange holds the waker / the winning fetch holds the waker",
+    ),
+    (
+        "portable/wire/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "protocols/ieee80211/contracts/port/src/data.rs",
+        "clippy::len_without_is_empty",
+        1,
+        "a slot holds at least its MPDU's header and body: it is never empty",
+    ),
+    (
+        "protocols/ieee80211/contracts/port/src/lib.rs",
+        "missing_docs",
+        2,
+        "preserve the carried service vocabulary's documentation coverage",
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs",
+        "clippy::large_enum_variant",
+        1,
+        "the owned transition retains the arbiter inline without requiring an allocator",
+    ),
+    (
+        "protocols/ieee80211/core/arbiter/src/lib.rs",
+        "clippy::result_large_err",
+        1,
+        "a missing gate terminal returns the complete affine bank without allocation",
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/engine/receive.rs",
+        "clippy::too_many_arguments",
+        2,
+        "the round, the reorder, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs",
+        "clippy::too_many_arguments",
+        1,
+        "the unit, its need, link and place, the port's places, the clock and the room",
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/plane.rs",
+        "clippy::result_large_err",
+        1,
+        "the refusal gives the plane back by value: a move of state the rule \"State stays in its place\" counts as debt",
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/plane.rs",
+        "clippy::too_many_arguments",
+        1,
+        "the port, its facts, its gate and instant, the next plan, the network's return and the events",
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/beacon.rs",
+        "clippy::too_many_arguments",
+        2,
+        "each beacon field is an independent 802.11 input the caller owns",
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/engine.rs",
+        "clippy::large_enum_variant",
+        2,
+        "the next message moves once, by value, to its transmission / the retransmission moves once, by value, to its transmission",
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/ftm.rs",
+        "clippy::result_large_err",
+        2,
+        "refusal returns the complete affine session without allocation / scheduling refusal retains the complete session",
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/link.rs",
+        "clippy::large_enum_variant",
+        1,
+        "the link moves by value from the station to its holder once per connection; the station has no allocator",
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs",
+        "clippy::large_enum_variant",
+        4,
+        "one bounded EAPOL response is owned in place; the station has no allocator / phase payloads stay resident and are never passed through transitions by value / sub-limit variant initializers stay affine without an allocator / the key-unwrap request owns its bounded buffer by value; the station has no allocator",
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs",
+        "clippy::new_without_default",
+        1,
+        "the proof is made in a const item, not by a default value",
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine.rs",
+        "clippy::result_large_err",
+        1,
+        "a refused profile returns by value so its secrets stay with their owner",
+    ),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/deferred_eapol.rs",
+        "clippy::large_enum_variant",
+        1,
+        "the two affine frame places are bounded and owned in place without allocation",
+    ),
+    (
+        "protocols/ieee80211/core/security/rsn/src/frames/transmit.rs",
+        "clippy::too_many_arguments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs",
+        "clippy::too_many_arguments",
+        3,
+        "the frame's owner, view and metadata, the caller's room and event sink / the validated action's fields, the caller's event sink and where released frames go",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_CONFORMANCE,
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::disallowed_macros",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::panic",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::unwrap_used",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/model/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_CONFORMANCE,
+    ),
+    (
+        "protocols/ieee80211/wire/src/ap.rs",
+        "clippy::too_many_arguments",
+        1,
+        "the frame writer keeps each independently reviewed 802.11 field explicit at its boundary",
+    ),
+    (
+        "protocols/ieee80211/wire/src/beacon.rs",
+        "clippy::too_many_arguments",
+        1,
+        "the frame writer keeps the caller-owned local profile and independent 802.11 fields explicit",
+    ),
+    (
+        "protocols/ieee80211/wire/src/beacon.rs",
+        "unused_assignments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "protocols/ieee80211/wire/src/data.rs",
+        "clippy::too_many_arguments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "protocols/ieee80211/wire/src/ftm.rs",
+        "clippy::too_many_arguments",
+        1,
+        "the constructor mirrors the finite standard element fields",
+    ),
+    (
+        "protocols/ieee80211/wire/src/fuzz.rs",
+        "clippy::should_implement_trait",
+        1,
+        "an endless generator, not an iterator",
+    ),
+    (
+        "protocols/network/runtime/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "protocols/radio/port/src/pool.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "a pool holds at most 256 tokens",
+    ),
+    (
+        "protocols/radio/regulatory/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::enum_glob_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::large_types_passed_by_value",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "elided_lifetimes_in_paths",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/library.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/blobray-application/src/library/queries.rs",
+        "clippy::too_many_arguments",
+        3,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/blobray-application/src/library/summaries.rs",
+        "clippy::too_many_arguments",
+        6,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/blobray-application/src/mmio_diff.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/blobray-application/src/registers.rs",
+        "clippy::too_many_arguments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "clippy::unreachable",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "clippy::unwrap_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-domain/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-domain/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-domain/src/lib.rs",
+        "clippy::trivially_copy_pass_by_ref",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-domain/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/lib.rs",
+        "clippy::match_wildcard_for_single_variants",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/lib.rs",
+        "clippy::trivially_copy_pass_by_ref",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/cli/src/main.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/elf/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::enum_glob_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::large_types_passed_by_value",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::unreachable",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::unwrap_in_result",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::unwrap_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/tables.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/values.rs",
+        "clippy::too_many_arguments",
+        4,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/values/alignment.rs",
+        "clippy::too_many_arguments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/values/alignment/relations.rs",
+        "clippy::too_many_arguments",
+        4,
+        "unknown, to read",
+    ),
+    (
+        "tools/analysis/riscv-decode/src/lib.rs",
+        "clippy::enum_glob_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-decode/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-decode/src/lib.rs",
+        "clippy::option_option",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-lift/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-lift/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-lift/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-lift/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-lift/src/lib.rs",
+        "clippy::unwrap_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-lift/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::enum_glob_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::unreachable",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-program/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-program/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-program/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-program/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/cli/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/cli/src/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/harness/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/harness/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/hil/harness/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/harness/src/lib.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/harness/src/lib.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/harness/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/link/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/link/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/hil/link/src/lib.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/link/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/hil/link/src/test_support.rs",
+        "clippy::expect_used",
+        1,
+        "test support: a test may panic",
+    ),
+    (
+        "tools/hil/link/src/test_support.rs",
+        "clippy::indexing_slicing",
+        1,
+        "test support: a test may panic",
+    ),
+    (
+        "tools/image/build/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/build/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/build/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/build/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/build/src/lib.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/build/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/interrupts/code.rs",
+        "clippy::too_many_arguments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/cli/src/main.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/esp-idf/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/esp-idf/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/large-values/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/large-values/src/main.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/large-values/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/cha.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/image/stack/src/cha/audit.rs",
+        "clippy::too_many_arguments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "tools/image/stack/src/dwarf.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/image/stack/src/dwarf/locations.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::match_wildcard_for_single_variants",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::too_many_arguments",
+        2,
+        "unknown, to read",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::unwrap_in_result",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::unwrap_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::wildcard_imports",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
+        "clippy::cast_possible_wrap",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
+        "clippy::cast_precision_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
+        "clippy::trivially_copy_pass_by_ref",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/board/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/board/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/board/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/board/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/board/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/board/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::unreachable",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/client/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/client/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/client/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/fixture/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/model/src/lib.rs",
+        "clippy::cast_precision_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/model/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/model/src/lib.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/model/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/router/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/router/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/router/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/router/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/router/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/router/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::exit",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::infinite_loop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "unsafe_code",
+        1,
+        "adopts the socket descriptor systemd passes and clears its variables",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/linux_socket.rs",
+        "unsafe_code",
+        1,
+        "rustix binds foreign address types through SocketAddrArg",
+    ),
+    (
+        "tools/os/serial/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/serial/src/lib.rs",
+        "unsafe_code",
+        1,
+        "adopts the port descriptor serialport hands over",
+    ),
+    (
+        "tools/pins/artifacts/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/pins/artifacts/src/lib.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/pins/cli/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/pins/cli/src/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/cli/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/cli/src/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/contracts/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/contracts/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/contracts/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/generate/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/generate/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/generate/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/registers/generate/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/registers/generate/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/generate/src/lib.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/generate/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/chip_model/facts.rs",
+        "clippy::too_many_arguments",
+        1,
+        "one pointer fact and the facts it is checked against",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::match_wildcard_for_single_variants",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/regulatory/generate/src/main.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/regulatory/generate/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/test/ui-cases/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/test/ui-cases/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "a test runner reports a broken case by panicking with its name",
+    ),
+    (
+        "tools/test/ui-cases/src/lib.rs",
+        "clippy::panic",
+        1,
+        "a test runner reports a broken case by panicking with its name",
+    ),
+    (
+        "tools/vendor/cli/src/copies.rs",
+        "clippy::too_many_arguments",
+        1,
+        "unknown, to read",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::use_debug",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
+        "clippy::else_if_without_else",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
+        "clippy::print_stdout",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/registry.rs",
+        "clippy::type_complexity",
+        1,
+        "read once and split by the survey",
+    ),
+];

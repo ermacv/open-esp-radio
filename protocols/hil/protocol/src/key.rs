@@ -14,6 +14,15 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+oer_portable_wire::bitfield! {
+    /// The number a key's octets encode.
+    /// SOURCE: postcard-schema 0.2.5, `key::hash::fnv1a64` (the hash's octets,
+    /// least significant first).
+    struct KeyNumber[8] (little) {
+        value, with_value: {u64} = 0..64;
+    }
+}
+
 /// A message's wire identity: FNV-1a 64 over its path and its schema.
 /// Keys order as the number they encode.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, Schema)]
@@ -38,7 +47,7 @@ impl Key {
     }
 
     pub const fn to_u64(self) -> u64 {
-        u64::from_le_bytes(self.0)
+        KeyNumber::from_bytes(self.0).value()
     }
 }
 
@@ -63,6 +72,16 @@ pub trait Endpoint: Message {
     type Response: Message;
 }
 
+/// What a mounted service puts on the wire: the keys of the endpoints it
+/// serves and of their responses. An image's key set is the union of its
+/// services' keys, and a scenario requires the keys of the services it uses.
+pub trait Service {
+    const KEYS: &'static [Key];
+    /// The keys of the endpoints it serves: no two services of an image
+    /// serve the same one (the agent's `image_keys!` checks it).
+    const REQUESTS: &'static [Key];
+}
+
 /// Declares a module's messages: their paths, how they are used and the
 /// module's `KEYS`.
 ///
@@ -70,20 +89,18 @@ pub trait Endpoint: Message {
 /// messages! {
 ///     endpoint GetBootStatus = "core/boot/get" => BootEvidence;
 ///     topic BootEvidence = "core/boot";
-///     property UdpMultiFlow = "network/udp-multi-flow";
 /// }
 /// ```
 ///
-/// An endpoint and a topic name an existing type; a property declares its
-/// own unit marker type.
+/// An endpoint and a topic name an existing type: an endpoint is a request
+/// the host sends, a topic what the device answers it with.
 #[macro_export]
 macro_rules! messages {
     ($($(#[$meta:meta])* $kind:ident $name:ident = $path:literal $(=> $response:ty)?;)*) => {
         $($crate::__message!($(#[$meta])* $kind $name = $path $(=> $response)?);)*
 
         /// The keys of this module's messages, in declaration order.
-        #[allow(unused_doc_comments)]
-        pub const KEYS: &[$crate::Key] = &[$($(#[$meta])* <$name as $crate::Message>::KEY,)*];
+        pub const KEYS: &[$crate::Key] = &[$(<$name as $crate::Message>::KEY,)*];
     };
 }
 
@@ -107,16 +124,41 @@ macro_rules! __message {
             const PATH: &'static str = $path;
         }
     };
-    ($(#[$meta:meta])* property $name:ident = $path:literal) => {
-        $(#[$meta])*
-        #[derive(
-            Clone, Copy, Debug, Eq, PartialEq,
-            ::serde::Serialize, ::serde::Deserialize, $crate::__SchemaDerive,
-        )]
-        #[postcard(crate = $crate::__postcard_schema)]
-        pub struct $name;
-        impl $crate::Message for $name {
-            const PATH: &'static str = $path;
-        }
-    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Key, Message};
+
+    /// A topic, declared through the crate's own paths.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        serde::Serialize,
+        serde::Deserialize,
+        postcard_schema::Schema,
+    )]
+    struct Declared;
+
+    crate::messages! {
+        topic Declared = "test/declared";
+    }
+
+    #[test]
+    fn a_topic_is_a_message_of_its_path() {
+        assert_eq!(KEYS, [Declared::KEY]);
+        assert_eq!(Declared::KEY, Key::of::<Declared>("test/declared"));
+        assert_ne!(Declared::KEY, Key::of::<Declared>("test/other"));
+    }
+
+    #[test]
+    fn a_key_s_number_takes_its_octets_least_significant_first() {
+        assert_eq!(
+            Key([1, 2, 0, 0, 0, 0, 0, 3]).to_u64(),
+            0x0300_0000_0000_0201
+        );
+    }
 }

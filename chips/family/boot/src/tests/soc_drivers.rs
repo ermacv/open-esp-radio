@@ -1,13 +1,13 @@
 //! Behavioral order, readback and error boundaries of the extracted drivers.
 use super::Ticking;
 use crate::{
-    Access, BootFailure, ClockFailure,
+    Access,
     drivers::{access_control, brownout, clock, cores, entropy, soc},
-    wait::{BootBudget, BootDeadline, BootWait, WaitFailure},
+    wait::{BootBudget, BootDeadline, BootWait, BoundedWait, WaitFailure},
 };
 use core::cell::{Cell, RefCell};
-use oer_chips_family_drivers_regi2c::{AnalogField, AnalogRegisterBus, BusRefusal};
-use oer_portable_time::{Clock, Duration, Instant};
+use oer_portable_clock::Clock;
+use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 use std::{rc::Rc, vec, vec::Vec};
 
@@ -20,70 +20,45 @@ fn budget() -> BootBudget {
 
 struct Lp<'a> {
     time: &'a VirtualClock,
-    observed: u32,
     writes: Vec<(u32, Instant)>,
-    reads: RefCell<Vec<Instant>>,
 }
 impl clock::LpFastRegisters for Lp<'_> {
     type Source = u32;
     fn write_source(&mut self, _: Access<'_>, source: u32) {
         self.writes.push((source, self.time.now()));
     }
-    fn source(&self, _: Access<'_>) -> u32 {
-        self.reads.borrow_mut().push(self.time.now());
-        self.observed
-    }
-    fn source_code(source: u32) -> u32 {
-        source
-    }
 }
 #[test]
-fn lp_fast_writes_once_then_settles_before_readback_including_unnamed_codes() {
-    for observed in [0, 1, 2, 3, u32::MAX] {
-        let time = VirtualClock::new();
-        let ticking = Ticking::new(&time);
-        let deadline = BootDeadline::start(&ticking, budget());
-        let mut registers = Lp {
-            time: &time,
-            observed,
-            writes: vec![],
-            reads: RefCell::new(vec![]),
-        };
-        let profile = clock::LpFastProfile {
-            source: 1,
-            settle: wait("lp-fast-switch", 3),
-        };
-        assert_eq!(
-            clock::select_lp_fast(&mut registers, profile, &deadline),
-            if observed == 1 {
-                Ok(())
-            } else {
-                Err(BootFailure::Clock(ClockFailure::LpFastReadback {
-                    expected: 1,
-                    observed,
-                }))
-            }
-        );
-        assert_eq!(registers.writes.len(), 1);
-        assert_eq!(registers.writes[0].0, 1);
-        let reads = registers.reads.borrow();
-        assert_eq!(reads.len(), 1);
-        assert!(
-            reads[0].saturating_duration_since(registers.writes[0].1) >= Duration::from_micros(3)
-        );
-    }
+fn lp_fast_writes_once_then_settles() {
+    let time = VirtualClock::new();
+    let ticking = Ticking::new(&time);
+    let deadline = BootDeadline::start(&ticking, budget());
+    let mut registers = Lp {
+        time: &time,
+        writes: vec![],
+    };
+    let profile = clock::LpFastProfile {
+        source: 1,
+        settle: wait("lp-fast-switch", 3),
+    };
+    let started = time.now();
+    assert_eq!(
+        clock::select_lp_fast(&mut registers, profile, &deadline),
+        Ok(())
+    );
+    assert_eq!(registers.writes, [(1, started)]);
+    // The settle is held after the write.
+    assert!(time.now().saturating_duration_since(started) >= Duration::from_micros(3));
 }
 #[test]
-fn lp_fast_deadline_refusal_keeps_the_selector_write_and_skips_readback() {
+fn lp_fast_deadline_refusal_keeps_the_selector_write() {
     let time = VirtualClock::new();
     let ticking = Ticking::new(&time);
     let deadline = BootDeadline::start(&ticking, budget());
     time.advance(budget().duration()).expect("exhaust budget");
     let mut registers = Lp {
         time: &time,
-        observed: 1,
         writes: vec![],
-        reads: RefCell::new(vec![]),
     };
     assert_eq!(
         clock::select_lp_fast(
@@ -97,7 +72,6 @@ fn lp_fast_deadline_refusal_keeps_the_selector_write_and_skips_readback() {
         Err(WaitFailure::DeadlineExceeded("lp-fast-switch").into())
     );
     assert_eq!(registers.writes.len(), 1);
-    assert!(registers.reads.borrow().is_empty());
 }
 
 type Log = Rc<RefCell<Vec<&'static str>>>;
@@ -111,7 +85,7 @@ fn settings() -> brownout::Settings<u16> {
         system_reset: true,
     }
 }
-fn brownout_profile() -> brownout::Profile<u16> {
+fn brownout_profile() -> brownout::Profile<u16, u8> {
     brownout::Profile {
         settings: settings(),
         threshold: 7,
@@ -140,7 +114,6 @@ impl Detector {
 }
 impl brownout::Registers for Detector {
     type Wait = u16;
-    type Address = u8;
     fn configure_mode0(&mut self, _: Access<'_>, settings: brownout::Settings<u16>) {
         assert_eq!(settings, crate::tests::soc_drivers::settings());
         self.log.borrow_mut().push("configure");
@@ -164,67 +137,64 @@ impl brownout::Registers for Detector {
         self.log.borrow_mut().push("mode1-reset");
         self.mode1_reset
     }
-    fn threshold_field() -> AnalogField<u8> {
-        AnalogField::new(5, 2, 0).expect("three-bit test field")
+}
+/// How the threshold's write goes: each of its two waits ends at its first
+/// attempt, at its attempt of that number, or never.
+#[derive(Clone, Copy, PartialEq)]
+enum Threshold {
+    Ends,
+    EndsAt(u32),
+    NeverEnds,
+}
+impl Threshold {
+    /// Whether the wait's `attempt`th attempt (from one) sees it end.
+    fn ends_at(self, attempt: u32) -> bool {
+        match self {
+            Self::Ends => true,
+            Self::EndsAt(at) => attempt >= at,
+            Self::NeverEnds => false,
+        }
     }
 }
-#[derive(Clone, Copy, PartialEq)]
-enum Refusal {
-    None,
-    ReadStart,
-    ReadFinish,
-    WriteStart,
-    WriteFinish,
-}
+/// A bus whose threshold write is two polls under the deadline: the read,
+/// then the write.
 struct Bus {
     log: Log,
     byte: u8,
-    refusal: Refusal,
+    threshold: Threshold,
 }
-impl AnalogRegisterBus for Bus {
-    type Address = u8;
-    fn try_start_read(&mut self, address: u8) -> Result<(), BusRefusal> {
-        assert_eq!(address, 5);
-        if self.refusal == Refusal::ReadStart {
-            return Err(BusRefusal::Busy);
-        }
-        self.log.borrow_mut().push("read");
-        Ok(())
-    }
-    fn try_finish_read(&self, address: u8) -> Result<u8, BusRefusal> {
-        assert_eq!(address, 5);
-        if self.refusal == Refusal::ReadFinish {
-            Err(BusRefusal::Busy)
-        } else {
-            Ok(self.byte)
-        }
-    }
-    fn try_start_write(&mut self, address: u8, value: u8) -> Result<(), BusRefusal> {
-        assert_eq!(address, 5);
-        if self.refusal == Refusal::WriteStart {
-            return Err(BusRefusal::Busy);
-        }
-        self.log.borrow_mut().push("write");
-        self.byte = value;
-        Ok(())
-    }
-    fn try_finish_write(&self, address: u8) -> Result<(), BusRefusal> {
-        assert_eq!(address, 5);
-        if self.refusal == Refusal::WriteFinish {
-            Err(BusRefusal::Busy)
-        } else {
-            Ok(())
-        }
+impl brownout::ThresholdBus for Bus {
+    type Value = u8;
+    type Fault = WaitFailure;
+    fn write_field<C: Clock + ?Sized>(
+        &mut self,
+        value: u8,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), WaitFailure> {
+        let (log, threshold, byte) = (&self.log, self.threshold, &mut self.byte);
+        let mut attempts = 0;
+        let read = wait.poll(|| {
+            attempts += 1;
+            threshold.ends_at(attempts).then_some(*byte)
+        })?;
+        let mut attempts = 0;
+        wait.poll(|| {
+            attempts += 1;
+            threshold.ends_at(attempts).then(|| {
+                log.borrow_mut().push("threshold");
+                *byte = (read & !0b111) | value;
+            })
+        })
     }
 }
-fn brownout_model(refusal: Refusal) -> (Detector, Bus, Log) {
+fn brownout_model(threshold: Threshold) -> (Detector, Bus, Log) {
     let log = Rc::new(RefCell::new(vec![]));
     (
         Detector::new(log.clone()),
         Bus {
             log: log.clone(),
             byte: 0xf0,
-            refusal,
+            threshold,
         },
         log,
     )
@@ -234,9 +204,9 @@ fn brownout_finishes_threshold_before_arming_then_samples_the_same_words_in_orde
     let time = VirtualClock::new();
     let ticking = Ticking::new(&time);
     let deadline = BootDeadline::start(&ticking, budget());
-    let (mut detector, mut bus, log) = brownout_model(Refusal::None);
+    let (mut detector, mut bus, log) = brownout_model(Threshold::Ends);
     assert_eq!(
-        brownout::apply(&mut detector, &mut bus, brownout_profile(), &deadline),
+        brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
         Ok(())
     );
     assert_eq!(bus.byte, 0xf7, "neighbor analog lanes preserved");
@@ -244,8 +214,7 @@ fn brownout_finishes_threshold_before_arming_then_samples_the_same_words_in_orde
         *log.borrow(),
         [
             "configure",
-            "read",
-            "write",
+            "threshold",
             "enable",
             "mode0",
             "mode1-software",
@@ -254,14 +223,59 @@ fn brownout_finishes_threshold_before_arming_then_samples_the_same_words_in_orde
     );
 }
 #[test]
+fn brownout_threshold_gives_each_wait_its_own_bound() {
+    // Each wait takes 700 of its 1 000 µs, the clock a microsecond a
+    // sample: the two together outlast one bound, and the write ends.
+    let time = VirtualClock::new();
+    let ticking = Ticking::new(&time);
+    let deadline = BootDeadline::start(&ticking, budget());
+    let (mut detector, mut bus, log) = brownout_model(Threshold::EndsAt(700));
+    let started = time.now();
+    assert_eq!(
+        brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
+        Ok(())
+    );
+    assert!(time.now().saturating_duration_since(started) > Duration::from_micros(1_000));
+    assert!(log.borrow().contains(&"threshold"));
+    // A wait that outlasts its own bound ends there, by name.
+    let deadline = BootDeadline::start(&ticking, budget());
+    let (mut detector, mut bus, _) = brownout_model(Threshold::EndsAt(1_100));
+    assert_eq!(
+        brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
+        Err(brownout::BrownoutFailure::Threshold(WaitFailure::TimedOut(
+            "bod-threshold"
+        )))
+    );
+    // Each wait within its own bound, the boot's deadline passed between
+    // them: the write ends at the deadline, by the wait's name.
+    let deadline = BootDeadline::start(&ticking, budget());
+    let left = Duration::from_micros(1_000);
+    time.advance(
+        budget()
+            .duration()
+            .checked_sub(left)
+            .expect("the budget is longer than a threshold wait"),
+    )
+    .expect("advance within the budget");
+    let (mut detector, mut bus, _) = brownout_model(Threshold::EndsAt(700));
+    assert_eq!(
+        brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
+        Err(brownout::BrownoutFailure::Threshold(
+            WaitFailure::DeadlineExceeded("bod-threshold")
+        ))
+    );
+    assert!(!detector.enabled);
+}
+
+#[test]
 fn brownout_event_enable_that_does_not_stick_is_a_readback_failure() {
     let time = VirtualClock::new();
     let ticking = Ticking::new(&time);
     let deadline = BootDeadline::start(&ticking, budget());
-    let (mut detector, mut bus, log) = brownout_model(Refusal::None);
+    let (mut detector, mut bus, log) = brownout_model(Threshold::Ends);
     detector.ignore_enable = true;
     assert_eq!(
-        brownout::apply(&mut detector, &mut bus, brownout_profile(), &deadline),
+        brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
         Err(brownout::BrownoutFailure::Readback)
     );
     assert!(!detector.enabled);
@@ -275,49 +289,34 @@ fn brownout_event_enable_that_does_not_stick_is_a_readback_failure() {
 }
 
 #[test]
-fn brownout_port_refusals_timeout_before_event_enable_or_readback() {
-    for refusal in [
-        Refusal::ReadStart,
-        Refusal::ReadFinish,
-        Refusal::WriteStart,
-        Refusal::WriteFinish,
-    ] {
-        let time = VirtualClock::new();
-        let ticking = Ticking::new(&time);
-        let deadline = BootDeadline::start(&ticking, budget());
-        let (mut detector, mut bus, log) = brownout_model(refusal);
-        assert_eq!(
-            brownout::apply(&mut detector, &mut bus, brownout_profile(), &deadline),
-            Err(brownout::BrownoutFailure::Threshold(WaitFailure::TimedOut(
-                "bod-threshold"
-            )))
-        );
-        assert!(!detector.enabled);
-        assert!(!log.borrow().contains(&"mode0"));
-    }
+fn brownout_threshold_that_never_ends_times_out_before_event_enable_or_readback() {
+    let time = VirtualClock::new();
+    let ticking = Ticking::new(&time);
+    let deadline = BootDeadline::start(&ticking, budget());
+    let (mut detector, mut bus, log) = brownout_model(Threshold::NeverEnds);
+    assert_eq!(
+        brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
+        Err(brownout::BrownoutFailure::Threshold(WaitFailure::TimedOut(
+            "bod-threshold"
+        )))
+    );
+    assert!(!detector.enabled);
+    assert_eq!(*log.borrow(), ["configure"]);
 }
 #[test]
-fn brownout_common_deadline_and_invalid_threshold_are_typed_failures() {
+fn brownout_common_deadline_is_a_typed_failure() {
     let time = VirtualClock::new();
     let ticking = Ticking::new(&time);
     let deadline = BootDeadline::start(&ticking, budget());
     time.advance(budget().duration()).expect("exhaust budget");
-    let (mut detector, mut bus, _) = brownout_model(Refusal::ReadFinish);
+    let (mut detector, mut bus, _) = brownout_model(Threshold::NeverEnds);
     assert_eq!(
-        brownout::apply(&mut detector, &mut bus, brownout_profile(), &deadline),
+        brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
         Err(brownout::BrownoutFailure::Threshold(
             WaitFailure::DeadlineExceeded("bod-threshold")
         ))
     );
     assert!(!detector.enabled);
-    let mut profile = brownout_profile();
-    profile.threshold = 8;
-    assert_eq!(
-        brownout::apply(&mut detector, &mut bus, profile, &deadline),
-        Err(brownout::BrownoutFailure::ThresholdValue(
-            oer_chips_family_drivers_regi2c::ValueTooWide
-        ))
-    );
 }
 #[test]
 fn brownout_readback_mismatches_keep_the_armed_owner_without_retry_or_fallback() {
@@ -325,7 +324,7 @@ fn brownout_readback_mismatches_keep_the_armed_owner_without_retry_or_fallback()
         let time = VirtualClock::new();
         let ticking = Ticking::new(&time);
         let deadline = BootDeadline::start(&ticking, budget());
-        let (mut detector, mut bus, log) = brownout_model(Refusal::None);
+        let (mut detector, mut bus, log) = brownout_model(Threshold::Ends);
         match mismatch {
             0 => detector.observed.interrupt_wait = 3,
             1 => detector.observed.reset_wait = 1022,
@@ -337,7 +336,7 @@ fn brownout_readback_mismatches_keep_the_armed_owner_without_retry_or_fallback()
             _ => detector.mode1_reset = true,
         }
         assert_eq!(
-            brownout::apply(&mut detector, &mut bus, brownout_profile(), &deadline),
+            brownout::apply(&mut detector, &mut bus, &brownout_profile(), &deadline),
             Err(brownout::BrownoutFailure::Readback)
         );
         assert!(detector.enabled);

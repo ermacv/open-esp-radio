@@ -1,12 +1,6 @@
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    clippy::arithmetic_side_effects,
-    clippy::unreachable
-)]
 use super::*;
 use crate::{EapolKeyFrame, EapolKeyMessage, frames};
-use oer_protocols_ieee80211_core_security_cipher::aes::SoftwareAes128;
+use oer_portable_aes_software::SoftwareAes128;
 use oer_protocols_ieee80211_wire::eapol::EAPOL_KEY_PACKET_LEN;
 
 #[test]
@@ -67,14 +61,23 @@ fn association_security_binding_uses_its_domain_label() {
 fn derives_known_ptk_and_builds_message_2() {
     let pmk = Pmk(core::array::from_fn(|index| index as u8));
     let context = PtkContext {
-        authenticator_address: [0x00, 0x11, 0x22, 0x33, 0x44, 0x55],
-        supplicant_address: [0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb],
-        authenticator_nonce: core::array::from_fn(|index| index as u8 + 32),
-        supplicant_nonce: core::array::from_fn(|index| index as u8 + 64),
+        authenticator_address: Eui48::new([0x00, 0x11, 0x22, 0x33, 0x44, 0x55]),
+        supplicant_address: Eui48::new([0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb]),
+        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new(core::array::from_fn(
+            |index| index as u8 + 32,
+        )),
+        supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new(core::array::from_fn(
+            |index| index as u8 + 64,
+        )),
     };
     let ptk = pmk.derive_ptk(crate::Akm::Psk, context);
     assert_eq!(
-        ptk.bytes.as_flattened(),
+        [
+            *ptk.kck().as_bytes(),
+            *ptk.kek().as_bytes(),
+            *ptk.temporal_key().as_bytes()
+        ]
+        .as_flattened(),
         [
             0x35, 0x07, 0x82, 0xa5, 0x49, 0x8c, 0x27, 0x32, 0x15, 0xbf, 0x37, 0x70, 0x79, 0xe3,
             0x65, 0x0f, 0x63, 0x13, 0xd9, 0x26, 0xdb, 0xe9, 0xed, 0x87, 0x53, 0xa6, 0x0f, 0x1b,
@@ -89,38 +92,75 @@ fn derives_known_ptk_and_builds_message_2() {
     let message = frames::RsnTxFrame::<512>::message2_with_security_ies(
         crate::Akm::Psk,
         context.authenticator_address,
-        7,
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(7),
         context.supplicant_nonce,
         &security_ies,
     )
-    .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let parsed = EapolKeyFrame::parse(message.as_bytes()).unwrap();
     assert_eq!(parsed.message(), EapolKeyMessage::PairwiseMessage2);
-    assert_eq!(parsed.replay_counter(), 7);
-    assert_eq!(parsed.nonce(), &context.supplicant_nonce);
+    assert_eq!(parsed.replay_counter().get(), 7);
+    assert_eq!(parsed.nonce(), context.supplicant_nonce);
     assert_ne!(parsed.mic(), &[0; 16]);
     assert_eq!(parsed.key_data(), &rsn);
 
-    let message4 =
-        frames::RsnTxFrame::<512>::message4(crate::Akm::Psk, context.authenticator_address, 8)
-            .unwrap()
-            .authenticate(&ptk, &mut SoftwareAes128)
-            .unwrap();
+    let message4 = frames::RsnTxFrame::<512>::message4(
+        crate::Akm::Psk,
+        context.authenticator_address,
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(8),
+    )
+    .authenticate(&ptk, &mut SoftwareAes128)
+    .unwrap();
     let parsed4 = EapolKeyFrame::parse(message4.as_bytes()).unwrap();
-    assert_eq!(parsed4.protocol_version(), 1);
+    assert_eq!(
+        parsed4.protocol_version(),
+        oer_protocols_ieee80211_wire::eapol::EapolProtocolVersion::V2001
+    );
     assert_eq!(parsed4.message(), EapolKeyMessage::PairwiseMessage4);
-    assert_eq!(parsed4.replay_counter(), 8);
-    assert!(parsed4.verify_mic(&ptk, &mut SoftwareAes128).unwrap());
+    assert_eq!(parsed4.replay_counter().get(), 8);
+    assert!(parsed4.check_mic(&ptk, &mut SoftwareAes128).is_ok());
 
     let mut changed = [0; EAPOL_KEY_PACKET_LEN];
     changed.copy_from_slice(message4.as_bytes());
     changed[17] ^= 1;
-    assert!(
-        !EapolKeyFrame::parse(&changed)
+    assert_eq!(
+        EapolKeyFrame::parse(&changed)
             .unwrap()
-            .verify_mic(&ptk, &mut SoftwareAes128)
-            .unwrap()
+            .check_mic(&ptk, &mut SoftwareAes128),
+        Err(crate::MicFailure::Mismatch)
     );
+}
+
+/// A PTK erases its KCK, KEK and temporal key, as its one array of the three
+/// did; the connected keys it leaves erase theirs.
+#[test]
+fn a_ptk_and_its_connected_keys_erase_every_key_they_hold() {
+    let context = PtkContext {
+        authenticator_address: Eui48::new([2; 6]),
+        supplicant_address: Eui48::new([4; 6]),
+        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new([6; 32]),
+        supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]),
+    };
+    let ptk = Pmk([1; 32]).derive_ptk(crate::Akm::Psk, context);
+    let mut erased = Pmk([1; 32]).derive_ptk(crate::Akm::Psk, context);
+    erased.zeroize();
+    assert_eq!(erased.kck().as_bytes(), &[0; 16]);
+    assert_eq!(erased.kek().as_bytes(), &[0; 16]);
+    assert_eq!(erased.temporal_key().as_bytes(), &[0; 16]);
+    assert_ne!(ptk.kck().as_bytes(), &[0; 16]);
+
+    let kck = *ptk.kck().as_bytes();
+    let kek = *ptk.kek().as_bytes();
+    let (mut confirmation, mut encryption) = ptk.into_connected_keys();
+    assert_eq!(confirmation.kck().as_bytes(), &kck);
+    assert_eq!(encryption.as_bytes(), &kek);
+    confirmation.zeroize();
+    encryption.zeroize();
+    assert_eq!(confirmation.kck().as_bytes(), &[0; 16]);
+    assert_eq!(encryption.as_bytes(), &[0; 16]);
+
+    let mut pmk = Pmk([1; 32]);
+    pmk.zeroize();
+    assert_eq!(pmk.as_bytes(), &[0; 32]);
 }

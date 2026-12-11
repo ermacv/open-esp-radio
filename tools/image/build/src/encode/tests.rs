@@ -70,17 +70,17 @@ fn a_nearly_full_partition_warns() {
 
 #[test]
 fn a_partition_table_csv_reads_and_encodes() {
-    let directory = tempfile::tempdir().unwrap();
-    let csv = directory.path().join("table.csv");
-    std::fs::write(
-        &csv,
-        "# Name, Type, SubType, Offset, Size, Flags\n\
+    let fs = oer_tools_os_durable::Memory::new();
+    let csv = Path::new("/table.csv");
+    fs.put(
+        csv,
+        b"# Name, Type, SubType, Offset, Size, Flags\n\
          nvs, data, nvs, 0x9000, 0x4000,\n\
          otadata, data, ota, 0xd000, 0x2000,\n\
          ota_0, app, ota_0, 0x10000, 0x100000,\n",
     )
     .unwrap();
-    let table = partitions(&csv).unwrap();
+    let table = partitions(&fs, csv).unwrap();
     assert_eq!(
         table
             .iter()
@@ -92,7 +92,7 @@ fn a_partition_table_csv_reads_and_encodes() {
             ("ota_0", 0x10000, true, false),
         ]
     );
-    let binary = partition_table(&csv).unwrap();
+    let binary = partition_table(&fs, csv).unwrap();
     // Three 32-byte entries, then the MD5 entry and erased flash.
     assert_eq!(&binary[..2], &[0xaa, 0x50]);
     assert_eq!(binary.len(), 0xc00);
@@ -116,13 +116,14 @@ fn an_image_is_the_chip_s_only_with_its_chip_id() {
 
 #[test]
 fn only_a_binary_partition_table_is_one() {
-    let csv = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(
-        csv.path(),
-        "nvs, data, nvs, 0x9000, 0x6000,\nfactory, app, factory, 0x10000, 0x100000,\n",
+    let fs = oer_tools_os_durable::Memory::new();
+    let csv = Path::new("/table.csv");
+    fs.put(
+        csv,
+        b"nvs, data, nvs, 0x9000, 0x6000,\nfactory, app, factory, 0x10000, 0x100000,\n",
     )
     .unwrap();
-    require_partition_table(&partition_table(csv.path()).unwrap()).unwrap();
+    require_partition_table(&partition_table(&fs, csv).unwrap()).unwrap();
     assert!(require_partition_table(b"application").is_err());
     assert!(require_partition_table(&rom_image()).is_err());
 }

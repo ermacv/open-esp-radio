@@ -1,0 +1,53 @@
+# Register journal
+
+`oer-tools-test-journal` is the register journal of the tests: an ordered
+record of register accesses over host memory, the device models that answer
+its reads, and the comparison of two runs. It stands behind
+`portable/mmio`'s hooked placement (`hook::Hooked`, `Block::hooked`), which
+`mmio`'s `test-support` feature gives: `mmio`
+keeps the placement sealed and calls the journal on each load and store;
+the journal records, answers and compares.
+
+- **Regions and memories.** A `Region` is a value made once from the
+  instance it stands for: its base address and bytes, and a name for a
+  difference's message alone; it names no kind of contents. The journal
+  holds one memory a region (`JournalLog::block`); several register blocks
+  or parts stand over one. A model knows a block by its region, never by
+  its name. `JournalLog::block_at` gives the memory that holds an address,
+  with the address's offset in it, for a reader that reaches the memories
+  by address (a machine's bus: `tools/analysis/vendor-run`).
+- **The record.** Each access (region, byte offset, width, direction,
+  value) in its order, and the test's marks among them
+  (`JournalLog::mark`): a value of the test's own type, such as a settle
+  with its microseconds, which takes part in equality. A test without
+  marks uses `JournalLog::new`, whose mark type is `Unmarked`.
+- **The run's time.** A run has one time, `JournalLog::time`: a counter
+  of one cycle a microsecond that the code under test is lent as its
+  settle counter, clock and timer. A settle's or a timed poll's sample
+  moves it one microsecond, a timer's wait to the wait's end. Each write
+  and read carries it (`Write::now`, `Read::now`), with the time of the
+  word's last write (`Read::written_at`, `Read::written_at_of`), so a
+  device ready after a time is ready after that many microseconds. Between
+  two waits the code takes no device time: what depends on how long the
+  code runs against the hardware is the stand's.
+- **Labels.** `JournalLog::label` names the step that begins at the next
+  entry; a label is for the message of a difference and takes no part in
+  equality.
+- **Device models.** `Answers::written` is told of each write after the
+  memory holds it, and `Answers::answer` answers each read. Both take
+  `&self`: every block reaches the journal by `&`, so a model keeps what
+  its device holds now in cells of `Copy` values and no list of what
+  happened, which is the record's. `Read::history` and `Read::since_write_of`
+  serve the answer types not yet replaced by models.
+- **Comparison.** `compare_runs(make, first, second)` runs each side on a
+  journal of its own over answers `make` builds fresh, and returns the
+  first entry where the records part with the label in force there
+  (`Difference`); `first_difference` compares two records.
+  `compare_runs_by(make, view, first, second)` compares a view of each
+  record instead: the caller's function of the entries, giving each entry
+  it keeps with the index of the record's entry it stands for, so the
+  difference keeps the step's label.
+
+The HAL takes the crate only under its `test-support` feature, and the
+layer tests hold that no image and no library build of a product package
+reaches it ([test support](../layers/README.md#test-support)).

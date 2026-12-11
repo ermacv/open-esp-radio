@@ -8,40 +8,13 @@
 //! the runtime must retain the corresponding acknowledged exchange.
 
 use crate::address::{Bssid, OwnAddress};
-use crate::{
-    sequence::SequenceNumber,
-    station::{StationFrameError, validate_peer},
-};
+use crate::{sequence::SequenceNumber, station::StationFrameError};
 
 /// Length of a legacy Null Data MPDU, excluding the hardware-owned FCS.
 pub const STA_NULL_DATA_FRAME_LEN: usize = 24;
-/// Largest Association ID assigned to an infrastructure BSS station.
-pub const STA_MAX_ASSOCIATION_ID: u16 = 2_007;
 
-const NULL_DATA_TO_DS_FRAME_CONTROL: u16 = 0x0148;
-const POWER_MANAGEMENT_BIT: u16 = 0x1000;
-
-/// Nonzero association identifier of an infrastructure BSS station.
-///
-/// An infrastructure BSS may assign only IDs 1 through 2007; keeping the
-/// larger reserved range out of this type rejects an invalid Association
-/// Response.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaAssociationId(u16);
-
-impl StaAssociationId {
-    pub const fn new(value: u16) -> Option<Self> {
-        if value != 0 && value <= STA_MAX_ASSOCIATION_ID {
-            Some(Self(value))
-        } else {
-            None
-        }
-    }
-
-    pub const fn get(self) -> u16 {
-        self.0
-    }
-}
+const NULL_DATA_TO_DS_FRAME_CONTROL: crate::frame::FrameControlFields =
+    crate::frame::FrameControlFields::from_bytes([0x48, 0x01]);
 
 /// Power-management state advertised by a station to its access point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,32 +44,23 @@ impl StaNullDataFrame {
     /// `ieee80211_nullfunc_get`: Data/NullFunc + ToDS, BSSID/STA/BSSID address
     /// geometry, with the caller selecting the Power Management bit.
     pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
-        validate_peer(self.bssid.get())?;
-        if output.len() < STA_NULL_DATA_FRAME_LEN {
-            return Err(StationFrameError::OutputTooSmall {
-                required: STA_NULL_DATA_FRAME_LEN,
-            });
-        }
-
         let (frame, _) = output
             .split_first_chunk_mut::<STA_NULL_DATA_FRAME_LEN>()
             .ok_or(StationFrameError::OutputTooSmall {
                 required: STA_NULL_DATA_FRAME_LEN,
             })?;
         frame.fill(0);
-        let frame_control = NULL_DATA_TO_DS_FRAME_CONTROL
-            | if matches!(self.power_management, StaPowerManagement::PowerSave) {
-                POWER_MANAGEMENT_BIT
-            } else {
-                0
-            };
-        crate::encoding::write_array::<0, _, _>(frame, &frame_control.to_le_bytes());
-        crate::encoding::write_array::<4, _, _>(frame, &self.bssid.get());
-        crate::encoding::write_array::<10, _, _>(frame, &self.station_address.get());
-        crate::encoding::write_array::<16, _, _>(frame, &self.bssid.get());
+        let frame_control = NULL_DATA_TO_DS_FRAME_CONTROL.with_power_management(matches!(
+            self.power_management,
+            StaPowerManagement::PowerSave
+        ));
+        crate::encoding::write_array::<0, _, _>(frame, &frame_control.to_bytes());
+        crate::encoding::write_array::<4, _, _>(frame, &self.bssid.get().octets());
+        crate::encoding::write_array::<10, _, _>(frame, &self.station_address.get().octets());
+        crate::encoding::write_array::<16, _, _>(frame, &self.bssid.get().octets());
         crate::encoding::write_array::<22, _, _>(
             frame,
-            &self.sequence_number.sequence_control().to_le_bytes(),
+            &self.sequence_number.sequence_control().to_bytes(),
         );
         Ok(STA_NULL_DATA_FRAME_LEN)
     }

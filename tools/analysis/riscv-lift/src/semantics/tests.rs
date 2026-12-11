@@ -9,6 +9,8 @@ fn base_classification_preserves_the_provenance_instruction_restriction() {
         &0x02c5_8533u32.to_le_bytes(),     // mul a0, a1, a2
         &0x1005_252fu32.to_le_bytes(),     // lr.w a0, (a0)
         &0x0000_0073u32.to_le_bytes(),     // ecall: base, but unsupported semantics
+        &0x81e8u16.to_le_bytes(),          // c.lbu a0, 3(a1): Zcb, the base load it encodes
+        &0x9ed9u16.to_le_bytes(),          // c.mul a3, a4: Zcb, the M operation it encodes
     ] {
         assert!(is_base_instruction(bytes), "{bytes:02x?}");
     }
@@ -144,7 +146,11 @@ fn stack_forms_decode_as_the_assembler_wrote_them() {
     }
     // The frame stores s11 at the top and ra at the bottom.
     assert_eq!(
-        oer_tools_analysis_riscv_decode::list_registers(9).collect::<Vec<_>>(),
+        oer_tools_analysis_riscv_decode::list_registers(
+            oer_tools_analysis_riscv_decode::RegisterList::S4
+        )
+        .map(oer_tools_analysis_riscv_decode::Reg::number)
+        .collect::<Vec<_>>(),
         [20, 19, 18, 9, 8, 1]
     );
     // Zcmt table jumps and a register list below {ra} are not decoded.
@@ -322,4 +328,45 @@ fn only_an_integer_destination_is_an_integer_effect() {
         RiscvDecoder.lift(&[0x53, 0x05, 0x00, 0xf0]),
         SemanticOp::None
     );
+}
+
+#[test]
+fn every_immediate_shift_lifts_its_own_amount() {
+    // a1 = a2 op amount, and a compressed a0 = a0 op amount (`c.srli` and
+    // `c.srai` name a0 as x8 + 2), for every amount RV32 admits.
+    for amount in 0..32u32 {
+        for (op, funct7, funct3, compressed) in [
+            (IntegerOp::Shl, 0x00, 1, 0x0002 | (10 << 7)),
+            (IntegerOp::Shr, 0x00, 5, 0x8001 | (2 << 7)),
+            (IntegerOp::Sar, 0x20, 5, 0x8401 | (2 << 7)),
+        ] {
+            let word =
+                (funct7 << 25) | (amount << 20) | (12 << 15) | (funct3 << 12) | (11 << 7) | 0x13;
+            assert_eq!(
+                RiscvDecoder.lift(&word.to_le_bytes()),
+                SemanticOp::Integer {
+                    op,
+                    dest: 11,
+                    left: Operand::Register(12),
+                    right: Operand::Immediate(amount),
+                },
+                "{word:#010x}"
+            );
+            if amount == 0 {
+                // A compressed shift by zero is a hint, not this shift.
+                continue;
+            }
+            let half = u16::try_from(compressed | ((amount & 0x1f) << 2)).unwrap();
+            assert_eq!(
+                RiscvDecoder.lift(&half.to_le_bytes()),
+                SemanticOp::Integer {
+                    op,
+                    dest: 10,
+                    left: Operand::Register(10),
+                    right: Operand::Immediate(amount),
+                },
+                "{half:#06x}"
+            );
+        }
+    }
 }

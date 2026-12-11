@@ -1,9 +1,18 @@
 //! Station association request construction and response admission.
 
-use crate::frame::FrameControlFields;
-
-use super::*;
+use super::{
+    ASSOCIATION_FIXED_BODY_LEN, ASSOCIATION_REQUEST_FRAME_CONTROL,
+    ASSOCIATION_RESPONSE_FRAME_CONTROL, HE_UL_MU_POWER_CAPABILITY_IE_LEN, LinkProtection,
+    MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, MAX_SUPPORTED_RATES_LEN, POWER_CAPABILITY_IE_LEN,
+    SUPPORTED_RATES_ELEMENT_CAPACITY, ScanRecord, SelectedRsn, SequenceNumber, StationFrameError,
+    WmmParameterSet, management_header, parse_wmm_parameter_element, split_received_management,
+};
 use crate::address::OwnAddress;
+use crate::element::{ElementId, ElementIdExtension};
+use crate::management::AidField;
+use crate::status::StatusCode;
+use oer_portable_wire::PrefixLength;
+use oer_protocols_ieee802_wire::Eui48;
 
 /// Relative HE UL-MU transmit-power capability for MAC rates 16 through 25.
 ///
@@ -38,10 +47,8 @@ impl HeUlMuPowerCapability {
             let difference = base
                 .checked_sub(i16::from(power))
                 .ok_or(HeUlMuPowerCapabilityError::HigherPowerThanRate16 { rate })?;
-            if !(0..=i16::from(u8::MAX)).contains(&difference) {
-                return Err(HeUlMuPowerCapabilityError::HigherPowerThanRate16 { rate });
-            }
-            *relative = difference as u8;
+            *relative = u8::try_from(difference)
+                .map_err(|_| HeUlMuPowerCapabilityError::HigherPowerThanRate16 { rate })?;
         }
         Ok(Self {
             relative_to_rate_16,
@@ -54,9 +61,9 @@ impl HeUlMuPowerCapability {
 
     fn encode(self) -> [u8; HE_UL_MU_POWER_CAPABILITY_IE_LEN] {
         let mut element = [0_u8; HE_UL_MU_POWER_CAPABILITY_IE_LEN];
-        element[0] = 255;
+        element[0] = ElementId::EXTENSION.value();
         element[1] = 12;
-        element[2] = HE_UL_MU_POWER_CAPABILITY_EXTENSION_ID;
+        element[2] = ElementIdExtension::UL_MU_POWER_CAPABILITIES.value();
         crate::encoding::write_array::<3, _, _>(&mut element, &self.relative_to_rate_16);
         element
     }
@@ -71,8 +78,8 @@ impl HeUlMuPowerCapability {
 /// and before Extended Supported Rates whenever the HE cipher path is active.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaPowerCapability {
-    minimum_dbm: i8,
-    maximum_dbm: i8,
+    minimum: crate::power::Dbm,
+    maximum: crate::power::Dbm,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,26 +88,31 @@ pub enum StaPowerCapabilityError {
 }
 
 impl StaPowerCapability {
-    pub const fn new(minimum_dbm: i8, maximum_dbm: i8) -> Result<Self, StaPowerCapabilityError> {
-        if minimum_dbm > maximum_dbm {
+    pub const fn new(
+        minimum: crate::power::Dbm,
+        maximum: crate::power::Dbm,
+    ) -> Result<Self, StaPowerCapabilityError> {
+        if minimum.get() > maximum.get() {
             return Err(StaPowerCapabilityError::MinimumAboveMaximum);
         }
-        Ok(Self {
-            minimum_dbm,
-            maximum_dbm,
-        })
+        Ok(Self { minimum, maximum })
     }
 
-    pub const fn minimum_dbm(self) -> i8 {
-        self.minimum_dbm
+    pub const fn minimum(self) -> crate::power::Dbm {
+        self.minimum
     }
 
-    pub const fn maximum_dbm(self) -> i8 {
-        self.maximum_dbm
+    pub const fn maximum(self) -> crate::power::Dbm {
+        self.maximum
     }
 
     fn encode(self) -> [u8; POWER_CAPABILITY_IE_LEN] {
-        [33, 2, self.minimum_dbm as u8, self.maximum_dbm as u8]
+        [
+            ElementId::POWER_CAPABILITY.value(),
+            2,
+            self.minimum.get().cast_unsigned(),
+            self.maximum.get().cast_unsigned(),
+        ]
     }
 }
 
@@ -111,74 +123,71 @@ impl StaPowerCapability {
 /// no default chip profile and does not derive capabilities from peer claims.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AssociationCapabilities {
-    pub ht20: [u8; 28],
-    pub ht40: [u8; 28],
-    pub he20_ht: [u8; 28],
-    pub he20: [u8; 24],
-    /// The Extended Capabilities element an HE20 request carries after its
+    /// The HT Capabilities element of an HT request, for each channel width.
+    pub ht: HtCapabilityElements,
+    /// The HT Capabilities element an HE request carries beside its HE
+    /// Capabilities.
+    pub ht_with_he: [u8; 28],
+    /// The HE Capabilities element of an HE request.
+    pub he: [u8; 24],
+    /// The Extended Capabilities element an HE request carries after its
     /// WMM element; `None` sends none.
-    pub he20_extended: Option<[u8; 14]>,
+    pub he_extended: Option<[u8; 14]>,
     pub wmm: [u8; 9],
 }
 
-/// The capability elements selected by the caller's association policy.
-pub struct AssociationElements<'a> {
-    /// The complete local HT Capability element when selected.
-    pub ht_capability: Option<&'a [u8; 28]>,
-    /// The complete local HE Capability element when selected.
-    pub he_capability: Option<&'a [u8; 24]>,
-    /// The local HE transmit-power capability when required.
-    pub power_capability: Option<StaPowerCapability>,
-    /// The local HE UL-MU capability when required.
-    pub he_ul_mu_power: Option<HeUlMuPowerCapability>,
+/// A station's HT Capabilities element for each channel width it requests
+/// HT at: the element's Supported Channel Width Set and short guard
+/// intervals follow the width (IEEE Std 802.11-2020, 9.4.2.55.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HtCapabilityElements {
+    /// At 20 MHz.
+    pub mhz20: [u8; 28],
+    /// At 40 MHz.
+    pub mhz40: [u8; 28],
 }
 
-/// Stateless selection of the capability elements a request serializes.
-/// The port supplies its negotiated mode without an upward wire dependency.
-pub trait AssociationPhy {
-    /// Select the admitted local elements after fixed request validation.
-    fn elements<'a>(
-        &self,
-        access_point: &ScanRecord,
-        channel: u8,
-        capabilities: &'a AssociationCapabilities,
-        power_capability: Option<StaPowerCapability>,
-        he_ul_mu_power: Option<HeUlMuPowerCapability>,
-    ) -> Result<AssociationElements<'a>, AssociationRequestError>;
+/// The PHY elements a request carries, chosen with its access point
+/// before the request is built: an HE request carries its power elements
+/// by type, and a request of another format carries none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AssociationPhyElements<'a> {
+    /// Non-HT: no HT or HE element.
+    NonHt,
+    /// HT: its HT Capabilities.
+    Ht { ht_capability: &'a [u8; 28] },
+    /// HE: the HT Capabilities beside it, its HE Capabilities, the HE Power
+    /// Capability and the HE UL-MU power capability.
+    He {
+        ht_capability: &'a [u8; 28],
+        he_capability: &'a [u8; 24],
+        power_capability: StaPowerCapability,
+        he_ul_mu_power: HeUlMuPowerCapability,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AssociationRequest<'a, P> {
+pub struct AssociationRequest<'a> {
     pub source: OwnAddress,
     pub access_point: &'a ScanRecord,
-    /// The primary channel the station joins the access point on.
-    pub channel: u8,
     pub sequence_number: SequenceNumber,
-    pub listen_interval: u16,
-    pub phy: P,
+    pub listen_interval: crate::management::ListenInterval,
+    /// The PHY elements chosen with the access point.
+    pub phy: AssociationPhyElements<'a>,
     /// The security elements this station selected for the access point.
     pub security: &'a SelectedRsn,
-    /// HE Power Capability derived from the same calibrated rate-16 power
-    /// source used by the MAC. Non-HE modes must leave it absent.
-    pub power_capability: Option<StaPowerCapability>,
-    /// Runtime-calibrated UL-MU power capability required by the complete HE
-    /// association contract. Non-HE modes must leave it absent.
-    pub he_ul_mu_power: Option<HeUlMuPowerCapability>,
 }
 
-impl<P: AssociationPhy> AssociationRequest<'_, P> {
+impl AssociationRequest<'_> {
     pub fn encode(
         self,
         output: &mut [u8],
         capabilities: &AssociationCapabilities,
     ) -> Result<usize, AssociationRequestError> {
-        validate_peer(self.access_point.bssid.get()).map_err(AssociationRequestError::Frame)?;
         let ssid = self.access_point.ssid_bytes();
-        if ssid.len() > MAX_SSID_LEN {
-            return Err(AssociationRequestError::Frame(
-                StationFrameError::SsidTooLong,
-            ));
-        }
+        let ssid_len = PrefixLength::<MAX_SSID_LEN>::new(ssid.len()).ok_or(
+            AssociationRequestError::Frame(StationFrameError::SsidTooLong),
+        )?;
 
         let rates_len = self
             .access_point
@@ -201,27 +210,22 @@ impl<P: AssociationPhy> AssociationRequest<'_, P> {
             ));
         }
         let first_rates_len = rates_len.min(SUPPORTED_RATES_ELEMENT_CAPACITY);
-        let extended_rates_len =
-            rates_len
-                .checked_sub(first_rates_len)
-                .ok_or(AssociationRequestError::Frame(
-                    StationFrameError::OutputTooSmall {
-                        required: usize::MAX,
-                    },
-                ))?;
         let selected_rsn = self.security;
-        let AssociationElements {
-            ht_capability,
-            he_capability,
-            power_capability,
-            he_ul_mu_power,
-        } = self.phy.elements(
-            self.access_point,
-            self.channel,
-            capabilities,
-            self.power_capability,
-            self.he_ul_mu_power,
-        )?;
+        let (ht_capability, he_capability, power_capability, he_ul_mu_power) = match self.phy {
+            AssociationPhyElements::NonHt => (None, None, None, None),
+            AssociationPhyElements::Ht { ht_capability } => (Some(ht_capability), None, None, None),
+            AssociationPhyElements::He {
+                ht_capability,
+                he_capability,
+                power_capability,
+                he_ul_mu_power,
+            } => (
+                Some(ht_capability),
+                Some(he_capability),
+                Some(power_capability),
+                Some(he_ul_mu_power),
+            ),
+        };
         let mut fixed = [0; MANAGEMENT_HEADER_LEN + ASSOCIATION_FIXED_BODY_LEN];
         crate::encoding::write_array::<0, _, _>(
             &mut fixed,
@@ -235,9 +239,7 @@ impl<P: AssociationPhy> AssociationRequest<'_, P> {
         );
         // Privacy comes from the selected security mode, not an untrusted
         // scan record, even if that record bypassed candidate admission.
-        let advertised = crate::management::CapabilityInformation::from_bytes(
-            self.access_point.capability_info.to_le_bytes(),
-        );
+        let advertised = self.access_point.capability_info;
         let capability = crate::management::CapabilityInformation::from_bytes([0; 2])
             .with_ess(true)
             .with_short_preamble(advertised.short_preamble())
@@ -247,7 +249,10 @@ impl<P: AssociationPhy> AssociationRequest<'_, P> {
                 LinkProtection::Ccmp
             ));
         crate::encoding::write_array::<24, _, _>(&mut fixed, &capability.to_bytes());
-        crate::encoding::write_array::<26, _, _>(&mut fixed, &self.listen_interval.to_le_bytes());
+        crate::encoding::write_array::<26, _, _>(
+            &mut fixed,
+            &crate::management::ListenIntervalField::of(self.listen_interval).to_bytes(),
+        );
         let mut rates = [0; MAX_SUPPORTED_RATES_LEN];
         let rates = rates
             .get_mut(..rates_len)
@@ -260,7 +265,16 @@ impl<P: AssociationPhy> AssociationRequest<'_, P> {
             AssociationRequestError::Frame(StationFrameError::TooManySupportedRates)
         })?;
         let extended_rates = reader.remaining();
-        let extended_header = [50, extended_rates_len as u8];
+        let too_many = AssociationRequestError::Frame(StationFrameError::TooManySupportedRates);
+        let first_rates_len =
+            PrefixLength::<SUPPORTED_RATES_ELEMENT_CAPACITY>::new(first_rates.len())
+                .ok_or(too_many)?;
+        let extended_rates_len =
+            PrefixLength::<MAX_SUPPORTED_RATES_LEN>::new(extended_rates.len()).ok_or(too_many)?;
+        let extended_header = [
+            ElementId::EXTENDED_SUPPORTED_RATES.value(),
+            extended_rates_len.to_u8(),
+        ];
         let power_capability = power_capability.map(|value| value.encode());
         let he_ul_mu_power = he_ul_mu_power.map(|value| value.encode());
         // SOURCE(esp32s31): complete `libnet80211.a[ieee80211_output.o]::
@@ -268,15 +282,15 @@ impl<P: AssociationPhy> AssociationRequest<'_, P> {
         // only after the selected RSN and the HE Power Capability.
         crate::encoding::FrameParts([
             fixed.as_slice(),
-            &[0, ssid.len() as u8],
+            &[ElementId::SSID.value(), ssid_len.to_u8()],
             ssid,
-            &[1, first_rates_len as u8],
+            &[ElementId::SUPPORTED_RATES.value(), first_rates_len.to_u8()],
             first_rates,
             selected_rsn.as_bytes(),
             power_capability
                 .as_ref()
                 .map_or(&[], |value| value.as_slice()),
-            if extended_rates_len == 0 {
+            if extended_rates.is_empty() {
                 &[]
             } else {
                 &extended_header
@@ -292,7 +306,7 @@ impl<P: AssociationPhy> AssociationRequest<'_, P> {
             } else {
                 &[]
             },
-            match (he_capability, &capabilities.he20_extended) {
+            match (he_capability, &capabilities.he_extended) {
                 (Some(_), Some(extended)) => extended.as_slice(),
                 _ => &[],
             },
@@ -307,29 +321,36 @@ impl<P: AssociationPhy> AssociationRequest<'_, P> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AssociationRequestError {
     Frame(StationFrameError),
-    HtUnsupportedByAccessPoint,
-    Ht40UnsupportedByAccessPoint,
-    He20UnsupportedByAccessPoint,
-    MissingPowerCapability,
-    MissingHeUlMuPowerCapability,
-    UnexpectedPowerCapability,
-    UnexpectedHeUlMuPowerCapability,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AssociationResponse {
-    pub capability_info: u16,
-    pub status_code: u16,
-    pub association_id: u16,
-    pub ht_capability: bool,
+    pub capability_info: crate::management::CapabilityInformation,
+    pub status_code: StatusCode,
+    pub association_id: AidField,
+    /// An HT Capabilities element of its 26 octets.
+    pub ht_capability: crate::scan::ElementPresence,
     /// The response's HE Capabilities and HE Operation elements.
     pub he: ResponseHeElements,
-    pub wmm: bool,
+    /// A WMM vendor element (OUI 00:50:f2, type 2) of at least six octets.
+    pub wmm_element: crate::scan::ElementPresence,
     pub wmm_parameters: Option<WmmParameterSet>,
-    /// Association comeback time in TUs from a Timeout Interval element of
-    /// type 3; an access point that refuses a protected association
-    /// temporarily (status 30) names it.
-    pub association_comeback_tu: Option<u32>,
+    /// Association comeback time from a Timeout Interval element of type 3;
+    /// an access point that refuses a protected association temporarily
+    /// (status 30) names it.
+    pub association_comeback: Option<crate::tsf::ComebackTime>,
+}
+
+impl AssociationResponse {
+    /// Whether the access point accepted the WMM/QoS data path: a WMM
+    /// element, or HT or HE Capabilities, as an AP that returned HT
+    /// Capabilities accepted it even if a bounded RX prefix omitted a later
+    /// vendor WMM element.
+    pub fn wmm(&self) -> bool {
+        self.wmm_element == crate::scan::ElementPresence::Present
+            || self.ht_capability == crate::scan::ElementPresence::Present
+            || !self.he.capability().is_empty()
+    }
 }
 
 /// The HE Capabilities and HE Operation elements of an Association
@@ -385,22 +406,16 @@ impl ResponseHeElements {
     /// HE Operation by its Element ID Extension; mark the pair unusable for
     /// a repeated element or one that does not fit.
     fn record(&mut self, element: &[u8]) {
-        use crate::he::{HE_CAPABILITIES_EXTENSION_ID, HE_OPERATION_EXTENSION_ID};
-        let kept = match *element {
-            [255, _, HE_CAPABILITIES_EXTENSION_ID, ..] if self.capability().is_empty() => {
+        let kept = match ElementIdExtension::read(element) {
+            Some(ElementIdExtension::HE_CAPABILITIES) if self.capability().is_empty() => {
                 crate::scan::store_value(&mut self.capability, element)
                     .map(|length| self.capability_len = length)
             }
-            [255, _, HE_OPERATION_EXTENSION_ID, ..] if self.operation().is_empty() => {
+            Some(ElementIdExtension::HE_OPERATION) if self.operation().is_empty() => {
                 crate::scan::store_value(&mut self.operation, element)
                     .map(|length| self.operation_len = length)
             }
-            [
-                255,
-                _,
-                HE_CAPABILITIES_EXTENSION_ID | HE_OPERATION_EXTENSION_ID,
-                ..,
-            ] => None,
+            Some(ElementIdExtension::HE_CAPABILITIES | ElementIdExtension::HE_OPERATION) => None,
             _ => Some(()),
         };
         if kept.is_none() {
@@ -413,10 +428,7 @@ impl AssociationResponse {
     /// Match the AP's successful response to the exact security mode selected
     /// from scan admission. There is no fallback between Open and WPA2.
     pub const fn matches_security(self, security: LinkProtection) -> bool {
-        let privacy = crate::management::CapabilityInformation::from_bytes(
-            self.capability_info.to_le_bytes(),
-        )
-        .privacy();
+        let privacy = self.capability_info.privacy();
         match security {
             LinkProtection::Open => !privacy,
             LinkProtection::Ccmp => privacy,
@@ -424,23 +436,18 @@ impl AssociationResponse {
     }
 }
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 pub fn parse_association_response(
     frame: &[u8],
-    local: [u8; 6],
-    bssid: [u8; 6],
+    local: Eui48,
+    bssid: Eui48,
 ) -> Option<AssociationResponse> {
-    let (header, [capability_info, status_code, association_id], information_elements) =
+    let (header, [c0, c1, s0, s1, a0, a1], information_elements) =
         split_received_management(frame)?;
-    if FrameControlFields::from_bytes(header.frame_control.to_le_bytes()).type_and_subtype()
-        != FrameControlFields::from_raw(ASSOCIATION_RESPONSE_FRAME_CONTROL).type_and_subtype()
+    let capability_info = crate::management::CapabilityInformation::from_bytes([c0, c1]);
+    let status_code = crate::management::StatusCodeField::from_bytes([s0, s1]).code();
+    let association_id = AidField::from_bytes([a0, a1]);
+    if header.frame_control.type_and_subtype()
+        != ASSOCIATION_RESPONSE_FRAME_CONTROL.type_and_subtype()
         || header.receiver != local
         || header.transmitter != bssid
         || header.bssid != bssid
@@ -448,37 +455,36 @@ pub fn parse_association_response(
         return None;
     }
 
-    let mut ht_capability = false;
+    let mut ht_capability = crate::scan::ElementPresence::Absent;
     let mut he = ResponseHeElements::NONE;
-    let mut wmm = false;
+    let mut wmm_element = crate::scan::ElementPresence::Absent;
     let mut wmm_parameters = None;
-    let mut association_comeback_tu = None;
+    let mut association_comeback = None;
     let mut remaining = information_elements;
     while let [id, length, ..] = *remaining {
         let length = usize::from(length);
         let mut reader = oer_portable_wire::Reader::new(remaining);
         let element = reader.take(length.checked_add(2)?).ok()?;
         let tail = reader.remaining();
-        ht_capability |= id == 45 && length == 26;
+        let id = ElementId::new(id);
+        if id == ElementId::HT_CAPABILITIES && length == 26 {
+            ht_capability = crate::scan::ElementPresence::Present;
+        }
         he.record(element);
-        let is_wmm = length >= 6 && matches!(element, [221, _, 0x00, 0x50, 0xf2, 0x02, ..]);
-        wmm |= is_wmm;
+        let is_wmm = id == ElementId::VENDOR_SPECIFIC
+            && length >= 6
+            && matches!(element, [_, _, 0x00, 0x50, 0xf2, 0x02, ..]);
         if is_wmm {
+            wmm_element = crate::scan::ElementPresence::Present;
             wmm_parameters = parse_wmm_parameter_element(element).or(wmm_parameters);
         }
-        if let [
-            TIMEOUT_INTERVAL_ELEMENT_ID,
-            _,
-            TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK,
-            a,
-            b,
-            c,
-            d,
-            ..,
-        ] = *element
+        if id == ElementId::TIMEOUT_INTERVAL
+            && let [_, _, TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK, a, b, c, d, ..] = *element
         {
-            let comeback = u32::from_le_bytes([a, b, c, d]);
-            association_comeback_tu = (comeback != 0).then_some(comeback);
+            let comeback =
+                crate::management::TimeoutIntervalValue::from_bytes([a, b, c, d]).value();
+            association_comeback =
+                (comeback != 0).then_some(crate::tsf::ComebackTime::new(comeback));
         }
         remaining = tail;
     }
@@ -486,31 +492,18 @@ pub fn parse_association_response(
     Some(AssociationResponse {
         capability_info,
         status_code,
-        association_id: crate::management::AssociationId::from_bytes(association_id.to_le_bytes())
-            .aid(),
+        association_id,
         ht_capability,
-        // An AP that returned HT Capability accepted the WMM/QoS data path,
-        // even if a bounded RX prefix omitted a later vendor WMM element.
-        wmm: wmm || ht_capability || !he.capability().is_empty(),
         he,
+        wmm_element,
         wmm_parameters,
-        association_comeback_tu,
+        association_comeback,
     })
 }
 
-/// Timeout Interval element identifier.
-const TIMEOUT_INTERVAL_ELEMENT_ID: u8 = 56;
 /// Timeout Interval type of the association comeback time.
 const TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK: u8 = 3;
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 fn copy_rates(access_point: &ScanRecord, output: &mut [u8]) {
     let rates = access_point
         .supported_rates_bytes()
@@ -518,5 +511,97 @@ fn copy_rates(access_point: &ScanRecord, output: &mut [u8]) {
         .chain(access_point.extended_supported_rates_bytes());
     for (destination, &rate) in output.iter_mut().zip(rates) {
         *destination = rate;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// IEEE Std 802.11-2020, 9.4.2.14 (Power Capability element): both
+    /// powers are signed, in dBm.
+    #[test]
+    fn a_power_capability_carries_both_powers_in_two_s_complement() {
+        let capability =
+            StaPowerCapability::new(crate::power::Dbm::new(-2), crate::power::Dbm::new(20))
+                .unwrap();
+        assert_eq!(capability.encode(), [33, 2, 0xfe, 20]);
+    }
+
+    #[test]
+    fn a_ul_mu_power_capability_is_its_extension_element() {
+        let capability = HeUlMuPowerCapability::from_rate_power_indices([
+            20, 19, 18, 17, 16, 15, 14, 13, 12, 11,
+        ])
+        .unwrap();
+        assert_eq!(
+            capability.encode(),
+            [255, 12, 60, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0][..HE_UL_MU_POWER_CAPABILITY_IE_LEN]
+        );
+    }
+
+    /// An HE element is kept once; a second of its kind makes the pair
+    /// unusable, and another extension changes nothing.
+    #[test]
+    fn an_he_element_is_kept_once() {
+        let capability = [255, 3, 35, 1, 2];
+        let operation = [255, 3, 36, 3, 4];
+        let mut he = ResponseHeElements::NONE;
+        he.record(&[255, 3, 37, 5, 6]);
+        he.record(&[254, 3, 35, 5, 6]);
+        assert_eq!(he, ResponseHeElements::NONE);
+        he.record(&capability);
+        assert_eq!(
+            (he.capability(), he.operation()),
+            (&capability[..], &[][..])
+        );
+        he.record(&operation);
+        assert_eq!(
+            (he.capability(), he.operation()),
+            (&capability[..], &operation[..])
+        );
+        assert!(!he.unusable());
+        for again in [[255, 3, 35, 7, 8], [255, 3, 36, 7, 8]] {
+            let mut repeated = he;
+            repeated.record(&again);
+            assert!(repeated.unusable());
+            assert_eq!(
+                (repeated.capability(), repeated.operation()),
+                (&capability[..], &operation[..])
+            );
+        }
+    }
+
+    /// HT is an element of its identifier and length; WMM a vendor element
+    /// of at least six octets with its OUI and type.
+    #[test]
+    fn ht_and_wmm_are_elements_of_their_identifier_and_length() {
+        use crate::scan::ElementPresence::{Absent, Present};
+        let local = [2, 0, 0, 0, 0, 2];
+        let bssid = [2, 0, 0, 0, 0, 1];
+        let mut ht = [0_u8; 28];
+        ht[..2].copy_from_slice(&[45, 26]);
+        let mut other = ht;
+        other[0] = 46;
+        for (element, ht_present, wmm_present) in [
+            (&ht[..], Present, Absent),
+            (&other[..], Absent, Absent),
+            (&[45, 1, 0], Absent, Absent),
+            (&[221, 6, 0, 0x50, 0xf2, 2, 0, 1], Absent, Present),
+            (&[221, 5, 0, 0x50, 0xf2, 2, 0], Absent, Absent),
+            (&[220, 6, 0, 0x50, 0xf2, 2, 0, 1], Absent, Absent),
+            (&[221, 6, 0, 0x50, 0xf3, 2, 0, 1], Absent, Absent),
+        ] {
+            let mut frame = std::vec![0_u8; 30];
+            frame[..2].copy_from_slice(&ASSOCIATION_RESPONSE_FRAME_CONTROL.to_bytes());
+            frame[4..10].copy_from_slice(&local);
+            frame[10..16].copy_from_slice(&bssid);
+            frame[16..22].copy_from_slice(&bssid);
+            frame.extend_from_slice(element);
+            let response =
+                parse_association_response(&frame, Eui48::new(local), Eui48::new(bssid)).unwrap();
+            assert_eq!(response.ht_capability, ht_present, "{element:?}");
+            assert_eq!(response.wmm_element, wmm_present, "{element:?}");
+        }
     }
 }

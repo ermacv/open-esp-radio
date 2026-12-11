@@ -14,9 +14,11 @@ path = "src/main.rs"
 
 [dependencies]
 oer-tools-registers-generate = { path = "../generate" }
-oer-tools-os-command-tree = { path = "../../os/command-tree", features = ["clap"] }
+oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 oer-tools-os-process = { path = "../../os/process" }
-clap = { version = "=4.5.48", features = ["derive"] }
+oer-tools-os-durable = { path = "../../os/durable" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
+clap = { workspace = true, features = ["derive"] }
 
 [lints]
 workspace = true

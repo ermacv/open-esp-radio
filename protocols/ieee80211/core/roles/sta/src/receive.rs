@@ -34,9 +34,9 @@ impl<'frame> Management<'frame> {
         &self.0
     }
 
-    /// The Frame Control subtype: 8 for a beacon, 5 for a probe response.
-    pub const fn subtype(&self) -> u16 {
-        self.0.control().subtype()
+    /// The Frame Control subtype.
+    pub const fn subtype(&self) -> oer_protocols_ieee80211_wire::frame::ManagementSubtype {
+        self.0.control().management_subtype()
     }
 }
 
@@ -84,7 +84,9 @@ pub fn observe_scan<const N: usize>(
 ) -> ScanObservation {
     let common = meta.common();
     let rssi = match common.rssi_dbm {
-        RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => Some(rssi),
+        RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => {
+            Some(rssi.get())
+        }
         RxEvidence::Unavailable => None,
     };
     let channel = common.channel.number();
@@ -97,24 +99,27 @@ pub fn observe_scan<const N: usize>(
 /// What a scan reports of `meta`'s frame of Frame Control `subtype`, which
 /// [`observe_scan`] recorded as `observation`.
 pub(crate) fn scan_heard(
-    subtype: u16,
-    to_us: bool,
+    subtype: oer_protocols_ieee80211_wire::frame::ManagementSubtype,
+    addressing: crate::events::Addressing,
     meta: &impl RxMetadata,
     observation: ScanObservation,
 ) -> crate::events::ScanHeard {
     crate::events::ScanHeard {
         own: !matches!(observation, ScanObservation::Ignored),
-        probe_response: subtype == PROBE_RESPONSE,
-        to_us,
+        frame: if subtype == oer_protocols_ieee80211_wire::frame::ManagementSubtype::ProbeResponse {
+            crate::events::ScanFrame::ProbeResponse
+        } else {
+            crate::events::ScanFrame::Beacon
+        },
+        addressing,
         rssi: match meta.common().rssi_dbm {
-            RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => Some(rssi),
+            RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => {
+                Some(rssi.get())
+            }
             RxEvidence::Unavailable => None,
         },
     }
 }
-
-/// The Frame Control subtype of a probe response (IEEE 802.11-2020 9.2.4.1.3).
-const PROBE_RESPONSE: u16 = 5;
 
 #[cfg(test)]
 mod tests;

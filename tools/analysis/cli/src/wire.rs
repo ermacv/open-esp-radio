@@ -2,16 +2,18 @@
 //!
 //! The renderer emits these shapes and typed clients decode them; payloads are
 //! the application/domain records themselves, not copies of their schemas.
-use oer_tools_analysis_blobray_domain::{LibraryFunction, RegisterAccess, RegisterAccessSummary};
+use oer_tools_analysis_blobray_domain::{
+    FunctionBlock, LibraryFunction, RegisterAccess, RegisterAccessSummary,
+};
 use oer_tools_analysis_riscv_model::{
-    ArtifactId, CallAbi, Error, FunctionCoverage, FunctionRecord, ReadOnlyWindow, SemanticSummary,
+    ArtifactId, CallAbi, FunctionCoverage, FunctionRecord, ReadOnlyWindow, SemanticSummary,
 };
 use serde::{Deserialize, Serialize};
 
 /// Schema of the `register-accesses` document
-/// (`{"schema":13,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"records":[...],"groups":[...],"summary":{...}}`;
+/// (`{"schema":14,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"records":[...],"groups":[...],"summary":{...}}`;
 /// `groups` only with `--group-by`, `call_results` only for selected result sources).
-pub const REGISTER_ACCESSES_SCHEMA: u32 = 13;
+pub const REGISTER_ACCESSES_SCHEMA: u32 = 14;
 
 /// One analyzed input of a `register-accesses` document, by position.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -33,11 +35,19 @@ pub struct RegisterAccessDocument {
     /// Opt-in provenance through symbolic pointers; absent in ordinary reports.
     #[serde(default, skip_serializing_if = "is_false")]
     pub symbolic_stores: bool,
+    /// The names an `--analyze-named` analysis was restricted to; absent for
+    /// the analysis of every function.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub analyzed_functions: Vec<String>,
     pub inputs: Vec<RegisterAccessInput>,
     /// The calling convention the analysis assumed, if any.
     pub abi: Option<CallAbi>,
     /// Whether calls used callee summaries for constants and bit dependencies.
     pub call_summaries: bool,
+    /// Whether the analysis followed pointers loaded from named or constant
+    /// words (`--pointer-chains`); absent without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     /// The records the request's filter selected: its observations, every
@@ -55,8 +65,9 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Schema of the `function-records` document
-/// (`{"schema":11,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...],"missing":[...]}`).
-pub const FUNCTION_RECORDS_SCHEMA: u32 = 11;
+/// (`{"schema":13,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`).
+/// A name no input defines is refused before the analysis.
+pub const FUNCTION_RECORDS_SCHEMA: u32 = 13;
 pub const FIELD_ACCESSES_SCHEMA: u32 = 7;
 pub const CALLERS_SCHEMA: u32 = 6;
 
@@ -73,6 +84,10 @@ pub struct FieldAccessesDocument {
     pub abi: Option<CallAbi>,
     /// Whether calls used callee summaries for constants and bit dependencies.
     pub call_summaries: bool,
+    /// Whether the analysis followed pointers loaded from named or constant
+    /// words (`--pointer-chains`); absent without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     /// The field's displacement from the last loaded pointer or the root.
@@ -97,7 +112,7 @@ pub struct FieldAccessesDocument {
 }
 
 /// The complete analysis of every function the request names, in input,
-/// object and symbol order, and the names no input defines.
+/// object and symbol order.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FunctionRecordsDocument {
@@ -108,11 +123,13 @@ pub struct FunctionRecordsDocument {
     pub abi: Option<CallAbi>,
     /// Whether calls used callee summaries for constants and bit dependencies.
     pub call_summaries: bool,
+    /// Whether the analysis followed pointers loaded from named or constant
+    /// words (`--pointer-chains`); absent without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     pub functions: Vec<NamedFunction>,
-    /// Requested names that no analyzed or blocked function carries.
-    pub missing: Vec<String>,
 }
 
 /// One function a `function-records` request names.
@@ -135,7 +152,7 @@ pub enum NamedFunction {
     /// It cannot be analyzed; its behavior is unknown.
     Blocked {
         function: LibraryFunction,
-        error: Error,
+        reason: FunctionBlock,
     },
 }
 
@@ -150,6 +167,10 @@ pub struct CallersDocument {
     pub abi: Option<CallAbi>,
     /// Whether calls used callee summaries for constants and bit dependencies.
     pub call_summaries: bool,
+    /// Whether the analysis followed pointers loaded from named or constant
+    /// words (`--pointer-chains`); absent without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     /// The requested symbol names.
@@ -183,6 +204,10 @@ pub struct CallArgumentsDocument {
     pub abi: Option<CallAbi>,
     /// Whether calls used callee summaries for constants and bit dependencies.
     pub call_summaries: bool,
+    /// Whether the analysis followed pointers loaded from named or constant
+    /// words (`--pointer-chains`); absent without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     /// The requested function names.
@@ -202,7 +227,7 @@ pub struct CallArgumentsDocument {
 }
 
 /// Schema of the `mmio-diff` document.
-pub const MMIO_DIFF_SCHEMA: u32 = 6;
+pub const MMIO_DIFF_SCHEMA: u32 = 8;
 
 /// The MMIO difference of two builds.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -215,6 +240,10 @@ pub struct MmioDiffDocument {
     pub abi: Option<CallAbi>,
     /// Whether calls used callee summaries for constants and bit dependencies.
     pub call_summaries: bool,
+    /// Whether the analysis followed pointers loaded from named or constant
+    /// words (`--pointer-chains`); absent without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_chains: bool,
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     #[serde(flatten)]

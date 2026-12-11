@@ -2,8 +2,8 @@
 //! frames on it, the boot they belong to and the request/response exchange.
 //!
 //! The link knows the framework's `base` module and nothing else: every
-//! other message is a header, a key and a payload, which the caller decodes
-//! as the type it expects. It stores nothing; the device's diagnostic lines
+//! other message is a header, a key and a payload, which a call decodes as
+//! its request's response type. It stores nothing; the device's diagnostic lines
 //! come back as text for the caller to print.
 //!
 //! A boot is named by the `boot_id` every frame carries. The boot's first
@@ -12,14 +12,38 @@
 //! another boot means the device restarted, and every request of the earlier
 //! boot ended with it.
 //!
-//! A request reserves the slot of its response before it is sent, so no
-//! other message can displace the response. Every other message of the
-//! running boot is kept in a bounded ring. A [`Cursor`] reads it in order
-//! without taking from it, so cursors observe independently, and tells
-//! whether the part of its interval it has not read lost a message. Every queue is bounded: the host's frames
-//! wait in [`OUTBOUND_CAPACITY`] places and a full queue refuses a request
-//! before it leaves.
+//! A request reserves the slot of its response before it is sent. A device
+//! message that is neither the boot's Hello nor the answer a slot waits for
+//! is counted in the boot's [`BootStats::unawaited`] and dropped. Every
+//! queue is bounded: the host's frames wait in [`OUTBOUND_CAPACITY`] places
+//! and a full queue refuses a request before it leaves.
+#![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 
 use std::{
     sync::{
@@ -27,14 +51,17 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
+    task::{Wake, Waker},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use oer_portable_time::Instant;
 use oer_protocols_hil_protocol::{
     DecodeCounters, Endpoint, Envelope, Frame, FrameEncoder, Key, Message,
     base::{GetHello, Hello, Rejected},
 };
+use oer_tools_os_clock::{WaitClock, span};
 use state::State;
 use zeroize::Zeroizing;
 
@@ -46,7 +73,7 @@ mod transport;
 mod worker;
 
 pub use error::{CallError, LinkError, NotSent};
-pub use state::{Completeness, EVENT_CAPACITY, MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
+pub use state::{MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
 pub use target::SerialLine;
 
 /// Host frames waiting for the worker to write them.
@@ -56,28 +83,13 @@ pub const OUTBOUND_CAPACITY: usize = 64;
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 
 /// One device message: its header, its key and its payload.
-#[derive(Clone)]
-pub struct Received {
-    pub boot_id: u64,
-    pub message_sequence: u32,
-    pub session_id: u64,
-    pub request_id: u32,
-    pub key: Key,
+pub(crate) struct Received {
+    pub(crate) boot_id: u64,
+    pub(crate) message_sequence: u32,
+    pub(crate) session_id: u64,
+    pub(crate) request_id: u32,
+    pub(crate) key: Key,
     payload: Vec<u8>,
-}
-
-impl std::fmt::Debug for Received {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Received")
-            .field("boot_id", &self.boot_id)
-            .field("message_sequence", &self.message_sequence)
-            .field("session_id", &self.session_id)
-            .field("request_id", &self.request_id)
-            .field("key", &self.key)
-            .field("payload_length", &self.payload.len())
-            .finish()
-    }
 }
 
 impl Drop for Received {
@@ -98,14 +110,10 @@ impl Received {
         }
     }
 
-    pub fn is<M: Message>(&self) -> bool {
-        self.key == M::KEY
-    }
-
     /// This message as `M`: `None` when its key is another type's, an error
     /// when its key is `M`'s but its payload does not decode as `M`.
-    pub fn decode<M: Message>(&self) -> Option<Result<M, CallError>> {
-        self.is::<M>().then(|| {
+    pub(crate) fn decode<M: Message>(&self) -> Option<Result<M, CallError>> {
+        (self.key == M::KEY).then(|| {
             postcard::from_bytes(&self.payload).map_err(|_| CallError::Payload { path: M::PATH })
         })
     }
@@ -140,26 +148,10 @@ pub struct BootStats {
     pub boot_id: u64,
     /// Device messages missing from the boot's sequence.
     pub missing: u64,
-    /// Kept messages a newer one displaced from the ring.
-    pub displaced: u64,
-}
-
-/// A reader of one boot's messages from where it was made on:
-/// [`Link::take`] moves it forward, and [`Link::completeness`] tells whether
-/// its interval lost a message it had not read. A copy reads on its own.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Cursor {
-    boot_id: u64,
-    /// The position of the first message it has not read.
-    next: u64,
-    /// It passed over a lost position.
-    lossy: bool,
-}
-
-impl Cursor {
-    pub fn boot_id(&self) -> u64 {
-        self.boot_id
-    }
+    /// Device messages no request waited for, dropped: a late answer to a
+    /// forgotten request, an answer of another key or another session, or
+    /// one the device sent unasked other than its Hello.
+    pub unawaited: u64,
 }
 
 /// The device's diagnostic lines since the last [`Link::take_notes`].
@@ -184,9 +176,53 @@ impl Shared {
     }
 }
 
+/// A clock wakes a waiting caller as a frame does: through the state's
+/// lock, so the notification cannot fall between a caller's look at the
+/// state and its block.
+impl Wake for Shared {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        let _state = self.lock();
+        self.changed.notify_all();
+    }
+}
+
+/// A caller's wait on the link's clock: the clock wakes it until it ends.
+struct Waiting<'a> {
+    clock: &'a dyn WaitClock,
+    waker: &'a Waker,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.clock.ended(self.waker);
+    }
+}
+
+/// A request [`Link::post`] sent, whose response [`Link::wait`] takes.
+#[must_use = "a posted request's response is taken by Link::wait"]
+pub struct Posted<E: Endpoint> {
+    request_id: u32,
+    response: core::marker::PhantomData<fn() -> E>,
+}
+
+impl<E: Endpoint> Posted<E> {
+    /// The request's identity on its link.
+    pub const fn request_id(&self) -> u32 {
+        self.request_id
+    }
+}
+
 /// The link to one board: a worker thread owns its serial line.
 pub struct Link {
     shared: Arc<Shared>,
+    /// The time every wait of a caller is bounded by.
+    clock: Arc<dyn WaitClock>,
+    /// Wakes a caller that waits on [`Self::clock`].
+    waker: Waker,
     outbound: mpsc::SyncSender<Zeroizing<Vec<u8>>>,
     wake: Arc<mio::Waker>,
     stop: Arc<AtomicBool>,
@@ -197,9 +233,10 @@ pub struct Link {
 }
 
 impl Link {
-    /// Start reading and writing `line`. A line the caller opened with a
-    /// reset shows the boot from its first byte.
-    pub fn start(line: Box<dyn SerialLine>) -> Result<Self, LinkError> {
+    /// Start reading and writing `line`, bounding every wait of a caller by
+    /// `clock`. A line the caller opened with a reset shows the boot from
+    /// its first byte.
+    pub fn start(line: Box<dyn SerialLine>, clock: Arc<dyn WaitClock>) -> Result<Self, LinkError> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
@@ -220,7 +257,9 @@ impl Link {
                 .map_err(|error| LinkError::Transport(format!("cannot start the link: {error}")))?
         };
         Ok(Self {
+            waker: Waker::from(Arc::clone(&shared)),
             shared,
+            clock,
             outbound,
             wake,
             stop,
@@ -234,8 +273,10 @@ impl Link {
     /// The running boot: its own Hello, or, when the link missed it, the
     /// answer to `base::GetHello`, asked once after `timeout / 2`.
     pub fn boot(&self, timeout: Duration) -> Result<Boot, LinkError> {
-        let deadline = Instant::now() + timeout;
-        let ask_at = Instant::now() + timeout / 2;
+        let waiting = self.waiting();
+        let start = waiting.clock.now();
+        let deadline = start.saturating_add(span(timeout));
+        let ask_at = start.saturating_add(span(timeout / 2));
         let mut asked = false;
         let mut state = self.shared.lock();
         loop {
@@ -245,7 +286,7 @@ impl Link {
             if let Some(boot) = state.hello() {
                 return Ok(boot);
             }
-            let now = Instant::now();
+            let now = waiting.clock.now();
             if now >= deadline {
                 return Err(LinkError::NoHello);
             }
@@ -260,19 +301,33 @@ impl Link {
                 state = self.shared.lock();
                 continue;
             }
-            state = self.wait(state, deadline.min(if asked { deadline } else { ask_at }))?;
+            state = self.wait_for(
+                &waiting,
+                state,
+                deadline.min(if asked { deadline } else { ask_at }),
+            )?;
         }
     }
 
     /// Send `request` to `boot` and wait up to `timeout` for its response.
-    /// The response's slot is reserved before the request leaves; other
-    /// messages of the same request (related events) stay for a cursor.
+    /// The response's slot is reserved before the request leaves.
     pub fn call<E: Endpoint>(
         &self,
         boot: &Boot,
         request: E,
         timeout: Duration,
     ) -> Result<E::Response, CallError> {
+        let posted = self.post(boot, request)?;
+        self.wait(boot, posted, timeout)
+    }
+
+    /// Send `request` to `boot` without waiting: its response's slot is
+    /// reserved before it leaves, and [`Link::wait`] takes the response.
+    /// Meanwhile the link serves other requests to this device.
+    ///
+    /// # Errors
+    /// The request was not sent: [`CallError::NotSent`].
+    pub fn post<E: Endpoint>(&self, boot: &Boot, request: E) -> Result<Posted<E>, CallError> {
         let request_id = self.next_request.fetch_add(1, Ordering::Relaxed);
         if !self
             .shared
@@ -281,20 +336,42 @@ impl Link {
         {
             return Err(CallError::NotSent(NotSent::PendingFull));
         }
-        let result = self.exchange::<E>(boot, request_id, request, timeout);
+        if let Err(error) = self.send(boot.boot_id, request_id, request) {
+            self.shared.lock().forget(request_id);
+            return Err(error);
+        }
+        Ok(Posted {
+            request_id,
+            response: core::marker::PhantomData,
+        })
+    }
+
+    /// Wait up to `timeout` for the response to `posted`, a request this
+    /// link sent to `boot`. Without one, the request is unconfirmed. Either
+    /// way its slot is released: a later answer to it is unawaited.
+    ///
+    /// # Errors
+    /// As [`Link::call`].
+    pub fn wait<E: Endpoint>(
+        &self,
+        boot: &Boot,
+        posted: Posted<E>,
+        timeout: Duration,
+    ) -> Result<E::Response, CallError> {
+        let request_id = posted.request_id;
+        let result = self.answer::<E>(boot, request_id, timeout);
         self.shared.lock().forget(request_id);
         result
     }
 
-    fn exchange<E: Endpoint>(
+    fn answer<E: Endpoint>(
         &self,
         boot: &Boot,
         request_id: u32,
-        request: E,
         timeout: Duration,
     ) -> Result<E::Response, CallError> {
-        self.send(boot.boot_id, request_id, request)?;
-        let deadline = Instant::now() + timeout;
+        let waiting = self.waiting();
+        let deadline = waiting.clock.now().saturating_add(span(timeout));
         let mut state = self.shared.lock();
         loop {
             if let Some(message) = state.response(request_id) {
@@ -315,10 +392,10 @@ impl Link {
             {
                 return Err(CallError::Rebooted { boot_id });
             }
-            if Instant::now() >= deadline {
+            if waiting.clock.now() >= deadline {
                 return Err(CallError::Unconfirmed { request_id });
             }
-            state = self.wait(state, deadline)?;
+            state = self.wait_for(&waiting, state, deadline)?;
         }
     }
 
@@ -326,47 +403,6 @@ impl Link {
     /// without asking the device.
     pub fn running_boot_id(&self) -> Option<u64> {
         self.shared.lock().boot_id()
-    }
-
-    /// A cursor over the messages of `boot` that arrive from now on. A
-    /// cursor made before a request sees its related events, also those
-    /// that come before its response.
-    pub fn cursor(&self, boot: &Boot) -> Cursor {
-        self.shared.lock().cursor(boot.boot_id)
-    }
-
-    /// The first message `cursor` has not read that `matches` accepts,
-    /// waiting up to `timeout`; `None` when none came. The cursor moves past
-    /// it and past every message `matches` refused, which other cursors
-    /// still read. A cursor whose boot ended returns `Rebooted`.
-    pub fn take(
-        &self,
-        cursor: &mut Cursor,
-        matches: impl Fn(&Received) -> bool,
-        timeout: Duration,
-    ) -> Result<Option<Received>, CallError> {
-        let deadline = Instant::now() + timeout;
-        let mut state = self.shared.lock();
-        loop {
-            if let Some(message) = state.take(cursor, &matches) {
-                return Ok(Some(message));
-            }
-            if let Some(error) = state.failure() {
-                return Err(error.clone().into());
-            }
-            if let Completeness::Ended { boot_id } = state.completeness(cursor) {
-                return Err(CallError::Rebooted { boot_id });
-            }
-            if Instant::now() >= deadline {
-                return Ok(None);
-            }
-            state = self.wait(state, deadline)?;
-        }
-    }
-
-    /// Whether every message of `cursor`'s interval arrived and was kept.
-    pub fn completeness(&self, cursor: &Cursor) -> Completeness {
-        self.shared.lock().completeness(cursor)
     }
 
     /// What the link observed of the wire so far.
@@ -410,17 +446,28 @@ impl Link {
         Ok(())
     }
 
-    /// Wait for a change until `deadline`, looking at cancellation.
-    fn wait<'a>(
+    /// A wait of a caller on the link's clock.
+    fn waiting(&self) -> Waiting<'_> {
+        Waiting {
+            clock: &*self.clock,
+            waker: &self.waker,
+        }
+    }
+
+    /// Wait for a change until `deadline` of `waiting`'s clock, looking at
+    /// cancellation.
+    fn wait_for<'a>(
         &self,
+        waiting: &Waiting<'_>,
         state: std::sync::MutexGuard<'a, State>,
         deadline: Instant,
     ) -> Result<std::sync::MutexGuard<'a, State>, LinkError> {
         if oer_tools_os_process::cancellation_requested() {
             return Err(LinkError::Cancelled);
         }
-        let timeout = deadline
-            .saturating_duration_since(Instant::now())
+        let timeout = waiting
+            .clock
+            .wake_at(deadline, waiting.waker)
             .min(CANCEL_POLL);
         Ok(self
             .shared

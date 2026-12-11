@@ -9,21 +9,16 @@
 //! frame is not individual QoS data, reported as `HeControlRequiresQos`.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
 use crate::frame::QosControl;
+use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind};
 
 use crate::qos::{WmmAccessCategory, WmmUserPriority};
 
 pub const IEEE80211_LEGACY_DATA_HEADER_LEN: usize = 24;
 pub const IEEE80211_QOS_DATA_HEADER_LEN: usize = 26;
+const LEGACY_HEADER_OCTETS: u8 = crate::encoding::octet::<IEEE80211_LEGACY_DATA_HEADER_LEN>();
+const QOS_HEADER_OCTETS: u8 = crate::encoding::octet::<IEEE80211_QOS_DATA_HEADER_LEN>();
 pub const IEEE80211_HE_CONTROL_LEN: usize = 4;
 pub const LLC_SNAP_HEADER_LEN: usize = 8;
 /// An A-MSDU subframe header: DA, SA and the big-endian MSDU length.
@@ -37,6 +32,22 @@ const IEEE80211_TO_DS: u8 = 0x01;
 const IEEE80211_FROM_DS: u8 = 0x02;
 #[cfg(test)]
 const IEEE80211_QOS_AMSDU_PRESENT: u8 = 0x80;
+oer_portable_wire::bitfield! {
+    /// An A-MSDU subframe header's Length, big-endian.
+    /// SOURCE: IEEE Std 802.11-2020, 9.3.2.2.2 (A-MSDU subframe header,
+    /// Figure 9-71).
+    pub struct AmsduLength[2] (big) {
+        pub value, with_value: {u16} = 0..16;
+    }
+}
+
+impl AmsduLength {
+    /// The field holding `length`.
+    pub const fn of(length: u16) -> Self {
+        Self::from_bytes([0; 2]).with_value(length)
+    }
+}
+
 /// RFC 1042 LLC/SNAP prefix before the EtherType.
 pub const RFC1042_LLC_SNAP_PREFIX: [u8; 6] = [0xaa, 0xaa, 0x03, 0, 0, 0];
 
@@ -78,6 +89,23 @@ impl DataHeControl {
     }
 }
 
+/// Whether the peer is a QoS STA, so that its data MPDUs are QoS Data with
+/// a QoS Control field, or a non-QoS STA's Data (IEEE Std 802.11-2020,
+/// 9.2.4.1.3, 9.2.4.5).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerQos {
+    Qos,
+    NonQos,
+}
+
+/// The More Data subfield of an MPDU sent from an AP: more bufferable units
+/// stay buffered for the peer, or none (IEEE Std 802.11-2020, 9.2.4.1.8).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MoreData {
+    Buffered,
+    Clear,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DataEncapPlan {
     /// The encoded 802.11 header, of `header_len` bytes. A hardware-generated
@@ -99,18 +127,22 @@ impl DataEncapPlan {
         self.header[0] = low;
         self.header[1] = high;
     }
-    pub(crate) const fn set_protected(&mut self, protected: bool) {
-        self.set_control(self.control().with_protected(protected));
+    /// Set the Protected Frame bit.
+    pub(crate) const fn set_protected(&mut self) {
+        self.set_control(self.control().with_protected(true));
     }
-    pub(crate) const fn set_more_data(&mut self, more_data: bool) {
-        self.set_control(self.control().with_more_data(more_data));
+    /// Set the More Data bit.
+    pub(crate) const fn set_more_data(&mut self) {
+        self.set_control(self.control().with_more_data(true));
     }
-    pub(crate) const fn set_order(&mut self, order: bool) {
-        self.set_control(self.control().with_order(order));
+    /// Set the Order bit: an HT Control field follows.
+    pub(crate) const fn set_order(&mut self) {
+        self.set_control(self.control().with_order(true));
     }
-    pub(crate) const fn set_amsdu(&mut self, amsdu: bool) {
+    /// Set the A-MSDU Present bit of the QoS Control field.
+    pub(crate) const fn set_amsdu(&mut self) {
         let [low, high] = QosControl::from_bytes([self.header[24], self.header[25]])
-            .with_amsdu(amsdu)
+            .with_amsdu(true)
             .to_bytes();
         self.header[24] = low;
         self.header[25] = high;
@@ -123,9 +155,9 @@ impl DataEncapPlan {
 /// EtherType, and where its payload lies in the MPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DataDecapPlan {
-    pub destination: [u8; 6],
-    pub source: [u8; 6],
-    pub ether_type: u16,
+    pub destination: Eui48,
+    pub source: Eui48,
+    pub ether_type: EtherType,
     pub payload_offset: usize,
     pub payload_length: usize,
 }
@@ -137,9 +169,41 @@ pub struct DataDecapPlan {
 /// encapsulation) and 9.3.2.1 (address fields of a data frame).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MsduHeader {
-    pub destination: [u8; 6],
-    pub source: [u8; 6],
-    pub ether_type: u16,
+    pub destination: Eui48,
+    pub source: Eui48,
+    pub ether_type: EtherType,
+}
+
+/// An MSDU shorter than its Ethernet II header.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MsduTooShort;
+
+impl MsduHeader {
+    /// The header at the front of an MSDU as the network hands it: an
+    /// Ethernet II header (destination, source, EtherType, the last most
+    /// significant octet first), and the payload after it.
+    ///
+    /// # Errors
+    ///
+    /// The frame is shorter than the header: the network's input.
+    ///
+    /// SOURCE: IEEE Std 802.3-2022, 3.1.1 (the MAC frame: Destination
+    /// Address, Source Address, Length/Type, most significant octet
+    /// first), which RFC 1042 encapsulates (IEEE Std 802.11-2020, 5.1.4).
+    pub fn parse(frame: &[u8]) -> Result<(Self, &[u8]), MsduTooShort> {
+        let mut reader = oer_portable_wire::Reader::new(frame);
+        let destination = Eui48::read(&mut reader).map_err(|_| MsduTooShort)?;
+        let source = Eui48::read(&mut reader).map_err(|_| MsduTooShort)?;
+        let ether_type = EtherType::read(&mut reader).map_err(|_| MsduTooShort)?;
+        Ok((
+            Self {
+                destination,
+                source,
+                ether_type,
+            },
+            reader.remaining(),
+        ))
+    }
 }
 
 /// One MSDU borrowed from a validated data MPDU or A-MSDU subframe, or lent
@@ -149,9 +213,9 @@ pub struct MsduHeader {
 /// network-queue slot. The view never outlives the bytes it borrows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MsduParts<'payload> {
-    pub destination: [u8; 6],
-    pub source: [u8; 6],
-    pub ether_type: u16,
+    pub destination: Eui48,
+    pub source: Eui48,
+    pub ether_type: EtherType,
     pub payload: &'payload [u8],
 }
 
@@ -168,11 +232,11 @@ impl MsduParts<'_> {
 
 /// The EtherType after an RFC 1042 LLC/SNAP header, or `None` for another
 /// header.
-pub const fn rfc1042_ether_type(llc: [u8; LLC_SNAP_HEADER_LEN]) -> Option<u16> {
+pub const fn rfc1042_ether_type(llc: [u8; LLC_SNAP_HEADER_LEN]) -> Option<EtherType> {
     let [p0, p1, p2, p3, p4, p5, e0, e1] = llc;
     let [r0, r1, r2, r3, r4, r5] = RFC1042_LLC_SNAP_PREFIX;
     if p0 == r0 && p1 == r1 && p2 == r2 && p3 == r3 && p4 == r4 && p5 == r5 {
-        Some(u16::from_be_bytes([e0, e1]))
+        Some(EtherType::from_octets([e0, e1]))
     } else {
         None
     }
@@ -287,7 +351,7 @@ impl<'a> AmsduSubframes<'a> {
             length0,
             length1,
         ] = *header;
-        let msdu_length = u16::from_be_bytes([length0, length1]);
+        let msdu_length = AmsduLength::from_bytes([length0, length1]).value();
         let mut reader = oer_portable_wire::Reader::new(body);
         let msdu = reader
             .take(usize::from(msdu_length))
@@ -300,8 +364,8 @@ impl<'a> AmsduSubframes<'a> {
         let payload = reader.remaining();
         let ether_type = rfc1042_ether_type(*llc).ok_or(DataDecapError::InvalidLlcSnap)?;
         let subframe = MsduParts {
-            destination: [d0, d1, d2, d3, d4, d5],
-            source: [s0, s1, s2, s3, s4, s5],
+            destination: Eui48::new([d0, d1, d2, d3, d4, d5]),
+            source: Eui48::new([s0, s1, s2, s3, s4, s5]),
             ether_type,
             payload,
         };
@@ -332,45 +396,56 @@ impl<'a> AmsduSubframes<'a> {
 /// A raw priority cannot enter the encoder:
 ///
 /// ```compile_fail,E0308
+/// use oer_protocols_ieee802_wire::{EtherType, Eui48};
 /// use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, MsduHeader, plan_data_encapsulation};
-/// let msdu = MsduHeader { destination: [6; 6], source: [4; 6], ether_type: 0x0800 };
+/// use oer_protocols_ieee80211_wire::{data::PeerQos, frame::QosAckPolicy};
+/// let msdu = MsduHeader {
+///     destination: Eui48::new([6; 6]),
+///     source: Eui48::new([4; 6]),
+///     ether_type: EtherType::IPV4,
+/// };
 /// let _plan = plan_data_encapsulation(
-///     DataInterfaceRole::Station, [2; 6], [4; 6], msdu, 8, true, false,
+///     DataInterfaceRole::Station, Eui48::new([2; 6]), Eui48::new([4; 6]), msdu, 8, PeerQos::Qos, QosAckPolicy::Normal,
 /// );
 /// ```
 ///
 /// Fixed protocol priorities need no runtime validation:
 ///
 /// ```
+/// use oer_protocols_ieee802_wire::{EtherType, Eui48};
 /// use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, MsduHeader, plan_data_encapsulation};
 /// use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
-/// let msdu = MsduHeader { destination: [6; 6], source: [4; 6], ether_type: 0x0800 };
+/// use oer_protocols_ieee80211_wire::{data::PeerQos, frame::QosAckPolicy};
+/// let msdu = MsduHeader {
+///     destination: Eui48::new([6; 6]),
+///     source: Eui48::new([4; 6]),
+///     ether_type: EtherType::IPV4,
+/// };
 /// let plan = plan_data_encapsulation(
-///     DataInterfaceRole::Station, [2; 6], [4; 6], msdu,
-///     WmmUserPriority::UP7, true, false,
+///     DataInterfaceRole::Station, Eui48::new([2; 6]), Eui48::new([4; 6]), msdu,
+///     WmmUserPriority::UP7, PeerQos::Qos, QosAckPolicy::Normal,
 /// );
 /// assert_eq!(plan.access_category, WmmAccessCategory::Voice);
 /// ```
 pub const fn plan_data_encapsulation(
     role: DataInterfaceRole,
-    bssid: [u8; 6],
-    interface_mac: [u8; 6],
+    bssid: Eui48,
+    interface_mac: Eui48,
     msdu: MsduHeader,
     priority: WmmUserPriority,
-    peer_qos: bool,
-    no_ack_policy: bool,
+    peer_qos: PeerQos,
+    ack_policy: crate::frame::QosAckPolicy,
 ) -> DataEncapPlan {
     let MsduHeader {
         destination,
         source,
         ether_type,
     } = msdu;
-    let [d0, ..] = destination;
-    let [e0, e1] = ether_type.to_be_bytes();
+    let [e0, e1] = ether_type.octets();
     // An access point's group-addressed data stays non-QoS.
     let group_from_access_point = matches!(role, DataInterfaceRole::AccessPoint)
-        && crate::address::AddressFlags::from_bytes([d0]).group();
-    let qos = peer_qos && !group_from_access_point;
+        && matches!(destination.kind(), Eui48Kind::Group(_));
+    let qos = matches!(peer_qos, PeerQos::Qos) && !group_from_access_point;
     let (direction, addresses) = match role {
         DataInterfaceRole::Station => (IEEE80211_TO_DS, [bssid, source, destination]),
         DataInterfaceRole::AccessPoint => (IEEE80211_FROM_DS, [destination, interface_mac, source]),
@@ -385,13 +460,8 @@ pub const fn plan_data_encapsulation(
     ];
     let qos_control = if qos {
         QosControl::from_bytes([0; 2])
-            // User priorities are three-bit values; the TID field is four bits.
-            .with_tid(oer_portable_wire::U8::<3>::from_low_bits(priority.value()).widen())
-            .with_ack_policy(if no_ack_policy {
-                oer_portable_wire::U8::constant::<1>()
-            } else {
-                oer_portable_wire::U8::ZERO
-            })
+            .with_tid(priority.tid())
+            .with_ack_policy(ack_policy.field())
             .to_bytes()
     } else {
         [0, 0]
@@ -399,9 +469,9 @@ pub const fn plan_data_encapsulation(
     DataEncapPlan {
         header: data_header_bytes(frame_control, addresses, qos_control),
         header_len: if qos {
-            IEEE80211_QOS_DATA_HEADER_LEN as u8
+            QOS_HEADER_OCTETS
         } else {
-            IEEE80211_LEGACY_DATA_HEADER_LEN as u8
+            LEGACY_HEADER_OCTETS
         },
         llc_snap: {
             let [p0, p1, p2, p3, p4, p5] = RFC1042_LLC_SNAP_PREFIX;
@@ -416,13 +486,13 @@ pub const fn plan_data_encapsulation(
 /// addresses, a zero sequence control and the QoS control.
 const fn data_header_bytes(
     frame_control: [u8; 2],
-    [address1, address2, address3]: [[u8; 6]; 3],
+    [address1, address2, address3]: [Eui48; 3],
     qos_control: [u8; 2],
 ) -> [u8; IEEE80211_QOS_DATA_HEADER_LEN] {
     let [f0, f1] = frame_control;
-    let [a0, a1, a2, a3, a4, a5] = address1;
-    let [b0, b1, b2, b3, b4, b5] = address2;
-    let [c0, c1, c2, c3, c4, c5] = address3;
+    let [a0, a1, a2, a3, a4, a5] = address1.octets();
+    let [b0, b1, b2, b3, b4, b5] = address2.octets();
+    let [c0, c1, c2, c3, c4, c5] = address3.octets();
     let [q0, q1] = qos_control;
     [
         f0, f1, 0, 0, a0, a1, a2, a3, a4, a5, b0, b1, b2, b3, b4, b5, c0, c1, c2, c3, c4, c5, 0, 0,
@@ -447,15 +517,18 @@ pub struct HeControlRequiresQos;
 /// Complete `libpp[pp_he.o]::ppCalSubFrameLength` accounts for the
 /// inserted bytes through DMA metadata byte seven bit zero; that chip-specific
 /// metadata remains outside this IEEE 802.11 encoder.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one field of the encapsulation the plan writes"
+)]
 pub const fn plan_data_encapsulation_with_he_control(
     role: DataInterfaceRole,
-    bssid: [u8; 6],
-    interface_mac: [u8; 6],
+    bssid: Eui48,
+    interface_mac: Eui48,
     msdu: MsduHeader,
     priority: WmmUserPriority,
-    peer_qos: bool,
-    no_ack_policy: bool,
+    peer_qos: PeerQos,
+    ack_policy: crate::frame::QosAckPolicy,
     he_control: DataHeControl,
 ) -> Result<DataEncapPlan, HeControlRequiresQos> {
     let mut plan = plan_data_encapsulation(
@@ -465,18 +538,18 @@ pub const fn plan_data_encapsulation_with_he_control(
         msdu,
         priority,
         peer_qos,
-        no_ack_policy,
+        ack_policy,
     );
     if matches!(
         he_control,
         DataHeControl::HardwareGeneratedBufferStatusReport
     ) {
-        if plan.header_len != IEEE80211_QOS_DATA_HEADER_LEN as u8 {
+        if plan.header_len != QOS_HEADER_OCTETS {
             return Err(HeControlRequiresQos);
         }
         // The chip-specific DMA owner separately marks the four-byte hardware
         // insertion; the encoded QoS header itself remains 26 bytes.
-        plan.set_order(true);
+        plan.set_order();
     }
     plan.he_control = he_control;
     Ok(plan)
@@ -496,10 +569,7 @@ pub fn plan_data_decapsulation(
     payload_length: usize,
 ) -> Result<DataDecapPlan, DataDecapError> {
     let header = data_header(role, mpdu)?;
-    if header
-        .qos()
-        .is_some_and(|qos| QosControl::from_bytes(qos.to_le_bytes()).amsdu())
-    {
+    if header.qos().is_some_and(|qos| qos.amsdu()) {
         return Err(DataDecapError::AmsduUnsupported);
     }
     let payload = data_payload(header, payload_offset, payload_length)?;
@@ -526,7 +596,7 @@ fn data_header(
         return Err(DataDecapError::NotData);
     }
     if control.more_fragments()
-        || crate::sequence::SequenceControl::from_bytes(header.sequence_control().to_le_bytes())
+        || crate::sequence::SequenceControl::from_bytes(header.sequence_control().to_bytes())
             .fragment()
             != 0
     {
@@ -594,10 +664,7 @@ pub fn amsdu_subframes<'a>(
     payload_length: usize,
 ) -> Result<AmsduSubframes<'a>, DataDecapError> {
     let header = data_header(role, mpdu)?;
-    if !header
-        .qos()
-        .is_some_and(|qos| QosControl::from_bytes(qos.to_le_bytes()).amsdu())
-    {
+    if !header.qos().is_some_and(|qos| qos.amsdu()) {
         return Err(DataDecapError::AmsduUnsupported);
     }
     let payload = data_payload(header, payload_offset, payload_length)?;
@@ -646,9 +713,7 @@ pub fn decapsulate_payload<'a>(
     header: crate::frame::DecodedHeader<'_>,
     payload: &'a [u8],
 ) -> Result<DataDecapsulation<'a>, DataDecapError> {
-    let amsdu = header
-        .qos()
-        .is_some_and(|qos| QosControl::from_bytes(qos.to_le_bytes()).amsdu());
+    let amsdu = header.qos().is_some_and(|qos| qos.amsdu());
     let frames = if amsdu {
         DataDecapsulationFrames::Aggregate(aggregate_payload(payload)?)
     } else {

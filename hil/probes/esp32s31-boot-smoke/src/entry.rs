@@ -1,6 +1,10 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_crypto::{Aes128Key, KeyData, KeyUnwrapRequest, KeyUnwrapResponse};
+use oer_portable_crypto::{
+    Aes128Key,
+    block::EngineStopped,
+    rfc3394::{KeyUnwrapError, unwrap},
+};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
@@ -25,8 +29,8 @@ use oer_chips_family_platform_runtime::diagnostics::{
     self, BootSmokePassed, Console, HartAes, HartExchange, HartLiveness, SecondaryReady,
 };
 use oer_chips_family_platform_runtime::{SecondaryHandoff, panic};
-use oer_portable_memory::{InPlace, RequestSlot};
-use oer_portable_time::{Clock as _, Timer as _};
+use oer_portable_memory::RequestSlot;
+use oer_portable_clock::{Clock as _, Timer as _};
 
 oer_chips_family_platform_runtime::interrupt_table! {
     contexts { app_wake: 1; hart1_executor: 2; hart1_alarm: 3; }
@@ -101,9 +105,6 @@ const FIRST_ROUND: oer_portable_time::Duration =
 /// a wait the boot hart's writer must program on hart 1's comparator.
 const HART1_TIMER: oer_portable_time::Duration = oer_portable_time::Duration::from_millis(2);
 
-/// The unwrap buffer: RFC 3394 §4.1's 24 wrapped bytes fit.
-const AES_CAPACITY: usize = 32;
-
 /// RFC 3394 §4.1 (Wrap 128 bits of Key Data with a 128-bit KEK): the KEK.
 const RFC3394_4_1_KEK: [u8; 16] = [
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
@@ -122,8 +123,10 @@ const RFC3394_4_1_CIPHERTEXT: [u8; 24] = [
 /// the request, which it unwraps between the exchanges on its own timers;
 /// the second takes the response back.
 struct AesExchange {
-    request: Option<KeyUnwrapRequest<AES_CAPACITY>>,
-    response: Option<KeyUnwrapResponse<AES_CAPACITY>>,
+    /// The wrapped key data, unwrapped in place on hart 1.
+    request: Option<[u8; RFC3394_4_1_CIPHERTEXT.len()]>,
+    /// Whether the unwrap answered RFC 3394 §4.1's key data, or its refusal.
+    response: Option<Result<bool, KeyUnwrapError<EngineStopped>>>,
 }
 
 /// The boot hart's end of the exchange.
@@ -151,19 +154,19 @@ oer_chips_family_platform_runtime::placed_static! {
     /// The request was answered: raised by hart 1's task.
     static ANSWERED: IrqSignal<Hart0Executor> = IrqSignal::new::<FromPeerHart<Hart1Executor, Hart1Token>, WakeToken>(), in critical_data "hart_exchange";
     /// The one exchange between the two harts.
-    static SLOT: RequestSlot<Exchange, (), InPlace> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
+    static SLOT: RequestSlot<Exchange> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
     /// A key unwrap exchange was posted for hart 1's AES task.
     static AES_POSTED: IrqSignal<Hart1Executor> = IrqSignal::new::<FromPeerHart<Hart0Executor, WakeToken>, Hart1Token>(), in critical_data "hart_exchange";
     /// Hart 1's AES task answered.
     static AES_ANSWERED: IrqSignal<Hart0Executor> = IrqSignal::new::<FromPeerHart<Hart1Executor, Hart1Token>, WakeToken>(), in critical_data "hart_exchange";
     /// The key unwrap exchanges.
-    static AES_SLOT: RequestSlot<AesExchange, (), InPlace> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
+    static AES_SLOT: RequestSlot<AesExchange> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
     /// A liveness beat was posted for hart 1.
     static BEAT_POSTED: IrqSignal<Hart1Executor> = IrqSignal::new::<FromPeerHart<Hart0Executor, WakeToken>, Hart1Token>(), in critical_data "hart_exchange";
     /// Hart 1 echoed the beat.
     static BEAT_ANSWERED: IrqSignal<Hart0Executor> = IrqSignal::new::<FromPeerHart<Hart1Executor, Hart1Token>, WakeToken>(), in critical_data "hart_exchange";
     /// The liveness supervision's durable seat, claimed once.
-    static BEAT_SEAT: RequestSlot<Beat, (), InPlace> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
+    static BEAT_SEAT: RequestSlot<Beat> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
 }
 
 /// The boot hart's watched channels: the exchange and the key unwrap.
@@ -186,6 +189,8 @@ struct Hart1Parts {
     token: Hart1Token,
     alarm: AlarmGrant<Esp32s31, 1, Hart1AlarmToken>,
     aes: AesParts,
+    /// The settle counter at the adopted CPU rate, for the AES engine.
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     exchange: Server,
     unwrap: AesServer,
     liveness: LivenessResponder,
@@ -209,15 +214,15 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
             reset_causes,
             hart1,
             aes,
+            cycles,
         ),
         _psram,
         mut adopted,
-    ) = match oer_chips_family_platform_runtime::adoption::run::<oer_chips_esp32s31_platform_runtime::Esp32s31, _, _>(
+    ) = match oer_chips_family_platform_runtime::adoption::run::<oer_chips_esp32s31_platform_runtime::Esp32s31, _, _, _>(
         handoff,
         root.into_runtime(),
-        INTERRUPT_TABLE,
+        InterruptTable,
         board::BootstrapPsram,
-        oer_chips_esp32s31_platform_runtime::phy_fault::report_previous,
         |hardware| {
             let reset_causes = oer_chips_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
             // The executor is not running yet: the early writer waits for room
@@ -242,6 +247,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
                 reset_causes,
                 hardware.hart1,
                 hardware.aes,
+                hardware.cycles,
             )
         },
     ) {
@@ -277,7 +283,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
     // The boot hart's executor writes the SYSTIMER registers; hart 1's
     // executor gets comparator 1 through a grant it routes on hart 1.
     let timer = runtime_system_timer;
-    let mut timers = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _>(
+    let mut timers = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
         oer_chips_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
             counter: timer.counter,
@@ -307,6 +313,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
             token: interrupts.hart1,
             alarm: hart1_alarm,
             aes,
+            cycles,
             exchange: server,
             unwrap: aes_server,
             liveness: responder,
@@ -358,11 +365,12 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         token,
         alarm,
         aes,
+        cycles,
         exchange,
         unwrap,
         liveness,
     } = parts;
-    let mut adopted = match handoff.adopt(INTERRUPT_TABLE) {
+    let mut adopted = match handoff.adopt(InterruptTable) {
         Ok(adopted) => adopted,
         Err(error) => fail(error.name()),
     };
@@ -375,9 +383,9 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     let Ok(silent) = router.silent::<AesInterrupt>() else {
         fail(oer_portable_diagnostics::name!("hart1-aes-silent"; 32));
     };
-    let engine = oer_chips_esp32s31_platform_runtime::crypto::aes_engine(aes, silent);
+    let engine = oer_chips_esp32s31_platform_runtime::crypto::aes_engine(aes, silent, cycles);
     let spawner = executor
-        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq, ())
+        .start::<Hart1Tasks, _, _, 1, _, _>(hart, router, token, irq, ())
         .unwrap_or_else(|failure| failure.reset());
     let id = u16::from(hart.id());
     if Hart1Tasks::respond(&spawner, exchange, id).is_err()
@@ -429,7 +437,11 @@ async fn serve_aes(mut server: AesServer, mut engine: AesEngine, hart: u16) {
                 // collecting exchange expires. A wait past representable
                 // time runs no unwrap: the check finds no response.
                 if EmbassyClock.wait_for(HART1_TIMER).await.is_ok() {
-                    Some(oer_portable_crypto::block::unwrap_now(&mut engine, request))
+                    let mut buffer = request;
+                    let outcome =
+                        unwrap(&mut engine, &Aes128Key::copy_from(&RFC3394_4_1_KEK), &mut buffer)
+                            .map(|plaintext| *plaintext == RFC3394_4_1_KEY_DATA);
+                    Some(outcome)
                 } else {
                     None
                 }
@@ -527,10 +539,7 @@ async fn check_hart1(peers: Peers) {
     )
     .await;
     // The known answer of RFC 3394 §4.1, unwrapped on hart 1.
-    let Ok(wrapped) = KeyData::try_copy(&RFC3394_4_1_CIPHERTEXT) else {
-        fail(oer_portable_diagnostics::name!("aes-capacity"; 32));
-    };
-    let request = KeyUnwrapRequest::new(Aes128Key::copy_from(&RFC3394_4_1_KEK), wrapped);
+    let request = RFC3394_4_1_CIPHERTEXT;
     let _taken = ask(
         &mut unwrap,
         AesExchange {
@@ -554,7 +563,7 @@ async fn check_hart1(peers: Peers) {
     let matched = collected
         .response
         .as_ref()
-        .is_some_and(|response| response.plaintext() == Ok(&RFC3394_4_1_KEY_DATA[..]));
+        .is_some_and(|outcome| *outcome == Ok(true));
     // The supervisor posted its first beat when it started: by its deadline
     // the round completed, or its expiry reset the image.
     let mut rounds = LIVENESS_ROUNDS.load(Ordering::Acquire);

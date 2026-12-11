@@ -9,7 +9,7 @@
 //! stack's or a PSRAM buffer) has no source yet: it returns as a loan type,
 //! checked in the window where the loan is made, with the first such buffer.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "the one module that makes typed DMA addresses"
 )]
@@ -24,7 +24,7 @@ use crate::layouts::{DmaLayout, DmaRef, DmaWindowAddress};
 /// in the DMA window. The caller retains and pins that storage for the
 /// complete epoch in which hardware may follow the address. Native models
 /// use the corresponding synthetic address without dereferencing it.
-#[allow(unsafe_code, reason = "the placed source of typed DMA addresses")]
+#[expect(unsafe_code, reason = "the placed source of typed DMA addresses")]
 pub const unsafe fn placed(address: u32) -> DmaWindowAddress {
     // SAFETY: the caller's promise is the constructor's.
     unsafe { DmaWindowAddress::new_unchecked(address) }
@@ -36,13 +36,17 @@ pub const unsafe fn placed(address: u32) -> DmaWindowAddress {
 ///
 /// A zero `address`, or the address of an `L`, aligned as `L` requires, in
 /// storage as for [`placed`].
-#[allow(unsafe_code, reason = "the placed source of typed DMA addresses")]
+#[expect(unsafe_code, reason = "the placed source of typed DMA addresses")]
 pub const unsafe fn placed_link<L: DmaLayout>(address: u32) -> Option<DmaRef<L>> {
     if address == 0 {
         return None;
     }
-    // SAFETY: the caller's promise is the constructors'.
-    Some(unsafe { DmaRef::new_unchecked(DmaWindowAddress::new_unchecked(address)) })
+    // SAFETY: the caller promises that `address` lies in the DMA window,
+    // the window address's contract.
+    let address = unsafe { DmaWindowAddress::new_unchecked(address) };
+    // SAFETY: the caller promises that it names placed storage of `L`, the
+    // reference's contract.
+    Some(unsafe { DmaRef::new_unchecked(address) })
 }
 
 /// A synthetic reference recorded by a host transaction model.
@@ -73,6 +77,21 @@ pub(crate) struct PlacementProjection {
     bytes: usize,
     base: u32,
 }
+
+/// A pinned pool's projection: the pool and each buffer's placed region, or
+/// the refusal with the placement whole.
+type PoolRegions<const F: usize, const H: usize, const T: usize, const N: usize, P> = Result<
+    (
+        &'static mut oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
+        [PlacedRegion; N],
+    ),
+    (
+        ProjectionError,
+        crate::system::memory::dma_static::Placed<
+            oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
+        >,
+    ),
+>;
 
 impl PlacementProjection {
     /// Consume the only placement authority; callers cannot supply an address.
@@ -119,57 +138,6 @@ impl PlacementProjection {
             Ok(value) => Ok((placed.into_inner(), value)),
             Err(error) => Err((error, placed)),
         }
-    }
-
-    #[cfg(feature = "bluetooth-engine")]
-    pub(crate) fn take_controller<S: crate::radio::bluetooth::engine::ControllerDmaSpace, T>(
-        placed: crate::system::memory::dma_static::Placed<T>,
-    ) -> (&'static mut T, Self) {
-        let geometry = Self::controller_geometry::<S, T>(&placed);
-        (placed.into_inner(), geometry)
-    }
-
-    #[cfg(feature = "bluetooth-engine")]
-    pub(crate) fn try_with_controller<
-        S: crate::radio::bluetooth::engine::ControllerDmaSpace,
-        T,
-        R,
-    >(
-        placed: crate::system::memory::dma_static::Placed<T>,
-        project: impl FnOnce(&T, &Self) -> Result<R, ProjectionError>,
-    ) -> Result<
-        (&'static mut T, Self, R),
-        (
-            ProjectionError,
-            crate::system::memory::dma_static::Placed<T>,
-        ),
-    > {
-        let geometry = Self::controller_geometry::<S, T>(&placed);
-        match project(placed.as_ref(), &geometry) {
-            Ok(value) => Ok((placed.into_inner(), geometry, value)),
-            Err(error) => Err((error, placed)),
-        }
-    }
-
-    #[cfg(feature = "bluetooth-engine")]
-    fn controller_geometry<S: crate::radio::bluetooth::engine::ControllerDmaSpace, T>(
-        placed: &crate::system::memory::dma_static::Placed<T>,
-    ) -> Self {
-        #[cfg(target_arch = "riscv32")]
-        const {
-            assert!(size_of::<usize>() == size_of::<u32>());
-        }
-        const {
-            if let Some(base) = S::HOST_BASE {
-                let window = crate::layouts::DMA_WINDOW;
-                assert!(base > window.start && base < window.end);
-                assert!(base.is_multiple_of(align_of::<T>() as u32));
-                assert!(size_of::<T>() <= (window.end - base) as usize);
-            }
-        }
-        let storage = placed.as_ref();
-        let base = S::HOST_BASE.unwrap_or_else(|| core::ptr::from_ref(storage).addr() as u32);
-        Self::from_storage(storage, base)
     }
 
     #[cfg(test)]
@@ -219,7 +187,7 @@ impl PlacementProjection {
         .map(|region| region.start())
     }
 
-    #[allow(unsafe_code, reason = "the checked subrange of the consumed Placed")]
+    #[expect(unsafe_code, reason = "the checked subrange of the consumed Placed")]
     fn checked_region(
         &self,
         cpu: usize,
@@ -245,20 +213,11 @@ impl PlacementProjection {
         placed: crate::system::memory::dma_static::Placed<
             oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
         >,
-    ) -> Result<
-        (
-            &'static mut oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
-            [PlacedRegion; N],
-        ),
-        (
-            ProjectionError,
-            crate::system::memory::dma_static::Placed<
-                oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
-            >,
-        ),
-    > {
+    ) -> PoolRegions<F, H, T, N, P> {
         const {
-            assert!(F + H + T > 0 && F + H + T <= u32::MAX as usize);
+            if !(F + H + T > 0 && F + H + T <= u32::MAX as usize) {
+                panic!("build-time check: F + H + T > 0 && F + H + T <= u32::MAX as usize")
+            };
         }
         #[cfg(target_arch = "riscv32")]
         type Space = crate::radio::ieee80211::dma::space::ChipDma;
@@ -280,46 +239,18 @@ impl PlacementProjection {
         })
     }
 
-    #[cfg(feature = "bluetooth-engine")]
-    pub(crate) fn offset(
-        &self,
-        base: DmaWindowAddress,
-        offset: usize,
-        bytes: usize,
-    ) -> Result<DmaWindowAddress, ProjectionError> {
-        let start = base
-            .get()
-            .checked_sub(self.base)
-            .ok_or(ProjectionError::OutsideAllocation)? as usize;
-        let offset = start
-            .checked_add(offset)
-            .ok_or(ProjectionError::OutsideAllocation)?;
-        let cpu = self
-            .root
-            .checked_add(offset)
-            .ok_or(ProjectionError::AddressWidth)?;
-        let address = self.checked(cpu, bytes, 1)?;
-        // Reuse the byte-region stepping proof; the checked full allocation
-        // address is already typed by the caller's base.
-        let delta = address
-            .checked_sub(base.get())
-            .ok_or(ProjectionError::OutsideAllocation)?;
-        PlacedRegion::new(
-            base,
-            delta.checked_add(1).ok_or(ProjectionError::AddressWidth)?,
-        )
-        .and_then(|region| region.at(delta))
-        .ok_or(ProjectionError::AddressWidth)
-    }
-
     pub(crate) fn link<L: DmaLayout>(&self, field: &L) -> Result<DmaRef<L>, ProjectionError> {
         self.link_at::<L>(core::ptr::from_ref(field).addr())
     }
 
-    #[allow(unsafe_code, reason = "a checked layout within the consumed Placed")]
+    #[expect(unsafe_code, reason = "a checked layout within the consumed Placed")]
     fn link_at<L: DmaLayout>(&self, cpu: usize) -> Result<DmaRef<L>, ProjectionError> {
         const {
-            assert!(size_of::<L>() > 0 && size_of::<L>() <= u32::MAX as usize);
+            if !(size_of::<L>() > 0 && size_of::<L>() <= u32::MAX as usize) {
+                panic!(
+                    "build-time check: size_of::<L>() > 0 && size_of::<L>() <= u32::MAX as usize"
+                )
+            };
         }
         let address = self.checked(cpu, size_of::<L>(), align_of::<L>())?;
         // SAFETY: the caller supplies an initialized L (or a reviewed volatile
@@ -345,7 +276,7 @@ impl PlacementProjection {
                 .checked_mul(size_of::<L>())
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or(ProjectionError::AddressWidth)?;
-            if first.bits().checked_add(offset) != Some(address) {
+            if first.address().get().checked_add(offset) != Some(address) {
                 return Err(ProjectionError::NonContiguous);
             }
             len = len.checked_add(1).ok_or(ProjectionError::AddressWidth)?;
@@ -353,43 +284,9 @@ impl PlacementProjection {
         PlacedTable::new(first, len).ok_or(ProjectionError::AddressWidth)
     }
 
-    pub(crate) fn slots<B>(&self, fields: &[B]) -> Result<PlacedSlots, ProjectionError> {
-        const {
-            assert!(size_of::<B>() <= u32::MAX as usize);
-        }
-        if size_of::<B>() == 0 {
-            return Err(ProjectionError::Empty);
-        }
-        let first = self.address(fields)?;
-        PlacedSlots::new(first, size_of::<B>() as u32, fields.len())
-            .ok_or(ProjectionError::AddressWidth)
-    }
-
+    #[cfg(test)]
     pub(crate) fn region(&self, bytes: &[u8]) -> Result<PlacedRegion, ProjectionError> {
         self.checked_region(bytes.as_ptr().addr(), bytes.len(), 1)
-    }
-
-    /// A reviewed generated volatile layout inside a workspace field.
-    #[cfg(feature = "bluetooth-engine")]
-    pub(crate) fn reference_at<L: DmaLayout, B, F>(
-        &self,
-        workspace: &B,
-        field: &F,
-    ) -> Result<DmaRef<L>, ProjectionError> {
-        const {
-            assert!(size_of::<L>() <= size_of::<B>());
-            assert!(align_of::<B>() >= align_of::<L>());
-        }
-        let root = core::ptr::from_ref(workspace).addr();
-        self.checked(root, size_of::<B>(), align_of::<B>())?;
-        let cpu = core::ptr::from_ref(field).addr();
-        let offset = cpu
-            .checked_sub(root)
-            .ok_or(ProjectionError::OutsideAllocation)?;
-        if offset > size_of::<B>() || size_of::<L>() > size_of::<B>() - offset {
-            return Err(ProjectionError::OutsideAllocation);
-        }
-        self.link_at(cpu)
     }
 }
 
@@ -398,7 +295,7 @@ pub(crate) fn model_region(len: usize) -> Result<PlacedRegion, ProjectionError> 
     let len = u32::try_from(len).map_err(|_| ProjectionError::AddressWidth)?;
     let base = crate::radio::ieee80211::dma::space::HOST_ARENA_BASE;
     base.checked_add(len).ok_or(ProjectionError::AddressWidth)?;
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "synthetic host identities are never dereferenced"
     )]
@@ -438,7 +335,7 @@ impl<L: DmaLayout> core::fmt::Debug for PlacedTable<L> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
             .debug_struct("PlacedTable")
-            .field("base", &self.first.bits())
+            .field("base", &self.first.address().get())
             .field("len", &self.len)
             .finish()
     }
@@ -448,10 +345,9 @@ impl<L: DmaLayout> PlacedTable<L> {
     /// The bytes between two elements: the layout's size.
     const STRIDE: u32 = {
         let size = core::mem::size_of::<L>();
-        assert!(
-            size > 0 && size <= u32::MAX as usize,
-            "a DMA layout has a size in the address width"
-        );
+        if !(size > 0 && size <= u32::MAX as usize) {
+            panic!("a DMA layout has a size in the address width")
+        };
         size as u32
     };
 
@@ -464,7 +360,7 @@ impl<L: DmaLayout> PlacedTable<L> {
         let Some(bytes) = len.checked_mul(Self::STRIDE) else {
             return None;
         };
-        if first.bits().checked_add(bytes).is_none() {
+        if first.address().get().checked_add(bytes).is_none() {
             return None;
         }
         Some(Self { first, len })
@@ -472,7 +368,7 @@ impl<L: DmaLayout> PlacedTable<L> {
 
     /// A host model's table at the synthetic `base`, never dereferenced.
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "host model addresses are recorded, never dereferenced"
     )]
@@ -489,7 +385,7 @@ impl<L: DmaLayout> PlacedTable<L> {
 
     /// The first element's address, as the hardware reads it.
     pub const fn base(self) -> u32 {
-        self.first.bits()
+        self.first.address().get()
     }
 
     /// The number of elements.
@@ -508,11 +404,11 @@ impl<L: DmaLayout> PlacedTable<L> {
             return None;
         }
         // In range: `new` checked that the table's end fits the width.
-        Some(self.first.bits() + index as u32 * Self::STRIDE)
+        Some(self.first.address().get() + index as u32 * Self::STRIDE)
     }
 
     /// Element `index`, or `None` past the table.
-    #[allow(unsafe_code, reason = "an element of a placed table")]
+    #[expect(unsafe_code, reason = "an element of a placed table")]
     pub const fn element(self, index: usize) -> Option<DmaRef<L>> {
         match self.address(index) {
             // SAFETY: the projection checked every initialized, aligned L
@@ -526,7 +422,7 @@ impl<L: DmaLayout> PlacedTable<L> {
     /// The element at `address`, or `None` outside the table or between
     /// two elements.
     pub const fn index_of(self, address: u32) -> Option<usize> {
-        let Some(offset) = address.checked_sub(self.first.bits()) else {
+        let Some(offset) = address.checked_sub(self.first.address().get()) else {
             return None;
         };
         if !offset.is_multiple_of(Self::STRIDE) {
@@ -574,7 +470,7 @@ impl PlacedRegion {
     }
 
     /// The address `offset` bytes in, or `None` at or past the end.
-    #[allow(unsafe_code, reason = "a byte of a placed region")]
+    #[expect(unsafe_code, reason = "a byte of a placed region")]
     pub const fn at(self, offset: u32) -> Option<DmaWindowAddress> {
         if offset >= self.len {
             return None;
@@ -582,67 +478,6 @@ impl PlacedRegion {
         // SAFETY: the projection checked the complete placed byte extent;
         // the sum fits, as `new` checked the end.
         Some(unsafe { placed(self.start.get() + offset) })
-    }
-}
-
-/// `len` placed slots of `stride` bytes each (buffers of one arena), typed
-/// once where their placement is proved.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PlacedSlots {
-    first: DmaWindowAddress,
-    stride: u32,
-    len: u32,
-}
-
-impl PlacedSlots {
-    /// Geometry of slots whose starting address is already proved.
-    const fn new(first: DmaWindowAddress, stride: u32, len: usize) -> Option<Self> {
-        if len == 0 || len > u32::MAX as usize || stride == 0 {
-            return None;
-        }
-        let len = len as u32;
-        let Some(bytes) = len.checked_mul(stride) else {
-            return None;
-        };
-        if first.get().checked_add(bytes).is_none() {
-            return None;
-        }
-        Some(Self { first, stride, len })
-    }
-
-    /// The first slot's address, as the hardware reads it.
-    pub const fn base(self) -> u32 {
-        self.first.get()
-    }
-
-    /// The number of slots.
-    pub const fn len(self) -> usize {
-        self.len as usize
-    }
-
-    /// Whether there is no slot; a slot list is never empty.
-    pub const fn is_empty(self) -> bool {
-        self.len == 0
-    }
-
-    /// The address of slot `index`, as the hardware reads it.
-    pub const fn address(self, index: usize) -> Option<u32> {
-        if index >= self.len as usize {
-            return None;
-        }
-        // In range: `new` checked that the end fits the width.
-        Some(self.first.get() + index as u32 * self.stride)
-    }
-
-    /// Slot `index`, or `None` past the list.
-    #[allow(unsafe_code, reason = "a slot of placed storage")]
-    pub const fn slot(self, index: usize) -> Option<DmaWindowAddress> {
-        match self.address(index) {
-            // SAFETY: the projection checked the complete placed slice;
-            // `new` checked its extent and `address` admits only its indices.
-            Some(address) => Some(unsafe { placed(address) }),
-            None => None,
-        }
     }
 }
 
@@ -656,11 +491,11 @@ impl PlacedSlots {
 #[derive(bytemuck::Zeroable)]
 pub struct PlacedAddresses<const N: usize>([u32; N]);
 
-const _: () = assert!(
-    crate::layouts::DMA_WINDOW.start < crate::layouts::DMA_WINDOW.end
-        && crate::layouts::DMA_WINDOW.start != 0,
-    "zero lies outside the DMA window"
-);
+const _: () = if !(crate::layouts::DMA_WINDOW.start < crate::layouts::DMA_WINDOW.end
+    && crate::layouts::DMA_WINDOW.start != 0)
+{
+    panic!("zero lies outside the DMA window")
+};
 
 impl<const N: usize> PlacedAddresses<N> {
     /// No address recorded.
@@ -680,7 +515,7 @@ impl<const N: usize> PlacedAddresses<N> {
     }
 
     /// The address recorded for element `index`, if one was.
-    #[allow(unsafe_code, reason = "an address recorded from a typed one")]
+    #[expect(unsafe_code, reason = "an address recorded from a typed one")]
     pub fn get(&self, index: usize) -> Option<DmaWindowAddress> {
         let address = *self.0.get(index)?;
         if address == 0 {

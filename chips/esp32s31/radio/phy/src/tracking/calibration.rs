@@ -1,13 +1,14 @@
 //! Runtime RX calibration followed by one shared TX calibration transaction.
 //!
 //! The current S31 vendor graph has one RX reference and one shared TX
-//! reference. Wi-Fi and BT/154 TX children run in that order inside the same
-//! frequency/gain envelope. References are published only after terminal
+//! reference. Wi-Fi's TX child runs inside the shared frequency/gain
+//! envelope. References are published only after terminal
 //! restoration. Each measurement branch is bracketed by a grant-protect
 //! request, as `phy_cal_param_track` does; the request is a coexistence
 //! priority, and physical admission remains the radio owner's job.
 
-use crate::tracking::parameters::PhyCalibrationTrackClass;
+use oer_chips_esp32s31_hal::types::BasebandMode;
+use oer_chips_esp32s31_hal::types::PhyForcedDigitalGain;
 
 pub mod decision;
 
@@ -23,13 +24,7 @@ pub struct PhyCalibrationTrackingParameters {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyCalibrationTrackingRequest {
-    pub clients: super::parameters::PhyParamTrackRequest,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTrackingOutcome {
-    pub clients: super::parameters::PhyParamTrackRequest,
     pub threshold: u8,
     pub common_reference_temperature: i16,
     pub transmit_reference_temperature: i16,
@@ -39,7 +34,6 @@ pub struct PhyCalibrationTrackingOutcome {
     pub rx_gain: Option<crate::rx::gain::PhyRxGainInitOutcome>,
     pub channel: Option<crate::channel::PhyChipChannelOutcome>,
     pub wifi_tx_dc_pwdet: Option<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome>,
-    pub bluetooth_ieee802154_tx_dc_pwdet: Option<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,11 +46,11 @@ pub enum PhyCalibrationTrackingAction {
         cbw: u8,
     },
     SetHardwareFrequencyControl {
-        enabled: bool,
+        mode: BasebandMode,
     },
     AwaitSoftwareFrequencySettle,
     SetForcedDigitalGain {
-        enabled: bool,
+        gain: PhyForcedDigitalGain,
     },
     ForceTxRxOff {
         enabled: bool,
@@ -64,13 +58,10 @@ pub enum PhyCalibrationTrackingAction {
     ConfigureBasebandChannel {
         cbw: u8,
     },
-    CalibrateTxDcPwdet {
-        class: PhyCalibrationTrackClass,
-    },
+    CalibrateTxDcPwdet,
     PublishWifiTxGain {
         channel: u16,
     },
-    PublishBluetoothIeee802154TxGain,
     DisableWifiBaseband,
     EnableMacBaseband,
     RestoreTxGainCompensation,
@@ -90,9 +81,9 @@ pub enum PhyCalibrationTrackingCompletion {
     DcodeCompleted(PhyCalibrationDcodeCompletion),
     RxGainRecalibrated(PhyCalibrationRxGainCompletion),
     ChipChannelRestored(PhyCalibrationChannelCompletion),
-    HardwareFrequencyControlSet { enabled: bool },
+    HardwareFrequencyControlSet { mode: BasebandMode },
     SoftwareFrequencySettled,
-    ForcedDigitalGainSet { enabled: bool },
+    ForcedDigitalGainSet { gain: PhyForcedDigitalGain },
     ForceTxRxCompleted(PhyCalibrationForceTxRxCompletion),
     BasebandChannelConfigured { cbw: u8 },
     TxDcPwdetCalibrated(PhyCalibrationTxDcPwdetCompletion),
@@ -103,7 +94,7 @@ pub enum PhyCalibrationTrackingCompletion {
     GrantProtectSet { enabled: bool },
 }
 
-/// Opaque proof that both force-mode writes and both timer edges completed.
+/// Opaque proof that the force or the release of TX/RX ran whole.
 ///
 /// ```compile_fail
 /// use oer_chips_esp32s31_radio_phy::tracking::calibration::{
@@ -155,17 +146,7 @@ pub struct PhyCalibrationPbusClearCompletion {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationDcodeCompletion {
-    result: Result<crate::analog::dcode::PhyDcodeOutcome, crate::analog::dcode::PhyDcodeFailure>,
-}
-
-impl PhyCalibrationDcodeCompletion {
-    /// Inspect measured codes or terminal failure without publishing parent state.
-    #[cfg(test)]
-    pub const fn result(
-        &self,
-    ) -> Result<crate::analog::dcode::PhyDcodeOutcome, crate::analog::dcode::PhyDcodeFailure> {
-        self.result
-    }
+    result: Result<crate::analog::dcode::PhyDcodeOutcome, crate::fault::PhyFault>,
 }
 
 /// Opaque terminal result of complete RX-DC calibration and table generation.
@@ -188,7 +169,7 @@ impl PhyCalibrationDcodeCompletion {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationRxGainCompletion {
-    result: Result<crate::rx::gain::PhyRxGainInitOutcome, crate::rx::gain::PhyRxGainInitFailure>,
+    result: Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>,
 }
 
 /// Opaque terminal result of the complete chip-channel child.
@@ -209,17 +190,15 @@ pub struct PhyCalibrationChannelCompletion {
     result: Result<crate::channel::PhyChipChannelOutcome, crate::channel::PhyChipChannelFailure>,
 }
 
-/// Opaque terminal result of the complete class-specific TXDC/PWDET child.
+/// Opaque terminal result of the complete Wi-Fi TXDC/PWDET child.
 ///
 /// ```compile_fail
 /// use oer_chips_esp32s31_radio_phy::tracking::calibration::{
 ///     PhyCalibrationTrackingCompletion, PhyCalibrationTxDcPwdetCompletion,
 /// };
-/// use oer_chips_esp32s31_radio_phy::tracking::parameters::PhyCalibrationTrackClass;
 ///
 /// let forged = PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(
 ///     PhyCalibrationTxDcPwdetCompletion {
-///         class: PhyCalibrationTrackClass::Wifi,
 ///         result: Ok(oer_chips_esp32s31_radio_phy::tx::dc_power_detector::PhyTxDcPwdetOutcome {
 ///             dco: [[0; 4]; 3],
 ///             total_measurements: 0,
@@ -229,34 +208,27 @@ pub struct PhyCalibrationChannelCompletion {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTxDcPwdetCompletion {
-    class: PhyCalibrationTrackClass,
-    result: Result<
-        crate::tx::dc_power_detector::PhyTxDcPwdetOutcome,
-        crate::tx::dc_power_detector::PhyTxDcPwdetFailure,
-    >,
+    result: Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>,
 }
 
-/// Opaque proof that the class-specific gain image derived from the pending
+/// Opaque proof that the Wi-Fi gain image derived from the pending
 /// TXDC/PWDET result reached its PAC-backed publication edge.
 ///
 /// ```compile_fail
 /// use oer_chips_esp32s31_radio_phy::tracking::calibration::{
 ///     PhyCalibrationTrackingCompletion, PhyCalibrationTxGainCompletion,
 /// };
-/// use oer_chips_esp32s31_radio_phy::tracking::parameters::PhyCalibrationTrackClass;
 ///
 /// let forged = PhyCalibrationTrackingCompletion::TxGainPublished(
 ///     PhyCalibrationTxGainCompletion {
-///         class: PhyCalibrationTrackClass::Wifi,
-///         channel: Some(11),
+///         channel: 11,
 ///         published: true,
 ///     },
 /// );
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTxGainCompletion {
-    class: PhyCalibrationTrackClass,
-    channel: Option<u16>,
+    channel: u16,
     /// The gain child reached its force-TX/RX pair: Wi-Fi returns before
     /// that pair when vendor `tx_gain_skip_publication` is set.
     published: bool,
@@ -264,11 +236,17 @@ pub struct PhyCalibrationTxGainCompletion {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyCalibrationTrackingFailure {
-    PbusClearTimedOut(crate::analog::pbus::PhyPbusForceTest),
-    Dcode(crate::analog::dcode::PhyDcodeFailure),
-    RxGain(crate::rx::gain::PhyRxGainInitFailure),
+    /// A force test of the PBUS clear ran out; the record keeps which.
+    PbusClearTimedOut,
+    /// The D-code; the record keeps [`crate::record::WaitSite::TrackingDcode`].
+    Dcode(crate::fault::PhyFault),
+    /// The RX gain's recalibration; the record keeps the site (see
+    /// [`crate::rx::gain`]).
+    RxGain(crate::fault::PhyFault),
     Channel(crate::channel::PhyChipChannelFailure),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
+    /// The TX DC through the power detector; the record keeps
+    /// [`crate::record::WaitSite::TxDcPowerDetector`] or its search's.
+    TxDcPwdet(crate::fault::PhyFault),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -319,30 +297,28 @@ enum Step {
 pub enum PhyCalibrationTrackingBranch {
     /// DCODE and RX gain calibration with the channel restoration.
     Common,
-    /// TXDC/PWDET of the requested classes and their gain publication.
+    /// Wi-Fi's TXDC/PWDET and its gain publication.
     Transmit,
 }
 
 /// Actions of the longest calibration-tracking path, its terminal action
-/// included: the common branch and the transmit branch with both classes,
-/// each bracketed by a grant-protect request. A driver that observes this
-/// many actions without a terminal one has left the finite graph.
-pub(crate) const CALIBRATION_TRACKING_ACTION_LIMIT: u8 = 33;
+/// included: the common branch and Wi-Fi's transmit branch, each bracketed
+/// by a grant-protect request. A driver that observes this many actions
+/// without a terminal one has left the finite graph.
+pub(crate) const CALIBRATION_TRACKING_ACTION_LIMIT: u8 = 30;
 
 /// Finite RX/TX parent for the current three-argument vendor child.
 /// The shared TX reference advances once after all requested classes restore.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTrackingTransition {
-    request: PhyCalibrationTrackingRequest,
     parameters: PhyCalibrationTrackingParameters,
     threshold: u8,
     common_updated: bool,
     transmit_updated: bool,
-    active_class: PhyCalibrationTrackClass,
     dcode: Option<crate::analog::dcode::PhyDcodeOutcome>,
     rx_gain: Option<crate::rx::gain::PhyRxGainInitOutcome>,
     channel: Option<crate::channel::PhyChipChannelOutcome>,
-    tx_dc_pwdet: [Option<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome>; 2],
+    tx_dc_pwdet: Option<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome>,
     failure: Option<PhyCalibrationTrackingFailure>,
     /// The branch whose grant-protect bracket is open or last opened: the
     /// shared tail that restores gain and releases the request belongs to
@@ -354,17 +330,11 @@ pub struct PhyCalibrationTrackingTransition {
 
 impl PhyCalibrationTrackingTransition {
     #[cfg(test)]
-    pub const fn new(
-        request: PhyCalibrationTrackingRequest,
-        parameters: PhyCalibrationTrackingParameters,
-    ) -> Self {
-        Self::start(request, parameters)
+    pub const fn new(parameters: PhyCalibrationTrackingParameters) -> Self {
+        Self::start(parameters)
     }
 
-    pub(crate) const fn start(
-        request: PhyCalibrationTrackingRequest,
-        parameters: PhyCalibrationTrackingParameters,
-    ) -> Self {
+    pub(crate) const fn start(parameters: PhyCalibrationTrackingParameters) -> Self {
         let decision = parameters.decision();
         let threshold = decision.common.threshold;
         let step = if decision.common.is_due() {
@@ -375,20 +345,14 @@ impl PhyCalibrationTrackingTransition {
             Step::Complete
         };
         Self {
-            request,
             parameters,
             threshold,
             common_updated: false,
             transmit_updated: false,
-            active_class: if request.clients.wifi() {
-                PhyCalibrationTrackClass::Wifi
-            } else {
-                PhyCalibrationTrackClass::BluetoothIeee802154
-            },
             dcode: None,
             rx_gain: None,
             channel: None,
-            tx_dc_pwdet: [None; 2],
+            tx_dc_pwdet: None,
             failure: None,
             grant_branch: match step {
                 Step::TxAcquireGrant => PhyCalibrationTrackingBranch::Transmit,
@@ -449,33 +413,28 @@ impl PhyCalibrationTrackingTransition {
                 PhyCalibrationTrackingAction::EnableMacBaseband
             }
             Step::TxDisableHardwareFrequency => {
-                PhyCalibrationTrackingAction::SetHardwareFrequencyControl { enabled: false }
+                PhyCalibrationTrackingAction::SetHardwareFrequencyControl {
+                    mode: BasebandMode::Calibration,
+                }
             }
             Step::TxSoftwareFrequencySettle => {
                 PhyCalibrationTrackingAction::AwaitSoftwareFrequencySettle
             }
-            Step::TxForceDigitalGain => {
-                PhyCalibrationTrackingAction::SetForcedDigitalGain { enabled: true }
-            }
-            Step::TxReleaseDigitalGain => {
-                PhyCalibrationTrackingAction::SetForcedDigitalGain { enabled: false }
-            }
+            Step::TxForceDigitalGain => PhyCalibrationTrackingAction::SetForcedDigitalGain {
+                gain: PhyForcedDigitalGain::Enabled,
+            },
+            Step::TxReleaseDigitalGain => PhyCalibrationTrackingAction::SetForcedDigitalGain {
+                gain: PhyForcedDigitalGain::Disabled,
+            },
             Step::CommonForceTxRxOff | Step::TxForceTxRxOff | Step::TxReassertTxRxOff => {
                 PhyCalibrationTrackingAction::ForceTxRxOff { enabled: true }
             }
             Step::TxConfigureBasebandZero => {
                 PhyCalibrationTrackingAction::ConfigureBasebandChannel { cbw: 0 }
             }
-            Step::TxCalibrateTxDcPwdet => PhyCalibrationTrackingAction::CalibrateTxDcPwdet {
-                class: self.active_class,
-            },
-            Step::TxPublishTxGain => match self.active_class {
-                PhyCalibrationTrackClass::Wifi => PhyCalibrationTrackingAction::PublishWifiTxGain {
-                    channel: self.parameters.current_channel,
-                },
-                PhyCalibrationTrackClass::BluetoothIeee802154 => {
-                    PhyCalibrationTrackingAction::PublishBluetoothIeee802154TxGain
-                }
+            Step::TxCalibrateTxDcPwdet => PhyCalibrationTrackingAction::CalibrateTxDcPwdet,
+            Step::TxPublishTxGain => PhyCalibrationTrackingAction::PublishWifiTxGain {
+                channel: self.parameters.current_channel,
             },
             Step::TxRestoreBaseband => PhyCalibrationTrackingAction::ConfigureBasebandChannel {
                 cbw: self.parameters.channel_bandwidth,
@@ -484,7 +443,9 @@ impl PhyCalibrationTrackingTransition {
                 PhyCalibrationTrackingAction::ForceTxRxOff { enabled: false }
             }
             Step::TxEnableHardwareFrequency => {
-                PhyCalibrationTrackingAction::SetHardwareFrequencyControl { enabled: true }
+                PhyCalibrationTrackingAction::SetHardwareFrequencyControl {
+                    mode: BasebandMode::Idle,
+                }
             }
             Step::CommonRestoreTxGainCompensation | Step::RestoreTxGainCompensation => {
                 PhyCalibrationTrackingAction::RestoreTxGainCompensation
@@ -517,10 +478,8 @@ impl PhyCalibrationTrackingTransition {
                 PhyCalibrationTrackingCompletion::PbusClearCompleted(completion),
             ) => match completion.outcome {
                 crate::analog::pbus::PhyPbusClearOutcome::Cleared => Step::CommonDcode,
-                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut(transaction) => {
-                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut(
-                        transaction,
-                    ));
+                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut => {
+                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut);
                     Step::CommonReleaseTxRxOff
                 }
             },
@@ -606,7 +565,9 @@ impl PhyCalibrationTrackingTransition {
             ) => Step::TxDisableHardwareFrequency,
             (
                 Step::TxDisableHardwareFrequency,
-                PhyCalibrationTrackingCompletion::HardwareFrequencyControlSet { enabled: false },
+                PhyCalibrationTrackingCompletion::HardwareFrequencyControlSet {
+                    mode: BasebandMode::Calibration,
+                },
             ) => Step::TxSoftwareFrequencySettle,
             (
                 Step::TxSoftwareFrequencySettle,
@@ -618,40 +579,36 @@ impl PhyCalibrationTrackingTransition {
             ) if completion.enabled => Step::TxForceDigitalGain,
             (
                 Step::TxForceDigitalGain,
-                PhyCalibrationTrackingCompletion::ForcedDigitalGainSet { enabled: true },
+                PhyCalibrationTrackingCompletion::ForcedDigitalGainSet {
+                    gain: PhyForcedDigitalGain::Enabled,
+                },
             ) => Step::TxClearPbus,
             (
                 Step::TxReleaseDigitalGain,
-                PhyCalibrationTrackingCompletion::ForcedDigitalGainSet { enabled: false },
+                PhyCalibrationTrackingCompletion::ForcedDigitalGainSet {
+                    gain: PhyForcedDigitalGain::Disabled,
+                },
             ) => Step::TxReleaseTxRxOff,
             (
                 Step::TxClearPbus,
                 PhyCalibrationTrackingCompletion::PbusClearCompleted(completion),
             ) => match completion.outcome {
                 crate::analog::pbus::PhyPbusClearOutcome::Cleared => Step::TxDisableBaseband,
-                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut(transaction) => {
-                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut(
-                        transaction,
-                    ));
+                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut => {
+                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut);
                     Step::TxReleaseDigitalGain
                 }
             },
             (
                 Step::TxConfigureBasebandZero,
                 PhyCalibrationTrackingCompletion::BasebandChannelConfigured { cbw: 0 },
-            ) => {
-                if self.request.clients.wifi() || self.request.clients.bluetooth_ieee802154() {
-                    Step::TxCalibrateTxDcPwdet
-                } else {
-                    Step::TxRestoreBaseband
-                }
-            }
+            ) => Step::TxCalibrateTxDcPwdet,
             (
                 Step::TxCalibrateTxDcPwdet,
                 PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(completion),
-            ) if completion.class == self.active_class => match completion.result {
+            ) => match completion.result {
                 Ok(outcome) => {
-                    self.tx_dc_pwdet[self.active_class.selector() as usize] = Some(outcome);
+                    self.tx_dc_pwdet = Some(outcome);
                     Step::TxPublishTxGain
                 }
                 Err(failure) => {
@@ -662,23 +619,17 @@ impl PhyCalibrationTrackingTransition {
             (
                 Step::TxPublishTxGain,
                 PhyCalibrationTrackingCompletion::TxGainPublished(completion),
-            ) if completion.class == self.active_class
-                && completion.channel
-                    == match self.active_class {
-                        PhyCalibrationTrackClass::Wifi => Some(self.parameters.current_channel),
-                        PhyCalibrationTrackClass::BluetoothIeee802154 => None,
-                    } =>
-            {
+            ) if completion.channel == self.parameters.current_channel => {
                 if completion.published {
                     Step::TxReassertTxRxOff
                 } else {
-                    self.after_tx_gain()
+                    Step::TxRestoreBaseband
                 }
             }
             (
                 Step::TxReassertTxRxOff,
                 PhyCalibrationTrackingCompletion::ForceTxRxCompleted(completion),
-            ) if completion.enabled => self.after_tx_gain(),
+            ) if completion.enabled => Step::TxRestoreBaseband,
             (
                 Step::TxRestoreBaseband,
                 PhyCalibrationTrackingCompletion::BasebandChannelConfigured { cbw },
@@ -692,7 +643,9 @@ impl PhyCalibrationTrackingTransition {
             ) if !completion.enabled => Step::TxEnableHardwareFrequency,
             (
                 Step::TxEnableHardwareFrequency,
-                PhyCalibrationTrackingCompletion::HardwareFrequencyControlSet { enabled: true },
+                PhyCalibrationTrackingCompletion::HardwareFrequencyControlSet {
+                    mode: BasebandMode::Idle,
+                },
             ) => {
                 self.transmit_updated = self.failure.is_none();
                 Step::RestoreTxGainCompensation
@@ -719,28 +672,26 @@ impl PhyCalibrationTrackingTransition {
         Ok(())
     }
 
-    /// Lower the selected force/release action into both register and timer
-    /// phases of complete `phy_force_txrx_off`.
+    /// Lower the selected force/release action into its whole
+    /// `phy_force_txrx_off`.
     pub fn begin_force_txrx(
         &self,
     ) -> Result<PhyCalibrationForceTxRxTransition, PhyCalibrationTrackingChildError> {
         PhyCalibrationForceTxRxTransition::lower(self.action())
     }
 
-    /// Lower either selected PBus-clear action into the existing complete
-    /// cold-path hardware/timer binding graph.
+    /// Lower either selected PBUS-clear action into its whole clear.
     pub fn begin_pbus_clear(
         &self,
     ) -> Result<PhyCalibrationPbusClearTransition, PhyCalibrationTrackingChildError> {
         PhyCalibrationPbusClearTransition::lower(self.action())
     }
 
-    /// Lower the selected common calibration step into the existing complete
-    /// RFPLL/MMIO/PHY-I2C DCODE graph.
+    /// Lower the selected common calibration step into its whole D-code.
     pub fn begin_dcode(
         &self,
     ) -> Result<PhyCalibrationDcodeTransition, PhyCalibrationTrackingChildError> {
-        PhyCalibrationDcodeTransition::lower(self.action(), self.parameters.crystal_selector)
+        PhyCalibrationDcodeTransition::lower(self.action())
     }
 
     /// Lower the selected common refresh into complete RX-DC calibration and
@@ -768,43 +719,25 @@ impl PhyCalibrationTrackingTransition {
         PhyCalibrationChannelTransition::lower(self.action(), parameters)
     }
 
-    /// Select the exact Wi-Fi or shared Bluetooth/IEEE 802.15.4 form of the
-    /// complete `phy_txdc_cal_pwdet_init` hardware graph.
+    /// The Wi-Fi form of the complete `phy_txdc_cal_pwdet_init` hardware
+    /// graph.
     pub fn begin_tx_dc_pwdet(
         &self,
         wifi_parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
-        bluetooth_ieee802154: crate::calibration::bluetooth::PhyBluetoothTxDcPwdetTransition,
     ) -> Result<PhyCalibrationTxDcPwdetTransition, PhyCalibrationTrackingChildError> {
-        PhyCalibrationTxDcPwdetTransition::lower(
-            self.action(),
-            wifi_parameters,
-            bluetooth_ieee802154,
-        )
+        PhyCalibrationTxDcPwdetTransition::lower(self.action(), wifi_parameters)
     }
 
-    /// Capture the exact Wi-Fi or shared Bluetooth/IEEE 802.15.4 gain image
-    /// from live calibration state and the pending TXDC result.
+    /// Capture the Wi-Fi gain image from live calibration state and the
+    /// pending TXDC result.
     pub fn begin_tx_gain_publication(
         &self,
         state: &crate::state::PhyState,
     ) -> Result<PhyCalibrationTxGainBinding, PhyCalibrationTrackingChildError> {
-        let Some(tx_dc_pwdet) = self.tx_dc_pwdet[self.active_class.selector() as usize] else {
+        let Some(tx_dc_pwdet) = self.tx_dc_pwdet else {
             return Err(PhyCalibrationTrackingChildError::IncompleteChildOutcome);
         };
         PhyCalibrationTxGainBinding::lower(self.action(), state, tx_dc_pwdet)
-    }
-
-    /// Continue after one class's gain child: the next class, or baseband
-    /// restoration.
-    fn after_tx_gain(&mut self) -> Step {
-        if self.active_class == PhyCalibrationTrackClass::Wifi
-            && self.request.clients.bluetooth_ieee802154()
-        {
-            self.active_class = PhyCalibrationTrackClass::BluetoothIeee802154;
-            Step::TxCalibrateTxDcPwdet
-        } else {
-            Step::TxRestoreBaseband
-        }
     }
 
     const fn first_transmit_step(self) -> Step {
@@ -818,7 +751,6 @@ impl PhyCalibrationTrackingTransition {
     const fn outcome(self) -> PhyCalibrationTrackingOutcome {
         let current = self.parameters.current_temperature;
         PhyCalibrationTrackingOutcome {
-            clients: self.request.clients,
             threshold: self.threshold,
             common_reference_temperature: if self.common_updated {
                 current
@@ -848,12 +780,7 @@ impl PhyCalibrationTrackingTransition {
                 None
             },
             wifi_tx_dc_pwdet: if self.transmit_updated {
-                self.tx_dc_pwdet[0]
-            } else {
-                None
-            },
-            bluetooth_ieee802154_tx_dc_pwdet: if self.transmit_updated {
-                self.tx_dc_pwdet[1]
+                self.tx_dc_pwdet
             } else {
                 None
             },
@@ -867,29 +794,28 @@ pub enum PhyCalibrationTrackingChildError {
     IncompleteChildOutcome,
 }
 
-/// Non-cloneable calibration-child owner for complete `phy_force_txrx_off`.
+/// Non-cloneable calibration-child owner for one whole `phy_force_txrx_off`.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationForceTxRxTransition {
     enabled: bool,
-    child: crate::analog::pbus::PhyForceTxRxTransition,
 }
 
-/// Non-cloneable calibration-child owner for complete bounded PBus clear.
+/// Non-cloneable calibration-child owner for one whole PBUS clear.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationPbusClearTransition {
-    child: crate::analog::pbus::PhyPbusClearTransition,
+    _owned: (),
 }
 
-/// Non-cloneable calibration-child owner for complete DCODE calibration.
+/// Non-cloneable calibration-child owner for one whole D-code.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationDcodeTransition {
-    child: crate::analog::dcode::PhyDcodeTransition,
+    _owned: (),
 }
 
 /// Non-cloneable calibration-child owner for complete RX-gain recalibration.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationRxGainTransition {
-    child: crate::rx::gain::RxProgram,
+    parameters: crate::rx::gain::PhyRxGainInitParameters,
 }
 
 /// Non-cloneable calibration-child owner for complete channel restoration.
@@ -898,28 +824,17 @@ pub struct PhyCalibrationChannelTransition {
     child: crate::channel::PhyChipChannelTransition,
 }
 
-#[derive(Debug, Eq, PartialEq)]
-enum PhyCalibrationTxDcPwdetChild {
-    Wifi(crate::tx::dc_power_detector::PhyTxDcPwdetTransition),
-    BluetoothIeee802154(crate::calibration::bluetooth::PhyBluetoothTxDcPwdetTransition),
-}
-
-/// Non-cloneable owner of the selected complete class TXDC/PWDET graph.
+/// Non-cloneable calibration-child owner for one whole Wi-Fi TX DC through
+/// the power detector.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTxDcPwdetTransition {
-    class: PhyCalibrationTrackClass,
-    child: PhyCalibrationTxDcPwdetChild,
+    parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
 }
 
 #[derive(Debug, Eq, PartialEq)]
-enum PhyCalibrationTxGainPublication {
-    Wifi {
-        channel: u16,
-        image: Option<crate::channel::PhyWifiTxGainImage>,
-    },
-    BluetoothIeee802154 {
-        image: crate::calibration::bluetooth::PhyBluetoothTxGainImage,
-    },
+struct PhyCalibrationTxGainPublication {
+    channel: u16,
+    image: Option<crate::channel::PhyWifiTxGainImage>,
 }
 
 /// Non-cloneable owner of the selected direct gain-memory publication edge.
@@ -938,143 +853,65 @@ impl PhyCalibrationTxGainBinding {
         state: &crate::state::PhyState,
         tx_dc_pwdet: crate::tx::dc_power_detector::PhyTxDcPwdetOutcome,
     ) -> Result<Self, PhyCalibrationTrackingChildError> {
-        let publication = match parent_action {
-            PhyCalibrationTrackingAction::PublishWifiTxGain { channel } => {
-                PhyCalibrationTxGainPublication::Wifi {
-                    channel,
-                    image: state.wifi_calibration_gain_image(channel, tx_dc_pwdet),
-                }
-            }
-            PhyCalibrationTrackingAction::PublishBluetoothIeee802154TxGain => {
-                PhyCalibrationTxGainPublication::BluetoothIeee802154 {
-                    image: state.bluetooth_ieee802154_calibration_gain_image(tx_dc_pwdet),
-                }
-            }
-            _ => return Err(PhyCalibrationTrackingChildError::UnsupportedAction),
+        let PhyCalibrationTrackingAction::PublishWifiTxGain { channel } = parent_action else {
+            return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
+        };
+        let publication = PhyCalibrationTxGainPublication {
+            channel,
+            image: state.wifi_calibration_gain_image(channel, tx_dc_pwdet),
         };
         Ok(Self { publication })
     }
 
     #[cfg(test)]
     pub const fn action(&self) -> PhyCalibrationTrackingAction {
-        match self.publication {
-            PhyCalibrationTxGainPublication::Wifi { channel, .. } => {
-                PhyCalibrationTrackingAction::PublishWifiTxGain { channel }
-            }
-            PhyCalibrationTxGainPublication::BluetoothIeee802154 { .. } => {
-                PhyCalibrationTrackingAction::PublishBluetoothIeee802154TxGain
-            }
+        PhyCalibrationTrackingAction::PublishWifiTxGain {
+            channel: self.publication.channel,
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     ) -> PhyCalibrationTrackingCompletion {
-        let completion = match &self.publication {
-            PhyCalibrationTxGainPublication::Wifi { channel, image } => {
-                if let Some(image) = image {
-                    crate::hardware::publish_phy_tx_gain_memory(registers, false, image);
-                }
-                PhyCalibrationTxGainCompletion {
-                    class: PhyCalibrationTrackClass::Wifi,
-                    channel: Some(*channel),
-                    published: image.is_some(),
-                }
-            }
-            PhyCalibrationTxGainPublication::BluetoothIeee802154 { image } => {
-                crate::hardware::publish_bluetooth_tx_gain_memory(registers, image);
-                PhyCalibrationTxGainCompletion {
-                    class: PhyCalibrationTrackClass::BluetoothIeee802154,
-                    channel: None,
-                    published: true,
-                }
-            }
+        let PhyCalibrationTxGainPublication { channel, image } = &self.publication;
+        if let Some(image) = image {
+            crate::hardware::publish_phy_tx_gain_memory(registers, false, image);
+        }
+        let completion = PhyCalibrationTxGainCompletion {
+            channel: *channel,
+            published: image.is_some(),
         };
         PhyCalibrationTrackingCompletion::TxGainPublished(completion)
     }
 }
 
 impl PhyCalibrationTxDcPwdetTransition {
-    #[cfg(target_arch = "riscv32")]
-    pub(crate) fn transition_mut(
-        &mut self,
-    ) -> &mut crate::tx::dc_power_detector::PhyTxDcPwdetTransition {
-        match &mut self.child {
-            PhyCalibrationTxDcPwdetChild::Wifi(child) => child,
-            PhyCalibrationTxDcPwdetChild::BluetoothIeee802154(child) => child.transition_mut(),
-        }
-    }
-
     fn lower(
         parent_action: PhyCalibrationTrackingAction,
         wifi_parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
-        bluetooth_ieee802154: crate::calibration::bluetooth::PhyBluetoothTxDcPwdetTransition,
     ) -> Result<Self, PhyCalibrationTrackingChildError> {
-        let PhyCalibrationTrackingAction::CalibrateTxDcPwdet { class } = parent_action else {
+        let PhyCalibrationTrackingAction::CalibrateTxDcPwdet = parent_action else {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         };
-        let child = match class {
-            PhyCalibrationTrackClass::Wifi => PhyCalibrationTxDcPwdetChild::Wifi(
-                crate::tx::dc_power_detector::PhyTxDcPwdetTransition::new(wifi_parameters),
-            ),
-            PhyCalibrationTrackClass::BluetoothIeee802154 => {
-                PhyCalibrationTxDcPwdetChild::BluetoothIeee802154(bluetooth_ieee802154)
-            }
-        };
-        Ok(Self { class, child })
+        Ok(Self {
+            parameters: wifi_parameters,
+        })
     }
 
-    #[cfg(test)]
-    pub const fn class(&self) -> PhyCalibrationTrackClass {
-        self.class
+    /// The parameters its procedure runs with.
+    pub(crate) const fn parameters(&self) -> crate::tx::dc_power_detector::PhyTxDcPwdetParameters {
+        self.parameters
     }
 
-    pub const fn action(&self) -> crate::tx::dc_power_detector::PhyTxDcPwdetAction {
-        match &self.child {
-            PhyCalibrationTxDcPwdetChild::Wifi(child) => child.action(),
-            PhyCalibrationTxDcPwdetChild::BluetoothIeee802154(child) => child.action(),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn advance(
-        &mut self,
-        completion: crate::tx::dc_power_detector::PhyTxDcPwdetCompletion,
-    ) -> Result<(), crate::tx::dc_power_detector::PhyTxDcPwdetTransitionError> {
-        match &mut self.child {
-            PhyCalibrationTxDcPwdetChild::Wifi(child) => child.advance(completion),
-            PhyCalibrationTxDcPwdetChild::BluetoothIeee802154(child) => child.advance(completion),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding,
-        crate::tx::dc_power_detector::PhyTxDcPwdetExternalBindingError,
-    > {
-        crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding::lower(self.action())
-    }
-
-    #[expect(
-        clippy::result_large_err,
-        reason = "the pending variant must return the allocation-free bounded calibration owner"
-    )]
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let result = match self.action() {
-            crate::tx::dc_power_detector::PhyTxDcPwdetAction::Complete(outcome) => Ok(outcome),
-            crate::tx::dc_power_detector::PhyTxDcPwdetAction::Failed(failure) => Err(failure),
-            _ => return Err(self),
-        };
-        Ok(PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(
-            PhyCalibrationTxDcPwdetCompletion {
-                class: self.class,
-                result,
-            },
-        ))
+    /// The procedure's answer as the step's completion.
+    pub(crate) fn complete(
+        self,
+        result: Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>,
+    ) -> PhyCalibrationTrackingCompletion {
+        PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(PhyCalibrationTxDcPwdetCompletion {
+            result,
+        })
     }
 }
 
@@ -1141,85 +978,80 @@ impl PhyCalibrationChannelTransition {
 }
 
 impl PhyCalibrationRxGainTransition {
-    pub(crate) fn transition_mut(&mut self) -> &mut crate::rx::gain::RxProgram {
-        &mut self.child
-    }
-
-    fn lower(
+    pub(crate) fn lower(
         parent_action: PhyCalibrationTrackingAction,
         parameters: crate::rx::gain::PhyRxGainInitParameters,
     ) -> Result<Self, PhyCalibrationTrackingChildError> {
         if parent_action != PhyCalibrationTrackingAction::RecalibrateRxGain {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         }
-        Ok(Self {
-            child: crate::rx::gain::RxProgram::new(parameters),
-        })
+        Ok(Self { parameters })
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "the pending variant must return the non-allocating linear table owner"
-    )]
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let result = match self.child.terminal() {
-            Some(result) => result,
-            None => return Err(self),
-        };
-        Ok(PhyCalibrationTrackingCompletion::RxGainRecalibrated(
-            PhyCalibrationRxGainCompletion { result },
-        ))
+    /// The RX gain, whole, and its proof. Its tables are built beside the
+    /// state's and published into it after `Ok`; a wait that runs out is
+    /// written to the state's record.
+    pub(crate) fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+        R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+        O: FnMut(crate::tracking::observation::Operation, crate::tracking::observation::Event),
+    >(
+        self,
+        counter: &K,
+        registers: &mut R,
+        state: &mut crate::state::PhyState,
+        observe: O,
+    ) -> PhyCalibrationTrackingCompletion {
+        // COPY: the new tables are built beside the confirmed ones, which
+        // stay the state's until the new ones are whole; 96 bytes on this
+        // frame.
+        let mut tables = state.rx_gain_tables();
+        let result = crate::rx::gain::rx_gain::<D, K, R, O>(
+            counter,
+            registers,
+            &self.parameters,
+            &mut tables,
+            state.record_mut(),
+            observe,
+        );
+        if let Ok(crate::rx::gain::PhyRxGainInitOutcome { dc: Some(_), .. }) = result {
+            state.publish_rx_gain_tables(&tables);
+        }
+        PhyCalibrationTrackingCompletion::RxGainRecalibrated(PhyCalibrationRxGainCompletion {
+            result,
+        })
     }
 }
 
 impl PhyCalibrationDcodeTransition {
-    pub(crate) fn transition_mut(&mut self) -> &mut crate::analog::dcode::PhyDcodeTransition {
-        &mut self.child
-    }
     fn lower(
         parent_action: PhyCalibrationTrackingAction,
-        crystal_selector: u8,
     ) -> Result<Self, PhyCalibrationTrackingChildError> {
         if parent_action != PhyCalibrationTrackingAction::CalibrateDcode {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         }
-        Ok(Self {
-            child: crate::analog::dcode::PhyDcodeTransition::new(
-                crate::analog::dcode::PhyDcodeParameters { crystal_selector },
-            ),
-        })
+        Ok(Self { _owned: () })
     }
 
-    pub const fn action(&self) -> crate::analog::dcode::PhyDcodeAction {
-        self.child.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::analog::dcode::PhyDcodeCompletion,
-    ) -> Result<(), crate::analog::dcode::PhyDcodeTransitionError> {
-        self.child.advance(completion)
-    }
-
-    #[cfg(test)]
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::analog::dcode::PhyDcodeExternalBinding,
-        crate::analog::dcode::PhyDcodeBindingError,
-    > {
-        crate::analog::dcode::PhyDcodeExternalBinding::lower(self.action())
-    }
-
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let result = match self.child.action() {
-            crate::analog::dcode::PhyDcodeAction::Complete(outcome) => Ok(outcome),
-            crate::analog::dcode::PhyDcodeAction::Failed(failure) => Err(failure),
-            _ => return Err(self),
-        };
-        Ok(PhyCalibrationTrackingCompletion::DcodeCompleted(
-            PhyCalibrationDcodeCompletion { result },
-        ))
+    /// The D-code, whole, and its proof; a wait that runs out is written to
+    /// `record`.
+    pub fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    >(
+        self,
+        counter: &K,
+        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+        record: &mut crate::record::PhyRecord,
+    ) -> PhyCalibrationTrackingCompletion {
+        let result = crate::analog::dcode::dcode::<D, _>(
+            counter,
+            registers,
+            record,
+            crate::record::WaitSite::TrackingDcode,
+        );
+        PhyCalibrationTrackingCompletion::DcodeCompleted(PhyCalibrationDcodeCompletion { result })
     }
 }
 
@@ -1230,53 +1062,30 @@ impl PhyCalibrationPbusClearTransition {
         if parent_action != PhyCalibrationTrackingAction::ClearPbus {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         }
-        Ok(Self {
-            child: crate::analog::pbus::PhyPbusClearTransition::new(),
+        Ok(Self { _owned: () })
+    }
+
+    /// The clear, whole, and its proof; a force test that runs out is
+    /// written to `record`.
+    pub fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    >(
+        self,
+        counter: &K,
+        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+        record: &mut crate::record::PhyRecord,
+    ) -> PhyCalibrationTrackingCompletion {
+        let outcome =
+            crate::analog::pbus::PhyPbusClearOutcome::of(crate::analog::pbus::pbus_clear::<D, _>(
+                counter,
+                registers,
+                record,
+                crate::record::WaitSite::TrackingPbusClear,
+            ));
+        PhyCalibrationTrackingCompletion::PbusClearCompleted(PhyCalibrationPbusClearCompletion {
+            outcome,
         })
-    }
-
-    pub const fn action(&self) -> crate::analog::pbus::PhyPbusClearAction {
-        self.child.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::analog::pbus::PhyPbusClearCompletion,
-    ) -> Result<(), crate::analog::pbus::PhyPbusClearTransitionError> {
-        self.child.advance(completion)
-    }
-
-    #[cfg(test)]
-    pub fn advance_external(
-        &mut self,
-        completion: crate::analog::i2c::PhyRfInitPrefixCompletion,
-    ) -> Result<(), crate::analog::pbus::PhyPbusClearTransitionError> {
-        let crate::analog::i2c::PhyRfInitPrefixCompletion::PbusClear(completion) = completion
-        else {
-            return Err(crate::analog::pbus::PhyPbusClearTransitionError::WrongCompletion);
-        };
-        self.advance(completion)
-    }
-
-    #[cfg(test)]
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::calibration::cold::PhyColdExternalBinding,
-        crate::calibration::cold::PhyColdLoweringError,
-    > {
-        crate::calibration::cold::PhyColdExternalBinding::lower(
-            crate::analog::i2c::PhyRfInitPrefixAction::PbusClear(self.action()),
-        )
-    }
-
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let crate::analog::pbus::PhyPbusClearAction::Complete(outcome) = self.child.action() else {
-            return Err(self);
-        };
-        Ok(PhyCalibrationTrackingCompletion::PbusClearCompleted(
-            PhyCalibrationPbusClearCompletion { outcome },
-        ))
     }
 }
 
@@ -1287,10 +1096,7 @@ impl PhyCalibrationForceTxRxTransition {
         let PhyCalibrationTrackingAction::ForceTxRxOff { enabled } = parent_action else {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         };
-        Ok(Self {
-            enabled,
-            child: crate::analog::pbus::PhyForceTxRxTransition::new(enabled),
-        })
+        Ok(Self { enabled })
     }
 
     #[cfg(test)]
@@ -1300,34 +1106,24 @@ impl PhyCalibrationForceTxRxTransition {
         }
     }
 
-    pub const fn action(&self) -> crate::analog::pbus::PhyForceTxRxAction {
-        self.child.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::analog::pbus::PhyForceTxRxCompletion,
-    ) -> Result<(), crate::analog::pbus::PhyForceTxRxTransitionError> {
-        self.child.advance(completion)
-    }
-
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::analog::pbus::PhyForceTxRxExternalBinding,
-        crate::analog::pbus::PhyForceTxRxBindingError,
-    > {
-        crate::analog::pbus::PhyForceTxRxExternalBinding::lower(self.action())
-    }
-
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let crate::analog::pbus::PhyForceTxRxAction::Complete { enabled } = self.child.action()
-        else {
-            return Err(self);
+    /// The force (`enabled`) or the release, whole, and its proof.
+    pub fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    >(
+        self,
+        counter: &K,
+        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    ) -> PhyCalibrationTrackingCompletion {
+        let force = if self.enabled {
+            crate::analog::pbus::ForceTxRx::Hold
+        } else {
+            crate::analog::pbus::ForceTxRx::Release
         };
-        Ok(PhyCalibrationTrackingCompletion::ForceTxRxCompleted(
-            PhyCalibrationForceTxRxCompletion { enabled },
-        ))
+        crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
+        PhyCalibrationTrackingCompletion::ForceTxRxCompleted(PhyCalibrationForceTxRxCompletion {
+            enabled: self.enabled,
+        })
     }
 }
 
@@ -1338,8 +1134,8 @@ pub enum PhyCalibrationTrackingBindingError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RegisterAction {
-    SetHardwareFrequencyControl { enabled: bool },
-    SetForcedDigitalGain { enabled: bool },
+    SetHardwareFrequencyControl { mode: BasebandMode },
+    SetForcedDigitalGain { gain: PhyForcedDigitalGain },
     ConfigureBasebandChannel { cbw: u8 },
     RestoreTxGainCompensation,
 }
@@ -1355,11 +1151,11 @@ impl PhyCalibrationTrackingRegisterBinding {
         action: PhyCalibrationTrackingAction,
     ) -> Result<Self, PhyCalibrationTrackingBindingError> {
         let action = match action {
-            PhyCalibrationTrackingAction::SetForcedDigitalGain { enabled } => {
-                RegisterAction::SetForcedDigitalGain { enabled }
+            PhyCalibrationTrackingAction::SetForcedDigitalGain { gain } => {
+                RegisterAction::SetForcedDigitalGain { gain }
             }
-            PhyCalibrationTrackingAction::SetHardwareFrequencyControl { enabled } => {
-                RegisterAction::SetHardwareFrequencyControl { enabled }
+            PhyCalibrationTrackingAction::SetHardwareFrequencyControl { mode } => {
+                RegisterAction::SetHardwareFrequencyControl { mode }
             }
             PhyCalibrationTrackingAction::ConfigureBasebandChannel { cbw } => {
                 RegisterAction::ConfigureBasebandChannel { cbw }
@@ -1375,11 +1171,11 @@ impl PhyCalibrationTrackingRegisterBinding {
     #[cfg(test)]
     pub const fn action(&self) -> PhyCalibrationTrackingAction {
         match self.action {
-            RegisterAction::SetForcedDigitalGain { enabled } => {
-                PhyCalibrationTrackingAction::SetForcedDigitalGain { enabled }
+            RegisterAction::SetForcedDigitalGain { gain } => {
+                PhyCalibrationTrackingAction::SetForcedDigitalGain { gain }
             }
-            RegisterAction::SetHardwareFrequencyControl { enabled } => {
-                PhyCalibrationTrackingAction::SetHardwareFrequencyControl { enabled }
+            RegisterAction::SetHardwareFrequencyControl { mode } => {
+                PhyCalibrationTrackingAction::SetHardwareFrequencyControl { mode }
             }
             RegisterAction::ConfigureBasebandChannel { cbw } => {
                 PhyCalibrationTrackingAction::ConfigureBasebandChannel { cbw }
@@ -1390,28 +1186,20 @@ impl PhyCalibrationTrackingRegisterBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     ) -> PhyCalibrationTrackingCompletion {
         match self.action {
-            RegisterAction::SetForcedDigitalGain { enabled } => {
+            RegisterAction::SetForcedDigitalGain { gain } => {
                 oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
-                    registers, enabled, -120, -120,
+                    registers, gain, -120, -120,
                 );
-                PhyCalibrationTrackingCompletion::ForcedDigitalGainSet { enabled }
+                PhyCalibrationTrackingCompletion::ForcedDigitalGainSet { gain }
             }
-            RegisterAction::SetHardwareFrequencyControl { enabled } => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-                    registers,
-                    if enabled {
-                        oer_chips_esp32s31_hal::radio::phy::frequency::BasebandMode::Idle
-                    } else {
-                        oer_chips_esp32s31_hal::radio::phy::frequency::BasebandMode::Calibration
-                    },
-                );
-                PhyCalibrationTrackingCompletion::HardwareFrequencyControlSet { enabled }
+            RegisterAction::SetHardwareFrequencyControl { mode } => {
+                oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(registers, mode);
+                PhyCalibrationTrackingCompletion::HardwareFrequencyControlSet { mode }
             }
             RegisterAction::ConfigureBasebandChannel { cbw } => {
                 oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
@@ -1457,7 +1245,6 @@ impl PhyCalibrationTrackingMacBasebandBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<R: oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess>(
         self,
         registers: &mut R,
@@ -1468,7 +1255,7 @@ impl PhyCalibrationTrackingMacBasebandBinding {
         } else {
             // The pinned phy_cal_param_track clears Wi-Fi enable after
             // DCODE (RX) or PBus clear (TX), before the measurement children.
-            oer_chips_esp32s31_hal::radio::phy::frequency::set_wifi_enabled(registers, false);
+            oer_chips_esp32s31_hal::radio::phy::frequency::disable_wifi(registers);
             PhyCalibrationTrackingCompletion::WifiBasebandDisabled
         }
     }

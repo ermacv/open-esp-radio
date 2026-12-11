@@ -9,15 +9,18 @@ recoveries the scheduler returns and reports each driver's confirmation.
 
 ## Requests and grants
 
-- Every lease is charged to one validated owner name (`Owner`). A checkout
-  registers its owner once with `cargo stand owner set NAME` (`owners.json`,
-  which commands read to name their owner); a request from an unregistered
+- Every lease is charged to one validated owner name (`Owner`, of
+  [`oer-tools-lab-records`](../records/README.md)). A checkout registers
+  its owner once with `cargo stand owner set NAME` (`owners.json`, which
+  commands read through `oer-tools-lab-client`'s `owner` to name their
+  owner); a request from an unregistered
   checkout without an explicit owner is refused. `cargo stand owner merge
   OLD NEW` moves an old owner name's balance and history to a registered
   one.
 - A request claims resources, each exclusively or shared: `board:<MAC>`,
   `router`, fixture keys, `hub-port:<LOCATION>:<PORT>`, `air`, frequency
-  ranges (`claims::spectrum`), or `stand`, which conflicts with everything.
+  ranges (the records' `claims::spectrum`), or `stand`, which conflicts
+  with everything.
   Holders whose claims do not conflict hold leases at once.
 - A request is granted once no holder and no waiting request served before
   it conflicts with it (`queue`): a maintenance request first, then the one
@@ -70,13 +73,18 @@ board is told at once. Maintenance never stops a lease already held.
 The directory is `open-esp-radio/arbiter` in the XDG state directory
 (`$XDG_STATE_HOME`, else `~/.local/state`), or `OER_STAND_ARBITER_DIR`
 ([`Arbiter`](src/store.rs)): it holds restrictions on the stand that must
-not be lost with a cache. Only the service writes it, except the owner
-registry. `cargo stand install` imports once what the file-locked arbiter
+not be lost with a cache. It lies in the file system its opener passes
+(`oer_tools_os_durable::FileSystem`): the service and the commands pass
+the host's, a test one in memory. Only the service writes it, except the
+owner registry. `cargo stand install` imports once what the file-locked arbiter
 kept in the cache directory before the service ([`import`](src/import.rs)):
 balances, maintenance, and each quarantined board as unavailable with
 unknown emission; it moves the history, the journal and the registry, and
 renames the old directory to `arbiter.before-lab-service`. A record it
 cannot read, or a lease still held there, refuses the import.
+
+The records these files hold are `oer-tools-lab-records`' (`journal`,
+`history`, `maintenance`, `readiness`); this crate reads and writes them.
 
 | File | Content |
 | --- | --- |
@@ -88,11 +96,32 @@ cannot read, or a lease still held there, refuses the import.
 
 The board journal reports board changes but never restores board state. Its
 only writer of a flash is `journal::Journal::record_flash`, called by the
-service's flash and for `cargo stand lease --flashed`; `Journal::record`
+service's flash and for `cargo stand lease --flashed`; `Journal::record_by`
 records every other change and refuses a flash. The board image store's
 receipts decide what a board currently carries. The JSON-lines files keep
-their newest 2000 records once they exceed 1 MiB; readers skip lines they
-cannot parse.
+their newest 2000 records once they exceed 1 MiB. A record is committed by
+its newline. In the board journal a write cut short leaves a torn tail,
+which its next append or trim cuts off and keeps beside the file as
+`<file>.torn-at-<offset>-<unix ms>`; the service reports each cut on its
+standard error. The board journal's appends are synced, under its lock
+`board.lock`. The history is written plainly by its one writer, the
+service: a line cut short is glued to the next record, and history views
+skip the line that does not parse. Its trim and an owner's rename rewrite
+it in place, so a kill during either can lose the history; it is
+telemetry. The newest flash is read strictly, a
+committed line that does not parse failing it.
+
+`service.json` and `owners.json` are written plainly, in place. A
+`service.json` cut short, by a kill or by a save refused midway while the
+service runs (a full disk), does not parse and refuses the service's next
+start, never read as a new state: removing it starts the service with no
+holders, balances, maintenance or readiness. An import cut short has not
+renamed the earlier arbiter's directory, and `cargo stand install` imports
+it again over the part. `owners.json` is written under `owners.lock`
+and read without it. A registry that does not parse is refused with its
+remedy: if a `cargo stand owner set` is running, run again; otherwise remove
+it and register each checkout again. It is the registry's only copy, so a
+cut one is never rewritten.
 
 ## Limitations
 

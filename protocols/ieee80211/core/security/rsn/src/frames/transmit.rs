@@ -1,34 +1,50 @@
 //! Bounded EAPOL transmission and typed handshake action encoding.
 
-use super::*;
+use super::{
+    Akm, EapolKeyFrame, Kck, KeyInformation, OwnedAssociationSecurityIes, OwnedRsnIe, Ptk,
+    RSN_GTK_LEN, RSN_MIC_LEN, RSN_TX_EAPOL_CAPACITY, RsnFrameError, RsnInterface,
+    RsnKeyConfirmationKey,
+};
 use crate::AkmKeys;
-use oer_portable_crypto::block::{Aes128Engine, BlockError};
-use oer_protocols_ieee80211_wire::eapol::{EapolEncodeError, EapolKeyBuffer, EapolKeyFields};
+use oer_portable_crypto::block::Aes128Engine;
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::eapol::{
+    EapolEncodeError, EapolKeyBuffer, EapolKeyFields, EapolKeyFixedFields, EapolProtocolVersion,
+};
+
+/// The Key Length field these EAPOL-Key frames carry: `RSN_GTK_LEN`
+/// octets (IEEE Std 802.11-2020, 12.7.2).
+const GTK_KEY_LENGTH: u16 = 16;
+const _: () = {
+    if GTK_KEY_LENGTH as usize != RSN_GTK_LEN {
+        panic!("the Key Length field names the GTK's length");
+    }
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RsnTxFrame<const N: usize = RSN_TX_EAPOL_CAPACITY> {
     interface: RsnInterface,
-    peer: [u8; 6],
-    retransmission: bool,
+    peer: Eui48,
+    pub(crate) retransmission: bool,
     packet: EapolKeyBuffer<N>,
 }
 
 impl<const N: usize> RsnTxFrame<N> {
     pub fn message1(
         akm: Akm,
-        peer: [u8; 6],
-        replay_counter: u64,
-        authenticator_nonce: [u8; 32],
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
     ) -> Result<Self, RsnFrameError> {
         Self::build(
             RsnInterface::AccessPoint,
             peer,
-            2,
+            EapolProtocolVersion::V2004,
             KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_pairwise(true)
                 .with_ack(true),
-            RSN_GTK_LEN as u16,
+            GTK_KEY_LENGTH,
             replay_counter,
             authenticator_nonce,
             [0; 8],
@@ -36,45 +52,86 @@ impl<const N: usize> RsnTxFrame<N> {
         )
     }
 
+    /// Message 1 of a nonce the caller proved nonzero. It cannot refuse:
+    /// a Message 1 carries no Key Data, and its room in `N` is checked when
+    /// `N` is chosen.
+    pub(crate) fn authenticator_message1(
+        akm: Akm,
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+    ) -> Self {
+        Self {
+            interface: RsnInterface::AccessPoint,
+            peer,
+            retransmission: false,
+            packet: EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
+                protocol_version: EapolProtocolVersion::V2004,
+                key_information: KeyInformation::EMPTY
+                    .with_descriptor_version(akm.key_descriptor_version())
+                    .with_pairwise(true)
+                    .with_ack(true),
+                key_length: GTK_KEY_LENGTH,
+                replay_counter,
+                nonce: authenticator_nonce,
+                key_rsc: [0; 8],
+            }),
+        }
+    }
+
     pub fn message2<const R: usize>(
         akm: Akm,
-        peer: [u8; 6],
-        replay_counter: u64,
-        supplicant_nonce: [u8; 32],
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+        supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
         rsn_ie: &OwnedRsnIe<R>,
     ) -> Result<Self, RsnFrameError> {
         let security_ies = OwnedAssociationSecurityIes::<R>::try_copy(rsn_ie, &[])?;
-        Self::message2_with_security_ies(akm, peer, replay_counter, supplicant_nonce, &security_ies)
-    }
-
-    pub fn message2_with_security_ies<const R: usize>(
-        akm: Akm,
-        peer: [u8; 6],
-        replay_counter: u64,
-        supplicant_nonce: [u8; 32],
-        security_ies: &OwnedAssociationSecurityIes<R>,
-    ) -> Result<Self, RsnFrameError> {
-        Self::build(
-            RsnInterface::Station,
+        Ok(Self::message2_with_security_ies(
+            akm,
             peer,
-            1,
-            KeyInformation::EMPTY
-                .with_descriptor_version(akm.key_descriptor_version())
-                .with_pairwise(true)
-                .with_mic(true),
-            0,
             replay_counter,
             supplicant_nonce,
-            [0; 8],
-            security_ies.as_bytes(),
+            &security_ies,
+        ))
+    }
+
+    /// Message 2 echoing the association's security IEs. It cannot refuse:
+    /// the IEs' bound is their type, and their room in `N` is checked when
+    /// `N` and `R` are chosen.
+    pub fn message2_with_security_ies<const R: usize>(
+        akm: Akm,
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+        supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+        security_ies: &OwnedAssociationSecurityIes<R>,
+    ) -> Self {
+        let (bytes, length) = security_ies.bounded();
+        Self::station(
+            EapolKeyBuffer::encode_with_bounded_key_data(
+                &EapolKeyFixedFields {
+                    protocol_version: EapolProtocolVersion::V2001,
+                    key_information: KeyInformation::EMPTY
+                        .with_descriptor_version(akm.key_descriptor_version())
+                        .with_pairwise(true)
+                        .with_mic(true),
+                    key_length: 0,
+                    replay_counter,
+                    nonce: supplicant_nonce,
+                    key_rsc: [0; 8],
+                },
+                bytes,
+                length,
+            ),
+            peer,
         )
     }
 
     pub fn message3(
         akm: Akm,
-        peer: [u8; 6],
-        replay_counter: u64,
-        authenticator_nonce: [u8; 32],
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
         key_rsc: [u8; 8],
         encrypted_key_data: &[u8],
     ) -> Result<Self, RsnFrameError> {
@@ -84,7 +141,7 @@ impl<const N: usize> RsnTxFrame<N> {
         Self::build(
             RsnInterface::AccessPoint,
             peer,
-            2,
+            EapolProtocolVersion::V2004,
             KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_pairwise(true)
@@ -93,7 +150,7 @@ impl<const N: usize> RsnTxFrame<N> {
                 .with_mic(true)
                 .with_secure(true)
                 .with_encrypted_key_data(true),
-            RSN_GTK_LEN as u16,
+            GTK_KEY_LENGTH,
             replay_counter,
             authenticator_nonce,
             key_rsc,
@@ -101,52 +158,68 @@ impl<const N: usize> RsnTxFrame<N> {
         )
     }
 
-    pub fn message4(akm: Akm, peer: [u8; 6], replay_counter: u64) -> Result<Self, RsnFrameError> {
-        Self::build(
-            RsnInterface::Station,
+    /// Message 4. It cannot refuse: it carries no Key Data.
+    pub fn message4(
+        akm: Akm,
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+    ) -> Self {
+        Self::station(
+            EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
+                protocol_version: EapolProtocolVersion::V2001,
+                key_information: KeyInformation::EMPTY
+                    .with_descriptor_version(akm.key_descriptor_version())
+                    .with_pairwise(true)
+                    .with_mic(true)
+                    .with_secure(true),
+                key_length: 0,
+                replay_counter,
+                nonce: oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
+                key_rsc: [0; 8],
+            }),
             peer,
-            1,
-            KeyInformation::EMPTY
-                .with_descriptor_version(akm.key_descriptor_version())
-                .with_pairwise(true)
-                .with_mic(true)
-                .with_secure(true),
-            0,
-            replay_counter,
-            [0; 32],
-            [0; 8],
-            &[],
         )
     }
 
-    /// Build the station response to one connected-state Group Message 1.
+    /// The station's response to one connected-state Group Message 1. It
+    /// cannot refuse: it carries no Key Data.
     pub fn group_message2(
         akm: Akm,
-        peer: [u8; 6],
-        replay_counter: u64,
-    ) -> Result<Self, RsnFrameError> {
-        Self::build(
-            RsnInterface::Station,
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+    ) -> Self {
+        Self::station(
+            EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
+                protocol_version: EapolProtocolVersion::V2001,
+                key_information: KeyInformation::EMPTY
+                    .with_descriptor_version(akm.key_descriptor_version())
+                    .with_mic(true)
+                    .with_secure(true),
+                key_length: 0,
+                replay_counter,
+                nonce: oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
+                key_rsc: [0; 8],
+            }),
             peer,
-            1,
-            KeyInformation::EMPTY
-                .with_descriptor_version(akm.key_descriptor_version())
-                .with_mic(true)
-                .with_secure(true),
-            0,
-            replay_counter,
-            [0; 32],
-            [0; 8],
-            &[],
         )
+    }
+
+    /// A station's frame of `packet` to `peer`.
+    const fn station(packet: EapolKeyBuffer<N>, peer: Eui48) -> Self {
+        Self {
+            interface: RsnInterface::Station,
+            peer,
+            retransmission: false,
+            packet,
+        }
     }
 
     /// Build an authenticator Group Message 1 for protocol tests and the
     /// future AP authenticator. The caller supplies RFC3394-wrapped GTK data.
     pub fn group_message1(
         akm: Akm,
-        peer: [u8; 6],
-        replay_counter: u64,
+        peer: Eui48,
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
         key_rsc: [u8; 8],
         encrypted_key_data: &[u8],
     ) -> Result<Self, RsnFrameError> {
@@ -156,43 +229,48 @@ impl<const N: usize> RsnTxFrame<N> {
         Self::build(
             RsnInterface::AccessPoint,
             peer,
-            2,
+            EapolProtocolVersion::V2004,
             KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_ack(true)
                 .with_mic(true)
                 .with_secure(true)
                 .with_encrypted_key_data(true),
-            RSN_GTK_LEN as u16,
+            GTK_KEY_LENGTH,
             replay_counter,
-            [0; 32],
+            oer_protocols_ieee80211_wire::eapol::Nonce::ZERO,
             key_rsc,
             encrypted_key_data,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )]
     fn build(
         interface: RsnInterface,
-        peer: [u8; 6],
-        protocol_version: u8,
+        peer: Eui48,
+        protocol_version: EapolProtocolVersion,
         key_info: KeyInformation,
         key_length: u16,
-        replay_counter: u64,
-        nonce: [u8; 32],
+        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+        nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
         key_rsc: [u8; 8],
         key_data: &[u8],
     ) -> Result<Self, RsnFrameError> {
-        if key_info.pairwise() && key_info.ack() && nonce.iter().all(|byte| *byte == 0) {
+        if key_info.pairwise() && key_info.ack() && nonce.is_zero() {
             return Err(RsnFrameError::ZeroNonce);
         }
         let packet = EapolKeyBuffer::encode(&EapolKeyFields {
-            protocol_version,
-            key_information: key_info,
-            key_length,
-            replay_counter,
-            nonce,
-            key_rsc,
+            fixed: EapolKeyFixedFields {
+                protocol_version,
+                key_information: key_info,
+                key_length,
+                replay_counter,
+                nonce,
+                key_rsc,
+            },
             key_data,
         })
         .map_err(|error| match error {
@@ -212,8 +290,8 @@ impl<const N: usize> RsnTxFrame<N> {
         self.interface
     }
 
-    pub const fn peer(&self) -> &[u8; 6] {
-        &self.peer
+    pub const fn peer(&self) -> Eui48 {
+        self.peer
     }
 
     /// Semantic retry classification supplied by the WPA state transition.
@@ -241,7 +319,7 @@ impl<const N: usize> RsnTxFrame<N> {
         mut self,
         ptk: &Ptk,
         engine: &mut E,
-    ) -> Result<Self, BlockError> {
+    ) -> Result<Self, E::Stop> {
         self.authenticate_with_kck(ptk.akm(), ptk.kck(), engine)?;
         Ok(self)
     }
@@ -250,21 +328,20 @@ impl<const N: usize> RsnTxFrame<N> {
         mut self,
         key: &RsnKeyConfirmationKey,
         engine: &mut E,
-    ) -> Result<Self, BlockError> {
-        self.authenticate_with_kck(key.akm(), key.as_bytes(), engine)?;
+    ) -> Result<Self, E::Stop> {
+        self.authenticate_with_kck(key.akm(), key.kck(), engine)?;
         Ok(self)
     }
 
     fn authenticate_with_kck<E: Aes128Engine>(
         &mut self,
         akm: Akm,
-        kck: &[u8; RSN_KCK_LEN],
+        kck: &Kck,
         engine: &mut E,
-    ) -> Result<(), BlockError> {
+    ) -> Result<(), E::Stop> {
         self.set_mic(&[0; RSN_MIC_LEN]);
-        let mut mac = akm.mic(kck, engine)?;
-        mac.update(self.as_bytes())?;
-        self.set_mic(&mac.finalize()?);
+        let mic = akm.mic(kck, engine, [self.as_bytes()])?;
+        self.set_mic(&mic);
         Ok(())
     }
 
@@ -276,59 +353,6 @@ impl<const N: usize> RsnTxFrame<N> {
     fn set_mic(&mut self, mic: &[u8; RSN_MIC_LEN]) {
         self.packet.set_mic(mic);
     }
-}
-
-pub fn build_sta_action_frame<const N: usize, const R: usize>(
-    state: &RsnStaState,
-    transmit: RsnTransmit,
-    security_ies: &OwnedAssociationSecurityIes<R>,
-) -> Result<RsnTxFrame<N>, RsnFrameError> {
-    let mut frame = match transmit.message {
-        RsnTxMessage::PairwiseMessage2 => RsnTxFrame::message2_with_security_ies(
-            state.akm(),
-            *state.peer(),
-            transmit.replay_counter,
-            *state.supplicant_nonce(),
-            security_ies,
-        ),
-        RsnTxMessage::PairwiseMessage4 => {
-            RsnTxFrame::message4(state.akm(), *state.peer(), transmit.replay_counter)
-        }
-        RsnTxMessage::PairwiseMessage1 | RsnTxMessage::PairwiseMessage3 => {
-            Err(RsnFrameError::UnexpectedTransmitAction)
-        }
-    }?;
-    frame.retransmission = transmit.retransmission;
-    Ok(frame)
-}
-
-pub fn build_ap_action_frame<const N: usize>(
-    state: &RsnApState,
-    transmit: RsnTransmit,
-    key_rsc: [u8; 8],
-    encrypted_key_data: &[u8],
-) -> Result<RsnTxFrame<N>, RsnFrameError> {
-    let mut frame = match transmit.message {
-        RsnTxMessage::PairwiseMessage1 => RsnTxFrame::message1(
-            state.akm(),
-            *state.peer(),
-            transmit.replay_counter,
-            *state.authenticator_nonce(),
-        ),
-        RsnTxMessage::PairwiseMessage3 => RsnTxFrame::message3(
-            state.akm(),
-            *state.peer(),
-            transmit.replay_counter,
-            *state.authenticator_nonce(),
-            key_rsc,
-            encrypted_key_data,
-        ),
-        RsnTxMessage::PairwiseMessage2 | RsnTxMessage::PairwiseMessage4 => {
-            Err(RsnFrameError::UnexpectedTransmitAction)
-        }
-    }?;
-    frame.retransmission = transmit.retransmission;
-    Ok(frame)
 }
 
 #[cfg(test)]

@@ -3,12 +3,15 @@
 //! points give.
 
 use super::*;
-use crate::{Configuration, DhcpDrop, DhcpState, Ipv4, LeaseFault};
+use crate::{AddressState, Configuration, DhcpDrop, DhcpState, Ipv4, LeaseFault};
 use oer_portable_wire::Writer;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_port::Class;
+use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::{
-    self as wire, DhcpMessage, Fixed, Flags, MessageType, Op, option,
+    self as wire, DhcpMessage, Fixed, Flags, HardwareType, MessageType, Op, OptionCode,
 };
+use oer_protocols_network_wire::ip::IpProtocol;
 
 const SERVER: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
 const SERVER_IP: [u8; 4] = [192, 0, 2, 254];
@@ -17,13 +20,12 @@ const DNS: [u8; 4] = [1, 1, 1, 1];
 const SEED: u64 = 0x5EED;
 
 fn dhcp_interface() -> Interface {
-    Interface::dhcp(LOCAL, 1500, SEED).unwrap()
+    Interface::dhcp(Eui48::new(LOCAL), 1500, SEED).unwrap()
 }
 
 macro_rules! leasing {
     ($test:expr) => {{
-        brand!(Net);
-        run::<Net>(dhcp_interface(), $test);
+        run(dhcp_interface(), $test);
     }};
 }
 
@@ -43,31 +45,30 @@ struct Sent {
 impl Sent {
     fn parse(frame: &[u8]) -> Option<Self> {
         let (ethernet, payload) = EthernetHeader::parse(frame).ok()?;
-        assert_eq!(ethernet.source, LOCAL);
+        assert_eq!(ethernet.source, Eui48::new(LOCAL));
         if ethernet.ether_type != EtherType::IPV4 {
             return None;
         }
         let ip = Ipv4Header::parse(payload).unwrap();
         assert!(Checksum::new().with(&payload[..20]).verifies());
-        let [s0, s1, s2, s3, d0, d1, d2, d3] = ip.addresses();
-        let (source, destination) = ([s0, s1, s2, s3], [d0, d1, d2, d3]);
-        assert_eq!(ip.protocol(), PROTOCOL_UDP);
+        let (source, destination) = (ip.source().octets(), ip.destination().octets());
+        assert_eq!(ip.protocol(), IpProtocol::UDP);
         let (udp, data) = UdpHeader::parse(ip.payload()).unwrap();
         assert_eq!(udp.ports.source, wire::CLIENT_PORT);
         assert_eq!(udp.ports.destination, wire::SERVER_PORT);
         assert!(
             Checksum::new()
                 .with(&ipv4_pseudo_header(
-                    source,
-                    destination,
-                    PROTOCOL_UDP,
+                    Ipv4Address::new(source),
+                    Ipv4Address::new(destination),
+                    IpProtocol::UDP,
                     udp.length
                 ))
                 .with(ip.payload())
                 .verifies()
         );
         Some(Self {
-            hardware: ethernet.destination,
+            hardware: ethernet.destination.octets(),
             source,
             destination,
             message: data.to_vec(),
@@ -86,7 +87,7 @@ impl Sent {
         self.message().fixed.xid
     }
 
-    fn option(&self, code: u8) -> Option<Vec<u8>> {
+    fn option(&self, code: OptionCode) -> Option<Vec<u8>> {
         self.message().option(code).map(<[u8]>::to_vec)
     }
 }
@@ -136,17 +137,21 @@ fn link_down<B>(stack: &mut Stack<B>) {
     stack.port_mut().up = None;
 }
 
-fn ack_options() -> Vec<(u8, Vec<u8>)> {
+fn ack_options() -> Vec<(OptionCode, Vec<u8>)> {
     vec![
-        (option::SUBNET_MASK, vec![255, 255, 255, 0]),
-        (option::ROUTER, SERVER_IP.to_vec()),
+        (OptionCode::SUBNET_MASK, vec![255, 255, 255, 0]),
+        (OptionCode::ROUTER, SERVER_IP.to_vec()),
         // A 0.0.0.0 server is dropped, as some servers send one.
-        (option::DOMAIN_NAME_SERVER, vec![1, 1, 1, 1, 0, 0, 0, 0]),
-        (option::LEASE_TIME, 1000_u32.to_be_bytes().to_vec()),
+        (OptionCode::DOMAIN_NAME_SERVER, vec![1, 1, 1, 1, 0, 0, 0, 0]),
+        (OptionCode::LEASE_TIME, 1000_u32.to_be_bytes().to_vec()),
     ]
 }
 
-fn with(options: Vec<(u8, Vec<u8>)>, code: u8, data: Option<Vec<u8>>) -> Vec<(u8, Vec<u8>)> {
+fn with(
+    options: Vec<(OptionCode, Vec<u8>)>,
+    code: OptionCode,
+    data: Option<Vec<u8>>,
+) -> Vec<(OptionCode, Vec<u8>)> {
     let mut options: Vec<_> = options.into_iter().filter(|(c, _)| *c != code).collect();
     if let Some(data) = data {
         options.push((code, data));
@@ -165,7 +170,7 @@ struct Reply {
     op: Op,
     chaddr: [u8; 6],
     server: Option<[u8; 4]>,
-    options: Vec<(u8, Vec<u8>)>,
+    options: Vec<(OptionCode, Vec<u8>)>,
 }
 
 impl Reply {
@@ -202,23 +207,28 @@ impl Reply {
             let [c0, c1, c2, c3, c4, c5] = self.chaddr;
             Fixed {
                 op: self.op,
-                htype: 1,
+                htype: HardwareType::ETHERNET,
                 hlen: 6,
                 hops: 0,
                 xid: self.xid,
-                secs: 0,
+                secs: oer_protocols_network_wire::dhcp::ElapsedSeconds::ZERO,
                 flags: Flags::from_bytes([0; 2]),
-                ciaddr: [0; 4],
-                yiaddr: self.yiaddr,
-                siaddr: SERVER_IP,
-                giaddr: [0; 4],
+                ciaddr: Ipv4Address::new([0; 4]),
+                yiaddr: Ipv4Address::new(self.yiaddr),
+                siaddr: Ipv4Address::new(SERVER_IP),
+                giaddr: Ipv4Address::new([0; 4]),
                 chaddr: [c0, c1, c2, c3, c4, c5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             }
             .write(&mut writer)
             .unwrap();
-            wire::write_option(&mut writer, option::MESSAGE_TYPE, &[self.kind.encoding()]).unwrap();
+            wire::write_option(
+                &mut writer,
+                OptionCode::MESSAGE_TYPE,
+                &[self.kind.encoding()],
+            )
+            .unwrap();
             if let Some(server) = self.server {
-                wire::write_option(&mut writer, option::SERVER_IDENTIFIER, &server).unwrap();
+                wire::write_option(&mut writer, OptionCode::SERVER_IDENTIFIER, &server).unwrap();
             }
             for (code, data) in &self.options {
                 wire::write_option(&mut writer, *code, data).unwrap();
@@ -250,14 +260,19 @@ fn udp_from(
     };
     let checksum = udp_field(
         Checksum::new()
-            .with(&ipv4_pseudo_header(from, to, PROTOCOL_UDP, length))
+            .with(&ipv4_pseudo_header(
+                Ipv4Address::new(from),
+                Ipv4Address::new(to),
+                IpProtocol::UDP,
+                length,
+            ))
             .with(&unfilled.to_bytes())
             .with(data)
             .finish(),
     );
     let mut frame = EthernetHeader {
-        destination: LOCAL,
-        source: hardware,
+        destination: Eui48::new(LOCAL),
+        source: Eui48::new(hardware),
         ether_type: EtherType::IPV4,
     }
     .to_bytes()
@@ -268,9 +283,9 @@ fn udp_from(
             total_length: length + 20,
             identification: 1,
             time_to_live: 64,
-            protocol: PROTOCOL_UDP,
-            source: from,
-            destination: to,
+            protocol: IpProtocol::UDP,
+            source: Ipv4Address::new(from),
+            destination: Ipv4Address::new(to),
         }
         .to_bytes(),
     );
@@ -298,22 +313,22 @@ fn assert_discover(sent: &Sent) -> u32 {
     assert_eq!(sent.destination, [255; 4]);
     let message = sent.message();
     assert_eq!(message.fixed.op, Op::Request);
-    assert_eq!(message.fixed.ciaddr, [0; 4]);
+    assert_eq!(message.fixed.ciaddr, Ipv4Address::new([0; 4]));
     assert!(!message.fixed.flags.broadcast());
     assert_eq!(&message.fixed.chaddr[..6], &LOCAL);
-    assert_eq!(sent.option(option::SERVER_IDENTIFIER), None);
-    assert_eq!(sent.option(option::REQUESTED_ADDRESS), None);
+    assert_eq!(sent.option(OptionCode::SERVER_IDENTIFIER), None);
+    assert_eq!(sent.option(OptionCode::REQUESTED_ADDRESS), None);
     assert_eq!(
-        sent.option(option::CLIENT_IDENTIFIER),
+        sent.option(OptionCode::CLIENT_IDENTIFIER),
         Some(vec![1, 2, 0, 0, 0, 0, 1])
     );
     assert_eq!(
-        sent.option(option::PARAMETER_REQUEST_LIST),
+        sent.option(OptionCode::PARAMETER_REQUEST_LIST),
         Some(vec![1, 3, 6])
     );
     // RFC 2132, 9.10: the MTU less the largest IPv4 and UDP headers.
     assert_eq!(
-        sent.option(option::MAXIMUM_MESSAGE_SIZE),
+        sent.option(OptionCode::MAXIMUM_MESSAGE_SIZE),
         Some(1432_u16.to_be_bytes().to_vec())
     );
     sent.xid()
@@ -325,33 +340,45 @@ fn assert_selecting_request(sent: &Sent, xid: u32) {
     assert_eq!(sent.xid(), xid);
     assert_eq!((sent.source, sent.destination), ([0; 4], [255; 4]));
     assert_eq!(sent.hardware, [0xFF; 6]);
-    assert_eq!(sent.message().fixed.ciaddr, [0; 4]);
+    assert_eq!(sent.message().fixed.ciaddr, Ipv4Address::new([0; 4]));
     assert_eq!(
-        sent.option(option::REQUESTED_ADDRESS),
+        sent.option(OptionCode::REQUESTED_ADDRESS),
         Some(OFFERED.to_vec())
     );
     assert_eq!(
-        sent.option(option::SERVER_IDENTIFIER),
+        sent.option(OptionCode::SERVER_IDENTIFIER),
         Some(SERVER_IP.to_vec())
     );
     assert_eq!(
-        sent.option(option::PARAMETER_REQUEST_LIST),
+        sent.option(OptionCode::PARAMETER_REQUEST_LIST),
         Some(vec![1, 3, 6])
     );
 }
 
-/// A renewal (to the server) or a rebinding (broadcast) REQUEST.
-fn assert_extension(sent: &Sent, broadcast: bool) -> u32 {
+/// Whom a lease's extension goes to.
+#[derive(Clone, Copy)]
+enum Extension {
+    /// A renewal, to the server.
+    Renewal,
+    /// A rebinding, broadcast.
+    Rebinding,
+}
+
+/// A renewal or a rebinding REQUEST.
+fn assert_extension(sent: &Sent, extension: Extension) -> u32 {
     assert_eq!(sent.kind(), MessageType::Request);
     assert_eq!(sent.source, OFFERED);
-    assert_eq!(sent.message().fixed.ciaddr, OFFERED);
-    if broadcast {
-        assert_eq!((sent.destination, sent.hardware), ([255; 4], [0xFF; 6]));
-    } else {
-        assert_eq!((sent.destination, sent.hardware), (SERVER_IP, SERVER));
+    assert_eq!(sent.message().fixed.ciaddr, Ipv4Address::new(OFFERED));
+    match extension {
+        Extension::Rebinding => {
+            assert_eq!((sent.destination, sent.hardware), ([255; 4], [0xFF; 6]));
+        }
+        Extension::Renewal => {
+            assert_eq!((sent.destination, sent.hardware), (SERVER_IP, SERVER));
+        }
     }
-    assert_eq!(sent.option(option::REQUESTED_ADDRESS), None);
-    assert_eq!(sent.option(option::SERVER_IDENTIFIER), None);
+    assert_eq!(sent.option(OptionCode::REQUESTED_ADDRESS), None);
+    assert_eq!(sent.option(OptionCode::SERVER_IDENTIFIER), None);
     sent.xid()
 }
 
@@ -360,7 +387,12 @@ fn configuration<B>(stack: &Stack<B>) -> Configuration {
 }
 
 fn leased_ipv4() -> Ipv4 {
-    Ipv4::new(OFFERED, 24, Some(SERVER_IP)).unwrap()
+    Ipv4::new(
+        Ipv4Address::new(OFFERED),
+        24,
+        Some(Ipv4Address::new(SERVER_IP)),
+    )
+    .unwrap()
 }
 
 /// DISCOVER, OFFER, REQUEST: all at `now`. The exchange's xid.
@@ -377,7 +409,7 @@ fn requesting<B>(stack: &mut Stack<B>, now: Instant) -> u32 {
 }
 
 /// Bound at `now` with `options`.
-fn bound_with<B>(stack: &mut Stack<B>, now: Instant, options: Vec<(u8, Vec<u8>)>) -> u32 {
+fn bound_with<B>(stack: &mut Stack<B>, now: Instant, options: Vec<(OptionCode, Vec<u8>)>) -> u32 {
     let xid = requesting(stack, now);
     let mut ack = Reply::new(MessageType::Ack, xid);
     ack.options = options;
@@ -400,8 +432,11 @@ fn a_link_up_discovers_at_once_and_an_ack_binds_the_lease() {
     leasing!(|stack| {
         // No link, no message; no address, no datagram.
         quiet(stack, at(0));
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Selecting));
-        assert_eq!(configuration(stack).ipv4, None);
+        assert_eq!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Selecting)
+        );
+        assert_eq!(configuration(stack).ipv4(), None);
         let socket = stack.open(7, best_effort()).unwrap();
         let block = filled(stack.pool(), b"early");
         let refused = stack.send(at(0), &socket, peer(), block).unwrap_err();
@@ -409,7 +444,10 @@ fn a_link_up_discovers_at_once_and_an_ack_binds_the_lease() {
         stack.pool().give(refused.block);
 
         let xid = requesting(stack, at(1));
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Requesting));
+        assert_eq!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Requesting)
+        );
         let version = stack.address_version();
         let changes = stack.configuration_changes();
         // The OFFER came unicast to the offered address, the ACK too.
@@ -419,13 +457,16 @@ fn a_link_up_discovers_at_once_and_an_ack_binds_the_lease() {
                 .is_empty()
         );
         let configured = configuration(stack);
-        assert_eq!(configured.ipv4, Some(leased_ipv4()));
-        assert_eq!(configured.dhcp, Some(DhcpState::Bound));
+        assert_eq!(configured.ipv4(), Some(leased_ipv4()));
+        assert!(matches!(
+            configured.address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
         assert_ne!(configured.version, version);
         assert_ne!(stack.configuration_changes(), changes);
-        let lease = configured.lease.unwrap();
-        assert_eq!(lease.dns.as_slice(), &[DNS]);
-        assert_eq!(lease.server, SERVER_IP);
+        let lease = configured.lease().unwrap();
+        assert_eq!(lease.dns.as_slice(), &[Ipv4Address::new(DNS)]);
+        assert_eq!(lease.server, Ipv4Address::new(SERVER_IP));
         // The lease counts from the REQUEST's acceptance, RFC 2131, 4.4.1.
         assert_eq!(lease.obtained, at(1));
         assert_eq!(lease.renew, at(1).saturating_add(Duration::from_secs(500)));
@@ -501,7 +542,7 @@ fn an_unanswered_request_repeats_then_discovery_starts_over() {
         let sent = one(stack, due);
         let new = assert_discover(&sent);
         assert_ne!(new, xid);
-        assert_eq!(configuration(stack).ipv4, None);
+        assert_eq!(configuration(stack).ipv4(), None);
         // The new discovery works as the first.
         assert!(
             give(stack, due, &Reply::new(MessageType::Offer, new).frame())
@@ -519,7 +560,7 @@ fn an_ack_after_requests_repeated_still_binds() {
         let due = stack.poll_deadline().unwrap();
         one(stack, due);
         give(stack, due, &Reply::new(MessageType::Ack, xid).frame());
-        let lease = configuration(stack).lease.unwrap();
+        let lease = configuration(stack).lease().unwrap();
         // From the first REQUEST of the transaction.
         assert_eq!(lease.obtained, at(0));
     });
@@ -529,7 +570,7 @@ fn an_ack_after_requests_repeated_still_binds() {
 /// refused. Nothing is left ready at `now` after it, so the client waits for
 /// a time of its own.
 fn refused_turn<B>(stack: &mut Stack<B>, now: Instant) -> usize {
-    stack.port_mut().rejects = true;
+    stack.port_mut().faults.inject(PortFault::Rejects);
     stack.observe_link(now);
     stack.tick(now, &mut Dropped::default());
     let mut refused = 0;
@@ -542,7 +583,7 @@ fn refused_turn<B>(stack: &mut Stack<B>, now: Instant) -> usize {
         refused += 1;
         assert!(refused < 16, "a refusal is offered again at once");
     }
-    stack.port_mut().rejects = false;
+    stack.port_mut().faults.clear(PortFault::Rejects);
     refused
 }
 
@@ -563,7 +604,10 @@ fn final_refusals_of_requests_spend_none_of_the_requesting_tries() {
         }
         // The port took none, so the client still asks for the OFFER's
         // address, not for a new one.
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Requesting));
+        assert_eq!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Requesting)
+        );
         assert_selecting_request(&one(stack, now), xid);
     });
 }
@@ -575,7 +619,9 @@ fn a_lease_counts_from_the_first_request_the_port_took_not_from_a_refused_one() 
         let xid = assert_discover(&one(stack, at(0)));
         give(stack, at(0), &Reply::new(MessageType::Offer, xid).frame());
         let mut now = at(0);
+        let mut passes = Passes::default();
         while now < at(4000) {
+            passes.one();
             assert_eq!(refused_turn(stack, now), 1);
             now = stack.poll_deadline().unwrap();
         }
@@ -584,15 +630,15 @@ fn a_lease_counts_from_the_first_request_the_port_took_not_from_a_refused_one() 
         let mut ack = Reply::new(MessageType::Ack, xid);
         ack.options = with(
             ack_options(),
-            option::LEASE_TIME,
+            OptionCode::LEASE_TIME,
             Some(1_u32.to_be_bytes().to_vec()),
         );
         // An ACK at once grants a lease of 1 s from that REQUEST.
         assert!(give(stack, now, &ack.frame()).0.is_empty());
-        let lease = configuration(stack).lease.unwrap();
+        let lease = configuration(stack).lease().unwrap();
         assert_eq!(lease.obtained, now);
         assert_eq!(lease.expires, now.saturating_add(Duration::from_secs(1)));
-        assert_eq!(configuration(stack).ipv4, Some(leased_ipv4()));
+        assert_eq!(configuration(stack).ipv4(), Some(leased_ipv4()));
     });
 }
 
@@ -609,7 +655,10 @@ fn a_renewal_whose_server_never_answers_arp_starts_no_lease_clock() {
             now = stack.poll_deadline().unwrap();
             assert!(dhcp_turn(stack, now).is_empty());
         }
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Renewing));
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Renewing(_))
+        ));
         // The next renewal comes at its time, the server answers its ARP and
         // takes its REQUEST: the extension counts from that one.
         let due = stack.poll_deadline().unwrap();
@@ -617,11 +666,14 @@ fn a_renewal_whose_server_never_answers_arp_starts_no_lease_clock() {
         let frames = turn(stack, due, &mut Dropped::default());
         assert_eq!(frames.len(), 1, "an ARP request");
         server_answers_arp(stack, due);
-        let xid = assert_extension(&one(stack, due), false);
+        let xid = assert_extension(&one(stack, due), Extension::Renewal);
         give(stack, due, &Reply::new(MessageType::Ack, xid).frame());
-        let lease = configuration(stack).lease.unwrap();
+        let lease = configuration(stack).lease().unwrap();
         assert_eq!(lease.obtained, due);
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Bound));
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
     });
 }
 
@@ -646,7 +698,7 @@ fn a_refused_init_reboot_request_keeps_its_wait_and_starts_no_lease_clock() {
             now,
             &Reply::new(MessageType::Ack, first.xid()).frame(),
         );
-        assert_eq!(configuration(stack).lease.unwrap().obtained, now);
+        assert_eq!(configuration(stack).lease().unwrap().obtained, now);
     });
 }
 
@@ -661,8 +713,11 @@ fn a_nak_to_the_request_starts_discovery_over_at_once() {
         );
         let new = assert_discover(&one(stack, at(1)));
         assert_ne!(new, xid);
-        assert_eq!(configuration(stack).ipv4, None);
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Selecting));
+        assert_eq!(configuration(stack).ipv4(), None);
+        assert_eq!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Selecting)
+        );
     });
 }
 
@@ -676,10 +731,13 @@ fn renewal_at_t1_goes_to_the_server_and_an_ack_extends_from_its_request() {
         // goes to it.
         let frames = turn(stack, secs(500), &mut Dropped::default());
         assert_eq!(frames.len(), 1, "an ARP request");
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Renewing));
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Renewing(_))
+        ));
         server_answers_arp(stack, secs(500));
         let sent = one(stack, secs(500));
-        let xid = assert_extension(&sent, false);
+        let xid = assert_extension(&sent, Extension::Renewal);
         // The server extends the lease: no new version, times from now.
         assert!(
             give(stack, secs(501), &Reply::new(MessageType::Ack, xid).frame())
@@ -687,10 +745,13 @@ fn renewal_at_t1_goes_to_the_server_and_an_ack_extends_from_its_request() {
                 .is_empty()
         );
         assert_eq!(stack.address_version(), version);
-        let lease = configuration(stack).lease.unwrap();
+        let lease = configuration(stack).lease().unwrap();
         assert_eq!(lease.obtained, secs(500));
         assert_eq!(lease.renew, secs(1000));
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Bound));
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
     });
 }
 
@@ -701,38 +762,41 @@ fn renewals_then_rebinds_follow_rfc_2131_4_4_5_until_the_lease_expires() {
         // T1 = 500 s, T2 = 875 s, the end at 1000 s.
         turn(stack, secs(500), &mut Dropped::default());
         server_answers_arp(stack, secs(500));
-        let first = assert_extension(&one(stack, secs(500)), false);
+        let first = assert_extension(&one(stack, secs(500)), Extension::Renewal);
         // Half the time to T2: 500 + 187.5. The server's entry has expired
         // by then, and is asked for again.
         quiet(stack, at(687_499));
         server_answers_arp(stack, at(687_000));
-        let second = assert_extension(&one(stack, at(687_500)), false);
+        let second = assert_extension(&one(stack, at(687_500)), Extension::Renewal);
         assert_ne!(first, second, "a new transaction for each try");
         // Half again: 687.5 + 93.75.
         quiet(stack, at(781_249));
         server_answers_arp(stack, at(781_000));
-        assert_extension(&one(stack, at(781_250)), false);
+        assert_extension(&one(stack, at(781_250)), Extension::Renewal);
         // Half of 93.75 s is under 60 s: 60 s later, which T2 cuts.
         quiet(stack, at(841_249));
         server_answers_arp(stack, at(841_000));
-        assert_extension(&one(stack, at(841_250)), false);
+        assert_extension(&one(stack, at(841_250)), Extension::Renewal);
         quiet(stack, at(874_999));
         // T2: broadcast, to any server.
-        assert_extension(&one(stack, secs(875)), true);
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Rebinding));
+        assert_extension(&one(stack, secs(875)), Extension::Rebinding);
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Rebinding(_))
+        ));
         // Half the time left: 875 + 62.5; then 60 s, past the end.
         quiet(stack, at(937_499));
-        assert_extension(&one(stack, at(937_500)), true);
+        assert_extension(&one(stack, at(937_500)), Extension::Rebinding);
         quiet(stack, at(997_499));
-        assert_extension(&one(stack, at(997_500)), true);
+        assert_extension(&one(stack, at(997_500)), Extension::Rebinding);
         // The lease ends at 1000 s, not a moment before.
         quiet(stack, at(999_999));
-        assert_eq!(configuration(stack).ipv4, Some(leased_ipv4()));
+        assert_eq!(configuration(stack).ipv4(), Some(leased_ipv4()));
         let version = stack.address_version();
         let sent = one(stack, secs(1000));
         assert_discover(&sent);
-        assert_eq!(configuration(stack).ipv4, None);
-        assert_eq!(configuration(stack).lease, None);
+        assert_eq!(configuration(stack).ipv4(), None);
+        assert_eq!(configuration(stack).lease(), None);
         assert_ne!(stack.address_version(), version);
     });
 }
@@ -741,15 +805,18 @@ fn renewals_then_rebinds_follow_rfc_2131_4_4_5_until_the_lease_expires() {
 fn a_rebind_ack_just_before_the_end_renews_the_lease_from_its_request() {
     leasing!(|stack| {
         bound(stack, at(0));
-        let xid = assert_extension(&one(stack, secs(875)), true);
+        let xid = assert_extension(&one(stack, secs(875)), Extension::Rebinding);
         assert!(
             give(stack, secs(900), &Reply::new(MessageType::Ack, xid).frame())
                 .0
                 .is_empty()
         );
-        let lease = configuration(stack).lease.unwrap();
+        let lease = configuration(stack).lease().unwrap();
         assert_eq!(lease.obtained, secs(875));
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Bound));
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
     });
 }
 
@@ -757,9 +824,9 @@ fn a_rebind_ack_just_before_the_end_renews_the_lease_from_its_request() {
 fn a_nak_to_a_renewal_takes_the_address_away() {
     leasing!(|stack| {
         bound(stack, at(0));
-        let xid = assert_extension(&one(stack, secs(875)), true);
+        let xid = assert_extension(&one(stack, secs(875)), Extension::Rebinding);
         give(stack, secs(876), &Reply::new(MessageType::Nak, xid).frame());
-        assert_eq!(configuration(stack).ipv4, None);
+        assert_eq!(configuration(stack).ipv4(), None);
         assert_discover(&one(stack, secs(876)));
     });
 }
@@ -793,7 +860,7 @@ fn a_new_address_at_renewal_ends_old_work_and_new_work_goes_from_it() {
         let socket = stack.open(7, best_effort()).unwrap();
         let block = filled(stack.pool(), b"old");
         let command = stack.send(secs(870), &socket, peer(), block).unwrap();
-        let xid = assert_extension(&one(stack, secs(875)), true);
+        let xid = assert_extension(&one(stack, secs(875)), Extension::Rebinding);
         let version = stack.address_version();
         let moved = [192, 0, 2, 77];
         let mut ack = Reply::new(MessageType::Ack, xid);
@@ -802,7 +869,10 @@ fn a_new_address_at_renewal_ends_old_work_and_new_work_goes_from_it() {
         give(stack, secs(876), &ack.frame());
         assert_ne!(stack.address_version(), version);
         assert_eq!(finished(stack.take_result(command)), Outcome::Readdressed);
-        assert_eq!(configuration(stack).ipv4.unwrap().address(), moved);
+        assert_eq!(
+            configuration(stack).ipv4().unwrap().address(),
+            Ipv4Address::new(moved)
+        );
         // The socket sends from the new address.
         let block = filled(stack.pool(), b"new");
         stack.send(secs(876), &socket, peer(), block).unwrap();
@@ -836,7 +906,7 @@ fn a_new_address_takes_the_next_datagram_past_what_the_old_one_prepared() {
             .expect("it went");
         assert_eq!(&datagram[26..30], &OFFERED);
         assert_eq!(finished(stack.take_result(command)), Outcome::Accepted);
-        let xid = assert_extension(&one(stack, secs(875)), true);
+        let xid = assert_extension(&one(stack, secs(875)), Extension::Rebinding);
         let moved = [192, 0, 2, 77];
         let mut ack = Reply::new(MessageType::Ack, xid);
         ack.yiaddr = moved;
@@ -863,7 +933,7 @@ fn a_new_address_takes_the_next_broadcast_past_what_the_old_one_prepared() {
         bound(stack, at(0));
         let socket = stack.open(7, best_effort()).unwrap();
         let everyone = Remote {
-            address: [255, 255, 255, 255],
+            address: Ipv4Address::new([255, 255, 255, 255]),
             port: 9,
         };
         let block = filled(stack.pool(), b"old");
@@ -874,7 +944,7 @@ fn a_new_address_takes_the_next_broadcast_past_what_the_old_one_prepared() {
             .find(|frame| frame.len() > 42)
             .expect("it went");
         assert_eq!(&datagram[26..30], &OFFERED);
-        let xid = assert_extension(&one(stack, secs(875)), true);
+        let xid = assert_extension(&one(stack, secs(875)), Extension::Rebinding);
         let moved = [192, 0, 2, 77];
         let mut ack = Reply::new(MessageType::Ack, xid);
         ack.yiaddr = moved;
@@ -897,31 +967,37 @@ fn a_link_lost_and_back_mid_lease_runs_init_reboot_and_keeps_the_address() {
         bound(stack, at(0));
         link_down(stack);
         quiet(stack, secs(10));
-        assert_eq!(configuration(stack).ipv4, Some(leased_ipv4()));
+        assert_eq!(configuration(stack).ipv4(), Some(leased_ipv4()));
         link_up(stack, 2);
         let sent = one(stack, secs(11));
         // RFC 2131, 3.2 (1) and Table 5: broadcast, 'ciaddr' zero, the
         // address requested, no server identifier.
         assert_eq!(sent.kind(), MessageType::Request);
         assert_eq!((sent.source, sent.destination), ([0; 4], [255; 4]));
-        assert_eq!(sent.message().fixed.ciaddr, [0; 4]);
+        assert_eq!(sent.message().fixed.ciaddr, Ipv4Address::new([0; 4]));
         assert_eq!(
-            sent.option(option::REQUESTED_ADDRESS),
+            sent.option(OptionCode::REQUESTED_ADDRESS),
             Some(OFFERED.to_vec())
         );
-        assert_eq!(sent.option(option::SERVER_IDENTIFIER), None);
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Rebooting));
+        assert_eq!(sent.option(OptionCode::SERVER_IDENTIFIER), None);
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Rebooting(_))
+        ));
         // The address stays in use meanwhile, RFC 2131, 3.7.
-        assert_eq!(configuration(stack).ipv4, Some(leased_ipv4()));
+        assert_eq!(configuration(stack).ipv4(), Some(leased_ipv4()));
         let version = stack.address_version();
         give(
             stack,
             secs(11),
             &Reply::new(MessageType::Ack, sent.xid()).frame(),
         );
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Bound));
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
         assert_eq!(stack.address_version(), version);
-        assert_eq!(configuration(stack).lease.unwrap().obtained, secs(11));
+        assert_eq!(configuration(stack).lease().unwrap().obtained, secs(11));
     });
 }
 
@@ -939,8 +1015,11 @@ fn the_configuration_names_the_link_the_core_last_saw_and_a_change_of_it_moves_t
         // The lease and its address stay; the link that carried them went.
         let down = configuration(stack);
         assert_eq!(down.link.state, LinkState::Down);
-        assert_eq!(down.ipv4, Some(leased_ipv4()));
-        assert_eq!(down.dhcp, Some(DhcpState::Bound));
+        assert_eq!(down.ipv4(), Some(leased_ipv4()));
+        assert!(matches!(
+            down.address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
         assert_ne!(stack.configuration_changes(), changes);
         link_up(stack, 2);
         one(stack, secs(11));
@@ -962,7 +1041,7 @@ fn a_nak_to_init_reboot_starts_discovery_without_the_address() {
             secs(11),
             &Reply::new(MessageType::Nak, sent.xid()).frame(),
         );
-        assert_eq!(configuration(stack).ipv4, None);
+        assert_eq!(configuration(stack).ipv4(), None);
         assert_discover(&one(stack, secs(11)));
     });
 }
@@ -989,38 +1068,49 @@ fn an_unanswered_init_reboot_repeats_on_the_discover_schedule_until_the_lease_en
             let sent = one(stack, due);
             assert_eq!(sent.xid(), first.xid());
             assert_eq!(sent.kind(), MessageType::Request);
-            assert_eq!(sent.message().fixed.ciaddr, [0; 4]);
+            assert_eq!(sent.message().fixed.ciaddr, Ipv4Address::new([0; 4]));
             assert_eq!(
-                sent.option(option::REQUESTED_ADDRESS),
+                sent.option(OptionCode::REQUESTED_ADDRESS),
                 Some(OFFERED.to_vec())
             );
-            assert_eq!(sent.option(option::SERVER_IDENTIFIER), None);
+            assert_eq!(sent.option(OptionCode::SERVER_IDENTIFIER), None);
             // Unanswered, the client keeps asking, and its address stays in
             // use, RFC 2131, 3.7, never confirmed: still REBOOTING, and the
             // lease stays the one the first ACK granted.
             let configured = configuration(stack);
-            assert_eq!(configured.dhcp, Some(DhcpState::Rebooting));
-            assert_eq!(configured.ipv4, Some(leased_ipv4()));
-            assert_eq!(configured.lease.unwrap().expires, secs(1000));
+            assert!(matches!(
+                configured.address,
+                AddressState::Dhcp(DhcpState::Rebooting(_))
+            ));
+            assert_eq!(configured.ipv4(), Some(leased_ipv4()));
+            assert_eq!(configured.lease().unwrap().expires, secs(1000));
             last = due;
         }
         // Its repeats go on to the lease's end at 1000 s, where the address
         // goes and discovery starts over.
         let version = stack.address_version();
         let mut now = last;
+        let mut passes = Passes::default();
         while now < secs(1000) {
+            passes.one();
             now = stack.poll_deadline().unwrap();
             let sent = one(stack, now);
             if now < secs(1000) {
                 assert_eq!(sent.kind(), MessageType::Request);
-                assert_eq!(configuration(stack).dhcp, Some(DhcpState::Rebooting));
+                assert!(matches!(
+                    configuration(stack).address,
+                    AddressState::Dhcp(DhcpState::Rebooting(_))
+                ));
             } else {
                 assert_discover(&sent);
             }
         }
         assert_eq!(now, secs(1000));
-        assert_eq!(configuration(stack).ipv4, None);
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Selecting));
+        assert_eq!(configuration(stack).ipv4(), None);
+        assert_eq!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Selecting)
+        );
         assert_ne!(stack.address_version(), version);
     });
 }
@@ -1044,12 +1134,18 @@ fn an_ack_to_a_late_init_reboot_repeat_confirms_the_lease() {
             &Reply::new(MessageType::Ack, first.xid()).frame(),
         );
         let configured = configuration(stack);
-        assert_eq!(configured.dhcp, Some(DhcpState::Bound));
-        assert_eq!(configured.ipv4, Some(leased_ipv4()));
+        assert!(matches!(
+            configured.address,
+            AddressState::Dhcp(DhcpState::Bound(_))
+        ));
+        assert_eq!(configured.ipv4(), Some(leased_ipv4()));
         assert_eq!(stack.address_version(), version);
         // It counts from the transaction's first REQUEST.
-        assert_eq!(configured.lease.unwrap().obtained, secs(11));
-        assert_eq!(stack.poll_deadline(), Some(configured.lease.unwrap().renew));
+        assert_eq!(configured.lease().unwrap().obtained, secs(11));
+        assert_eq!(
+            stack.poll_deadline(),
+            Some(configured.lease().unwrap().renew)
+        );
     });
 }
 
@@ -1088,7 +1184,7 @@ fn the_lease_expires_during_a_link_loss() {
         quiet(stack, secs(999));
         let version = stack.address_version();
         quiet(stack, secs(1000));
-        assert_eq!(configuration(stack).ipv4, None);
+        assert_eq!(configuration(stack).ipv4(), None);
         assert_ne!(stack.address_version(), version);
         link_up(stack, 2);
         assert_discover(&one(stack, secs(1001)));
@@ -1109,23 +1205,23 @@ fn foreign_and_malformed_messages_are_counted_and_change_nothing() {
         let mut no_server = Reply::new(MessageType::Ack, xid);
         no_server.server = None;
         let mut no_mask = Reply::new(MessageType::Ack, xid);
-        no_mask.options = with(ack_options(), option::SUBNET_MASK, None);
+        no_mask.options = with(ack_options(), OptionCode::SUBNET_MASK, None);
         let mut gapped_mask = Reply::new(MessageType::Ack, xid);
         gapped_mask.options = with(
             ack_options(),
-            option::SUBNET_MASK,
+            OptionCode::SUBNET_MASK,
             Some(vec![255, 0, 255, 0]),
         );
         let mut no_time = Reply::new(MessageType::Ack, xid);
-        no_time.options = with(ack_options(), option::LEASE_TIME, None);
+        no_time.options = with(ack_options(), OptionCode::LEASE_TIME, None);
         let mut zero_time = Reply::new(MessageType::Ack, xid);
-        zero_time.options = with(ack_options(), option::LEASE_TIME, Some(vec![0; 4]));
+        zero_time.options = with(ack_options(), OptionCode::LEASE_TIME, Some(vec![0; 4]));
         let mut far_router = Reply::new(MessageType::Ack, xid);
-        far_router.options = with(ack_options(), option::ROUTER, Some(vec![10, 0, 0, 1]));
+        far_router.options = with(ack_options(), OptionCode::ROUTER, Some(vec![10, 0, 0, 1]));
         let mut ragged_dns = Reply::new(MessageType::Ack, xid);
         ragged_dns.options = with(
             ack_options(),
-            option::DOMAIN_NAME_SERVER,
+            OptionCode::DOMAIN_NAME_SERVER,
             Some(vec![1, 1, 1]),
         );
         let mut broadcast_address = Reply::new(MessageType::Ack, xid);
@@ -1211,13 +1307,13 @@ fn a_duplicate_ack_in_bound_is_unexpected() {
 fn times_of<B>(stack: &mut Stack<B>, t1: Option<u32>, t2: Option<u32>) -> (u64, u64) {
     let mut options = ack_options();
     if let Some(t1) = t1 {
-        options.push((option::RENEWAL_TIME, t1.to_be_bytes().to_vec()));
+        options.push((OptionCode::RENEWAL_TIME, t1.to_be_bytes().to_vec()));
     }
     if let Some(t2) = t2 {
-        options.push((option::REBINDING_TIME, t2.to_be_bytes().to_vec()));
+        options.push((OptionCode::REBINDING_TIME, t2.to_be_bytes().to_vec()));
     }
     bound_with(stack, at(0), options);
-    let lease = configuration(stack).lease.unwrap();
+    let lease = configuration(stack).lease().unwrap();
     (
         lease.renew.as_micros() / 1_000_000,
         lease.rebind.as_micros() / 1_000_000,
@@ -1227,24 +1323,22 @@ fn times_of<B>(stack: &mut Stack<B>, t1: Option<u32>, t2: Option<u32>) -> (u64, 
 /// Each case on a brand of its own, as a brand claims once.
 macro_rules! times {
     ($t1:expr, $t2:expr) => {{
-        brand!(Net);
         let mut times = (0, 0);
-        run::<Net>(dhcp_interface(), |stack| times = times_of(stack, $t1, $t2));
+        run(dhcp_interface(), |stack| times = times_of(stack, $t1, $t2));
         times
     }};
 }
 
 fn micros_of<B>(stack: &mut Stack<B>, t1: Option<u32>, t2: Option<u32>) -> (u64, u64) {
     times_of(stack, t1, t2);
-    let lease = configuration(stack).lease.unwrap();
+    let lease = configuration(stack).lease().unwrap();
     (lease.renew.as_micros(), lease.rebind.as_micros())
 }
 
 macro_rules! times_micros {
     ($t1:expr, $t2:expr) => {{
-        brand!(Net);
         let mut times = (0, 0);
-        run::<Net>(dhcp_interface(), |stack| times = micros_of(stack, $t1, $t2));
+        run(dhcp_interface(), |stack| times = micros_of(stack, $t1, $t2));
         times
     }};
 }
@@ -1270,9 +1364,9 @@ fn an_infinite_lease_is_kept_for_its_value() {
         bound_with(
             stack,
             at(0),
-            with(ack_options(), option::LEASE_TIME, Some(vec![0xFF; 4])),
+            with(ack_options(), OptionCode::LEASE_TIME, Some(vec![0xFF; 4])),
         );
-        let lease = configuration(stack).lease.unwrap();
+        let lease = configuration(stack).lease().unwrap();
         assert_eq!(lease.expires.as_micros(), u64::from(u32::MAX) * 1_000_000);
     });
 }
@@ -1286,12 +1380,19 @@ fn more_dns_servers_than_a_lease_holds_keep_the_first() {
             at(0),
             with(
                 ack_options(),
-                option::DOMAIN_NAME_SERVER,
+                OptionCode::DOMAIN_NAME_SERVER,
                 Some(servers.concat()),
             ),
         );
-        let lease = configuration(stack).lease.unwrap();
-        assert_eq!(lease.dns.as_slice(), &servers[..crate::DNS_SERVERS]);
+        let lease = configuration(stack).lease().unwrap();
+        assert_eq!(
+            lease.dns.as_slice(),
+            servers[..crate::DNS_SERVERS]
+                .iter()
+                .copied()
+                .map(Ipv4Address::new)
+                .collect::<Vec<_>>()
+        );
     });
 }
 
@@ -1301,11 +1402,13 @@ fn secs_counts_from_the_start_of_the_acquisition() {
         link_up(stack, 1);
         one(stack, at(0));
         let mut late = None;
+        let mut passes = Passes::default();
         while late.is_none() {
+            passes.one();
             let due = stack.poll_deadline().unwrap();
             let sent = one(stack, due);
             if due >= secs(3) {
-                late = Some((due, sent.message().fixed.secs));
+                late = Some((due, sent.message().fixed.secs.get()));
             }
         }
         let (due, seconds) = late.unwrap();
@@ -1322,7 +1425,7 @@ fn data_leaves_a_neighbor_entry_for_the_renewal() {
         let block = filled(stack.pool(), b"one");
         stack.send(secs(400), &socket, peer(), block).unwrap();
         let other = Remote {
-            address: [192, 0, 2, 3],
+            address: Ipv4Address::new([192, 0, 2, 3]),
             port: 7,
         };
         let block = filled(stack.pool(), b"two");
@@ -1339,15 +1442,18 @@ fn data_leaves_a_neighbor_entry_for_the_renewal() {
             "ARP for the server"
         );
         server_answers_arp(stack, secs(500));
-        assert_extension(&one(stack, secs(500)), false);
+        assert_extension(&one(stack, secs(500)), Extension::Renewal);
     });
 }
 
 #[test]
 fn a_static_interface_has_no_client_and_its_port_68_is_a_socket() {
     world!(|stack| {
-        assert_eq!(stack.configuration().dhcp, None);
-        assert_eq!(stack.configuration().lease, None);
+        assert!(matches!(
+            stack.configuration().address,
+            AddressState::Given(_)
+        ));
+        assert_eq!(stack.configuration().lease(), None);
         let socket = stack.open(68, best_effort()).unwrap();
         let datagram = udp_frame(67, 68, b"to a socket");
         stack.input(at(0), &datagram, &mut ());
@@ -1381,9 +1487,9 @@ fn a_router_that_is_no_host_is_none_and_the_next_one_counts() {
         bound_with(
             stack,
             at(0),
-            with(ack_options(), option::ROUTER, Some(vec![0, 0, 0, 0])),
+            with(ack_options(), OptionCode::ROUTER, Some(vec![0, 0, 0, 0])),
         );
-        assert_eq!(configuration(stack).ipv4.unwrap().gateway(), None);
+        assert_eq!(configuration(stack).ipv4().unwrap().gateway(), None);
     });
     leasing!(|stack| {
         bound_with(
@@ -1391,13 +1497,13 @@ fn a_router_that_is_no_host_is_none_and_the_next_one_counts() {
             at(0),
             with(
                 ack_options(),
-                option::ROUTER,
+                OptionCode::ROUTER,
                 Some([[0, 0, 0, 0], SERVER_IP].concat()),
             ),
         );
         assert_eq!(
-            configuration(stack).ipv4.unwrap().gateway(),
-            Some(SERVER_IP)
+            configuration(stack).ipv4().unwrap().gateway(),
+            Some(Ipv4Address::new(SERVER_IP))
         );
     });
 }
@@ -1431,7 +1537,7 @@ fn an_echo_s_end_releases_the_neighbors_wait_counter() {
         stack.input(now, &request, &mut ());
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let next = Remote {
-            address: [192, 0, 2, 3],
+            address: Ipv4Address::new([192, 0, 2, 3]),
             port: 7,
         };
         assert_eq!(
@@ -1463,7 +1569,7 @@ fn an_echo_refused_for_good_releases_the_neighbors_wait_counter() {
         let request = super::echo::icmp_frame(OFFERED, &super::echo::echo(1, b"ping"));
         stack.input(now, &request, &mut ());
         let seen = stack.neighbors_changed();
-        stack.port_mut().rejects = true;
+        stack.port_mut().faults.inject(PortFault::Rejects);
         let demand = stack.poll_demand(now).unwrap();
         assert!(
             stack
@@ -1494,7 +1600,7 @@ fn a_cached_neighbor_data_does_not_hold_takes_the_reserve_like_any_other() {
             now,
             &socket,
             Remote {
-                address: other_ip,
+                address: Ipv4Address::new(other_ip),
                 port: 7,
             },
             16,
@@ -1515,10 +1621,10 @@ fn a_prepared_neighbor_no_work_needs_takes_the_reserve_like_any_other() {
         bound(stack, at(0));
         let now = secs(10);
         let other = Remote {
-            address: [192, 0, 2, 3],
+            address: Ipv4Address::new([192, 0, 2, 3]),
             port: 7,
         };
-        for (hardware, ip) in [(PEER, PEER_IP), (MOVED, other.address)] {
+        for (hardware, ip) in [(PEER, PEER_IP), (MOVED, other.address.octets())] {
             stack.input(
                 now,
                 &arp_frame(Operation::Reply, (hardware, ip), OFFERED),
@@ -1561,7 +1667,9 @@ fn a_prepared_remote_is_prepared_once_under_the_dhcp_reserve() {
                 tag += 1;
                 stack.declare(now, &socket, peer(), 16, tag).unwrap();
             }
+            let mut passes = Passes::default();
             while let Some(demand) = stack.poll_demand(now) {
+                passes.one();
                 let _sent = stack.transmit(
                     now,
                     demand.grant(),
@@ -1607,15 +1715,18 @@ fn warm_data_neighbors_cannot_keep_the_renewal_from_its_server() {
             now,
             &socket,
             Remote {
-                address: other_ip,
+                address: Ipv4Address::new(other_ip),
                 port: 7,
             },
             16,
             7,
         );
         stack.tick(secs(500), &mut ());
-        assert_eq!(stack.configuration().dhcp, Some(DhcpState::Renewing));
-        let ready: Vec<_> = stack.demands(secs(500), &()).collect();
+        assert!(matches!(
+            stack.configuration().address,
+            AddressState::Dhcp(DhcpState::Renewing(_))
+        ));
+        let ready: Vec<_> = finite(stack.demands(secs(500), &())).collect();
         assert!(
             ready
                 .iter()
@@ -1635,15 +1746,18 @@ fn an_ack_already_expired_from_its_request_enables_no_address() {
         let mut ack = Reply::new(MessageType::Ack, xid);
         ack.options = with(
             ack_options(),
-            option::LEASE_TIME,
+            OptionCode::LEASE_TIME,
             Some(1_u32.to_be_bytes().to_vec()),
         );
         assert_eq!(
             give(stack, now, &ack.frame()).0,
             [NetEvent::Dhcp(DhcpDrop::Lease(LeaseFault::Expired))]
         );
-        assert!(stack.configuration().ipv4.is_none());
-        assert_eq!(stack.configuration().dhcp, Some(DhcpState::Requesting));
+        assert!(stack.configuration().ipv4().is_none());
+        assert_eq!(
+            stack.configuration().address,
+            AddressState::Dhcp(DhcpState::Requesting)
+        );
     });
 }
 
@@ -1656,14 +1770,14 @@ fn a_late_expired_ack_publishes_no_user_data_before_the_next_tick() {
         let mut ack = Reply::new(MessageType::Ack, xid);
         ack.options = with(
             ack_options(),
-            option::LEASE_TIME,
+            OptionCode::LEASE_TIME,
             Some(1_u32.to_be_bytes().to_vec()),
         );
         give(stack, now, &ack.frame());
         let socket = stack.open(7, best_effort()).unwrap();
         let block = filled(stack.pool(), b"expired");
         let to = Remote {
-            address: [255; 4],
+            address: Ipv4Address::new([255; 4]),
             port: 7,
         };
         let refused = stack.send(now, &socket, to, block).unwrap_err();
@@ -1677,21 +1791,21 @@ fn a_renewal_ack_already_past_its_end_keeps_the_lease_to_its_own_end() {
     leasing!(|stack| {
         bound(stack, at(0));
         // A rebind REQUEST at T2, its ACK of a 100 s lease 200 s late.
-        let xid = assert_extension(&one(stack, secs(875)), true);
+        let xid = assert_extension(&one(stack, secs(875)), Extension::Rebinding);
         let mut ack = Reply::new(MessageType::Ack, xid);
         ack.options = with(
             ack_options(),
-            option::LEASE_TIME,
+            OptionCode::LEASE_TIME,
             Some(100_u32.to_be_bytes().to_vec()),
         );
         assert_eq!(
             give(stack, secs(990), &ack.frame()).0,
             [NetEvent::Dhcp(DhcpDrop::Lease(LeaseFault::Expired))]
         );
-        assert_eq!(configuration(stack).lease.unwrap().expires, secs(1000));
+        assert_eq!(configuration(stack).lease().unwrap().expires, secs(1000));
         // At the old lease's end the address goes, as without the ACK.
         one(stack, secs(1000));
-        assert_eq!(configuration(stack).ipv4, None);
+        assert_eq!(configuration(stack).ipv4(), None);
     });
 }
 
@@ -1718,14 +1832,17 @@ fn an_ack_with_only_an_early_t2_still_renews_before_it_rebinds() {
             at(0),
             with(
                 ack_options(),
-                option::REBINDING_TIME,
+                OptionCode::REBINDING_TIME,
                 Some(300_u32.to_be_bytes().to_vec()),
             ),
         );
-        let lease = stack.configuration().lease.unwrap();
+        let lease = stack.configuration().lease().unwrap();
         assert!(lease.renew < lease.rebind, "{lease:?}");
         turn(stack, secs(150), &mut Dropped::default());
-        assert_eq!(configuration(stack).dhcp, Some(DhcpState::Renewing));
+        assert!(matches!(
+            configuration(stack).address,
+            AddressState::Dhcp(DhcpState::Renewing(_))
+        ));
     });
 }
 
@@ -1748,4 +1865,95 @@ fn t1_and_t2_stay_in_order_at_their_bounds() {
         times_micros!(Some(300), Some(1000)),
         (500_000_000, 875_000_000)
     );
+}
+
+/// An outcome of a message that is not the one owed changes nothing.
+#[test]
+fn the_outcome_of_another_message_leaves_the_owed_one() {
+    let mut client = crate::dhcp::Client::new(Eui48::new(LOCAL), 1500, 1);
+    let mut serials = crate::serial::Serials::new();
+    client.link_up(at(0), 1, &mut serials);
+    let owed = client.owed().unwrap();
+    let another = serials.next();
+    client.sent(at(1), another);
+    assert_eq!(client.owed(), Some(owed));
+    client.refused(at(1), another);
+    assert_eq!(client.owed(), Some(owed));
+    client.refused(at(1), owed);
+    assert_eq!(client.owed(), None);
+    assert!(client.deadline().is_some(), "its repeat has its time");
+}
+
+/// The configuration's count moves with the client's state, and not with a
+/// tick that changes nothing.
+#[test]
+fn a_tick_moves_the_configuration_s_count_only_with_the_state() {
+    leasing!(|stack| {
+        bound(stack, at(0));
+        let changes = stack.configuration_changes();
+        stack.tick(secs(100), &mut ());
+        assert_eq!(stack.configuration_changes(), changes, "nothing was due");
+        stack.tick(secs(500), &mut ());
+        assert_ne!(stack.configuration_changes(), changes, "T1");
+    });
+}
+
+/// While a renewal is owed, the life of the server's neighbor is the one
+/// waited for, not another's.
+#[test]
+fn an_owed_renewal_waits_for_its_server_s_neighbor_alone() {
+    leasing!(|stack| {
+        bound(stack, at(0));
+        stack.input(
+            secs(450),
+            &arp_frame(Operation::Reply, (PEER, PEER_IP), OFFERED),
+            &mut (),
+        );
+        stack.input(
+            secs(460),
+            &arp_frame(Operation::Reply, (SERVER, SERVER_IP), OFFERED),
+            &mut (),
+        );
+        stack.tick(secs(500), &mut ());
+        assert_eq!(stack.poll_deadline(), Some(secs(520)));
+    });
+}
+
+/// The refusal of a request for the server's neighbor is the renewal's: its
+/// next try comes at its time, half of what is left to T2.
+#[test]
+fn a_refused_request_for_the_server_refuses_the_renewal() {
+    leasing!(|stack| {
+        bound(stack, at(0));
+        stack.tick(secs(500), &mut ());
+        stack.port_mut().faults.inject(PortFault::Rejects);
+        let demand = stack.poll_demand(secs(500)).unwrap();
+        let refused = stack.transmit(secs(500), demand.grant(), unproduced, &());
+        assert!(matches!(refused, Err(Unsent::Rejected(_))));
+        assert!(stack.poll_demand(secs(500)).is_none());
+        let next = stack.poll_deadline().unwrap();
+        assert_eq!(next.as_micros(), 687_500_000);
+    });
+}
+
+/// The refusal of a request for another neighbor is not.
+#[test]
+fn a_refused_request_for_another_neighbor_leaves_the_renewal_owed() {
+    leasing!(|stack| {
+        bound(stack, at(0));
+        let socket = stack.open(6000, best_effort()).unwrap();
+        // Asked before T1: the first request of the table.
+        let block = filled(stack.pool(), b"data");
+        let sent = stack.send(secs(499), &socket, peer(), block).unwrap();
+        stack.tick(secs(500), &mut ());
+        stack.port_mut().faults.inject(PortFault::Rejects);
+        let demand = stack.poll_demand(secs(500)).unwrap();
+        let refused = stack.transmit(secs(500), demand.grant(), unproduced, &());
+        assert!(matches!(refused, Err(Unsent::Rejected(_))));
+        assert_eq!(finished(stack.take_result(sent)), Outcome::Rejected);
+        assert!(
+            stack.poll_demand(secs(500)).is_some(),
+            "the server's request is still owed"
+        );
+    });
 }

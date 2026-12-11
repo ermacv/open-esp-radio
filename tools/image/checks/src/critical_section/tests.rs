@@ -65,6 +65,28 @@ fn only_the_declared_hart_may_use_the_section() {
 }
 
 #[test]
+fn the_report_names_each_caller_of_the_section_by_name_and_address() {
+    let image = graph(0x13, ENTRIES[0]);
+    let report = audit_roots(&image, &entries(), BOOT).unwrap();
+    let tail = report
+        .split("caller\taddress\n")
+        .nth(1)
+        .expect("the callers' rows");
+    assert_eq!(
+        tail,
+        format!("{}\t{SECTION:#010x}\n", ENTRIES[0]),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_report_without_a_caller_says_none() {
+    let image = graph(0x13, "unrelated");
+    let report = audit_roots(&image, &entries(), BOOT).unwrap();
+    assert!(report.ends_with("caller\taddress\nnone\n"), "{report}");
+}
+
+#[test]
 fn a_foreign_hole_is_refused_even_without_a_linked_section() {
     let image = graph(0x0007_80e7, "unrelated"); // jalr ra, 0(a5)
     let error = audit_roots(&image, &entries(), BOOT)
@@ -128,10 +150,12 @@ fn every_handler_and_exception_is_a_root_including_the_shorter_handler() {
         partial: 128,
     }];
     let table = [DEEPEST, SHORT].map(|handler| TableEntry {
-        source: handler,
+        kind: oer_tools_image_stack::Kind::Routed {
+            source: handler,
+            class: Class::Hardware,
+        },
         line: handler,
         level: 1,
-        class: Class::Hardware,
         core: OTHER,
         handler: Some(handler),
     });
@@ -157,64 +181,11 @@ fn a_task_poll_or_start_payload_reached_from_another_hart_is_refused() {
 
 #[test]
 fn an_inlined_section_shim_is_detected_in_its_containing_function() {
-    use oer_tools_os_toolchain::{Tool, command, lld};
-    let directory = tempfile::tempdir().unwrap();
-    let source = directory.path().join("section.rs");
-    let object = directory.path().join("section.o");
-    let elf = directory.path().join("section.elf");
-    std::fs::write(
-        &source,
-        r#"
-#![no_std]
-pub mod critical { pub mod hart {
-    #[inline(always)]
-    pub fn _critical_section_1_0_acquire(value: u32) -> u32 { value.wrapping_add(7) }
-} }
-#[inline(never)]
-pub fn entry(value: u32) -> u32 { critical::hart::_critical_section_1_0_acquire(value) }
-"#,
-    )
-    .unwrap();
-    let output = command(Tool::Rustc)
-        .unwrap()
-        .args([
-            "--edition=2024",
-            "--crate-type=lib",
-            "--crate-name=oer_chips_family_platform_runtime",
-            "--target=riscv32imafc-unknown-none-elf",
-            "--emit=obj",
-            "-Copt-level=3",
-            "-Cdebuginfo=2",
-        ])
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    // The runtime's `entry` with the critical-section shim inlined into it
+    // (`fixtures/README.md`).
+    let image = crate::stack::tests::from_bytes(
+        include_bytes!("../../fixtures/inlined-section/fixture.elf").to_vec(),
     );
-    let output = std::process::Command::new(lld().unwrap())
-        .args([
-            "-m",
-            "elf32lriscv",
-            "--image-base=0",
-            "--entry=0x1000",
-            "-Ttext=0x1000",
-        ])
-        .arg(&object)
-        .arg("-o")
-        .arg(&elf)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let image = crate::stack::tests::from_bytes(std::fs::read(elf).unwrap());
     assert!(image.symbol(ENTRIES[0]).is_none());
     let owners = callers(&image);
     assert!(!owners.is_empty());

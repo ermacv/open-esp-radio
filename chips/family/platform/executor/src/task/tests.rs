@@ -1,9 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a test fails loudly on a broken expectation"
-)]
-
 extern crate std;
 
 use super::*;
@@ -32,14 +26,21 @@ fn pend(executor: u8) {
 
 /// The tests' binding: its one waker vtable and a pend each test thread
 /// counts.
-pub(crate) struct TestBinding;
+pub struct TestBinding;
 
 /// The tests' one waker vtable.
 static TEST_VTABLE: RawWakerVTable = waker_vtable::<TestBinding>();
 
 impl Wakes for TestBinding {
+    type LevelPend = crate::level::tests::TestPend;
     fn vtable() -> &'static RawWakerVTable {
         &TEST_VTABLE
+    }
+    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize> {
+        crate::level::tests::level_hart()
+    }
+    fn refuse_crossed_level_wake(current: usize) {
+        crate::level::tests::refuse_crossed(current);
     }
     // A host test runs one hart: every wake is on its executor's.
     fn admit_wake(_: SoftwareInterrupt) {}
@@ -126,9 +127,9 @@ macro_rules! probe_set {
         struct $set;
         std::thread_local! {
             static SLOTS: [&'static Task<Box<dyn FnOnce() -> $future $(+ $send)?>, $set>; 3] = [
-                Box::leak(Box::new(Task::new(0))),
-                Box::leak(Box::new(Task::new(1))),
-                Box::leak(Box::new(Task::new(2))),
+                Box::leak(Box::new(Task::new::<0>())),
+                Box::leak(Box::new(Task::new::<1>())),
+                Box::leak(Box::new(Task::new::<2>())),
             ];
         }
         impl $set {
@@ -436,7 +437,7 @@ impl Future for Local {
 }
 
 struct LocalSet;
-static LOCAL_TASK: Task<fn() -> Local, LocalSet> = Task::new(0);
+static LOCAL_TASK: Task<fn() -> Local, LocalSet> = Task::new::<0>();
 impl Tasks for LocalSet {
     type Binding = TestBinding;
     type Mode = Interrupt;
@@ -582,6 +583,10 @@ fn an_extending_set_numbers_its_tasks_after_its_base_and_polls_both() {
     ready(EXECUTOR).expect("a test executor").mark(0);
     assert!(!round::<Application>(current));
     assert_eq!(seen.load(Ordering::Relaxed), 11);
+    // The base's second task, not started yet, starts through the base.
+    Library::other(&spawner.base(), seen).expect("the second library task");
+    assert!(!round::<Application>(current));
+    assert_eq!(seen.load(Ordering::Relaxed), 12);
 }
 
 /// A thread-mode executor's signal side on the test thread, made of the same
@@ -860,4 +865,24 @@ fn a_root_polls_beside_the_sets_started_tasks_in_index_order() {
     assert_eq!(polls.get(), 1);
     // The root's waker is its own task: it does not wake the set's task.
     assert_eq!(named.get().map(|task| task.index), Some(3));
+}
+
+#[test]
+fn a_task_s_word_is_odd_and_an_even_word_is_no_task_s() {
+    for executor in 0..4 {
+        for index in [0, 1, u8::MAX] {
+            let task = TaskId {
+                executor: SoftwareInterrupt::from_index(executor).expect("one of four"),
+                index,
+            };
+            let word = task.data();
+            assert_eq!(word as usize & 1, 1, "a task's word has its tag");
+            assert_eq!(TaskId::from_data(word), Some(task), "and names its task");
+            assert_eq!(
+                TaskId::from_data((word as usize & !1) as *const ()),
+                None,
+                "a word without the tag is a level waker's"
+            );
+        }
+    }
 }

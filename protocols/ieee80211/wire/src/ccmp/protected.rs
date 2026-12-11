@@ -7,17 +7,10 @@
 //! SPP A-MSDU negotiated the A-MSDU Present bit is not masked (12.5.3.3.3).
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
 use super::{CCMP_HEADER_LEN, CcmpHeader, CcmpHeaderError};
-use crate::frame::{DecodedHeader, FrameControlFields, QosControl};
+use crate::frame::{DecodedHeader, QosControl};
+use crate::qos::Tid;
 use crate::security::Spp;
 use crate::sequence::SequenceControl;
 
@@ -110,8 +103,10 @@ impl<'a> ProtectedMpdu<'a> {
     /// The CCM nonce: Nonce Flags, the transmitter address and the packet
     /// number, most significant octet first.
     pub fn nonce(&self, spp: Spp) -> [u8; CCMP_NONCE_LEN] {
-        let [a0, a1, a2, a3, a4, a5] = self.header.transmitter();
-        let [_, _, p0, p1, p2, p3, p4, p5] = self.ccmp.packet_number().value().to_be_bytes();
+        let [a0, a1, a2, a3, a4, a5] = self.header.transmitter().octets();
+        let [p0, p1, p2, p3, p4, p5] = NoncePacketNumber::from_bytes([0; 6])
+            .with_value(self.ccmp.packet_number().wire())
+            .to_bytes();
         [
             self.nonce_flags(spp),
             a0,
@@ -136,7 +131,8 @@ impl<'a> ProtectedMpdu<'a> {
         // Retry, Power Management and More Data are masked in every frame;
         // a data frame also masks its subtype bits 4 to 6, QoS data its
         // Order bit. Protected stays set.
-        let fields = FrameControlFields::from_bytes(control.get().to_le_bytes())
+        let fields = control
+            .fields()
             .with_retry(false)
             .with_power_management(false)
             .with_more_data(false);
@@ -153,22 +149,22 @@ impl<'a> ProtectedMpdu<'a> {
         } else {
             fields
         };
-        let sequence = SequenceControl::from_bytes(self.header.sequence_control().to_le_bytes());
+        let sequence = SequenceControl::from_bytes(self.header.sequence_control().to_bytes());
         let address4 = self.header.address4();
         let qos = self.masked_qos(spp).map(|qos| qos.to_bytes());
         let mut bytes = [0; 30];
         let mut writer = oer_portable_wire::Writer::new(&mut bytes);
         for part in [
             fields.to_bytes().as_slice(),
-            &self.header.receiver(),
-            &self.header.transmitter(),
-            &self.header.address3(),
+            self.header.receiver().as_octets(),
+            self.header.transmitter().as_octets(),
+            self.header.address3().as_octets(),
             // The Fragment Number, the Sequence Number masked to zero.
             &SequenceControl::from_bytes([0; 2])
                 .with_fragment(sequence.fragment())
                 .ok()?
                 .to_bytes(),
-            address4.as_ref().map_or(&[], |address| address.as_slice()),
+            address4.as_ref().map_or(&[], |address| address.as_octets()),
             qos.as_ref().map_or(&[], |qos| qos.as_slice()),
         ] {
             writer.write(part).ok()?;
@@ -181,7 +177,7 @@ impl<'a> ProtectedMpdu<'a> {
     /// remains, and the A-MSDU Present bit when SPP is negotiated.
     fn masked_qos(&self, spp: Spp) -> Option<QosControl> {
         self.header.qos().map(|qos| {
-            let control = QosControl::from_bytes(qos.to_le_bytes());
+            let control = qos;
             QosControl::from_bytes([0; 2])
                 .with_tid(control.tid())
                 .with_amsdu(matches!(spp, Spp::Negotiated) && control.amsdu())
@@ -203,13 +199,21 @@ impl<'a> ProtectedMpdu<'a> {
 }
 
 oer_portable_wire::bitfield! {
+    /// The CCM nonce's packet number, PN5 first.
+    /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3.4 (Construct CCM nonce,
+    /// Figure 12-18: PN5 to PN0).
+    pub struct NoncePacketNumber[6] (big) {
+        pub value, with_value: (u64) = 0..48;
+    }
+}
+oer_portable_wire::bitfield! {
     /// The CCM Nonce Flags octet: the priority (the TID of QoS data), the
     /// management bit, and with SPP A-MSDU the A-MSDU Present bit.
     /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3.4 (Construct CCM nonce,
     /// Figure 12-18); with SPP the A-MSDU Present bit joins the priority as
     /// Linux v6.12 `ccmp_special_blocks` does.
     pub struct CcmNonceFlags[1] (little) {
-        pub priority, with_priority: (u8) = 0..4;
+        pub priority, with_priority: (Tid) = 0..4;
         pub management, with_management: bool = 4..5;
         pub amsdu, with_amsdu: bool = 7..8;
     }

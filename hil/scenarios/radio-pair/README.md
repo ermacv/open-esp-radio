@@ -1,0 +1,133 @@
+# The radio pair
+
+`oer-hil-scenarios-radio-pair` runs two ESP32-S31 boards under one lease,
+with the air exclusive. The receiver runs
+[`esp32s31-rx-ring`](../../probes/esp32s31-rx-ring/README.md) and the sender
+[`esp32s31-case-c-sender`](../../probes/esp32s31-case-c-sender/README.md).
+Each board's bring-up answers its station address, and the host tells each
+board its peer's. Every step is a request the device acknowledges
+(`oer-hil-services-radio-pair`); the cases and the verdict are this
+program's.
+
+The pair's whole run is two invocations. The first builds the receiver with
+its ring of sixteen and runs every case of the table below. The second builds
+it with `small-ring` (its ring of six) and runs the cases of the second table.
+Each run holds only the cases of its build.
+
+```console
+cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
+cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --features receiver=small-ring
+```
+
+| Case | Steps | Pass |
+|---|---|---|
+| `cold-snapshots` | each board's snapshot before its bring-up: the reset cause, the radio's power, clock and reset words as the previous run left them, the console's words as received, and hart 0's debugger bit as the executor's idle reads it (`DEBUG_MODULE_ACTIVE`; with it attached the idle takes no wait for an interrupt) | both answer every page, and the console's four words (`CONF0`, `USB_DEVICE_CTRL0`, `SYS_HP_USB_DEVICE_CTRL`, `REF_160M_CTRL0`) hold their reset values (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`) |
+| `level-wait` | before the bring-up, the receiver's radio task waits on its own timer (TIMG0 T0, its handler pending the task's line): a hundred waits each of 10 µs, 100 µs, 1 ms and 10 ms, each read on the system timer's clock and the hart's cycle counter, with the alarm's entries over it and the cycles from the alarm's handler to the task's next statement, and over each series hart 0's idle account (`cpu-load`: the executor's waits for an interrupt and their microseconds); the control, ten waits of 10 ms each beside a wait of half kept (two alarms) and one let go in the next entry before its deadline (one alarm) | no wait shorter than asked on the system timer's clock, and each wait the alarms its kind takes; every page kept as answered |
+| `level-restart` | before the bring-up, on each board ten times in one boot, then the control once: the radio level's task ended at rest, retired and started again with what it gave back. The owner pends the ended line while it is still enabled, retires it, and starts it; it counts the task's polls after each, a millisecond's settle each. The control pends the line while it is disabled, between the retirement and the start. On the receiver, one request's waits of 100 µs after each start (`LEVEL_WAITS`, eight) | the pend of the ended line polls nothing; a start polls once, the control's twice (the pending byte outlives the disable, and a disabled line is not entered); every wait after a start no shorter than asked, with one alarm. The rest of the scenario runs on the last start |
+| `bring-up` | each board brought up (PHY, power, clocks, the MAC's cold start on its ring, channel 13 at 20 MHz), then its snapshot after it and its receive counters | both up |
+| `peer` | the sender told the receiver's address (`target`), the receiver the sender's (`expect`) | both acknowledge |
+| `hand-over` | the receiver's `hand-over`, a command that does no work, 64 times with the radio up and the sender silent | every round answered with its spans; the least, the median and the greatest of each span (`down`, `held`, `up`, in the hart's cycles) and the adopted rate's cycles of a microsecond kept as measures |
+| `case-c` | R0, a 100 ms window that empties the ring the air filled since the bring-up; the sender's rounds of case C posted, as many as outlast the receiver's schedule (R1 to R7, each turn its two windows and 60 ms) at a counted round of 7 ms (below the observed average; a round without ACK timeouts takes about 5.7 ms, and the margin covers it) with half again as margin; meanwhile the receiver's R1 and R2 (a 2 s window, chains recorded), R3 (a 100 ms stall, the walker's standing, a 1 s window), R4 (50 turns of a 200 ms window, the stop, the cold start, a 200 ms window) and R5 (R4's turns with the PHY's close and wake of RF between the stop and the cold start, and the tracking pass when one is due) and R6 (10 of R5's turns, each with a tracking pass whose calibration threshold is zero, so that its common and transmit branches and their power detector's conversions run); the counters after R2, R4, R5 and R6; then the sender's ends | each R's thresholds (`tasks/277`, `281`), R1's window with the receiver's MAC handler entered, its longest run in cycles kept (`r1-r2-handler`), a receive taken from its latch and no fatal assertion, and the rounds without a failure; incomplete when the sender's rounds ended before the receiver's last step; a failing case names every R that failed, and the receiver's step that ran when the sender's rounds failed; both boards' snapshots and counters are then kept again |
+| `stop` | each board's stop: the walker's edge, the stop request and its hold, the reset after a stop, the release | both stopped |
+| `first-frame` | for each length of 100, 252, 253 and 700 octets, three fresh boots of the receiver, each with one `single` frame as its first frame (below) | every complete boot: the walker's LAST at the frame's terminal from d0 and every seat armed again, no indication, one unit of the sender's pattern of its length (rounded up to a word), and the keeper's one unit down of the frame's kind, no anomaly |
+| `ring-full` | five fresh boots of the receiver (up to eight), each: the ring written whole, its tail too, by 32 of the sender's broadcast Probe Requests back to back (an SSID no access point has); the counters; then a 500 ms window under 200 Data frames to the receiver | every boot that wrote the tail (LAST the last descriptor, NEXT zero, its word completed): the window gives the sender's frames, as many as the receiver acknowledged, and no anomaly; a boot that did not write it is repeated, and fewer than five is incomplete (`tasks/444`) |
+| `take-down` | fresh boots of both boards, the receiver up and traffic; then on the receiver, each followed by the power words after it, a bring-up again in the same boot, `expect` and the window of `ring-full` under 200 Data frames: 10 take-downs from RF open, 10 from RF closed, 10 after a registration made to fail (the analog-I²C master's gate closed after its first poll) and 10 after a registration let go, at moments spread over the last healthy registration's polls (`tasks/467`, `tasks/473`) | the close's analog control made from RF open and from RF closed, missed after the registration made to fail, only reported after a registration let go; in every kind the power words after the take-down equal the first take-down's, the one image kept in the run's file (an unreadable word differs), and the next bring-up gives every frame the receiver acknowledged. The image may differ from the run's first cold snapshot (a true cold one when the run began after a power cycle) only in `tasks/474`'s named set: `ANA_PERI_PWR_CTRL` zero, the AGC update mode's bits of `WIFI_BB_CFG`, the modem's bus clock and the analog-I²C master's gate off; anything else fails. Every registration's polls and time are a record |
+| `level-restart-after-take-down` | fresh boots of both boards, the receiver up and traffic; a take-down from RF open; then on the receiver `level-restart`'s ten restarts and its control, the ring's parts riding in the start; then a bring-up again, `expect` and the window of `take-down` under 200 Data frames | each restart and the control as `level-restart`'s; the bring-up after them gives every frame the receiver acknowledged |
+| `warm-reset` | fresh boots of both boards, the receiver up; three software resets (the fatal path's `SYS_SW_RST`) and one by the watchdog with the radio up, each followed to its new boot (the harness reopens the console through the USB re-enumeration), its cold snapshot read, then a bring-up and traffic (`tasks/468`, `tasks/475`) | every reset followed to a new boot, the console's four words at their reset values in its cold snapshot, and every bring-up after it given its frames; the new boot's cold words against the run's first cold are a record |
+
+The cases of the receiver built with `small-ring`: the sender's broadcast
+Probe Request of 1 150 octets is one chain over the walker's whole list of
+five, its last the tail, and the walker stands at the zero link
+(`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`) until the order appends its held
+descriptor.
+
+| Case | Steps | Pass |
+|---|---|---|
+| `whole-list` | one life of the ring, three times: the broadcast; a 100 ms window (the order and the keeper as the product serves: the held descriptor appended, the chain given); three Data frames of 100 octets to the receiver; a 100 ms window | each time the chain is given with no anomaly, all three frames are acknowledged, and each is given whole |
+| `whole-list-thirty` | as `whole-list`, thirty times in one life of the ring | as `whole-list`, every time |
+| `whole-list-through` | ten times in one life of the ring: the broadcast; then 60 Data frames of 100 octets to the receiver, without a pause, through a 400 ms window | each time the chain is given with no anomaly, and every frame the sender saw acknowledged is given whole |
+
+The case of the receiver built with `restore-fields`
+(`cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
+--features receiver=restore-fields`). The sender is flashed and asked
+nothing.
+
+| Case | Steps | Pass |
+|---|---|---|
+| `restore-fields` | in this boot, then in the next after a harness reset: the cold snapshot's reset cause; two starts, each a bring-up and a take-down from RF open; then the receiver's `restore-fields` table (the restore slot's fields at the boot's point and at each start's five), kept with the reset cause | each boot's table holds its eleven points in their order, none with the bus closed under RF open; the values, a domain off at rest and whether each tracking pass's common branch committed are records |
+
+`first-frame` is the regression case of a first frame that began outside
+the ring and ended in it (`tasks/358`); it runs last, since it boots both
+boards afresh. Each boot:
+1. the receiver reset, brought up and told its sender;
+2. its counters, every descriptor armed (else the boot is repeated);
+3. the sender's `single` frame of that length;
+4. the counters again: the receive keeper served the frame when it
+   arrived, so they give the walker's LAST and every descriptor armed again;
+5. a 1 s window;
+6. the stop, with the keeper's record: a boot is complete when the keeper
+   sent exactly one unit down and the sender named the frame's end (else
+   repeated).
+
+The fixed ring's boot: the walker's LAST at the frame's terminal (192
+octets in d0, 256 in each after it), every seat armed again, no
+indication, the window's one unit of the sender's pattern of its length,
+and the keeper's one unit of the frame's kind (a single for a frame in d0,
+a chain otherwise), no anomaly. The terminal's raw `LENGTH` is no longer
+observed: the order computes the unit's length from it, so a wrong one
+shows in the unit's bytes.
+
+A length may take eight boots. Each complete boot is kept in
+`receiver/first-frame` with what the fixed ring leaves beside it; a
+complete boot that is not that fails the case, and a length short of its
+boots leaves it incomplete.
+
+The thresholds: R1 at least 1 000 sender units, none mismatched, no length
+disagreement, no anomaly (the spares up the keeper's queue at the window's
+end are kept as a record: the keeper may take one while the window counts;
+every turn's 32 handles check that none is lost); R2 at least 200 chains of each
+of the 700- and 1 500-octet cases, none mismatched; R3 the cursor steady in
+one of the two recorded states and at least 100 sender units after; R4, R5
+and R6 every turn the 32 handles back, at least 50 sender units after and some
+before, no mismatch, no anomaly, and RF kept (R4), closed and woken (R5) or
+closed, woken and tracked (R6), R6's pass with at least one conversion and
+every one read ready.
+
+## Measurements and the compare
+
+Each measurement is kept in the run's results file
+(`target/hil/results/radio-pair-<time>.json`) under `<role>/<name>`: the
+snapshots (`snapshot-cold`, `snapshot-up`), the counters (`counters-up`,
+`counters-r1-r2`, `counters-r4`, `counters-r5`, `counters-r6`, `counters-rounds`), every window, the
+standing, the turns (`r4-turns`, `r5-turns`, `r6-turns`: each with its stop's and start's
+microseconds, R5's and R6's with their close's and wake's, R6's with its
+pass's microseconds and its conversions: how many were read ready and unready,
+the earliest and the latest a ready one was read after its 2 µs settle, and
+the most observations one made; every turn with its cold start's channel
+selection's microseconds, the DAC its first temperature read found on the
+analog bus, after the wake where the turn has one, and the PHY's record), the
+rounds' ends, the stops' microseconds and each board's
+registration's microseconds (`register-micros`) and waits (`register-waits`,
+asked after the bring-up by a request of their own:
+by kind, the spun and the timed settles, the completion, bus-busy and engine
+waits and the yields, each with its count and the microseconds asked and
+taken; and the polls of readiness by kind, each with its count, reads, how
+many ended ready, the microseconds taken, and the most reads and the longest
+microseconds of one poll), the bring-up's first channel selection's
+microseconds (`channel-micros`), the DAC the first temperature read after the
+registration found (`temperature-dac`) and the PHY's record after the
+bring-up (`phy-record`: how many of its hardware's waits ran out, and the
+last one's site and transaction). A bring-up or a turn whose PHY record is
+not clean fails its case, naming the last site. The
+receiver's steps are kept with their times since the rounds were posted
+(`receiver/steps`); a failed series keeps `sender/rounds-failure` (the
+moment and the receiver's step then), and after any failed case
+`snapshot-after-failure` and `counters-after-failure` of both boards.
+
+```console
+cargo run -p oer-hil-scenarios-radio-pair --bin radio-pair-compare -- A.json B.json
+```
+
+prints every word in which two runs differ: a snapshot's readings by item and
+index, every other measurement leaf by leaf. It is meant for a deaf boot's
+results against a hearing boot's of the same images.

@@ -100,6 +100,10 @@ impl Claim<'_> {
     pub fn commit(&self, cell: &RetainedCell<Record>, record: Record) -> Result<(), CommitError> {
         let mut slot = cell.try_lock().ok_or(CommitError::Held)?;
         slot.commit(record).map_err(CommitError::Record)?;
+        #[expect(
+            clippy::mem_forget,
+            reason = "the record keeps the cell's claim, so that no later commit of this boot overwrites it; the CPU exception path as one module"
+        )]
         core::mem::forget(slot);
         Ok(())
     }
@@ -135,17 +139,11 @@ mod tests {
         assert!(!boot.begin_reset());
         assert!(Election::new().begin_reset());
     }
-    crate::retained_static! {
-        static NUMBERS: u32;
-    }
-    crate::retained_static! {
-        static WRAPPING: u32;
-    }
-    crate::retained_static! {
-        static HELD: u32;
-    }
     #[test]
     fn reentry_is_visible_and_dropping_claim_does_not_release_it() {
+        crate::retained_static! {
+            static NUMBERS: u32;
+        }
         let boot = Election::new();
         {
             let _first = boot.claim(&NUMBERS).unwrap();
@@ -156,6 +154,15 @@ mod tests {
     }
     #[test]
     fn every_boot_s_terminal_has_the_next_nonzero_number() {
+        crate::retained_static! {
+            static NUMBERS: u32;
+        }
+        crate::retained_static! {
+            static WRAPPING: u32;
+        }
+        crate::retained_static! {
+            static HELD: u32;
+        }
         let numbers = |cell: &RetainedCell<u32>| {
             [(); 3].map(|()| Terminal::word(Election::new().claim(cell).unwrap().terminal()))
         };

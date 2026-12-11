@@ -1,14 +1,13 @@
 //! The flash owner: the SPI1 user command port, the controllers' input
 //! timing words and the flash MMU (`FLASH_SPI0`).
 
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_family_boot::{
     Access, Busy,
-    flash::{
-        CHUNK_WORDS, FlashCommandRegisters, FlashReadCommand, FlashReadMode, FlashTimingRegisters,
-    },
+    flash::{CHUNK_WORDS, FlashCommandRegisters, FlashReadMode, FlashTimingRegisters},
     mmu::{MmuEntry, MmuRegisters, MmuTarget},
 };
-use oer_portable_mmio::{Bits, Fixed, Placement};
+use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
     instances,
@@ -71,33 +70,43 @@ impl<P: Placement, Q: Placement> FlashCommandRegisters for FlashRegisters<P, Q> 
         self.spi1.read_rd_status().wb_mode_en()
     }
 
-    fn configure_read(&mut self, _: Access<'_>, command: FlashReadCommand) {
-        let address = command.address_bits > 0;
-        let dummy = command.dummy_cycles > 0;
+    fn configure_read(&mut self, _: Access<'_>, mode: FlashReadMode) {
+        let command = read_command(mode);
+        let (dummy, dummy_cyclelen) = match command.dummy {
+            DummyPhase::None => (false, Bits::constant::<0>()),
+            DummyPhase::Cycles(length) => (true, length),
+        };
         self.spi1.modify_user(|w| {
             w.set_usr_mosi(false)
                 .set_usr_miso(true)
                 .set_usr_command(true)
-                .set_usr_addr(address)
+                .set_usr_addr(true)
                 .set_usr_dummy(dummy);
         });
         self.spi1.modify_user2(|w| {
             w.set_usr_command_bitlen(Bits::constant::<7>())
-                .set_usr_command_value(u16::from(command.opcode));
+                .set_usr_command_value(command.opcode);
         });
         self.spi1.modify_user1(|w| {
-            w.set_usr_addr_bitlen(Bits::truncate(u32::from(command.address_bits.max(1)) - 1))
-                .set_usr_dummy_cyclelen(Bits::truncate(u32::from(command.dummy_cycles.max(1)) - 1));
+            w.set_usr_addr_bitlen(command.address_bitlen)
+                .set_usr_dummy_cyclelen(dummy_cyclelen);
         });
     }
 
-    fn set_transfer(&mut self, _: Access<'_>, address: u32, bytes: u32) {
+    fn set_transfer(
+        &mut self,
+        _: Access<'_>,
+        address: u32,
+        last: oer_portable_bounded::Index<CHUNK_WORDS>,
+    ) {
         self.spi1.modify_addr(|w| {
             w.set_usr_addr_value(address);
         });
-        // A transfer holds at most sixty-four bytes: 511 bits fit the field.
+        // `last + 1` words, as the length in bits less one:
+        // `32 · (last + 1) − 1 = 32 · last + 31`, which the field holds by
+        // `affine`'s build check.
         self.spi1.modify_miso_dlen(|w| {
-            w.set_usr_miso_dbitlen(Bits::truncate(bytes.max(1) * 8 - 1));
+            w.set_usr_miso_dbitlen(Bits::affine::<32, 31, CHUNK_WORDS>(last));
         });
     }
 
@@ -365,5 +374,80 @@ impl<'a, 'b> FlashRegisters<oer_portable_mmio::Host<'a>, oer_portable_mmio::Host
             spi0: Spi0Flash::host(spi0)?,
             spi1: Spi1Flash::host(spi1)?,
         })
+    }
+}
+
+/// One read command: its opcode, the length less one of its address phase
+/// (the address and any continuous-mode bits sent with it) and its dummy
+/// phase.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FlashReadCommand {
+    pub(crate) opcode: spi1::user2::UsrCommandValue,
+    pub(crate) address_bitlen: Bits<{ spi1::user1::USR_ADDR_BITLEN_WIDTH }>,
+    pub(crate) dummy: DummyPhase,
+}
+
+/// A read command's dummy phase: none, or its cycles less one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DummyPhase {
+    None,
+    Cycles(Bits<{ spi1::user1::USR_DUMMY_CYCLELEN_WIDTH }>),
+}
+
+/// The read command of `mode`, as the ROM's flash read sends it:
+/// a 24-bit address (the ROM's `rd_addr_bit_len`, ESP-IDF's
+/// `SPI1_R_QIO_ADDR_BITSLEN` 23 + 1), QIO and DIO with their continuous-mode
+/// bits in the address phase, and the ROM's dummy cycles plus its
+/// `dummy_len_plus[1]`, which is zero on this chip.
+///
+/// SOURCE(esp32s31): pinned rev0 ROM (esp-rom-elfs 20260528, SHA-256
+/// a52ad751...ab87), Blobray function records of `_esp_rom_spiflash_read`
+/// @0x2f80f0c2 (QIO 0xEB, 8 more address bits, dummy + 4; DIO 0xBB, 4 more,
+/// dummy + 2; QOUT 0x6B, DOUT 0x3B and fast read 0x0B, dummy + 8; slow read
+/// 0x03, dummy + 0) and `spi_dummy_len_fix` @0x2f80df7e (stores zero to
+/// `dummy_len_plus`); ESP-IDF 4d80c1b2
+/// `components/esp_rom/esp32s31/include/esp32s31/rom/spi_flash.h:54-60`
+/// (24-bit read addresses) and
+/// `components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c`
+/// (the S31 bootloader sets no `dummy_len_plus`).
+pub(crate) const fn read_command(mode: FlashReadMode) -> FlashReadCommand {
+    use spi1::user2::UsrCommandValue as Opcode;
+    // Each length less one is built at compile time, checked to fit.
+    let (opcode, address_bitlen, dummy) = match mode {
+        FlashReadMode::Qio => (
+            Opcode::QioRead,
+            Bits::constant::<{ 24 + 8 - 1 }>(),
+            DummyPhase::Cycles(Bits::constant::<{ 4 - 1 }>()),
+        ),
+        FlashReadMode::Dio => (
+            Opcode::DioRead,
+            Bits::constant::<{ 24 + 4 - 1 }>(),
+            DummyPhase::Cycles(Bits::constant::<{ 2 - 1 }>()),
+        ),
+        FlashReadMode::Qout => (
+            Opcode::QoutRead,
+            Bits::constant::<{ 24 - 1 }>(),
+            DummyPhase::Cycles(Bits::constant::<{ 8 - 1 }>()),
+        ),
+        FlashReadMode::Dout => (
+            Opcode::DoutRead,
+            Bits::constant::<{ 24 - 1 }>(),
+            DummyPhase::Cycles(Bits::constant::<{ 8 - 1 }>()),
+        ),
+        FlashReadMode::FastRead => (
+            Opcode::FastRead,
+            Bits::constant::<{ 24 - 1 }>(),
+            DummyPhase::Cycles(Bits::constant::<{ 8 - 1 }>()),
+        ),
+        FlashReadMode::SlowRead => (
+            Opcode::SlowRead,
+            Bits::constant::<{ 24 - 1 }>(),
+            DummyPhase::None,
+        ),
+    };
+    FlashReadCommand {
+        opcode,
+        address_bitlen,
+        dummy,
     }
 }

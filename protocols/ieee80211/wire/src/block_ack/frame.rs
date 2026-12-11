@@ -1,33 +1,104 @@
 //! Stateless Block Ack Action body parsing and wire identifiers.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
-use crate::frame::{ControlSubtype, FrameControlFields, QosControl};
+use crate::action::{ActionCategory, BlockAckActionCode};
+use crate::frame::{ControlSubtype, FrameControlFields};
+use crate::management::DialogToken;
+use crate::qos::Tid;
 use crate::sequence::{SequenceControl, SequenceNumber};
+use crate::status::{ReasonCode, StatusCode};
+use oer_protocols_ieee802_wire::Eui48;
 
-pub const BLOCK_ACK_CATEGORY: u8 = 3;
-pub const ADDBA_REQUEST_ACTION: u8 = 0;
-pub const ADDBA_RESPONSE_ACTION: u8 = 1;
-pub const DELBA_ACTION: u8 = 2;
 pub const ADDBA_ACTION_BODY_LEN: usize = 9;
 /// Category, Block Ack Action, DELBA Parameter Set and Reason Code.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.6.5.5 (DELBA frame format).
 pub const DELBA_ACTION_BODY_LEN: usize = 6;
 
-/// A field that cannot be represented by an immediate ADDBA request.
+/// The A-MSDU Supported subfield of a Block Ack Parameter Set: the
+/// agreement's frames may carry A-MSDUs, or not (IEEE Std 802.11-2020,
+/// 9.4.1.14).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AddbaRequestError {
-    InvalidTid(u8),
-    InvalidWindow(u16),
+pub enum AmsduSupport {
+    Supported,
+    NotSupported,
+}
+
+/// The Initiator subfield of a DELBA Parameter Set: the originator or the
+/// recipient of the agreement tears it down (IEEE Std 802.11-2020,
+/// 9.4.1.16).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DelbaInitiator {
+    Originator,
+    Recipient,
+}
+
+/// A Block Ack agreement's window: the Buffer Size of an agreement, 1 to
+/// 1023 MPDUs (IEEE Std 802.11-2020, 9.4.1.14, a ten-bit field).
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct BlockAckWindow(oer_portable_wire::U16<10>);
+
+impl BlockAckWindow {
+    /// `mpdus`, when it is 1 to 1023.
+    pub const fn new(mpdus: u16) -> Option<Self> {
+        match oer_portable_wire::U16::new(mpdus) {
+            Some(field) if mpdus != 0 => Some(Self(field)),
+            _ => None,
+        }
+    }
+
+    /// The window of `MPDUS`, checked where it is written.
+    pub const fn constant<const MPDUS: u16>() -> Self {
+        const {
+            if MPDUS == 0 || MPDUS > 1023 {
+                panic!("a Block Ack window is 1 to 1023 MPDUs");
+            }
+        }
+        Self(oer_portable_wire::U16::constant::<MPDUS>())
+    }
+
+    /// The MPDUs.
+    pub const fn get(self) -> u16 {
+        self.0.get()
+    }
+
+    /// This window, or `bound` where that is smaller.
+    pub const fn at_most(self, bound: Self) -> Self {
+        if bound.get() < self.get() {
+            bound
+        } else {
+            self
+        }
+    }
+}
+
+/// The Buffer Size subfield of a Block Ack Parameter Set (IEEE Std
+/// 802.11-2020, 9.4.1.14): a window, or zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BufferSize {
+    /// Zero: in a request, the recipient chooses the window.
+    Unnamed,
+    Window(BlockAckWindow),
+}
+
+impl BufferSize {
+    /// The subfield holding `field`.
+    pub const fn of_field(field: oer_portable_wire::U16<10>) -> Self {
+        if field.get() == 0 {
+            Self::Unnamed
+        } else {
+            Self::Window(BlockAckWindow(field))
+        }
+    }
+
+    /// Its ten bits.
+    pub const fn field(self) -> oer_portable_wire::U16<10> {
+        match self {
+            Self::Unnamed => oer_portable_wire::U16::constant::<0>(),
+            Self::Window(BlockAckWindow(field)) => field,
+        }
+    }
 }
 
 /// Encode an immediate-policy ADDBA Request action body.
@@ -35,63 +106,52 @@ pub enum AddbaRequestError {
 /// The session owner supplies the dialog token, timeout and starting sequence;
 /// the wire encoder owns the BA Parameter Set and field order.
 pub fn encode_addba_request(
-    dialog_token: u8,
-    tid: u8,
-    window: u16,
-    timeout_tu: u16,
-    amsdu: bool,
+    dialog_token: DialogToken,
+    tid: Tid,
+    window: BlockAckWindow,
+    timeout: crate::tsf::TimeUnits,
+    amsdu: AmsduSupport,
     starting_sequence: SequenceNumber,
-) -> Result<[u8; ADDBA_ACTION_BODY_LEN], AddbaRequestError> {
-    if tid > 15 {
-        return Err(AddbaRequestError::InvalidTid(tid));
-    }
-    if window == 0 || window > 0x03ff {
-        return Err(AddbaRequestError::InvalidWindow(window));
-    }
-    let parameters = AddbaParameters::from_bytes([0; 2])
-        .with_amsdu(amsdu)
-        .with_immediate(true)
-        .with_tid(tid)
-        .map_err(|_| AddbaRequestError::InvalidTid(tid))?
-        .with_window(window)
-        .map_err(|_| AddbaRequestError::InvalidWindow(window))?;
-    let mut body = [0; ADDBA_ACTION_BODY_LEN];
-    body[0] = BLOCK_ACK_CATEGORY;
-    body[1] = ADDBA_REQUEST_ACTION;
-    body[2] = dialog_token;
-    crate::encoding::write_array::<3, _, _>(&mut body, &parameters.to_bytes());
-    crate::encoding::write_array::<5, _, _>(&mut body, &timeout_tu.to_le_bytes());
-    crate::encoding::write_array::<7, _, _>(
-        &mut body,
-        &starting_sequence.sequence_control().to_le_bytes(),
-    );
-    Ok(body)
+) -> [u8; ADDBA_ACTION_BODY_LEN] {
+    // A request names the buffer it asks for.
+    let parameters = AddbaParameters::immediate(amsdu, tid, BufferSize::Window(window));
+    let [p0, p1] = parameters.to_bytes();
+    let [t0, t1] = BlockAckTimeout::of(timeout).to_bytes();
+    let [s0, s1] = starting_sequence.sequence_control().to_bytes();
+    // SOURCE: IEEE Std 802.11-2020, 9.6.5.2 (ADDBA Request frame format):
+    // Category, Block Ack Action, Dialog Token, Block Ack Parameter Set,
+    // Block Ack Timeout Value, Block Ack Starting Sequence Control.
+    [
+        ActionCategory::BLOCK_ACK.value(),
+        BlockAckActionCode::ADDBA_REQUEST.value(),
+        dialog_token.value(),
+        p0,
+        p1,
+        t0,
+        t1,
+        s0,
+        s1,
+    ]
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlockAckAction {
     AddbaRequest {
-        dialog_token: u8,
-        tid: u8,
-        immediate: bool,
-        amsdu: bool,
-        window: u16,
-        timeout_tu: u16,
+        dialog_token: DialogToken,
+        parameters: AddbaParameters,
+        timeout: crate::tsf::TimeUnits,
         starting_sequence: SequenceNumber,
     },
     AddbaResponse {
-        dialog_token: u8,
-        status: u16,
-        tid: u8,
-        immediate: bool,
-        amsdu: bool,
-        window: u16,
-        timeout_tu: u16,
+        dialog_token: DialogToken,
+        status: StatusCode,
+        parameters: AddbaParameters,
+        timeout: crate::tsf::TimeUnits,
     },
     Delba {
-        tid: u8,
-        initiator: bool,
-        reason: u16,
+        tid: Tid,
+        initiator: DelbaInitiator,
+        reason: ReasonCode,
     },
 }
 
@@ -100,53 +160,52 @@ pub enum BlockAckAction {
 /// This is a stateless leaf: it only reads the supplied bytes and does not
 /// allocate, wait, access global state or call into the vendor library.
 pub fn parse_block_ack_action(body: &[u8]) -> Option<BlockAckAction> {
-    let [BLOCK_ACK_CATEGORY, action, fields @ ..] = body else {
+    let [category, action, fields @ ..] = body else {
         return None;
     };
-    match *action {
-        ADDBA_REQUEST_ACTION => {
-            let mut reader = oer_portable_wire::Reader::new(fields);
-            let &[dialog_token, p0, p1, t0, t1, s0, s1] = reader.array().ok()?;
-            let parameters = AddbaParameters::from_bytes([p0, p1]);
-            Some(BlockAckAction::AddbaRequest {
-                dialog_token,
-                tid: parameters.tid(),
-                immediate: parameters.immediate(),
-                amsdu: parameters.amsdu(),
-                window: parameters.window(),
-                timeout_tu: u16::from_le_bytes([t0, t1]),
-                starting_sequence: SequenceNumber::from_sequence_control(u16::from_le_bytes([
-                    s0, s1,
-                ])),
-            })
-        }
-        ADDBA_RESPONSE_ACTION => {
-            let mut reader = oer_portable_wire::Reader::new(fields);
-            let &[dialog_token, s0, s1, p0, p1, t0, t1] = reader.array().ok()?;
-            let parameters = AddbaParameters::from_bytes([p0, p1]);
-            Some(BlockAckAction::AddbaResponse {
-                dialog_token,
-                status: u16::from_le_bytes([s0, s1]),
-                tid: parameters.tid(),
-                immediate: parameters.immediate(),
-                amsdu: parameters.amsdu(),
-                window: parameters.window(),
-                timeout_tu: u16::from_le_bytes([t0, t1]),
-            })
-        }
-        DELBA_ACTION => {
-            let mut reader = oer_portable_wire::Reader::new(fields);
-            let &[p0, p1, r0, r1] = reader.array().ok()?;
-            let parameters = DelbaParameters::from_bytes([p0, p1]);
+    if ActionCategory::new(*category) != ActionCategory::BLOCK_ACK {
+        return None;
+    }
+    let mut reader = oer_portable_wire::Reader::new(fields);
+    match BlockAckActionCode::new(*action) {
+        // SOURCE: IEEE Std 802.11-2020, 9.6.5.2 (ADDBA Request frame
+        // format).
+        BlockAckActionCode::ADDBA_REQUEST => Some(BlockAckAction::AddbaRequest {
+            dialog_token: DialogToken::new(reader.u8().ok()?),
+            parameters: AddbaParameters::from_bytes(reader.read().ok()?),
+            timeout: BlockAckTimeout::from_bytes(reader.read().ok()?).timeout(),
+            starting_sequence: SequenceNumber::from_sequence_control(SequenceControl::from_bytes(
+                reader.read().ok()?,
+            )),
+        }),
+        // SOURCE: IEEE Std 802.11-2020, 9.6.5.3 (ADDBA Response frame
+        // format).
+        BlockAckActionCode::ADDBA_RESPONSE => Some(BlockAckAction::AddbaResponse {
+            dialog_token: DialogToken::new(reader.u8().ok()?),
+            status: crate::management::StatusCodeField::from_bytes(reader.read().ok()?).code(),
+            parameters: AddbaParameters::from_bytes(reader.read().ok()?),
+            timeout: BlockAckTimeout::from_bytes(reader.read().ok()?).timeout(),
+        }),
+        // SOURCE: IEEE Std 802.11-2020, 9.6.5.5 (DELBA frame format).
+        BlockAckActionCode::DELBA => {
+            let parameters = DelbaParameters::from_bytes(reader.read().ok()?);
             Some(BlockAckAction::Delba {
                 tid: parameters.tid(),
-                initiator: parameters.initiator(),
-                reason: u16::from_le_bytes([r0, r1]),
+                initiator: if parameters.initiator() {
+                    DelbaInitiator::Originator
+                } else {
+                    DelbaInitiator::Recipient
+                },
+                reason: crate::management::ReasonCodeField::from_bytes(reader.read().ok()?).code(),
             })
         }
         _ => None,
     }
 }
+
+/// A BlockAckReq's Frame Control: control subtype 8, every flag clear.
+const BLOCK_ACK_REQUEST_FRAME_CONTROL: FrameControlFields =
+    FrameControlFields::from_bytes([0x84, 0x00]);
 
 /// Length of a Compressed BlockAckReq frame without its FCS.
 pub const BLOCK_ACK_REQUEST_LEN: usize = 20;
@@ -163,21 +222,23 @@ pub const BLOCK_ACK_REQUEST_LEN: usize = 20;
 /// and TA, writes BAR Control `(tid << 12) | 0x0004` and Starting Sequence
 /// Control `ssn << 4`, and clears the Retry bit.
 pub fn encode_block_ack_request(
-    receiver: [u8; 6],
-    transmitter: [u8; 6],
-    tid: u8,
+    receiver: Eui48,
+    transmitter: Eui48,
+    tid: Tid,
     starting_sequence: SequenceNumber,
 ) -> [u8; BLOCK_ACK_REQUEST_LEN] {
     let mut frame = [0_u8; BLOCK_ACK_REQUEST_LEN];
-    crate::encoding::write_array::<0, _, _>(&mut frame, &0x0084_u16.to_le_bytes());
-    crate::encoding::write_array::<4, _, _>(&mut frame, &receiver);
-    crate::encoding::write_array::<10, _, _>(&mut frame, &transmitter);
-    let tid = QosControl::from_bytes([tid, 0]).tid();
-    let control = crate::trigger::BarControlFields::from_bytes([4, 0]).with_tid(tid);
+    crate::encoding::write_array::<0, _, _>(
+        &mut frame,
+        &BLOCK_ACK_REQUEST_FRAME_CONTROL.to_bytes(),
+    );
+    crate::encoding::write_array::<4, _, _>(&mut frame, &receiver.octets());
+    crate::encoding::write_array::<10, _, _>(&mut frame, &transmitter.octets());
+    let control = BarControlFields::from_bytes([4, 0]).with_tid(tid);
     crate::encoding::write_array::<16, _, _>(&mut frame, &control.to_bytes());
     crate::encoding::write_array::<18, _, _>(
         &mut frame,
-        &starting_sequence.sequence_control().to_le_bytes(),
+        &starting_sequence.sequence_control().to_bytes(),
     );
     frame
 }
@@ -186,8 +247,6 @@ pub fn encode_block_ack_request(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RxAddbaResponseError {
     InvalidBodyLength(usize),
-    InvalidTid(u8),
-    InvalidWindow(u16),
 }
 
 /// Write one successful immediate BlockAck response into an owned action body.
@@ -195,37 +254,25 @@ pub enum RxAddbaResponseError {
 /// A-MSDU is deliberately not advertised by the initial strict RX path.
 pub fn write_successful_addba_response(
     body: &mut [u8],
-    dialog_token: u8,
-    tid: u8,
-    window: u16,
+    dialog_token: DialogToken,
+    tid: Tid,
+    window: BlockAckWindow,
 ) -> Result<(), RxAddbaResponseError> {
     let length = body.len();
     let Ok(body) = <&mut [u8; ADDBA_ACTION_BODY_LEN]>::try_from(body) else {
         return Err(RxAddbaResponseError::InvalidBodyLength(length));
     };
-    if tid > 15 {
-        return Err(RxAddbaResponseError::InvalidTid(tid));
-    }
-    if window == 0 || window > 0x03ff {
-        return Err(RxAddbaResponseError::InvalidWindow(window));
-    }
-    body.fill(0);
-    body[0] = BLOCK_ACK_CATEGORY;
-    body[1] = ADDBA_RESPONSE_ACTION;
-    body[2] = dialog_token;
-    let parameters = AddbaParameters::from_bytes([0; 2])
-        .with_amsdu(false)
-        .with_immediate(true)
-        .with_tid(tid)
-        .map_err(|_| RxAddbaResponseError::InvalidTid(tid))?
-        .with_window(window)
-        .map_err(|_| RxAddbaResponseError::InvalidWindow(window))?;
-    crate::encoding::write_array::<5, _, _>(body, &parameters.to_bytes());
+    // A successful agreement has a buffer.
+    *body = encode_addba_response(
+        dialog_token,
+        StatusCode::SUCCESS,
+        tid,
+        BufferSize::Window(window),
+        crate::tsf::TimeUnits::new(0),
+        AmsduSupport::NotSupported,
+    );
     Ok(())
 }
-
-/// IEEE 802.11 status 37: the recipient cannot accept this agreement.
-pub const ADDBA_STATUS_REQUEST_DECLINED: u16 = crate::status::status_code::REQUEST_DECLINED;
 
 /// Write a finite rejection for a syntactically parsed ADDBA request.
 ///
@@ -234,33 +281,22 @@ pub const ADDBA_STATUS_REQUEST_DECLINED: u16 = crate::status::status_code::REQUE
 /// body.
 pub fn write_declined_addba_response(
     body: &mut [u8],
-    dialog_token: u8,
-    tid: u8,
-    requested_window: u16,
+    dialog_token: DialogToken,
+    tid: Tid,
+    requested: BufferSize,
 ) -> Result<(), RxAddbaResponseError> {
     let length = body.len();
     let Ok(body) = <&mut [u8; ADDBA_ACTION_BODY_LEN]>::try_from(body) else {
         return Err(RxAddbaResponseError::InvalidBodyLength(length));
     };
-    if tid > 15 {
-        return Err(RxAddbaResponseError::InvalidTid(tid));
-    }
-    if requested_window > 0x03ff {
-        return Err(RxAddbaResponseError::InvalidWindow(requested_window));
-    }
-    body.fill(0);
-    body[0] = BLOCK_ACK_CATEGORY;
-    body[1] = ADDBA_RESPONSE_ACTION;
-    body[2] = dialog_token;
-    crate::encoding::write_array::<3, _, _>(body, &ADDBA_STATUS_REQUEST_DECLINED.to_le_bytes());
-    let parameters = AddbaParameters::from_bytes([0; 2])
-        .with_amsdu(false)
-        .with_immediate(true)
-        .with_tid(tid)
-        .map_err(|_| RxAddbaResponseError::InvalidTid(tid))?
-        .with_window(requested_window)
-        .map_err(|_| RxAddbaResponseError::InvalidWindow(requested_window))?;
-    crate::encoding::write_array::<5, _, _>(body, &parameters.to_bytes());
+    *body = encode_addba_response(
+        dialog_token,
+        StatusCode::REQUEST_DECLINED,
+        tid,
+        requested,
+        crate::tsf::TimeUnits::new(0),
+        AmsduSupport::NotSupported,
+    );
     Ok(())
 }
 
@@ -270,68 +306,60 @@ pub fn write_declined_addba_response(
 /// Category, Block Ack Action, Dialog Token, Status Code, Block Ack
 /// Parameter Set and Block Ack Timeout Value).
 ///
-/// # Errors
-///
-/// A TID wider than four bits or a window wider than ten bits.
-pub fn encode_addba_response(
-    dialog_token: u8,
-    status: u16,
-    tid: u8,
-    window: u16,
-    timeout_tu: u16,
-    amsdu: bool,
-) -> Result<[u8; ADDBA_ACTION_BODY_LEN], RxAddbaResponseError> {
-    let parameters = AddbaParameters::from_bytes([0; 2])
-        .with_immediate(true)
-        .with_amsdu(amsdu)
-        .with_tid(tid)
-        .map_err(|_| RxAddbaResponseError::InvalidTid(tid))?
-        .with_window(window)
-        .map_err(|_| RxAddbaResponseError::InvalidWindow(window))?;
-    let [s0, s1] = status.to_le_bytes();
-    let [p0, p1] = parameters.to_bytes();
-    let [t0, t1] = timeout_tu.to_le_bytes();
-    Ok([
-        BLOCK_ACK_CATEGORY,
-        ADDBA_RESPONSE_ACTION,
-        dialog_token,
+pub const fn encode_addba_response(
+    dialog_token: DialogToken,
+    status: StatusCode,
+    tid: Tid,
+    buffer: BufferSize,
+    timeout: crate::tsf::TimeUnits,
+    amsdu: AmsduSupport,
+) -> [u8; ADDBA_ACTION_BODY_LEN] {
+    let [p0, p1] = AddbaParameters::immediate(amsdu, tid, buffer).to_bytes();
+    let [s0, s1] = crate::management::StatusCodeField::of(status).to_bytes();
+    let [t0, t1] = BlockAckTimeout::of(timeout).to_bytes();
+    [
+        ActionCategory::BLOCK_ACK.value(),
+        BlockAckActionCode::ADDBA_RESPONSE.value(),
+        dialog_token.value(),
         s0,
         s1,
         p0,
         p1,
         t0,
         t1,
-    ])
+    ]
 }
 
 /// Encode one DELBA action body tearing down `tid`'s agreement.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.6.5.5 (DELBA frame format).
-///
-/// # Errors
-///
-/// A TID wider than four bits.
 pub fn encode_delba(
-    tid: u8,
-    initiator: bool,
-    reason: u16,
-) -> Result<[u8; DELBA_ACTION_BODY_LEN], AddbaRequestError> {
+    tid: Tid,
+    initiator: DelbaInitiator,
+    reason: ReasonCode,
+) -> [u8; DELBA_ACTION_BODY_LEN] {
     let parameters = DelbaParameters::from_bytes([0; 2])
         .with_tid(tid)
-        .map_err(|_| AddbaRequestError::InvalidTid(tid))?
-        .with_initiator(initiator);
+        .with_initiator(initiator == DelbaInitiator::Originator);
     let [p0, p1] = parameters.to_bytes();
-    let [r0, r1] = reason.to_le_bytes();
-    Ok([BLOCK_ACK_CATEGORY, DELBA_ACTION, p0, p1, r0, r1])
+    let [r0, r1] = crate::management::ReasonCodeField::of(reason).to_bytes();
+    [
+        ActionCategory::BLOCK_ACK.value(),
+        BlockAckActionCode::DELBA.value(),
+        p0,
+        p1,
+        r0,
+        r1,
+    ]
 }
 
 /// One received Compressed BlockAckReq: a single-TID request whose bitmap
 /// answer is compressed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CompressedBlockAckRequest {
-    pub receiver: [u8; 6],
-    pub transmitter: [u8; 6],
-    pub tid: u8,
+    pub receiver: Eui48,
+    pub transmitter: Eui48,
+    pub tid: Tid,
     pub starting_sequence: SequenceNumber,
 }
 
@@ -361,10 +389,10 @@ pub fn parse_compressed_block_ack_request(frame: &[u8]) -> Option<CompressedBloc
     {
         return None;
     }
-    let (&receiver, rest) = rest.split_first_chunk::<6>()?;
-    let (&transmitter, rest) = rest.split_first_chunk::<6>()?;
+    let (&receiver, rest) = rest.split_first_chunk::<{ Eui48::LEN }>()?;
+    let (&transmitter, rest) = rest.split_first_chunk::<{ Eui48::LEN }>()?;
     let (&[c0, c1, s0, s1], _) = rest.split_first_chunk::<4>()?;
-    let parameters = crate::trigger::BarControlFields::from_bytes([c0, c1]);
+    let parameters = BarControlFields::from_bytes([c0, c1]);
     if parameters.bar_type() != COMPRESSED_BAR_TYPE {
         return None;
     }
@@ -373,27 +401,92 @@ pub fn parse_compressed_block_ack_request(frame: &[u8]) -> Option<CompressedBloc
         return None;
     }
     Some(CompressedBlockAckRequest {
-        receiver,
-        transmitter,
-        tid: parameters.tid().get(),
-        starting_sequence: SequenceNumber::from_sequence_control(u16::from_le_bytes([s0, s1])),
+        receiver: Eui48::new(receiver),
+        transmitter: Eui48::new(transmitter),
+        tid: parameters.tid(),
+        starting_sequence: SequenceNumber::from_sequence_control(
+            crate::sequence::SequenceControl::from_bytes([s0, s1]),
+        ),
     })
 }
 
 oer_portable_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.5 (Block Ack Action frame details).
+    /// The Block Ack Policy subfield of a Block Ack Parameter Set.
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.14 (Block Ack Parameter Set
+    /// field).
+    pub enum BlockAckPolicy: u8 [1] { Delayed = 0, Immediate = 1 }
+}
+oer_portable_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.14 (Block Ack Parameter Set
+    /// field).
     pub struct AddbaParameters[2] (little) {
         pub amsdu, with_amsdu: bool = 0..1;
-        pub immediate, with_immediate: bool = 1..2;
-        pub tid, with_tid: u8 = 2..6;
-        pub window, with_window: u16 = 6..16;
+        pub policy, with_policy: (BlockAckPolicy) = 1..2;
+        pub tid, with_tid: (Tid) = 2..6;
+        buffer_size_field, with_buffer_size_field: (u16) = 6..16;
+    }
+}
+
+impl AddbaParameters {
+    /// The parameters of an agreement under `policy` for `tid` and
+    /// `buffer`.
+    pub const fn new(
+        policy: BlockAckPolicy,
+        amsdu: AmsduSupport,
+        tid: Tid,
+        buffer: BufferSize,
+    ) -> Self {
+        Self::from_bytes([0; 2])
+            .with_amsdu(matches!(amsdu, AmsduSupport::Supported))
+            .with_policy(policy)
+            .with_tid(tid)
+            .with_buffer_size_field(buffer.field())
+    }
+
+    /// An immediate agreement's parameters; [`Self::new`].
+    pub const fn immediate(amsdu: AmsduSupport, tid: Tid, buffer: BufferSize) -> Self {
+        Self::new(BlockAckPolicy::Immediate, amsdu, tid, buffer)
+    }
+
+    /// The Buffer Size subfield.
+    pub const fn buffer_size(self) -> BufferSize {
+        BufferSize::of_field(self.buffer_size_field())
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.15 (Block Ack Timeout Value
+    /// field), in time units.
+    pub struct BlockAckTimeout[2] (little) {
+        pub time_units, with_time_units: {u16} = 0..16;
+    }
+}
+
+impl BlockAckTimeout {
+    /// The field holding `timeout`.
+    pub const fn of(timeout: crate::tsf::TimeUnits) -> Self {
+        Self::from_bytes([0; 2]).with_time_units(timeout.get())
+    }
+
+    /// The timeout the field names; zero disables it.
+    pub const fn timeout(self) -> crate::tsf::TimeUnits {
+        crate::tsf::TimeUnits::new(self.time_units())
     }
 }
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.6.5 (DELBA frame format).
     pub struct DelbaParameters[2] (little) {
         pub initiator, with_initiator: bool = 11..12;
-        pub tid, with_tid: u8 = 12..16;
+        pub tid, with_tid: (Tid) = 12..16;
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2020, 9.3.1.8 (BlockAckReq frame).
+    pub struct BarControlFields[2] (little) {
+        pub ack_policy, with_ack_policy: bool = 0..1;
+        pub bar_type, with_bar_type: u8 = 1..5;
+        pub tid, with_tid: (Tid) = 12..16;
     }
 }
 

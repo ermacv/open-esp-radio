@@ -13,7 +13,7 @@ use oer_chips_family_platform_layout::{
 };
 #[cfg(target_arch = "riscv32")]
 use oer_chips_family_platform_port::EarlyText;
-use oer_portable_memory::{read_volatile, write_volatile};
+use oer_portable_mmio::{read_volatile, write_volatile};
 
 /// The bootstrap's panic handler: it prints `OER_BOOT bootstrap=PANIC`
 /// through the early writer `$console`
@@ -208,7 +208,7 @@ pub fn stage<'a>(
 /// ends; the header's own entry must equal it or the bootstrap halts with an
 /// error instead of jumping.
 #[cfg(target_arch = "riscv32")]
-#[allow(unsafe_code, reason = "publishes and enters the stage-two image")]
+#[expect(unsafe_code, reason = "publishes and enters the stage-two image")]
 pub fn hand_off<C: EarlyText, const ENTRY: usize>(
     staged: Staged<'_>,
     published: oer_chips_family_boot::cache::PublishedCode,
@@ -330,17 +330,11 @@ struct BootFailureRecord(oer_chips_family_boot::BootFailure);
 #[cfg(any(test, target_arch = "riscv32"))]
 impl BootFailureRecord {
     fn write(self, mut output: impl FnMut(&[u8])) {
-        use oer_chips_family_boot::{BootFailure, ClockFailure, FlashFailure, psram::PsramFailure};
+        use oer_chips_family_boot::{BootFailure, FlashFailure, psram::PsramFailure};
 
         output(b"OER_BOOT bootstrap=FAIL reason=");
         output(self.0.reason().as_bytes());
         match self.0 {
-            BootFailure::Clock(ClockFailure::LpFastReadback { expected, observed }) => {
-                output(b" expected=");
-                decimal(expected as usize, &mut output);
-                output(b" observed=");
-                decimal(observed as usize, &mut output);
-            }
             BootFailure::Psram(PsramFailure::DensityMismatch { found }) => {
                 output(b" found=");
                 decimal(found as usize, &mut output);

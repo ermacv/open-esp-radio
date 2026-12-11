@@ -46,8 +46,12 @@ pub fn descriptor_ring_index(address: u32, ring_base: u32, count: usize) -> Opti
 }
 
 const _: () = {
-    assert!(WifiTxDmaDescriptor::SIZE == WifiRxDmaDescriptor::SIZE);
-    assert!(WifiTxDmaDescriptor::ALIGN == WifiRxDmaDescriptor::ALIGN);
+    if WifiTxDmaDescriptor::SIZE != WifiRxDmaDescriptor::SIZE {
+        panic!("build-time check: WifiTxDmaDescriptor::SIZE == WifiRxDmaDescriptor::SIZE")
+    };
+    if WifiTxDmaDescriptor::ALIGN != WifiRxDmaDescriptor::ALIGN {
+        panic!("build-time check: WifiTxDmaDescriptor::ALIGN == WifiRxDmaDescriptor::ALIGN")
+    };
 };
 
 /// The exact three-word RX descriptor the Wi-Fi MAC's RX walker follows.
@@ -63,8 +67,16 @@ const _: () = {
 pub struct RxDescriptor(WifiRxDmaDescriptor);
 
 const _: () = {
-    assert!(core::mem::size_of::<RxDescriptor>() == DESCRIPTOR_BYTES as usize);
-    assert!(core::mem::align_of::<RxDescriptor>() == WifiRxDmaDescriptor::ALIGN);
+    if !(core::mem::size_of::<RxDescriptor>() == DESCRIPTOR_BYTES as usize) {
+        panic!(
+            "build-time check: core::mem::size_of::<RxDescriptor>() == DESCRIPTOR_BYTES as usize"
+        )
+    };
+    if !(core::mem::align_of::<RxDescriptor>() == WifiRxDmaDescriptor::ALIGN) {
+        panic!(
+            "build-time check: core::mem::align_of::<RxDescriptor>() == WifiRxDmaDescriptor::ALIGN"
+        )
+    };
 };
 
 impl RxDescriptor {
@@ -157,9 +169,9 @@ impl RxDescriptor {
 
     /// Rewrites only the ownership word, keeping the buffer and the link.
     ///
-    /// The live RX-ring owner uses it to rearm the reserved descriptor after
-    /// a frame landed in it; that descriptor's link is the walker's and is
-    /// changed separately, only after the walker left it.
+    /// The receive ring's re-arm atom uses it to re-arm a unit's own
+    /// descriptors with the buffers they hold, once the frame is copied out
+    /// or discarded; the order then links them behind the tail.
     #[inline]
     pub(crate) fn publish_word0(&self, word0: WifiRxDmaDescriptorControl) {
         self.0.control().write(word0);
@@ -179,8 +191,16 @@ impl Default for RxDescriptor {
 pub struct TxDescriptor(WifiTxDmaDescriptor);
 
 const _: () = {
-    assert!(core::mem::size_of::<TxDescriptor>() == DESCRIPTOR_BYTES as usize);
-    assert!(core::mem::align_of::<TxDescriptor>() == WifiTxDmaDescriptor::ALIGN);
+    if !(core::mem::size_of::<TxDescriptor>() == DESCRIPTOR_BYTES as usize) {
+        panic!(
+            "build-time check: core::mem::size_of::<TxDescriptor>() == DESCRIPTOR_BYTES as usize"
+        )
+    };
+    if !(core::mem::align_of::<TxDescriptor>() == WifiTxDmaDescriptor::ALIGN) {
+        panic!(
+            "build-time check: core::mem::align_of::<TxDescriptor>() == WifiTxDmaDescriptor::ALIGN"
+        )
+    };
 };
 
 impl TxDescriptor {

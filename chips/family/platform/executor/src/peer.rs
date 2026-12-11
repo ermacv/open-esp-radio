@@ -1,6 +1,6 @@
 //! A request from a task of one executor to a task of an executor on another
 //! hart, and its answer: one in-place request slot
-//! ([`oer_portable_memory::RequestSlot`] in [`InPlace`] mode, which stores no waker)
+//! ([`oer_portable_memory::RequestSlot`], which stores no waker)
 //! and the two executors' signals, which carry only readiness.
 //!
 //! The client posts a request with its deadline into the idle slot
@@ -42,8 +42,9 @@ use core::{
 use oer_chips_family_platform_interrupt_table::signal::{
     self, ForeignContext, IrqSignal, SignalExecutor,
 };
-use oer_portable_memory::{InPlace, InPlaceClient, InPlaceServer, RequestSlot};
-use oer_portable_time::{Instant, Timer};
+use oer_portable_clock::Timer;
+use oer_portable_memory::{InPlaceClient, InPlaceServer, RequestSlot};
+use oer_portable_time::Instant;
 
 /// The fact a raise of the server's signal carries: a request was posted.
 pub const POSTED: u32 = 1;
@@ -121,26 +122,29 @@ pub struct PeerServer<Req: 'static, S: SignalExecutor, C: SignalExecutor> {
     reply: &'static IrqSignal<C>,
 }
 
+/// The two ends of a peer: the client and the server.
+type Peers<Req, S, C> = (PeerClient<Req, S, C>, PeerServer<Req, S, C>);
+
 /// Claim `slot`'s two endpoints with the server executor's `request` signal
 /// and the client executor's `reply` signal; every request the client posts
 /// is watched in `watch`, a seat the liveness supervisor of executor `C`
 /// issued ([`liveness::Supervisor::watch`]). `None` when the slot was
 /// claimed before.
 pub fn pair<Req, S: SignalExecutor, C: SignalExecutor>(
-    slot: &'static RequestSlot<Req, (), InPlace>,
+    slot: &'static RequestSlot<Req>,
     request: &'static IrqSignal<S>,
     reply: &'static IrqSignal<C>,
     watch: Watch<C>,
-) -> Option<(PeerClient<Req, S, C>, PeerServer<Req, S, C>)> {
+) -> Option<Peers<Req, S, C>> {
     claim(slot, request, reply, Some(watch))
 }
 
 fn claim<Req, S: SignalExecutor, C: SignalExecutor>(
-    slot: &'static RequestSlot<Req, (), InPlace>,
+    slot: &'static RequestSlot<Req>,
     request: &'static IrqSignal<S>,
     reply: &'static IrqSignal<C>,
     watch: Option<Watch<C>>,
-) -> Option<(PeerClient<Req, S, C>, PeerServer<Req, S, C>)> {
+) -> Option<Peers<Req, S, C>> {
     let (client, server) = slot.claim_in_place()?;
     Some((
         PeerClient {

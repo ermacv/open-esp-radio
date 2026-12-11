@@ -1,0 +1,32 @@
+error[E0599]: no method named `publish_mac_interrupt_mask` found for struct `oer_chips_esp32s31_hal::system::owner::MacInterruptEnableRegisters` in the current scope
+  --> tests/ui/mac_enables_require_their_events_authority.rs:16:12
+   |
+16 |     masked.publish_mac_interrupt_mask(MAC_STATION_INTERRUPT_MASK); // ui-error: E0599
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^ method not found in `oer_chips_esp32s31_hal::system::owner::MacInterruptEnableRegisters`
+
+error[E0277]: the trait bound `Silent<Timg0AlarmInterrupt<oer_portable_mmio::Fixed<542638080>>>: EventAuthority<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters>` is not satisfied
+  --> tests/ui/mac_enables_require_their_events_authority.rs:18:38
+   |
+18 |     let _enable = masked.with_events(_other); // ui-error: E0277
+   |                          ----------- ^^^^^^ unsatisfied trait bound
+   |                          |
+   |                          required by a bound introduced by this call
+   |
+help: the trait `EventAuthority<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters>` is not implemented for `Silent<Timg0AlarmInterrupt<oer_portable_mmio::Fixed<542638080>>>`
+      but trait `EventAuthority<Timg0AlarmInterrupt<oer_portable_mmio::Fixed<542638080>>>` is implemented for it
+  --> $WORKSPACE/chips/family/platform/interrupt-table/src/router.rs
+   |
+   | impl<P: InterruptSources> EventAuthority<P> for Silent<P> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Timg0AlarmInterrupt<oer_portable_mmio::Fixed<542638080>>`, found `oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters`
+note: required by a bound in `oer_chips_esp32s31_hal::system::owner::MacInterruptEnableRegisters::with_events`
+  --> src/system/owner.rs
+   |
+   |       pub fn with_events(
+   |              ----------- required by a bound in this associated function
+   |           self,
+   |           _authority: &impl oer_chips_family_platform_interrupt_table::EventAuthority<
+   |  ___________________________^
+   | |             MacInterruptEventRegisters,
+   | |         >,
+   | |_________^ required by this bound in `MacInterruptEnableRegisters::with_events`

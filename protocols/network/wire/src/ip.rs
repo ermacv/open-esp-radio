@@ -5,6 +5,9 @@
 //! extension headers are not interpreted; checksums are not checked.
 
 use oer_portable_wire::Reader;
+use oer_portable_wire::octet_code;
+
+use crate::address::{Ipv4Address, Ipv6Address};
 
 const IPV4_MIN_LEN: usize = 20;
 /// Length of an IPv4 header with no options.
@@ -25,6 +28,21 @@ pub enum IpError {
     Length,
 }
 
+octet_code! { "oer_protocols_network_wire::ip";
+    /// What an IP packet carries: IPv4's Protocol and IPv6's Next Header, any
+    /// octet, some of them named.
+    ///
+    /// SOURCE: IANA Assigned Internet Protocol Numbers.
+    IpProtocol {
+        /// Internet Control Message Protocol.
+        ICMP = 1,
+        /// Transmission Control Protocol.
+        TCP = 6,
+        /// User Datagram Protocol.
+        UDP = 17,
+    }
+}
+
 /// The fields of an IPv4 header with no options, Don't Fragment set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ipv4Fields {
@@ -32,9 +50,9 @@ pub struct Ipv4Fields {
     pub total_length: u16,
     pub identification: u16,
     pub time_to_live: u8,
-    pub protocol: u8,
-    pub source: [u8; 4],
-    pub destination: [u8; 4],
+    pub protocol: IpProtocol,
+    pub source: Ipv4Address,
+    pub destination: Ipv4Address,
 }
 
 impl Ipv4Fields {
@@ -48,17 +66,29 @@ impl Ipv4Fields {
 
     /// The header's octets, with `checksum` in its field.
     pub(crate) fn with_checksum(&self, checksum: u16) -> [u8; IPV4_HEADER_LEN] {
-        let [checksum_high, checksum_low] = checksum.to_be_bytes();
         // Version 4, five words.
         let [version_ihl] = Ipv4VersionIhl::from_bytes([0x45]).to_bytes();
         let [services] = self.services.to_bytes();
-        let [length_high, length_low] = self.total_length.to_be_bytes();
-        let [identification_high, identification_low] = self.identification.to_be_bytes();
+        let [
+            length_high,
+            length_low,
+            identification_high,
+            identification_low,
+        ] = Ipv4Numbers::from_bytes([0; 4])
+            .with_total_length(self.total_length)
+            .with_identification(self.identification)
+            .to_bytes();
         let [flags_high, flags_low] = Ipv4Fragment::from_bytes([0, 0])
             .with_dont_fragment(true)
             .to_bytes();
-        let [source0, source1, source2, source3] = self.source;
-        let [destination0, destination1, destination2, destination3] = self.destination;
+        let [time_to_live, protocol, checksum_high, checksum_low] =
+            Ipv4Carriage::from_bytes([0; 4])
+                .with_time_to_live(self.time_to_live)
+                .with_protocol(self.protocol.value())
+                .with_checksum(checksum)
+                .to_bytes();
+        let [source0, source1, source2, source3] = self.source.octets();
+        let [destination0, destination1, destination2, destination3] = self.destination.octets();
         [
             version_ihl,
             services,
@@ -68,8 +98,8 @@ impl Ipv4Fields {
             identification_low,
             flags_high,
             flags_low,
-            self.time_to_live,
-            self.protocol,
+            time_to_live,
+            protocol,
             checksum_high,
             checksum_low,
             source0,
@@ -156,8 +186,37 @@ oer_portable_wire::bitfield! {
     /// SOURCE: RFC 8200, 3 (IPv6 Header Format).
     pub struct Ipv6HeaderPrefix[2] (big) {
         pub flow_label_high, with_flow_label_high: u8 = 0..4;
-        pub traffic_class, with_traffic_class: u8 = 4..12;
+        pub traffic_class, with_traffic_class: {u8} = 4..12;
         pub version, with_version: u8 = 12..16;
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// IPv4's Total Length and Identification.
+    /// SOURCE: RFC 791, 3.1 (Internet Header Format).
+    pub(crate) struct Ipv4Numbers[4] (big) {
+        pub(crate) total_length, with_total_length: {u16} = 16..32;
+        pub(crate) identification, with_identification: {u16} = 0..16;
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// IPv4's Time to Live, Protocol and Header Checksum.
+    /// SOURCE: RFC 791, 3.1 (Internet Header Format).
+    struct Ipv4Carriage[4] (big) {
+        time_to_live, with_time_to_live: {u8} = 24..32;
+        protocol, with_protocol: {u8} = 16..24;
+        checksum, with_checksum: {u16} = 0..16;
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// IPv6's Payload Length, Next Header and Hop Limit.
+    /// SOURCE: RFC 8200, 3 (IPv6 Header Format).
+    struct Ipv6Carriage[4] (big) {
+        payload_length, with_payload_length: {u16} = 16..32;
+        next_header, with_next_header: {u8} = 8..16;
+        hop_limit, with_hop_limit: {u8} = 0..8;
     }
 }
 
@@ -166,8 +225,9 @@ oer_portable_wire::bitfield! {
 pub struct Ipv4Header<'a> {
     services: DsField,
     fragment: Ipv4Fragment,
-    protocol: u8,
-    addresses: [u8; 8],
+    protocol: IpProtocol,
+    source: Ipv4Address,
+    destination: Ipv4Address,
     payload: &'a [u8],
 }
 
@@ -180,22 +240,23 @@ impl<'a> Ipv4Header<'a> {
     pub fn parse(packet: &'a [u8]) -> Result<Self, IpError> {
         let mut reader = Reader::new(packet);
         let fixed = reader
-            .read::<IPV4_MIN_LEN>()
+            .read::<{ IPV4_MIN_LEN - 2 * Ipv4Address::LEN }>()
             .map_err(|_| IpError::Truncated)?;
+        let source = Ipv4Address::read(&mut reader).map_err(|_| IpError::Truncated)?;
+        let destination = Ipv4Address::read(&mut reader).map_err(|_| IpError::Truncated)?;
         let [
             version_ihl,
             services,
             length_high,
             length_low,
-            _,
-            _,
+            identification_high,
+            identification_low,
             fragment_high,
             fragment_low,
-            _,
+            time_to_live,
             protocol,
-            _,
-            _,
-            addresses @ ..,
+            checksum_high,
+            checksum_low,
         ] = fixed;
         let version_ihl = Ipv4VersionIhl::from_bytes([version_ihl]);
         if version_ihl.version() != 4 {
@@ -204,7 +265,15 @@ impl<'a> Ipv4Header<'a> {
         let header_len = usize::from(version_ihl.ihl())
             .checked_mul(4)
             .ok_or(IpError::HeaderLength)?;
-        let total_len = usize::from(u16::from_be_bytes([length_high, length_low]));
+        let numbers = Ipv4Numbers::from_bytes([
+            length_high,
+            length_low,
+            identification_high,
+            identification_low,
+        ]);
+        let carriage =
+            Ipv4Carriage::from_bytes([time_to_live, protocol, checksum_high, checksum_low]);
+        let total_len = usize::from(numbers.total_length());
         if header_len < Self::MIN_LEN || header_len > total_len {
             return Err(IpError::HeaderLength);
         }
@@ -216,8 +285,9 @@ impl<'a> Ipv4Header<'a> {
         Ok(Self {
             services: DsField::from_bytes([services]),
             fragment: Ipv4Fragment::from_bytes([fragment_high, fragment_low]),
-            protocol,
-            addresses,
+            protocol: IpProtocol::new(carriage.protocol()),
+            source,
+            destination,
             payload,
         })
     }
@@ -230,13 +300,18 @@ impl<'a> Ipv4Header<'a> {
         Dscp::from_field(self.services.dscp())
     }
 
-    pub const fn protocol(&self) -> u8 {
+    pub const fn protocol(&self) -> IpProtocol {
         self.protocol
     }
 
-    /// Source then destination address.
-    pub const fn addresses(&self) -> [u8; 8] {
-        self.addresses
+    /// The Source Address.
+    pub const fn source(&self) -> Ipv4Address {
+        self.source
+    }
+
+    /// The Destination Address.
+    pub const fn destination(&self) -> Ipv4Address {
+        self.destination
     }
 
     /// Whether this packet is a fragment: a later one, or the first of
@@ -255,8 +330,9 @@ impl<'a> Ipv4Header<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ipv6Header<'a> {
     prefix: Ipv6HeaderPrefix,
-    next_header: u8,
-    addresses: [u8; 32],
+    next_header: IpProtocol,
+    source: Ipv6Address,
+    destination: Ipv6Address,
     payload: &'a [u8],
 }
 
@@ -268,7 +344,11 @@ impl<'a> Ipv6Header<'a> {
     /// payload length within `packet`.
     pub fn parse(packet: &'a [u8]) -> Result<Self, IpError> {
         let mut reader = Reader::new(packet);
-        let fixed = reader.read::<IPV6_LEN>().map_err(|_| IpError::Truncated)?;
+        let fixed = reader
+            .read::<{ IPV6_LEN - 2 * Ipv6Address::LEN }>()
+            .map_err(|_| IpError::Truncated)?;
+        let source = Ipv6Address::read(&mut reader).map_err(|_| IpError::Truncated)?;
+        let destination = Ipv6Address::read(&mut reader).map_err(|_| IpError::Truncated)?;
         let [
             first,
             second,
@@ -277,19 +357,20 @@ impl<'a> Ipv6Header<'a> {
             length_high,
             length_low,
             next_header,
-            _,
-            addresses @ ..,
+            hop_limit,
         ] = fixed;
         let prefix = Ipv6HeaderPrefix::from_bytes([first, second]);
         if prefix.version() != 6 {
             return Err(IpError::Version);
         }
-        let payload_len = usize::from(u16::from_be_bytes([length_high, length_low]));
+        let carriage = Ipv6Carriage::from_bytes([length_high, length_low, next_header, hop_limit]);
+        let payload_len = usize::from(carriage.payload_length());
         let payload = reader.take(payload_len).map_err(|_| IpError::Length)?;
         Ok(Self {
             prefix,
-            next_header,
-            addresses,
+            next_header: IpProtocol::new(carriage.next_header()),
+            source,
+            destination,
             payload,
         })
     }
@@ -303,13 +384,18 @@ impl<'a> Ipv6Header<'a> {
     }
 
     /// The Next Header field; extension headers are not followed.
-    pub const fn next_header(&self) -> u8 {
+    pub const fn next_header(&self) -> IpProtocol {
         self.next_header
     }
 
-    /// Source then destination address.
-    pub const fn addresses(&self) -> [u8; 32] {
-        self.addresses
+    /// The Source Address.
+    pub const fn source(&self) -> Ipv6Address {
+        self.source
+    }
+
+    /// The Destination Address.
+    pub const fn destination(&self) -> Ipv6Address {
+        self.destination
     }
 
     /// The octets after the fixed header, within the payload length.

@@ -154,7 +154,16 @@ impl<E: SignalExecutor> IrqSignal<E> {
     where
         Target::Part: crate::InterruptSource,
     {
-        const { R::CONTEXTS.check(binding::executor_context::<E, Target>()) };
+        const {
+            match binding::executor_context::<E, Target>() {
+                Ok(executor) => {
+                    if let Err(why) = R::CONTEXTS.check(executor) {
+                        panic!("{}", why)
+                    }
+                }
+                Err(why) => panic!("{}", why),
+            }
+        };
         Self::empty()
     }
 
@@ -166,7 +175,7 @@ impl<E: SignalExecutor> IrqSignal<E> {
     }
 
     /// A synthetic host signal without a chip table. Test support only.
-    #[cfg(any(test, feature = "host-signal"))]
+    #[cfg(any(test, feature = "test-support"))]
     pub const fn for_host_test() -> Self {
         Self::empty()
     }
@@ -312,7 +321,7 @@ impl<E: SignalExecutor> PeerNotify<E> {
     /// end the poll already checked would go with its wake. A poll outside
     /// the signal's executor registers nothing; the composition places every
     /// end that notifies through a signal on that signal's executor.
-    fn register_task(&self, cx: &mut Context<'_>) {
+    fn register_task(self, cx: &mut Context<'_>) {
         let _registered = self.0.poll_register(cx);
     }
 }
@@ -371,11 +380,11 @@ pub fn service<E: SignalExecutor>() {
 /// Host executors for tests of signal users. Constructors return a local
 /// owner (!Send/!Sync) and a Send + Sync atomic raiser. Only the owner may
 /// take, poll or service payload. Cross-thread raises wait for owner service.
-#[cfg(any(test, feature = "host-signal"))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod host {
     extern crate std;
     use super::{ContextToken, ForeignTask, IrqSignal, SignalExecutor};
-    use core::{cell::RefCell, task::Context};
+    use core::{cell::Cell, task::Context};
     use oer_portable_memory::signal::{Raiser, SignalList};
     use std::{boxed::Box, task::Waker, vec::Vec};
 
@@ -383,7 +392,7 @@ pub mod host {
         static HOST_LIST: &'static SignalList<HostTask, oer_portable_memory::HostContext> = Box::leak(Box::new(SignalList::new()));
         static DEFERRED_LIST: &'static SignalList<HostTask, oer_portable_memory::HostContext> = Box::leak(Box::new(SignalList::new()));
         static FOREIGN_LIST: &'static SignalList<HostTask, oer_portable_memory::Never> = Box::leak(Box::new(SignalList::new()));
-        static TASKS: RefCell<Vec<&'static Waker>> = const { RefCell::new(Vec::new()) };
+        static TASKS: Cell<Vec<&'static Waker>> = const { Cell::new(Vec::new()) };
     }
 
     /// One test task: a waker leaked on its thread's first poll with it.
@@ -405,19 +414,22 @@ pub mod host {
         /// `will_wake` tells apart).
         pub fn of(cx: &Context<'_>) -> Self {
             let waker = cx.waker();
-            TASKS.with_borrow_mut(|tasks| {
-                let known = tasks
-                    .iter()
-                    .find(|task| task.data() == waker.data() && task.vtable() == waker.vtable());
-                Self(match known {
-                    Some(task) => task,
-                    None => {
-                        let task: &'static Waker = Box::leak(Box::new(waker.clone()));
-                        tasks.push(task);
-                        task
-                    }
-                })
-            })
+            // Nothing between the take and the set touches `TASKS`, `waker.clone()` included.
+            let mut tasks = TASKS.take();
+            let known = tasks
+                .iter()
+                .find(|task| task.data() == waker.data() && task.vtable() == waker.vtable())
+                .copied();
+            let task = match known {
+                Some(task) => task,
+                None => {
+                    let task: &'static Waker = Box::leak(Box::new(waker.clone()));
+                    tasks.push(task);
+                    task
+                }
+            };
+            TASKS.set(tasks);
+            Self(task)
         }
 
         /// Wake the test's waker, from any thread.

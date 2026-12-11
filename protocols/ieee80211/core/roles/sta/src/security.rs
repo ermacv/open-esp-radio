@@ -6,8 +6,7 @@ use oer_protocols_ieee80211_wire::{
     security::{
         AssociationAkm, LinkProtection, ManagementProtection, SaePwe, SppCapability, SppError,
         rsn::{
-            RSN_AKM_PSK, RSN_AKM_PSK_SHA256, RSN_AKM_SAE, RSN_CIPHER_BIP_CMAC_128, RSN_CIPHER_CCMP,
-            RsnCapabilities, RsnElement, RsnSyntaxError, ieee_suite, rsnx_capabilities,
+            AkmSuite, CipherSuite, RsnCapabilities, RsnElement, RsnSyntaxError, rsnx_capabilities,
         },
     },
     station::SelectedRsn,
@@ -73,19 +72,19 @@ pub enum StaSecurityError {
 pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
     match mode {
         LinkProtection::Open => {
-            !record.information_elements_truncated
-                && !record.privacy
-                && !record.rsn
+            record.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Complete
+                && !record.privacy()
+                && !record.rsn()
                 && record.rsn_ie_count == 0
-                && !record.legacy_wpa
+                && record.legacy_wpa == oer_protocols_ieee80211_wire::scan::ElementPresence::Absent
                 && record.rsn_ie_bytes().is_empty()
         }
         LinkProtection::Ccmp => {
-            !record.information_elements_truncated
-                && record.privacy
-                && record.rsn
+            record.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Complete
+                && record.privacy()
+                && record.rsn()
                 && record.rsn_ie_count == 1
-                && !record.legacy_wpa
+                && record.legacy_wpa == oer_protocols_ieee80211_wire::scan::ElementPresence::Absent
                 && !record.rsn_ie_bytes().is_empty()
         }
     }
@@ -124,33 +123,29 @@ fn select_personal_rsn(
         RsnSyntaxError::UnsupportedVersion => StaSecurityError::UnsupportedVersion,
     })?;
 
-    if rsn.group_data_cipher() != ieee_suite(RSN_CIPHER_CCMP) {
+    if rsn.group_data_cipher() != CipherSuite::CCMP_128 {
         return Err(StaSecurityError::UnsupportedGroupCipher);
     }
-    if !rsn.pairwise_ciphers().contains(ieee_suite(RSN_CIPHER_CCMP)) {
+    if !rsn.pairwise_ciphers().contains(CipherSuite::CCMP_128) {
         return Err(StaSecurityError::UnsupportedPairwiseCipher);
     }
     // An advertised PMKID list is ignored.
-    let capabilities = rsn.capabilities().unwrap_or(0);
+    let capabilities = rsn.capabilities().unwrap_or(RsnCapabilities::NONE);
     let spp = SppCapability::Capable
         .negotiate(SppCapability::from_rsn(capabilities).map_err(StaSecurityError::Spp)?)
         .map_err(StaSecurityError::Spp)?;
-    let management_protection = policy.management_protection().capable()
-        && RsnCapabilities::from_bytes(capabilities.to_le_bytes()).mfpc();
-    if !management_protection
-        && (rsn.group_management_cipher().is_some()
-            || RsnCapabilities::from_bytes(capabilities.to_le_bytes()).mfpr())
-    {
+    let management_protection = policy.management_protection().capable() && capabilities.mfpc();
+    if !management_protection && (rsn.group_management_cipher().is_some() || capabilities.mfpr()) {
         return Err(StaSecurityError::MalformedRsn);
     }
     if management_protection
         && rsn
             .group_management_cipher()
-            .is_some_and(|cipher| cipher != ieee_suite(RSN_CIPHER_BIP_CMAC_128))
+            .is_some_and(|cipher| cipher != CipherSuite::BIP_CMAC_128)
     {
         return Err(StaSecurityError::UnsupportedGroupManagementCipher);
     }
-    let sae = management_protection && rsn.akm_suites().contains(ieee_suite(RSN_AKM_SAE));
+    let sae = management_protection && rsn.akm_suites().contains(AkmSuite::SAE);
     let akm = match policy {
         _ if sae && policy != StaSecurityPolicy::Wpa2Psk => AssociationAkm::Sae(
             if rsnx_capabilities(access_point.rsnxe_bytes())
@@ -165,12 +160,12 @@ fn select_personal_rsn(
             return Err(StaSecurityError::UnsupportedAkm);
         }
         StaSecurityPolicy::Wpa2Personal | StaSecurityPolicy::Wpa2Psk
-            if rsn.akm_suites().contains(ieee_suite(RSN_AKM_PSK_SHA256)) =>
+            if rsn.akm_suites().contains(AkmSuite::PSK_SHA256) =>
         {
             AssociationAkm::PskSha256
         }
         StaSecurityPolicy::Wpa2Personal | StaSecurityPolicy::Wpa2Psk
-            if rsn.akm_suites().contains(ieee_suite(RSN_AKM_PSK)) =>
+            if rsn.akm_suites().contains(AkmSuite::PSK) =>
         {
             AssociationAkm::Psk
         }
@@ -181,39 +176,39 @@ fn select_personal_rsn(
     // Advertise support and retain the negotiated decision for key installation.
     // SOURCE[HIL_VENDOR_HE20_NDPA_CBF_2026_07_24]: frame 7624 carries RSN
     // Capabilities 0x0400 in the successful HE association request.
-    Ok(personal_rsn(akm, spp, management_protection))
+    Ok(personal_rsn(
+        akm,
+        spp,
+        management_protection
+            .then_some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128),
+    ))
 }
 
 /// The RSN element of a personal association negotiating `akm`, and under
 /// SAE an RSNXE announcing hash to element.
 ///
-/// Its RSN Capabilities advertise SPP A-MSDU capability, MFPC when
-/// `management_protection` holds and MFPR under SAE; protected management
-/// frames take BIP-CMAC-128.
+/// Its RSN Capabilities advertise SPP A-MSDU capability, MFPC with a group
+/// `management` cipher and MFPR under SAE.
 pub fn personal_rsn(
     akm: AssociationAkm,
     spp: oer_protocols_ieee80211_wire::security::Spp,
-    management_protection: bool,
+    management: Option<oer_protocols_ieee80211_wire::security::GroupManagementCipher>,
 ) -> SelectedRsn {
-    use oer_protocols_ieee80211_wire::security::rsn::{
-        RSN_CAPABILITY_MFPC, RSN_CAPABILITY_MFPR, RsnExtendedCapabilities,
-    };
-    use oer_protocols_ieee80211_wire::security::{
-        GroupManagementCipher, RsnAssociation, SppCapability,
-    };
+    use oer_protocols_ieee80211_wire::security::rsn::RsnExtendedCapabilities;
+    use oer_protocols_ieee80211_wire::security::{RsnAssociation, SppCapability};
     let sae = matches!(akm, AssociationAkm::Sae(_));
-    let mut capabilities = SppCapability::Capable.rsn_bits();
-    if management_protection {
-        capabilities |= RSN_CAPABILITY_MFPC;
+    let mut capabilities = SppCapability::Capable.rsn_capabilities();
+    if management.is_some() {
+        capabilities = capabilities.with_mfpc(true);
     }
     if sae {
-        capabilities |= RSN_CAPABILITY_MFPR;
+        capabilities = capabilities.with_mfpr(true);
     }
     SelectedRsn::rsn(
         RsnAssociation {
             akm,
             spp,
-            management: management_protection.then_some(GroupManagementCipher::BipCmac128),
+            management,
             pmkid: None,
         },
         capabilities,

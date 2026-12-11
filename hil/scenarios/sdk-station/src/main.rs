@@ -8,6 +8,20 @@
 //! the device raises an exception on request, records it and resets, and
 //! its next boot serves the record once.
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "the pump, the entry and the images"
+)]
 
 use std::{
     io::{Read as _, Write as _},
@@ -93,7 +107,7 @@ const MCAUSE_CODE: u32 = 0x0fff;
 /// more board reset, whose predecessor printed with the console open, serves
 /// none.
 fn exception(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let before = cx.boot().boot_id;
+    let before = cx.boot()?.boot_id;
     let Raising = cx.call(RaiseException, STATUS_TIMEOUT)?;
     let after = cx.follow_restart()?.boot_id;
     let evidence = cx.call(GetBootStatus, STATUS_TIMEOUT)?;
@@ -201,7 +215,7 @@ const ROUTER_ADDRESS: [u8; 4] = [10, 231, 0, 1];
 const STATION_NETWORK: &str = "10.231.0.0/24";
 
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &CASES)
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 
 fn stand() -> Result<oer_tools_lab_model::Stand, Failure> {

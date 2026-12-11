@@ -1,29 +1,17 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 #![cfg_attr(
     test,
     allow(
-        clippy::arithmetic_side_effects,
-        clippy::disallowed_macros,
         clippy::disallowed_methods,
-        clippy::indexing_slicing,
-        clippy::unwrap_used
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
-//! Ethernet, VLAN, ARP, IP, ICMP echo and transport header fields, DHCP
+//! Ethernet, VLAN, ARP, IP addresses and headers, ICMP echo and transport header fields, DHCP
 //! messages, and the Internet checksum.
 //!
 //! The codec owns byte order, bit fields, lengths and the structural
@@ -32,6 +20,7 @@
 //! tells a malformed header from a valid one it does not interpret; it never
 //! decides what a packet means for a radio.
 
+pub mod address;
 pub mod arp;
 pub mod checksum;
 pub mod dhcp;

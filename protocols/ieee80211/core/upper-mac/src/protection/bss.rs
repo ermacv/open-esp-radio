@@ -1,59 +1,12 @@
 //! Protection inputs and decisions shared by upper-MAC and the family policy.
-use core::num::NonZeroU16;
+use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_port::Protection;
 use oer_protocols_ieee80211_wire::{
+    he::{HePacketPadding, HeTxopDurationRtsThreshold},
     phy::{LegacyRate, PhyRate},
     protection::{ErpProtection, HtProtectionMode},
     rates::{LEGACY_RATES, LegacyRateSet, RateSelection},
 };
-
-/// Finite HE TXOP Duration RTS Threshold in the element's native 32-µs
-/// units.
-///
-/// Encodings zero and 1023 disable the rule and do not construct this type.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct HeTxopDurationRtsThreshold(NonZeroU16);
-
-impl HeTxopDurationRtsThreshold {
-    /// Admit an enabled threshold in the range 1 through 1022.
-    pub const fn new(units_32_us: u16) -> Option<Self> {
-        if units_32_us >= 0x03ff {
-            return None;
-        }
-        match NonZeroU16::new(units_32_us) {
-            Some(units) => Some(Self(units)),
-            None => None,
-        }
-    }
-
-    /// Threshold in native 32 microsecond units.
-    pub const fn units_32_us(self) -> u16 {
-        self.0.get()
-    }
-}
-
-/// The peer's nominal packet padding (HE Capabilities).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum HePacketPadding {
-    #[default]
-    /// No additional packet padding or protection exchange.
-    None,
-    /// Eight microseconds of nominal packet padding.
-    Us8,
-    /// Sixteen microseconds of nominal packet padding.
-    Us16,
-}
-
-impl HePacketPadding {
-    /// Nominal packet padding in microseconds.
-    pub const fn micros(self) -> u8 {
-        match self {
-            Self::None => 0,
-            Self::Us8 => 8,
-            Self::Us16 => 16,
-        }
-    }
-}
 
 /// Non-HT rates in one BSSBasicRateSet.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -159,11 +112,10 @@ pub enum TxReceiver {
 impl TxReceiver {
     /// Classify the receiver address (RA). The Ethernet destination of a
     /// To-DS frame is Address 3 and does not select the exchange.
-    pub const fn from_address1(address1: &[u8; 6]) -> Self {
-        if address1[0] & 1 != 0 {
-            Self::Group
-        } else {
-            Self::Individual
+    pub const fn from_address1(address1: Eui48) -> Self {
+        match address1.kind() {
+            Eui48Kind::Group(_) => Self::Group,
+            Eui48Kind::Individual(_) => Self::Individual,
         }
     }
 }
@@ -227,12 +179,11 @@ impl TxProtectionReasons {
         self.0 == 0
     }
 
-    /// Include a reason when its requirement applies.
-    pub const fn with(self, other: Self, present: bool) -> Self {
-        if present {
-            Self(self.0 | other.0)
-        } else {
-            self
+    /// Include a reason when its requirement applies (`Some`).
+    pub const fn with(self, other: Option<Self>) -> Self {
+        match other {
+            Some(other) => Self(self.0 | other.0),
+            None => self,
         }
     }
 }

@@ -1,5 +1,13 @@
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![allow(clippy::disallowed_macros, reason = "test assertions")]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_macros,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 use core::mem::MaybeUninit;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;

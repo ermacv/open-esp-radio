@@ -11,12 +11,18 @@
 
 use std::{path::Path, time::Duration};
 
-use crate::{
-    balance,
+use oer_tools_os_durable::FileSystem;
+
+use oer_tools_lab_records::{
     claims::{Claim, conflict, normalize},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
+    readiness::Readiness,
+};
+
+use crate::{
+    balance,
     process::ProcessIdentity,
-    readiness::{self, Confirmation, Readiness, Recovery},
+    readiness::{self, Confirmation, Recovery},
     state::{Holder, Priority, STATE_SCHEMA, State, Ticket},
 };
 
@@ -127,12 +133,29 @@ impl Scheduler {
         )
     }
 
-    /// Resume from the state persisted at `path`, a new one when there is
-    /// none (see [`Scheduler::resume`]).
-    pub fn open(path: &Path, stand: Vec<String>, now_ms: u64) -> crate::Result<(Self, Resumed)> {
-        let state = match std::fs::read(path) {
+    /// Resume from the state persisted at `path` of `fs`, a new one when
+    /// there is none (see [`Scheduler::resume`]).
+    pub fn open(
+        fs: &dyn FileSystem,
+        path: &Path,
+        stand: Vec<String>,
+        now_ms: u64,
+    ) -> crate::Result<(Self, Resumed)> {
+        let state = match fs.read(path) {
             Ok(bytes) => {
-                let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+                // A save cut short (a kill, a full disk) leaves a part: the
+                // state's only copy, so its start is refused and a person
+                // decides.
+                let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+                    format!(
+                        "{} does not parse ({error}); it is the service's only state. While \
+                         the earlier arbiter's directory is not yet imported, `cargo stand \
+                         install` imports it again over this file; otherwise repair it, or \
+                         remove it and the service starts with no holders, balances, \
+                         maintenance or readiness",
+                        path.display()
+                    )
+                })?;
                 let schema = value.get("schema").cloned().unwrap_or_default();
                 if schema.as_u64() != Some(u64::from(STATE_SCHEMA)) {
                     return Err(crate::state::unreadable(path, &schema).into());
@@ -145,9 +168,18 @@ impl Scheduler {
         Ok(Self::resume(state, stand, now_ms))
     }
 
-    /// Persist the state at `path`, atomically.
-    pub fn save(&self, path: &Path) -> crate::Result<()> {
-        oer_tools_os_durable::atomic_write(path, &serde_json::to_vec_pretty(&self.state)?)?;
+    /// Persist the state at `path` of `fs`, in a directory that exists,
+    /// written plainly: a save cut short, by a kill or by a write refused
+    /// midway (a full disk), leaves a part, which [`Scheduler::open`]
+    /// refuses at the next start.
+    pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
+        oer_tools_os_durable::write(
+            fs,
+            path,
+            &serde_json::to_vec_pretty(&self.state)?,
+            oer_tools_os_durable::NEW_FILE_MODE,
+        )
+        .map_err(|error| format!("write {}: {error}", path.display()))?;
         Ok(())
     }
 
@@ -183,13 +215,13 @@ impl Scheduler {
     }
 
     /// The boards, or the stand, owners took out of service.
-    pub fn maintenance(&self) -> &[crate::Maintenance] {
+    pub fn maintenance(&self) -> &[oer_tools_lab_records::maintenance::Maintenance] {
         &self.state.maintenance
     }
 
     /// Take `entry.mac` (a board's MAC, or the stand) out of service for
     /// every owner but `entry.owner`, replacing an earlier entry for it.
-    pub fn set_maintenance(&mut self, entry: crate::Maintenance) {
+    pub fn set_maintenance(&mut self, entry: oer_tools_lab_records::maintenance::Maintenance) {
         self.state
             .maintenance
             .retain(|known| known.mac != entry.mac);
@@ -510,11 +542,11 @@ impl Scheduler {
         };
         holder
             .preempted
-            .get_or_insert_with(|| crate::preempt::Preemption {
+            .get_or_insert_with(|| oer_tools_lab_records::preempt::Preemption {
                 by: by.to_owned(),
                 reason: reason.to_owned(),
                 unix_ms: now_ms,
-                unknown: crate::Unknown::default(),
+                unknown: oer_tools_lab_records::unknown::Unknown::default(),
             });
         Ok(())
     }

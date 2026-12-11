@@ -1,13 +1,12 @@
 use super::super::test_support::{BSSID, LOCAL, authentication_response, deauthentication};
 use super::*;
-use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
-use oer_protocols_ieee80211_wire::address::IndividualAddress;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_wire::station::StaDisconnectKind;
 
 fn runtime() -> StaAuthenticationRuntime {
     StaAuthenticationRuntime::new(
-        OwnAddress::new(IndividualAddress::new(LOCAL).unwrap()),
-        Bssid::new(IndividualAddress::new(BSSID).unwrap()).unwrap(),
+        OwnAddress::new(IndividualAddress::new(Eui48::new(LOCAL)).unwrap()),
+        Bssid::new(IndividualAddress::new(Eui48::new(BSSID)).unwrap()).unwrap(),
     )
 }
 
@@ -79,7 +78,7 @@ fn peer_disconnect_returns_a_retry_owner_but_rejection_consumes_the_epoch() {
         failure,
         StaAuthenticationFailure::PeerDisconnect(StaDisconnect {
             kind: StaDisconnectKind::Deauthentication,
-            reason_code: 1
+            reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::UNSPECIFIED
         })
     );
     let (active, attempt) = runtime.begin_attempt(&mut sequence);
@@ -88,7 +87,9 @@ fn peer_disconnect_returns_a_retry_owner_but_rejection_consumes_the_epoch() {
         active.observe_management_frame(&authentication_response(17)),
         StaAuthenticationEvent::Failed {
             attempts: 2,
-            failure: StaAuthenticationFailure::Rejected { status_code: 17 },
+            failure: StaAuthenticationFailure::Rejected {
+                status_code: oer_protocols_ieee80211_wire::status::StatusCode::DENIED_NO_MORE_STAS
+            },
         }
     ));
 }

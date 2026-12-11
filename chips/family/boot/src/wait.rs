@@ -6,12 +6,13 @@
 //! the RTC watchdog the bootloader armed. A wait ends with its value, or with
 //! a [`WaitFailure`] naming it: past its own bound, or past the deadline.
 //!
-//! Like [`oer_portable_time::settle`], a poll reads the time before each attempt and
+//! Like `oer-portable-settle`, a poll reads the time before each attempt and
 //! runs one attempt after the limit was seen, so an interrupt between an
 //! attempt and the time check never fails a wait whose hardware completed
 //! meanwhile.
 
-use oer_portable_time::{Clock, Duration, Instant};
+use oer_portable_clock::Clock;
+use oer_portable_time::{Duration, Instant};
 
 /// One named boot wait: what it waits for and the longest it may take.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,7 +130,9 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
 
     /// Repeat `attempt` until it yields a value, failing once `wait`'s bound
     /// or the deadline has passed; the first attempt always runs, and so does
-    /// one after either limit was seen.
+    /// one after either limit was seen. The bound is counted from this
+    /// wait's own start: what ran before it is counted against the deadline
+    /// alone.
     pub fn poll<T>(
         &self,
         wait: BootWait,
@@ -150,6 +153,15 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
         }
     }
 
+    /// `wait` under this deadline, as a value a device's transaction uses
+    /// once for each of its waits.
+    pub const fn bounded(&self, wait: BootWait) -> BoundedWait<'_, 'clock, C> {
+        BoundedWait {
+            deadline: self,
+            wait,
+        }
+    }
+
     /// Hold for exactly `wait`'s bound: a fixed settle the source states
     /// (a PLL after its calibration, a regulator after its enable). Fails at
     /// once, without waiting, when the hold would end past the deadline.
@@ -165,5 +177,32 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
         // to yield to.
         while self.clock.now() < end {}
         Ok(())
+    }
+}
+
+/// One named wait under the boot's deadline, given by value to a device
+/// whose transaction waits several times: each use is one
+/// [`BootDeadline::poll`], its bound counted from its own start.
+pub struct BoundedWait<'deadline, 'clock, C: Clock + ?Sized> {
+    deadline: &'deadline BootDeadline<'clock, C>,
+    wait: BootWait,
+}
+
+impl<C: Clock + ?Sized> Clone for BoundedWait<'_, '_, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: Clock + ?Sized> Copy for BoundedWait<'_, '_, C> {}
+
+impl<C: Clock + ?Sized> BoundedWait<'_, '_, C> {
+    /// One wait: [`BootDeadline::poll`] of this wait, from now.
+    ///
+    /// # Errors
+    ///
+    /// The wait's bound or the deadline passed first.
+    pub fn poll<T>(self, attempt: impl FnMut() -> Option<T>) -> Result<T, WaitFailure> {
+        self.deadline.poll(self.wait, attempt)
     }
 }

@@ -1,14 +1,12 @@
-//! Owned access to the ESP32-S31 PHY analog-register I2C master.
-//!
-//! The PAC renders the analog-I²C vocabulary (identities, fields, routes)
-//! and the master's registers. [`commands`] holds the recovered command
-//! tables, [`master`] the owned master atoms. The family PHY serial driver
-//! owns byte starts and completion observations. This module owns the
-//! calibration configuration and Bluetooth TX-power phase machines and the
-//! Bluetooth restore obligation; parallel-host waits belong to the family PHY.
+//! The PHY's use of the analog-register I2C master. The PAC renders the
+//! analog-I²C vocabulary and the master's registers; the bus's atoms and
+//! transactions are [`crate::peripherals::analog_bus`]'s. [`commands`] holds
+//! the command tables, [`master`] the old machines' ports over the bus. This
+//! module owns the configuration and Bluetooth TX-power machines and the
+//! restore obligation; parallel-host waits are the family's.
 
 pub use oer_chips_esp32s31_pac::analog_i2c::{
-    self as analog_i2c, Address, CAPTURE, Field, Host, Profile, Route, route,
+    self as analog_i2c, Address, CAPTURE, Field, Host, Placed, Profile, Route, route,
 };
 
 pub mod commands;
@@ -16,169 +14,21 @@ pub mod master;
 
 pub use commands::{
     BluetoothTxPowerControlRegister, PhyAdcRate, PhyFilterDcapInputs, PhyI2cCommandMemoryInputs,
-    PhyI2cConfigurationCommand, PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs,
+    PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
 };
-use master::{ConfigurationBus, MasterPort};
-use oer_chips_family_drivers_regi2c::BusRefusal;
+use master::MasterPort;
 use oer_chips_family_radio_phy::serial::AnalogBus;
 
 pub use crate::radio::phy::restore::{
     BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRestoreError,
 };
 use crate::{
+    peripherals::analog_bus,
     phy_blocks, phy_blocks_mut,
     radio::phy::restore::PhyRouteState,
     system::owner::{SharedPhyAccess, phy_parts_mut},
 };
 use oer_portable_mmio::Placement;
-
-/// Current externally driven edge of a PHY-I²C configuration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyI2cConfigurationAction {
-    StartCommand,
-    AwaitCompletionEdge,
-    Complete,
-}
-
-/// One independently delivered configuration-completion edge was consumed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyI2cConfigurationObservation {
-    StillPending,
-    EdgeConsumed,
-}
-
-/// A PHY-I²C configuration transaction could not advance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyI2cConfigurationError {
-    BusyAtStart,
-    /// No host serves the command's address; nothing was started.
-    UnroutedAddress,
-    /// A command's value does not fit its field; nothing was started.
-    InvalidCommand,
-    WrongAction,
-    AlreadyComplete,
-}
-
-/// The commands of one configuration operation as portable commands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct OperationCommands(PhyI2cConfigurationOperation);
-
-impl oer_chips_family_drivers_regi2c::ConfigurationCommands for OperationCommands {
-    type Address = Address;
-
-    fn command(
-        &self,
-        index: usize,
-    ) -> Option<oer_chips_family_drivers_regi2c::ConfigurationCommand<Address>> {
-        use oer_chips_family_drivers_regi2c::ConfigurationCommand;
-        let index = u8::try_from(index).ok()?;
-        Some(match self.0.command(index)? {
-            PhyI2cConfigurationCommand::Read(address) => ConfigurationCommand::Read(address),
-            PhyI2cConfigurationCommand::Write(address, value) => {
-                ConfigurationCommand::Write(address, value)
-            }
-            PhyI2cConfigurationCommand::Modify(field, value) => {
-                ConfigurationCommand::Modify(field, value)
-            }
-        })
-    }
-}
-
-/// Non-cloneable owner of one complete recovered PHY-I²C write plan.
-///
-/// [`commands`] supplies the operation's commands with opaque analog identities;
-/// the portable [`oer_chips_family_drivers_regi2c::ConfigurationTransition`] owns the
-/// command order and read-modify-write value, and this transaction owns the
-/// start and completion edges of each byte command.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyI2cConfigurationTransaction {
-    transition:
-        oer_chips_family_drivers_regi2c::ConfigurationTransition<OperationCommands, Address>,
-    started: bool,
-}
-
-impl PhyI2cConfigurationTransaction {
-    pub fn new(operation: PhyI2cConfigurationOperation) -> Self {
-        Self {
-            transition: oer_chips_family_drivers_regi2c::ConfigurationTransition::new(
-                OperationCommands(operation),
-            ),
-            started: false,
-        }
-    }
-
-    pub fn action(&self) -> PhyI2cConfigurationAction {
-        use oer_chips_family_drivers_regi2c::ByteTransition;
-        match self.transition.action() {
-            oer_chips_family_drivers_regi2c::Action::Complete(_) => {
-                PhyI2cConfigurationAction::Complete
-            }
-            _ if self.started => PhyI2cConfigurationAction::AwaitCompletionEdge,
-            _ => PhyI2cConfigurationAction::StartCommand,
-        }
-    }
-
-    fn start_with(
-        &mut self,
-        bus: &mut impl oer_chips_family_drivers_regi2c::AnalogRegisterBus<Address = Address>,
-    ) -> Result<(), PhyI2cConfigurationError> {
-        use oer_chips_family_drivers_regi2c::{Action, ByteTransition};
-        if self.started {
-            return Err(PhyI2cConfigurationError::WrongAction);
-        }
-        let started = match self.transition.action() {
-            Action::Read { address } => bus.try_start_read(address),
-            Action::Write { address, value } => bus.try_start_write(address, value),
-            Action::Complete(Ok(())) => return Err(PhyI2cConfigurationError::AlreadyComplete),
-            Action::Complete(Err(_)) => return Err(PhyI2cConfigurationError::InvalidCommand),
-        };
-        started.map_err(|refusal| match refusal {
-            BusRefusal::Busy => PhyI2cConfigurationError::BusyAtStart,
-            BusRefusal::Unrouted => PhyI2cConfigurationError::UnroutedAddress,
-        })?;
-        self.started = true;
-        Ok(())
-    }
-
-    fn observe_with(
-        &mut self,
-        bus: &impl oer_chips_family_drivers_regi2c::AnalogRegisterBus<Address = Address>,
-    ) -> Result<PhyI2cConfigurationObservation, PhyI2cConfigurationError> {
-        use oer_chips_family_drivers_regi2c::{Action, ByteTransition, Completion};
-        if !self.started {
-            return Err(match self.transition.action() {
-                Action::Complete(_) => PhyI2cConfigurationError::AlreadyComplete,
-                _ => PhyI2cConfigurationError::WrongAction,
-            });
-        }
-        let completion = match self.transition.action() {
-            Action::Read { address } => match bus.try_finish_read(address) {
-                Ok(value) => Completion::Read { address, value },
-                Err(BusRefusal::Busy) => {
-                    return Ok(PhyI2cConfigurationObservation::StillPending);
-                }
-                Err(BusRefusal::Unrouted) => {
-                    return Err(PhyI2cConfigurationError::UnroutedAddress);
-                }
-            },
-            Action::Write { address, .. } => match bus.try_finish_write(address) {
-                Ok(()) => Completion::Written { address },
-                Err(BusRefusal::Busy) => {
-                    return Ok(PhyI2cConfigurationObservation::StillPending);
-                }
-                Err(BusRefusal::Unrouted) => {
-                    return Err(PhyI2cConfigurationError::UnroutedAddress);
-                }
-            },
-            Action::Complete(_) => return Err(PhyI2cConfigurationError::AlreadyComplete),
-        };
-        self.transition
-            .advance(completion)
-            .map_err(|_| PhyI2cConfigurationError::WrongAction)?;
-        self.started = false;
-        Ok(PhyI2cConfigurationObservation::EdgeConsumed)
-    }
-}
 
 /// One complete Bluetooth TX-power analog-control operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -232,11 +82,30 @@ enum BluetoothTxPowerControlPhase {
     Complete,
 }
 
+/// The Bluetooth TX-power high field's value the calibration writes.
+const CALIBRATION_HIGH: Placed =
+    match analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0.place(2) {
+        Some(value) => value,
+        None => panic!("two fits the six-bit field"),
+    };
+
+/// The high field's value before a capture.
+pub(crate) const UNCAPTURED_HIGH: Placed =
+    analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0.value_in(0);
+
+// The value captured from the first high register restores both: they lie
+// in the same bits of their bytes.
+const _: () = if !analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
+    .same_lanes(analog_i2c::bbtop::bluetooth_tx_power_high_1::BLUETOOTH_TX_POWER_HIGH_1)
+{
+    panic!("the two high fields share their lanes");
+};
+
 trait BluetoothTxPowerControlI2cAccess {
     fn reserve_restore(&mut self) -> Result<(), BluetoothTxPowerControlPrepareError>;
     fn capture_low(&mut self, value: u8) -> Result<(), BluetoothTxPowerControlRestoreError>;
-    fn capture_high(&mut self, value: u8) -> Result<(), BluetoothTxPowerControlRestoreError>;
-    fn restore_values(&self) -> Result<(u8, u8), BluetoothTxPowerControlRestoreError>;
+    fn capture_high(&mut self, value: Placed) -> Result<(), BluetoothTxPowerControlRestoreError>;
+    fn restore_values(&self) -> Result<(u8, Placed), BluetoothTxPowerControlRestoreError>;
     fn finish_restore(&mut self) -> Result<(), BluetoothTxPowerControlRestoreError>;
     fn start_read(&mut self, register: BluetoothTxPowerControlRegister) -> Result<(), ()>;
     fn start_write(
@@ -388,14 +257,12 @@ impl BluetoothTxPowerControlTransaction {
             2 => access.start_read(BluetoothTxPowerControlRegister::High0),
             3 => access.start_write(
                 BluetoothTxPowerControlRegister::High0,
-                analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
-                    .insert_truncated(self.scratch, self.high_value(access)?),
+                self.high_value(access)?.apply(self.scratch),
             ),
             4 => access.start_read(BluetoothTxPowerControlRegister::High1),
             5 => access.start_write(
                 BluetoothTxPowerControlRegister::High1,
-                analog_i2c::bbtop::bluetooth_tx_power_high_1::BLUETOOTH_TX_POWER_HIGH_1
-                    .insert_truncated(self.scratch, self.high_value(access)?),
+                self.high_value(access)?.apply(self.scratch),
             ),
             _ => return Err(BluetoothTxPowerControlError::WrongAction),
         })
@@ -416,7 +283,7 @@ impl BluetoothTxPowerControlTransaction {
             access
                 .capture_high(
                     analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
-                        .extract(value),
+                        .value_in(value),
                 )
                 .map_err(map_restore_error)?;
             Ok(Some(true))
@@ -481,11 +348,11 @@ impl BluetoothTxPowerControlTransaction {
     fn high_value(
         &self,
         access: &impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<u8, BluetoothTxPowerControlError> {
+    ) -> Result<Placed, BluetoothTxPowerControlError> {
         match self.operation {
             BluetoothTxPowerControlOperation::ConfigureCalibration => {
                 self.require_restore(access)?;
-                Ok(2)
+                Ok(CALIBRATION_HIGH)
             }
             BluetoothTxPowerControlOperation::Restore => access
                 .restore_values()
@@ -506,26 +373,6 @@ const fn map_restore_error(
             BluetoothTxPowerControlError::RestoreNotPending
         }
     }
-}
-
-/// Start the current command of one PHY-I²C configuration.
-pub fn start_configuration(
-    transaction: &mut PhyI2cConfigurationTransaction,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), PhyI2cConfigurationError> {
-    transaction.start_with(&mut ConfigurationBus::new(
-        &mut phy_blocks_mut(registers).i2c_ana_mst,
-    ))
-}
-
-/// Consume one configuration-completion edge.
-pub fn observe_configuration(
-    transaction: &mut PhyI2cConfigurationTransaction,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<PhyI2cConfigurationObservation, PhyI2cConfigurationError> {
-    transaction.observe_with(&ConfigurationBus::new(
-        &mut phy_blocks_mut(registers).i2c_ana_mst,
-    ))
 }
 
 /// Start the current command of one Bluetooth TX-power transaction.
@@ -563,11 +410,11 @@ impl<P: Placement> BluetoothTxPowerControlI2cAccess for BluetoothTxPowerPort<'_,
         self.restore.capture_bluetooth_tx_power_control_low(value)
     }
 
-    fn capture_high(&mut self, value: u8) -> Result<(), BluetoothTxPowerControlRestoreError> {
+    fn capture_high(&mut self, value: Placed) -> Result<(), BluetoothTxPowerControlRestoreError> {
         self.restore.capture_bluetooth_tx_power_control_high(value)
     }
 
-    fn restore_values(&self) -> Result<(u8, u8), BluetoothTxPowerControlRestoreError> {
+    fn restore_values(&self) -> Result<(u8, Placed), BluetoothTxPowerControlRestoreError> {
         self.restore.bluetooth_tx_power_control_values()
     }
 
@@ -613,7 +460,7 @@ pub fn pulse_master_reset(registers: &mut impl SharedPhyAccess, host: Host) {
 
 /// Sample one PHY-I2C master reset busy edge without retrying.
 pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) -> bool {
-    master::is_busy(&phy_blocks(registers).i2c_ana_mst, host)
+    analog_bus::is_busy(&phy_blocks(registers).i2c_ana_mst, host)
 }
 
 /// Apply all six writes of the recovered PHY-I2C clock selection.
@@ -623,7 +470,7 @@ pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) ->
 /// read and low-field update, preserving all instruction-evidenced
 /// intermediate states.
 pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
-    master::configure_clock_selection(&mut phy_blocks_mut(registers).i2c_ana_mst);
+    analog_bus::configure_clock_selection(&mut phy_blocks_mut(registers).i2c_ana_mst);
 }
 
 /// Configure the PHY-I2C master register mode and enable bit.
@@ -632,17 +479,21 @@ pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
 /// `0x22`. It writes `MASTER_CONTROL.REGISTER_MODE = 2`, then sets
 /// `REGISTER_ENABLE`, using a fresh read for each update.
 pub fn configure_master_registers(registers: &mut impl SharedPhyAccess) {
-    master::configure_master_registers(&mut phy_blocks_mut(registers).i2c_ana_mst);
+    analog_bus::configure_master_registers(&mut phy_blocks_mut(registers).i2c_ana_mst);
 }
 
 /// Select the complete rev0 ROM `phy_bbpll_cal` mode.
 ///
 /// The body at `0x2f82_7dbc`, size `0x1c`, performs one fresh-read
 /// replacement of `MASTER_CONTROL` bits 3:2. Zero selects encoded mode one;
-/// every nonzero input selects encoded mode two. The boolean API makes that
-/// two-state contract explicit while preserving all unrelated shared fields.
-pub fn configure_bbpll_calibration(registers: &mut impl SharedPhyAccess, enabled: bool) {
-    master::set_bbpll_calibration(&mut phy_blocks_mut(registers).i2c_ana_mst, enabled);
+/// every nonzero input selects encoded mode two. The two names of the
+/// model's dictionary are that two-state contract; every unrelated shared
+/// field is preserved.
+pub fn configure_bbpll_calibration(
+    registers: &mut impl SharedPhyAccess,
+    mode: crate::types::PhyBbpllCalibration,
+) {
+    analog_bus::set_bbpll_calibration(&mut phy_blocks_mut(registers).i2c_ana_mst, mode);
 }
 
 /// Program the complete PHY-I²C command memory.
@@ -655,7 +506,8 @@ pub fn configure_command_memory(
     registers: &mut impl SharedPhyAccess,
     inputs: PhyI2cCommandMemoryInputs,
 ) {
-    master::configure_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, inputs);
+    let entry = |slot| inputs.command_memory_entry(slot);
+    analog_bus::load_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, entry);
 }
 
 #[cfg(test)]

@@ -17,11 +17,17 @@ use crate::{
 /// The Supported Rates and Extended Supported Rates records of this AP.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LegacyRates {
-    supported: [u8; 8],
-    extended: [u8; 4],
+    supported: [u8; Self::SUPPORTED],
+    extended: [u8; Self::EXTENDED],
 }
 
 impl LegacyRates {
+    const SUPPORTED: usize = 8;
+    const EXTENDED: usize = 4;
+    /// The records' lengths, as their elements carry them.
+    pub(crate) const SUPPORTED_LEN: u8 = crate::encoding::octet::<{ Self::SUPPORTED }>();
+    pub(crate) const EXTENDED_LEN: u8 = crate::encoding::octet::<{ Self::EXTENDED }>();
+
     /// Rates use 500-kbit/s units, with bit seven marking a basic rate.
     pub const fn new(supported: [u8; 8], extended: [u8; 4]) -> Self {
         Self {
@@ -50,7 +56,7 @@ impl LegacyRates {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WmmParameters {
     parameter_set_count: u8,
-    uapsd: bool,
+    uapsd: crate::extensions::wmm::Uapsd,
     access_categories: [WmmAcParameters; 4],
 }
 
@@ -59,7 +65,7 @@ impl WmmParameters {
     /// AC records retain their own field-width proofs.
     pub const fn new(
         parameter_set_count: u8,
-        uapsd: bool,
+        uapsd: crate::extensions::wmm::Uapsd,
         access_categories: [WmmAcParameters; 4],
     ) -> Option<Self> {
         if parameter_set_count > WMM_NIBBLE_MAX {
@@ -90,7 +96,7 @@ pub struct Advertisement {
     pub legacy_rates: LegacyRates,
     pub ht: HtLocalCapabilities,
     pub wmm: WmmParameters,
-    capability_information: u16,
+    capability_information: crate::management::CapabilityInformation,
 }
 
 impl Advertisement {
@@ -99,14 +105,10 @@ impl Advertisement {
         legacy_rates: LegacyRates,
         ht: HtLocalCapabilities,
         wmm: WmmParameters,
-        capability_information: u16,
+        capability_information: crate::management::CapabilityInformation,
     ) -> Option<Self> {
         // Privacy belongs to the security mode: `None` when it is set.
-        if crate::management::CapabilityInformation::from_bytes(
-            capability_information.to_le_bytes(),
-        )
-        .privacy()
-        {
+        if capability_information.privacy() {
             return None;
         }
         Some(Self {
@@ -117,14 +119,14 @@ impl Advertisement {
         })
     }
 
-    pub const fn capabilities(&self, security: LinkProtection) -> u16 {
-        u16::from_le_bytes(
-            crate::management::CapabilityInformation::from_bytes(
-                self.capability_information.to_le_bytes(),
-            )
+    /// The Capability Information field under `security`: its Privacy
+    /// subfield is the security mode's.
+    pub const fn capabilities(
+        &self,
+        security: LinkProtection,
+    ) -> crate::management::CapabilityInformation {
+        self.capability_information
             .with_privacy(matches!(security, LinkProtection::Ccmp))
-            .to_bytes(),
-        )
     }
 }
 

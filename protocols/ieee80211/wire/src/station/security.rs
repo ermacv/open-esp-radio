@@ -1,12 +1,12 @@
 //! The RSN element and RSNXE of a station's association request.
 
-use super::*;
+use super::{PMKID_LIST_LEN, SELECTED_RSN_IE_LEN, SELECTED_SECURITY_IES_CAPACITY};
 
 use crate::security::{AssociationAkm, AssociationSecurity, Pmkid, RsnAssociation};
 
 use crate::security::rsn::{
-    RSN_CIPHER_CCMP, RSNXE_ONE_OCTET_LEN, RsnExtendedCapabilities, rsn_single_suite_element,
-    rsnx_element,
+    CipherSuite, RSNXE_ONE_OCTET_LEN, RsnCapabilities, RsnExtendedCapabilities,
+    rsn_single_suite_element, rsnx_element,
 };
 
 /// The association request's RSN element and RSNXE, and the security they
@@ -56,14 +56,25 @@ impl SelectedRsn {
         let mut reader = oer_portable_wire::Reader::new(self.as_bytes());
         reader.array::<SELECTED_RSN_IE_LEN>().ok()?;
         let rsnxe = reader.remaining();
-        resumed.bytes[1] = resumed.bytes[1].checked_add(PMKID_LIST_LEN as u8)?;
+        // The element's Length grows by the PMKID List it now holds.
+        let element = resumed.bytes.first_chunk_mut::<2>()?;
+        let header = crate::management::ElementHeader::from_bytes(*element);
+        *element = header
+            .with_length(
+                header
+                    .length()
+                    .checked_add(const { crate::encoding::octet::<PMKID_LIST_LEN>() })?,
+            )
+            .to_bytes();
         crate::encoding::write_array::<SELECTED_RSN_IE_LEN, _, _>(
             &mut resumed.bytes,
-            &1_u16.to_le_bytes(),
+            &crate::management::PmkidCount::from_bytes([0; 2])
+                .with_count(1)
+                .to_bytes(),
         );
         crate::encoding::write_array::<{ SELECTED_RSN_IE_LEN + 2 }, _, _>(
             &mut resumed.bytes,
-            &pmkid.0,
+            pmkid.octets(),
         );
         let rsnxe_start = SELECTED_RSN_IE_LEN + PMKID_LIST_LEN;
         oer_portable_wire::Writer::new(resumed.bytes.get_mut(rsnxe_start..)?)
@@ -86,7 +97,7 @@ impl SelectedRsn {
     /// [`Self::with_pmkid`]; `association.pmkid` is recorded as `None`.
     pub fn rsn(
         association: RsnAssociation,
-        capabilities: u16,
+        capabilities: RsnCapabilities,
         extended: Option<RsnExtendedCapabilities>,
     ) -> Self {
         let mut selected = Self::OPEN;
@@ -97,9 +108,9 @@ impl SelectedRsn {
         crate::encoding::write_array::<0, _, _>(
             &mut selected.bytes,
             &rsn_single_suite_element(
-                RSN_CIPHER_CCMP,
-                RSN_CIPHER_CCMP,
-                association.akm.akm().suite_selector()[3],
+                CipherSuite::CCMP_128,
+                CipherSuite::CCMP_128,
+                association.akm.akm().suite_selector(),
                 capabilities,
             ),
         );

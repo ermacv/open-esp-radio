@@ -168,7 +168,7 @@ fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
     assert_eq!(length.bits_14_21_opaque(), 0);
     assert_eq!(length.ht20_txop_count().get(), 0);
     let pti = vectors.read_pti(bank);
-    assert!(!pti.txop());
+    assert_eq!(pti.txop(), crate::types::MacTxop::None);
     assert_eq!(pti.pti_0().get(), 6);
     // The HE queue control keeps every field but the trigger-based enable.
     let he = owners
@@ -232,7 +232,8 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
         .registers
         .take_mac_tx_completion(MacTxQueueIndex::constant::<1>())
         .expect("every completion bit reads set");
-    assert!(completion.last_tx_was_trigger_based() && completion.trigger_flow());
+    assert_eq!(completion.last_transmission(), MacTxFlow::TriggerBased);
+    assert_eq!(completion.flow(), MacTxFlow::TriggerBased);
     assert_eq!(completion.status(), 0xf);
     assert_eq!(completion.detail(), 0xff);
     assert_eq!(completion.trigger_based_packet_count(), 0x7f);
@@ -260,11 +261,18 @@ fn no_completion_is_taken_while_none_is_pending() {
             .take_mac_block_ack_completion(MacTxQueueIndex::constant::<0>())
             .is_none()
     );
-    assert!(!memory.owners().registers.begin_mac_tx_timeout_abort(
-        MacTxQueueIndex::constant::<0>(),
-        MacTxAbortCause::TimeoutEdge
-    ));
+    let clock = TickingClock::default();
+    assert_eq!(
+        memory.owners().registers.abort_mac_tx(
+            MacTxQueueIndex::constant::<0>(),
+            MacTxAbortCause::TimeoutEdge,
+            &clock,
+            |_| ()
+        ),
+        MacTxAbortOutcome::NoEdge
+    );
     assert!(before.changes(&memory).is_empty());
+    assert_eq!(clock.elapsed(), oer_portable_time::Duration::from_micros(0));
 }
 
 #[test]
@@ -281,57 +289,74 @@ fn a_completed_queue_detaches_with_its_descriptor_head() {
     assert_eq!(before.changes(&memory).len(), 1);
 }
 
-#[test]
-fn a_forced_abort_begins_without_a_timeout_edge() {
-    let before = HostWords::filled(0);
-    let mut memory = before.clone();
-    assert!(
-        memory
-            .owners()
-            .registers
-            .begin_mac_tx_timeout_abort(MacTxQueueIndex::constant::<0>(), MacTxAbortCause::Forced)
-    );
-    assert_eq!(before.changes(&memory).len(), 1);
+/// A counter of one cycle a microsecond that moves one at every sample,
+/// so a settle ends.
+#[derive(Default)]
+struct TickingClock {
+    reads: core::cell::Cell<u32>,
 }
 
-#[test]
-fn an_abort_of_a_valid_queue_detaches_without_a_timeout_edge() {
-    let mut memory = HostWords::filled(0);
-    let queue = MacTxQueueIndex::constant::<0>();
+impl TickingClock {
+    fn elapsed(&self) -> oer_portable_time::Duration {
+        oer_portable_time::Duration::from_micros(u64::from(self.reads.get().saturating_sub(1)))
+    }
+}
+
+impl oer_portable_settle::SettleCounter for TickingClock {
+    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        limit.micros()
+    }
+    fn sample(&self) -> u32 {
+        let reads = self.reads.get();
+        self.reads.set(reads + 1);
+        reads
+    }
+}
+
+fn valid_queue(memory: &mut HostWords, queue: MacTxQueueIndex, valid: bool) {
     memory
         .owners()
         .registers
         .mac
         .wifi_mac_tx_queue_control
         .modify_control_n(queue::bank(queue), |writer| {
-            writer.set_valid(true).set_enable(true);
+            writer.set_valid(valid).set_enable(true);
         });
-    let outcome =
-        memory
-            .owners()
-            .registers
-            .with_detached_mac_tx(queue, MacTxDetachReason::Timeout, |_| ());
-    assert_eq!(outcome, MacTxDetachOutcome::Detached(()));
+}
+
+#[test]
+fn a_forced_abort_of_a_valid_queue_settles_then_disables_it() {
+    let mut memory = HostWords::filled(0);
+    let queue = MacTxQueueIndex::constant::<0>();
+    valid_queue(&mut memory, queue, true);
+    let clock = TickingClock::default();
+    let outcome = memory.owners().registers.abort_mac_tx(
+        queue,
+        MacTxAbortCause::Forced,
+        &clock,
+        |_aborted| 7,
+    );
+    assert_eq!(outcome, MacTxAbortOutcome::Aborted(7));
+    // The vendor's delay ran whole before the queue was sampled.
+    assert!(clock.elapsed() >= MAC_TX_ABORT_SETTLE.limit());
+    let registers = &memory.owners().registers;
+    let control = &registers.mac.wifi_mac_tx_queue_control;
+    assert!(!queue::queue_enabled(control, queue));
+    assert!(!queue::queue_valid(control, queue));
 }
 
 #[test]
 fn an_abort_that_finds_valid_clear_leaves_the_queue_to_its_completion() {
     let mut memory = HostWords::filled(0);
     let queue = MacTxQueueIndex::constant::<0>();
-    memory
-        .owners()
-        .registers
-        .mac
-        .wifi_mac_tx_queue_control
-        .modify_control_n(queue::bank(queue), |writer| {
-            writer.set_enable(true);
-        });
+    valid_queue(&mut memory, queue, false);
+    let clock = TickingClock::default();
     let outcome =
         memory
             .owners()
             .registers
-            .with_detached_mac_tx(queue, MacTxDetachReason::Timeout, |_| ());
-    assert_eq!(outcome, MacTxDetachOutcome::OnAir);
+            .abort_mac_tx(queue, MacTxAbortCause::Forced, &clock, |_| ());
+    assert_eq!(outcome, MacTxAbortOutcome::OnAir);
     assert!(queue::queue_enabled(
         &memory.owners().registers.mac.wifi_mac_tx_queue_control,
         queue
@@ -462,4 +487,236 @@ fn a_chain_is_not_started_on_a_queue_prepared_for_another_since() {
     assert!(handed_over.get());
     let started = control(&mut memory);
     assert!(started.enable() && started.valid());
+}
+
+/// Every non-HT rate of IEEE 802.11-2020 (clauses 15, 16 and 17: DSSS 1 and
+/// 2 Mb/s, CCK 5.5 and 11 Mb/s, each with its preamble, and the eight OFDM
+/// rates) against the value the register model names for it in
+/// `PLCP1%s.RATE` and in `LENGTH_CONTROL%s.RTS_RATE`.
+#[test]
+fn every_non_ht_rate_selects_the_models_rate_of_the_same_speed_and_preamble() {
+    use MacDsssPreamble::{Long, Short};
+    let table = [
+        (
+            MacLegacyRate::Dsss1M,
+            PlcpRate::Dsss1mLong,
+            RtsRate::Dsss1mLong,
+        ),
+        (
+            MacLegacyRate::Dsss2M(Long),
+            PlcpRate::Dsss2mLong,
+            RtsRate::Dsss2mLong,
+        ),
+        (
+            MacLegacyRate::Dsss2M(Short),
+            PlcpRate::Dsss2mShort,
+            RtsRate::Dsss2mShort,
+        ),
+        (
+            MacLegacyRate::Cck5M5(Long),
+            PlcpRate::Cck5m5Long,
+            RtsRate::Cck5m5Long,
+        ),
+        (
+            MacLegacyRate::Cck5M5(Short),
+            PlcpRate::Cck5m5Short,
+            RtsRate::Cck5m5Short,
+        ),
+        (
+            MacLegacyRate::Cck11M(Long),
+            PlcpRate::Cck11mLong,
+            RtsRate::Cck11mLong,
+        ),
+        (
+            MacLegacyRate::Cck11M(Short),
+            PlcpRate::Cck11mShort,
+            RtsRate::Cck11mShort,
+        ),
+        (MacLegacyRate::Ofdm6M, PlcpRate::Ofdm6m, RtsRate::Ofdm6m),
+        (MacLegacyRate::Ofdm9M, PlcpRate::Ofdm9m, RtsRate::Ofdm9m),
+        (MacLegacyRate::Ofdm12M, PlcpRate::Ofdm12m, RtsRate::Ofdm12m),
+        (MacLegacyRate::Ofdm18M, PlcpRate::Ofdm18m, RtsRate::Ofdm18m),
+        (MacLegacyRate::Ofdm24M, PlcpRate::Ofdm24m, RtsRate::Ofdm24m),
+        (MacLegacyRate::Ofdm36M, PlcpRate::Ofdm36m, RtsRate::Ofdm36m),
+        (MacLegacyRate::Ofdm48M, PlcpRate::Ofdm48m, RtsRate::Ofdm48m),
+        (MacLegacyRate::Ofdm54M, PlcpRate::Ofdm54m, RtsRate::Ofdm54m),
+    ];
+    for (rate, plcp, rts) in table {
+        assert_eq!(rate.plcp_rate(), plcp, "{rate:?}");
+        assert_eq!(rate.rts_rate(), rts, "{rate:?}");
+        assert_eq!(MacLegacyRate::from_plcp_rate(plcp), Some(rate), "{rate:?}");
+        assert_eq!(
+            MacLegacyRate::from_code(rate.code()),
+            Some(rate),
+            "{rate:?}"
+        );
+    }
+    // An HT rate is no non-HT rate.
+    assert_eq!(MacLegacyRate::from_plcp_rate(PlcpRate::HtLongMcs0), None);
+}
+
+/// Every single-stream HT MCS (IEEE 802.11-2020 19.5, MCS 0-7) with the
+/// normal (800 ns) and the short (400 ns) guard interval against the
+/// register model's `PLCP1%s.RATE` names, and the MCS index of HT-SIG and of
+/// the HT40 length word.
+#[test]
+fn every_ht_mcs_and_guard_interval_selects_the_models_ht_rate() {
+    use oer_chips_esp32s31_pac::wifi_mac::{data_length::Ht40Mcs, ht_signal::Mcs};
+    let table = [
+        (
+            MacHtMcs::Mcs0,
+            PlcpRate::HtLongMcs0,
+            PlcpRate::HtShortMcs0,
+            Mcs::Mcs0,
+            Ht40Mcs::Mcs0,
+        ),
+        (
+            MacHtMcs::Mcs1,
+            PlcpRate::HtLongMcs1,
+            PlcpRate::HtShortMcs1,
+            Mcs::Mcs1,
+            Ht40Mcs::Mcs1,
+        ),
+        (
+            MacHtMcs::Mcs2,
+            PlcpRate::HtLongMcs2,
+            PlcpRate::HtShortMcs2,
+            Mcs::Mcs2,
+            Ht40Mcs::Mcs2,
+        ),
+        (
+            MacHtMcs::Mcs3,
+            PlcpRate::HtLongMcs3,
+            PlcpRate::HtShortMcs3,
+            Mcs::Mcs3,
+            Ht40Mcs::Mcs3,
+        ),
+        (
+            MacHtMcs::Mcs4,
+            PlcpRate::HtLongMcs4,
+            PlcpRate::HtShortMcs4,
+            Mcs::Mcs4,
+            Ht40Mcs::Mcs4,
+        ),
+        (
+            MacHtMcs::Mcs5,
+            PlcpRate::HtLongMcs5,
+            PlcpRate::HtShortMcs5,
+            Mcs::Mcs5,
+            Ht40Mcs::Mcs5,
+        ),
+        (
+            MacHtMcs::Mcs6,
+            PlcpRate::HtLongMcs6,
+            PlcpRate::HtShortMcs6,
+            Mcs::Mcs6,
+            Ht40Mcs::Mcs6,
+        ),
+        (
+            MacHtMcs::Mcs7,
+            PlcpRate::HtLongMcs7,
+            PlcpRate::HtShortMcs7,
+            Mcs::Mcs7,
+            Ht40Mcs::Mcs7,
+        ),
+    ];
+    for (mcs, normal, short, signal, ht40) in table {
+        for channel_width in [MacHtChannelWidth::Mhz20, MacHtChannelWidth::Mhz40] {
+            let rate = |guard_interval| MacHtRate {
+                mcs,
+                guard_interval,
+                channel_width,
+            };
+            assert_eq!(
+                rate(MacHtGuardInterval::Normal).plcp_rate(),
+                normal,
+                "{mcs:?}"
+            );
+            assert_eq!(
+                rate(MacHtGuardInterval::Short).plcp_rate(),
+                short,
+                "{mcs:?}"
+            );
+        }
+        assert_eq!(mcs.signal_mcs(), signal, "{mcs:?}");
+        assert_eq!(mcs.ht40_mcs(), ht40, "{mcs:?}");
+    }
+}
+
+/// Every HE SU MCS this backend sends (IEEE 802.11ax-2021 27.5, MCS 0-9)
+/// against the register model's `PLCP1%s.RATE` names and HE-SIG-A's MCS,
+/// whatever the guard interval, coding and DCM.
+#[test]
+fn every_he_mcs_selects_the_models_he_rate() {
+    use oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::{GiLtf, Mcs};
+    let table = [
+        (MacHeMcs::Mcs0, PlcpRate::HeMcs0, Mcs::Mcs0),
+        (MacHeMcs::Mcs1, PlcpRate::HeMcs1, Mcs::Mcs1),
+        (MacHeMcs::Mcs2, PlcpRate::HeMcs2, Mcs::Mcs2),
+        (MacHeMcs::Mcs3, PlcpRate::HeMcs3, Mcs::Mcs3),
+        (MacHeMcs::Mcs4, PlcpRate::HeMcs4, Mcs::Mcs4),
+        (MacHeMcs::Mcs5, PlcpRate::HeMcs5, Mcs::Mcs5),
+        (MacHeMcs::Mcs6, PlcpRate::HeMcs6, Mcs::Mcs6),
+        (MacHeMcs::Mcs7, PlcpRate::HeMcs7, Mcs::Mcs7),
+        (MacHeMcs::Mcs8, PlcpRate::HeMcs8, Mcs::Mcs8),
+        (MacHeMcs::Mcs9, PlcpRate::HeMcs9, Mcs::Mcs9),
+    ];
+    for (mcs, plcp, signal) in table {
+        for guard_interval_and_ltf in [
+            GiLtf::OneLtf800ns,
+            GiLtf::TwoLtf800ns,
+            GiLtf::TwoLtf1600ns,
+            GiLtf::FourLtf3200ns,
+        ] {
+            for fec_coding in [MacHeFecCoding::Bcc, MacHeFecCoding::Ldpc] {
+                for dcm in [false, true] {
+                    let rate = MacHeRate {
+                        mcs,
+                        guard_interval_and_ltf,
+                        fec_coding,
+                        dcm,
+                    };
+                    assert_eq!(rate.plcp_rate(), plcp, "{mcs:?}");
+                }
+            }
+        }
+        assert_eq!(mcs.signal_mcs(), signal, "{mcs:?}");
+    }
+}
+
+/// A TX queue's `PLCP1.BSSID_SELECT` holds its interface's selector, and its
+/// `CONFIG.INTERFACE` the interface itself, for each of the four.
+#[test]
+fn a_tx_queue_of_each_interface_carries_its_selector() {
+    let dma = dma();
+    for (interface, selector) in [
+        (MacInterface::Station, 0),
+        (MacInterface::AccessPoint, 1),
+        (MacInterface::Context2, 2),
+        (MacInterface::Context3, 3),
+    ] {
+        let mut memory = HostWords::filled(0);
+        let mut parameters = legacy_program(&dma).parameters;
+        parameters.interface = interface;
+        let program = MacLegacyTxProgram::new(&dma, parameters).expect("the parameters fit");
+        memory
+            .owners()
+            .registers
+            .prepare_bound_legacy_mac_tx(&dma, MacTxQueueIndex::constant::<0>(), program)
+            .expect("an idle queue");
+        let owners = memory.owners();
+        let bank = queue::bank(MacTxQueueIndex::constant::<0>());
+        let plcp1 = owners
+            .registers
+            .mac
+            .wifi_mac_tx_queue_vector
+            .read_plcp1(bank);
+        assert_eq!(plcp1.bssid_select().get(), selector, "{interface:?}");
+        let config = owners
+            .registers
+            .mac
+            .wifi_mac_tx_queue_control
+            .read_config(bank);
+        assert_eq!(config.interface(), interface);
+    }
 }

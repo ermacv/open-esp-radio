@@ -8,14 +8,17 @@ repository.workspace = true
 description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 
 [features]
-# The BLE driver enables its controller-memory engine; Wi-Fi images keep
-# their code-generation identity.
-bluetooth-engine = []
 # Synthetic Wi-Fi observations and DMA bindings for explicit test builds.
-test-support = ["oer-chips-family-radio-power/test-support"]
+# The journal of register accesses, over which the PHY's operations run on
+# the host, and the device models that answer its reads.
+test-support = [
+    "oer-portable-riscv/test-support",
+    "oer-portable-mmio/test-support",
+    "dep:oer-tools-test-journal",
+]
 
 [dependencies]
-oer-chips-family-radio-bluetooth-ports = { path = "../../family/radio/bluetooth/ports" }
+oer-portable-clock = { path = "../../../portable/clock" }
 oer-chips-family-radio-phy = { path = "../../family/radio/phy" }
 oer-chips-family-radio-power = { path = "../../family/radio/power" }
 oer-chips-esp32s31-knowledge = { path = "../knowledge" }
@@ -24,20 +27,25 @@ oer-chips-family-drivers-watchdog = { path = "../../family/drivers/watchdog" }
 oer-chips-family-boot = { path = "../../family/boot" }
 oer-chips-family-drivers-system-timer = { path = "../../family/drivers/system-timer" }
 oer-chips-family-drivers-pmu = { path = "../../family/drivers/pmu" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-chips-family-platform-interrupt-table = { path = "../../family/platform/interrupt-table" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
+static_cell = { workspace = true }
+oer-tools-test-journal = { path = "../../../tools/test/journal", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 pin-project = "1.1.13"
-oer-chips-family-drivers-regi2c = { path = "../../family/drivers/regi2c" }
+oer-chips-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 oer-portable-memory = { path = "../../../portable/memory" }
+oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-time = { path = "../../../portable/time" }
+oer-portable-settle = { path = "../../../portable/settle" }
 oer-chips-esp32s31-pac = { path = "../pac" }
 oer-chips-family-radio-coex = { path = "../../family/radio/coex" }
-oer-chips-family-radio-ieee802154-values = { path = "../../family/radio/ieee802154/values" }
 oer-chips-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
 oer-protocols-radio-coex = { path = "../../../protocols/radio/coex" }
+oer-chips-family-drivers-receive-list = { path = "../../family/drivers/receive-list" }
 oer-chips-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 # The HAL implements the family platform contracts and selects its chip.
 oer-chips-family-platform-port = { path = "../../family/platform/port", features = ["esp32s31"] }
@@ -46,12 +54,16 @@ oer-chips-family-platform-port = { path = "../../family/platform/port", features
 oer-chips-family-facts = { path = "../../family/facts" }
 
 [dev-dependencies]
-oer-chips-family-radio-power = { path = "../../family/radio/power", features = ["test-support"] }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory", features = ["test-support"] }
 critical-section = { version = "1.2.0", features = ["std"] }
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
-oer-portable-mmio = { path = "../../../portable/mmio" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
+# What `test-support` gives the crate's own tests: a package's tests build
+# alone, not through a feature another package unifies into the workspace.
+oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
+oer-portable-riscv = { path = "../../../portable/riscv", features = ["test-support"] }
+oer-tools-test-journal = { path = "../../../tools/test/journal" }
 serde_json = "=1.0.151"
 tempfile = "=3.27.0"
 

@@ -1,7 +1,17 @@
 use super::*;
 
+mod golden;
+
 fn decodes(bytes: &[u8], extensions: Extensions) -> bool {
-    decode(bytes, extensions).is_some()
+    decode(bytes, extensions).is_ok()
+}
+
+/// The instruction and its length in bytes, or none: what these tests
+/// compare.
+fn decoded(bytes: &[u8], extensions: Extensions) -> Option<(Instruction, usize)> {
+    decode(bytes, extensions)
+        .ok()
+        .map(|decoded| (decoded.instruction(), decoded.length().bytes()))
 }
 
 #[test]
@@ -61,17 +71,18 @@ fn compressed_andi_has_the_signed_six_bit_immediate() {
     // with the ordinary ANDI encoding.
     for register in 8u16..16 {
         for signed in -32i32..32 {
-            let bits = (signed as u16) & 63;
+            let [low, ..] = signed.to_le_bytes();
+            let bits = u16::from(low) & 63;
             let half = 0x8801 | ((register - 8) << 7) | ((bits & 31) << 2) | ((bits & 32) << 7);
             let word = ((signed as u32 & 0xfff) << 20)
                 | (u32::from(register) << 15)
                 | 0x7013
                 | (u32::from(register) << 7);
-            let (compressed, two) = decode(&half.to_le_bytes(), Extensions::ALL).unwrap();
-            let (full, four) = decode(&word.to_le_bytes(), Extensions::ALL).unwrap();
+            let (compressed, two) = decoded(&half.to_le_bytes(), Extensions::ALL).unwrap();
+            let (full, four) = decoded(&word.to_le_bytes(), Extensions::ALL).unwrap();
             assert_eq!(compressed, full);
             assert_eq!((two, four), (2, 4));
-            let Instruction::Base(Inst::Andi { imm, .. }) = compressed else {
+            let Instruction::I(Base::Andi { imm, .. }) = compressed else {
                 panic!("{compressed:?}");
             };
             assert_eq!(imm.as_i32(), signed);
@@ -80,20 +91,137 @@ fn compressed_andi_has_the_signed_six_bit_immediate() {
 }
 
 #[test]
+fn a_zcb_form_needs_zcb_whatever_it_decodes_to() {
+    // Every other extension, C among them: only Zcb is missing.
+    let without = Extensions::RV32IMAC
+        .union(Extensions::F)
+        .union(Extensions::ZICSR)
+        .union(Extensions::ZBA)
+        .union(Extensions::ZBB)
+        .union(Extensions::ZBS)
+        .union(Extensions::ZCMP);
+    // c.zext.b, c.sext.b, c.zext.h, c.sext.h, c.not, c.mul, c.lbu, c.lhu,
+    // c.lh, c.sb, c.sh (LLVM's encodings).
+    for half in [
+        0x9c61u16, 0x9ce5, 0x9d69, 0x9ded, 0x9e75, 0x9ed9, 0x81e8, 0x8430, 0x87d4, 0x88d8, 0x8d3c,
+    ] {
+        let bytes = half.to_le_bytes();
+        assert_eq!(decoded(&bytes, without), None, "{half:#06x}");
+        assert!(
+            decodes(&bytes, without.union(Extensions::ZCB)),
+            "{half:#06x}"
+        );
+    }
+    // The base C form that decodes to the same kind of instruction keeps
+    // C's set: c.andi s0, -1 is an `andi` too.
+    assert!(matches!(
+        decoded(&0x987du16.to_le_bytes(), Extensions::C),
+        Some((Instruction::I(Base::Andi { .. }), 2))
+    ));
+}
+
+/// Every extension this crate decodes but `missing`.
+fn all_but(missing: Extensions) -> Extensions {
+    [
+        Extensions::M,
+        Extensions::A,
+        Extensions::F,
+        Extensions::C,
+        Extensions::ZBA,
+        Extensions::ZBB,
+        Extensions::ZBS,
+        Extensions::ZCB,
+        Extensions::ZCMP,
+        Extensions::ZICSR,
+    ]
+    .into_iter()
+    .filter(|single| *single != missing)
+    .fold(Extensions::NONE, Extensions::union)
+}
+
+/// Each form is refused under every other extension and taken with its
+/// own: a form named as another extension's is caught either way.
+fn needs_only(missing: Extensions, forms: &[&[u8]]) {
+    for bytes in forms {
+        assert!(
+            matches!(
+                decode(bytes, all_but(missing)),
+                Err(Undecoded::NotSelected { needs, .. }) if needs.contains(missing)
+            ),
+            "{bytes:02x?}"
+        );
+        assert!(
+            decodes(bytes, all_but(missing).union(missing)),
+            "{bytes:02x?}"
+        );
+    }
+}
+
+#[test]
+fn a_zba_form_needs_zba() {
+    // sh1add, sh2add, sh3add a0, a1, a2 (LLVM's encodings).
+    needs_only(
+        Extensions::ZBA,
+        &[
+            &0x20c5_a533u32.to_le_bytes(),
+            &0x20c5_c533u32.to_le_bytes(),
+            &0x20c5_e533u32.to_le_bytes(),
+        ],
+    );
+}
+
+#[test]
+fn a_zbs_form_needs_zbs() {
+    // bset, bclr, binv, bext a0, a1, a2; bseti, bclri, binvi, bexti
+    // a0, a1, 3 (LLVM's encodings).
+    needs_only(
+        Extensions::ZBS,
+        &[
+            &0x28c5_9533u32.to_le_bytes(),
+            &0x48c5_9533u32.to_le_bytes(),
+            &0x68c5_9533u32.to_le_bytes(),
+            &0x48c5_d533u32.to_le_bytes(),
+            &0x2835_9513u32.to_le_bytes(),
+            &0x4835_9513u32.to_le_bytes(),
+            &0x6835_9513u32.to_le_bytes(),
+            &0x4835_d513u32.to_le_bytes(),
+        ],
+    );
+}
+
+#[test]
+fn a_zcmp_form_needs_zcmp() {
+    // cm.push {ra}, -16; cm.pop {ra, s0}, 16; cm.popret {ra, s0-s1}, 32;
+    // cm.popretz {ra, s0-s2}, 16; cm.mvsa01 s1, s0; cm.mva01s s2, s7
+    // (LLVM's encodings).
+    needs_only(
+        Extensions::ZCMP,
+        &[
+            &0xb842u16.to_le_bytes(),
+            &0xba52u16.to_le_bytes(),
+            &0xbe66u16.to_le_bytes(),
+            &0xbc72u16.to_le_bytes(),
+            &0xaca2u16.to_le_bytes(),
+            &0xad7eu16.to_le_bytes(),
+        ],
+    );
+}
+
+#[test]
 fn truncated_and_long_encodings_do_not_decode() {
-    assert_eq!(decode(&[1, 0], Extensions::ALL).unwrap().1, 2);
-    assert!(decode(&[1], Extensions::ALL).is_none());
-    assert!(decode(&[0x13, 0, 0], Extensions::ALL).is_none());
-    assert!(decode(&[0xff, 0xff, 0xff, 0xff], Extensions::ALL).is_none());
+    assert_eq!(decoded(&[1, 0], Extensions::ALL).unwrap().1, 2);
+    assert!(decoded(&[1], Extensions::ALL).is_none());
+    assert!(decoded(&[0x13, 0, 0], Extensions::ALL).is_none());
+    assert!(decoded(&[0xff, 0xff, 0xff, 0xff], Extensions::ALL).is_none());
 }
 
 #[test]
 fn reserved_compressed_stack_adjustment_does_not_decode() {
     // C.ADDI16SP with nzimm = 0 is reserved; c.addi16sp sp, 16 and the
     // c.addi sp, 0 HINT are instructions.
-    assert!(decode(&0x6101u16.to_le_bytes(), Extensions::ALL).is_none());
-    assert!(decode(&0x6141u16.to_le_bytes(), Extensions::ALL).is_some());
-    assert!(decode(&0x0101u16.to_le_bytes(), Extensions::ALL).is_some());
+    assert!(decoded(&0x6101u16.to_le_bytes(), Extensions::ALL).is_none());
+    assert!(decoded(&0x6141u16.to_le_bytes(), Extensions::ALL).is_some());
+    assert!(decoded(&0x0101u16.to_le_bytes(), Extensions::ALL).is_some());
 }
 
 #[test]
@@ -108,18 +236,18 @@ fn zicsr_accesses_decode_with_their_csr_and_source() {
     ];
     for (word, text) in forms {
         let bytes = word.to_le_bytes();
-        let (instruction, width) = decode(&bytes, Extensions::ALL).unwrap();
+        let (instruction, width) = decoded(&bytes, Extensions::ALL).unwrap();
         assert_eq!((instruction.to_string().as_str(), width), (text, 4));
         assert!(!decodes(&bytes, Extensions::RV32IMAC));
     }
     assert_eq!(
-        decode(&0x3401_1073u32.to_le_bytes(), Extensions::ZICSR)
+        decoded(&0x3401_1073u32.to_le_bytes(), Extensions::ZICSR)
             .unwrap()
             .0,
-        Instruction::Extension(Extension::Csr {
+        Instruction::Zicsr(Csr {
             op: CsrOp::Write,
-            dest: 0,
-            source: Operand::Register(2),
+            dest: Reg::ZERO,
+            source: Operand::Register(Reg::SP),
             csr: 0x340,
         })
     );
@@ -132,21 +260,292 @@ fn zicsr_accesses_decode_with_their_csr_and_source() {
 #[test]
 fn illegal_instruction_traps_have_their_own_instruction() {
     assert_eq!(
-        decode(&[0, 0], Extensions::C),
+        decoded(&[0, 0], Extensions::C),
         Some((Instruction::Unimp, 2))
     );
-    assert_eq!(decode(&[0, 0], Extensions::NONE), None);
+    assert_eq!(decoded(&[0, 0], Extensions::NONE), None);
     assert_eq!(
-        decode(&0xc000_1073u32.to_le_bytes(), Extensions::NONE),
+        decoded(&0xc000_1073u32.to_le_bytes(), Extensions::NONE),
         Some((Instruction::Unimp, 4))
     );
     assert!(matches!(
-        decode(&[1, 0], Extensions::C),
-        Some((Instruction::Base(_), 2))
+        decoded(&[1, 0], Extensions::C),
+        Some((Instruction::I(_), 2))
     ));
     // Nearby CSR reads and writes keep their original meaning.
     assert!(matches!(
-        decode(&0xc000_2073u32.to_le_bytes(), Extensions::ALL),
-        Some((Instruction::Extension(_), 4))
+        decoded(&0xc000_2073u32.to_le_bytes(), Extensions::ALL),
+        Some((Instruction::Zicsr(_), 4))
     ));
+}
+
+#[test]
+fn an_immediate_shift_s_amount_is_rv32_s() {
+    let amount = |value| ShiftAmount::new(value).expect("RV32 shifts by it");
+    assert_eq!(ShiftAmount::new(31).map(ShiftAmount::get), Some(31));
+    assert_eq!(ShiftAmount::new(32), None);
+    let (a0, all) = (Reg::A0, Extensions::ALL);
+    for (bytes, expected) in [
+        (
+            0x01f5_1513_u32.to_le_bytes().to_vec(),
+            Base::Slli {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+        (
+            0x01f5_5513_u32.to_le_bytes().to_vec(),
+            Base::Srli {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+        (
+            0x41f5_5513_u32.to_le_bytes().to_vec(),
+            Base::Srai {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+        // c.slli a0, 31 (CI: funct3 000, shamt[5] 0, rd a0, shamt[4:0] 31).
+        (
+            0x057e_u16.to_le_bytes().to_vec(),
+            Base::Slli {
+                shamt: amount(31),
+                dest: a0,
+                src1: a0,
+            },
+        ),
+    ] {
+        assert_eq!(
+            decoded(&bytes, all),
+            Some((Instruction::I(expected), bytes.len())),
+            "{bytes:02x?}"
+        );
+    }
+    // The same forms by 32: RV64's, no RV32 instruction.
+    for bytes in [
+        0x0205_1513_u32.to_le_bytes().to_vec(),
+        0x0205_5513_u32.to_le_bytes().to_vec(),
+        0x4205_5513_u32.to_le_bytes().to_vec(),
+        0x157e_u16.to_le_bytes().to_vec(),
+    ] {
+        assert_eq!(decoded(&bytes, all), None, "{bytes:02x?}");
+    }
+}
+
+#[test]
+fn a_length_is_read_from_the_low_bits_alone() {
+    // Every low byte, against the figure's three rows: `aa` != `11`;
+    // `bbb11` with `bbb` != `111`; `11111`.
+    for low in 0..=u8::MAX {
+        let expected = match low & 0x1f {
+            0x1f => Err(LongerThan32Bits),
+            bits if bits & 3 == 3 => Ok(Length::Bits32),
+            _ => Ok(Length::Bits16),
+        };
+        assert_eq!(length(low), expected, "{low:#04x}");
+    }
+    // A 48-bit (`011111`) and a 64-bit (`0111111`) first byte are refused,
+    // and a refused 32-bit word still has its length.
+    assert_eq!(length(0x1f), Err(LongerThan32Bits));
+    assert_eq!(length(0x3f), Err(LongerThan32Bits));
+    assert_eq!(length(0x0b).map(Length::bytes), Ok(4));
+    assert_eq!(length(0x01).map(Length::bytes), Ok(2));
+}
+
+#[test]
+fn a_set_or_a_clear_by_zero_does_not_write_its_csr() {
+    let writes = |word: u32| match decoded(&word.to_le_bytes(), Extensions::ALL) {
+        Some((Instruction::Zicsr(access), 4)) => access.writes_csr(),
+        other => panic!("{word:#010x} decodes to {other:?}"),
+    };
+    // csrrw zero, mscratch, sp: a write whose old value nobody takes.
+    assert!(writes(0x3401_1073));
+    // csrrwi a0, mstatus, 0: a write of zero is a write.
+    assert!(writes(0x3000_5573));
+    // csrrs a3, mhartid, zero and csrrc a0, mstatus, zero: reads.
+    assert!(!writes(0xf140_26f3));
+    assert!(!writes(0x3000_3573));
+    // csrrsi a0, mstatus, 0 and csrrci a0, mstatus, 0: reads.
+    assert!(!writes(0x3000_6573));
+    assert!(!writes(0x3000_7573));
+    // csrrs zero, mstatus, a0; csrrci a0, mstatus, 8: writes.
+    assert!(writes(0x3005_2073));
+    assert!(writes(0x3004_7573));
+}
+
+#[test]
+fn every_zicsr_encoding_is_a_csr_access_but_unimp() {
+    // The scan of masks reports every mask write because no Zicsr encoding
+    // is refused: every CSR number, funct3 1 to 3 and 5 to 7, and registers
+    // at their edges, decode as the access they encode. The one exception
+    // is `csrrw x0, cycle, x0`, the defined illegal instruction.
+    const UNIMP: u32 = 0xc000_1073;
+    for csr in 0..4096_u16 {
+        for funct3 in [1_u32, 2, 3, 5, 6, 7] {
+            for dest in [0_u8, 1, 10, 31] {
+                for left in [0_u8, 1, 10, 31] {
+                    let word = u32::from(csr) << 20
+                        | u32::from(left) << 15
+                        | funct3 << 12
+                        | u32::from(dest) << 7
+                        | 0x73;
+                    let decoded = decoded(&word.to_le_bytes(), Extensions::ALL);
+                    if word == UNIMP {
+                        assert_eq!(decoded, Some((Instruction::Unimp, 4)));
+                        continue;
+                    }
+                    let op = match funct3 & 3 {
+                        1 => CsrOp::Write,
+                        2 => CsrOp::Set,
+                        _ => CsrOp::Clear,
+                    };
+                    let source = if funct3 & 4 == 0 {
+                        Operand::Register(Reg::x(left))
+                    } else {
+                        Operand::Immediate(u32::from(left))
+                    };
+                    assert_eq!(
+                        decoded,
+                        Some((
+                            Instruction::Zicsr(Csr {
+                                op,
+                                dest: Reg::x(dest),
+                                source,
+                                csr,
+                            }),
+                            4
+                        )),
+                        "{word:#010x}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_not_decoded_says_why_and_its_length_where_the_encoding_gives_one() {
+    // Nothing: no length. Three bytes of a 32-bit `addi`: truncated, of
+    // the length its first byte gives.
+    assert_eq!(decode(&[], Extensions::ALL), Err(Undecoded::Empty));
+    assert_eq!(
+        decode(&[0x13, 0, 0], Extensions::ALL),
+        Err(Undecoded::Truncated {
+            length: Length::Bits32
+        })
+    );
+    // A 48-bit first byte (`011111`).
+    assert_eq!(
+        decode(&[0x1f, 0, 0, 0, 0, 0], Extensions::ALL),
+        Err(Undecoded::LongerThan32Bits)
+    );
+    // `mret` and the reserved `c.addi16sp sp, 0`: outside, of their length.
+    assert_eq!(
+        decode(&0x3020_0073u32.to_le_bytes(), Extensions::ALL),
+        Err(Undecoded::Outside {
+            length: Length::Bits32
+        })
+    );
+    assert_eq!(
+        decode(&0x6101u16.to_le_bytes(), Extensions::ALL),
+        Err(Undecoded::Outside {
+            length: Length::Bits16
+        })
+    );
+    // `c.addi a0, 1` and `mul a0, a0, a1` outside the base alone: what they
+    // need, beside their length.
+    assert_eq!(
+        decode(&0x0505u16.to_le_bytes(), Extensions::NONE),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits16,
+            needs: Extensions::C
+        })
+    );
+    assert_eq!(
+        decode(&0x02b5_0533u32.to_le_bytes(), Extensions::NONE),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits32,
+            needs: Extensions::M
+        })
+    );
+    assert_eq!(Undecoded::Empty.length(), None);
+    assert_eq!(
+        Undecoded::Truncated {
+            length: Length::Bits32
+        }
+        .length(),
+        Some(Length::Bits32)
+    );
+    assert_eq!(Undecoded::LongerThan32Bits.length(), None);
+    assert_eq!(
+        Undecoded::Outside {
+            length: Length::Bits16
+        }
+        .length(),
+        Some(Length::Bits16)
+    );
+    assert_eq!(
+        Undecoded::NotSelected {
+            length: Length::Bits32,
+            needs: Extensions::M
+        }
+        .length(),
+        Some(Length::Bits32)
+    );
+}
+
+#[test]
+fn what_an_encoding_needs_is_its_own_set_never_the_caller_s() {
+    // `mul a0, a0, a1` under a set with C and A but no M: it needs M alone.
+    assert_eq!(
+        decode(
+            &0x02b5_0533u32.to_le_bytes(),
+            Extensions::C.union(Extensions::A)
+        ),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits32,
+            needs: Extensions::M
+        })
+    );
+    // `c.addi a0, 1` under M and A: C alone.
+    assert_eq!(
+        decode(&0x0505u16.to_le_bytes(), Extensions::M.union(Extensions::A)),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits16,
+            needs: Extensions::C
+        })
+    );
+    // Zcb's `c.mul a0, a1` under RV32IMAC, which lacks Zcb: C, Zcb and M,
+    // and nothing of A the caller has.
+    assert_eq!(
+        decode(&0x9d4du16.to_le_bytes(), Extensions::RV32IMAC),
+        Err(Undecoded::NotSelected {
+            length: Length::Bits16,
+            needs: Extensions::C.union(Extensions::ZCB).union(Extensions::M)
+        })
+    );
+}
+
+#[test]
+fn a_register_is_one_of_32_made_from_its_field() {
+    assert_eq!(
+        Reg::every().map(Reg::number),
+        core::array::from_fn(|number| u8::try_from(number).unwrap())
+    );
+    assert_eq!(
+        [Reg::ZERO, Reg::RA, Reg::SP, Reg::T0, Reg::A0, Reg::A1].map(Reg::get),
+        [0, 1, 2, 5, 10, 11]
+    );
+    assert_eq!(Reg::constant::<31>().number(), 31);
+    // A five-bit field at its place, whatever the bits around it.
+    assert_eq!(Reg::field::<7>(0xffff_f7ff).number(), 0b01111);
+    assert_eq!(FReg::field::<27>(0xf800_0000).number(), 31);
+    // A three-bit field names x8 to x15, of either file.
+    assert_eq!(Reg::prime::<2>(0).number(), 8);
+    assert_eq!(FReg::prime::<7>(0b111 << 7).number(), 15);
 }

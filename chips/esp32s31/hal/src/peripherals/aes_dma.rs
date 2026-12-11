@@ -14,7 +14,6 @@
 
 use oer_chips_esp32s31_pac::{axi_dma, hp_sys_clkrst, ownership::AxiDmaPeripherals};
 use oer_portable_memory::DmaBytes;
-use oer_portable_mmio::Bits;
 
 use crate::layouts::{
     AxiDmaDescriptor, AxiDmaDescriptorBuffer, AxiDmaDescriptorControl, AxiDmaDescriptorNext,
@@ -57,40 +56,7 @@ impl AesDmaChannel {
     /// Clock and reset the controller, open its access ranges and connect
     /// both halves of channel 0 to the AES.
     pub(crate) fn prepare(&mut self) {
-        self.clock.modify_axi_pdma_ctrl0(|w| {
-            w.set_reg_axi_pdma_sys_clk_en(true);
-            w.set_reg_axi_pdma_rst_en(true);
-        });
-        self.clock.modify_axi_pdma_ctrl0(|w| {
-            w.set_reg_axi_pdma_rst_en(false);
-        });
-        self.channel.modify_misc_conf(|w| {
-            w.set_clk_en(true);
-        });
-        let window = crate::layouts::DMA_WINDOW;
-        self.channel.modify_intr_mem_start_addr(|w| {
-            w.set_access_intr_mem_start_addr(window.start);
-        });
-        self.channel.modify_intr_mem_end_addr(|w| {
-            w.set_access_intr_mem_end_addr(window.end.wrapping_sub(1));
-        });
-        self.channel.modify_extr_mem_start_addr(|w| {
-            w.set_access_extr_mem_start_addr(EXTERNAL_START);
-        });
-        self.channel.modify_extr_mem_end_addr(|w| {
-            w.set_access_extr_mem_end_addr(EXTERNAL_END);
-        });
-        let aes = Bits::truncate(axi_dma::in_peri_sel_ch0::PeriInSelCh0::Aes.bits());
-        self.channel.modify_in_peri_sel_ch0(|w| {
-            w.set_peri_in_sel_ch0(aes);
-        });
-        let aes = Bits::truncate(axi_dma::out_peri_sel_ch0::PeriOutSelCh0::Aes.bits());
-        self.channel.modify_out_peri_sel_ch0(|w| {
-            w.set_peri_out_sel_ch0(aes);
-        });
-        self.channel.modify_in_conf0_ch0(|w| {
-            w.set_mem_trans_en_ch0(false);
-        });
+        prepare(&mut self.clock, &mut self.channel);
     }
 
     /// Reset both halves, link them to `input` (OUT) and `output` (IN) and
@@ -123,6 +89,46 @@ impl AesDmaChannel {
     }
 }
 
+/// Clock and reset the controller, open its access ranges and connect both
+/// halves of channel 0 to the AES, for any placement.
+pub(crate) fn prepare<C: oer_portable_mmio::Placement, P: oer_portable_mmio::Placement>(
+    clock: &mut hp_sys_clkrst::AxiDmaClock<C>,
+    channel: &mut axi_dma::AxiDmaChannel0<P>,
+) {
+    clock.modify_axi_pdma_ctrl0(|w| {
+        w.set_reg_axi_pdma_sys_clk_en(true);
+        w.set_reg_axi_pdma_rst_en(true);
+    });
+    clock.modify_axi_pdma_ctrl0(|w| {
+        w.set_reg_axi_pdma_rst_en(false);
+    });
+    channel.modify_misc_conf(|w| {
+        w.set_clk_en(true);
+    });
+    let window = crate::layouts::DMA_WINDOW;
+    channel.modify_intr_mem_start_addr(|w| {
+        w.set_access_intr_mem_start_addr(window.start);
+    });
+    channel.modify_intr_mem_end_addr(|w| {
+        w.set_access_intr_mem_end_addr(window.end.wrapping_sub(1));
+    });
+    channel.modify_extr_mem_start_addr(|w| {
+        w.set_access_extr_mem_start_addr(EXTERNAL_START);
+    });
+    channel.modify_extr_mem_end_addr(|w| {
+        w.set_access_extr_mem_end_addr(EXTERNAL_END);
+    });
+    channel.modify_in_peri_sel_ch0(|w| {
+        w.set_peri_in_sel_ch0(axi_dma::in_peri_sel_ch0::PeriInSelCh0::Aes.into());
+    });
+    channel.modify_out_peri_sel_ch0(|w| {
+        w.set_peri_out_sel_ch0(axi_dma::out_peri_sel_ch0::PeriOutSelCh0::Aes.into());
+    });
+    channel.modify_in_conf0_ch0(|w| {
+        w.set_mem_trans_en_ch0(false);
+    });
+}
+
 /// Bytes of the small and middle buffer pairs: one block, and the eight
 /// blocks of a CCMP-128 CBC-MAC over a 64-byte body.
 pub const AES_DMA_SMALL_BYTES: usize = 16;
@@ -148,7 +154,7 @@ const _: () = {
 };
 
 crate::dma_static! {
-    #[allow(unsafe_code, reason = "DMA storage is placed through the HAL macro")]
+    #[expect(unsafe_code, reason = "DMA storage is placed through the HAL macro")]
     static STORAGE: AesDmaStorage = zeroed in ".dma.bss.aes";
 }
 
@@ -283,11 +289,6 @@ impl AesDma {
         }
     }
 
-    /// The loaded length, once [`Self::load`] accepted an input.
-    pub fn loaded_bytes(&self) -> Option<u16> {
-        self.loaded.map(|(_, length)| length)
-    }
-
     /// Hand the loaded input and the output buffer of its pair to the DMA:
     /// the input descriptor ends the OUT chain, the output descriptor waits
     /// for the IN data. The ownership words are written last.
@@ -299,12 +300,12 @@ impl AesDma {
             Pair::Middle => middle,
             Pair::Large => large,
         };
-        let input = AxiDmaDescriptorControl::from_bits(0)
+        let input = AxiDmaDescriptorControl::ZERO
             .with_size(bytes)?
             .with_length(bytes)?
             .with_suc_eof(true)
             .with_owner(true);
-        let output = AxiDmaDescriptorControl::from_bits(0)
+        let output = AxiDmaDescriptorControl::ZERO
             .with_size(bytes)?
             .with_owner(true);
         for (descriptor, buffer) in [
@@ -313,10 +314,10 @@ impl AesDma {
         ] {
             descriptor
                 .buffer()
-                .write(AxiDmaDescriptorBuffer::from_bits(0).with_address(buffer));
+                .write(AxiDmaDescriptorBuffer::ZERO.with_address(buffer));
             descriptor
                 .next()
-                .write(AxiDmaDescriptorNext::from_bits(0).with_address(None));
+                .write(AxiDmaDescriptorNext::ZERO.with_address(None));
         }
         self.storage.input_descriptor.control().write(input);
         self.storage.output_descriptor.control().write(output);

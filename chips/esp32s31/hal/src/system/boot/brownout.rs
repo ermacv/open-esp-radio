@@ -1,4 +1,6 @@
-//! The brownout detector's register port for the family driver.
+//! The brownout detector's register port for the family driver, and the
+//! analog bus as the driver's threshold port, with the boot's wait as the
+//! bus's: where the HAL joins the family's driver to the bus.
 //! The application policy: ESP-IDF's application replaces the
 //! bootloader's analog mode-1 reset with the software-controlled mode-0
 //! detector, once, before the application runs, and the boot stops unless
@@ -18,12 +20,55 @@
 //! the same order. The interrupt enables (`LP_ANA.INT_ENA`) are left as
 //! found: no handler is installed.
 
+use crate::peripherals::analog_bus::{self, Fault, Master, Request, routed_field};
+use crate::wait::Wait;
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
-    drivers::brownout::{Mode0, Registers, Settings},
+    drivers::brownout::{Mode0, Registers, Settings, ThresholdBus},
+    wait::{BoundedWait, WaitFailure},
 };
-use oer_portable_mmio::{Bits, Fixed, Placement};
+use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+use oer_portable_clock::Clock;
+use oer_portable_mmio::{Fixed, Placement};
+
+#[cfg(test)]
+mod tests;
+
+/// The detector's threshold field on its routed byte.
+pub const BROWNOUT_THRESHOLD: AnalogField<Request> =
+    match routed_field(analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD) {
+        Some(field) => field,
+        None => panic!("a host serves the brownout block"),
+    };
+
+/// A threshold level in its field, made by [`AnalogField::place`] on
+/// [`BROWNOUT_THRESHOLD`].
+pub type BrownoutLevel = FieldValue<Request>;
+
+/// The boot's wait for the bus: a named boot wait under the boot's
+/// deadline, each use one poll counted from its own start.
+impl<C: Clock + ?Sized> Wait for BoundedWait<'_, '_, C> {
+    type Exhausted = WaitFailure;
+    fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
+        self.poll(|| idle().then_some(()))
+    }
+}
+
+/// The boot's threshold port: the bus writes the brownout field to its end,
+/// each of its waits a use of `wait`.
+impl<P: Placement> ThresholdBus for Master<'_, P> {
+    type Value = FieldValue<Request>;
+    type Fault = Fault<WaitFailure>;
+    fn write_field<C: Clock + ?Sized>(
+        &mut self,
+        value: FieldValue<Request>,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), Fault<WaitFailure>> {
+        analog_bus::write_field(self.renew(), value, wait)
+    }
+}
 
 /// The brownout detector's control words.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -40,7 +85,6 @@ impl BrownoutRegisters {
 
 impl<P: Placement> Registers for BrownoutRegisters<P> {
     type Wait = Bits<10>;
-    type Address = analog_i2c::Address;
     fn configure_mode0(&mut self, _: Access<'_>, settings: Settings<Self::Wait>) {
         // brownout_ll_ana_reset_enable(false): take mode 1 into software
         // control, then disarm its reset.
@@ -102,9 +146,6 @@ impl<P: Placement> Registers for BrownoutRegisters<P> {
     }
     fn mode1_reset(&self, _: Access<'_>) -> bool {
         self.0.read_bod_mode1_cntl().bod_mode1_reset_ena()
-    }
-    fn threshold_field() -> oer_chips_family_drivers_regi2c::AnalogField<Self::Address> {
-        analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD
     }
 }
 #[cfg(any(test, feature = "test-support"))]

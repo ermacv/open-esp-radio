@@ -2,81 +2,15 @@
 //! boundary marked by its zero-sized `PollBoundary` parameter.
 use super::*;
 
-/// The executor's boundary with its tasks, as `oer-chips-family-platform-executor`
-/// shapes it: a never-inlined poll per task type whose first parameter is
-/// the mark type. `BOUNDARY`, `INLINE` and `MARK` stand for the function's
-/// name, its inlining and its first parameter's type.
-const EXECUTOR_LIBRARY: &str = r#"
-#![no_std]
-pub mod task {
-    pub trait Body { fn run(); }
-    #[derive(Clone, Copy)]
-    pub struct PollBoundary;
-    #[derive(Clone, Copy)]
-    pub struct Unmarked;
-    #[INLINE]
-    pub fn BOUNDARY<F: Body>(_: MARK) -> bool { F::run(); core::hint::black_box(false) }
-    pub fn poll<F: Body>() -> bool { BOUNDARY::<F>(MARK) }
-}
-"#;
-
-/// Two tasks polled by index, as a declared task set's poll is, and a third
-/// whose poll nothing calls (`UNPOLLED`) and whose boundary `KEEP` may take
-/// the address of.
-const EXECUTOR_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-use oer_chips_family_platform_executor::task::{Body, poll};
-struct First;
-struct Second;
-struct Third;
-impl Body for First { #[inline(never)] fn run() { core::hint::black_box([1u8; 256]); } }
-impl Body for Second { #[inline(never)] fn run() { core::hint::black_box([2u8; 32]); } }
-impl Body for Third { #[inline(never)] fn run() { core::hint::black_box([3u8; 64]); } }
-#[inline(never)]
-fn polls(index: u8) {
-    match index {
-        0 => { poll::<First>(); }
-        1 => { poll::<Second>(); }
-        _ => {}
-    }
-}
-#[inline(never)]
-#[allow(dead_code)]
-fn unpolled() { poll::<Third>(); }
-#[unsafe(no_mangle)] pub extern "C" fn _start() -> ! {
-    loop { polls(core::hint::black_box(0)); polls(core::hint::black_box(1)); }
-}
-#[unsafe(no_mangle)] pub fn keep() { KEEP }
-#[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }
-"#;
-
-/// The boundary's address taken, never called.
-const TAKEN: &str = "core::hint::black_box(oer_chips_family_platform_executor::task::BOUNDARY::<Third> \
-                     as fn(oer_chips_family_platform_executor::task::MARK) -> bool);";
-
-/// The fixture with its boundary named `boundary`, inlined or not, marked
-/// by `mark`, and with the third task's boundary address taken or not.
-fn executor_image(boundary: &str, inline: &str, mark: &str, taken: bool) -> Vec<u8> {
-    let keep = if taken { TAKEN } else { "" };
-    compiled_named_library(
-        &EXECUTOR_LIBRARY
-            .replace("BOUNDARY", boundary)
-            .replace("INLINE", inline)
-            .replace("MARK", mark),
-        "2",
-        &EXECUTOR_PROGRAM
-            .replace("KEEP", keep)
-            .replace("BOUNDARY", boundary)
-            .replace("MARK", mark),
-        "oer_chips_family_platform_executor",
-        "image",
-    )
-}
+// The fixtures `executor-*` (`fixtures/README.md`): the executor's
+// boundary with its tasks, as `oer-chips-family-platform-executor` shapes it,
+// a never-inlined poll per task type whose first parameter is the mark type;
+// two tasks polled by index, as a declared task set's poll is, and a third
+// whose poll nothing calls.
 
 /// The fixture as the executor builds it: `poll_task`, never inlined, marked.
 fn marked_image() -> Vec<u8> {
-    executor_image("poll_task", "inline(never)", "PollBoundary", false)
+    fixture("executor-marked")
 }
 
 /// The task polls of `elf`, which links the executor's waker or not.
@@ -148,7 +82,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
 
 #[test]
 fn a_renamed_boundary_is_found_by_its_mark() {
-    let renamed = executor_image("renamed_poll_task", "inline(never)", "PollBoundary", false);
+    let renamed = fixture("executor-renamed");
     let found = |elf: &[u8]| {
         let analysis = analyze(elf, &[], &[]).unwrap();
         let resolutions = task_polls(elf, &analysis, true).unwrap();
@@ -165,7 +99,7 @@ fn a_renamed_boundary_is_found_by_its_mark() {
 fn an_inlined_boundary_fails_the_analysis() {
     // The executor's polls no longer call a boundary: its tasks' code would
     // count as the executor's.
-    let elf = executor_image("poll_task", "inline(always)", "PollBoundary", false);
+    let elf = fixture("executor-inlined");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let error = task_polls(&elf, &analysis, true).unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error}");
@@ -174,7 +108,7 @@ fn an_inlined_boundary_fails_the_analysis() {
 
 #[test]
 fn a_boundary_taken_but_never_called_fails_the_analysis() {
-    let elf = executor_image("poll_task", "inline(never)", "PollBoundary", true);
+    let elf = fixture("executor-taken");
     assert_eq!(instances(&elf, "poll_task").len(), 3);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let error = task_polls(&elf, &analysis, true).unwrap_err();
@@ -184,7 +118,7 @@ fn a_boundary_taken_but_never_called_fails_the_analysis() {
 
 #[test]
 fn an_executor_without_a_marked_boundary_fails_the_analysis() {
-    let elf = executor_image("poll_task", "inline(never)", "Unmarked", false);
+    let elf = fixture("executor-unmarked");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     // An image that links the executor's waker polls tasks only through
     // marked boundaries: none found is an error, never an empty set.

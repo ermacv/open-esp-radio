@@ -5,7 +5,7 @@
 //! access point and station, the Bluetooth adapter, the legacy BSS country)
 //! and the air observer.
 //! Which hub port powers a board is found on the host
-//! (`oer_tools_lab_router::hub`), not written here.
+//! (`oer_tools_lab_board::hub`), not written here.
 //!
 //! The file holds no credentials: every access point and station of the
 //! stand is managed, and a run generates the SSID and passphrase it sets on
@@ -22,7 +22,33 @@
 //! the ROM's reset lines ([`rom`]), the reference peers' lines ([`peer_line`]),
 //! `uhubctl`'s report ([`hubs`]) and the equipment reports ([`equipment`]).
 
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_precision_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::float_arithmetic,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 pub mod convert;
 pub mod device_id;
@@ -226,7 +252,11 @@ pub struct Board {
     /// The roles a run may give it; a board without one takes none.
     #[serde(default)]
     pub roles: Vec<BoardRole>,
-    /// How the stand resets it, in the order it tries them.
+    /// How the stand resets it. The first is its reset into its image (a
+    /// harness's `Cx::reset`), which refuses, trying no other, when it
+    /// cannot be taken; `cargo stand board reset --via` takes any one.
+    /// `power` lets the stand cycle its hub port, and `usb-jtag-rts`
+    /// resets it over RTS after a lease.
     #[serde(default)]
     pub reset: Vec<ResetStep>,
     /// An image the board's startup flash holds, when it needs one.
@@ -465,16 +495,22 @@ pub struct Stand {
 }
 
 impl Stand {
-    /// The stand file at `path`.
+    /// The stand file at `path` of `fs`.
     /// The stand file holds the stand's credentials: one that others may
-    /// read, mode other than 0600, is refused unread.
-    pub fn load(path: &Path) -> Result<Self> {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(path)
-            .map_err(|error| format!("read stand file {}: {error}", path.display()))?
-            .permissions()
-            .mode()
-            & 0o777;
+    /// read, mode other than 0600, is refused unread ([`Self::readable`]).
+    pub fn load(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Result<Self> {
+        let unread = |error: std::io::Error| format!("read stand file {}: {error}", path.display());
+        Self::readable(path, fs.metadata(path).map_err(unread)?.mode)?;
+        let text = String::from_utf8(fs.read(path).map_err(unread)?)
+            .map_err(|error| format!("read stand file {}: {error}", path.display()))?;
+        Self::parse(&text).map_err(|error| format!("stand file {}: {error}", path.display()).into())
+    }
+
+    /// Whether the stand file at `path`, of permission bits `mode`, may be
+    /// read: it holds the stand's credentials, so a mode other than 0600
+    /// is refused.
+    pub fn readable(path: &Path, mode: u32) -> Result<()> {
+        let mode = mode & 0o777;
         if mode != MODE {
             return Err(format!(
                 "stand file {} has mode {mode:04o}: it holds the stand's credentials and must be \
@@ -484,9 +520,7 @@ impl Stand {
             )
             .into());
         }
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| format!("read stand file {}: {error}", path.display()))?;
-        Self::parse(&text).map_err(|error| format!("stand file {}: {error}", path.display()).into())
+        Ok(())
     }
 
     /// The stand described by `text`.
@@ -509,9 +543,10 @@ impl Stand {
         let stand: Self = toml::from_str(text).map_err(|error| {
             // The error's own rendering quotes the offending line, which may
             // hold a credential: report its position and message only.
+            // The line of an offset is the count of the lines up to it.
             let line = error
                 .span()
-                .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
+                .map(|span| text[..span.start.min(text.len())].split('\n').count());
             let message = shown_message(error.message());
             match line {
                 Some(line) => format!("line {line}: {message}"),
@@ -710,7 +745,7 @@ impl Stand {
             }
         }
         match DeviceId::parse(query) {
-            Ok(mac) => self.board_by_mac(&mac.to_string()).ok_or_else(|| {
+            Ok(mac) => self.board_by_mac(mac.as_ref()).ok_or_else(|| {
                 format!("no board of the stand file has the MAC {mac}; add it to the stand file")
                     .into()
             }),
@@ -1003,23 +1038,15 @@ client_address = "192.168.77.2/24"
 
     #[test]
     fn only_a_file_of_mode_0600_is_read() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("stand.toml");
-        std::fs::write(&path, STAND).unwrap();
+        let path = Path::new("/home/u/.config/open-esp-radio/stand.toml");
         for mode in [0o644, 0o640, 0o604, 0o400, 0o700] {
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
-            let error = Stand::load(&path).unwrap_err().to_string();
+            let error = Stand::readable(path, mode).unwrap_err().to_string();
             assert!(
                 error.contains(&format!("mode {mode:04o}")) && error.contains("0600"),
                 "{error}"
             );
-            for secret in SECRETS {
-                assert!(!error.contains(secret), "{error}");
-            }
         }
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(Stand::load(&path).unwrap(), Stand::parse(STAND).unwrap());
+        Stand::readable(path, 0o600).unwrap();
     }
 
     #[test]

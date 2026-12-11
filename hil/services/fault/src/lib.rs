@@ -1,16 +1,14 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 //! The HIL fault service: the host has an image raise a CPU exception, to
 //! check its exception path end to end. The image answers first; once the
@@ -69,11 +67,11 @@ pub struct Restarts {
 }
 
 oer_protocols_hil_agent::service! {
-    /// The fault service's requests.
-    pub enum Request (sessions = false, handler = Handler) {
-        RaiseException(RaiseException) => raise_exception,
-        RefusePublication(RefusePublication) => refuse_publication,
-        GetRestarts(GetRestarts) => get_restarts,
+    /// The fault service's requests: their answers may end in a trap.
+    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander, traps = true) {
+        RaiseException(RaiseException) => command raise_exception,
+        RefusePublication(RefusePublication) => command refuse_publication,
+        GetRestarts(GetRestarts) => observe get_restarts,
     }
 }
 

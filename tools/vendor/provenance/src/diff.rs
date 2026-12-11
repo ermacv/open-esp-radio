@@ -1,18 +1,24 @@
 //! Function-level comparison of two revisions of a vendor archive.
 //!
-//! Every function of the old revision is classified against the new one by
-//! its relocation-normalized code fingerprint: unchanged under its name,
-//! renamed (the same code under another name, as obfuscated releases do),
-//! changed under its name, or removed, with the most similar unmatched new
-//! function as a candidate. New functions that match nothing are added.
+//! The functions of the two revisions are paired by the correspondence of
+//! `oer-tools-analysis-function-identity` over symbol names, and every pair
+//! is classified by its relocation-normalized code fingerprint: unchanged
+//! under its name, renamed (the same code under another name, as obfuscated
+//! releases do), changed under its name, or renamed and changed. A function
+//! no pair holds is removed or added when the other revision has no
+//! candidate for it, and ambiguous, with its candidates, when it has: apart
+//! from the similarity prefilter's cut, a tie is never settled by choice.
+//! The correspondence answers every function of each revision, and a
+//! candidate is a function of the other revision: an entry exists for every
+//! function by the correspondence's type.
 use crate::Result;
-use crate::fingerprint::{Function, functions, similarity_ppm};
-use std::collections::{BTreeMap, BTreeSet};
+use oer_tools_analysis_function_identity::correspond::{
+    Answer, Correspondence, Member, Names, Outcome, Paired, Policy, correlate,
+};
+use oer_tools_analysis_function_identity::fingerprint::{Function, functions};
+use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-
-/// Candidates for a changed or removed function must be within this length
-/// ratio of it, in instructions.
-const LENGTH_RATIO: f64 = 2.0;
 
 #[derive(Debug, PartialEq)]
 pub enum Status {
@@ -25,10 +31,32 @@ pub enum Status {
     Changed {
         similarity: f64,
     },
-    Removed {
-        closest: Option<(String, f64)>,
+    /// Paired with a function of another name and other code.
+    RenamedChanged {
+        new: String,
+        similarity: f64,
     },
+    /// No counterpart and no candidate in the new revision.
+    Removed,
+    /// No counterpart, and the candidates of the new revision none of which
+    /// could be chosen.
+    Ambiguous {
+        candidates: Vec<Candidate>,
+    },
+    /// A new function with no counterpart and no candidate.
     Added,
+    /// A new function with no counterpart, and its candidates of the old
+    /// revision.
+    AddedAmbiguous {
+        candidates: Vec<Candidate>,
+    },
+}
+
+/// A function of the other revision by its member and name.
+#[derive(Debug, PartialEq)]
+pub struct Candidate {
+    pub member: String,
+    pub name: String,
 }
 
 #[derive(Debug)]
@@ -38,184 +66,178 @@ pub struct Entry {
     pub status: Status,
 }
 
-/// Candidates whose instruction multisets overlap most are the only ones
-/// compared by the costly ordered similarity.
-const CANDIDATES: usize = 8;
+/// Similarity in parts per million as a fraction.
+fn fraction(ppm: u32) -> f64 {
+    f64::from(ppm) / 1e6
+}
 
-/// Shared instructions of two sorted token multisets.
-fn overlap(a: &[u64], b: &[u64]) -> usize {
-    let (mut i, mut j, mut shared) = (0, 0, 0);
-    while i < a.len() && j < b.len() {
-        match a[i].cmp(&b[j]) {
-            std::cmp::Ordering::Less => i += 1,
-            std::cmp::Ordering::Greater => j += 1,
-            std::cmp::Ordering::Equal => {
-                shared += 1;
-                i += 1;
-                j += 1;
-            }
-        }
+/// The status of an old function paired with `new`.
+fn paired(old: &Function, new: &Function, pair: &Paired<'_, Function>) -> Status {
+    let renamed = old.name != new.name;
+    match (pair.identical, renamed) {
+        (true, false) if old.named == new.named => Status::Unchanged,
+        (true, false) => Status::ReferencesRenamed,
+        (true, true) => Status::Renamed {
+            new: new.name.clone(),
+        },
+        (false, false) => Status::Changed {
+            similarity: fraction(pair.similarity_ppm),
+        },
+        (false, true) => Status::RenamedChanged {
+            new: new.name.clone(),
+            similarity: fraction(pair.similarity_ppm),
+        },
     }
-    shared
 }
 
-/// Similarity of two token sequences as a fraction.
-fn similarity(a: &[u64], b: &[u64]) -> f64 {
-    f64::from(similarity_ppm(a, b)) / 1e6
-}
-
-fn sorted(tokens: &[u64]) -> Vec<u64> {
-    let mut tokens = tokens.to_vec();
-    tokens.sort_unstable();
-    tokens
-}
-
-fn closest<'a>(
-    old: &Function,
-    candidates: impl Iterator<Item = (&'a Function, &'a [u64])>,
-) -> Option<(String, f64)> {
-    let length = old.tokens.len() as f64;
-    let multiset = sorted(&old.tokens);
-    let mut ranked: Vec<(usize, &Function)> = candidates
-        .filter(|(f, _)| {
-            let other = f.tokens.len() as f64;
-            other <= length * LENGTH_RATIO && length <= other * LENGTH_RATIO
+/// The candidates of an unpaired function.
+fn candidates(candidates: &[Member<'_, Function>]) -> Vec<Candidate> {
+    candidates
+        .iter()
+        .map(|candidate| Candidate {
+            member: candidate.function().member.clone(),
+            name: candidate.function().name.clone(),
         })
-        .map(|(f, other)| (overlap(&multiset, other), f))
-        .collect();
-    ranked.sort_by_key(|(shared, _)| std::cmp::Reverse(*shared));
-    ranked
-        .into_iter()
-        .take(CANDIDATES)
-        .map(|(_, f)| (f.name.clone(), similarity(&old.tokens, &f.tokens)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .collect()
 }
 
-/// Classify every function of `old` against `new`.
+/// Classify every function of `old` against `new`, then list every function
+/// of `new` no pair holds.
 pub fn compare(old: &[Function], new: &[Function]) -> Vec<Entry> {
-    let mut new_by_name: BTreeMap<&str, Vec<&Function>> = BTreeMap::new();
-    let mut new_by_code: BTreeMap<&str, Vec<&Function>> = BTreeMap::new();
-    for f in new {
-        new_by_name.entry(&f.name).or_default().push(f);
-        new_by_code.entry(&f.code).or_default().push(f);
-    }
-    let old_names: BTreeSet<&str> = old.iter().map(|f| f.name.as_str()).collect();
-    let mut matched: BTreeSet<(&str, &str)> = BTreeSet::new();
-    let mut entries = vec![];
-    let mut unresolved = vec![];
-    for f in old {
-        let same_name = new_by_name.get(f.name.as_str());
-        let status = if let Some(same) =
-            same_name.and_then(|list| list.iter().find(|n| n.code == f.code))
-        {
-            matched.insert((&same.member, &same.name));
-            if same.named == f.named {
-                Status::Unchanged
-            } else {
-                Status::ReferencesRenamed
-            }
-        } else if let Some(list) = same_name {
-            let best = list
-                .iter()
-                .max_by(|a, b| {
-                    similarity(&f.tokens, &a.tokens).total_cmp(&similarity(&f.tokens, &b.tokens))
-                })
-                .expect("a nonempty name list");
-            matched.insert((&best.member, &best.name));
-            Status::Changed {
-                similarity: similarity(&f.tokens, &best.tokens),
-            }
-        } else if let Some(renamed) = new_by_code
-            .get(f.code.as_str())
-            .and_then(|list| list.iter().find(|n| !old_names.contains(n.name.as_str())))
-        {
-            matched.insert((&renamed.member, &renamed.name));
-            Status::Renamed {
-                new: renamed.name.clone(),
-            }
-        } else {
-            unresolved.push(entries.len());
-            Status::Removed { closest: None }
-        };
-        entries.push(Entry {
-            name: f.name.clone(),
-            member: f.member.clone(),
-            status,
-        });
-    }
-    let unmatched: Vec<&Function> = new
-        .iter()
-        .filter(|f| !matched.contains(&(f.member.as_str(), f.name.as_str())))
-        .filter(|f| !old_names.contains(f.name.as_str()))
-        .collect();
-    let multisets: Vec<Vec<u64>> = unmatched.iter().map(|f| sorted(&f.tokens)).collect();
-    for index in unresolved {
-        let f = old
-            .iter()
-            .find(|f| f.name == entries[index].name && f.member == entries[index].member)
-            .expect("an old function");
-        entries[index].status = Status::Removed {
-            closest: closest(
-                f,
-                unmatched
-                    .iter()
-                    .copied()
-                    .zip(multisets.iter().map(Vec::as_slice)),
+    // Archive revisions keep their symbol names: no demangled step, and no
+    // budget but the caller's patience.
+    let Ok(correspondence) =
+        correlate::<Infallible, _>(old, new, Names::Symbols, Policy::default(), &mut |_| Ok(()));
+    entries(&correspondence)
+}
+
+/// The entries `correspondence` gives: every function of the old revision
+/// classified, then every function of the new one no pair holds.
+fn entries(correspondence: &Correspondence<'_, Function>) -> Vec<Entry> {
+    let entry = |answer: &Answer<'_, Function>, status| Entry {
+        name: answer.function.function().name.clone(),
+        member: answer.function.function().member.clone(),
+        status,
+    };
+    let olds = correspondence.left().iter().map(|answer| {
+        let status = match &answer.outcome {
+            Outcome::Paired(pair) => paired(
+                answer.function.function(),
+                pair.counterpart.function(),
+                pair,
             ),
+            Outcome::Unpaired { candidates: found } if found.is_empty() => Status::Removed,
+            Outcome::Unpaired { candidates: found } => Status::Ambiguous {
+                candidates: candidates(found),
+            },
         };
-    }
-    for f in unmatched {
-        entries.push(Entry {
-            name: f.name.clone(),
-            member: f.member.clone(),
-            status: Status::Added,
-        });
-    }
-    entries
+        entry(answer, status)
+    });
+    let news = correspondence.right().iter().filter_map(|answer| {
+        let status = match &answer.outcome {
+            Outcome::Paired(_) => return None,
+            Outcome::Unpaired { candidates: found } if found.is_empty() => Status::Added,
+            Outcome::Unpaired { candidates: found } => Status::AddedAmbiguous {
+                candidates: candidates(found),
+            },
+        };
+        Some(entry(answer, status))
+    });
+    olds.chain(news).collect()
 }
 
-fn render(entries: &[Entry], all: bool) {
-    for entry in entries {
-        let line = match &entry.status {
-            Status::Unchanged if !all => continue,
-            Status::Unchanged => "unchanged".to_owned(),
-            Status::ReferencesRenamed => "references-renamed".to_owned(),
-            Status::Renamed { new } => format!("renamed\t{new}"),
-            Status::Changed { similarity } => format!("changed\tsimilarity {similarity:.2}"),
-            Status::Removed {
-                closest: Some((name, score)),
-            } => {
-                format!("removed\tclosest {name} similarity {score:.2}")
-            }
-            Status::Removed { closest: None } => "removed".to_owned(),
-            Status::Added => "added".to_owned(),
-        };
-        println!("{}\t{}\t{line}", entry.member, entry.name);
-    }
-}
-
-fn summary(entries: &[Entry]) -> String {
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for entry in entries {
-        let key = match entry.status {
-            Status::Unchanged => "unchanged",
-            Status::ReferencesRenamed => "references-renamed",
-            Status::Renamed { .. } => "renamed",
-            Status::Changed { .. } => "changed",
-            Status::Removed { .. } => "removed",
-            Status::Added => "added",
-        };
-        *counts.entry(key).or_default() += 1;
-    }
-    counts
+/// The candidates as `member::name` words.
+fn listed(candidates: &[Candidate]) -> String {
+    candidates
         .iter()
-        .map(|(k, v)| format!("{k}={v}"))
+        .map(|candidate| format!("{}::{}", candidate.member, candidate.name))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
+/// One line for each entry, unchanged ones only with `all`.
+fn render(entries: &[Entry], all: bool) -> String {
+    let line = |entry: &Entry| {
+        let line = match &entry.status {
+            Status::Unchanged if !all => return None,
+            Status::Unchanged => "unchanged".to_owned(),
+            Status::ReferencesRenamed => "references-renamed".to_owned(),
+            Status::Renamed { new } => format!("renamed\t{new}"),
+            Status::Changed { similarity } => format!("changed\tsimilarity {similarity:.2}"),
+            Status::RenamedChanged { new, similarity } => {
+                format!("renamed-changed\t{new}\tsimilarity {similarity:.2}")
+            }
+            Status::Removed => "removed".to_owned(),
+            Status::Ambiguous { candidates } => {
+                format!("ambiguous\tcandidates {}", listed(candidates))
+            }
+            Status::Added => "added".to_owned(),
+            Status::AddedAmbiguous { candidates } => {
+                format!("added-ambiguous\tcandidates {}", listed(candidates))
+            }
+        };
+        Some(format!("{}\t{}\t{line}\n", entry.member, entry.name))
+    };
+    entries.iter().filter_map(line).collect()
+}
+
+/// The number of entries of each status that occurs, in the order of the
+/// statuses' names.
+fn summary(entries: &[Entry]) -> String {
+    let name = |status: &Status| match status {
+        Status::Unchanged => "unchanged",
+        Status::ReferencesRenamed => "references-renamed",
+        Status::Renamed { .. } => "renamed",
+        Status::Changed { .. } => "changed",
+        Status::RenamedChanged { .. } => "renamed-changed",
+        Status::Removed => "removed",
+        Status::Ambiguous { .. } => "ambiguous",
+        Status::Added => "added",
+        Status::AddedAmbiguous { .. } => "added-ambiguous",
+    };
+    let names: BTreeSet<&str> = entries.iter().map(|entry| name(&entry.status)).collect();
+    names
+        .iter()
+        .map(|kind| {
+            let count = entries
+                .iter()
+                .filter(|entry| name(&entry.status) == *kind)
+                .count();
+            format!("{kind}={count}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The report of the archives or ELFs `old` and `new`, under `id`: a summary
+/// line and one line for each entry.
+pub fn report(id: &str, old: &[u8], new: &[u8], all: bool) -> Result<String> {
+    let old = functions(old).map_err(|e| format!("{id}: the old revision: {e}"))?;
+    let new = functions(new).map_err(|e| format!("{id}: {e}"))?;
+    let entries = compare(&old, &new);
+    Ok(format!(
+        "# {id}: {}\n{}",
+        summary(&entries),
+        render(&entries, all)
+    ))
+}
+
+/// The report of one pinned artifact against its namesake in a baseline:
+/// nothing for an artifact that is neither an archive nor an ELF, and its
+/// own line for one the baseline lacks.
+pub fn against_baseline(id: &str, new: &[u8], old: Option<&[u8]>, all: bool) -> Result<String> {
+    if !oer_tools_analysis_elf::is_binary(new) {
+        return Ok(String::new());
+    }
+    match old {
+        Some(old) => report(id, old, new, all),
+        None => Ok(format!("# {id}: absent from the baseline\n")),
+    }
+}
+
 /// Compare `old` with `new`, or every pinned artifact of `chip` with its
-/// namesake in `baseline`.
+/// namesake in `baseline`. An artifact or a namesake that cannot be read is
+/// refused, naming it.
 pub fn run(
     root: &Path,
     chip: &str,
@@ -224,34 +246,46 @@ pub fn run(
     baseline: Option<PathBuf>,
     all: bool,
 ) -> Result<()> {
-    let pairs: Vec<(String, PathBuf, PathBuf)> = match (old, new, baseline) {
-        (Some(old), Some(new), None) => vec![(new.display().to_string(), old, new)],
-        (None, None, Some(baseline)) => oer_tools_pins_artifacts::artifacts::pinned(root, chip)?
-            .into_iter()
-            .filter(|a| !a.firmware)
-            .filter_map(|a| {
-                let name = a.path.file_name()?.to_owned();
-                let old = baseline.join(name);
-                let binary = std::fs::read(&a.path)
-                    .is_ok_and(|bytes| oer_tools_analysis_elf::is_binary(&bytes));
-                (binary && old.is_file()).then_some((a.id, old, a.path))
-            })
-            .collect(),
+    match (old, new, baseline) {
+        (Some(old), Some(new), None) => {
+            let id = new.display().to_string();
+            print!("{}", report(&id, &bytes(&old)?, &bytes(&new)?, all)?);
+        }
+        (None, None, Some(baseline)) => {
+            for artifact in oer_tools_pins_artifacts::artifacts::pinned(root, chip)? {
+                if artifact.firmware {
+                    continue;
+                }
+                let name = artifact
+                    .path
+                    .file_name()
+                    .ok_or_else(|| format!("{}: no file name", artifact.path.display()))?;
+                let new = bytes(&artifact.path)?;
+                let namesake = baseline.join(name);
+                let old = match std::fs::read(&namesake) {
+                    Ok(old) => Some(old),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(e) => return Err(format!("{}: {e}", namesake.display()).into()),
+                };
+                print!(
+                    "{}",
+                    against_baseline(&artifact.id, &new, old.as_deref(), all)?
+                );
+            }
+        }
         _ => return Err("pass --old and --new, or --baseline".into()),
-    };
-    for (id, old, new) in pairs {
-        let entries = compare(&read(&old)?, &read(&new)?);
-        println!("# {id}: {}", summary(&entries));
-        render(&entries, all);
     }
     Ok(())
 }
 
+/// The bytes of the file at `path`, or an error naming it.
+fn bytes(path: &Path) -> Result<Vec<u8>> {
+    Ok(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
+}
+
 /// Every function of the archive or ELF at `path`, fingerprinted.
 pub fn read(path: &Path) -> Result<Vec<Function>> {
-    Ok(functions(
-        &std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
-    )?)
+    Ok(functions(&bytes(path)?)?)
 }
 
 #[cfg(test)]

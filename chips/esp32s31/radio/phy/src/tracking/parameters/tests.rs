@@ -7,7 +7,6 @@ const POLICY: PhyParamTrackingPolicy = PhyParamTrackingPolicy {
     rfpll_cap_tracking_threshold: None,
     calibration_tracking_threshold: None,
     diagnostics: PhyTrackingDiagnostics::Enabled,
-    bluetooth_ieee802154_power_tracking_enabled: true,
     calibration_tracking_enabled: true,
     relaxed_power_tracking_threshold: false,
 };
@@ -21,15 +20,8 @@ fn completion(action: PhyParamTrackingAction) -> PhyParamTrackingCompletion {
                 corrected: false,
             })
         }
-        PhyParamTrackingAction::BluetoothIeee802154TxPowerTrack { enabled, .. } => {
-            PhyParamTrackingCompletion::BluetoothIeee802154TxPowerTracked {
-                enabled,
-                gain_updated: false,
-            }
-        }
-        PhyParamTrackingAction::CalibrationTrack { clients, .. } => {
+        PhyParamTrackingAction::CalibrationTrack { .. } => {
             PhyParamTrackingCompletion::CalibrationTracked(PhyParamTrackingCalibrationCompletion {
-                clients,
                 common_updated: false,
                 transmit_updated: false,
             })
@@ -49,11 +41,8 @@ fn completion(action: PhyParamTrackingAction) -> PhyParamTrackingCompletion {
     }
 }
 
-fn run(
-    request: PhyParamTrackRequest,
-    policy: PhyParamTrackingPolicy,
-) -> Vec<PhyParamTrackingAction> {
-    let mut transition = PhyParamTrackingTransition::new(request, policy);
+fn run(policy: PhyParamTrackingPolicy) -> Vec<PhyParamTrackingAction> {
+    let mut transition = PhyParamTrackingTransition::new(policy);
     let mut actions = Vec::new();
     for _ in 0..10 {
         let action = transition.action();
@@ -67,47 +56,12 @@ fn run(
 }
 
 #[test]
-fn ieee802154_only_preserves_exact_child_order() {
+fn wifi_runs_i2c_then_power_then_calibration_and_temperature_last() {
     assert_eq!(
-        run(PhyParamTrackRequest::new(false, true), POLICY),
+        run(POLICY),
         [
             PhyParamTrackingAction::EnterCritical,
             PhyParamTrackingAction::RfpllCapTrack {
-                diagnostics: PhyTrackingDiagnostics::Enabled,
-            },
-            PhyParamTrackingAction::BluetoothIeee802154TxPowerTrack {
-                enabled: true,
-                diagnostics: PhyTrackingDiagnostics::Enabled,
-            },
-            PhyParamTrackingAction::CalibrationTrack {
-                diagnostics: PhyTrackingDiagnostics::Enabled,
-                clients: (PhyCalibrationTrackClass::BluetoothIeee802154).clients(),
-            },
-            PhyParamTrackingAction::TemperatureRead,
-            PhyParamTrackingAction::ExitCritical,
-            PhyParamTrackingAction::Complete(PhyParamTrackingOutcome {
-                clients: PhyParamTrackRequest::new(false, true),
-                tracking_inhibited: false,
-                rfpll_corrected: false,
-                wifi_i2c_changed: false,
-                tx_power: TxPowerProgress::default(),
-                calibration: CalibrationProgress::default(),
-            }),
-        ]
-    );
-}
-
-#[test]
-fn both_classes_run_bluetooth_before_wifi_and_temperature_last() {
-    assert_eq!(
-        run(PhyParamTrackRequest::new(true, true), POLICY),
-        [
-            PhyParamTrackingAction::EnterCritical,
-            PhyParamTrackingAction::RfpllCapTrack {
-                diagnostics: PhyTrackingDiagnostics::Enabled,
-            },
-            PhyParamTrackingAction::BluetoothIeee802154TxPowerTrack {
-                enabled: true,
                 diagnostics: PhyTrackingDiagnostics::Enabled,
             },
             PhyParamTrackingAction::WifiI2cTrack,
@@ -117,12 +71,10 @@ fn both_classes_run_bluetooth_before_wifi_and_temperature_last() {
             },
             PhyParamTrackingAction::CalibrationTrack {
                 diagnostics: PhyTrackingDiagnostics::Enabled,
-                clients: PhyParamTrackRequest::new(true, true),
             },
             PhyParamTrackingAction::TemperatureRead,
             PhyParamTrackingAction::ExitCritical,
             PhyParamTrackingAction::Complete(PhyParamTrackingOutcome {
-                clients: PhyParamTrackRequest::new(true, true),
                 tracking_inhibited: false,
                 rfpll_corrected: false,
                 wifi_i2c_changed: false,
@@ -138,12 +90,11 @@ fn guard_exits_critical_section_without_running_children() {
     let mut policy = POLICY;
     policy.tracking_inhibited = true;
     assert_eq!(
-        run(PhyParamTrackRequest::new(true, true), policy),
+        run(policy),
         [
             PhyParamTrackingAction::EnterCritical,
             PhyParamTrackingAction::ExitCritical,
             PhyParamTrackingAction::Complete(PhyParamTrackingOutcome {
-                clients: PhyParamTrackRequest::new(true, true),
                 tracking_inhibited: true,
                 rfpll_corrected: false,
                 wifi_i2c_changed: false,
@@ -162,17 +113,17 @@ fn disabled_optional_branches_are_absent() {
         ..POLICY
     };
     assert_eq!(
-        run(PhyParamTrackRequest::new(false, true), policy),
+        run(policy),
         [
             PhyParamTrackingAction::EnterCritical,
-            PhyParamTrackingAction::BluetoothIeee802154TxPowerTrack {
+            PhyParamTrackingAction::WifiI2cTrack,
+            PhyParamTrackingAction::WifiTxPowerTrack {
                 enabled: true,
                 diagnostics: PhyTrackingDiagnostics::Enabled,
             },
             PhyParamTrackingAction::TemperatureRead,
             PhyParamTrackingAction::ExitCritical,
             PhyParamTrackingAction::Complete(PhyParamTrackingOutcome {
-                clients: PhyParamTrackRequest::new(false, true),
                 tracking_inhibited: false,
                 rfpll_corrected: false,
                 wifi_i2c_changed: false,
@@ -185,8 +136,7 @@ fn disabled_optional_branches_are_absent() {
 
 #[test]
 fn wrong_completion_does_not_advance_and_terminal_rejects_more_work() {
-    let mut transition =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(false, true), POLICY);
+    let mut transition = PhyParamTrackingTransition::new(POLICY);
     assert_eq!(
         transition.advance(PhyParamTrackingCompletion::TemperatureRead),
         Err(PhyParamTrackingTransitionError::WrongCompletion)
@@ -209,8 +159,7 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
         calibration_tracking_enabled: false,
         ..POLICY
     };
-    let mut transition =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(false, true), policy);
+    let mut transition = PhyParamTrackingTransition::new(policy);
     transition
         .advance(PhyParamTrackingCompletion::EnteredCritical)
         .unwrap();
@@ -222,12 +171,14 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
             temperature: 20,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     );
     state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 25,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
 
     let child = transition.begin_rfpll_cap_tracking(&mut state).unwrap();
@@ -240,16 +191,13 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
     transition.advance(completion).unwrap();
     assert!(matches!(
         transition.action(),
-        PhyParamTrackingAction::BluetoothIeee802154TxPowerTrack { .. }
+        PhyParamTrackingAction::WifiI2cTrack
     ));
 
-    let mut incomplete = PhyParamTrackingTransition::new(
-        PhyParamTrackRequest::new(false, false),
-        PhyParamTrackingPolicy {
-            rfpll_cap_tracking_threshold: None,
-            ..policy
-        },
-    );
+    let mut incomplete = PhyParamTrackingTransition::new(PhyParamTrackingPolicy {
+        rfpll_cap_tracking_threshold: None,
+        ..policy
+    });
     incomplete
         .advance(PhyParamTrackingCompletion::EnteredCritical)
         .unwrap();
@@ -257,6 +205,7 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
         temperature: 35,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
     let child = incomplete.begin_rfpll_cap_tracking(&mut state).unwrap();
     assert_eq!(
@@ -272,8 +221,7 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
 #[test]
 fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
     use crate::tracking::rfpll::{self, search, thermal};
-    let mut parent =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(true, false), POLICY);
+    let mut parent = PhyParamTrackingTransition::new(POLICY);
     parent
         .advance(PhyParamTrackingCompletion::EnteredCritical)
         .unwrap();
@@ -284,12 +232,14 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
             temperature: 20,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     );
     state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 35,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
     let mut child = parent.begin_rfpll_cap_tracking(&mut state).unwrap();
     for _ in 0..256 {
@@ -320,7 +270,7 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
                     search::Action::WriteCap(value) => search::Completion::CapWritten(value),
                     search::Action::DelayMicros(value) => search::Completion::DelayElapsed(value),
                     search::Action::ReadStatus => search::Completion::Status(search::Status::Other),
-                    _ => panic!("unexpected search terminal"),
+                    search::Action::Complete(_) => panic!("unexpected search terminal"),
                 };
                 child
                     .transition_mut()
@@ -341,15 +291,16 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
             }
             action => panic!("unexpected action {action:?}"),
         };
-        child.advance(completion).unwrap();
+        child.transition_mut().advance(completion).unwrap();
     }
     assert_eq!(child.action(), thermal::Action::RestoreHardwareControl);
     child = child.commit().unwrap_err();
     assert_eq!(
-        child.advance(thermal::Completion::Settled),
+        child.transition_mut().advance(thermal::Completion::Settled),
         Err(rfpll::Error::WrongCompletion)
     );
     child
+        .transition_mut()
         .advance(thermal::Completion::HardwareControlRestored)
         .unwrap();
     // The correction withdraws its grant protection before the parent commit.
@@ -359,6 +310,7 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
     );
     child = child.commit().unwrap_err();
     child
+        .transition_mut()
         .advance(thermal::Completion::GrantProtectSet { enabled: false })
         .unwrap();
     assert_eq!(
@@ -380,18 +332,20 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
         calibration_tracking_threshold: Some(31),
         ..POLICY
     };
-    let mut transition =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(false, true), policy);
+    let mut transition = PhyParamTrackingTransition::new(policy);
     transition
         .advance(PhyParamTrackingCompletion::EnteredCritical)
         .unwrap();
     transition
-        .advance(
-            PhyParamTrackingCompletion::BluetoothIeee802154TxPowerTracked {
-                enabled: policy.bluetooth_ieee802154_power_tracking_enabled,
-                gain_updated: false,
-            },
-        )
+        .advance(PhyParamTrackingCompletion::WifiI2cTracked {
+            band_changed: false,
+        })
+        .unwrap();
+    transition
+        .advance(PhyParamTrackingCompletion::WifiTxPowerTracked {
+            enabled: true,
+            gain_updated: false,
+        })
         .unwrap();
 
     let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
@@ -401,6 +355,7 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
             temperature: 20,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     );
     state.apply_rx_gain_init_outcome(crate::rx::gain::PhyRxGainInitOutcome {
@@ -413,6 +368,7 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
         temperature: 50,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
 
     let child = transition.begin_calibration_tracking(&mut state).unwrap();
@@ -443,26 +399,17 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
 
 #[test]
 fn calibration_progress_counts_only_accepted_completed_branches() {
-    let mut transition =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(true, true), POLICY);
+    let mut transition = PhyParamTrackingTransition::new(POLICY);
     while !matches!(transition.action(), PhyParamTrackingAction::Complete(_)) {
         let action = transition.action();
-        let completed = if let PhyParamTrackingAction::CalibrationTrack { clients, .. } = action {
+        let completed = if let PhyParamTrackingAction::CalibrationTrack { .. } = action {
             let before = transition;
-            let wrong_clients = PhyParamTrackRequest::new(false, true);
             assert_eq!(
-                transition.advance(PhyParamTrackingCompletion::CalibrationTracked(
-                    PhyParamTrackingCalibrationCompletion {
-                        clients: wrong_clients,
-                        common_updated: true,
-                        transmit_updated: true
-                    }
-                )),
+                transition.advance(PhyParamTrackingCompletion::TemperatureRead),
                 Err(PhyParamTrackingTransitionError::WrongCompletion)
             );
             assert_eq!(transition, before);
             PhyParamTrackingCompletion::CalibrationTracked(PhyParamTrackingCalibrationCompletion {
-                clients,
                 common_updated: true,
                 transmit_updated: true,
             })
@@ -479,50 +426,64 @@ fn calibration_progress_counts_only_accepted_completed_branches() {
         CalibrationProgress {
             common: true,
             transmit: true,
-            wifi: true,
-            bluetooth_ieee802154: true
         }
     );
 }
 
 #[test]
-fn failed_temperature_child_cannot_complete_parent_or_mutate_state() {
+fn an_uncommitted_temperature_child_leaves_parent_and_state_alone() {
     let mut policy = POLICY;
     policy.rfpll_cap_tracking_enabled = false;
     policy.calibration_tracking_enabled = false;
-    let mut transition =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(false, false), policy);
-    transition
-        .advance(PhyParamTrackingCompletion::EnteredCritical)
-        .unwrap();
+    let mut transition = PhyParamTrackingTransition::new(policy);
+    for done in [
+        PhyParamTrackingCompletion::EnteredCritical,
+        PhyParamTrackingCompletion::WifiI2cTracked {
+            band_changed: false,
+        },
+        PhyParamTrackingCompletion::WifiTxPowerTracked {
+            enabled: true,
+            gain_updated: false,
+        },
+    ] {
+        transition.advance(done).unwrap();
+    }
     assert_eq!(transition.action(), PhyParamTrackingAction::TemperatureRead);
 
     let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut temperature = transition.begin_temperature_read(&mut state).unwrap();
-    let crate::analog::temperature::PhyTemperatureAction::ReadMasked { field } =
-        temperature.action()
-    else {
-        panic!("temperature child did not begin with its DAC read")
-    };
-    temperature
-        .advance(
-            crate::analog::temperature::PhyTemperatureCompletion::MaskedRead { field, value: 3 },
-        )
-        .unwrap();
+    // A fault of the procedure lets the child go uncommitted.
+    {
+        let _uncommitted = transition.begin_temperature_read(&mut state).unwrap();
+    }
     assert_eq!(
-        temperature.action(),
-        crate::analog::temperature::PhyTemperatureAction::Failed(
-            crate::analog::temperature::PhyTemperatureFailure::InvalidDac(3),
-        )
-    );
-    let temperature = temperature.commit().unwrap_err();
-    assert_eq!(
-        temperature
-            .state()
+        state
             .tx_power_tracking_parameters(false)
             .current_temperature,
         0
     );
+    assert_eq!(transition.action(), PhyParamTrackingAction::TemperatureRead);
+    let committed = transition
+        .begin_temperature_read(&mut state)
+        .unwrap()
+        .commit_observed(
+            crate::analog::temperature::PhyTemperatureOutcome {
+                temperature: 35,
+                sensor_index: 2,
+                next_dac: 15,
+                found_dac: 15,
+            },
+            None,
+            None,
+        );
+    assert_eq!(committed, PhyParamTrackingCompletion::TemperatureRead);
+    assert_eq!(
+        state
+            .tx_power_tracking_parameters(false)
+            .current_temperature,
+        35
+    );
+    transition.advance(committed).unwrap();
+    assert_ne!(transition.action(), PhyParamTrackingAction::TemperatureRead);
 }
 
 #[test]
@@ -535,64 +496,49 @@ fn registered_policy_projects_cold_facts_and_live_tracking_state() {
     assert_eq!(cold.rfpll_cap_tracking_threshold, None);
     assert_eq!(cold.calibration_tracking_threshold, None);
     assert_eq!(cold.diagnostics, PhyTrackingDiagnostics::Disabled);
-    assert!(cold.bluetooth_ieee802154_power_tracking_enabled);
     assert!(cold.calibration_tracking_enabled);
     assert!(cold.relaxed_power_tracking_threshold);
 
-    state.set_bt_power_tracking(0);
     state.set_tx_power_tracking_slow(0);
     state.set_temperature_tracking_debug(3, 17);
     let configured = PhyParamTrackingPolicy::for_registered_state(&state);
     assert_eq!(configured.rfpll_cap_tracking_threshold, Some(17));
     assert_eq!(configured.calibration_tracking_threshold, Some(17));
-    assert!(!configured.bluetooth_ieee802154_power_tracking_enabled);
     assert!(!configured.relaxed_power_tracking_threshold);
+}
+
+#[test]
+fn a_diagnostic_calibration_threshold_reaches_the_policy_and_leaves_rfpll_alone() {
+    let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
+    state.set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
+    let forced = PhyParamTrackingPolicy::for_registered_state(&state);
+    assert_eq!(forced.calibration_tracking_threshold, Some(0));
+    assert_eq!(forced.rfpll_cap_tracking_threshold, None);
+
+    state.set_calibration_threshold(crate::CalibrationThreshold::Vendor);
+    let vendor = PhyParamTrackingPolicy::for_registered_state(&state);
+    assert_eq!(vendor.calibration_tracking_threshold, None);
+    assert_eq!(vendor.rfpll_cap_tracking_threshold, None);
 }
 
 #[test]
 fn temperature_to_power_matches_all_signed_16_bit_deltas() {
     for raw_delta in 0..=u16::MAX {
         let delta = raw_delta as i16;
-        let expected_wifi = ((i32::from(delta) / 3) as u8) as i8;
-        let expected_bluetooth_ieee802154 = ((i32::from(delta) / 4) as u8) as i8;
-        let expected_positive = ((i32::from(delta) / 5) as u8) as i8;
-
         assert_eq!(
-            temperature_to_tracking_power(
-                0,
-                0_i16.wrapping_sub(delta),
-                PhyCalibrationTrackClass::Wifi
-            ),
+            temperature_to_tracking_power(0, 0_i16.wrapping_sub(delta)),
             if delta > 0 {
                 (delta / 8) as i8
             } else {
-                expected_wifi
-            },
-        );
-        assert_eq!(
-            temperature_to_tracking_power(
-                0,
-                0_i16.wrapping_sub(delta),
-                PhyCalibrationTrackClass::BluetoothIeee802154,
-            ),
-            if delta > 0 {
-                expected_positive
-            } else {
-                expected_bluetooth_ieee802154
+                ((i32::from(delta) / 3) as u8) as i8
             },
         );
     }
-
-    assert_eq!(
-        temperature_to_tracking_power(i16::MIN, 1, PhyCalibrationTrackClass::BluetoothIeee802154,),
-        (32_767_i16 / 5) as i8,
-    );
 }
 
 #[test]
 fn outcome_reports_the_children_that_committed_an_update() {
-    let mut transition =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(true, true), POLICY);
+    let mut transition = PhyParamTrackingTransition::new(POLICY);
     let outcome = loop {
         let completion = match transition.action() {
             PhyParamTrackingAction::Complete(outcome) => break outcome,
@@ -605,7 +551,6 @@ fn outcome_reports_the_children_that_committed_an_update() {
             PhyParamTrackingAction::WifiI2cTrack => {
                 PhyParamTrackingCompletion::WifiI2cTracked { band_changed: true }
             }
-            // Only the Wi-Fi gain base changes.
             PhyParamTrackingAction::WifiTxPowerTrack { enabled, .. } => {
                 PhyParamTrackingCompletion::WifiTxPowerTracked {
                     enabled,
@@ -618,19 +563,12 @@ fn outcome_reports_the_children_that_committed_an_update() {
     };
     assert!(outcome.rfpll_corrected);
     assert!(outcome.wifi_i2c_changed);
-    assert_eq!(
-        outcome.tx_power,
-        TxPowerProgress {
-            wifi: true,
-            bluetooth_ieee802154: false,
-        }
-    );
+    assert_eq!(outcome.tx_power, TxPowerProgress { wifi: true });
 }
 
 #[test]
 fn calibration_completion_reads_back_its_committed_branches() {
     let completion = PhyParamTrackingCalibrationCompletion {
-        clients: PhyParamTrackRequest::new(true, false),
         common_updated: true,
         transmit_updated: false,
     };
@@ -638,26 +576,24 @@ fn calibration_completion_reads_back_its_committed_branches() {
     assert!(!completion.transmit_updated());
 }
 
-#[test]
-fn transmit_progress_does_not_depend_on_requesting_clients() {
-    let mut transition =
-        PhyParamTrackingTransition::new(PhyParamTrackRequest::new(false, false), POLICY);
-    let outcome = loop {
-        let completion = match transition.action() {
-            PhyParamTrackingAction::Complete(outcome) => break outcome,
-            PhyParamTrackingAction::CalibrationTrack { clients, .. } => {
-                PhyParamTrackingCompletion::CalibrationTracked(
-                    PhyParamTrackingCalibrationCompletion {
-                        clients,
-                        common_updated: false,
-                        transmit_updated: true,
-                    },
-                )
-            }
-            action => completion(action),
-        };
-        transition.advance(completion).unwrap();
-    };
-    assert!(outcome.calibration.transmit);
-    assert!(!outcome.calibration.wifi && !outcome.calibration.bluetooth_ieee802154);
+// The tests' read-backs: no target path reads them.
+
+impl PhyParamTrackingCalibrationCompletion {
+    pub(crate) const fn common_updated(self) -> bool {
+        self.common_updated
+    }
+
+    pub(crate) const fn transmit_updated(self) -> bool {
+        self.transmit_updated
+    }
+}
+
+impl PhyParamTrackingCalibrationTransition<'_> {
+    pub(crate) const fn parent_action(&self) -> PhyParamTrackingAction {
+        self.parent_action
+    }
+
+    pub(crate) const fn state(&self) -> &crate::state::PhyState {
+        self.state
+    }
 }

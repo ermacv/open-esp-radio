@@ -1,16 +1,14 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 
 //! Portable ESP-NOW and Espressif long-range protocol owners.
@@ -38,7 +36,7 @@ pub use extensions::espressif::esp_now::security::{
     EspNowEncryptedPeerReplacement, EspNowEncryptedPeerRestoreFailure, EspNowEncryptedPeerTable,
     EspNowEncryptedPeerView, EspNowEncryptedProtocol, EspNowEncryptedReceiveError,
     EspNowEncryptedRxCandidate, EspNowEncryptedSendError, EspNowLmk, EspNowPeersCleared, EspNowPmk,
-    EspNowPmkError, EspNowPmkId, EspNowPmkMutationFailure, EspNowPmkOwner,
+    EspNowPmkError, EspNowPmkId, EspNowPmkMutationFailure, EspNowPmkOwner, EspNowPmkVacancy,
     EspNowPreparedEncryptedV1Tx, EspNowRemovedEncryptedPeer, EspNowRxReplayCandidate,
     encrypted_peer_destination, esp_now_encrypted_v1_codec_status,
 };

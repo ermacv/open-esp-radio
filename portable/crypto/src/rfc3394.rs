@@ -2,15 +2,35 @@
 //! block engine.
 //!
 //! [`unwrap`] is the index-based unwrap (RFC 3394 §2.2.2, second form) and
-//! [`wrap`] the index-based wrap (§2.2.1), each to completion, in place in
-//! the caller's buffer. Received data reaches the unwrap; nothing here panics
-//! on it.
+//! [`wrap`] the index-based wrap (§2.2.1), each to completion on the
+//! caller's engine, under the caller's key, in place in the caller's buffer:
+//! all three are lent for the call and are the caller's again on return.
+//! The buffer has RFC 3394's own layout in both directions: the integrity
+//! register's semiblock, then the registers, which hold the key data.
+//! Nothing moves: the unwrap answers the plaintext as the registers' slice,
+//! and the wrap takes its plaintext after a semiblock of room. The buffer is
+//! split once, at admission; a length refusal loads no key and touches no
+//! byte. After admission the key is in the engine from its load to the keyed
+//! view's drop, before the call returns, and a refusal clears the whole
+//! buffer. Received data reaches the unwrap; nothing here panics on it.
 
 use crate::{
-    KeyData, KeyUnwrapError, KeyUnwrapResponse,
-    block::{BlockCipher, BlockEngine, BlockError},
+    Aes128Key,
+    block::{Aes128Engine, BlockEngine},
 };
 use zeroize::Zeroize;
+
+/// Why an RFC 3394 unwrap refused its input or its engine stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyUnwrapError<S> {
+    /// The wrapped data is not 64-bit blocks with at least two blocks of
+    /// key data (RFC 3394 §2).
+    InvalidLength,
+    /// The initial value did not verify (RFC 3394 §2.2.3).
+    IntegrityCheckFailed,
+    /// The engine stopped; the plaintext and intermediate state are erased.
+    Engine(S),
+}
 
 /// The default initial value (RFC 3394 §2.2.3.1).
 const IV: [u8; 8] = [0xa6; 8];
@@ -21,227 +41,215 @@ const LAST_ROUND: u8 = 5;
 /// One semiblock.
 const SEMIBLOCK: usize = 8;
 
-/// Unwrap `wrapped` (`n + 1` semiblocks with `n >= 2`) in place, decrypting
-/// each block over the engine `load` returns. A length refusal returns before
-/// `load` runs; a refused key or block ends the operation with
-/// [`KeyUnwrapError::Engine`]. The engine is dropped after the last block, and
-/// the integrity register and the block are erased on every exit; a refusal
-/// clears the buffer.
-pub fn unwrap<K: BlockEngine, const N: usize>(
-    wrapped: KeyData<N>,
-    load: impl FnOnce() -> Result<K, BlockError>,
-) -> KeyUnwrapResponse<N> {
-    let mut data = wrapped;
-    let Some(semiblocks) = admitted_semiblocks(data.as_bytes().len()) else {
-        return refuse(data, KeyUnwrapError::InvalidLength);
-    };
-    let mut cipher = match load() {
-        Ok(cipher) => cipher,
-        Err(error) => return refuse(data, KeyUnwrapError::Engine(error)),
-    };
-    let mut accumulator = [0; SEMIBLOCK];
-    let mut block = [0; 16];
-    let blocks = unwrap_blocks(
-        &mut cipher,
-        &mut data,
-        semiblocks,
-        &mut accumulator,
-        &mut block,
-    );
-    drop(cipher);
-    block.zeroize();
-    let outcome = blocks
-        .and_then(|()| verify(&accumulator))
-        .and_then(|()| shift_plaintext(&mut data));
-    accumulator.zeroize();
-    match outcome {
-        Ok(()) => KeyUnwrapResponse {
-            data,
-            outcome: Ok(()),
-        },
-        Err(error) => refuse(data, error),
+/// The admitted semiblocks of a buffer: the integrity register `A` and the
+/// registers `R[1..=n]`, `n >= 2`, a whole number of semiblocks (RFC 3394
+/// §2). The one length check of either direction makes it, and the passes
+/// walk its registers.
+struct Semiblocks<'a> {
+    first: &'a mut [u8; SEMIBLOCK],
+    registers: &'a mut [u8],
+}
+
+impl Semiblocks<'_> {
+    /// The registers `R[1..=n]`, one semiblock at a time.
+    fn registers(&mut self) -> Registers<'_> {
+        Registers(&mut *self.registers)
     }
 }
 
-/// `n` for `len` bytes of wrapped data, if RFC 3394 admits them.
-fn admitted_semiblocks(len: usize) -> Option<u64> {
-    if !len.is_multiple_of(SEMIBLOCK) || len < 3 * SEMIBLOCK {
+/// `bytes` as semiblocks, if RFC 3394 admits their length.
+fn semiblocks(bytes: &mut [u8]) -> Option<Semiblocks<'_>> {
+    let (first, registers) = bytes.split_first_chunk_mut::<SEMIBLOCK>()?;
+    if registers.len() < 2 * SEMIBLOCK || !registers.len().is_multiple_of(SEMIBLOCK) {
         return None;
     }
-    u64::try_from(len / SEMIBLOCK).ok()?.checked_sub(1)
+    Some(Semiblocks { first, registers })
+}
+
+/// The registers of admitted semiblocks, from either end. Admission left no
+/// partial semiblock, so the walk ends exactly at the last register.
+struct Registers<'a>(&'a mut [u8]);
+
+impl<'a> Iterator for Registers<'a> {
+    type Item = &'a mut [u8; SEMIBLOCK];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (register, rest) = core::mem::take(&mut self.0).split_first_chunk_mut::<SEMIBLOCK>()?;
+        self.0 = rest;
+        Some(register)
+    }
+}
+
+impl DoubleEndedIterator for Registers<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let (rest, register) = core::mem::take(&mut self.0).split_last_chunk_mut::<SEMIBLOCK>()?;
+        self.0 = rest;
+        Some(register)
+    }
+}
+
+/// `6n`, the `t` of the wrap's last step and of the unwrap's first.
+fn last_step(semiblocks: &mut Semiblocks<'_>) -> u64 {
+    // Six steps a register of a buffer that fits memory: far below `u64::MAX`.
+    semiblocks.registers().fold(0_u64, |steps, _| {
+        steps.wrapping_add(u64::from(LAST_ROUND) + 1)
+    })
+}
+
+/// Unwrap `wrapped` (`n + 1` semiblocks with `n >= 2`, the whole buffer)
+/// in place under `kek` on `engine`: the `Ok` is the plaintext key data, the
+/// `n` semiblocks after the first, which holds the verified initial value.
+/// A length refusal decrypts nothing and leaves the buffer as it was; an
+/// integrity failure or the engine's stop clears the whole buffer.
+pub fn unwrap<'b, E: Aes128Engine>(
+    engine: &mut E,
+    kek: &Aes128Key,
+    wrapped: &'b mut [u8],
+) -> Result<&'b mut [u8], KeyUnwrapError<E::Stop>> {
+    let Some(mut semiblocks) = semiblocks(wrapped) else {
+        return Err(KeyUnwrapError::InvalidLength);
+    };
+    match unwrap_semiblocks(engine, kek, &mut semiblocks) {
+        Ok(()) => Ok(semiblocks.registers),
+        Err(error) => {
+            semiblocks.first.zeroize();
+            semiblocks.registers.zeroize();
+            Err(error)
+        }
+    }
+}
+
+/// The passes over admitted semiblocks, then the integrity check.
+fn unwrap_semiblocks<E: Aes128Engine>(
+    engine: &mut E,
+    kek: &Aes128Key,
+    semiblocks: &mut Semiblocks<'_>,
+) -> Result<(), KeyUnwrapError<E::Stop>> {
+    let mut cipher = engine.load(kek).map_err(KeyUnwrapError::Engine)?;
+    let mut block = [0; 16];
+    let blocks = unwrap_blocks(&mut cipher, semiblocks, &mut block);
+    drop(cipher);
+    block.zeroize();
+    blocks.map_err(KeyUnwrapError::Engine)?;
+    if crate::compare::constant_time_eq(semiblocks.first.iter(), IV.iter()) {
+        Ok(())
+    } else {
+        Err(KeyUnwrapError::IntegrityCheckFailed)
+    }
 }
 
 /// The six passes: for `j` from 5 down to 0 and `i` from `n` down to 1,
 /// `B = AES-1(K, (A ^ t) | R[i])` with `t = n * j + i`, then `A = MSB(64, B)`
-/// and `R[i] = LSB(64, B)`.
-fn unwrap_blocks<K: BlockEngine, const N: usize>(
+/// and `R[i] = LSB(64, B)`. `A` is the buffer's first semiblock.
+fn unwrap_blocks<K: BlockEngine>(
     cipher: &mut K,
-    data: &mut KeyData<N>,
-    semiblocks: u64,
-    accumulator: &mut [u8; SEMIBLOCK],
+    semiblocks: &mut Semiblocks<'_>,
     block: &mut [u8; 16],
-) -> Result<(), KeyUnwrapError> {
-    *accumulator = *data
-        .as_bytes()
-        .first_chunk::<SEMIBLOCK>()
-        .ok_or(KeyUnwrapError::InvalidLength)?;
-    for round in (0..=u64::from(LAST_ROUND)).rev() {
-        for index in (1..=semiblocks).rev() {
-            let counter = round
-                .checked_mul(semiblocks)
-                .and_then(|base| base.checked_add(index))
-                .ok_or(KeyUnwrapError::InvalidLength)?;
-            let register = register(data, index).ok_or(KeyUnwrapError::InvalidLength)?;
+) -> Result<(), K::Stop> {
+    let mut step = last_step(semiblocks);
+    for _ in 0..=LAST_ROUND {
+        for register in Registers(&mut *semiblocks.registers).rev() {
             for ((out, value), count) in block
                 .iter_mut()
-                .zip(accumulator.iter())
-                .zip(counter.to_be_bytes())
+                .zip(semiblocks.first.iter())
+                .zip(step.to_be_bytes())
             {
                 *out = value ^ count;
             }
             for (out, byte) in block.iter_mut().skip(SEMIBLOCK).zip(register.iter()) {
                 *out = *byte;
             }
-            cipher.decrypt(block).map_err(KeyUnwrapError::Engine)?;
-            for (out, byte) in accumulator
+            cipher.decrypt(block)?;
+            for (out, byte) in semiblocks
+                .first
                 .iter_mut()
                 .chain(register.iter_mut())
                 .zip(block.iter())
             {
                 *out = *byte;
             }
+            step = step.wrapping_sub(1);
         }
     }
     Ok(())
-}
-
-/// Compare the integrity register with the initial value in constant time.
-fn verify(accumulator: &[u8; SEMIBLOCK]) -> Result<(), KeyUnwrapError> {
-    let mut difference = 0;
-    for (actual, expected) in accumulator.iter().zip(IV) {
-        difference |= actual ^ expected;
-    }
-    if difference != 0 {
-        return Err(KeyUnwrapError::IntegrityCheckFailed);
-    }
-    Ok(())
-}
-
-/// Move the plaintext `R[1..=n]` to the start of the buffer and clear the
-/// semiblock it leaves.
-fn shift_plaintext<const N: usize>(data: &mut KeyData<N>) -> Result<(), KeyUnwrapError> {
-    let len = data.len;
-    let plain = len.saturating_sub(SEMIBLOCK);
-    let mut target = 0;
-    while target < plain {
-        let source = target.saturating_add(SEMIBLOCK);
-        match (data.bytes.get(source).copied(), data.bytes.get_mut(target)) {
-            (Some(byte), Some(out)) => *out = byte,
-            _ => return Err(KeyUnwrapError::InvalidLength),
-        }
-        target = target.saturating_add(1);
-    }
-    for byte in data.bytes.iter_mut().take(len).skip(plain) {
-        *byte = 0;
-    }
-    data.len = plain;
-    Ok(())
-}
-
-/// The refusal: the buffer cleared, with `error`.
-fn refuse<const N: usize>(mut data: KeyData<N>, error: KeyUnwrapError) -> KeyUnwrapResponse<N> {
-    data.zeroize();
-    KeyUnwrapResponse {
-        data,
-        outcome: Err(error),
-    }
 }
 
 /// Why [`wrap`] refused its plaintext.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum KeyWrapError {
+pub enum KeyWrapError<S> {
     /// Not 64-bit blocks, or fewer than two (RFC 3394 §2).
     InvalidLength,
-    /// The ciphertext, one semiblock longer, does not fit `N`.
-    CapacityExceeded,
+    /// The engine stopped; the buffer and intermediate state are erased.
+    Engine(S),
 }
 
-/// Wrap `plaintext` (RFC 3394 §2.2.1, index-based form) into a buffer of
-/// capacity `N`. Inputs outside the domain fail before a block operation.
-pub fn wrap<const N: usize>(
-    cipher: &mut impl BlockCipher,
-    plaintext: &[u8],
-) -> Result<KeyData<N>, KeyWrapError> {
-    if plaintext.len() < 2 * SEMIBLOCK || !plaintext.len().is_multiple_of(SEMIBLOCK) {
+/// Wrap the plaintext key data that follows a semiblock of room in `buffer`
+/// (`n >= 2` semiblocks after the first, RFC 3394 §2.2.1, index-based form)
+/// in place under `kek` on `engine`: on `Ok` the whole buffer is the
+/// ciphertext, its first semiblock the integrity register. A length refusal
+/// leaves the buffer as it was; the engine's stop clears the whole buffer.
+pub fn wrap<E: Aes128Engine>(
+    engine: &mut E,
+    kek: &Aes128Key,
+    buffer: &mut [u8],
+) -> Result<(), KeyWrapError<E::Stop>> {
+    let Some(mut semiblocks) = semiblocks(buffer) else {
         return Err(KeyWrapError::InvalidLength);
+    };
+    *semiblocks.first = IV;
+    let outcome = wrap_semiblocks(engine, kek, &mut semiblocks);
+    if outcome.is_err() {
+        semiblocks.first.zeroize();
+        semiblocks.registers.zeroize();
     }
-    let len = plaintext
-        .len()
-        .checked_add(SEMIBLOCK)
-        .ok_or(KeyWrapError::CapacityExceeded)?;
-    if len > N {
-        return Err(KeyWrapError::CapacityExceeded);
-    }
-    let mut output = KeyData::<N>::cleared();
-    output.len = len;
-    for (out, byte) in output.bytes.iter_mut().skip(SEMIBLOCK).zip(plaintext) {
-        *out = *byte;
-    }
-    let semiblocks = (plaintext.len() / SEMIBLOCK) as u64;
-    let mut accumulator = IV;
+    outcome
+}
+
+/// The passes over admitted semiblocks, the integrity register set.
+fn wrap_semiblocks<E: Aes128Engine>(
+    engine: &mut E,
+    kek: &Aes128Key,
+    semiblocks: &mut Semiblocks<'_>,
+) -> Result<(), KeyWrapError<E::Stop>> {
+    let mut cipher = engine.load(kek).map_err(KeyWrapError::Engine)?;
     let mut block = [0; 16];
-    for round in 0..=u64::from(LAST_ROUND) {
-        for index in 1..=semiblocks {
-            let register = register(&mut output, index).ok_or(KeyWrapError::CapacityExceeded)?;
-            block = join(&accumulator, register);
-            cipher.encrypt_block(&mut block);
-            let counter = round
-                .checked_mul(semiblocks)
-                .and_then(|base| base.checked_add(index))
-                .ok_or(KeyWrapError::CapacityExceeded)?;
-            let mut high;
-            (high, *register) = split(&block);
-            for ((out, value), count) in accumulator.iter_mut().zip(high).zip(counter.to_be_bytes())
+    let blocks = wrap_blocks(&mut cipher, semiblocks, &mut block);
+    drop(cipher);
+    block.zeroize();
+    blocks.map_err(KeyWrapError::Engine)
+}
+
+/// The six passes: for `j` from 0 to 5 and `i` from 1 to `n`,
+/// `B = AES(K, A | R[i])`, then `A = MSB(64, B) ^ t` with `t = n * j + i`
+/// and `R[i] = LSB(64, B)`. `A` is the buffer's first semiblock.
+fn wrap_blocks<K: BlockEngine>(
+    cipher: &mut K,
+    semiblocks: &mut Semiblocks<'_>,
+    block: &mut [u8; 16],
+) -> Result<(), K::Stop> {
+    let mut step: u64 = 0;
+    for _ in 0..=LAST_ROUND {
+        for register in Registers(&mut *semiblocks.registers) {
+            step = step.wrapping_add(1);
+            for (out, byte) in block
+                .iter_mut()
+                .zip(semiblocks.first.iter().chain(register.iter()))
+            {
+                *out = *byte;
+            }
+            cipher.encrypt(block)?;
+            for ((out, value), count) in semiblocks
+                .first
+                .iter_mut()
+                .zip(block.iter())
+                .zip(step.to_be_bytes())
             {
                 *out = value ^ count;
             }
-            high.zeroize();
+            for (out, byte) in register.iter_mut().zip(block.iter().skip(SEMIBLOCK)) {
+                *out = *byte;
+            }
         }
     }
-    block.zeroize();
-    if let Some(first) = output.bytes.first_chunk_mut::<SEMIBLOCK>() {
-        *first = accumulator;
-    }
-    accumulator.zeroize();
-    Ok(output)
-}
-
-/// The register `R[index]`, `index >= 1`, after the first semiblock.
-fn register<const N: usize>(data: &mut KeyData<N>, index: u64) -> Option<&mut [u8; SEMIBLOCK]> {
-    let start = usize::try_from(index).ok()?.checked_mul(SEMIBLOCK)?;
-    let end = start.checked_add(SEMIBLOCK)?;
-    if end > data.len {
-        return None;
-    }
-    data.bytes
-        .get_mut(start..end)?
-        .first_chunk_mut::<SEMIBLOCK>()
-}
-
-/// The block `high | low`.
-fn join(high: &[u8; SEMIBLOCK], low: &[u8; SEMIBLOCK]) -> [u8; 16] {
-    let mut block = [0; 16];
-    for (out, byte) in block.iter_mut().zip(high.iter().chain(low)) {
-        *out = *byte;
-    }
-    block
-}
-
-/// `(MSB(64, block), LSB(64, block))`.
-fn split(block: &[u8; 16]) -> ([u8; SEMIBLOCK], [u8; SEMIBLOCK]) {
-    let (mut high, mut low) = ([0; SEMIBLOCK], [0; SEMIBLOCK]);
-    for (out, byte) in high.iter_mut().chain(low.iter_mut()).zip(block) {
-        *out = *byte;
-    }
-    (high, low)
+    Ok(())
 }

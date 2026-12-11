@@ -19,7 +19,7 @@ fn image(
     base: u32,
     padding: bool,
     overlap: bool,
-    uses: &[(usize, u32, Reference, i64)],
+    uses: &[(usize, object::elf::RelocationType, Reference, i64)],
 ) -> Vec<u8> {
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     if padding {
@@ -263,11 +263,11 @@ fn unknown_roles_and_external_targets_survive_among_known_uses() {
         false,
         &[
             (0, rv32::R_RISCV_HI20, Reference::Function, 0),
-            (0, 0xff, Reference::Function, 0),
+            (0, object::elf::RelocationType(0xff), Reference::Function, 0),
             (0, rv32::R_RISCV_LO12_I, Reference::External, 7),
             (0, rv32::R_RISCV_CALL, Reference::External, 0),
             (0, rv32::R_RISCV_RELAX, Reference::Function, 0),
-            (3, 0xff, Reference::Function, 0),
+            (3, object::elf::RelocationType(0xff), Reference::Function, 0),
         ],
     );
     with_image(&bytes, |image| {
@@ -322,7 +322,7 @@ fn a_direct_section_target_resolves_its_addend_in_its_own_elf() {
     let relocation = Relocation {
         section,
         at: 0x1004,
-        r_type: rv32::R_RISCV_HI20,
+        r_type: rv32::R_RISCV_HI20.0,
         target: Target::Section(section),
         addend: 3,
         implicit_addend: false,

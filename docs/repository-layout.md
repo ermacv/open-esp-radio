@@ -1,20 +1,20 @@
 # Repository layout
 
 Where code and data live, and how packages are named. The dependency and
-execution rules are in [architecture](architecture.md); component READMEs
-cover their APIs.
+execution rules are in [architecture](architecture.md); a component's
+README or its crate documentation covers its API.
 
 ## Roots
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md) |
-| `portable/` | Generic `no_std` support for host and chip, architectural RISC-V operations and Embassy adapters |
+| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)) |
+| `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
-| `hil/` | Checks on hardware: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent on the entry (`agent/`) and one host program per scenario (`scenarios/`) |
+| `hil/` | Checks on hardware: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`) and one host program per scenario (`scenarios/`). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. |
 | `docs/` | Cross-cutting documents; see the [index](README.md) |
 
 ## Workspace packages
@@ -24,66 +24,96 @@ folders. This inventory corresponds to `cargo metadata --no-deps`.
 
 ```text
 tools/analysis/{blobray-analysis, blobray-application, blobray-artifacts,
-    blobray-domain, blobray-linker, blobray-riscv, blobray-verification, cli,
-    elf, riscv-analysis, riscv-decode, riscv-lift, riscv-model, riscv-program}/
+    blobray-domain, cli, elf, function-identity, riscv-analysis,
+    riscv-decode, riscv-lift, riscv-model, riscv-program}/
 tools/chip/profile/
 tools/hil/{cli, harness, link}/
-tools/image/{build, bundle, checks, cli, compare, esp-idf, large-values, linker,
+tools/image/{build, bundle, checks, cli, esp-idf, large-values, linker,
     stack}/
-tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers,
-    fixture-install, model, router, service}/
-tools/os/{command-tree, durable, process, serial, toolchain}/
+tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
+    records, router, service}/
+tools/os/{clock, durable, process, serial}/
 tools/pins/{artifacts, cli}/
-tools/probe/{codegen, macros}/
 tools/registers/{cli, contracts, generate, model}/
+tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
-tools/test/{layers, ui-cases}/
-tools/vendor/{cli, ieee802154-esp32s31, ieee802154-esp32s31-cli, lineage,
-    provenance, scenario, scenario-cli}/
-portable/{cooperate, crypto, diagnostics, events, memory, mmio, riscv, sort,
-    sync, time, time-virtual, trace, trace-recorder, wire}/
-portable/embassy/{net, time}/
-protocols/bluetooth/hci/
-protocols/bluetooth/le/{cipher, controller, ll, model, port, runtime, wire}/
+tools/test/{journal, layers, ui-cases}/
+tools/vendor/{cli, lineage, provenance}/
+portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
+    hand-over, hot, memory, mmio, receive-keeper, riscv, riscv-isa, settle,
+    sync, time, time-virtual, trace, waker, wire}/
+portable/embassy/time/
 protocols/bridges/ieee80211-ethernet/
 protocols/hil/{agent, protocol}/
+protocols/ieee802/wire/
 protocols/ieee80211/{runtime, wire}/
 protocols/ieee80211/contracts/{port, security}/
-protocols/ieee80211/core/{arbiter, upper-mac}/
-protocols/ieee80211/core/extensions/esp-now/
+protocols/ieee80211/core/{arbiter, datapath, installation, upper-mac}/
 protocols/ieee80211/core/roles/{ap, sta}/
 protocols/ieee80211/core/security/{cipher, rsn}/
 protocols/ieee80211/testing/{conformance, model}/
-protocols/ieee802154/{mac, model, port, wire}/
 protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
 chips/esp32s31/{app, hal, knowledge, pac}/
 chips/esp32s31/drivers/aes/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
-chips/esp32s31/radio/{client, phy, system}/
-chips/esp32s31/radio/bluetooth/backend/
-chips/esp32s31/radio/ieee80211/{backend, station}/
-chips/esp32s31/radio/ieee802154/backend/
+chips/esp32s31/radio/phy/
+chips/esp32s31/radio/ieee80211/port/
 chips/family/{app, boot, facts}/
-chips/family/drivers/{efuse, pmu, regi2c, system-timer, usb-serial-jtag,
-    watchdog}/
+chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
+    usb-serial-jtag, watchdog}/
+chips/family/registers/analog-i2c/
 chips/family/platform/{bootstrap, executor, interrupt-table, layout, port,
     runtime}/
 chips/family/radio/{coex, modem-clock, phy, power}/
-chips/family/radio/bluetooth/ports/
 chips/family/radio/ieee80211/policy/
-chips/family/radio/ieee802154/{engine, values}/
 oer/
-examples/wifi-station/
 hil/agent/
-hil/images/{aes, wifi-station}/
-hil/probes/{esp32s31-aes-timing, esp32s31-boot-smoke, esp32s31-facts,
-    esp32s31-light-sleep, esp32s31-mcycle, esp32s31-peer-overdue, esp32s31-radio, esp32s31-radio-root,
-    esp32s31-register, esp32s31-rx-chain}/
-hil/scenarios/{aes, sdk-station, wifi-load, wifi-station}/
-hil/services/{aes, fault, load, sdk-station, wifi-station}/
+hil/images/aes/
+hil/probes/{esp32s31-boot-smoke, esp32s31-case-c-sender, esp32s31-peer-overdue,
+    esp32s31-rx-ring, esp32s31-timer-facts}/
+hil/scenarios/{aes, radio-pair, timer-facts}/
+hil/services/{aes, radio-pair, timer-facts}/
 ```
+
+Of Bluetooth LE and IEEE 802.15.4 the tree holds the register model's facts
+(`chips/esp32s31/registers/`, what the PAC generates from them, the chip
+knowledge and the vendor facts) and no code.
+The last tree in which CI built both radios is the tag
+`legacy-bluetooth-ieee802154-2026-11-15`.
+
+The workspace's `exclude` names the packages that stay as sources and are
+not built. Kept, until a plan takes it up: ESP-NOW
+(`protocols/ieee80211/core/extensions/esp-now/`).
+
+Inside built packages, files stay as sources outside their
+crate's module tree:
+- the family application's observation counters
+  (`chips/family/app/src/observe{.rs,/}`), whose one reader is
+  `hil/images/wifi-station`.
+- the access point's SAE responder, until the access point's role serves
+  SAE: `rsn`'s `authenticator/sae{.rs,/}`, the validity of a station's
+  Commit and the anti-clogging tokens (`sae/access_point.rs`, with their
+  compile-fail cases in `sae/access_point_ui/`), and the wire's received
+  Commit (`sae/access_point.rs`);
+- what no step of the current work reads: the wire's ESP-NOW formats
+  (`extensions/espressif{.rs,/}`), NDP Announcement (`ndpa{.rs,/}`) and
+  Trigger frames with HE control (`trigger{.rs,/}`), and the upper MAC's
+  monitor channel sequence and policy (`monitor/channels.rs`).
+
+Awaiting deletion at their successor:
+- what stood on the old Wi-Fi path (its backend, station, radio system and
+  client at the tag `legacy-wifi-2026-11-20`): `examples/wifi-station/`,
+  `hil/images/{wifi-station, wifi-access-point}/`,
+  `hil/scenarios/{wifi-load, wifi-station}/`, `hil/services/{load, wifi-station}/`;
+- what served only those images: `hil/services/{fault, sdk-station,
+  wifi-access-point}/` and `hil/scenarios/{sdk-station, wifi-access-point}/`;
+- the old backend's retained trace recorder (`portable/trace-recorder/`).
+
+The station's acceptance suite
+(`protocols/network/testing/model/station-suite/`) is kept beside its package;
+the station it was written for is at the tag `legacy-wifi-2026-11-20`.
 
 ## Data and supporting files
 
@@ -101,8 +131,7 @@ hil/services/{aes, fault, load, sdk-station, wifi-station}/
   metadata and partitions for ESP-IDF peers; it contains no Rust package.
 - `tools/lab/peers/` and `tools/vendor/references/` contain ESP-IDF projects, whose
   `firmware.toml` entries form the image catalog.
-- `tools/lab/linux-net/` contains the network helper and pinned build inputs;
-  `tools/lab/linux-bluetooth/` documents the Bluetooth helper.
+- `tools/lab/linux-net/` contains the network helper and pinned build inputs.
 - The root `Cargo.toml` and `Cargo.lock` define one Rust workspace.
   `.cargo/config.toml` defines the host command aliases.
   `target/` holds rebuildable output; generated evidence stores and caches
@@ -125,55 +154,45 @@ only for code proved neutral.
 `chips/<chip>/hal/src/` groups its modules in `system`, `power`, `peripherals`
 and `radio`; `peripherals` there holds a block's atoms, not its driver.
 `chips/<chip>/radio/` holds the crates above the HAL's radio atoms: the PHY
-driver, the radio system and its client, and under each protocol its backend
-and facade.
+driver, and under each protocol its port (`ieee80211/port`).
 
 ## Names
 
 Every package is `oer-` and its whole path: `protocols/ieee80211/wire` is
 `oer-protocols-ieee80211-wire`, `chips/esp32s31/hal` is
 `oer-chips-esp32s31-hal`, `tools/image/cli` is `oer-tools-image-cli` and
-`hil/probes/esp32s31-mcycle` is `oer-hil-probes-esp32s31-mcycle`. The
+`hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. The
 application entry (`oer/`) is `oer`. Rust imports replace hyphens with
-underscores. A program called by name, such as the image linker or a
-privileged helper, sets its binary name with `[[bin]] name`. `cargo fw`
-names an image by its directory: an example or a probe by it alone, a HIL
-image as `hil-<directory>` (`hil-wifi-station`).
+underscores. A program called by name, such as the image linker, sets its
+binary name with `[[bin]] name`. `cargo fw` names an image by its
+directory: an example or a probe by it alone, a HIL
+image as `hil-<directory>` (`hil-aes`).
 
 ## Layer roles
 
 Each package under `chips/`, `protocols/hil/` and `hil/` (but `hil/probes/`) has one
 role in `oer-tools-test-layers` that names its level
-([architecture](architecture.md#layers)); a directory name grants nothing. `chips/esp32s31/radio/ieee80211/station` assembles the S31 station backend and portable runtime as the Wi-Fi facade.
+([architecture](architecture.md#layers)); a directory name grants nothing.
 A protocol leaf named `hil` takes its role from the list. A package under a protocol's
 `contracts/` is a protocol contract, which a backend may use, except
 `contracts/port`, which keeps the port's role; `testing/conformance` is a
 backend conformance suite and `testing/model` a reference model, and no
-product package depends on either; `testing/installation` joins the
-installation core with a port (the machine over a real port), and every
-package takes it as a dev-dependency only; and
+product package depends on either; and
 `protocols/bridges/*` are bridges, which stand only on the codecs they
 join. Each `protocols/network/*` package has an explicit layer in
-`oer-tools-test-layers`: the network codec stands on `oer-portable-wire` alone and the
-network contract on the codec.
+`oer-tools-test-layers`: the network codec stands on `oer-portable-wire` and the
+IEEE 802 wire (`protocols/ieee802/wire`) alone and the network contract on the
+two. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
+network codecs carry and stands on `oer-portable-wire` alone.
 
 ## Known deviations
 
 - `protocols/ieee80211/runtime` and `protocols/network/testing/model` have a
   dev-dependency on `chips/family/radio/ieee80211/policy`.
-- `chips/family/radio/ieee80211/policy` has a dev-dependency on
-  `chips/esp32s31/radio/ieee80211/backend`.
-- Normal dependencies outside their role:
-  `chips/esp32s31/pac` renders the analog-I2C model types of
-  `chips/family/drivers/regi2c`; `chips/esp32s31/hal` depends on
-  `protocols/radio/coex`; `chips/esp32s31/radio/ieee802154/backend` depends on `portable/mmio` for
-  `Placement`.
+- A normal dependency outside its role: `chips/esp32s31/hal` depends on
+  `protocols/radio/coex`.
 - HAL production files that wait or poll are listed with exact counts:
-  modules of `radio::bluetooth`, `system::boot`, `radio::ieee80211` and
-  `radio::phy`, and
-  `peripherals/entropy.rs`.
-- A direct normal dependency on `embassy-sync` remains in
-  `protocols/hil/agent`.
+  modules of `system::boot`, `radio::ieee80211` and `radio::phy`.
 
 The layer tests enforce the normal and build dependency exceptions, the
 source-file inclusions and the HAL files in their own deviation lists. The

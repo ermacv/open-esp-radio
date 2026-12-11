@@ -13,16 +13,21 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
         [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
         [0x6c, 0x12, 0x24, 0x48],
     ),
-    HtLocalCapabilities::new(0x100c, 0x03, 0xff, 0x01),
+    HtLocalCapabilities::new(
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        0x03,
+        0xff,
+        0x01,
+    ),
     match WmmParameters::new(
         4,
-        false,
+        oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
         [WmmParameterSet::STANDARD_DEFAULT.access_category(WmmAccessCategory::BestEffort); 4],
     ) {
         Some(value) => value,
         None => panic!("the WMM parameters fit their fields"),
     },
-    0x0421,
+    oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x21, 0x04]),
 ) {
     Some(value) => value,
     None => panic!("the advertisement leaves Privacy to the security mode"),
@@ -52,11 +57,11 @@ fn generated_frames_are_accepted_by_the_production_probe_parser() {
             oer_protocols_ieee80211_wire::ap::parse_ap_management_request(
                 &ADVERTISEMENT,
                 &frame[9..],
-                bssid
+                oer_protocols_ieee802_wire::Eui48::new(bssid)
             ),
             Some(
                 oer_protocols_ieee80211_wire::ap::ApManagementRequest::Probe {
-                    peer: r.source,
+                    peer: oer_protocols_ieee802_wire::Eui48::new(r.source),
                     ssid: b"test"
                 }
             )

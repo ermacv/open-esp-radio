@@ -141,8 +141,8 @@ impl Drop for MemoryReservation<'_> {
 
 /// Scratch cannot be detached from its accounting or outlive its operation.
 ///
-/// ```compile_fail
-/// use oer_tools_analysis_blobray_domain::{WorkingMemory, RunPosition};
+/// ```compile_fail,E0597
+/// use oer_tools_analysis_riscv_model::{RunPosition, WorkingMemory};
 /// let bytes = { let memory = WorkingMemory::new(8).unwrap();
 ///     memory.bytes(8, RunPosition::default()).unwrap() };
 /// println!("{}", bytes.len());

@@ -1,5 +1,4 @@
 //! Test-only owned ports shared by the driver and its staged runner tests.
-#![allow(clippy::panic, clippy::unwrap_used)]
 use oer_chips_family_boot::adoption::{
     self, InitError, Owners, Port, WatchdogParts, WatchdogProfile,
 };
@@ -7,7 +6,8 @@ use oer_chips_family_drivers_watchdog::{
     Access, MainConfig, MainWatchdogEnable, MainWatchdogRegisters, MicrosecondTick, RtcStageAction,
     RtcWatchdogArm, RtcWatchdogRegisters, SuperWatchdogRegisters, WriteProtected,
 };
-use oer_portable_time::{Clock, Duration, Instant};
+use oer_portable_clock::Clock;
+use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 use std::{cell::RefCell, marker::PhantomData, vec::Vec};
 
@@ -15,7 +15,6 @@ use std::{cell::RefCell, marker::PhantomData, vec::Vec};
 pub enum Op {
     Cpu,
     Console,
-    Clocks,
     Cores,
     Debug,
     Timer0Clock,
@@ -35,6 +34,8 @@ pub struct Log {
     pub clock: VirtualClock,
     pub events: RefCell<Vec<(Instant, Op)>>,
     pub refusal: Option<InitError>,
+    /// What the CPU clock's sample answers.
+    pub cpu: adoption::CpuRate,
 }
 impl Log {
     pub fn new(refusal: Option<InitError>) -> Self {
@@ -42,6 +43,9 @@ impl Log {
             clock: VirtualClock::new(),
             events: RefCell::new(Vec::new()),
             refusal,
+            cpu: adoption::CpuRate::Integer(
+                adoption::CpuHz::new(160_000_000).expect("a test rate is nonzero"),
+            ),
         }
     }
     pub fn push(&self, op: Op) {
@@ -56,7 +60,6 @@ impl Log {
         Owners {
             cpu_clock: part(10),
             console: part(11),
-            clocks: part(12),
             core_control: part(13),
             debug: part(14),
             watchdogs: WatchdogParts {
@@ -76,15 +79,13 @@ pub struct Part<'a> {
 }
 pub struct Fake<'a>(PhantomData<&'a ()>);
 pub struct Hardware<'a> {
-    pub clock: Part<'a>,
+    pub cpu: adoption::CpuHz,
     pub resources: Part<'a>,
     pub watchdogs: adoption::Watchdogs<Part<'a>, Part<'a>, Part<'a>, Part<'a>>,
 }
 impl<'a> Port for Fake<'a> {
     type CpuClock = Part<'a>;
     type Console = Part<'a>;
-    type ClockParts = Part<'a>;
-    type Clocks = Part<'a>;
     type CoreControl = Part<'a>;
     type Debug = Part<'a>;
     type Resources = Part<'a>;
@@ -108,10 +109,6 @@ impl<'a> Port for Fake<'a> {
             Ok(())
         }
     }
-    fn adopt_clocks(part: Part<'a>) -> Part<'a> {
-        part.log.push(Op::Clocks);
-        part
-    }
     fn install_core_control(part: Part<'a>) -> Result<(), InitError> {
         part.log.push(Op::Cores);
         if part.log.refusal == Some(InitError::CoreControlInstalled) {
@@ -130,13 +127,13 @@ impl<'a> Port for Fake<'a> {
     }
     fn finish(
         resources: Part<'a>,
-        clock: Part<'a>,
         watchdogs: adoption::Watchdogs<Part<'a>, Part<'a>, Part<'a>, Part<'a>>,
+        cpu: adoption::CpuHz,
     ) -> Hardware<'a> {
         resources.log.push(Op::Finish);
         Hardware {
             resources,
-            clock,
+            cpu,
             watchdogs,
         }
     }
@@ -207,14 +204,8 @@ impl SuperWatchdogRegisters for Part<'_> {
 }
 
 impl adoption::CpuClock for Part<'_> {
-    fn sample(&self) -> adoption::CpuRate {
+    fn sample(self) -> adoption::CpuRate {
         self.log.push(Op::Cpu);
-        adoption::CpuRate {
-            fractional: false,
-            integer_hz: Some(160_000_000),
-        }
-    }
-    fn publish(self, rate_hz: Option<u32>) {
-        assert_eq!(rate_hz, Some(160_000_000));
+        self.log.cpu
     }
 }

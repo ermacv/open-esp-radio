@@ -2,37 +2,9 @@ use super::*;
 use crate::interrupts::tests::{partial, stacks};
 use object::write::{Object, Relocation, StandardSection, Symbol, SymbolSection};
 use object::{Architecture, BinaryFormat, Endianness, RelocationFlags, SymbolFlags, SymbolScope};
-use oer_tools_image_stack::{Function, FunctionFacts};
+use oer_tools_image_stack::Function;
 
-pub(in crate::interrupts) fn facts(address: u32, size: u32) -> FunctionFacts {
-    FunctionFacts {
-        function: Function {
-            address,
-            size,
-            names: Vec::new(),
-            section: 0,
-        },
-        frame: Some(0),
-        source: None,
-        observed: Some(0),
-        complete: true,
-        expression_limited: false,
-        limit_events: [0; 2],
-        terminal_recursive_callees: false,
-        target_loads: BTreeMap::new(),
-        open_exit_target_loads: BTreeMap::new(),
-        load_bases: BTreeMap::new(),
-        target_predecessors: BTreeMap::new(),
-        transfers: Vec::new(),
-        code_facts: BTreeMap::new(),
-        site_depths: BTreeMap::new(),
-        call_arguments: BTreeMap::new(),
-        table_bases: BTreeMap::new(),
-        unresolved_registers: BTreeMap::new(),
-        level_drops: Vec::new(),
-        float_sites: Vec::new(),
-    }
-}
+pub(in crate::interrupts) use crate::interrupts::fixture::facts;
 
 fn inventory() -> (InterruptStacks, Analysis) {
     let mut stacks = partial(0);
@@ -51,6 +23,9 @@ fn inventory() -> (InterruptStacks, Analysis) {
     other.exception.bound.reached.clear();
     stacks.harts.push(other);
     stacks.contract.interrupts.harts.push(1);
+    let mut linked = stacks.allocations[&0].clone();
+    linked.guard_bytes = 1024;
+    stacks.allocations.insert(1, linked);
     stacks
         .contract
         .interrupts

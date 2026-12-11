@@ -1,16 +1,21 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 //! The read of the system timer's counter, which every context makes: strobe
 //! the latch of unit zero, wait the short settle until the latched value is
@@ -187,7 +192,7 @@ impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> Monotonic<L, TICKS_PER_M
     }
 }
 
-impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> oer_portable_time::Clock
+impl<L: CounterLatch, const TICKS_PER_MICROSECOND: u64> oer_portable_clock::Clock
     for Monotonic<L, TICKS_PER_MICROSECOND>
 {
     fn now(&self) -> oer_portable_time::Instant {

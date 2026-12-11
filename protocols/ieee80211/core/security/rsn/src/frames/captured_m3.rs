@@ -1,9 +1,3 @@
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    clippy::arithmetic_side_effects,
-    clippy::unreachable
-)]
 //! Recorded PSK-SHA256 Message 3 from hostapd on a hardware bench.
 //!
 //! hostapd v2.12-devel (OpenWrt `wpad-basic-mbedtls` 2025.08.26~ca266cc2) on
@@ -17,8 +11,15 @@
 //! bytes are retained unchanged; SNonce is from Message 2.
 
 use super::*;
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::eapol::GtkTx;
+
+/// The negotiated group management cipher of an association that protects
+/// its management frames.
+const BIP: Option<oer_protocols_ieee80211_wire::security::GroupManagementCipher> =
+    Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128);
 use crate::{Akm, EapolKeyFrame, EapolKeyMessage, PtkContext};
-use oer_protocols_ieee80211_core_security_cipher::aes::SoftwareAes128;
+use oer_portable_aes_software::SoftwareAes128;
 
 pub(crate) const MESSAGE3: [u8; 187] = [
     0x02, 0x03, 0x00, 0xb7, 0x02, 0x13, 0xcb, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -35,10 +36,12 @@ pub(crate) const MESSAGE3: [u8; 187] = [
     0x8d, 0xeb, 0x73, 0x15, 0xb7, 0x92, 0xc1, 0x35, 0x91, 0xf7, 0xf8,
 ];
 
-pub(crate) const SNONCE: [u8; 32] = [
-    0x8e, 0x32, 0xd8, 0x86, 0xf3, 0x04, 0xfc, 0xda, 0x67, 0x8d, 0x7f, 0x7f, 0xef, 0xc5, 0xed, 0xd7,
-    0x36, 0xfe, 0x77, 0xfa, 0xe6, 0x79, 0x8d, 0x55, 0xc6, 0x20, 0x46, 0x01, 0xb1, 0xbd, 0xeb, 0x79,
-];
+pub(crate) const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+    oer_protocols_ieee80211_wire::eapol::Nonce::new([
+        0x8e, 0x32, 0xd8, 0x86, 0xf3, 0x04, 0xfc, 0xda, 0x67, 0x8d, 0x7f, 0x7f, 0xef, 0xc5, 0xed,
+        0xd7, 0x36, 0xfe, 0x77, 0xfa, 0xe6, 0x79, 0x8d, 0x55, 0xc6, 0x20, 0x46, 0x01, 0xb1, 0xbd,
+        0xeb, 0x79,
+    ]);
 
 pub(crate) const RSN_IE: [u8; 22] = [
     0x30, 0x14, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00,
@@ -65,26 +68,29 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
     let ptk = pmk.derive_ptk(
         Akm::PskSha256,
         PtkContext {
-            authenticator_address: [0xbe, 0xfc, 0xe7, 0xae, 0xbb, 0xd4],
-            supplicant_address: [0x1c, 0xed, 0x6f, 0xb9, 0xba, 0x3c],
-            authenticator_nonce: *frame.nonce(),
+            authenticator_address: Eui48::new([0xbe, 0xfc, 0xe7, 0xae, 0xbb, 0xd4]),
+            supplicant_address: Eui48::new([0x1c, 0xed, 0x6f, 0xb9, 0xba, 0x3c]),
+            authenticator_nonce: frame.nonce(),
             supplicant_nonce: SNONCE,
         },
     );
-    assert!(frame.verify_mic(&ptk, &mut SoftwareAes128).unwrap());
+    assert!(frame.check_mic(&ptk, &mut SoftwareAes128).is_ok());
     let plain = crate::test_unwrap_bytes(ptk.kek(), frame.key_data()).unwrap();
-    let keys = parse_gtk_key_data(plain.as_bytes(), &RSN_IE, &[], true).unwrap();
+    let keys = parse_gtk_key_data(plain.as_slice(), &RSN_IE, &[], BIP).unwrap();
     assert_eq!(keys.gtk.key_id().get(), 1);
-    assert_eq!(keys.gtk.key(), &GTK);
-    assert!(!keys.gtk.transmit());
-    assert_eq!(keys.igtk.unwrap().key_id(), 4);
+    assert_eq!(keys.gtk.key().as_bytes(), &GTK);
+    assert_eq!(keys.gtk.tx(), GtkTx::ReceiveOnly);
+    assert_eq!(
+        keys.igtk.unwrap().key_id(),
+        oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four
+    );
 
     // Variants of the recorded KDE exercise every two-bit wire ID. Only
     // the KeyID field changes; these are derived cases, not extra captures.
     for raw_id in 0..=3 {
-        let mut changed = std::vec::Vec::from(plain.as_bytes());
+        let mut changed = std::vec::Vec::from(plain.as_slice());
         changed[28] = raw_id;
-        let keys = parse_gtk_key_data(&changed, &RSN_IE, &[], true).unwrap();
+        let keys = parse_gtk_key_data(&changed, &RSN_IE, &[], BIP).unwrap();
         let install = crate::keys::RsnKeyInstall::group(
             crate::RsnInterface::Station,
             &keys.gtk,
@@ -94,7 +100,7 @@ fn recorded_message3_authenticates_and_retains_its_gtk_wire_id() {
             install.kind(),
             crate::keys::RsnKeyKind::Group {
                 key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(raw_id).unwrap(),
-                transmit: false,
+                tx: GtkTx::ReceiveOnly,
             }
         );
         assert_eq!(install.key().as_bytes(), &GTK);

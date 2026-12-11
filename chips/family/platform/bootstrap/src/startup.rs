@@ -9,7 +9,7 @@ use oer_chips_family_boot::{
 use oer_chips_family_drivers_system_timer::LatchStuck;
 use oer_chips_family_platform_layout::Layout;
 use oer_chips_family_platform_port::EarlyText;
-use oer_portable_time::Clock;
+use oer_portable_clock::Clock;
 
 /// CPU settings expressed in the register value types of one chip binding.
 pub type CpuConfiguration<B> = clock::CpuClockProfile<
@@ -28,6 +28,8 @@ pub trait BootProfile: Sized {
     type Monotonic: Clock;
     type Soc: cores::Registers + access_control::Registers + entropy::Registers;
     type Brownout;
+    /// How the brownout threshold's write ends when it does not.
+    type BrownoutFault;
     type LpFast: drivers::clock::LpFastRegisters;
     type Clock: clock::CpuClockRegisters
         + clock::ClockUpdate
@@ -78,7 +80,7 @@ pub trait BootProfile: Sized {
     fn brownout(
         owner: &mut Self::Brownout,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), drivers::brownout::BrownoutFailure>;
+    ) -> Result<(), drivers::brownout::BrownoutFailure<Self::BrownoutFault>>;
     /// Consume the successful affine witness through the HAL loan primitive.
     fn loan_psram(mapped: psram::MappedPsram<Self::Psram>) -> &'static mut [u8];
 }
@@ -271,7 +273,7 @@ impl flash::XipWindow for Reference<'_> {
     fn word(&self, index: usize) -> Result<u32, flash::FlashFailure> {
         self.0
             .get(index)
-            .map(oer_portable_memory::read_volatile)
+            .map(oer_portable_mmio::read_volatile)
             .ok_or(flash::FlashFailure::XipOutside {
                 index,
                 words: self.0.len(),

@@ -5,30 +5,30 @@
 //! operations that realize each action. It does not own PAC capabilities,
 //! register identities, polling policy, or runtime/protocol state.
 
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_hal::{
     radio::ieee80211::channel::RadioChannelHal, system::owner::SharedPhyAccess,
 };
 
 /// Gate the calibration region around `phy_rf_init` and `phy_bb_init`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn set_phy_register_calibration_clock(
     registers: &mut impl SharedPhyAccess,
     enabled: bool,
 ) {
-    registers.set_phy_calibration_clock(enabled);
+    if enabled {
+        registers.enable_phy_calibration_clock();
+    } else {
+        registers.disable_phy_calibration_clock();
+    }
 }
 
 /// Complete rev0 ROM `phy_bb_agc_reg_update`, size `0xa6`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_bb_agc_register_update(registers: &mut impl SharedPhyAccess) {
     oer_chips_esp32s31_hal::radio::phy::agc::update_baseband_registers(registers);
 }
 
 /// Complete rev0 ROM `phy_enable_agc`, size `0x28`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn enable_phy_agc(registers: &mut impl SharedPhyAccess) {
-    oer_chips_esp32s31_hal::radio::phy::agc::set_enabled(registers, true);
+    oer_chips_esp32s31_hal::radio::phy::agc::enable(registers);
 }
 
 /// Select the exact AGC state used by `phy_chip_set_chan`.
@@ -37,20 +37,25 @@ pub(crate) fn enable_phy_agc(registers: &mut impl SharedPhyAccess) {
 /// field in the shared AGC/antenna control word.
 /// Re-enabling uses the already recovered three-write `phy_enable_agc`
 /// sequence. Both branches are finite and touch no software state.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn set_phy_channel_agc(registers: &mut impl SharedPhyAccess, enabled: bool) {
-    oer_chips_esp32s31_hal::radio::phy::agc::set_enabled(registers, enabled);
+    if enabled {
+        oer_chips_esp32s31_hal::radio::phy::agc::enable(registers);
+    } else {
+        oer_chips_esp32s31_hal::radio::phy::agc::disable(registers);
+    }
 }
 
 /// Complete both branches of rev0 ROM `phy_rx_11b_opt`, size `0xc4`.
-#[cfg(target_arch = "riscv32")]
 fn configure_phy_rx_11b_optimization(registers: &mut impl SharedPhyAccess, enabled: bool) {
-    oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_11b_optimization(registers, enabled);
+    if enabled {
+        oer_chips_esp32s31_hal::radio::phy::agc::enable_rx_11b_optimization(registers);
+    } else {
+        oer_chips_esp32s31_hal::radio::phy::agc::disable_rx_11b_optimization(registers);
+    }
 }
 
 /// Complete rev0 ROM `phy_reg_init` at `0x2f82_3ef8`, size `0x52`, with
 /// every direct and tail child reproduced by source-owned safe HAL leaves.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_registers(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess,
     parameters: crate::calibration::baseband::PhyRegisterInitParameters,
@@ -81,7 +86,6 @@ pub(crate) fn configure_phy_registers(
 /// mutation. This leaf
 /// then publishes exactly 79 gain entries and runs the already complete
 /// register-init, AGC-update and AGC-enable suffix.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_rx_table(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess,
     parameters: crate::calibration::baseband::PhyRxTableInitParameters,
@@ -107,7 +111,6 @@ pub(crate) fn configure_phy_rx_table(
 pub(crate) type TxGainEntry = crate::ordinal::Ordinal<32>;
 
 /// The seed row of a baseband gain, a row of [`tx_gain_seed_rows`].
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) const fn tx_baseband_gain_row(gain: u16) -> crate::ordinal::Ordinal<5> {
     let row = match gain {
         0x0080 => crate::ordinal::Ordinal::position(1),
@@ -122,12 +125,10 @@ pub(crate) const fn tx_baseband_gain_row(gain: u16) -> crate::ordinal::Ordinal<5
     }
 }
 
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) const fn packed_halfword(words: &[u32; 16], entry: TxGainEntry) -> u16 {
     (entry.coarse::<16>().at(words) >> ((entry.get() & 1) * 16)) as u16
 }
 
-#[cfg(any(target_arch = "riscv32", test))]
 const fn packed_byte(words: &[u32; 8], entry: TxGainEntry) -> u8 {
     (entry.coarse::<8>().at(words) >> ((entry.get() & 3) * 8)) as u8
 }
@@ -139,7 +140,6 @@ const fn halves(word: u32) -> [u16; 2] {
 
 /// The four seed halfwords of each baseband gain: the image's seed, then the
 /// start of its 32-bit output.
-#[cfg(any(target_arch = "riscv32", test))]
 const fn tx_gain_seed_rows(image: &crate::channel::PhyWifiTxGainImage) -> [[u16; 4]; 5] {
     let [a, b, c, d, e, f] = image.seed;
     let [g, h, i, j, ..] = image.output_32;
@@ -159,7 +159,6 @@ const fn quartet(first: u32, second: u32) -> [u16; 4] {
 }
 
 /// The seed row of a Bluetooth gain.
-#[cfg(target_arch = "riscv32")]
 const fn bluetooth_tx_gain_seed(
     image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,
     gain: crate::calibration::bluetooth::PhyBluetoothBasebandGain,
@@ -175,15 +174,14 @@ const fn bluetooth_tx_gain_seed(
 
 /// Apply the complete direct-register prefix/suffix of ROM
 /// `phy_set_rx_gain_cal_dc`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_rx_gain_dc_registers(
     registers: &mut impl SharedPhyAccess,
-    enabled: bool,
+    calibration: oer_chips_esp32s31_hal::types::PhyRxGainDcCalibration,
 ) {
-    if enabled {
-        registers.set_phy_calibration_clock(true);
+    if calibration == oer_chips_esp32s31_hal::types::PhyRxGainDcCalibration::Enabled {
+        registers.enable_phy_calibration_clock();
     }
-    registers.set_rx_gain_dc_calibration(enabled);
+    registers.set_rx_gain_dc_calibration(calibration);
 }
 
 /// Program the complete crystal-duty calibration tone without `g_phyFuns`.
@@ -199,14 +197,13 @@ pub(crate) fn configure_phy_rx_gain_dc_registers(
 /// `(0, 0x80, 0x28, 0, 0, 0)`. Every fresh volatile read and intermediate
 /// write is retained because the registers are hardware state. There is no
 /// callback, loop, wait, allocation, or software-global access.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_calibration_tone(
     registers: &mut impl SharedPhyAccess,
     enabled: bool,
     selector: u8,
     step: u8,
 ) {
-    configure_phy_calibration_tone_wide(registers, enabled, selector as u16, step);
+    configure_phy_calibration_tone_wide(registers, enabled, u16::from(selector), step);
 }
 
 /// Program the enabled path of rev0 ROM `phy_start_tx_tone_step`.
@@ -214,7 +211,6 @@ pub(crate) fn configure_phy_calibration_tone(
 /// Unlike the archive's `_new` replacement below, the ROM leaf first disables
 /// the DAC scale and TX-gain compensation, and leaves both disabled while the
 /// power-control loop measures the tone.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_power_control_tone(
     registers: &mut impl SharedPhyAccess,
     selector: u16,
@@ -225,7 +221,6 @@ pub(crate) fn configure_phy_power_control_tone(
 
 /// Wide-selector form used by TX-DC calibration, whose evidenced selector is
 /// 600 and therefore cannot be represented by the older `u8` child actions.
-#[cfg(target_arch = "riscv32")]
 #[inline(always)]
 pub(crate) fn configure_phy_calibration_tone_wide(
     registers: &mut impl SharedPhyAccess,
@@ -233,32 +228,23 @@ pub(crate) fn configure_phy_calibration_tone_wide(
     selector: u16,
     step: u8,
 ) {
-    registers.configure_calibration_tone(enabled, selector, step);
+    if enabled {
+        registers.start_calibration_tone(selector, step);
+    } else {
+        registers.stop_calibration_tone(selector, step);
+    }
 }
 
 /// Enter or leave the TX-IQ coefficient calibration register mode.
 ///
 /// Reference: complete ROM `phy_rfcal_txiq` prefix and suffix. Each branch is
 /// one finite read/modify/write and owns no software state.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_txiq_correction(registers: &mut impl SharedPhyAccess, begin: bool) {
-    registers.configure_tx_iq_correction(begin);
-}
-
-/// Capture tone control into the route TX-IQ restore slot.
-#[cfg(target_arch = "riscv32")]
-pub(crate) fn prepare_phy_txiq_tone_control_restore(
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), oer_chips_esp32s31_hal::types::TxIqToneControlPrepareError> {
-    registers.prepare_txiq_tone_control_restore()
-}
-
-/// Restore and consume PAC-private tone control after TX-IQ cleanup.
-#[cfg(target_arch = "riscv32")]
-pub(crate) fn restore_phy_txiq_tone_control(
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), oer_chips_esp32s31_hal::types::TxIqToneControlRestoreError> {
-    registers.restore_txiq_tone_control()
+    if begin {
+        registers.begin_tx_iq_correction();
+    } else {
+        registers.end_tx_iq_correction();
+    }
 }
 
 /// Configure one of the two mismatch-power polarities.
@@ -267,19 +253,21 @@ pub(crate) fn restore_phy_txiq_tone_control(
 /// `phy_txiq_get_mis_pwr`; the second branch changes only bits 27:24 after
 /// the first linear-power sample. The two-microsecond intervals remain
 /// separate async actions in `phy_txiq`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_txiq_mis_power(
     registers: &mut impl SharedPhyAccess,
     first: bool,
-    polarity: bool,
+    polarity: oer_chips_esp32s31_hal::types::TxIqMismatchPolarity,
     attenuation: u8,
     selector: u16,
 ) {
-    registers.configure_txiq_mismatch_power(first, polarity, attenuation, selector);
+    if first {
+        registers.configure_txiq_mismatch_power_first(polarity, attenuation, selector);
+    } else {
+        registers.configure_txiq_mismatch_power_second(polarity);
+    }
 }
 
 /// Publish one bounded TX-IQ gain or phase coefficient.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_txiq_coefficient(
     registers: &mut impl SharedPhyAccess,
     kind: crate::tx::iq::PhyTxIqCoefficientKind,
@@ -294,7 +282,6 @@ pub(crate) fn configure_phy_txiq_coefficient(
 }
 
 /// Publish one bounded RX-IQ gain or phase coefficient.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_rxiq_coefficient(
     registers: &mut impl SharedPhyAccess,
     kind: crate::rx::iq::PhyRxIqCoefficientKind,
@@ -309,7 +296,6 @@ pub(crate) fn configure_phy_rxiq_coefficient(
 }
 
 /// Select the finite correction path at entry to ROM `phy_rfcal_rxiq`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_rxiq_calibration_mode(registers: &mut impl SharedPhyAccess) {
     registers.configure_rx_iq_calibration_mode();
 }
@@ -319,7 +305,6 @@ pub(crate) fn configure_phy_rxiq_calibration_mode(registers: &mut impl SharedPhy
 /// The complete parent action performs its masked PHY-I2C transaction first.
 /// This leaf preserves the following two fresh-read writes to the generated
 /// PAC `ADC_RATE_AND_FRONT_END_CONTROL` identity.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_adc_rate(
     registers: &mut impl SharedPhyAccess,
     rate: oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate,
@@ -333,7 +318,6 @@ pub(crate) fn configure_phy_adc_rate(
 /// seventeen MMIO writes. Calls below are deliberately unrolled and retain
 /// repeated fresh-read writes to the same register. There is no wait, delay,
 /// loop, callback, or mutable software-state access.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAccess) {
     oer_chips_esp32s31_hal::radio::phy::baseband::initialize_front_end(registers);
 }
@@ -345,21 +329,18 @@ pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAc
 /// updates and returns. In particular, this call site does not include the ROM
 /// tail-call to `phy_dac_scale_set`. There is no loop, delay, callback, or
 /// mutable software-state access.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_phy_front_end_update(registers: &mut impl SharedPhyAccess) {
     oer_chips_esp32s31_hal::radio::phy::baseband::update_front_end(registers);
 }
 
 /// Arm one PWDET tone sample before its one-microsecond minimum settle.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn arm_phy_power_detector_tone(registers: &mut impl SharedPhyAccess) {
-    registers.set_power_detector_tone_armed(true);
+    registers.set_power_detector_tone(oer_chips_esp32s31_hal::types::PhyTone::Armed);
 }
 
 /// Clear the temporary tone-arm bit selected by the vendor's `phy_param[0x1aa]`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn clear_phy_power_detector_tone_arm(registers: &mut impl SharedPhyAccess) {
-    registers.set_power_detector_tone_armed(false);
+    registers.set_power_detector_tone(oer_chips_esp32s31_hal::types::PhyTone::Disarmed);
 }
 
 /// Stop the calibration tone exactly as `phy_stop_tx_tone(1)`.
@@ -367,32 +348,34 @@ pub(crate) fn clear_phy_power_detector_tone_arm(registers: &mut impl SharedPhyAc
 /// This includes the two fresh-read `phy_dac_scale_set(1)` field writes. It
 /// is an unconditional cleanup leaf with no wait, branch, callback, or
 /// software-global access.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn stop_phy_power_detector_tone(registers: &mut impl SharedPhyAccess) {
     registers.stop_power_detector_tone();
 }
 
+/// Stop the calibration tone exactly as libphy `phy_stop_tx_tone_new`:
+/// both paths off, the DAC scale and the TX gain compensation left as
+/// they are.
+pub(crate) fn stop_phy_calibration_tone_paths(registers: &mut impl SharedPhyAccess) {
+    registers.stop_calibration_tone_paths();
+}
+
 /// Trigger one TX-DC comparator measurement using the three fresh-read writes
 /// at rev0 ROM `phy_txdc_cal+0x9c..=0xbe`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn trigger_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) {
     registers.trigger_tx_dc_measurement();
 }
 
 /// Read one TX-DC readiness sample. Repetition remains an executor decision.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_phy_tx_dc_ready_status(registers: &mut impl SharedPhyAccess) -> bool {
     registers.tx_dc_measurement_is_ready()
 }
 
 /// Preserve the two independent post-ready comparator reads from the ROM.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_phy_tx_dc_comparator_status(registers: &mut impl SharedPhyAccess) -> [bool; 2] {
     registers.sample_tx_dc_comparators()
 }
 
 /// Clear the TX-DC measurement controls as two fresh-read writes.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn clear_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) {
     registers.clear_tx_dc_measurement();
 }
@@ -416,7 +399,6 @@ pub(crate) fn clear_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess) 
 /// the PAC-owned gain-memory encoder and publisher. There is no allocation,
 /// wait, indirect call, hidden state, raw pointer, or hardware-dependent loop
 /// exit.
-#[cfg(target_arch = "riscv32")]
 trait PhyGainMemory {
     fn table_memory_base_index(&self) -> u8;
     fn program_gain_memory_entry(
@@ -425,12 +407,10 @@ trait PhyGainMemory {
     );
 }
 
-#[cfg(target_arch = "riscv32")]
 struct SharedPhyGainMemory<'registers, T: SharedPhyAccess> {
     registers: &'registers mut T,
 }
 
-#[cfg(target_arch = "riscv32")]
 impl<T: SharedPhyAccess> PhyGainMemory for SharedPhyGainMemory<'_, T> {
     fn table_memory_base_index(&self) -> u8 {
         oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(self.registers)
@@ -447,7 +427,6 @@ impl<T: SharedPhyAccess> PhyGainMemory for SharedPhyGainMemory<'_, T> {
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 impl<P> PhyGainMemory for RadioChannelHal<'_, P> {
     fn table_memory_base_index(&self) -> u8 {
         self.table_memory_base_index()
@@ -462,7 +441,6 @@ impl<P> PhyGainMemory for RadioChannelHal<'_, P> {
 }
 
 /// Encode one complete entry using the same cold/channel publication arithmetic.
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) fn tx_gain_memory_entry(
     image: &crate::channel::PhyWifiTxGainImage,
     memory_base: u8,
@@ -482,7 +460,6 @@ pub(crate) fn tx_gain_memory_entry(
     )
 }
 
-#[cfg(target_arch = "riscv32")]
 fn publish_phy_tx_gain_memory_to(
     registers: &mut impl PhyGainMemory,
     bank: bool,
@@ -497,7 +474,6 @@ fn publish_phy_tx_gain_memory_to(
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn publish_phy_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
     bank: bool,
@@ -506,7 +482,6 @@ pub(crate) fn publish_phy_tx_gain_memory(
     publish_phy_tx_gain_memory_to(&mut SharedPhyGainMemory { registers }, bank, image);
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn publish_phy_tx_gain_memory_channel<P>(
     channel: &mut RadioChannelHal<'_, P>,
     bank: bool,
@@ -519,7 +494,6 @@ pub(crate) fn publish_phy_tx_gain_memory_channel<P>(
 /// `phy_bt_get_tx_tab_new`. The common hardware encoding is identical to the
 /// Wi-Fi bank, while the table length, bank and typed input image remain
 /// explicitly Bluetooth-owned.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn publish_bluetooth_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
     image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,

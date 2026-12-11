@@ -1,114 +1,65 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
-#![deny(
-    clippy::let_underscore_must_use,
-    clippy::let_underscore_untyped,
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
+#![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![cfg_attr(
     test,
     allow(
         clippy::let_underscore_must_use,
         clippy::let_underscore_untyped,
-        clippy::arithmetic_side_effects,
-        clippy::indexing_slicing,
-        clippy::panic,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::unreachable,
-        clippy::todo,
-        clippy::unimplemented,
-        clippy::disallowed_macros,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![cfg_attr(
+    test,
+    allow(
         clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::use_debug,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
 //! The IEEE 802.11 lower-MAC radio port.
 //!
-//! The port is the contract between portable Wi-Fi MAC logic and the
-//! backend that puts frames on the air, whether a chip, a family driver or
-//! a host model. One actor owns the radio as a [`DataPort`], the shared
-//! physical owner, and runs the station lifecycle's [`PortCommand`]s and
-//! the access point's [`AccessPointCommand`]s ([`AccessPointPort`]) in its
-//! turns.
-//! One submitted operation owns its context, ticket and MPDU until its
-//! terminal. The backend executes the retry plan; a barrier waits for the
-//! current publication alone. Portable code selects rates and describes
-//! frames, while the backend numbers and publishes them. The services it
-//! performs autonomously are its [`LowerMacCapabilities::services`].
+//! The port is the boundary between a chip's port and the sans-IO cores
+//! (the installation machine, the engine), as
+//! `design/port-contract-2026-11-16.md` of the notes repository sets it:
+//! the radio's life ([`life`]: start, retune, stop, retire, release), the
+//! data path ([`data`]: aggregates as places filled and published once, a
+//! single a place a purpose, commands) and receive as a round
+//! ([`receive`]). No call returns an error of the port and the contract
+//! has no fault type; a call that needs a state takes its right, which
+//! only this crate builds, and the port's facts carry its one indication,
+//! that it needs a stop.
 //!
-//! The values that cross the port (attempts, settings, key installs,
-//! A-MPDU and beacon timing values, outcomes and the backend's service
-//! description) live beside it ([`tx`], [`control`], [`extensions`],
-//! [`contract`], [`monitor`]). Data frames go out on the two DMA arenas of
-//! [`TxArena`] ([`arena`]). Codecs, policy, vendor records and chip
-//! models live in the layers that own them.
-//!
-//! The PHY and channel values the port carries ([`Channel`], [`PhyRate`])
-//! are the portable ones of `oer-protocols-ieee80211-wire`. This package only declares
-//! the port and its values; it never waits on it.
+//! The values that cross the port (rates, frames, settings, outcomes and
+//! the backend's service description) live beside it ([`tx`],
+//! [`control`], [`extensions`], [`contract`]). The PHY and channel values
+//! it carries ([`Channel`], [`PhyRate`]) are the portable ones of
+//! `oer-protocols-ieee80211-wire`. This package only declares the port and
+//! its values; it never waits on it.
 
-mod in_flight;
-pub use in_flight::{
-    Admission, AdmissionOwners, BodyPayload, Completed, ExecutionPayload, InFlight, OwnedPayload,
-    TerminalAccess, TerminalParts, TransmitPool, TxMpdu,
-};
-
-mod issued;
-pub use issued::{IssuedSlot, IssuedSlots, SlotGrant, first_stale};
 pub mod access_point;
 pub use access_point::{
-    AccessPointCapabilities, AccessPointCommand, AccessPointCommandAnswer,
-    AccessPointCommandFailed, AccessPointCommandKind, AccessPointCommands,
-    AccessPointPairwiseIssue, AccessPointPort, AccessPointProgress, AccessPointReceive,
-    AccessPointRefusal, AccessPointServices, AccessPointSubmission, AccessPointTypes,
-    AdmittedBeacon, BEACON_ACCESS_CATEGORY, BeaconAttempt, BeaconGrant, BeaconParts,
-    BeaconPermission, BeaconPool, BeaconStamp, BeaconSubmission, BeaconTimestamp,
-    SealedBeaconParts, SupportedTsfControl, TsfControl,
+    AccessPointCapabilities, AccessPointReceive, AccessPointServices, BEACON_ACCESS_CATEGORY,
+    BeaconStamp, BeaconTimestamp, SupportedTsfControl, TsfControl,
 };
-pub mod arena;
-pub use arena::{
-    ARENA_FRAMES, Arena, ArenaCompleted, ArenaFormat, ArenaId, ArenaPublication, AttemptEnd,
-    CompletedOf, Completion, CompletionOf, FrameIndex, FrameIter, FrameMask, IntakeRefused,
-    PublishError, PublishRefused, RetainError, RetainErrorOf, Settlement, TxArena,
-};
-pub mod association;
 pub mod capabilities;
-mod command;
-pub use command::{CommandKind, CommandTypes, PairwiseIssue, PortCommand, PortCommands};
-mod data_port;
-pub use data_port::{
-    CleanupRefused, CommandFailed, CommandProgress, CommandRefusal, DataPort, Facts, Input,
-    PortAnswer, PortArena, PortCommandFailed, PortCompleted, PortRxBuffer, PortRxPull, PortSink,
-    RxPull, StartFailure, StationSubmission, StopCause, SubmitAnswer, SubmitHalt, SubmitRefusal,
-    TxFacts, Unconsumed, Unkeeping, Unkept,
-};
-mod layout;
-pub use layout::{
-    CheckedTxSource, FreshSource, LaidOut, LayoutError, LayoutRefused, MpduKind, MpduLayout,
-    MpduProtection,
-};
 pub mod control;
 pub mod extensions;
 pub mod he;
-pub use he::{He20Association, He20AssociationError, HeBssColor, StationHe};
+pub use he::{
+    BssColorScope, BssColorUse, HeAssociation, HeAssociationError, HeBssColor, StationHe,
+};
 pub mod operation;
 pub mod owner;
 pub mod regulated;
 pub mod types;
 pub use regulated::RegulatedChannel;
 pub mod rx;
-pub mod tsf;
 pub mod tx;
 
 mod management;
@@ -132,10 +83,10 @@ pub enum Ieee80211Radio {}
 pub enum ConnectionEpochKind {}
 
 /// An instant on the IEEE 802.11 lower-MAC port's clock.
-pub type Ieee80211Instant = oer_portable_time::RadioInstant<Ieee80211Radio>;
+pub type Ieee80211Instant = oer_portable_time::DomainInstant<Ieee80211Radio>;
 
 /// A span of the port's radio clock.
-pub type Ieee80211Duration = oer_portable_time::RadioDuration<Ieee80211Radio>;
+pub type Ieee80211Duration = oer_portable_time::DomainDuration<Ieee80211Radio>;
 
 /// An instant on the IEEE 802.11 lower-MAC port's clock with the generation
 /// of its relation to the monotonic clock.
@@ -143,64 +94,42 @@ pub type Ieee80211Stamp = oer_protocols_radio_port::RadioStamp<Ieee80211Radio>;
 
 /// A generation of the port's radio-clock relation to monotonic time.
 pub type Ieee80211ClockGeneration =
-    oer_protocols_radio_port::Generation<Ieee80211Instant, oer_portable_time::Instant>;
+    oer_portable_time::Generation<Ieee80211Radio, oer_portable_time::Monotonic>;
 
 /// A paired reading of the IEEE 802.11 lower-MAC port's clock and the
 /// monotonic clock.
 pub type Ieee80211ClockSample = oer_protocols_radio_port::ClockSample<Ieee80211Radio>;
 
 pub use capabilities::{
-    BandSet, HardwareServices, LowerMacCapabilities, PhyFormatSet, RateSupport, WidthSet,
+    BandSet, FormatWidths, HardwareServices, LowerMacCapabilities, PhyFormat, PhyFormatSet,
+    RateSupport, Support, Width, WidthSet,
 };
 pub use control::{ReceiveFilter, VifRole, VifRoleSet};
 pub use extensions::{
-    AmpduCapabilities, AmpduLengthTable, AmpduRateRefused, BeaconTimingCapabilities,
-    MonitorCapabilities, TSF_DRIFT_PPM, TSF_RELATION, TbttEvent, TsfArithmeticError, TsfGeneration,
-    TsfProjectionError, TsfSample, TsfVifMismatch, VifTsf,
+    AmpduCapabilities, AmpduLengthTable, AmpduRateRefused, BeaconTimingCapabilities, TSF_DRIFT_PPM,
+    TSF_RELATION, TbttEvent, TsfArithmeticError, TsfGeneration, TsfProjectionError, TsfSample,
+    TsfVifMismatch, VifTsf,
 };
-pub use oer_protocols_radio_port::{
-    ClockInfo, ClockRelation, EventsLost, Generation, GenerationSource, Poisoned, PortResult,
-    Projected, ProjectionError, RelationRate,
-};
+pub use oer_protocols_radio_port::ClockInfo;
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
-    AccessPoint, AckHeader, AmpduRate, BssColor, FrameHeader, GroupAddress, HeaderSpec,
-    Ieee80211Capabilities, InterfaceRole, LegacyPortRate, MpduLength, MpduStartSpacing,
-    NoAckHeader, PortRate, QosControl, ReceiverAddress, ResponseHeader, SizedFrame, Station,
-    StationReceive, SupportedBlockAck, SupportedChannel, SupportedEdca, SupportedFilter,
-    SupportedNoAck, SupportedPower, Tid, TxFrame,
-};
-pub mod installation;
-pub mod outstanding;
-pub use installation::{
-    ProofRefused, Recovering, Recovery, ReinstallRefused, Retired, StaleProof, StartPoll,
-    StartProof, StartRefused, Starting, StateSerial, StopUnconfirmed, Stopped,
-};
-pub use outstanding::{ACCESS_CATEGORIES, ArenaState, Outstanding, RunPhase};
-mod interface_commands;
-pub use interface_commands::{
-    ConfigurePermission, Configured, InterfaceCommandPool, InterfaceGrant, InterfacePermissions,
+    AccessPoint, AckHeader, AmpduRate, FrameHeader, HeaderSpec, Ieee80211Capabilities,
+    InterfaceRole, LegacyPortRate, MpduLength, NoAckHeader, PortRate, QosBody, QosControl,
+    ReceiverAddress, ResponseHeader, ServicePeriod, SizedFrame, Station, StationReceive,
+    StorageTooShort, SupportedBlockAck, SupportedChannel, SupportedEdca, SupportedFilter,
+    SupportedNoAck, SupportedPower,
 };
 pub use rx::{
-    AdvanceRefused, LendRefusal, LendRefused, LentRxBuffer, LinkMetric, ReceiveAccounting,
-    ReceiveOperation, RecycleRefused, RxBuffer, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata,
-    SignalMetadata,
+    Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
 };
 pub use tx::{
     AckSnr, AggregateEnd, AggregateOutcome, Air, BlockAckReport, BlockAckSnr, IndeterminateCause,
-    Protection, RateSample, SingleEnd, SingleOutcome, SingleResponse, SnrSample, TxBody,
-    TxEstimate, TxOutcome, TxPower, TxResponse, TxStatus, WithdrawCause,
+    Protection, RETRY_STAGES, RateSample, RetryPlan, RetryStage, SingleEnd, SingleOutcome,
+    SingleResponse, SnrSample, TxBody, TxEstimate, TxOutcome, TxPower, TxResponse, TxStatus,
+    WithdrawCause,
 };
 pub use types::{
-    AdmittedAttempt, AdmittedTxParts, ArbiterAuthority, ArbiterPool, Attempt, AttemptKey,
-    BufferMemoryUnavailable, CheckedPoolSource, ClassFrame, ClassSizedFrame, GateClosed,
-    GateIssuer, GateOpen, GatePool, InstalledGroup, InstalledPairwise, KeyTypes, LowerMacTerminal,
-    NETWORK_MPDU_LEN, NETWORK_MSDU_PAYLOAD, NetworkCapacity, NetworkFrames, NetworkTxBuffer,
-    PoolMpdu, PoolPreparation, PoolSource, PortBlockAckSlot, PortSingleOutcome, PortTypes,
-    PreparationError, PreparationRefused, PreparedTx, RETRY_STAGES, Removed, RemovedKey,
-    RetransmissionPlan, RetryPlan, RetryStage, ReturnedMpdu, RoleKeys, SingleCompleted,
-    TxBufferClass, TxBufferForm, TxBufferMemory, TxBufferPool, TxCompleted, TxNetworkPool,
-    TxProtection, TxSource,
+    ArbiterAuthority, ArbiterPool, GateClosed, GateIssuer, GateLent, GateOpen, GatePool,
 };
 
 #[cfg(test)]
@@ -208,17 +137,13 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
-#[allow(
+#[expect(
     missing_docs,
     reason = "preserve the carried service vocabulary's documentation coverage"
 )]
 pub mod contract;
-#[allow(
-    missing_docs,
-    reason = "preserve the carried service vocabulary's documentation coverage"
-)]
 pub mod edca;
-#[allow(
+#[expect(
     missing_docs,
     reason = "preserve the carried service vocabulary's documentation coverage"
 )]
@@ -230,11 +155,33 @@ pub use contract::{
 };
 pub use edca::{EdcaAcParameters, EdcaParameterSet};
 pub use monitor::{
-    ChannelContextId, MonitorDropReason, MonitorFrame, MonitorInjectionBindingError,
-    MonitorInjectionChannelBinding, MonitorInjectionRate, MonitorInjectionRequest,
-    MonitorPublishOutcome, MonitorSink, MonitorTapPoint,
+    ChannelContextId, MonitorFrame, MonitorInjectionBindingError, MonitorInjectionChannelBinding,
+    MonitorInjectionRate, MonitorInjectionRequest, MonitorTapPoint,
 };
 
 pub mod backend;
+pub mod data;
+pub mod life;
+pub mod receive;
 
-pub use types::NumberedKey;
+pub use data::{
+    AggregatePpdu, Agreement, AgreementCommand, AgreementEnd, AgreementHeld, AgreementSlot,
+    ArenaOutcome, Buffers, ChainKind, ChainOf, CloseGate, CommandPlace, CommandPoll, Complete,
+    DataPort, Ended, Facts, First, FramePlace, FrameSet, FreeQueue, GroupCommand, GroupEnd,
+    GroupHeld, GroupSlot, HEADROOM, HeaderLen, IdleLong, InCommand, InstalledGroup,
+    InstalledPairwise, InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights,
+    LongChain, LongChains, LongIn, LongIs, LongMarker, LongNow, LongOnAir, LongPlace, LongPpdu,
+    LongSettled, MIC_ROOM, Member, OneFrame, OneOnAir, OnePpdu, OpenLong, PairwiseCommand,
+    PairwiseEnd, PairwiseHeld, PairwiseSlot, PortSink, QUEUES, Queue, QueueIs, QueueNow,
+    QueuePlace, QueuePlaces, RadioLayout, RadioRights, ReceiveCommand, ReceiveEnd, ReceiveHeld,
+    ReceiveOff, Receiving, Second, Signal, TxFacts, TxSlot, TxSlotOf, TxSlotRefused, ValueCommand,
+    ValueEnd, ValueKind, tx_slot,
+};
+pub use life::{
+    Install, MintSeal, PortKey, PortPools, RadioPort, Retired, RetunePoll, Retuning, Running,
+    StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+};
+pub use receive::{
+    EthernetAddresses, Lendable, OutsideTheUnit, PLACES, ReceivePort, Received, Rest, Round,
+    RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
+};

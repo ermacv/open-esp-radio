@@ -16,26 +16,72 @@ pub fn adopt_mapping<B: oer_chips_family_platform_layout::handoff::AdoptsBootstr
     board.adopt(proof)
 }
 
-/// Read-only observation of the clock already driving the CPU.
-pub struct CpuRate {
-    pub fractional: bool,
-    pub integer_hz: Option<u32>,
+/// The rate of the clock driving the CPU, in hertz: nonzero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CpuHz(core::num::NonZeroU32);
+
+impl CpuHz {
+    /// A rate, or `None` for zero.
+    pub const fn new(hz: u32) -> Option<Self> {
+        match core::num::NonZeroU32::new(hz) {
+            Some(hz) => Some(Self(hz)),
+            None => None,
+        }
+    }
+
+    /// The rate in hertz.
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+/// Read-only observation of the clock already driving the CPU: an integer
+/// rate, or what makes it one no settle can be counted on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CpuRate {
+    /// An integer divider of a root of known rate.
+    Integer(CpuHz),
+    /// A clock no settle can be counted on.
+    Unsupported(UnsupportedCpuClock),
+}
+
+/// Why the CPU's clock is one no settle can be counted on: the adoption's
+/// one failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnsupportedCpuClock {
+    /// The root, or the root and its dividers, give no known rate; the
+    /// divider is then not read.
+    UnknownRate,
+    /// A root of known rate under a fractional divider.
+    FractionalDivider,
+}
+
+impl UnsupportedCpuClock {
+    /// The `reason=` word of the failure line.
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::UnknownRate => "cpu-clock-rate-unknown",
+            Self::FractionalDivider => "cpu-clock-fractional",
+        }
+    }
 }
 
 pub trait CpuClock {
-    fn sample(&self) -> CpuRate;
-    /// Publish the adopted rate for short settles; no clock register is written.
-    fn publish(self, rate_hz: Option<u32>);
+    /// Read the CPU clock once; no clock register is written.
+    fn sample(self) -> CpuRate;
 }
 
-/// Fractional or unsupported clocks continue to refuse short settles.
-pub fn adopt_cpu_clock<C: CpuClock>(clock: C) {
-    let rate = clock.sample();
-    clock.publish(if rate.fractional {
-        None
-    } else {
-        rate.integer_hz
-    });
+/// The adopted rate, the value the settle counter is made from, or why the
+/// clock is one no settle can be counted on.
+///
+/// # Errors
+/// [`UnsupportedCpuClock`] for a clock of no known rate or a fractional
+/// divider.
+pub fn adopt_cpu_clock<C: CpuClock>(clock: C) -> Result<CpuHz, UnsupportedCpuClock> {
+    match clock.sample() {
+        CpuRate::Integer(hz) => Ok(hz),
+        CpuRate::Unsupported(unsupported) => Err(unsupported),
+    }
 }
 
 /// The clock of TIMG0 T0, independent of its watchdog clock and group reset.
@@ -109,8 +155,6 @@ where
 pub trait Port: Sized {
     type CpuClock: CpuClock;
     type Console;
-    type ClockParts;
-    type Clocks;
     type CoreControl;
     type Debug;
     type Resources;
@@ -123,15 +167,14 @@ pub trait Port: Sized {
     const WATCHDOGS: WatchdogProfile;
 
     fn install_console(console: Self::Console) -> Result<(), InitError>;
-    fn adopt_clocks(parts: Self::ClockParts) -> Self::Clocks;
     fn install_core_control(core: Self::CoreControl) -> Result<(), InitError>;
     fn publish_debug_status(debug: Self::Debug) -> Result<(), InitError>;
     /// Publish the interrupt observers/configuration and assemble the remaining
     /// owners after watchdog arming. No cold-start register owner is returned.
     fn finish(
         resources: Self::Resources,
-        clocks: Self::Clocks,
         watchdogs: Watchdogs<Self::Main0, Self::Main1, Self::Rtc, Self::Super>,
+        cpu: CpuHz,
     ) -> Self::Output;
 }
 
@@ -140,7 +183,6 @@ pub trait Port: Sized {
 pub struct Owners<P: Port> {
     pub cpu_clock: P::CpuClock,
     pub console: P::Console,
-    pub clocks: P::ClockParts,
     pub core_control: P::CoreControl,
     pub debug: P::Debug,
     pub watchdogs: WatchdogParts<P::Main0, P::Main1, P::Rtc, P::Super>,
@@ -153,6 +195,8 @@ pub enum InitError {
     ConsoleInstalled,
     CoreControlInstalled,
     DebugStatusPublished,
+    /// The CPU clock is one no settle can be counted on.
+    CpuClock(UnsupportedCpuClock),
 }
 
 impl InitError {
@@ -162,6 +206,7 @@ impl InitError {
             Self::ConsoleInstalled => "console-installed",
             Self::CoreControlInstalled => "core-control-installed",
             Self::DebugStatusPublished => "debug-status-published",
+            Self::CpuClock(unsupported) => unsupported.reason(),
         }
     }
 }
@@ -173,19 +218,17 @@ pub fn initialize<P: Port>(owners: Owners<P>) -> Result<P::Output, InitError> {
     let Owners {
         cpu_clock,
         console,
-        clocks,
         core_control,
         debug,
         watchdogs,
         resources,
     } = owners;
-    adopt_cpu_clock(cpu_clock);
+    let cpu = adopt_cpu_clock(cpu_clock).map_err(InitError::CpuClock)?;
     P::install_console(console)?;
-    let clocks = P::adopt_clocks(clocks);
     P::install_core_control(core_control)?;
     P::publish_debug_status(debug)?;
     let watchdogs = arm_watchdogs(watchdogs, P::WATCHDOGS);
-    Ok(P::finish(resources, clocks, watchdogs))
+    Ok(P::finish(resources, watchdogs, cpu))
 }
 
 #[cfg(test)]

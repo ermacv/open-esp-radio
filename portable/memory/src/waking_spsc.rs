@@ -4,15 +4,15 @@
 //! producer that knows where its burst ends notifies the consumer once for
 //! it ([`WakingSpscSender::try_send_held`], [`WakingSpscSender::flush`]).
 
-use crate::{
-    AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
-    AffineSpscTrySendError,
-};
 use core::cell::Cell;
 use core::future::{Future, poll_fn};
 use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering, fence};
 use core::task::{Context, Poll};
+use oer_portable_hand_over::{
+    AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
+    AffineSpscTrySendError,
+};
 use oer_portable_waker::AtomicWaker;
 
 /// How one end of a queue waits for its peer and how the peer tells it.
@@ -359,12 +359,6 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscReceiver<'
         .await;
     }
 }
-
-mod closing;
-pub use closing::{
-    ClosingSpscClosed, ClosingSpscQueue, ClosingSpscReceiver, ClosingSpscReceptionClosed,
-    ClosingSpscSendError, ClosingSpscSendPermit, ClosingSpscSender,
-};
 
 #[cfg(test)]
 mod tests;

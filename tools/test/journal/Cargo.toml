@@ -1,0 +1,16 @@
+[package]
+name = "oer-tools-test-journal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The register journal for tests: memories behind portable/mmio's hooked placement, the record of accesses with the test's marks and labels, the device models' contract and the comparison of two runs"
+
+[dependencies]
+oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
+oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
+
+[lints]
+workspace = true

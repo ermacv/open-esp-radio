@@ -34,6 +34,62 @@ pub struct TypeFile {
     pub interrupt_pairs: Vec<InterruptPair>,
     #[serde(default)]
     pub doorbells: Vec<Doorbell>,
+    /// Value lists that fields of one meaning share, by the sources' word.
+    #[serde(default)]
+    pub dictionaries: Vec<Dictionary>,
+}
+
+/// A value list several fields of the type refer to: one meaning, stated by
+/// its sources, and one enum in the type's `dictionaries`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Dictionary {
+    pub name: String,
+    pub description: String,
+    /// The width of every field that refers to it.
+    pub width: u32,
+    pub values: Vec<Value>,
+    /// The sources that give its fields one meaning.
+    pub sources: Vec<String>,
+}
+
+/// A chip's shared definitions (`definitions` of the root): the
+/// dictionaries and flag sets that fields of several types name. A
+/// definition lives in the narrowest place that holds all its fields: a
+/// type's own file when they are all of one type.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Definitions {
+    pub schema: u32,
+    #[serde(default)]
+    pub dictionaries: Vec<Dictionary>,
+    #[serde(default)]
+    pub flags: Vec<FlagSet>,
+}
+
+/// A set of named bits: a field whose value is any union of its flags.
+/// `name` names the set, `flag` one of its members.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct FlagSet {
+    pub name: String,
+    pub flag: String,
+    pub description: String,
+    /// The width of every field that holds the set.
+    pub width: u32,
+    pub bits: Vec<Flag>,
+    pub sources: Vec<String>,
+}
+
+/// One flag of a set: its bit in the field.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Flag {
+    pub name: String,
+    pub bit: u32,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub sources: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -227,8 +283,24 @@ pub struct Field {
     pub class: FieldClass,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    /// As written: a list, or a dictionary of the type.
+    #[serde(default, rename = "values")]
+    pub declared_values: DeclaredValues,
+    /// The field's named values, the dictionary's when it refers to one.
+    #[serde(skip)]
     pub values: Vec<Value>,
+    /// The dictionary the values are, if they are one.
+    #[serde(skip)]
+    pub dictionary: Option<String>,
+    /// The dictionary is the chip's, not the type's.
+    #[serde(skip)]
+    pub chip_dictionary: bool,
+    /// The chip's flag set the field holds: `flags = "NAME"`.
+    #[serde(default, rename = "flags")]
+    pub declared_flags: Option<String>,
+    /// The flag set, resolved.
+    #[serde(skip)]
+    pub flags: Option<FlagSet>,
     #[serde(default)]
     pub write_range: Option<WriteRange>,
     #[serde(default)]
@@ -238,6 +310,71 @@ pub struct Field {
     pub value_range: Option<ValueRange>,
     #[serde(default)]
     pub pointer: Option<Pointer>,
+    /// Layout ranges (`LAYOUT.RANGE`) whose word the field's bits hold, least
+    /// significant bit at the field's bit 0: each gets a typed setter and
+    /// getter beside the field's own.
+    #[serde(default)]
+    pub carries: Vec<String>,
+    /// The field is a window of a wider quantity, whose other bits the
+    /// hardware does not take: the field gets a setter of the quantity.
+    #[serde(default)]
+    pub window: Option<Window>,
+}
+
+/// The quantity a field is a window of, as its sources state: its integer
+/// type and the bit of it at the field's bit 0. The setter
+/// `set_<field>_window` takes the quantity whole and writes its bits
+/// `from..from + width`; the hardware takes no other bit of it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Window {
+    pub quantity: Integer,
+    #[serde(default)]
+    pub from: u32,
+    pub sources: Vec<String>,
+}
+
+/// An integer type a window's quantity or a vendor's number has.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Integer {
+    U8,
+    U16,
+    U32,
+    U64,
+    I8,
+    I16,
+    I32,
+}
+
+impl Integer {
+    /// Its width in bits.
+    pub const fn width(self) -> u32 {
+        match self {
+            Self::U8 | Self::I8 => 8,
+            Self::U16 | Self::I16 => 16,
+            Self::U32 | Self::I32 => 32,
+            Self::U64 => 64,
+        }
+    }
+
+    /// Whether it is signed.
+    pub const fn signed(self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32)
+    }
+
+    /// Its Rust name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::U8 => "u8",
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::I8 => "i8",
+            Self::I16 => "i16",
+            Self::I32 => "i32",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -320,6 +457,28 @@ impl FieldClass {
                 | Self::Unknown
         )
     }
+}
+
+/// A field's `values` as written.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum DeclaredValues {
+    /// Its own list.
+    List(Vec<Value>),
+    /// A dictionary of the type: `values = { dictionary = "NAME" }`.
+    Dictionary(DictionaryReference),
+}
+
+impl Default for DeclaredValues {
+    fn default() -> Self {
+        Self::List(Vec::new())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct DictionaryReference {
+    pub dictionary: String,
 }
 
 /// A named value of a field.
@@ -447,6 +606,9 @@ pub struct RootFile {
     pub chip: String,
     #[serde(default)]
     pub hart_facts: Option<String>,
+    /// The chip's shared dictionaries and flag sets, relative to the root.
+    #[serde(default)]
+    pub definitions: Option<String>,
     pub types: Vec<String>,
     #[serde(default)]
     pub layouts: Vec<String>,

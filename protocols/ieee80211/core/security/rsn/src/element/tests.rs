@@ -1,10 +1,5 @@
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    clippy::arithmetic_side_effects,
-    clippy::unreachable
-)]
 use super::*;
+use oer_protocols_ieee80211_wire::element::ElementId;
 
 fn rsn(pairwise: u8, akm: u8, capabilities: u16) -> [u8; 22] {
     let mut ie = [0_u8; 22];
@@ -25,7 +20,12 @@ fn accepts_wpa2_psk_ccmp_and_optional_mfpc() {
     let ie = rsn(4, 2, 1 << 7);
     let validated = validate_rsn_element(&ie).unwrap();
     assert_eq!(validated.owned().as_bytes(), &ie);
-    assert_eq!(validated.capabilities(), 1 << 7);
+    assert_eq!(
+        validated.capabilities(),
+        oer_protocols_ieee80211_wire::security::rsn::RsnCapabilities::from_bytes(
+            (1_u16 << 7).to_le_bytes()
+        )
+    );
     assert_eq!(validated.akm(), Akm::Psk);
 }
 
@@ -120,22 +120,17 @@ fn reports_the_advertised_management_frame_protection() {
     assert_eq!(required.akm(), Akm::PskSha256);
     assert_eq!(
         required.management_frame_protection(),
-        ManagementFrameProtection {
-            capable: true,
-            required: true
-        }
+        ManagementProtection::Required
+    );
+    let capable = validate_rsn_element(&rsn(4, 2, 1 << 7)).unwrap();
+    assert_eq!(
+        capable.management_frame_protection(),
+        ManagementProtection::Capable
     );
     let none = validate_rsn_element(&rsn(4, 2, 0)).unwrap();
-    assert!(!none.management_frame_protection().capable);
-    assert!(
-        !none
-            .management_frame_protection()
-            .negotiated(required.management_frame_protection())
-    );
-    assert!(
-        required
-            .management_frame_protection()
-            .negotiated(required.management_frame_protection())
+    assert_eq!(
+        none.management_frame_protection(),
+        ManagementProtection::Disabled
     );
 }
 
@@ -161,11 +156,7 @@ fn accepts_only_bip_cmac_128_as_group_management_cipher() {
 #[test]
 fn a_damaged_validated_element_returns_syntax_errors_from_its_views() {
     let mut validated = validate_rsn_element(&rsn(4, 2, 0)).unwrap();
-    validated.owned = OwnedRsnIe::try_copy(&[
-        oer_protocols_ieee80211_wire::security::rsn::RSN_ELEMENT_ID,
-        0,
-    ])
-    .unwrap();
+    validated.owned = OwnedRsnIe::try_copy(&[ElementId::RSN.value(), 0]).unwrap();
     assert_eq!(
         validated.lists_akm(Akm::Psk),
         Err(RsnSyntaxError::Malformed)

@@ -5,10 +5,19 @@
 [repository layout](../../../docs/repository-layout.md) from the workspace
 manifests and sources: package names, the unsafe boundary, the sans-IO lint
 catalogue, layer roles and their dependencies, protocol isolation, and the
-HAL's atoms. Every rule has synthetic cases beside it. Dependency rules read
+HAL's atoms. Every rule has synthetic cases beside it. A rule whose cases
+are trees of files reads through the tree its caller passes, an
+`oer-tools-os-durable` `FileSystem`: the checkout through `Host`, a synthetic
+tree through `Memory`, so no case writes a file. Dependency rules read
 normal dependencies, including optional, target-specific, aliased and
 inherited entries; development dependencies are outside them, and build
 dependencies count only where a rule says so.
+
+The committed S31 register model is a subject too: it loads and its policy
+loads over it (`esp32s31_register_model`), and its committed outputs, the
+PAC and the DMA-window fragment, are what the generator renders from it now
+(`committed_register_outputs`, which runs the pinned `rustfmt` over memory
+files).
 
 ## Roles
 
@@ -23,30 +32,83 @@ other `portable/` support, firmware images and tools.
 
 | Role | Packages | Direct normal dependencies allowed |
 | --- | --- | --- |
-| `Facts` | `espressif/{facts,efuse,ieee802154-mac-values}`, `esp32s31/knowledge` | facts, portable, shared vocabulary, wire |
+| `Facts` | `espressif/{facts,efuse}`, `esp32s31/knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | `esp32s31/pac` | facts, portable, hardware access |
-| `Hal` | `esp32s31/hal` | PAC, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access |
-| `HardwareDriver` | `espressif/{analog,boot,coex,ieee802154-engine,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
-| `ChipAdapter` | `esp32s31/{bluetooth/driver,ieee80211/driver,ieee802154/driver}` | as a hardware driver, and chip adapters and service clients |
+| `Hal` | `esp32s31/hal` | PAC, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
+| `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
+| `ChipAdapter` | `esp32s31/radio/ieee80211/port` | as a hardware driver, and chip adapters |
 | `CoreSidePolicy` | `espressif/ieee80211-policy` | wire, port, cipher, cores, facts, observation contracts, portable, shared vocabulary |
-| `ServiceClient` | `esp32s31/radio/client` | as a hardware driver |
-| `Service` | `esp32s31/radio/system` | as a hardware driver, and service clients |
 | `PlatformContract` | `espressif/{interrupt-table,platform-port,platform-layout}` | platform contracts, facts, portable, hardware access |
 | `Platform` | `espressif/{executor,platform-bootstrap,platform-runtime}`, `esp32s31/{board,layout}` | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |
-| `Composition` | `esp32s31/compose` | every chip role but PAC, composition and facade, every protocol role, portable, Embassy adapters, hardware access; no HIL |
-| `Facade` | `esp32s31/wifi` | as a composition, and the composition |
+| `Composition` | `esp32s31/platform/runtime` | every chip role but PAC and composition, every protocol role, portable, Embassy adapters, hardware access; no HIL |
 | `ObservationContract` | `protocols/*/instrumentation` | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilBinding` | Wi-Fi, network, Bluetooth, conformance, PHY probe and radio-health dictionaries | HIL protocol and agent, facades, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/time{,-virtual}` |
+| `HilBinding` | `hil/services/{aes,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes' and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
 
+| `TestSupport` | `tools/test/journal` | portable, hardware access |
+
 Roles outside this table keep their own rules. The backend rule holds for
-facts, PAC, HAL, drivers, adapters, service and client, platform, platform
-contracts, observation contracts and protocol models: no normal path, direct
-or transitive, reaches a protocol core, runtime or core-side policy. Only
-`Composition` and `Facade` assemble runtimes with backends. The radio
-service reaches no chip adapter by any path.
+facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
+contracts and protocol models: no normal path, direct or transitive, reaches a
+protocol core, runtime or core-side policy. Only `Composition` assembles
+runtimes with backends.
+
+`portable/settle`, the one busy-wait a driver may make, is hardware code's: the
+chip's HAL, drivers and radio crates, the family's drivers and radio crates, the probes and
+`portable/time-virtual` may depend on it, and so may a host tool (role `Tool`),
+which lends a settle counter to the hardware code it runs on the host
+(`tools/analysis/vendor-run`) and reaches no image; no other package does, a
+protocol package among them.
+
+`a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`: no
+package for which `must_not_wait` holds (below) has a normal or build
+dependency on `oer-portable-clock`, the monotonic clock and timer ports, or
+on `oer-portable-settle`; it takes time as values from `oer-portable-time`.
+The strict codecs may take those values and nothing else beyond their lists,
+and the IEEE 802.11 wire reaches the ports of time by no path.
+
+## Test support
+
+`TestSupport` is the role of a host library that a product package builds
+only for tests: the register journal's record, memories and comparison
+(`tools/test/journal`). `test_support_is_reached_only_by_tests` reads every
+member's manifest:
+
+- only the HAL and the host tools have a normal edge to a `TestSupport`
+  package. The HAL's edge is optional, and only the HAL's own
+  `test-support` feature names it, as `dep:`; no other feature names it, so
+  no implicit feature enables it. A host tool reaches no image and takes
+  the edge plainly (`tools/analysis/vendor-run`, which runs our procedure
+  and the vendor's over the HAL's models);
+- outside the host tools (role `Tool`) and the test-support packages
+  (role `TestSupport`), a dependency's `test-support` feature is enabled
+  only by a dev-dependency or by the package's own `test-support` feature:
+  no normal or build dependency entry, inherited ones included, takes it,
+  no other feature enables it, and no `default` contains `test-support`.
+  Both kinds are built for the host alone; the tools that take a
+  dependency's `test-support` are `tools/registers/model-rendered` (a
+  build-dependency) and `tools/analysis/vendor-run` (the HAL's and
+  `portable/mmio`'s), and `tools/test/journal` takes `portable/mmio`'s,
+  the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
+  passes over the host tools for the same reason.
+
+`no_product_package_reaches_a_host_tool`: a package whose role is not
+`Tool` has no normal dependency on one of role `Tool` (`tools/*` and
+`hil/scenarios/*`), so what a host tool takes reaches no product package;
+`the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools`
+holds the refused edges (from a chip package, a portable package, test
+support and an example) and the accepted ones (between tools).
+
+So no image and no library build of a product package reaches test
+support. `a_test_support_edge_or_feature_outside_tests_is_refused` holds
+the refused manifests: a required edge, an edge from another package, an
+edge another feature names, a dependency taken with `test-support` (direct,
+target-specific and inherited), a feature that enables a dependency's
+`test-support`, and a `default` that contains it; and the same dependency entry
+accepted from a tool and from a test-support package but refused from a
+product package, a plain edge to test support among them.
 
 ## Deviation lists
 
@@ -73,12 +135,9 @@ is gone both fail, so every list only shrinks:
 - the rules' lists, each counted by file (or by variant) over production
   code, each entry with what removes it, which a package that removes one
   corrects (`t8c_print`, ignored, prints them from the tree):
-  - `CLAIMS`: places claimed at run time in the entry and the facade
+  - `CLAIMS`: places claimed at run time in the entry
     (`try_take`, `try_init`, `try_uninit`, an option's `take()` answered by
     a refusal);
-  - `VIOLATION_VARIANTS`: the variants of `ActorViolation`,
-    `LifecycleViolation` and `ApContract`, each with the sites that make or
-    match it;
   - `ERROR_STATES`: error types with a variant that names the caller's
     state (`Already…`, `Not…` of a state, `Running`, `Stopped`, `Closed`,
     `Open`, `Active`);
@@ -87,21 +146,58 @@ is gone both fail, so every list only shrinks:
     variants;
   - `DROPPED_RESULTS`: a statement `.ok();`, an `unwrap_or_default()`, an
     `unwrap_or_else(|_| …)`;
+  - `NAMED_DISCARDS`: a value bound to one name that begins with `_`
+    (`let _name = …;`), unless its initializer ends in `?`. An entry is a
+    file and a name with their count, so a rename is a new entry. A binding
+    that is correct says what it holds;
   - `KEPT_OUT`: `ManuallyDrop`, `mem::forget`, `Box::leak`, and names
     `Poison…`, `Quarantin…`, `ResetRequired…`, `Unfinished…`;
   - `COMPATIBILITY`: `#[serde(default)]`, `#[serde(alias)]`,
     `#[deprecated]`, a renamed re-export `pub use … as …`;
-  - `RAW_REGISTERS`: calls of the PAC's raw conversions and word accessors
-    outside the PAC (`from_bits`, `.bits()`, `set_bits_…`, `with_bits_…`,
-    `read_word_…`, `modify_word_…`, `write_word_…`) in the HAL, the radio
-    crates and the platform;
+  - `RAW_REGISTERS`: calls of the PAC's raw conversions outside the PAC
+    (`from_bits`, `.bits()`) in the HAL, the radio crates and the platform.
+    An accessor of a register or field the model names `WORD_…_OPAQUE` or
+    `BITS_…_OPAQUE` is a typed one, not counted: the model lists its opaque
+    names itself;
   - `RAW_BYTES`: byte conversions (`from_le_bytes`, `from_be_bytes`,
     `to_le_bytes`, `to_be_bytes`) and indexing of bytes by name in the
-    protocol packages, the `wire` crates among them. It misses an index of a
-    slice of bytes named otherwise.
+    protocol packages, the `wire` crates among them. A lifetime of such a
+    name (`&'frame [u8]`) is a type, not an index, and is skipped. It misses
+    an index of a slice of bytes named otherwise.
 
-- `EXTERNAL_ASYNC_CRATES`: the direct normal `embassy-sync` edge of the
-  HIL agent.
+- A state is a sum (`CLAUDE.md`). Clippy's `struct_excessive_bools` and
+  `fn_params_excessive_bools` are errors in the whole workspace, at the
+  root's `max-struct-bools = 1` and `max-fn-params-bools = 0`; the tools
+  (`tools/`) read `tools/clippy.toml`, whose thresholds never fire (255).
+  The packages outside the Wi-Fi path not yet clean, by the list
+  `DEFERRED_BOOL_LINTS`, each with its two counts (a record) and what
+  cleans it, expect the lints at their crate root with that step as the
+  reason; the list only shrinks, each package emptied by the step of the
+  plan that writes its code last.
+  The PAC alone, whose generated setters take a bit's value as a `bool`,
+  expects `fn_params_excessive_bools` at its crate root for good; no other
+  package has a `bool` parameter. `SILENCED` counts each expectation.
+  The Wi-Fi path (`protocols/ieee80211`, every path holding
+  `radio/ieee80211`, `oer` and the entries) is never deferred
+  (`every_deferred_package_is_a_package_outside_the_wifi_path_and_the_tools`).
+  `every_clippy_config_holds_the_rules_thresholds` holds the configuration
+  every package reads to its kind, and
+  `no_source_allows_or_expects_a_bool_lint` refuses any `allow` of the two,
+  and any `expect` but those crate-root ones
+  (`may_expect_a_bool_lint`), in production and in tests. Over the protocols, the
+  Wi-Fi radio crates, the applications' entries and `oer`, lists that only
+  shrink keep what no lint sees:
+  - `HIDDEN_FLAGS`: an enum variant's fields, or a struct's, whose types
+    mention `bool` without being it (`Option<bool>`, `Cell<bool>`,
+    `[bool; N]`, a tuple), two or more, by `file::Struct` or
+    `file::Enum::Variant` with their number;
+  - `HIDDEN_BOOL_PARAMETERS`: a parameter whose type mentions `bool`
+    without being it, by `file::function` with their number;
+  - `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
+    inserts into, assigns or borrows `&mut` (`file::Struct.field`, the
+    field found by its name in the crate).
+
+- `EXTERNAL_ASYNC_CRATES`: empty.
 
 ## IEEE 802.11 foreign dependencies
 
@@ -122,16 +218,31 @@ are outside this rule; it does not inspect third-party dependency closures.
 | Package | Allowed home or role |
 | --- | --- |
 | `embassy-futures` | All except wire, cipher, core, core-side policy, facts, PAC and HAL |
-| `embassy-sync` | Development only, with the exact normal-edge deviations above |
+| `embassy-sync` | None |
 | `embassy-time` | `portable/embassy/time`, `oer` (the executors' clock) |
 | `embassy-time-driver` | `chips/family/platform/executor` |
 | `trouble-host` | `portable/embassy/trouble`, `firmware/*` |
-| `bt-hci` | `protocols/bluetooth/hci`, `portable/embassy/trouble`, `tools/*` |
+| `bt-hci` | None |
 
 `protocols_never_use_the_bt_hci_async_controller` scans Rust tokens in all
 protocol sources, including tests, for `bt_hci::controller` paths and grouped
 imports. Comments and strings do not count. This is a lexical check, not Rust
 name resolution.
+
+## Declared dependencies
+
+`tests/declared_dependencies.rs` reads each package under `tools/` and fails
+on a dependency its sources of that kind never name: a normal one by the
+production modules of the library and the binaries (items under `cfg(test)`
+and `cfg(all(test, ...))`, and the files they load, are test code), a
+development one by `tests/`, `benches/`, `examples/` or the test code of
+`src/`, a build one by the build script. A crate is named by its library
+name (`LIBRARY_NAMES` holds the registry packages whose library is not
+their name with `-` as `_`) or a renamed dependency by its new name, at the
+start of a path, after `use` or in `extern crate`, attributes included;
+comments and strings name nothing. No entry is excepted. The scan is
+lexical: a local module that shares a crate's name hides the crate, and
+`include!` is not followed.
 
 ## Terminal-site registry
 
@@ -173,9 +284,7 @@ observation and intact code/data. It proves no radio event ordering.
 
 Reset owners are admitted explicitly: HAL, chip composition, staged runtime,
 staged bootstrap, executor, the application entry (`oer`, on the
-image's behalf) and the image containing the site. The family
-IEEE 802.15.4 engine's typed reasons belong to PHY HIL's terminal policy;
-their declaration grants the engine no reset dependency. An ordinary driver
+image's behalf) and the image containing the site. An ordinary driver
 or sans-IO source cannot gain an owner merely by adding a registry entry.
 
 The scan starts at library/binary roots below `chips/`, `firmware/`,
@@ -199,8 +308,8 @@ Site kinds cover:
   needs a reason and must still exist.
 - `reset-trigger`: HAL system-reset requests and the typed PAC reset strobe
   used by HAL and the isolated facts image.
-- `retained-reason`, `retained-code`, `retained-slot`: runtime, PHY,
-  IEEE 802.15.4 and HIL reason catalogues, numeric decoder arms (including
+- `retained-reason`, `retained-code`, `retained-slot`: runtime, PHY
+  and HIL reason catalogues, numeric decoder arms (including
   payload subcodes), retained slots and the facts image's `.noinit` slot.
 - `terminal-binding`, `panic-handler`: image entry, exception and PHY
   reporter bindings, plus panic handlers in source and macro definitions.

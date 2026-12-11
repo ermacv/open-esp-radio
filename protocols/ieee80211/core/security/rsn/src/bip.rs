@@ -10,26 +10,19 @@
 //! reception), 9.4.2.54 (Management MIC element, six-octet IPN).
 //!
 //! Received frames reach [`BipReceiver::verify`]; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
-use crate::frames::{RSN_IGTK_LEN, RSN_IPN_LEN, RsnIgtk};
-use oer_portable_crypto::block::{Aes128Engine, BlockError};
+use crate::frames::{Igtk, RSN_IPN_LEN, RsnIgtk};
+use oer_portable_crypto::block::Aes128Engine;
 use oer_protocols_ieee80211_core_security_cipher::bip::{
     self, BipError, BipFrame, BipProtectError,
 };
 use oer_protocols_ieee80211_core_upper_mac::packet_number::{PacketNumber48, PacketNumberFrontier};
+use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// A six-octet BIP IPN. This value cannot be used as a CCMP PN.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BipPacketNumber(u64);
+pub struct BipPacketNumber(oer_portable_wire::U64<48>);
 
 impl BipPacketNumber {
     pub const fn from_bytes(bytes: [u8; RSN_IPN_LEN]) -> Self {
@@ -43,16 +36,18 @@ impl BipPacketNumber {
 
 impl PacketNumber48 for BipPacketNumber {
     fn checked_add(self, distance: u64) -> Option<Self> {
-        let next = self.0.checked_add(distance)?;
-        (next <= oer_protocols_ieee80211_wire::bip::IPN_MAX).then_some(Self(next))
+        let next = self.0.get().checked_add(distance)?;
+        oer_portable_wire::U64::new(next).map(Self)
     }
 }
 
 /// The receive state of one IGTK: its key and the last accepted IPN.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct BipReceiver {
-    key_id: u8,
-    key: [u8; RSN_IGTK_LEN],
+    /// Public: only the key material needs erasure.
+    #[zeroize(skip)]
+    key_id: IgtkKeyId,
+    key: Igtk,
     /// IPNs are public; only the key material needs erasure.
     #[zeroize(skip)]
     replay: PacketNumberFrontier<BipPacketNumber>,
@@ -63,12 +58,12 @@ impl BipReceiver {
     pub fn new(igtk: &RsnIgtk) -> Self {
         Self {
             key_id: igtk.key_id(),
-            key: *igtk.key(),
+            key: igtk.key().second_owner(),
             replay: PacketNumberFrontier::new(BipPacketNumber::from_bytes(igtk.packet_number())),
         }
     }
 
-    pub const fn key_id(&self) -> u8 {
+    pub const fn key_id(&self) -> IgtkKeyId {
         self.key_id
     }
 
@@ -77,7 +72,7 @@ impl BipReceiver {
     /// key never reopens packet numbers already accepted.
     pub fn rekey(&mut self, igtk: &RsnIgtk) {
         let delivered = BipPacketNumber::from_bytes(igtk.packet_number());
-        if igtk.key_id() == self.key_id && *igtk.key() == self.key {
+        if igtk.key_id() == self.key_id && igtk.key().same_as(&self.key) {
             if let Ok(candidate) = self.replay.prepare(delivered) {
                 candidate.commit();
             }
@@ -93,7 +88,7 @@ impl BipReceiver {
         &mut self,
         engine: &mut E,
         frame: &[u8],
-    ) -> Result<(), BipReceiveError> {
+    ) -> Result<(), BipReceiveError<E::Stop>> {
         let frame = BipFrame::parse(frame, self.key_id)?;
         // BipFrame::parse decodes exactly six octets, so this is already bounded.
         let received = BipPacketNumber(frame.packet_number());
@@ -101,7 +96,7 @@ impl BipReceiver {
             .replay
             .prepare(received)
             .map_err(|_| BipReceiveError::Replay)?;
-        frame.verify(engine, &self.key)?;
+        frame.verify(engine, self.key.aes_key())?;
         candidate.commit();
         Ok(())
     }
@@ -109,23 +104,25 @@ impl BipReceiver {
 
 /// Why a received group-addressed management frame is refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BipReceiveError {
+pub enum BipReceiveError<S> {
     /// The frame failed BIP.
-    Frame(BipError),
+    Frame(BipError<S>),
     /// The IPN does not exceed the last accepted one.
     Replay,
 }
 
-impl From<BipError> for BipReceiveError {
-    fn from(error: BipError) -> Self {
+impl<S> From<BipError<S>> for BipReceiveError<S> {
+    fn from(error: BipError<S>) -> Self {
         Self::Frame(error)
     }
 }
 
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct BipTransmitter {
-    key_id: u8,
-    key: [u8; RSN_IGTK_LEN],
+    /// Public: only the key material needs erasure.
+    #[zeroize(skip)]
+    key_id: IgtkKeyId,
+    key: Igtk,
     /// The last successfully protected IPN, kept in its bounded domain.
     #[zeroize(skip)]
     packet_numbers: PacketNumberFrontier<BipPacketNumber>,
@@ -133,14 +130,14 @@ pub struct BipTransmitter {
 
 /// Why a group-addressed management frame could not be protected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BipTransmitError {
+pub enum BipTransmitError<S> {
     /// No larger 48-bit IPN remains; replace the IGTK before sending again.
     Exhausted,
     /// The supplied length or output capacity cannot hold the frame and MMIE.
     InvalidFrame,
     /// The AES engine refused the key or a block. The frame's first `length`
     /// bytes are unchanged; the bytes after them are not a valid MMIE.
-    Engine(BlockError),
+    Engine(S),
 }
 
 impl BipTransmitter {
@@ -149,7 +146,7 @@ impl BipTransmitter {
     pub fn new(igtk: &RsnIgtk) -> Self {
         Self {
             key_id: igtk.key_id(),
-            key: *igtk.key(),
+            key: igtk.key().second_owner(),
             packet_numbers: PacketNumberFrontier::new(BipPacketNumber::from_bytes(
                 igtk.packet_number(),
             )),
@@ -168,7 +165,7 @@ impl BipTransmitter {
         engine: &mut E,
         frame: &mut [u8],
         length: usize,
-    ) -> Result<usize, BipTransmitError> {
+    ) -> Result<usize, BipTransmitError<E::Stop>> {
         let candidate = self
             .packet_numbers
             .prepare_next(core::num::NonZeroU8::MIN)
@@ -176,7 +173,7 @@ impl BipTransmitter {
         let protected = bip::protect(
             engine,
             self.key_id,
-            &self.key,
+            self.key.aes_key(),
             candidate.packet_number().0,
             frame,
             length,

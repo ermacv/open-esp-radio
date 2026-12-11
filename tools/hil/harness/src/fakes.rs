@@ -1,21 +1,19 @@
 //! Stand doubles for the harness's tests: devices behind real links and a
-//! board whose first reset restarts its device.
+//! board whose first reset restarts its device. Each link runs on virtual
+//! time, which a device moves to a wait's deadline when it answers nothing
+//! (`Device::unanswered`): the harness's own waits, at their production
+//! values, end there.
 
-use std::{cell::Cell, thread, time::Duration};
+use std::{cell::Cell, thread};
 
 use oer_protocols_hil_protocol::base::{GetHello, Hello, RejectReason, Rejected};
 use oer_tools_hil_link::{Link, test_support::Device};
 use oer_tools_lab_model::rom::{RecoveryStep, Rung};
 
-use crate::finish::{Board, Waits};
+use crate::finish::Board;
 
 pub(crate) const IMAGE: u32 = 0x5eed_0002;
 pub(crate) const ROM_LINE: &str = "rst:0x17 (CHIP_USB_UART_RESET),boot:0x5f (SPI_FAST_FLASH_BOOT)";
-pub(crate) const WAITS: Waits = Waits {
-    probe: Duration::from_millis(200),
-};
-/// How long a test waits for a boot's Hello.
-pub(crate) const HELLO: Duration = Duration::from_millis(400);
 
 pub(crate) fn hello() -> Hello {
     Hello {
@@ -38,18 +36,24 @@ pub(crate) enum Behavior {
 /// A device on its own thread behind the returned link.
 pub(crate) fn device(boot_id: u64, behavior: Behavior) -> Link {
     let (mut device, link) = Device::new(boot_id);
-    if !matches!(behavior, Behavior::Silent) {
+    if matches!(behavior, Behavior::Silent) {
+        // The link waits for a Hello that never comes.
+        device.unanswered();
+    } else {
         device.send(0, hello());
     }
     thread::spawn(move || answer(device, behavior));
     link
 }
 
-/// Serve `device` as `behavior` says until the host closes.
+/// Serve `device` as `behavior` says until the host closes: every request
+/// it does not answer is unanswered.
 pub(crate) fn answer(mut device: Device, behavior: Behavior) {
     while let Some(request) = device.request() {
         if matches!(behavior, Behavior::Answers) && request.decode::<GetHello>().is_some() {
             device.send(request.request_id, hello());
+        } else {
+            device.unanswered();
         }
     }
 }
@@ -73,25 +77,30 @@ pub(crate) struct FakeBoard {
     /// Links the board opens next on which the running image's Hello is
     /// lost: the device shows its boot by another frame and answers nothing.
     pub hellos_lost: Cell<usize>,
-    /// How a device behaves on a link the board opens while its image runs.
+    /// Links the board opens next whose line closes at once: the old
+    /// console of a device that left USB to enumerate again.
+    pub closing_links: Cell<usize>,
+    /// Connections the board refuses next: the device is away from USB.
+    pub absent: Cell<usize>,
+    /// How a device behaves on a link the board opens while its image runs,
+    /// after its Hello.
     pub serve: fn(Device),
-    /// The router operations the cases ran, and how the router answers.
-    pub routed: std::cell::RefCell<Vec<oer_tools_lab_client::protocol::RouterOperation>>,
-    pub router:
-        fn(&oer_tools_lab_client::protocol::RouterOperation) -> Result<serde_json::Value, String>,
+    /// The Hello of the image the board runs.
+    pub hello: fn() -> Hello,
 }
 
 impl FakeBoard {
     pub(crate) fn new(steps: Vec<Step>) -> Self {
         Self {
             serve: |device| answer(device, Behavior::Answers),
+            hello,
             steps,
             image_up: Cell::new(false),
             resets: Cell::new(0),
             boots: Cell::new(100),
             hellos_lost: Cell::new(0),
-            routed: std::cell::RefCell::new(Vec::new()),
-            router: |_| Err("no router".to_owned()),
+            closing_links: Cell::new(0),
+            absent: Cell::new(0),
         }
     }
 }
@@ -113,15 +122,6 @@ impl Rung for FakeRung<'_> {
 }
 
 impl Board for FakeBoard {
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> Result<serde_json::Value, String> {
-        let answer = (self.router)(&request);
-        self.routed.borrow_mut().push(request);
-        answer
-    }
-
     fn reset(&self) -> Result<(), String> {
         let step = self.steps.first().ok_or("no rung")?;
         FakeRung(self, step)
@@ -130,6 +130,17 @@ impl Board for FakeBoard {
             .map_err(|error| error.to_string())
     }
     fn connect(&self) -> Result<Link, String> {
+        if self.absent.get() > 0 {
+            self.absent.set(self.absent.get() - 1);
+            return Err("the board is not on USB".to_owned());
+        }
+        if self.closing_links.get() > 0 {
+            self.closing_links.set(self.closing_links.get() - 1);
+            // The device end goes at once: the line closes.
+            let (device, link) = Device::new(self.boots.get());
+            drop(device);
+            return Ok(link);
+        }
         if !self.image_up.get() {
             return Ok(device(self.boots.get(), Behavior::Silent));
         }
@@ -137,10 +148,11 @@ impl Board for FakeBoard {
         if self.hellos_lost.get() > 0 {
             self.hellos_lost.set(self.hellos_lost.get() - 1);
             device.send(0, Rejected(RejectReason::Busy));
+            device.unanswered();
             thread::spawn(move || answer(device, Behavior::Mute));
             return Ok(link);
         }
-        device.send(0, hello());
+        device.send(0, (self.hello)());
         let serve = self.serve;
         thread::spawn(move || serve(device));
         Ok(link)

@@ -1,7 +1,6 @@
 use crate::analog::i2c::analog_i2c;
 
 use super::*;
-use crate::analog::i2c::Address;
 
 #[test]
 fn temperature_partition_matches_all_reviewed_boundaries() {
@@ -47,23 +46,25 @@ fn unchanged_band_completes_without_touching_i2c() {
 }
 
 #[test]
-fn hot_transition_owns_both_masked_writes_before_commit() {
+fn hot_transition_names_both_field_writes_before_commit() {
     let mut transition = PhyWifiI2cTrackingTransition::new(PhyWifiI2cTrackingParameters {
         current_temperature: 95,
         previous_band: PhyWifiI2cTrackingBand::Nominal,
     });
-    complete_write(
-        &mut transition,
-        analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0.address(),
-        0xa0,
-        0xa6,
-    );
-    complete_write(
-        &mut transition,
-        analog_i2c::txrf::wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1.address(),
-        0x40,
-        0x4f,
-    );
+    let first = analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0;
+    let second = analog_i2c::txrf::wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1;
+    for (field, value) in [(first, 6), (second, 15)] {
+        let PhyWifiI2cTrackingAction::WriteField(write) = transition.action() else {
+            panic!("a field write")
+        };
+        assert_eq!(
+            (write.address().address(), write.value()),
+            (field.address(), value)
+        );
+        transition
+            .advance(PhyWifiI2cTrackingCompletion::FieldWritten)
+            .unwrap();
+    }
     assert_eq!(
         transition.action(),
         PhyWifiI2cTrackingAction::Complete(PhyWifiI2cTrackingOutcome {
@@ -71,38 +72,8 @@ fn hot_transition_owns_both_masked_writes_before_commit() {
             changed: true,
         })
     );
-}
-
-fn complete_write(
-    transition: &mut PhyWifiI2cTrackingTransition,
-    address: Address,
-    read_value: u8,
-    written_value: u8,
-) {
     assert_eq!(
-        transition.action(),
-        PhyWifiI2cTrackingAction::MaskedWrite(oer_chips_family_drivers_regi2c::Action::Read {
-            address
-        })
+        transition.advance(PhyWifiI2cTrackingCompletion::FieldWritten),
+        Err(PhyWifiI2cTrackingTransitionError::AlreadyComplete)
     );
-    transition
-        .advance(PhyWifiI2cTrackingCompletion::MaskedWrite(
-            oer_chips_family_drivers_regi2c::Completion::Read {
-                address,
-                value: read_value,
-            },
-        ))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyWifiI2cTrackingAction::MaskedWrite(oer_chips_family_drivers_regi2c::Action::Write {
-            address,
-            value: written_value,
-        })
-    );
-    transition
-        .advance(PhyWifiI2cTrackingCompletion::MaskedWrite(
-            oer_chips_family_drivers_regi2c::Completion::Written { address },
-        ))
-        .unwrap();
 }

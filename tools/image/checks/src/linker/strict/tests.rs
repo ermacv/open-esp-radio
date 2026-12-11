@@ -131,129 +131,18 @@ fn missing_and_ambiguous_definitions_are_errors() {
 
 #[test]
 fn malformed_selection_metadata_is_not_silently_ignored() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join(PLACEMENT), "not a placement record").unwrap();
-    assert!(Placement::read(directory.path()).is_err());
-}
-
-/// Only the pinned compiler and its LLD run, each in this test's own directory.
-#[test]
-fn two_handlers_at_one_level_are_both_linked_into_sram() {
-    let directory = tempfile::tempdir().unwrap();
-    let directory = directory.path();
-    let source = directory.join("fixture.rs");
-    let object = directory.join("fixture.o");
-    std::fs::write(&source, "#![no_std]\n#[unsafe(no_mangle)]\n#[unsafe(link_section=\".text.unlikely.actual_section\")]\npub extern \"C\" fn worst_handler() -> u32 { 42 }\n#[unsafe(no_mangle)]\npub extern \"C\" fn other_handler() -> u32 { 43 }\n").unwrap();
-    let result = oer_tools_os_toolchain::command(oer_tools_os_toolchain::Tool::Rustc)
-        .unwrap()
-        .args([
-            "--edition=2024",
-            "--crate-type=lib",
-            "--emit=obj",
-            "--target",
-            "riscv32imac-unknown-none-elf",
-            "-C",
-            "panic=abort",
-        ])
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
+    let fs = oer_tools_os_durable::Memory::new();
+    let directory = Path::new("/target/image");
+    // No record is no placement.
     assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+        Placement::read(&fs, directory)
+            .unwrap()
+            .functions
+            .is_empty()
     );
-    let script = directory.join("link.x");
-    std::fs::write(&script, "ENTRY(worst_handler)\nSECTIONS { .isr.text 0x20000000 : { INCLUDE strict-text.x } .text 0x50000000 : { *(.text .text.*) } }\n").unwrap();
-    let output = directory.join("image.elf");
-    let link = |input: &Path| {
-        let result = std::process::Command::new(oer_tools_os_toolchain::lld().unwrap())
-            .arg("-L")
-            .arg(directory)
-            .arg("-T")
-            .arg(&script)
-            .arg(input)
-            .arg("-o")
-            .arg(&output)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-    };
-    let bytes = std::fs::read(&object).unwrap();
-    // Exercise both direct objects and archive-qualified input selectors.
-    let archive_path = directory.join("libfixture.a");
-    let mut archive = b"!<arch>\n".to_vec();
-    archive.extend_from_slice(
-        format!(
-            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-            "fixture.o/",
-            0,
-            0,
-            0,
-            644,
-            bytes.len()
-        )
-        .as_bytes(),
-    );
-    archive.extend_from_slice(&bytes);
-    if bytes.len() % 2 != 0 {
-        archive.push(b'\n');
-    }
-    std::fs::write(&archive_path, archive).unwrap();
-    for input in [&object, &archive_path] {
-        std::fs::write(directory.join(FRAGMENT), "").unwrap();
-        link(input);
-        let first_bytes = std::fs::read(&output).unwrap();
-        let first = oer_tools_analysis_elf::Elf::parse(&first_bytes).unwrap();
-        let handlers = ["worst_handler", "other_handler"].map(|name| {
-            let function = first.symbol(name).unwrap();
-            assert!(function.address >= 0x50000000);
-            oer_tools_image_stack::Function {
-                address: u32::try_from(function.address).unwrap(),
-                size: u32::try_from(function.size).unwrap(),
-                names: vec![name.into()],
-                section: 0,
-            }
-        });
-        let code = crate::interrupts::same_level_handler_placement(handlers.clone());
-        let (_, sections) = crate::linker::inspect_inputs(&[input.into()], &[]).unwrap();
-        let requests: Vec<_> = code
-            .strict_cached()
-            .map(|(address, size)| {
-                let function = handlers
-                    .iter()
-                    .find(|function| function.address == address)
-                    .unwrap();
-                Requested {
-                    name: function.names[0].clone(),
-                    symbols: function.names.clone(),
-                    size: u64::from(size),
-                }
-            })
-            .collect();
-        let mut plan = Placement::select(&requests, &sections, 4096).unwrap();
-        assert!(plan.fragment().contains(".text.unlikely.actual_section"));
-        std::fs::write(directory.join(FRAGMENT), plan.fragment()).unwrap();
-        link(input);
-        let second_bytes = std::fs::read(&output).unwrap();
-        let second = oer_tools_analysis_elf::Elf::parse(&second_bytes).unwrap();
-        for handler in &handlers {
-            let symbol = second.symbol(&handler.names[0]).unwrap();
-            assert!(
-                (0x20000000..0x20001000).contains(&symbol.address),
-                "{} was not placed in SRAM",
-                handler.names[0]
-            );
-        }
-        plan.final_sizes(&output).unwrap();
-        for function in &plan.functions {
-            assert_eq!(function.size, second.symbol(&function.symbol).unwrap().size);
-        }
-    }
+    fs.put(&directory.join(PLACEMENT), b"not a placement record")
+        .unwrap();
+    assert!(Placement::read(&fs, directory).is_err());
+    fs.put(&directory.join(PLACEMENT), &[0xff]).unwrap();
+    assert!(Placement::read(&fs, directory).is_err());
 }

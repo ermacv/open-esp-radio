@@ -2,31 +2,25 @@
 
 use oer_chips_esp32s31_pac::wifi_mac::rx_csi_control::{Bits0_7Opaque, Bits8_15Opaque};
 
-use super::{
-    MacPlacement, MacSlowClockCalibrationValue, WifiRadioRegisters, WifiRxDmaRegisters, bits,
-};
+use super::{MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters};
 
-/// The RTC calibration field after the vendor OS-interface conversion.
+/// The OS interface's slow-clock calibration, whole: the field's vendor
+/// cut publishes its low eighteen bits, as `hal_timer_update_by_rtc` does.
 /// It carries only a register value, not evidence that a clock was measured.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacRtcCalibration(MacSlowClockCalibrationValue);
+pub struct MacRtcCalibration(u32);
 
 impl MacRtcCalibration {
-    pub const ZERO: Self = Self(match MacSlowClockCalibrationValue::new(0) {
-        Some(zero) => zero,
-        None => unreachable!(),
-    });
+    pub const ZERO: Self = Self(0);
 
-    /// Preserve the exact truncation performed by `hal_timer_update_by_rtc`.
+    /// The OS interface's number, which the field cuts.
     pub const fn from_osi_value(value: u32) -> Self {
-        match MacSlowClockCalibrationValue::new(value & MacSlowClockCalibrationValue::MAX) {
-            Some(fitted) => Self(fitted),
-            None => unreachable!(),
-        }
+        Self(value)
     }
 
+    /// The OS interface's number.
     pub const fn value(self) -> u32 {
-        self.0.get()
+        self.0
     }
 }
 
@@ -39,9 +33,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// The typed calibration fits the complete vendor field before MMIO begins.
     /// The tail's first edge, the vendor's publication of the station
-    /// interrupt mask, is not this owner's: the MAC's interrupt banks belong
-    /// to the radio interrupt handler, which publishes the mask when it
-    /// activates an epoch.
+    /// interrupt mask, is not this owner's: the MAC bank's enable word is the
+    /// receive port's, which publishes the mask when it opens an epoch.
     pub fn initialize_mac_hal_tail(
         &mut self,
         rx_dma: &mut WifiRxDmaRegisters<M>,
@@ -71,7 +64,41 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_lp_clock_sync_enable(true);
         });
         rtc.modify_slow_clock_calibration(|w| {
-            w.set_value(bits(slow_clock_calibration.value()));
+            w.set_slow_clock_calibration_low_bits(slow_clock_calibration.value());
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MacRtcCalibration;
+    use crate::radio::ieee80211::registers::HostWords;
+
+    #[test]
+    fn the_calibration_s_low_eighteen_bits_are_published_and_its_word_s_others_kept() {
+        for (fill, calibration, value) in [
+            (0, 0x0001_2345, 0x1_2345),
+            // The OS interface's bits above eighteen are the field's cut.
+            (0, 0xfffc_0005, 0x5),
+            (u32::MAX, 0x0004_0000, 0),
+        ] {
+            let mut memory = HostWords::filled(fill);
+            let mut owners = memory.owners();
+            owners.registers.initialize_mac_hal_tail(
+                &mut owners.rx_dma,
+                MacRtcCalibration::from_osi_value(calibration),
+            );
+            let word = owners
+                .registers
+                .mac
+                .wifi_mac_rtc_timer_update
+                .read_slow_clock_calibration();
+            assert_eq!(word.value().get(), value, "{calibration:#x}");
+            assert_eq!(
+                word.bits_18_31_opaque().get(),
+                fill >> 18,
+                "{calibration:#x}"
+            );
+        }
     }
 }

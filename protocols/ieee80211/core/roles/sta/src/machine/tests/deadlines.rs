@@ -11,17 +11,19 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
         }]
     );
     assert!(world.station.is_connected());
-    assert!(world.link.as_ref().is_some_and(|link| link.carries()));
+    assert!(
+        world
+            .link
+            .as_ref()
+            .is_some_and(|link| link.carriage() == crate::link::Carriage::Carries)
+    );
     assert_eq!(world.arbiter.channel(), Some(channel(6)));
     assert!(world.station.absence.is_none());
     assert!(world.station.absence_place.is_some());
-    assert!(world.station.configuration.is_some());
+    assert_eq!(world.station.configuration, Configuration::Idle);
     assert!(matches!(world.station.lease, Held::Lease(_)));
-    assert_eq!(world.station.tickets.len(), 2);
-    assert_eq!(world.station.buffers.len(), 2);
-    assert_eq!(world.losses.tokens, 0);
     assert!(world.station.poll_deadline().is_none());
-    assert!(world.poll(now).is_none());
+    assert!(poll!(world, now).is_none());
     assert!(world.arbiter.poll_action(now).is_none());
     assert!(
         world.frames.is_empty(),
@@ -41,9 +43,12 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
             outcome: StaCommandOutcome::BackgroundScan { interrupted: None },
         }]
     );
-    assert!(world.link.as_ref().is_some_and(|link| link.carries()));
-    assert_eq!(world.station.tickets.len(), 2);
-    assert_eq!(world.station.buffers.len(), 2);
+    assert!(
+        world
+            .link
+            .as_ref()
+            .is_some_and(|link| link.carriage() == crate::link::Carriage::Carries)
+    );
 }
 
 #[test]
@@ -51,7 +56,7 @@ fn background_overflow_before_configuration_has_no_effect_and_keeps_the_link() {
     for delayed_poll in [false, true] {
         installed(|mint| {
             let mut world = connected_world(mint);
-            world.station.config.channels = heapless::Vec::from_slice(&[channel(6)]).unwrap();
+            world.station.config.channels = heapless::Vec::from_slice(&[scan(6)]).unwrap();
             world.completed.clear();
             world.frames.clear();
             world.take();
@@ -77,19 +82,19 @@ fn background_overflow_before_configuration_has_no_effect_and_keeps_the_link() {
 fn delayed_widen_terminal_overflow_restores_receive_before_scan_terminal() {
     installed(|mint| {
         let mut world = connected_world(mint);
-        world.station.config.channels = heapless::Vec::from_slice(&[channel(6)]).unwrap();
+        world.station.config.channels = heapless::Vec::from_slice(&[scan(6)]).unwrap();
         world.completed.clear();
         world.frames.clear();
         world.take();
-        world.hold_configured = true;
+        world.switches.on(Switch::HoldConfigured);
         world
             .command(at(50), 401, StaCommand::BackgroundScan)
             .unwrap();
         world.run(at(50));
         assert_eq!(world.take(), [Seen::Configure("bss+scan")]);
         let late = Instant::from_micros(u64::MAX - 1);
-        let widened = world.configuring.take().unwrap();
-        world.input(late, StaInput::Configured(widened));
+        assert!(world.switches.take(Switch::Configuring));
+        world.input(late, StaInput::Configured);
         world.run(late);
         assert_eq!(world.take(), [Seen::Configure("bss")]);
         assert!(
@@ -97,9 +102,9 @@ fn delayed_widen_terminal_overflow_restores_receive_before_scan_terminal() {
             "cleanup still owns the accepted request"
         );
         assert!(world.station.poll_deadline().is_none());
-        let narrowed = world.configuring.take().unwrap();
-        world.input(late, StaInput::Configured(narrowed));
-        world.hold_configured = false;
+        assert!(world.switches.take(Switch::Configuring));
+        world.input(late, StaInput::Configured);
+        world.switches.off(Switch::HoldConfigured);
         world.run(late);
         assert_scan_overflow(&mut world, late);
     });
@@ -121,10 +126,10 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
         // Expire attempt 1, allowing attempt 2 to publish at this finite time.
         let deadline = world.station.poll_deadline().unwrap();
         world.input(deadline, StaInput::Tick);
-        let Some(StaAction::Transmit(transmit)) = world.poll(deadline) else {
+        let Some(StaAction::Transmit(transmit)) = poll!(world, deadline) else {
             panic!()
         };
-        world.transmitted(transmit, false);
+        transmitted(record!(world), transmit, Sealing::Open);
         world.frames.clear();
         world.take();
         world.end_transmissions(late);
@@ -147,9 +152,7 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
         );
         assert!(world.frames.is_empty());
         assert!(world.station.place.is_some());
-        assert_eq!(world.station.tickets.len(), 2);
-        assert_eq!(world.station.buffers.len(), 2);
-        assert!(world.poll(late).is_none());
+        assert!(poll!(world, late).is_none());
         assert!(world.station.poll_deadline().is_none());
     });
 }
@@ -158,7 +161,7 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
 fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
     for message1 in [false, true] {
         installed(|mint| {
-            let mut world = World::with_groups(
+            let mut world = World::with_groups::<2>(
                 mint,
                 3,
                 StaSecurity::Personal {
@@ -168,7 +171,6 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
                     .unwrap(),
                     pmk: Pmk::from_bytes(PMK),
                 },
-                [Slot(1), Slot(2)],
             );
             world.command(at(0), 404, StaCommand::Connect).unwrap();
             world.run(at(0));
@@ -181,8 +183,8 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
                 world.receive(at(31), &association_response(0));
                 let frame = RsnTxFrame::<512>::message1(
                     oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-                    LOCAL,
-                    1,
+                    Eui48::new(LOCAL),
+                    oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(1),
                     ANONCE,
                 )
                 .unwrap();
@@ -203,10 +205,8 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
             assert!(matches!(world.station.state, State::Idle));
             assert!(world.station.place.is_some());
             assert!(world.station.keys.clear());
-            assert_eq!(world.station.tickets.len(), 2);
-            assert_eq!(world.station.buffers.len(), 2);
             assert!(world.station.poll_deadline().is_none());
-            assert!(world.poll(late).is_none());
+            assert!(poll!(world, late).is_none());
         });
     }
 }

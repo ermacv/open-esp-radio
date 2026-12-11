@@ -5,6 +5,7 @@
 //! and the same steps give the same answers.
 
 use core::cell::Cell;
+use oer_protocols_network_wire::address::Ipv4Address;
 use std::vec::Vec;
 
 use oer_protocols_network_port::Holding;
@@ -67,17 +68,20 @@ impl Count for Counter {
 /// Four places a socket, the peer known.
 type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, BLOCKS, Port>;
 
-fn wide<B: 'static>(test: impl FnOnce(&mut Wide<B>)) {
-    let (pool, brand) = claimed::<B>();
-    let mut stack = NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
-    let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
-    stack.input(at(0), &request, &mut ());
-    let reply = stack.poll_demand(at(0)).unwrap();
-    stack
-        .transmit(at(0), reply.grant(), unproduced, &())
-        .unwrap();
-    stack.port_mut().sent.clear();
-    test(&mut stack);
+fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let mut stack =
+            NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
+        stack.input(at(0), &request, &mut ());
+        let reply = stack.poll_demand(at(0)).unwrap();
+        stack
+            .transmit(at(0), reply.grant(), unproduced, &())
+            .unwrap();
+        stack.port_mut().sent.clear();
+        test(&mut stack);
+    });
 }
 
 fn send_to<B: core::fmt::Debug>(
@@ -94,7 +98,7 @@ fn send_to<B: core::fmt::Debug>(
 fn four_running<B: core::fmt::Debug>(stack: &mut Wide<B>) -> crate::SocketId<B> {
     let socket = stack.open(5000, best_effort()).unwrap();
     let unknown = Remote {
-        address: [192, 0, 2, 9],
+        address: Ipv4Address::new([192, 0, 2, 9]),
         port: 7,
     };
     let _waits = send_to(stack, &socket, unknown, b"waits");
@@ -106,12 +110,10 @@ fn four_running<B: core::fmt::Debug>(stack: &mut Wide<B>) -> crate::SocketId<B> 
 
 #[test]
 fn a_readiness_walk_counts_every_running_place_it_visits() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let _socket = four_running(stack);
         let counter = Counter::on();
-        let ready: Vec<_> = stack
-            .demands(at(1), &counter)
+        let ready: Vec<_> = finite(stack.demands(at(1), &counter))
             .map(|demand| demand.ready().class)
             .collect();
         assert_eq!(
@@ -138,8 +140,7 @@ fn a_readiness_walk_counts_every_running_place_it_visits() {
 
 #[test]
 fn ends_and_frames_count_where_they_are_told_and_built() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = four_running(stack);
         let ends = socket.ends();
         let counter = Counter::on();
@@ -154,7 +155,8 @@ fn ends_and_frames_count_where_they_are_told_and_built() {
         // A stale grant builds nothing.
         let stale = stack.poll_demand(at(1)).map(|demand| demand.grant());
         assert!(stale.is_none(), "the waiting one is not ready");
-        let told: Vec<_> = core::iter::from_fn(|| stack.next_end(&ends, &counter)).collect();
+        let told: Vec<_> =
+            finite(core::iter::from_fn(|| stack.next_end(&ends, &counter))).collect();
         assert_eq!(told.len(), 3);
         assert_eq!(
             counter.told.get(),
@@ -180,8 +182,7 @@ fn script<B: core::fmt::Debug>(counter: &Counter, stack: &mut Wide<B>) -> Vec<st
     let ends = socket.ends();
     let mut seen = Vec::new();
     for _ in 0..4 {
-        let demands: Vec<_> = stack
-            .demands(at(1), counter)
+        let demands: Vec<_> = finite(stack.demands(at(1), counter))
             .map(|demand| *demand.ready())
             .collect();
         seen.push(std::format!("{demands:?}"));
@@ -189,7 +190,7 @@ fn script<B: core::fmt::Debug>(counter: &Counter, stack: &mut Wide<B>) -> Vec<st
         let sent = stack.transmit(at(1), demand.grant(), unproduced, counter);
         seen.push(std::format!("{sent:?}"));
     }
-    let told: Vec<_> = core::iter::from_fn(|| stack.next_end(&ends, counter)).collect();
+    let told: Vec<_> = finite(core::iter::from_fn(|| stack.next_end(&ends, counter))).collect();
     seen.push(std::format!("{told:?}"));
     seen.push(std::format!("{:?}", stack.port_mut().sent));
     seen
@@ -197,24 +198,20 @@ fn script<B: core::fmt::Debug>(counter: &Counter, stack: &mut Wide<B>) -> Vec<st
 
 #[test]
 fn a_count_that_is_off_hears_nothing_and_changes_nothing() {
-    brand!(Off);
-    brand!(On);
     let off = Counter::default();
     let mut off_seen = Vec::new();
-    wide::<Off>(|stack| off_seen = script(&off, stack));
+    wide(|stack| off_seen = script(&off, stack));
     assert!(off.asked.get() > 0, "an enabled count is asked");
     let on = Counter::on();
     let mut on_seen = Vec::new();
-    wide::<On>(|stack| on_seen = script(&on, stack));
+    wide(|stack| on_seen = script(&on, stack));
     assert_eq!(on_seen, off_seen, "the same work, frames and ends");
     assert!(on.walked.get() > 0 && on.told.get() == 3 && on.materialised.get() == 4);
 }
 
 #[test]
 fn a_refusal_for_credit_counts_the_loans_then_out() {
-    #[derive(Debug, Eq, PartialEq)]
-    struct Net;
-    run::<Net>(interface(OUR_IP, 24, None), |stack| {
+    run(interface(OUR_IP, 24, None), |stack| {
         stack.pool().loans().pool(4, 1).unwrap();
         let group = stack.pool().group(4).unwrap();
         let _socket = stack.open_lending(9, best_effort(), group, 1).unwrap();

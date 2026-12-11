@@ -4,7 +4,6 @@
 //! transactions, calibration policy, and cleanup sequencing remain explicit
 //! in the PHY state machines.
 
-#[cfg(target_arch = "riscv32")]
 use crate::{
     phy_blocks_mut,
     radio::phy::{
@@ -19,7 +18,6 @@ use crate::{
 /// Complete rev0 ROM `phy_pwdet_reg_init` at `0x2f82_634a`, size `0x5c`,
 /// performs six finite stores through the PAC's table-zero, table-one,
 /// control, reference, and auxiliary-mode identities.
-#[cfg(target_arch = "riscv32")]
 pub fn initialize_registers(
     registers: &mut impl SharedPhyAccess,
 ) -> Result<(), TxDcPwdetLifecycleError> {
@@ -33,7 +31,6 @@ pub fn initialize_registers(
 /// `phy_pwdet_sar2_init` (`0x2f82_63a6`, size `0x34`), then sets bit 16 at
 /// `POWER_DETECTOR_CONTROL`. All eight fresh-read/full-write operations are
 /// preserved.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_background(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::sequence::configure_background_power_detector(phy_blocks_mut(registers));
 }
@@ -43,7 +40,6 @@ pub fn configure_background(registers: &mut impl SharedPhyAccess) {
 /// Complete rev0 ROM `phy_en_pwdet` at `0x2f82_63da`, size `0x26`, and its
 /// complete `phy_pwdet_sar2_init` callee at `0x2f82_63a6`, size `0x34`,
 /// supply the eight ordered operations.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_enabled(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::sequence::enable_power_detector(phy_blocks_mut(registers));
 }
@@ -53,7 +49,6 @@ pub fn configure_enabled(registers: &mut impl SharedPhyAccess) {
 /// Complete rev0 ROM `phy_txcal_debuge_mode_` at `0x2f82_44fe`, size `0x56`,
 /// replaces the PAC's three-bit auxiliary-mode field with mode two after
 /// enabling PWDET.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_calibration_mode(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::power_detector::platform::select_calibration_mode(registers);
 }
@@ -65,7 +60,6 @@ pub fn configure_calibration_mode(registers: &mut impl SharedPhyAccess) {
 /// `POWER_DETECTOR_CONTROL`, then replaces the low table byte with `0xf0` and
 /// the calibration field with `0x78`. The route restore slot retains the
 /// original fields and rejects an overlapping calibration before any MMIO.
-#[cfg(target_arch = "riscv32")]
 pub fn prepare_txdc_calibration(
     registers: &mut impl SharedPhyAccess,
 ) -> Result<(), TxDcPwdetPrepareError> {
@@ -76,7 +70,6 @@ pub fn prepare_txdc_calibration(
 ///
 /// Pinned esp-phy-lib `phy_txdc_cal_pwdet_init`, size
 /// `0x232`, replaces the two-bit PAC SAR-mode field with one at this point.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_txdc_sar(registers: &mut impl SharedPhyAccess) {
     ops::configure_txdc_power_detector_sar(
         &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
@@ -90,7 +83,6 @@ pub fn configure_txdc_sar(registers: &mut impl SharedPhyAccess) {
 /// the table-one low byte and control calibration field, then sets the
 /// two-bit SAR-mode field. A caller without a pending restore operation is
 /// rejected before any MMIO.
-#[cfg(target_arch = "riscv32")]
 pub fn restore_txdc_calibration(
     registers: &mut impl SharedPhyAccess,
 ) -> Result<(), TxDcPwdetRestoreError> {
@@ -104,7 +96,6 @@ pub fn restore_txdc_calibration(
 /// values to `POWER_DETECTOR_REFERENCE`; PWDET SAR initialization additionally
 /// uses `0x016a`. This finite leaf performs the full 32-bit zero-extended
 /// store.
-#[cfg(target_arch = "riscv32")]
 pub fn write_reference(registers: &mut impl SharedPhyAccess, value: u16) {
     ops::write_power_detector_reference(
         &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
@@ -119,7 +110,6 @@ pub fn write_reference(registers: &mut impl SharedPhyAccess, value: u16) {
 /// post-trigger wait at +0x38. Its caller `phy_get_tone_sar_dout_` invokes
 /// tone-start once per sample; the wait remains in the Rust caller.
 /// SOURCE: ermacv/oer-notes research/opaque-blobray-phy.md, SAR/PWDET.
-#[cfg(target_arch = "riscv32")]
 pub fn trigger_sar(registers: &mut impl SharedPhyAccess) {
     ops::trigger_power_detector_sar(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
@@ -130,7 +120,6 @@ pub fn trigger_sar(registers: &mut impl SharedPhyAccess) {
 /// sample the three-bit field and compare it with 7. The wrapper
 /// `phy_get_tone_sar_dout_` calls tone-start; repetition and deadline
 /// ownership remain in the Rust state machine.
-#[cfg(target_arch = "riscv32")]
 pub fn sample_ready(registers: &mut impl SharedPhyAccess) -> bool {
     ops::power_detector_ready(&phy_blocks_mut(registers).phy_baseband_config_oracle)
 }
@@ -139,7 +128,6 @@ pub fn sample_ready(registers: &mut impl SharedPhyAccess) -> bool {
 ///
 /// Complete rev0 ROM `phy_get_tone_sar_dout_` at `0x2f82_66da`, size `0x40`,
 /// consumes the upper thirteen-bit sample from `POWER_DETECTOR_SAR_RESULT`.
-#[cfg(target_arch = "riscv32")]
 pub fn sample_sar(registers: &mut impl SharedPhyAccess) -> u16 {
     ops::power_detector_sar_sample(&phy_blocks_mut(registers).phy_baseband_config_oracle)
 }

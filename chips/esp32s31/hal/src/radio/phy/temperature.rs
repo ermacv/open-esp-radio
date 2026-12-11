@@ -8,32 +8,43 @@
 use super::restore::Restore;
 use crate::radio::phy::RadioPhyRegisters;
 use crate::system::owner::{SharedPhyAccess, phy_parts_mut};
+use oer_chips_esp32s31_pac::{
+    dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn, tsens::ctrl::PowerUp,
+};
 
 pub mod ops;
 
 /// Named minimum settle between asserting SAR-I2C reset and enabling power.
-pub const SAR_I2C_RESET_SETTLE_MICROS: u32 = 1;
+pub const SAR_I2C_RESET_SETTLE: oer_portable_settle::SettleLimit =
+    match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(1)) {
+        Some(limit) => limit,
+        None => panic!("the SAR-I2C reset settle lies within the longest a settle may wait"),
+    };
 
 /// Why the physical temperature/SAR-I2C owner could not change epoch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TemperaturePowerError {
     AlreadyAcquired,
-    NotAcquired,
-    /// Reset started but its minimum settle did not complete. Reset is held;
-    /// the route cannot be reused or returned to the neutral root.
-    ResetSettleFailed,
-    Poisoned,
-    /// A calibration must restore its fields before the resource is released.
-    RestorePending,
+}
+
+/// Whether an acquisition first configures the cold readout path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Acquisition {
+    /// RF initialization: the readout path is configured first.
+    Cold,
+    /// After an RF close: the path is configured already.
+    Warm,
 }
 
 trait TemperaturePort {
     fn cold_readout_prefix(&mut self);
-    fn sar_reset_released(&mut self, released: bool);
-    fn sar_power(&mut self, enabled: bool);
-    fn sensor_clock(&mut self, enabled: bool);
-    fn sensor_reset(&mut self, asserted: bool);
-    fn sensor_power(&mut self, enabled: bool);
+    fn hold_sar_reset(&mut self);
+    fn release_sar_reset(&mut self);
+    fn power_on_sar(&mut self);
+    fn power_off_sar(&mut self);
+    fn sensor_clock(&mut self, clock: LpTsensClkEn);
+    fn sensor_reset(&mut self, reset: Reset);
+    fn sensor_power(&mut self, power: PowerUp);
 }
 
 impl<P: crate::radio::phy::registers::RadioPlacement> TemperaturePort for RadioPhyRegisters<P> {
@@ -42,24 +53,30 @@ impl<P: crate::radio::phy::registers::RadioPlacement> TemperaturePort for RadioP
         // linked IDF phy_set_tsens_power override. Preserve all four RMWs.
         let blocks = &mut self.peripherals;
         ops::enable_register_bank(&mut blocks.lp_tsens);
-        ops::set_clock(&mut blocks.lp_periclkrst, true);
+        ops::set_clock(&mut blocks.lp_periclkrst, LpTsensClkEn::Enabled);
         ops::enable_phy_readout(&mut blocks.lp_tsens);
         ops::enable_phy_conversion(&mut blocks.lp_tsens);
     }
-    fn sar_reset_released(&mut self, released: bool) {
-        self.set_analog_i2c_reset_released(released);
+    fn hold_sar_reset(&mut self) {
+        self.assert_analog_i2c_reset();
     }
-    fn sar_power(&mut self, enabled: bool) {
-        self.set_analog_i2c_power(enabled);
+    fn release_sar_reset(&mut self) {
+        self.release_analog_i2c_reset();
     }
-    fn sensor_clock(&mut self, enabled: bool) {
-        ops::set_clock(&mut self.peripherals.lp_periclkrst, enabled);
+    fn power_on_sar(&mut self) {
+        self.power_on_analog_i2c();
     }
-    fn sensor_reset(&mut self, asserted: bool) {
-        ops::set_reset(&mut self.peripherals.lp_periclkrst, asserted);
+    fn power_off_sar(&mut self) {
+        self.power_off_analog_i2c();
     }
-    fn sensor_power(&mut self, enabled: bool) {
-        ops::set_power(&mut self.peripherals.lp_tsens, enabled);
+    fn sensor_clock(&mut self, clock: LpTsensClkEn) {
+        ops::set_clock(&mut self.peripherals.lp_periclkrst, clock);
+    }
+    fn sensor_reset(&mut self, reset: Reset) {
+        ops::set_reset(&mut self.peripherals.lp_periclkrst, reset);
+    }
+    fn sensor_power(&mut self, power: PowerUp) {
+        ops::set_power(&mut self.peripherals.lp_tsens, power);
     }
 }
 
@@ -67,54 +84,38 @@ impl<P: crate::radio::phy::registers::RadioPlacement> TemperaturePort for RadioP
 // Keeping the restore payload inside the acquired state expresses that
 // lifetime without a second field or an independent SAR-I2C reference count.
 impl Restore {
-    pub(crate) const fn blocks_release(&self) -> bool {
-        !matches!(self, Self::TemperatureIdle)
-    }
-
     fn acquire_with(
         &mut self,
         port: &mut impl TemperaturePort,
-        settle_reset: impl FnOnce() -> bool,
-        cold: bool,
+        settle_reset: impl FnOnce(),
+        acquisition: Acquisition,
     ) -> Result<(), TemperaturePowerError> {
         match self {
-            Self::TemperaturePoisoned => return Err(TemperaturePowerError::Poisoned),
             Self::TemperatureIdle => {}
             _ => return Err(TemperaturePowerError::AlreadyAcquired),
         }
-        *self = Self::TemperaturePoisoned;
-        if cold {
+        if acquisition == Acquisition::Cold {
             port.cold_readout_prefix();
         }
-        port.sar_reset_released(false);
-        if !settle_reset() {
-            return Err(TemperaturePowerError::ResetSettleFailed);
-        }
-        port.sar_power(true);
-        port.sar_reset_released(true);
-        port.sensor_clock(true);
-        port.sensor_reset(true);
-        port.sensor_reset(false);
-        port.sensor_power(true);
+        port.hold_sar_reset();
+        settle_reset();
+        port.power_on_sar();
+        port.release_sar_reset();
+        port.sensor_clock(LpTsensClkEn::Enabled);
+        port.sensor_reset(Reset::Asserted);
+        port.sensor_reset(Reset::Released);
+        port.sensor_power(PowerUp::Enabled);
         *self = Self::Empty;
         Ok(())
     }
 
-    fn release_with(
-        &mut self,
-        port: &mut impl TemperaturePort,
-    ) -> Result<(), TemperaturePowerError> {
-        match self {
-            Self::TemperatureIdle => return Err(TemperaturePowerError::NotAcquired),
-            Self::TemperaturePoisoned => return Err(TemperaturePowerError::Poisoned),
-            Self::Empty => {}
-            _ => return Err(TemperaturePowerError::RestorePending),
+    fn release_with(&mut self, port: &mut impl TemperaturePort) {
+        if let Self::Empty = self {
+            port.sensor_power(PowerUp::Disabled);
+            port.sensor_clock(LpTsensClkEn::Disabled);
+            port.power_off_sar();
+            *self = Self::TemperatureIdle;
         }
-        port.sensor_power(false);
-        port.sensor_clock(false);
-        port.sar_power(false);
-        *self = Self::TemperatureIdle;
-        Ok(())
     }
 }
 
@@ -122,25 +123,31 @@ impl Restore {
 /// RF-init action. `settle_reset` completes the named 1 µs hardware settle.
 pub fn initialize(
     registers: &mut impl SharedPhyAccess,
-    settle_reset: impl FnOnce() -> bool,
+    settle_reset: impl FnOnce(),
 ) -> Result<(), TemperaturePowerError> {
     let (phy, state) = phy_parts_mut(registers);
-    state.resources_mut().acquire_with(phy, settle_reset, true)
+    state
+        .resources_mut()
+        .acquire_with(phy, settle_reset, Acquisition::Cold)
 }
 
 /// First acquire after RF close: reset SAR-I2C, then clock/reset/enable TSENS.
 pub fn acquire(
     registers: &mut impl SharedPhyAccess,
-    settle_reset: impl FnOnce() -> bool,
+    settle_reset: impl FnOnce(),
 ) -> Result<(), TemperaturePowerError> {
     let (phy, state) = phy_parts_mut(registers);
-    state.resources_mut().acquire_with(phy, settle_reset, false)
+    state
+        .resources_mut()
+        .acquire_with(phy, settle_reset, Acquisition::Warm)
 }
 
-/// Last release after RF close: disable TSENS, its clock, then SAR-I2C power.
-pub fn release(registers: &mut impl SharedPhyAccess) -> Result<(), TemperaturePowerError> {
+/// Last release after RF close, and the PHY's take-down's step: where
+/// TSENS is held with no calibration's obligation, disable it, its clock,
+/// then SAR-I2C power; otherwise nothing.
+pub fn release(registers: &mut impl SharedPhyAccess) {
     let (phy, state) = phy_parts_mut(registers);
-    state.resources_mut().release_with(phy)
+    state.resources_mut().release_with(phy);
 }
 
 /// Sample one unsigned sensor code.

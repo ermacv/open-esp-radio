@@ -2,8 +2,8 @@
 
 Builds the staged images, writes them into a stand board's flash and runs
 them to a verdict. An image is named by its directory: an example
-(`examples/wifi-station` is `wifi-station`), a probe (`hil/probes/esp32s31-radio`
-is `esp32s31-radio`) or a HIL image as `hil-<directory>` (`hil/images/aes` is
+(`examples/wifi-station` is `wifi-station`), a probe (`hil/probes/esp32s31-rx-ring`
+is `esp32s31-rx-ring`) or a HIL image as `hil-<directory>` (`hil/images/aes` is
 `hil-aes`). A path is refused, so a bundle stays below `target/fw/`. An image
 on the application entry names no chip: the build selects the board's chip
 (`oer/<chip>`) and links the image for it.
@@ -81,7 +81,7 @@ SRAM before the image can be encoded. It is never a reported-only failure.
 
 ## Boards
 
-`boot-smoke` and `radio-root` send typed boot diagnostics, including the
+`boot-smoke` sends typed boot diagnostics, including the
 previous panic, as `OER-DIAG:01…` lines. `run` and `monitor` decode these on
 the host; the rendered `OER-PANIC previous …`, handoff, clock and
 `OER-RESULT:` lines retain their earlier fields and order. The interrupt
@@ -120,6 +120,10 @@ resets the board into its image, which stops what the command left running.
   opens the console and resets the chip into the image with an RTS pulse, then
   reads until `OER-RESULT: pass …` (exit 0), `OER-RESULT: fail …` (1) or the
   timeout (2): `--timeout`, or 30 s by default. The console goes to `target/fw/runs/<time>-<image>/log.txt`.
+  An image whose manifest declares `console = "hil"` in
+  `[package.metadata.open-radio]` prints no `OER-RESULT:`: `run` opens its
+  HIL link instead and exits 0 when the built image's boot says Hello within
+  the timeout, 2 otherwise; its verdict is its scenario's (`cargo hil run`).
 - `monitor` opens the console without a reset: RTS is released before DTR.
   `--start` resets it into its flashed image first.
 - `boards` lists each attached board, as the LAB service finds it, with the

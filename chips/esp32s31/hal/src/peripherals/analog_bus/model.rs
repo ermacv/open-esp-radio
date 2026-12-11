@@ -1,0 +1,458 @@
+//! The analog I2C bus as device models for the journal of register
+//! accesses, in two levels of one contract's shape, and the bus's view of
+//! the journal's record.
+//!
+//! - [`AnalogMaster`], the transport: two hosts, each publishing a command
+//!   at a write of its control word and answering the word's reads, busy as
+//!   its script says, with a read command's byte in the data field. It
+//!   answers MMIO words ([`Answers`]) and names no analog register's
+//!   behaviour.
+//! - An [`AnalogSpace`], the devices behind the bus: told of each byte a
+//!   write command leaves at its [`Address`], it answers a byte for each
+//!   read command. Each device keeps its own state; [`AnalogAsWritten`] is
+//!   the register file alone.
+//! - [`bus_view`], the bus's level of a record: a pure function of the
+//!   journal's entries.
+//!
+//! The master reads a command through the PAC's host placement over a copy
+//! of the word, never by a mask.
+
+use alloc::{collections::BTreeMap, vec::Vec};
+use core::cell::Cell;
+
+use oer_chips_esp32s31_pac::{
+    analog_i2c::{Address, Host},
+    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl},
+    instances,
+};
+use oer_tools_test_journal::{Access, Answers, Direction, Entry, Read, Region, Width, Write};
+
+use oer_portable_time::Duration;
+
+use crate::{radio::phy::registers::journal::HostIdle, regions};
+
+/// The words of the master a copy holds: its block's window.
+const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
+
+/// The devices behind the bus, as the master meets them: a write command
+/// leaves a byte at an address, a read command is answered a byte, each at
+/// the run's time `now` of the command (microseconds of the journal's
+/// time), which the master passes on.
+pub trait AnalogSpace {
+    /// A write command left `byte` at `address` at `now`.
+    fn written(&self, address: Address, byte: u8, now: u32);
+
+    /// The byte a read command of `address` finds at `now`.
+    fn answer(&self, address: Address, now: u32) -> u8;
+}
+
+/// The analog registers as a register file alone: each reads the byte its
+/// last write left, and before the first write the fill.
+pub struct AnalogAsWritten {
+    fill: u8,
+    bytes: Cell<BTreeMap<Address, u8>>,
+}
+
+impl core::fmt::Debug for AnalogAsWritten {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AnalogAsWritten")
+            .field("fill", &self.fill)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AnalogAsWritten {
+    /// Every register unwritten, reading `fill`.
+    pub const fn new(fill: u8) -> Self {
+        Self {
+            fill,
+            bytes: Cell::new(BTreeMap::new()),
+        }
+    }
+
+    /// The byte the last write left at `address`; none before the first.
+    pub fn byte(&self, address: Address) -> Option<u8> {
+        let bytes = self.bytes.take();
+        let byte = bytes.get(&address).copied();
+        self.bytes.set(bytes);
+        byte
+    }
+}
+
+impl AnalogSpace for AnalogAsWritten {
+    fn written(&self, address: Address, byte: u8, _: u32) {
+        let mut bytes = self.bytes.take();
+        bytes.insert(address, byte);
+        self.bytes.set(bytes);
+    }
+
+    fn answer(&self, address: Address, _: u32) -> u8 {
+        self.byte(address).unwrap_or(self.fill)
+    }
+}
+
+/// When a host reads busy (made up for a test: the device gives no figure
+/// of its own).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HostScript {
+    /// Idle as [`HostIdle`] says of each host, by the run's time: a command
+    /// is a write of its control word.
+    Idle(HostIdle),
+    /// Idle for the commands of either host before this one, counted from
+    /// 0, and busy from it on.
+    StuckFrom(usize),
+    /// Idle but for `busy` after each of `commands`, counted from 0 over
+    /// both hosts: completions that run out, each host idle again after
+    /// them. The ordinal names the transaction's command whose completion
+    /// runs out.
+    BusyAfter {
+        commands: &'static [usize],
+        busy: Duration,
+    },
+}
+
+/// One host's state.
+#[derive(Clone, Copy, Debug, Default)]
+struct HostState {
+    /// The run's time of its last command; none before the first.
+    command_at: Option<u32>,
+    /// The byte the space answered its last command, a read; none after a
+    /// write command.
+    read: Option<u8>,
+}
+
+/// The analog I2C master, the transport: two hosts, each publishing a
+/// command at a write of its control word, over the devices of `S`.
+///
+/// - A write of a host's control word publishes a command: a write tells
+///   the space of its byte, a read asks the space for one.
+/// - A read of the word answers its busy bit as the script says; idle after
+///   a read command, the word's data field holds the space's byte.
+///
+/// The instant of the latch is a rule of this model: the master takes a
+/// command, its register and a write's byte, at the write of the control
+/// word, and the space is told of the write or asked for the read's byte
+/// there, once. The device fixes a read's byte somewhere inside its busy
+/// window, which no record observes; the model's instant gives the same
+/// byte because no other path reaches the register while its host is busy
+/// (a block is served by one host, and the code under test waits for the
+/// host's idle before its next command).
+///
+/// SOURCE: ROM_REV0_PHY_I2C (`phy_chip_i2c_readReg_org` at 0x2f829ffa, the
+/// command and its busy poll and data; `phy_chip_i2c_writeReg` at
+/// 0x2f82a30e), BX12_S31_I2C_HOST_PUBLICATION_20261027
+/// (`chips/esp32s31/registers/evidence/bx-irq-123-131.toml`).
+#[derive(Debug)]
+pub struct AnalogMaster<S> {
+    script: HostScript,
+    space: S,
+    hosts: Cell<[HostState; 2]>,
+    /// The commands published, over both hosts.
+    commands: Cell<usize>,
+    /// Whether the last read of a host's control word found it busy; none
+    /// before the first.
+    busy_at_last_read: Cell<Option<bool>>,
+}
+
+impl AnalogMaster<AnalogAsWritten> {
+    /// A master whose hosts read idle at once over registers that read as
+    /// written, zero before: the model of a run that does not script the
+    /// bus.
+    pub const fn idle() -> Self {
+        Self::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            AnalogAsWritten::new(0),
+        )
+    }
+}
+
+impl<S: AnalogSpace> AnalogMaster<S> {
+    /// The master with no command published, its hosts as `script` says,
+    /// over `space`.
+    pub const fn new(script: HostScript, space: S) -> Self {
+        Self {
+            script,
+            space,
+            hosts: Cell::new(
+                [HostState {
+                    command_at: None,
+                    read: None,
+                }; 2],
+            ),
+            commands: Cell::new(0),
+            busy_at_last_read: Cell::new(None),
+        }
+    }
+
+    /// The devices behind the bus.
+    pub fn space(&self) -> &S {
+        &self.space
+    }
+
+    /// The commands published so far, over both hosts.
+    pub fn commands(&self) -> usize {
+        self.commands.get()
+    }
+
+    /// Whether the last read of a host's control word found it busy; none
+    /// before the first.
+    pub fn busy_at_last_read(&self) -> Option<bool> {
+        self.busy_at_last_read.get()
+    }
+
+    /// Told of `write`: a write of a host's control word publishes its
+    /// command.
+    pub fn written(&self, write: &Write) {
+        let Some(host) = host_of(write.region, write.offset) else {
+            return;
+        };
+        self.commands.set(self.commands.get().saturating_add(1));
+        let read = match command(write.word, host) {
+            Some((ReadWrite::Write, address, byte)) => {
+                self.space.written(address, byte, write.now);
+                None
+            }
+            Some((ReadWrite::Read, address, _)) => Some(self.space.answer(address, write.now)),
+            None => None,
+        };
+        self.update(host, |state| {
+            state.command_at = Some(write.now);
+            state.read = read;
+        });
+    }
+
+    /// The answer of `read` if it reads a host's control word: the command
+    /// as written, busy as the script says, and idle after a read command
+    /// the space's byte in its data field.
+    pub fn answer(&self, read: &Read<'_>) -> Option<u32> {
+        let host = host_of(read.region, read.offset)?;
+        let state = self.state(host);
+        let idle = match self.script {
+            HostScript::Idle(idle) => idle.idle(read.now, state.command_at),
+            HostScript::StuckFrom(command) => self.commands.get() <= command,
+            HostScript::BusyAfter { commands, busy } => {
+                let published = self.commands.get();
+                !commands
+                    .iter()
+                    .any(|&command| published == command.saturating_add(1))
+                    || HostIdle::AfterEachCommand(busy).idle(read.now, state.command_at)
+            }
+        };
+        self.busy_at_last_read.set(Some(!idle));
+        let (direction, address, data) = command(read.written(), host)?;
+        let data = match (idle, state.read) {
+            (true, Some(byte)) => byte,
+            _ => data,
+        };
+        Some(word(host, direction, address, data, !idle))
+    }
+
+    fn state(&self, host: Host) -> HostState {
+        let hosts = self.hosts.get();
+        match host {
+            Host::Host0 => hosts[0],
+            Host::Host1 => hosts[1],
+        }
+    }
+
+    fn update(&self, host: Host, change: impl FnOnce(&mut HostState)) {
+        let mut hosts = self.hosts.get();
+        match host {
+            Host::Host0 => change(&mut hosts[0]),
+            Host::Host1 => change(&mut hosts[1]),
+        }
+        self.hosts.set(hosts);
+    }
+}
+
+/// The master alone: the words it does not own read as written.
+impl<S: AnalogSpace> Answers for AnalogMaster<S> {
+    fn written(&self, write: &Write) {
+        Self::written(self, write);
+    }
+
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        Self::answer(self, read).unwrap_or_else(|| read.written())
+    }
+}
+
+/// One command of the bus: its host, its direction, its register, and its
+/// byte: a write's as written, a read's as its host's last idle read of the
+/// control word found it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Command {
+    /// The host that published it.
+    pub host: Host,
+    /// Read or write.
+    pub direction: ReadWrite,
+    /// The analog register it addresses.
+    pub address: Address,
+    /// Its byte.
+    pub byte: u8,
+}
+
+/// One entry of the bus's view beside the record's accesses: a command of
+/// the bus, or a mark of the test.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OnTheBus<M> {
+    /// A command of the bus, in place of the write that published it.
+    Command(Command),
+    /// A mark of the test.
+    Mark(M),
+}
+
+/// The bus's level of a journal's `entries`: each write of a host's control
+/// word becomes its command, the reads of that word (the busy poll) leave,
+/// and every other access and every mark stays where it was. Each entry of
+/// the view comes with the index of the record's entry it stands for (a
+/// command's is its write), so a comparison by the view
+/// (`compare_runs_by`) names the step a difference lies in.
+pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(usize, Entry<OnTheBus<M>>)> {
+    let mut view = Vec::with_capacity(entries.len());
+    // The view's index of each host's last read command.
+    let mut reading: [Option<usize>; 2] = [None, None];
+    for (at, entry) in entries.iter().enumerate() {
+        let access = match *entry {
+            Entry::Mark(mark) => {
+                view.push((at, Entry::Mark(OnTheBus::Mark(mark))));
+                continue;
+            }
+            Entry::Access(access) => access,
+        };
+        let Some(host) = control_word(&access) else {
+            view.push((at, Entry::Access(access)));
+            continue;
+        };
+        let slot = match host {
+            Host::Host0 => &mut reading[0],
+            Host::Host1 => &mut reading[1],
+        };
+        let Some((direction, address, byte)) = command(access.value, host) else {
+            continue;
+        };
+        match access.direction {
+            Direction::Write => {
+                *slot = match direction {
+                    ReadWrite::Read => Some(view.len()),
+                    ReadWrite::Write => None,
+                };
+                view.push((
+                    at,
+                    Entry::Mark(OnTheBus::Command(Command {
+                        host,
+                        direction,
+                        address,
+                        byte,
+                    })),
+                ));
+            }
+            Direction::Read if !busy(access.value, host) => {
+                if let Some((_, Entry::Mark(OnTheBus::Command(command)))) =
+                    slot.and_then(|index| view.get_mut(index))
+                {
+                    command.byte = byte;
+                }
+            }
+            Direction::Read => {}
+        }
+    }
+    view
+}
+
+/// The host whose control word `access` reaches, a whole word.
+fn control_word(access: &Access) -> Option<Host> {
+    match access.width {
+        Width::Word => host_of(access.region, access.offset),
+        Width::Byte => None,
+    }
+}
+
+/// The host whose control word is at `offset` of `region`.
+fn host_of(region: Region, offset: usize) -> Option<Host> {
+    if region != regions::i2c_ana_mst::REGION {
+        return None;
+    }
+    match offset / 4 {
+        word if word == i2c0_ctrl::OFFSET / 4 => Some(Host::Host0),
+        word if word == i2c1_ctrl::OFFSET / 4 => Some(Host::Host1),
+        _ => None,
+    }
+}
+
+/// A copy of the master holding `word` as `host`'s control word.
+fn copy(word: u32, host: Host) -> [u32; WORDS] {
+    let mut words = [0; WORDS];
+    let offset = match host {
+        Host::Host0 => i2c0_ctrl::OFFSET,
+        Host::Host1 => i2c1_ctrl::OFFSET,
+    };
+    if let Some(slot) = words.get_mut(offset / 4) {
+        *slot = word;
+    }
+    words
+}
+
+/// The command a host's control word holds, read by the PAC's accessors
+/// over a copy of the master: its direction, its register and its data.
+fn command(written: u32, host: Host) -> Option<(ReadWrite, Address, u8)> {
+    let mut words = copy(written, host);
+    let master = I2cAnaMst::host(&mut words).ok()?;
+    Some(match host {
+        Host::Host0 => {
+            let word = master.read_i2c0_ctrl();
+            (
+                word.read_write(),
+                Address::new(word.slave_addr(), word.slave_reg_addr()),
+                word.data(),
+            )
+        }
+        Host::Host1 => {
+            let word = master.read_i2c1_ctrl();
+            (
+                word.read_write(),
+                Address::new(word.slave_addr(), word.slave_reg_addr()),
+                word.data(),
+            )
+        }
+    })
+}
+
+/// Whether a host's control word as read holds its busy bit, by the PAC's
+/// getter over a copy of the master.
+fn busy(read: u32, host: Host) -> bool {
+    let mut words = copy(read, host);
+    I2cAnaMst::host(&mut words).is_ok_and(|master| match host {
+        Host::Host0 => master.read_i2c0_ctrl().i2c0_busy(),
+        Host::Host1 => master.read_i2c1_ctrl().i2c1_busy(),
+    })
+}
+
+/// A host's control word as a read finds it: the command's fields written
+/// by the PAC's accessors over a copy of the master, and the busy bit.
+/// The busy bit is read-only, so the PAC gives it no setter: it is placed
+/// by its generated mask.
+fn word(host: Host, direction: ReadWrite, address: Address, data: u8, busy: bool) -> u32 {
+    let mut words = [0; WORDS];
+    let (offset, mask) = match host {
+        Host::Host0 => (i2c0_ctrl::OFFSET, i2c0_ctrl::I2C0_BUSY_MASK),
+        Host::Host1 => (i2c1_ctrl::OFFSET, i2c1_ctrl::I2C1_BUSY_MASK),
+    };
+    if let Ok(mut master) = I2cAnaMst::host(&mut words) {
+        match host {
+            Host::Host0 => master.write_i2c0_ctrl(|w| {
+                w.set_slave_addr(address.block())
+                    .set_slave_reg_addr(address.index())
+                    .set_data(data)
+                    .set_read_write(direction);
+            }),
+            Host::Host1 => master.write_i2c1_ctrl(|w| {
+                w.set_slave_addr(address.block())
+                    .set_slave_reg_addr(address.index())
+                    .set_data(data)
+                    .set_read_write(direction);
+            }),
+        }
+    }
+    let word = words.get(offset / 4).copied().unwrap_or(0);
+    if busy { word | mask } else { word }
+}

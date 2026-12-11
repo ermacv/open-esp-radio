@@ -1,0 +1,227 @@
+//! Relocation-normalized fingerprints of vendor RV32 functions.
+//!
+//! Relocatable objects leave every relocated field unresolved, so identical
+//! source produces identical bytes except inside those fields. A function's
+//! fingerprint covers its code bytes with exactly the bits each relocation
+//! patches cleared ([`oer_tools_analysis_elf::rv32::mask`], the one relocation table),
+//! followed by each relocation's type and, for a target inside the
+//! function's own section, its offset from the function start. Opcodes,
+//! registers and the relocation shape stay significant.
+//!
+//! External target names enter only the [`Function::named`] fingerprint, so
+//! a function whose code is unchanged but whose obfuscated callees were
+//! renamed keeps its [`Function::code`] fingerprint.
+//!
+//! Instructions are split by the RISC-V length encoding (two bytes unless
+//! the low two bits are set). Each gives one token of its masked bytes and
+//! relocations; the token sequence is the similarity feature of changed
+//! functions ([`similarity_ppm`]).
+
+use oer_tools_analysis_elf::{Code, Reference, Site, rv32};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+/// Similarity prefilters use runs of this many instruction tokens.
+const SHINGLE: usize = 4;
+
+/// One defined function of an archive member or ELF.
+#[derive(Clone, Debug)]
+pub struct Function {
+    /// Archive member, or empty for a standalone ELF.
+    pub member: String,
+    /// Index of its symbol in the member's static symbol table.
+    pub symbol: usize,
+    pub name: String,
+    /// Code bytes.
+    pub size: usize,
+    /// Code fingerprint: masked bytes and the name-free relocation shape.
+    pub code: String,
+    /// Code fingerprint plus external relocation target names.
+    pub named: String,
+    /// One token per instruction, for similarity.
+    pub tokens: Vec<u64>,
+    /// Named targets of the relocations that may enter another function
+    /// (`call`, `jal`), in body order.
+    pub calls: Vec<String>,
+}
+
+impl Function {
+    /// The fingerprints of one relocatable function.
+    pub fn of(code: &Code<'_>) -> Self {
+        let mut bytes = code.bytes.to_vec();
+        for site in &code.sites {
+            rv32::mask(&mut bytes, site.offset, site.r_type);
+        }
+        let mut by_offset: BTreeMap<usize, Vec<&Site>> = BTreeMap::new();
+        for site in &code.sites {
+            by_offset.entry(site.offset).or_default().push(site);
+        }
+        let (mut code_hash, mut named_hash) = (Sha256::new(), Sha256::new());
+        let mut tokens = vec![];
+        // The offsets of the bytes not yet cut into an instruction.
+        let mut offsets = 0..bytes.len();
+        let mut rest = bytes.as_slice();
+        while let Some(first) = rest.first() {
+            let width = if first & 3 == 3 { 4 } else { 2 };
+            // A body that ends inside an instruction leaves what it holds of
+            // it, which is the last token.
+            let (instruction, after) = rest.split_at_checked(width).unwrap_or((rest, &[]));
+            // The relocations at this instruction's bytes; most bytes have none.
+            let here: Vec<&Site> = offsets
+                .by_ref()
+                .take(instruction.len())
+                .filter_map(|at| by_offset.get(&at))
+                .flatten()
+                .copied()
+                .collect();
+            let anonymous = token(instruction, &here, false);
+            code_hash.update(anonymous.to_le_bytes());
+            named_hash.update(token(instruction, &here, true).to_le_bytes());
+            tokens.push(anonymous);
+            rest = after;
+        }
+        let calls = code
+            .sites
+            .iter()
+            .filter(|site| rv32::enters(site.r_type))
+            .filter_map(|site| match &site.reference {
+                Reference::Symbol(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        Self {
+            member: code.member.clone(),
+            symbol: code.symbol,
+            name: code.name.to_owned(),
+            size: code.bytes.len(),
+            code: hex(code_hash.finalize()),
+            named: hex(named_hash.finalize()),
+            tokens,
+            calls,
+        }
+    }
+
+    /// Hashed runs of instruction tokens, a cheap similarity prefilter.
+    pub fn shingles(&self) -> HashSet<u64> {
+        self.tokens
+            .windows(SHINGLE)
+            .map(|window| {
+                window
+                    .iter()
+                    .fold(0xcbf2_9ce4_8422_2325_u64, |hash, token| {
+                        (hash ^ token).wrapping_mul(0x0000_0100_0000_01b3)
+                    })
+            })
+            .collect()
+    }
+}
+
+fn hex(digest: impl AsRef<[u8]>) -> String {
+    hex::encode(digest)
+}
+
+fn token(bytes: &[u8], sites: &[&Site], named: bool) -> u64 {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    for site in sites {
+        hasher.update(site.r_type.to_le_bytes());
+        match &site.reference {
+            Reference::Local(offset) => hasher.update(offset.to_le_bytes()),
+            // Every target outside the section is external; only its name,
+            // empty for a section or non-symbol target, tells them apart.
+            Reference::Symbol(name) if named => hasher.update(name.as_bytes()),
+            Reference::Anonymous | Reference::Other if named => {}
+            Reference::Symbol(_) | Reference::Anonymous | Reference::Other => {
+                hasher.update(b"external")
+            }
+        }
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+    let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = digest;
+    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+}
+
+/// Every defined function of an archive's ELF members, or of one ELF.
+pub fn functions(bytes: &[u8]) -> oer_tools_analysis_elf::Result<Vec<Function>> {
+    Ok(functions_and_symbols(bytes)?.0)
+}
+
+/// Every defined function and the name of every symbol the members define
+/// (sections and files aside), in one pass over an archive's ELF members or
+/// one ELF.
+pub fn functions_and_symbols(
+    bytes: &[u8],
+) -> oer_tools_analysis_elf::Result<(Vec<Function>, BTreeSet<String>)> {
+    let mut functions = vec![];
+    let mut symbols = BTreeSet::new();
+    for object in oer_tools_analysis_elf::objects(bytes)? {
+        let oer_tools_analysis_elf::Object { member, elf, .. } = object?;
+        functions.extend(elf.code(&member)?.iter().map(Function::of));
+        symbols.extend(
+            elf.symbols()
+                .filter(|s| {
+                    s.defined
+                        && !s.name.is_empty()
+                        && !matches!(
+                            s.kind,
+                            oer_tools_analysis_elf::SymbolKind::Section
+                                | oer_tools_analysis_elf::SymbolKind::File
+                        )
+                })
+                .map(|s| s.name.to_owned()),
+        );
+    }
+    Ok((functions, symbols))
+}
+
+/// Parts per million of the longest common token subsequence, relative to
+/// both lengths (`2 * common / (left + right)`); one million when both are
+/// empty.
+pub fn similarity_ppm(left: &[u64], right: &[u64]) -> u32 {
+    // One row of the table of common lengths, for the tokens of `left` read
+    // so far against every prefix of `right`. A row never falls and rises by
+    // one at a time, so it is kept as the columns where it rises: `rises[n]`
+    // is the first column of `right` up to which `n` and one more tokens are
+    // common. The row's last cell, the common length, is the number of
+    // rises.
+    let mut rises: Vec<usize> = Vec::new();
+    for token in left {
+        // The columns that hold this token, the last first: each moves the
+        // rise it reaches to itself, and so extends a subsequence of the row
+        // above, never one this token has already extended.
+        let columns = right.iter().enumerate().rev();
+        for (column, _) in columns.filter(|(_, other)| *other == token) {
+            let reached = rises.partition_point(|rise| *rise < column);
+            match rises.get_mut(reached) {
+                Some(rise) => *rise = column,
+                // Past every rise: the common length grows by this token.
+                None => rises.push(column),
+            }
+        }
+    }
+    // In a width that holds the product. Two empty sequences have no
+    // quotient: nothing differs, and they are alike.
+    let wide = |count: usize| u128::try_from(count).ok();
+    wide(rises.len())
+        .and_then(|common| common.checked_mul(2_000_000))
+        .zip(
+            wide(left.len())
+                .zip(wide(right.len()))
+                .and_then(|(left, right)| left.checked_add(right)),
+        )
+        .and_then(|(common, total)| common.checked_div(total))
+        .and_then(|ppm| u32::try_from(ppm).ok())
+        .unwrap_or(1_000_000)
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+    #[test]
+    fn fingerprints_keep_lowercase_byte_encoding() {
+        assert_eq!(hex([0, 15, 128, 255]), "000f80ff");
+    }
+}

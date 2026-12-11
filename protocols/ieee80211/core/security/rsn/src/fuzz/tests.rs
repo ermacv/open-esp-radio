@@ -1,16 +1,16 @@
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    clippy::arithmetic_side_effects,
-    clippy::unreachable
-)]
 //! Every entry point that takes received bytes returns, on any input.
 //!
 //! Each test drives one entry point with [`QUICK`] inputs (random and
 //! mutated real frames) and, `#[ignore]`d, with [`FULL`]. The SAE exchange,
 //! a scalar multiplication per accepted commit, runs a tenth as many.
 
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
+
+/// The negotiated group management cipher of an association that protects
+/// its management frames.
+const BIP: Option<oer_protocols_ieee80211_wire::security::GroupManagementCipher> =
+    Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128);
 use oer_protocols_ieee80211_wire::management_ccmp_vector::management_wire;
 
 use std::vec::Vec;
@@ -28,10 +28,10 @@ use crate::{
         parse_group_gtk_key_data, parse_gtk_key_data,
     },
     management_ccmp::ManagementCcmpReceiver,
-    sae::{SaeComebackTokens, SaeCommit, SaePasswordElement, valid_peer_commit},
+    sae::{SaeCommit, SaeCommitSecret, SaePasswordElement},
 };
-use oer_protocols_ieee80211_core_security_cipher::aes::SoftwareAes128;
-use oer_protocols_ieee80211_wire::sae::{SaeCommitValues, SaeReceivedCommit, anti_clogging_token};
+use oer_portable_aes_software::SoftwareAes128;
+use oer_protocols_ieee80211_wire::sae::{SaeCommitValues, anti_clogging_token};
 
 /// The captured Message 3's PTK and its decrypted key data.
 fn message3() -> (crate::Ptk, Vec<u8>) {
@@ -48,14 +48,14 @@ fn message3() -> (crate::Ptk, Vec<u8>) {
     let ptk = pmk.derive_ptk(
         Akm::PskSha256,
         PtkContext {
-            authenticator_address: [0xbe, 0xfc, 0xe7, 0xae, 0xbb, 0xd4],
-            supplicant_address: [0x1c, 0xed, 0x6f, 0xb9, 0xba, 0x3c],
-            authenticator_nonce: *frame.nonce(),
+            authenticator_address: Eui48::new([0xbe, 0xfc, 0xe7, 0xae, 0xbb, 0xd4]),
+            supplicant_address: Eui48::new([0x1c, 0xed, 0x6f, 0xb9, 0xba, 0x3c]),
+            authenticator_nonce: frame.nonce(),
             supplicant_nonce: SNONCE,
         },
     );
     let plain = crate::test_unwrap_bytes(ptk.kek(), frame.key_data()).unwrap();
-    let plain = Vec::from(plain.as_bytes());
+    let plain = Vec::from(plain.as_slice());
     (ptk, plain)
 }
 
@@ -68,7 +68,7 @@ fn eapol(count: usize) {
                 frame.key_info(),
                 frame.message(),
                 frame.key_length(),
-                frame.replay_counter(),
+                frame.replay_counter().get(),
                 frame.nonce(),
                 frame.key_iv(),
                 frame.mic(),
@@ -76,14 +76,16 @@ fn eapol(count: usize) {
                 frame.key_identifier(),
                 frame.key_data(),
             );
-            let _ = frame.verify_mic(&ptk, &mut SoftwareAes128);
+            let _ = frame.check_mic(&ptk, &mut SoftwareAes128);
         }
-        if let Ok(owned) =
-            OwnedEapolFrame::<256>::try_copy(RsnInterface::Station, [2, 0, 0, 0, 0, 1], bytes)
-        {
+        if let Ok(owned) = OwnedEapolFrame::<256>::try_copy(
+            RsnInterface::Station,
+            Eui48::new([2, 0, 0, 0, 0, 1]),
+            bytes,
+        ) {
             let _ = (
                 owned.as_bytes(),
-                owned.key_frame().unwrap().replay_counter(),
+                owned.key_frame().unwrap().replay_counter().get(),
             );
         }
     });
@@ -103,10 +105,15 @@ fn eapol_key_frames_never_panic_full() {
 fn key_data(count: usize) {
     let (_, plain) = message3();
     inputs(&[&plain], count, 200, |bytes| {
-        for protection in [false, true] {
-            let _ = parse_gtk_key_data(bytes, &RSN_IE, &[], protection);
-            let _ = parse_gtk_key_data(bytes, &RSN_IE, &[0xf4, 1, 0x20], protection);
-            let _ = parse_group_gtk_key_data(bytes, protection);
+        for protection in [None, BIP] {
+            drop(parse_gtk_key_data(bytes, &RSN_IE, &[], protection));
+            drop(parse_gtk_key_data(
+                bytes,
+                &RSN_IE,
+                &[0xf4, 1, 0x20],
+                protection,
+            ));
+            drop(parse_group_gtk_key_data(bytes, protection));
         }
     });
 }
@@ -158,7 +165,7 @@ fn key_unwrap(count: usize) {
     let (ptk, _) = message3();
     let wrapped = EapolKeyFrame::parse(&MESSAGE3).unwrap().key_data().to_vec();
     inputs(&[&wrapped], count, 200, |bytes| {
-        let _ = crate::test_unwrap_bytes(ptk.kek(), bytes);
+        drop(crate::test_unwrap_bytes(ptk.kek(), bytes));
     });
 }
 
@@ -174,7 +181,11 @@ fn key_unwrap_never_panics_full() {
 }
 
 fn bip(count: usize) {
-    let igtk = RsnIgtk::new(4, [1, 0, 0, 0, 0, 0], &[0x5a; 16]).unwrap();
+    let igtk = RsnIgtk::new(
+        oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
+        [1, 0, 0, 0, 0, 0],
+        &[0x5a; 16],
+    );
     let mut transmitter = BipTransmitter::new(&igtk);
     let mut frame = [0_u8; 26 + 18];
     frame[0] = 0xc0;
@@ -236,42 +247,56 @@ fn ccmp_never_panics_full() {
 fn sae_peers() -> (SaeCommit, SaeCommit) {
     let a = [2, 0, 0, 0, 0, 1];
     let b = [2, 0, 0, 0, 0, 2];
-    let pwe = SaePasswordElement::hunting_and_pecking(b"password", a, b).unwrap();
+    let pwe =
+        SaePasswordElement::hunting_and_pecking(b"password", Eui48::new(a), Eui48::new(b)).unwrap();
     (
-        SaeCommit::new(&pwe, [0x11; 32], [0x22; 32]).unwrap(),
-        SaeCommit::new(&pwe, [0x33; 32], [0x44; 32]).unwrap(),
+        SaeCommit::new(
+            &pwe,
+            &SaeCommitSecret::new([0x11; 32]),
+            &SaeCommitSecret::new([0x22; 32]),
+        )
+        .unwrap(),
+        SaeCommit::new(
+            &pwe,
+            &SaeCommitSecret::new([0x33; 32]),
+            &SaeCommitSecret::new([0x44; 32]),
+        )
+        .unwrap(),
     )
 }
 
 fn sae_parsers(count: usize) {
     let (_, peer) = sae_peers();
     let mut plain = [0; 98];
-    let length = peer.values().encode(None, false, &mut plain).unwrap();
+    let length = peer
+        .values()
+        .encode(
+            None,
+            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+            &mut plain,
+        )
+        .unwrap();
     let mut with_token = [0; 98 + 32 + 3];
     let token_length = peer
         .values()
-        .encode(Some(&[7; 32]), true, &mut with_token)
+        .encode(
+            Some(&[7; 32]),
+            oer_protocols_ieee80211_wire::security::SaePwe::HashToElement,
+            &mut with_token,
+        )
         .unwrap();
-    let mut tokens = SaeComebackTokens::new();
-    let issued = tokens.issue(
-        [2, 0, 0, 0, 0, 3],
-        oer_portable_time::Instant::from_micros(0),
-        || [9; 32],
-    );
     inputs(
-        &[&plain[..length], &with_token[..token_length], &issued],
+        &[&plain[..length], &with_token[..token_length]],
         count,
         200,
         |bytes| {
-            for h2e in [false, true] {
-                let _ = SaeCommitValues::parse(bytes, h2e);
-                if let Ok(commit) = SaeReceivedCommit::parse(bytes, h2e) {
-                    let _ = commit.rejects_offered_group();
-                    let _ = valid_peer_commit(&commit.values);
-                }
-                let _ = anti_clogging_token(bytes, h2e);
+            for pwe in [
+                oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+                oer_protocols_ieee80211_wire::security::SaePwe::HashToElement,
+            ] {
+                let _ = SaeCommitValues::parse(bytes, pwe);
+                let _ = anti_clogging_token(bytes, pwe);
             }
-            let _ = tokens.check([2, 0, 0, 0, 0, 3], bytes);
         },
     );
 }
@@ -293,11 +318,21 @@ fn sae_exchange(count: usize) {
     let peer_keys = peer.process(own.values()).unwrap();
     let confirm = peer_keys.own_confirm(1);
     let mut commit = [0; 98];
-    let length = peer.values().encode(None, false, &mut commit).unwrap();
+    let length = peer
+        .values()
+        .encode(
+            None,
+            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+            &mut commit,
+        )
+        .unwrap();
     inputs(&[&confirm, &commit[..length]], count, 120, |bytes| {
         let _ = keys.verify_peer_confirm(bytes);
-        if let Ok(values) = SaeCommitValues::parse(bytes, false) {
-            let _ = own.process(values);
+        if let Ok(values) = SaeCommitValues::parse(
+            bytes,
+            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
+        ) {
+            drop(own.process(values));
         }
     });
 }
@@ -319,7 +354,7 @@ fn the_seeds_are_real_frames() {
     // the parsers' depths rather than stopping at the first check.
     assert!(EapolKeyFrame::parse(&MESSAGE3).is_ok());
     let (_, plain) = message3();
-    assert!(parse_gtk_key_data(&plain, &RSN_IE, &[], true).is_ok());
+    assert!(parse_gtk_key_data(&plain, &RSN_IE, &[], BIP).is_ok());
     assert!(validate_rsn_element(&RSN_IE).is_ok());
     let _ = GroupKeyId::new(1);
 }
@@ -336,15 +371,20 @@ fn constructors_refuse_what_the_views_rely_on() {
     };
     let station = [2, 0, 0, 0, 0, 1];
     assert!(matches!(
-        OwnedEapolFrame::<256>::try_copy(RsnInterface::Station, station, &MESSAGE3[..120]),
+        OwnedEapolFrame::<256>::try_copy(
+            RsnInterface::Station,
+            Eui48::new(station),
+            &MESSAGE3[..120]
+        ),
         Err(EapolCopyError::Invalid(_))
     ));
     assert_eq!(
-        OwnedEapolFrame::<100>::try_copy(RsnInterface::Station, station, &MESSAGE3),
+        OwnedEapolFrame::<100>::try_copy(RsnInterface::Station, Eui48::new(station), &MESSAGE3),
         Err(EapolCopyError::CapacityExceeded)
     );
     let owned =
-        OwnedEapolFrame::<256>::try_copy(RsnInterface::Station, station, &MESSAGE3).unwrap();
+        OwnedEapolFrame::<256>::try_copy(RsnInterface::Station, Eui48::new(station), &MESSAGE3)
+            .unwrap();
     assert_eq!(owned.key_frame().unwrap().bytes(), MESSAGE3.as_slice());
 
     let mut long = Vec::from(RSN_IE);
@@ -363,12 +403,20 @@ fn constructors_refuse_what_the_views_rely_on() {
     );
     assert!(validate_rsn_element(&RSN_IE[..RSN_IE.len() - 1]).is_err());
 
-    let pwe =
-        SaePasswordElement::hunting_and_pecking(b"password", station, [2, 0, 0, 0, 0, 2]).unwrap();
+    let pwe = SaePasswordElement::hunting_and_pecking(
+        b"password",
+        Eui48::new(station),
+        Eui48::new([2, 0, 0, 0, 0, 2]),
+    )
+    .unwrap();
     let one = core::array::from_fn(|index| u8::from(index == 31));
     for rand in [[0; 32], one, [0xff; 32]] {
         assert!(matches!(
-            SaeCommit::new(&pwe, rand, [0x22; 32]),
+            SaeCommit::new(
+                &pwe,
+                &SaeCommitSecret::new(rand),
+                &SaeCommitSecret::new([0x22; 32])
+            ),
             Err(SaeError::UnsuitableRandom)
         ));
     }

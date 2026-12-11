@@ -1,6 +1,6 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
-use oer_chips_esp32s31_hal::system::boot::{Bits, LpFastSource};
+use oer_chips_esp32s31_hal::system::boot::{BROWNOUT_THRESHOLD, Bits, BrownoutLevel, LpFastSource};
 use oer_chips_family_boot::{
     drivers::{brownout, clock, entropy},
     wait::BootWait,
@@ -24,8 +24,10 @@ pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
 /// SOURCE: ESP-IDF 4d59230d `brownout.c`, `brownout_hal.c`,
 /// `esp32s31/brownout_ll.h`, `esp32s31/Kconfig.power`: mode 0 hardware
 /// system reset, flash/RF power-down, waits 2/0x3ff, threshold level 7.
-/// The 1 ms bound replaces the vendor's unbounded `regi2c_write_mask`.
-pub const BROWNOUT: brownout::Profile<Bits<10>> = brownout::Profile {
+/// The 1 ms bound is ours and bounds each of the threshold write's four
+/// waits, under the boot's deadline; the vendor's `regi2c_write_mask` waits
+/// without a bound.
+pub const BROWNOUT: brownout::Profile<Bits<10>, BrownoutLevel> = brownout::Profile {
     settings: brownout::Settings {
         interrupt_wait: Bits::constant::<2>(),
         reset_wait: Bits::constant::<0x3ff>(),
@@ -34,7 +36,12 @@ pub const BROWNOUT: brownout::Profile<Bits<10>> = brownout::Profile {
         reset_enabled: true,
         system_reset: true,
     },
-    threshold: 7,
+    threshold: const {
+        match BROWNOUT_THRESHOLD.place(7) {
+            Some(level) => level,
+            None => panic!("level 7 fits the threshold field"),
+        }
+    },
     threshold_wait: const {
         match BootWait::new("bod-threshold", Duration::from_millis(1)) {
             Ok(wait) => wait,
@@ -62,13 +69,19 @@ const _: () = {
     }
 };
 
+/// How the threshold's write ends when it does not: the byte and the
+/// window's exhaustion.
+pub type BrownoutFault = oer_chips_esp32s31_hal::peripherals::analog_bus::Fault<
+    oer_chips_family_boot::wait::WaitFailure,
+>;
+
 /// Lend the detector and its analog bus together, using the chip profile.
-pub fn apply_brownout<C: oer_portable_time::Clock + ?Sized>(
+pub fn apply_brownout<C: oer_portable_clock::Clock + ?Sized>(
     owner: &mut oer_chips_esp32s31_hal::system::boot::Brownout,
     deadline: &oer_chips_family_boot::wait::BootDeadline<'_, C>,
-) -> Result<(), brownout::BrownoutFailure> {
+) -> Result<(), brownout::BrownoutFailure<BrownoutFault>> {
     let (registers, mut bus) = owner.parts();
-    brownout::apply(registers, &mut bus, BROWNOUT, deadline)
+    brownout::apply(registers, &mut bus, &BROWNOUT, deadline)
 }
 
 #[cfg(target_arch = "riscv32")]

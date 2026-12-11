@@ -9,6 +9,8 @@ publish = false
 description = "The layered facts of the Espressif chips: ISA, family, chip, module and board TOML resolved through `extends` into one checked model"
 
 [dependencies]
+# The one reader of an ISA string (`isa`).
+oer-portable-riscv-isa = { path = "../../../portable/riscv-isa" }
 serde = { version = "=1.0.229", default-features = false, features = ["alloc", "derive"] }
 toml = { version = "=1.1.4", default-features = false, features = ["parse", "serde"] }
 

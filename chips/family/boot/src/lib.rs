@@ -1,15 +1,9 @@
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
+#![expect(
+    clippy::fn_params_excessive_bools,
+    clippy::struct_excessive_bools,
+    reason = "the rows no step rewrites"
 )]
+#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 //! Espressif bootstrap sequences over a chip's typed register traits.
 //!
 //! Before an executor exists there is nothing to yield to: hardware
@@ -54,6 +48,19 @@
 //! under the command's boot wait.
 #![no_std]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::panic_in_result_fn,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 #[cfg(test)]
 extern crate self as oer_chips_family_boot;

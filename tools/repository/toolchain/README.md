@@ -1,0 +1,24 @@
+# Host toolchain
+
+`oer-tools-repository-toolchain` is the one place repository tools locate the host programs
+builds run.
+
+- `program(Tool)` / `command(Tool)`: a non-empty override variable names the
+  program (`CARGO`, `RUSTC`, `LLVM_NM`, `LLVM_OBJCOPY`, `LLVM_OBJDUMP`).
+  Otherwise Cargo and `rustc` come from `PATH`, and the LLVM tools from the
+  `llvm-tools` component of the toolchain `rust-toolchain.toml` pins
+  (`<sysroot>/lib/rustlib/<host>/bin`, which `rustc` names when it is started
+  at the root of the checkout the tool was built from), never from an
+  unrelated LLVM on `PATH`.
+- `require(Tool)` fails unless the tool runs.
+- The image compiler setup is the image pipeline's
+  (`oer_tools_image_build::compiler`).
+- `workspace::{binary, build}`: locate a host binary in this workspace's
+  `target/tools` directory, or build its package with the tools profile.
+
+It depends on `oer-tools-os-process` and, for the checkout's root,
+`oer-tools-repository-checkout`.
+
+```console
+cargo test -p oer-tools-repository-toolchain
+```

@@ -1,4 +1,5 @@
 use super::*;
+use oer_tools_os_durable::{FileSystem, Kind, Memory, Operation};
 
 #[test]
 fn the_repository_directory_is_this_package() {
@@ -24,10 +25,12 @@ fn an_application_selects_its_features_alone() {
 
 #[test]
 fn every_chip_with_images_names_its_flash_map() {
-    let repository = repository();
-    let root = repository.path();
-    for chip in oer_tools_chip_profile::supported(&root).unwrap() {
-        let profile = profile(&root, &chip).unwrap();
+    let profiles = oer_chips_family_facts::tracked::ids()
+        .into_iter()
+        .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
+        .collect::<Vec<_>>();
+    assert!(!profiles.is_empty());
+    for profile in profiles {
         let flash = profile.facts.flash.unwrap();
         assert!(
             flash.bootloader < flash.partition_table && flash.partition_table < flash.application
@@ -37,24 +40,52 @@ fn every_chip_with_images_names_its_flash_map() {
 
 #[test]
 fn an_unchanged_embedded_runtime_keeps_its_timestamp() {
-    let directory = tempfile::tempdir().unwrap();
-    let source = directory.path().join("runtime.bin");
-    let target = directory.path().join("bootstrap/stage-two-runtime.bin");
-    std::fs::write(&source, b"runtime").unwrap();
-    replace_if_changed(&source, &target).unwrap();
-    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
-    std::fs::File::options()
-        .write(true)
-        .open(&target)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
-    replace_if_changed(&source, &target).unwrap();
-    assert_eq!(std::fs::metadata(&target).unwrap().modified().unwrap(), old);
-    std::fs::write(&source, b"changed").unwrap();
-    replace_if_changed(&source, &target).unwrap();
-    assert_eq!(std::fs::read(&target).unwrap(), b"changed");
-    assert_ne!(std::fs::metadata(&target).unwrap().modified().unwrap(), old);
+    let fs = Memory::new();
+    let source = Path::new("/cache/runtime.bin");
+    let target = Path::new("/cache/bootstrap/stage-two-runtime.bin");
+    fs.put(source, b"runtime").unwrap();
+    fs.create_dir(Path::new("/cache/bootstrap")).unwrap();
+    replace_if_changed(&fs, source, target).unwrap();
+    assert_eq!(fs.read(target).unwrap(), b"runtime");
+    assert_eq!(fs.asked(Operation::Create).len(), 1);
+    // The owner's alone.
+    assert_eq!(fs.metadata(target).unwrap().mode & 0o7777, 0o600);
+    // The same bytes again: nothing is written, so the timestamp Cargo
+    // compares stays.
+    replace_if_changed(&fs, source, target).unwrap();
+    assert_eq!(fs.asked(Operation::Create).len(), 1);
+    fs.put(source, b"changed").unwrap();
+    replace_if_changed(&fs, source, target).unwrap();
+    assert_eq!(fs.read(target).unwrap(), b"changed");
+    assert_eq!(fs.asked(Operation::Create).len(), 2);
+    // A copy cut short differs from its source: the next build writes it
+    // again.
+    fs.put(target, b"chan").unwrap();
+    replace_if_changed(&fs, source, target).unwrap();
+    assert_eq!(fs.read(target).unwrap(), b"changed");
+    // A source that cannot be read replaces nothing.
+    assert!(replace_if_changed(&fs, Path::new("/cache/missing.bin"), target).is_err());
+    assert_eq!(fs.read(target).unwrap(), b"changed");
+}
+
+#[test]
+fn a_file_written_again_is_the_one_there_emptied_and_a_new_one_is_created() {
+    let fs = Memory::new();
+    let path = Path::new("/sizes/summary.json");
+    fs.put(path, b"the last summary, longer").unwrap();
+    fs.set_mode(path, 0o600).unwrap();
+    write_over(&fs, path, b"this one").unwrap();
+    assert_eq!(fs.read(path).unwrap(), b"this one");
+    // Written in place: nothing is removed, and the file keeps its mode.
+    assert!(fs.asked(Operation::RemoveFile).is_empty());
+    assert_eq!(fs.metadata(path).unwrap().mode & 0o7777, 0o600);
+    let new = Path::new("/sizes/new.json");
+    write_over(&fs, new, b"first").unwrap();
+    assert_eq!(fs.read(new).unwrap(), b"first");
+    // A directory under the name is refused and kept.
+    fs.put(Path::new("/sizes/held/inner"), b"").unwrap();
+    assert!(write_over(&fs, Path::new("/sizes/held"), b"x").is_err());
+    assert_eq!(fs.read(Path::new("/sizes/held/inner")).unwrap(), b"");
 }
 
 /// Enforced checks of the runtime's stack and its interrupt stacks, and
@@ -71,14 +102,23 @@ fn requested(placement: bool) -> Gates {
     }
 }
 
-/// An empty bundle in `directory` of the first chip with a flash map.
-fn empty_bundle(directory: &Path) -> oer_tools_image_bundle::ImageBundle {
-    let repository = repository();
-    let root = repository.path();
-    let chip = oer_tools_chip_profile::supported(&root).unwrap().remove(0);
-    let profile = profile(&root, &chip).unwrap();
+/// A file system holding the empty directory `/bundle` of [`empty_bundle`],
+/// as a build's [`crate::exclusion::Building`] leaves it.
+fn bundle_fs() -> Memory {
+    let fs = Memory::new();
+    fs.create_dir(Path::new("/bundle")).unwrap();
+    fs
+}
+
+/// An empty bundle in `/bundle` of the first tracked chip with a flash map.
+fn empty_bundle() -> oer_tools_image_bundle::ImageBundle {
+    let profile = oer_chips_family_facts::tracked::ids()
+        .into_iter()
+        .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
+        .find(|profile| profile.facts.flash.is_some())
+        .unwrap();
     let flash = profile.facts.flash.clone().unwrap();
-    oer_tools_image_bundle::ImageBundle::new(directory, &profile, flash, package_build())
+    oer_tools_image_bundle::ImageBundle::new(Path::new("/bundle"), &profile, flash, package_build())
 }
 
 /// The build of a test's bundle: a package with its defaults.
@@ -102,8 +142,8 @@ fn outcome(results: &[(&str, CheckResult)]) -> CheckOutcome {
 
 #[test]
 fn passed_and_not_applicable_checks_are_recorded_and_pass() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut bundle = empty_bundle(directory.path());
+    let fs = bundle_fs();
+    let mut bundle = empty_bundle();
     let checks = requested(false);
     let results = [
         ("stack", CheckResult::Passed),
@@ -113,6 +153,7 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
         ),
     ];
     apply_outcome(
+        &fs,
         &checks,
         CheckedElf::Runtime,
         outcome(&results),
@@ -133,13 +174,17 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
         "{:?}",
         bundle.warnings
     );
-    assert!(!bundle.path(oer_tools_image_bundle::files::CHECKS).exists());
+    assert_eq!(
+        fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
+            .unwrap(),
+        None
+    );
 }
 
 #[test]
 fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut bundle = empty_bundle(directory.path());
+    let fs = bundle_fs();
+    let mut bundle = empty_bundle();
     let checks = requested(true);
     let results = [
         ("stack", CheckResult::Passed),
@@ -149,6 +194,7 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
         ),
     ];
     let error = apply_outcome(
+        &fs,
         &checks,
         CheckedElf::Runtime,
         outcome(&results),
@@ -169,7 +215,8 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
     // Every requested result is recorded, machine-readable, beside the
     // failed build.
     let written: Vec<CheckRecord> = serde_json::from_slice(
-        &std::fs::read(bundle.path(oer_tools_image_bundle::files::CHECKS)).unwrap(),
+        &fs.read(&bundle.path(oer_tools_image_bundle::files::CHECKS))
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(written, bundle.checks);
@@ -183,14 +230,15 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
 
 #[test]
 fn a_reported_check_that_does_not_pass_is_a_warning() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut bundle = empty_bundle(directory.path());
+    let fs = bundle_fs();
+    let mut bundle = empty_bundle();
     let checks = Gates {
         enforced: Enforced::Reported,
         ..requested(false)
     };
     let results = [("stack", CheckResult::Failed("no bound".into()))];
     apply_outcome(
+        &fs,
         &checks,
         CheckedElf::Runtime,
         outcome(&results),
@@ -215,19 +263,20 @@ fn a_reported_check_that_does_not_pass_is_a_warning() {
         "{:?}",
         bundle.warnings
     );
-    assert!(!bundle.path(oer_tools_image_bundle::files::CHECKS).exists());
+    assert_eq!(
+        fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
+            .unwrap(),
+        None
+    );
 }
 
 #[test]
 fn runtime_checks_refuse_requested_link_time_gates() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = repository();
-    let root = repository.path();
-    let chip = oer_tools_chip_profile::supported(&root).unwrap().remove(0);
+    // The refusal comes before anything is read: the paths name nothing.
     let spec = ImageSpec {
         purpose: oer_tools_image_bundle::Purpose::Flash,
-        root: root.to_owned(),
-        chip,
+        root: "/no-such-checkout".into(),
+        chip: "esp32s31".into(),
         application: Application {
             package: "station".into(),
             binary: "station".into(),
@@ -237,19 +286,87 @@ fn runtime_checks_refuse_requested_link_time_gates() {
         stack_policy: "no-such-stack.toml".into(),
         layout_seed: None,
         runtime_environment: Vec::new(),
-        output: directory.path().to_owned(),
+        output: "/no-such-checkout/target/fw/station".into(),
         checks: Some(requested(false)),
     };
     for check in [RuntimeCheck::Types, RuntimeCheck::Clippy] {
-        let error = super::check(&spec, check).unwrap_err().to_string();
+        let error = super::check(oer_tools_os_process::Parent::test_owner(), &spec, check)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("runtime check"), "{error}");
     }
 }
 
-pub(crate) fn repository() -> tempfile::TempDir {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    for (path, text) in oer_chips_family_facts::tracked::FILES
+/// The repository's root in a test's file system.
+pub(crate) const ROOT: &str = "/repository";
+
+/// Every tracked chip profile with a flash map for its images.
+pub(crate) fn flash_profiles() -> Vec<oer_tools_chip_profile::Profile> {
+    let profiles = oer_chips_family_facts::tracked::ids()
+        .into_iter()
+        .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
+        .filter(|profile| profile.facts.flash.is_some())
+        .collect::<Vec<_>>();
+    assert!(!profiles.is_empty());
+    profiles
+}
+
+/// The partition table CSV a tracked chip's flash map names at `path`,
+/// from the source.
+fn partition_table_text(path: &str) -> &'static str {
+    match path {
+        "chips/esp32s31/facts/partitions/applications.csv" => {
+            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv")
+        }
+        other => panic!("the partition table {other:?} of a tracked chip is not in the test"),
+    }
+}
+
+/// A repository at [`ROOT`] holding the partition table of every chip of
+/// [`flash_profiles`], at its flash map's path.
+pub(crate) fn partition_tables() -> Memory {
+    let fs = Memory::new();
+    for profile in flash_profiles() {
+        let path = profile.facts.flash.unwrap().partitions;
+        fs.put(
+            &Path::new(ROOT).join(&path),
+            partition_table_text(&path).as_bytes(),
+        )
+        .unwrap();
+    }
+    fs
+}
+
+/// Hand `profile`'s partition table to espflash, which reads it from a
+/// path alone (`IdfBootloaderFormat::new`): the CSV's bytes from the
+/// source in a memfd of this process, which `profile`'s flash map then
+/// names as `/proc/self/fd/<n>` (an absolute path, so a root joined to it
+/// leaves it as it is), and in `fs` at that path for the pipeline's own
+/// reads. The memfd lives while the returned file does: the caller holds
+/// it until its encode returns. Linux's `/proc` is the one thing of the
+/// host it reaches.
+pub(crate) fn held_partition_table(
+    fs: &Memory,
+    profile: &mut oer_tools_chip_profile::Profile,
+) -> std::fs::File {
+    use std::{io::Write as _, os::fd::AsRawFd as _};
+    let flash = profile.facts.flash.as_mut().unwrap();
+    let text = partition_table_text(&flash.partitions);
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create("partition-table", rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(text.as_bytes()).unwrap();
+    flash.partitions = format!("/proc/self/fd/{}", memory.as_raw_fd());
+    fs.put(Path::new(&flash.partitions), text.as_bytes())
+        .unwrap();
+    memory
+}
+
+/// The files of a repository whose tree a test reads whole, by their
+/// paths below its root: every tracked chip file, the peer chip's flash
+/// map, the partition tables and the catalog's manifests.
+fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    oer_chips_family_facts::tracked::FILES
         .iter()
         .copied()
         .chain([
@@ -266,12 +383,8 @@ pub(crate) fn repository() -> tempfile::TempDir {
                 include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
             ),
             (
-                "tools/lab/peers/esp32c5-ieee802154/firmware.toml",
-                include_str!("../../../lab/peers/esp32c5-ieee802154/firmware.toml"),
-            ),
-            (
-                "tools/lab/peers/esp32c5-openthread/firmware.toml",
-                include_str!("../../../lab/peers/esp32c5-openthread/firmware.toml"),
+                "tools/lab/peers/esp32c5-wifi-injector/firmware.toml",
+                include_str!("../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
             ),
             (
                 "tools/vendor/references/esp32c5/ble-scan-request-counter/firmware.toml",
@@ -298,12 +411,16 @@ pub(crate) fn repository() -> tempfile::TempDir {
                 ),
             ),
         ])
-    {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+}
+
+/// The repository of [`repository_files`] at [`ROOT`].
+pub(crate) fn memory_repository() -> Memory {
+    let fs = Memory::new();
+    for (path, text) in repository_files() {
+        fs.put(&Path::new(ROOT).join(path), text.as_bytes())
+            .unwrap();
     }
-    directory
+    fs
 }
 
 #[test]
@@ -313,8 +430,8 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
         Some(CheckResult::MissingContract("no interrupt table".into())),
         None,
     ] {
-        let directory = tempfile::tempdir().unwrap();
-        let mut bundle = empty_bundle(directory.path());
+        let fs = bundle_fs();
+        let mut bundle = empty_bundle();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
             ..requested(false)
@@ -324,6 +441,7 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
             results.push(("interrupts", result));
         }
         let error = apply_outcome(
+            &fs,
             &checks,
             CheckedElf::Runtime,
             outcome(&results),
@@ -346,7 +464,8 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
                     && warning.contains("task has no bound"))
         );
         let written: Vec<CheckRecord> = serde_json::from_slice(
-            &std::fs::read(bundle.path(oer_tools_image_bundle::files::CHECKS)).unwrap(),
+            &fs.read(&bundle.path(oer_tools_image_bundle::files::CHECKS))
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(written, bundle.checks);
@@ -361,8 +480,8 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
             Some(CheckResult::Failed("invalid frame exception".into())),
             None,
         ] {
-            let directory = tempfile::tempdir().unwrap();
-            let mut bundle = empty_bundle(directory.path());
+            let fs = bundle_fs();
+            let mut bundle = empty_bundle();
             let checks = Gates {
                 enforced: Enforced::Only([Check::Frames, Check::Interrupts].into()),
                 ..Gates::all(oer_tools_image_checks::interrupts::Required::Product)
@@ -375,11 +494,15 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
             if let Some(result) = frame_result {
                 results.push(("frames", result));
             }
-            let error = apply_outcome(&checks, elf, outcome(&results), &mut bundle, false)
+            let error = apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle, false)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(&format!("frames ({elf:?})")), "{error}");
-            assert!(bundle.path(oer_tools_image_bundle::files::CHECKS).is_file());
+            assert_eq!(
+                fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
+                    .unwrap(),
+                Some(Kind::File)
+            );
         }
     }
 }
@@ -388,7 +511,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
 fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         for enforced in [Enforced::All, Enforced::Only([Check::Interrupts].into())] {
-            let directory = tempfile::tempdir().unwrap();
+            let fs = bundle_fs();
             let checks = Gates {
                 enforced,
                 ..Gates::all(oer_tools_image_checks::interrupts::Required::Product)
@@ -406,8 +529,8 @@ fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
             ];
             let mut reported = outcome(&results);
             reported.warnings = warnings.map(str::to_owned).into();
-            let mut bundle = empty_bundle(directory.path());
-            apply_outcome(&checks, elf, reported, &mut bundle, true).unwrap();
+            let mut bundle = empty_bundle();
+            apply_outcome(&fs, &checks, elf, reported, &mut bundle, true).unwrap();
             assert_eq!(bundle.warnings, warnings);
             assert!(bundle.checks.iter().all(|record| record.result.passes()));
 
@@ -418,7 +541,7 @@ fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
                 .find(|(name, _)| name == "stack")
                 .unwrap()
                 .1 = CheckResult::Failed("proven stack exceeds its allocation".into());
-            let error = apply_outcome(&checks, elf, rejected, &mut bundle, true)
+            let error = apply_outcome(&fs, &checks, elf, rejected, &mut bundle, true)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -432,8 +555,8 @@ fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
 #[test]
 fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
-        let directory = tempfile::tempdir().unwrap();
-        let mut bundle = empty_bundle(directory.path());
+        let fs = bundle_fs();
+        let mut bundle = empty_bundle();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
             ..requested(true)
@@ -443,7 +566,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
             ("interrupts", CheckResult::Passed),
             ("placement", CheckResult::Failed("outside SRAM".into())),
         ];
-        apply_outcome(&checks, elf, outcome(&results), &mut bundle, false).unwrap();
+        apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle, false).unwrap();
         assert!(
             bundle
                 .warnings
@@ -462,14 +585,18 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
                         && warning.contains("outside SRAM"))
             );
         }
-        assert!(!bundle.path(oer_tools_image_bundle::files::CHECKS).exists());
+        assert_eq!(
+            fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
+                .unwrap(),
+            None
+        );
     }
 }
 
 #[test]
 fn only_interrupts_passes_with_the_executor_invariant_warning() {
-    let directory = tempfile::tempdir().unwrap();
-    let mut bundle = empty_bundle(directory.path());
+    let fs = bundle_fs();
+    let mut bundle = empty_bundle();
     let checks = Gates {
         enforced: Enforced::Only([Check::Interrupts].into()),
         ..Gates::of(&[Check::Interrupts])
@@ -477,7 +604,15 @@ fn only_interrupts_passes_with_the_executor_invariant_warning() {
     let warning = "hart 0's interrupt stack is conditional on the executor invariant";
     let mut result = outcome(&[("interrupts", CheckResult::Passed)]);
     result.warnings.push(warning.into());
-    apply_outcome(&checks, CheckedElf::Runtime, result, &mut bundle, false).unwrap();
+    apply_outcome(
+        &fs,
+        &checks,
+        CheckedElf::Runtime,
+        result,
+        &mut bundle,
+        false,
+    )
+    .unwrap();
     assert_eq!(bundle.warnings, [warning]);
     assert_eq!(bundle.checks[0].result, CheckResult::Passed);
 }
@@ -489,8 +624,8 @@ fn only_all_enforces_the_callers_audit() {
         Enforced::Only([Check::Stack, Check::Placement, Check::Interrupts].into()),
         Enforced::Reported,
     ] {
-        let directory = tempfile::tempdir().unwrap();
-        let mut bundle = empty_bundle(directory.path());
+        let fs = bundle_fs();
+        let mut bundle = empty_bundle();
         let all = enforced == Enforced::All;
         let checks = Gates {
             enforced,
@@ -499,6 +634,7 @@ fn only_all_enforces_the_callers_audit() {
         };
         let results = [("audit", CheckResult::Failed("audit failed".into()))];
         let result = apply_outcome(
+            &fs,
             &checks,
             CheckedElf::Runtime,
             outcome(&results),
@@ -513,14 +649,15 @@ fn only_all_enforces_the_callers_audit() {
 
 #[test]
 fn a_failed_stack_check_fails_the_build_only_when_the_image_declares_its_task_stacks_proven() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = bundle_fs();
     let results = [("stack", CheckResult::Failed("unresolved sites".into()))];
     let checks = Gates {
         enforced: Enforced::Only([Check::Frames].into()),
         ..requested(false)
     };
-    let mut bundle = empty_bundle(directory.path());
+    let mut bundle = empty_bundle();
     apply_outcome(
+        &fs,
         &checks,
         CheckedElf::Runtime,
         outcome(&results),
@@ -536,8 +673,9 @@ fn a_failed_stack_check_fails_the_build_only_when_the_image_declares_its_task_st
         "{:?}",
         bundle.warnings
     );
-    let mut bundle = empty_bundle(directory.path());
+    let mut bundle = empty_bundle();
     let error = apply_outcome(
+        &fs,
         &checks,
         CheckedElf::Runtime,
         outcome(&results),

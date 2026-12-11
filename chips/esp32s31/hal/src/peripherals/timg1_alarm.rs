@@ -24,9 +24,10 @@ use super::timg0_alarm::{
     InterruptRegisters, InvalidDelay, MAX_DELAY_MICROS, Observation, ProgramRegisters, acknowledge,
     arm_after, disarm,
 };
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals, timg};
 use oer_chips_family_platform_interrupt_table::EventAuthority;
-use oer_portable_mmio::{Bits, Fixed, InterruptSource, Placement};
+use oer_portable_mmio::{Fixed, InterruptSource, Placement};
 use oer_portable_time::Duration;
 
 /// Where timer group one lies.
@@ -150,14 +151,14 @@ impl<P: Placement> Timg1Timer1Program<P> {
         oer_portable_riscv::fence();
     }
 
-    /// The alarm words; the caller proved `micros` fits them.
+    /// The alarm words, the vendor's stores; the caller proved `micros`
+    /// fits them.
     fn set_alarm(&mut self, micros: u64) {
-        let [low, high]: [u32; 2] = bytemuck::cast(micros);
         self.0.modify_t1alarmlo(|w| {
-            w.set_t_alarm_lo(low);
+            w.set_t_alarm_lo_window(micros);
         });
         self.0.modify_t1alarmhi(|w| {
-            w.set_t_alarm_hi(Bits::truncate(high));
+            w.set_t_alarm_hi_window(micros);
         });
     }
 }
@@ -234,7 +235,10 @@ impl<P: Placement> Timg1AlarmProgram<P> {
 
     /// Whether T0's peripheral delivery lane is enabled.
     pub fn enabled(&self) -> bool {
-        self.0.read_int_ena_timers().t0_int_ena()
+        matches!(
+            self.0.read_int_ena_timers().t0_int_ena(),
+            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled
+        )
     }
 
     /// Open T1's delivery lane in the group's enable word, which this
@@ -285,16 +289,14 @@ fn alarm_at<P: Placement>(
 }
 
 impl<P: Placement> Timg1AlarmProgram<P> {
-    /// The alarm words; the caller proved `micros` fits them.
+    /// The alarm words, the vendor's stores; the caller proved `micros`
+    /// fits them.
     fn set_alarm(&mut self, micros: u64) {
-        // Both supported targets are little-endian; Bits::truncate keeps
-        // the high word's generated width, which the admission fits.
-        let [low, high]: [u32; 2] = bytemuck::cast(micros);
         self.0.modify_t0alarmlo(|w| {
-            w.set_t_alarm_lo(low);
+            w.set_t_alarm_lo_window(micros);
         });
         self.0.modify_t0alarmhi(|w| {
-            w.set_t_alarm_hi(Bits::truncate(high));
+            w.set_t_alarm_hi_window(micros);
         });
     }
 }
@@ -304,10 +306,10 @@ impl<P: Placement> ProgramRegisters for Timg1AlarmProgram<P> {
         self.0.configure_timg1_timer0_stopped();
     }
 
-    fn enable(&mut self, enabled: bool) {
+    fn enable(&mut self, lane: oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna) {
         // Preserve T1, WDT, reserved and unknown lanes. No RAW/CLR authority.
         self.0.modify_int_ena_timers(|w| {
-            w.set_t0_int_ena(enabled);
+            w.set_t0_int_ena(lane);
         });
     }
 
@@ -405,13 +407,30 @@ mod tests {
     }
 
     #[test]
+    fn timer1_s_alarm_above_32_bits_keeps_its_high_word() {
+        let mut words = [0; instances::timg1::SIZE / 4];
+        let mut timer = timer1(&mut words);
+        timer
+            .arm(Duration::from_micros(0x2_0000_0003))
+            .expect("the target fits");
+        assert_eq!(timer.0.read_t1alarmlo().t_alarm_lo(), 3);
+        assert_eq!(timer.0.read_t1alarmhi().t_alarm_hi().get(), 2);
+    }
+
+    #[test]
     fn timer0_s_owner_opens_timer1_s_lane_and_keeps_it_across_its_own_arming() {
         let mut words = [0; instances::timg1::SIZE / 4];
         let mut program = program(&mut words);
         program.open_timer1();
         assert!(program.timer1_open() && !program.enabled());
-        ProgramRegisters::enable(&mut program, true);
-        ProgramRegisters::enable(&mut program, false);
+        ProgramRegisters::enable(
+            &mut program,
+            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled,
+        );
+        ProgramRegisters::enable(
+            &mut program,
+            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Disabled,
+        );
         assert!(program.timer1_open(), "T0's lane writes keep T1's");
     }
 

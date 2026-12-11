@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc},
 };
 
-use oer_tools_lab_arbiter::claims::Claim;
+use oer_tools_lab_records::claims::Claim;
 
 use crate::protocol::{
     Frame, INPUT_WINDOW, LeaseRequest, Operation, PROTOCOL, Reply, Request, Status,
@@ -493,7 +493,7 @@ impl Client {
     }
 
     /// The stand's full report.
-    pub fn report(&mut self) -> Result<oer_tools_lab_arbiter::Status> {
+    pub fn report(&mut self) -> Result<oer_tools_lab_records::status::Status> {
         self.send(&Request::Report)?;
         match self.reply()? {
             Reply::Report { status } => Ok(*status),
@@ -800,10 +800,10 @@ mod tests {
         assert!(matches!(queue.next(), Event::Finished(Err(_))));
     }
 
-    /// A service of protocol 4, the one before the queue files' cut rows: it
-    /// refuses
-    /// another version at the hello, as that service does, and records
-    /// every frame the client sent until the connection ended.
+    /// A service of protocol 5, the one whose flash request still named its
+    /// way to the board: it refuses another version at the hello, as that
+    /// service does, and records every frame the client sent until the
+    /// connection ended.
     fn old_service(stream: UnixStream) -> std::thread::JoinHandle<Vec<Request>> {
         std::thread::spawn(move || {
             let mut stream = stream;
@@ -811,13 +811,13 @@ mod tests {
             while let Ok(Some(Frame::Message(json))) = Frame::read(&mut stream) {
                 let request: Request = serde_json::from_slice(&json).unwrap();
                 if let Request::Hello { protocol, .. } = &request {
-                    let reply = if *protocol == 4 {
-                        Reply::Welcome { protocol: 4 }
+                    let reply = if *protocol == 5 {
+                        Reply::Welcome { protocol: 5 }
                     } else {
                         Reply::Refused {
                             reason: format!(
                                 "this client speaks protocol {protocol}, the installed service \
-                                 4: update the client or reinstall the service (`cargo stand \
+                                 5: update the client or reinstall the service (`cargo stand \
                                  install`)"
                             ),
                         }
@@ -837,18 +837,18 @@ mod tests {
     }
 
     #[test]
-    fn this_client_is_refused_by_a_service_of_protocol_4_before_any_operation() {
-        assert_eq!(PROTOCOL, 5);
+    fn this_client_is_refused_by_a_service_of_protocol_5_before_any_operation() {
+        assert_eq!(PROTOCOL, 6);
         let (client_end, service_end) = UnixStream::pair().unwrap();
         let service = old_service(service_end);
         let error = Client::connect(client_end, "beacon-stamp").err().unwrap();
         assert!(
-            error.contains("protocol 5") && error.contains("cargo stand install"),
+            error.contains("protocol 6") && error.contains("cargo stand install"),
             "{error}"
         );
         // The hello was the only request: no lease, no operation.
         let received = service.join().unwrap();
         assert_eq!(received.len(), 1);
-        assert!(matches!(received[0], Request::Hello { protocol: 5, .. }));
+        assert!(matches!(received[0], Request::Hello { protocol: 6, .. }));
     }
 }

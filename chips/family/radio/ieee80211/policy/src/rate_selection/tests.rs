@@ -10,12 +10,9 @@ use oer_protocols_ieee80211_contracts_port::{
     BandSet, HardwareServices, LowerMacCapabilities, PhyFormatSet, RETRY_STAGES, RateSupport,
     ReceiveFilter, WidthSet,
 };
-use {
-    oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
-    oer_protocols_ieee80211_wire::{
-        ht::ht_peer_capabilities,
-        phy::{HeMcs, HtMcs},
-    },
+use oer_protocols_ieee80211_wire::{
+    ht::ht_peer_capabilities,
+    phy::{HeMcs, HtMcs},
 };
 
 use super::*;
@@ -33,31 +30,36 @@ impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: BandSet::GHZ2_4,
-        widths: WidthSet::MHZ20,
+        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+            non_ht: WidthSet::MHZ20,
+            ht: WidthSet::MHZ20,
+            he: WidthSet::MHZ20,
+        },
         rates: RateSupport {
-            dsss_cck: true,
-            ofdm: true,
+            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
             he_max_mcs: HeMcs::new(9),
-            he_max_bandwidth_mhz: 20,
-            he_dcm: false,
-            he_ldpc: true,
+
+            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported,
             spatial_streams: 1,
         },
         services: HardwareServices::FCS,
-        vifs: 1,
         tx_queues: 4,
         max_mpdu_length: 2304,
         tx_power_ceiling_min_dbm: None,
         individual_no_ack: PhyFormatSet::NON_HT,
         station_receive_filters: ReceiveFilter::BSS_MEMBER,
         access_point_receive_filters: ReceiveFilter::BSS_MEMBER,
-        rx_block_ack_max_tid: 0,
+        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
         rx_block_ack_max_window: 0,
         rx_amsdu_in_ampdu: true,
         edca_max_aifsn: 15,
         edca_max_cw_exponent: 10,
-        edca_max_txop_limit_units_32_us: u16::MAX,
+        edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
+            u16::MAX,
+        ),
     };
 }
 
@@ -73,7 +75,10 @@ impl RxMetadata for Measured {
 
 impl SignalMetadata for Measured {
     fn link_metric(&self) -> LinkMetric {
-        LinkMetric::new(self.0, 0)
+        LinkMetric::new(
+            oer_protocols_ieee80211_wire::power::Dbm::new(self.0),
+            oer_protocols_ieee80211_wire::power::Dbm::new(0),
+        )
     }
 }
 
@@ -87,7 +92,7 @@ fn metric(db: i8) -> Measured {
 
 fn legacy_peer() -> RatePeer {
     RatePeer {
-        phy: PhyMode::Legacy,
+        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt.mode(),
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],
@@ -100,11 +105,11 @@ fn legacy_peer() -> RatePeer {
     }
 }
 
-fn ht20_peer() -> RatePeer {
+fn ht_peer_at_20_mhz() -> RatePeer {
     let mut element = [0_u8; 28];
     element[..6].copy_from_slice(&[45, 26, 0x20, 0, 0x17, 0xff]);
     RatePeer {
-        phy: PhyMode::Ht20,
+        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_port::Width::Mhz20 }.mode(),
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],
@@ -245,7 +250,7 @@ fn an_aggregate_goes_once_at_the_controls_ampdu_rate_and_only_when_associated() 
     assert!(
         RateSelection::<Measured, Snr>::plan(&selection, FrameRates::Aggregate, Some).is_none()
     );
-    RateSelection::<Measured, Snr>::associated(&mut selection, &ht20_peer(), &metric(60));
+    RateSelection::<Measured, Snr>::associated(&mut selection, &ht_peer_at_20_mhz(), &metric(60));
     let rate = selection.control().unwrap().ampdu_rate();
     assert_eq!(
         stages(&plan_of(&selection, FrameRates::Aggregate)),
@@ -285,7 +290,7 @@ fn an_aggregate_goes_once_at_the_controls_ampdu_rate_and_only_when_associated() 
 #[test]
 fn data_starts_at_the_controls_rate_and_steps_down_the_vendor_ladder_within_its_budget() {
     let mut selection = EspressifRateSelection::<Caps>::new();
-    RateSelection::<Measured, Snr>::associated(&mut selection, &ht20_peer(), &metric(60));
+    RateSelection::<Measured, Snr>::associated(&mut selection, &ht_peer_at_20_mhz(), &metric(60));
     let control = selection.control().unwrap();
     let initial = control.mpdu_rate();
     let limit = schedule_publication_limit(control.association().current_schedule());
@@ -305,8 +310,15 @@ fn data_starts_at_the_controls_rate_and_steps_down_the_vendor_ladder_within_its_
 #[test]
 fn data_completions_adapt_the_rate_as_the_vendor_control_does() {
     let mut selection = EspressifRateSelection::<Caps>::new();
-    let mut reference = EspressifRateControl::for_peer((), &ht20_peer(), LinkMetric::new(60, 0));
-    RateSelection::<Measured, Snr>::associated(&mut selection, &ht20_peer(), &metric(60));
+    let mut reference = EspressifRateControl::for_peer(
+        (),
+        &ht_peer_at_20_mhz(),
+        LinkMetric::new(
+            oer_protocols_ieee80211_wire::power::Dbm::new(60),
+            oer_protocols_ieee80211_wire::power::Dbm::new(0),
+        ),
+    );
+    RateSelection::<Measured, Snr>::associated(&mut selection, &ht_peer_at_20_mhz(), &metric(60));
     let before = plan_of(&selection, FrameRates::Data)
         .stages()
         .next()
@@ -372,11 +384,11 @@ fn the_control_records_a_station_uses_start_with_a_legacy_rate() {
 }
 
 /// An HT40 peer: what its association decodes at 40 MHz.
-fn ht40_peer() -> RatePeer {
+fn ht_peer_at_40_mhz() -> RatePeer {
     let mut element = [0_u8; 28];
     element[..6].copy_from_slice(&[45, 26, 0x02, 0, 0x17, 0xff]);
     RatePeer {
-        phy: PhyMode::Ht40,
+        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_port::Width::Mhz40 }.mode(),
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],
@@ -392,7 +404,7 @@ fn ht40_peer() -> RatePeer {
 #[test]
 fn on_a_20_mhz_channel_an_ht40_records_plan_keeps_its_20_mhz_stages() {
     let mut selection = EspressifRateSelection::<Caps>::new();
-    RateSelection::<Measured, Snr>::associated(&mut selection, &ht40_peer(), &metric(60));
+    RateSelection::<Measured, Snr>::associated(&mut selection, &ht_peer_at_40_mhz(), &metric(60));
     let vendor = plan_of(&selection, FrameRates::Data);
     assert!(
         vendor
@@ -421,7 +433,7 @@ fn on_a_20_mhz_channel_an_ht40_records_plan_keeps_its_20_mhz_stages() {
 #[test]
 fn an_attempt_cut_before_the_air_leaves_the_rate_control_as_it_was() {
     let mut selection = EspressifRateSelection::<Caps>::new();
-    RateSelection::<Measured, Snr>::associated(&mut selection, &ht20_peer(), &metric(60));
+    RateSelection::<Measured, Snr>::associated(&mut selection, &ht_peer_at_20_mhz(), &metric(60));
     let state = |selection: &EspressifRateSelection<Caps>| {
         std::format!("{:?}", selection.control().unwrap().association())
     };
@@ -448,7 +460,7 @@ fn an_attempt_cut_before_the_air_leaves_the_rate_control_as_it_was() {
 #[test]
 fn unknown_outcomes_and_contention_exhaustion_never_change_rate_state() {
     let mut selection = EspressifRateSelection::<Caps>::new();
-    RateSelection::<Measured, Snr>::associated(&mut selection, &ht20_peer(), &metric(60));
+    RateSelection::<Measured, Snr>::associated(&mut selection, &ht_peer_at_20_mhz(), &metric(60));
     let before = std::format!("{:?}", selection.control().unwrap().association());
     for outcome in [
         Outcome::Indeterminate(IndeterminateCause::HardwareTimeout),
@@ -504,15 +516,15 @@ fn a_zero_retry_budget_never_creates_a_transmission() {
 fn every_data_and_control_rate_belongs_to_the_negotiated_legacy_set() {
     use oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates;
     let he = RatePeer {
-        phy: PhyMode::He20,
+        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(),
         he_capabilities: Some(
-            oer_protocols_ieee80211_wire::he::parse_he20_capabilities(&[
+            oer_protocols_ieee80211_wire::he::parse_he_capabilities(&[
                 255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x0d,
                 0xc0, 0x1f, 0x00, 0x02, 0x82, 0x01, 0xfd, 0xff, 0xfd, 0xff,
             ])
             .unwrap(),
         ),
-        ..ht20_peer()
+        ..ht_peer_at_20_mhz()
     };
     for (supported, extended) in [
         (&[0x82, 0x84, 0x8b, 0x96][..], &[][..]),
@@ -524,7 +536,7 @@ fn every_data_and_control_rate_belongs_to_the_negotiated_legacy_set() {
             &[12, 18, 24, 36, 48, 72, 96, 108][..],
         ),
     ] {
-        for mut peer in [legacy_peer(), ht20_peer(), ht40_peer(), he] {
+        for mut peer in [legacy_peer(), ht_peer_at_20_mhz(), ht_peer_at_40_mhz(), he] {
             peer.legacy_rates =
                 NegotiatedLegacyRates::from_rate_elements(supported, extended).unwrap();
             for signal in [-20, 0, 20, 60, 100] {
@@ -540,7 +552,10 @@ fn every_data_and_control_rate_belongs_to_the_negotiated_legacy_set() {
                                     "{peer:?}, {class:?}: {rate:?}"
                                 );
                             } else {
-                                assert_ne!(peer.phy, PhyMode::Legacy);
+                                assert_ne!(
+                                    peer.phy,
+                                    oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::NonHt.mode()
+                                );
                             }
                         }
                     }
@@ -559,8 +574,15 @@ fn every_data_and_control_rate_belongs_to_the_negotiated_legacy_set() {
 #[test]
 fn a_delivered_outcome_feeds_its_ack_snr_to_the_rate_control() {
     let mut selection = EspressifRateSelection::<Caps>::new();
-    let mut reference = EspressifRateControl::for_peer((), &ht20_peer(), LinkMetric::new(60, 0));
-    RateSelection::<Measured, Snr>::associated(&mut selection, &ht20_peer(), &metric(60));
+    let mut reference = EspressifRateControl::for_peer(
+        (),
+        &ht_peer_at_20_mhz(),
+        LinkMetric::new(
+            oer_protocols_ieee80211_wire::power::Dbm::new(60),
+            oer_protocols_ieee80211_wire::power::Dbm::new(0),
+        ),
+    );
+    RateSelection::<Measured, Snr>::associated(&mut selection, &ht_peer_at_20_mhz(), &metric(60));
     for snr in [30, 18, 25] {
         RateSelection::<Measured, Snr>::completed(
             &mut selection,

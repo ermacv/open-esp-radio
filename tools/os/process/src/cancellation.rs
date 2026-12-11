@@ -1,6 +1,9 @@
 //! Cooperative cancellation with an explicit, scoped cleanup exception.
 
-use crate::Result;
+use crate::{
+    Result,
+    deadline::{Bound, Deadline, Remaining},
+};
 use std::{
     cell::Cell,
     error::Error,
@@ -29,7 +32,7 @@ pub fn is_cancelled(error: &(dyn Error + 'static)) -> bool {
 }
 
 pub fn check_cancelled() -> Result<()> {
-    if cleanup_deadline().is_some_and(|deadline| Instant::now() >= deadline) {
+    if cleanup_deadline().is_some_and(|bound| bound.has_passed(Instant::now())) {
         return Err(crate::owned::DeadlineExceeded.into());
     }
     if crate::cancellation_requested() {
@@ -40,35 +43,38 @@ pub fn check_cancelled() -> Result<()> {
 }
 
 pub fn sleep(duration: Duration) -> Result<()> {
-    let deadline = Instant::now() + duration;
+    let deadline = Deadline::after(Instant::now(), duration);
     loop {
         check_cancelled()?;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        std::thread::sleep(remaining.min(Duration::from_millis(20)));
+        let step = match deadline.remaining(Instant::now()) {
+            Remaining::For(left) => left.min(Duration::from_millis(20)),
+            Remaining::Spent => return Ok(()),
+            Remaining::NoLimit => Duration::from_millis(20),
+        };
+        std::thread::sleep(step);
     }
 }
 
-thread_local! { static CLEANUP: Cell<Option<Instant>> = const { Cell::new(None) }; }
+thread_local! { static CLEANUP: Cell<Option<Bound>> = const { Cell::new(None) }; }
 pub(crate) fn in_cleanup() -> bool {
     CLEANUP.get().is_some()
 }
-pub fn cleanup_deadline() -> Option<Instant> {
+/// The bound of the cleanup scope this thread is in, none outside one.
+pub fn cleanup_deadline() -> Option<Bound> {
     CLEANUP.get()
 }
 
 /// Cleanup may run despite cancellation. Its commands still need deadlines.
 /// The previous policy is restored even if the closure unwinds.
 pub fn cleanup<T>(action: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Instant>);
+    struct Restore(Option<Bound>);
     impl Drop for Restore {
         fn drop(&mut self) {
             CLEANUP.set(self.0);
         }
     }
-    let deadline = cleanup_deadline().unwrap_or_else(|| Instant::now() + Duration::from_secs(30));
+    let deadline =
+        cleanup_deadline().unwrap_or_else(|| Bound::after(Instant::now(), Duration::from_secs(30)));
     let _restore = Restore(CLEANUP.replace(Some(deadline)));
     action()
 }

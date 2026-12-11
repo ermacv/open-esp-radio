@@ -1,0 +1,578 @@
+//! The receiver's receive port over its ring: the keeper as the level task
+//! of line 20 (P3), the queues and latches between it and the radio task,
+//! and the types the port crate's operations run over.
+
+use oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
+use oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Standing};
+use oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
+use oer_chips_esp32s31_hal::system::owner::MacInterruptEnable;
+use oer_chips_esp32s31_hal::system::platform::{LinePend, TaskControl};
+use oer_chips_esp32s31_platform_runtime::Esp32s31;
+use oer_chips_esp32s31_radio_ieee80211_port::{
+    self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
+    RingWords,
+};
+use oer_chips_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
+use oer_chips_family_platform_interrupt_table::Pend;
+use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
+use oer_portable_memory::arena::Handle;
+use oer_portable_receive_keeper::{Down, Ends, Place};
+
+use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
+
+/// The long places a chain is joined into.
+pub(crate) const LONG: usize = 2;
+/// The words of the ring's state: its standing's four and one a descriptor.
+pub(crate) const REPORT: usize = RING + 4;
+
+/// The ring as the HAL publishes it to the port.
+pub(crate) type PortRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters, RingState>;
+/// The ring as its keeper serves it: the port's, each service stamped.
+pub(crate) type KeeperRing = Stamped;
+/// The pend of the radio task below the keeper, from the keeper's task: a
+/// datum its start carries.
+pub(crate) type RadioFromKeeper =
+    Pend<RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>, 0>;
+/// The keeper's raise of the radio task below it, made in its future.
+pub(crate) type KeeperRaise =
+    LevelRaise<Esp32s31, RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>>;
+
+/// The keeper's line's pend by the MAC handler above it, with its witness.
+pub(crate) type KeeperPend = Pend<KeeperTask, WifiIrq, RadioTask, LinePend<'static, 0, 20>, 0>;
+/// What the keeper is started with.
+pub(crate) type KeeperStart =
+    port::KeeperStart<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
+/// What the keeper's end gives back.
+pub(crate) type KeeperEnd =
+    port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
+
+pub(crate) type KeeperRun = impl core::future::Future<Output = KeeperEnd>;
+
+oer_chips_family_platform_executor::level_task! {
+    pub(crate) KeeperLevel: KeeperTask, Esp32s31 {
+        start: KeeperStart, future: KeeperRun, output: KeeperEnd,
+    } = keeper_future;
+}
+
+/// The keeper's future: the port crate's keeper over the HAL's ring, pinned
+/// where it is made; each poll of it stamped by the probe.
+#[define_opaque(KeeperRun)]
+fn keeper_future(start: KeeperStart, own: OwnLevel) -> KeeperRun {
+    async move {
+        // The keeper's raise of the radio task: made here, from its own level
+        // (made by its entry) and the pend its start carries.
+        let mut keeper = core::pin::pin!(port::keep(start, |pend| KeeperRaise::new(own, pend)));
+        core::future::poll_fn(|cx| {
+            let entered = oer_portable_riscv::cycle32();
+            stamps::entered(entered);
+            let polled = keeper.as_mut().poll(cx);
+            stamps::polled(entered, oer_portable_riscv::cycle32());
+            polled
+        })
+        .await
+    }
+}
+
+/// The port's ring, each of its services stamped for the probe's record.
+pub(crate) struct Stamped(PortRing);
+
+impl Stamped {
+    /// The port's ring, stamped.
+    pub(crate) const fn new(ring: PortRing) -> Self {
+        Self(ring)
+    }
+
+    /// The ring's place, given back.
+    pub(crate) fn into_ring(
+        self,
+    ) -> oer_portable_memory::Occupied<
+        'static,
+        oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<
+            RingRx,
+            BYTES,
+            RING,
+            WifiRxDmaRegisters,
+        >,
+    > {
+        self.0.into_ring()
+    }
+}
+
+impl port::KeeperRing<REPORT> for Stamped {
+    type Enabled = <PortRing as port::KeeperRing<REPORT>>::Enabled;
+    type Edge = <PortRing as port::KeeperRing<REPORT>>::Edge;
+    type Buffer = <PortRing as port::KeeperRing<REPORT>>::Buffer;
+    type Control = <PortRing as port::KeeperRing<REPORT>>::Control;
+
+    fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge {
+        self.0.stop(enabled)
+    }
+
+    fn report(&mut self) -> [u32; REPORT] {
+        self.0.report()
+    }
+
+    fn serve<
+        const L: usize,
+        const LONGEST: usize,
+        const DOWN: usize,
+        const SPARES_: usize,
+        const PLACES_: usize,
+    >(
+        &mut self,
+        ends: &mut oer_portable_receive_keeper::Ends<
+            'static,
+            'static,
+            Self::Buffer,
+            L,
+            LONGEST,
+            DOWN,
+            SPARES_,
+            PLACES_,
+        >,
+    ) -> port::Service<Self::Control> {
+        let cause = stamps::take_cause();
+        let began = oer_portable_riscv::cycle32();
+        let spares = ends.spares.len();
+        let service = self.0.serve(ends);
+        stamps::served(
+            cause,
+            began,
+            oer_portable_riscv::cycle32(),
+            spares,
+            service.served.rebound,
+            service.served.joined,
+        );
+        service
+    }
+}
+
+/// The probe's record of the keeper's run, by its stamps: each poll of the
+/// keeper's future from its first statement to its return, each service
+/// around the ring's `serve`, and the MAC handler's stamps they are read
+/// against. Each word is written by one context and taken by the radio
+/// task's window, on hart 0.
+pub(crate) mod stamps {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// A stamp taken: one set bit below, so that zero is "none".
+    const fn stamp(cycles: u32) -> u32 {
+        cycles | 1
+    }
+
+    // The MAC handler's: its first entry since the last service, and its
+    // last statement.
+    static CAUSE: AtomicU32 = AtomicU32::new(0);
+    static EXIT: AtomicU32 = AtomicU32::new(0);
+    // The first entry with `Auxiliary` alone since the last entry with
+    // `RxSuccess`, and the spans from it to that next entry.
+    static AUXILIARY: AtomicU32 = AtomicU32::new(0);
+    static SPANS: AtomicU32 = AtomicU32::new(0);
+    static SPAN_SHORTEST: AtomicU32 = AtomicU32::new(u32::MAX);
+    static SPAN_LONGEST: AtomicU32 = AtomicU32::new(0);
+    // The last service of the poll in progress: its cycles and units.
+    static SERVICE: AtomicU32 = AtomicU32::new(0);
+    static REBOUND: AtomicU32 = AtomicU32::new(0);
+    static JOINED: AtomicU32 = AtomicU32::new(0);
+    // The record, since the last take.
+    static SERVING: AtomicU32 = AtomicU32::new(0);
+    static UNITS: AtomicU32 = AtomicU32::new(0);
+    static SERVING_CYCLES: AtomicU32 = AtomicU32::new(0);
+    static EXCHANGE_POLL: AtomicU32 = AtomicU32::new(0);
+    static EXCHANGE_SERVICE: AtomicU32 = AtomicU32::new(0);
+    static JOIN_POLL: AtomicU32 = AtomicU32::new(0);
+    static JOIN_SERVICE: AtomicU32 = AtomicU32::new(0);
+    static EMPTY: AtomicU32 = AtomicU32::new(0);
+    static EMPTY_CYCLES: AtomicU32 = AtomicU32::new(0);
+    static EMPTY_LONGEST: AtomicU32 = AtomicU32::new(0);
+    static WAIT_LONGEST: AtomicU32 = AtomicU32::new(0);
+    static GAPS: AtomicU32 = AtomicU32::new(0);
+    static GAP_SHORTEST: AtomicU32 = AtomicU32::new(u32::MAX);
+    static GAP_LONGEST: AtomicU32 = AtomicU32::new(0);
+    static LEAST_SPARES: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    // ORDERING: Relaxed throughout: each word is the probe's diagnostic,
+    // written by the MAC handler (P4) or the keeper (P3) and taken by the
+    // radio task (P2) on the same hart, a preemption apart; it publishes no
+    // data with it.
+
+    /// The first statement of a MAC handler's entry whose STATUS sample held
+    /// `RxSuccess`: the cause of the units the next service serves, kept
+    /// until that service takes it. An entry with `Auxiliary` alone stamps
+    /// nothing, and a unit an `Auxiliary` entry served before its
+    /// `RxSuccess` entry is not timed: the empty service after that entry
+    /// takes the stamp.
+    pub(crate) fn cause(cycles: u32) {
+        let _kept = CAUSE.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
+        let auxiliary = AUXILIARY.swap(0, Relaxed);
+        if auxiliary != 0 {
+            let span = stamp(cycles).wrapping_sub(auxiliary);
+            SPANS.fetch_add(1, Relaxed);
+            SPAN_SHORTEST.fetch_min(span, Relaxed);
+            SPAN_LONGEST.fetch_max(span, Relaxed);
+        }
+    }
+
+    /// The first statement of a MAC handler's entry whose STATUS sample held
+    /// `Auxiliary` without `RxSuccess`: kept, if none is, until the next
+    /// entry with `RxSuccess`, which takes the span from it.
+    pub(crate) fn auxiliary(cycles: u32) {
+        let _kept = AUXILIARY.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
+    }
+
+    /// The cause kept for the service about to begin: taken before its
+    /// first count, so that an entry during the service stamps the next.
+    pub(crate) fn take_cause() -> u32 {
+        CAUSE.swap(0, Relaxed)
+    }
+
+    /// The spans from an entry with `Auxiliary` alone to the next entry
+    /// with `RxSuccess` since the last take, emptied.
+    pub(crate) fn take_spans() -> oer_hil_services_radio_pair::Spans {
+        let shortest = SPAN_SHORTEST.swap(u32::MAX, Relaxed);
+        oer_hil_services_radio_pair::Spans {
+            count: SPANS.swap(0, Relaxed),
+            shortest: (shortest != u32::MAX).then_some(shortest),
+            longest: SPAN_LONGEST.swap(0, Relaxed),
+        }
+    }
+
+    /// The MAC handler's last statement.
+    pub(crate) fn exit(cycles: u32) {
+        EXIT.store(stamp(cycles), Relaxed);
+    }
+
+    /// The keeper's poll's first statement, at `cycles`: the gap from the
+    /// handler's last statement before it, if one is kept.
+    pub(crate) fn entered(cycles: u32) {
+        let exit = EXIT.swap(0, Relaxed);
+        if exit != 0 {
+            let gap = cycles.wrapping_sub(exit);
+            GAPS.fetch_add(1, Relaxed);
+            GAP_SHORTEST.fetch_min(gap, Relaxed);
+            GAP_LONGEST.fetch_max(gap, Relaxed);
+        }
+        SERVICE.store(0, Relaxed);
+        REBOUND.store(0, Relaxed);
+        JOINED.store(0, Relaxed);
+    }
+
+    /// One service, from `began` to `ended`, with `spares` in the keeper's
+    /// queue at its start and what it served; `cause` is the stamp taken
+    /// before `began` ([`take_cause`]), zero if none was kept.
+    pub(crate) fn served(
+        cause: u32,
+        began: u32,
+        ended: u32,
+        spares: usize,
+        rebound: u32,
+        joined: u32,
+    ) {
+        SERVICE.store(ended.wrapping_sub(began), Relaxed);
+        REBOUND.store(rebound, Relaxed);
+        JOINED.store(joined, Relaxed);
+        LEAST_SPARES.fetch_min(u32::try_from(spares).unwrap_or(u32::MAX), Relaxed);
+        if cause != 0 && rebound.saturating_add(joined) != 0 {
+            WAIT_LONGEST.fetch_max(began.wrapping_sub(cause), Relaxed);
+        }
+    }
+
+    /// The keeper's poll that began at `entered` returned at `returned`.
+    pub(crate) fn polled(entered: u32, returned: u32) {
+        // A handler's exit written during this poll preempted it: the next
+        // poll does not follow it, so it is no gap.
+        let _preempted = EXIT.swap(0, Relaxed);
+        let poll = returned.wrapping_sub(entered);
+        let service = SERVICE.load(Relaxed);
+        let (rebound, joined) = (REBOUND.load(Relaxed), JOINED.load(Relaxed));
+        let units = rebound.saturating_add(joined);
+        if units == 0 {
+            EMPTY.fetch_add(1, Relaxed);
+            add(&EMPTY_CYCLES, poll);
+            EMPTY_LONGEST.fetch_max(poll, Relaxed);
+            return;
+        }
+        SERVING.fetch_add(1, Relaxed);
+        add(&UNITS, units);
+        add(&SERVING_CYCLES, poll);
+        let longest = if joined != 0 {
+            Some((&JOIN_POLL, &JOIN_SERVICE))
+        } else if rebound == 1 {
+            Some((&EXCHANGE_POLL, &EXCHANGE_SERVICE))
+        } else {
+            // More than one unit rebound: counted, no longest of one.
+            None
+        };
+        if let Some((longest_poll, longest_service)) = longest
+            && poll > longest_poll.load(Relaxed)
+        {
+            longest_poll.store(poll, Relaxed);
+            longest_service.store(service, Relaxed);
+        }
+    }
+
+    fn add(word: &AtomicU32, value: u32) {
+        let _added = word.fetch_update(Relaxed, Relaxed, |was| Some(was.saturating_add(value)));
+    }
+
+    /// The record since the last take, the record emptied.
+    pub(crate) fn take() -> oer_hil_services_radio_pair::KeeperTimes {
+        let gap_shortest = GAP_SHORTEST.swap(u32::MAX, Relaxed);
+        let least = LEAST_SPARES.swap(u32::MAX, Relaxed);
+        oer_hil_services_radio_pair::KeeperTimes {
+            serving: SERVING.swap(0, Relaxed),
+            units: UNITS.swap(0, Relaxed),
+            serving_cycles: SERVING_CYCLES.swap(0, Relaxed),
+            exchange: oer_hil_services_radio_pair::Longest {
+                poll: EXCHANGE_POLL.swap(0, Relaxed),
+                service: EXCHANGE_SERVICE.swap(0, Relaxed),
+            },
+            join: oer_hil_services_radio_pair::Longest {
+                poll: JOIN_POLL.swap(0, Relaxed),
+                service: JOIN_SERVICE.swap(0, Relaxed),
+            },
+            empty: EMPTY.swap(0, Relaxed),
+            empty_cycles: EMPTY_CYCLES.swap(0, Relaxed),
+            empty_longest: EMPTY_LONGEST.swap(0, Relaxed),
+            wait_longest: WAIT_LONGEST.swap(0, Relaxed),
+            gaps: GAPS.swap(0, Relaxed),
+            gap_shortest: (gap_shortest != u32::MAX).then_some(gap_shortest),
+            gap_longest: GAP_LONGEST.swap(0, Relaxed),
+            least_spares: (least != u32::MAX).then_some(least),
+        }
+    }
+}
+
+/// The keeper's line, as its owner holds it.
+pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
+
+/// The receive port of the receiver.
+pub(crate) type Receive = port::Receive<Line, Handle<RingRx>, COPY, RING, SPARES, LONG, REPORT>;
+/// Its keeper at rest.
+pub(crate) type AtRest =
+    port::AtRest<Line, Handle<RingRx>, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
+/// Its keeper running.
+pub(crate) type Running<'e> = port::Running<'e, MacInterruptEnable>;
+/// What its stop gives back.
+pub(crate) type Stopped<'e> = port::Stopped<
+    'e,
+    MacInterruptEnable,
+    Line,
+    KeeperRing,
+    RadioFromKeeper,
+    COPY,
+    COPY,
+    RING,
+    SPARES,
+    LONG,
+    REPORT,
+>;
+
+static DOWN: static_cell::ConstStaticCell<
+    AffineSpscQueue<Down<'static, Handle<RingRx>, COPY>, RING>,
+> = static_cell::ConstStaticCell::new(AffineSpscQueue::new());
+static SPARE: static_cell::ConstStaticCell<AffineSpscQueue<Handle<RingRx>, SPARES>> =
+    static_cell::ConstStaticCell::new(AffineSpscQueue::new());
+static PLACE: static_cell::ConstStaticCell<AffineSpscQueue<Place<'static, COPY>, LONG>> =
+    static_cell::ConstStaticCell::new(AffineSpscQueue::new());
+/// The long places, in ordinary memory: the keeper copies chains into them.
+static PLACES: static_cell::ConstStaticCell<[[u8; COPY]; LONG]> =
+    static_cell::ConstStaticCell::new([[0; COPY]; LONG]);
+static ORDERS: static_cell::ConstStaticCell<Latch<Orders>> =
+    static_cell::ConstStaticCell::new(Latch::new());
+static INDICATION: static_cell::ConstStaticCell<Latch<Indication>> =
+    static_cell::ConstStaticCell::new(Latch::new());
+static QUESTION: static_cell::ConstStaticCell<Question<REPORT>> =
+    static_cell::ConstStaticCell::new(Question::new());
+
+/// Why the port's parts were not claimed: a static claimed twice, or a
+/// spare or place with no slot, by its index.
+#[derive(Clone, Copy)]
+pub(crate) struct Unclaimed(pub(crate) u32);
+
+/// The port's parts, claimed once an image: the statics split, every spare
+/// and long place sent up to the keeper's queues.
+pub(crate) fn claim(
+    line: LevelLine<KeeperLevel, TaskControl<0>>,
+    resting: Resting<KeeperLevel>,
+    pend: RadioFromKeeper,
+    spares: impl Iterator<Item = Handle<RingRx>>,
+) -> Result<(Receive, AtRest), Unclaimed> {
+    let (
+        Some(down),
+        Some(spare),
+        Some(place),
+        Some(places),
+        Some(orders),
+        Some(indication),
+        Some(question),
+    ) = (
+        DOWN.try_take(),
+        SPARE.try_take(),
+        PLACE.try_take(),
+        PLACES.try_take(),
+        ORDERS.try_take(),
+        INDICATION.try_take(),
+        QUESTION.try_take(),
+    )
+    else {
+        return Err(Unclaimed(0));
+    };
+    let (down_tx, down_rx) = down.split();
+    let (spares_up, spares_rx) = spare.split();
+    let (places_up, places_rx) = place.split();
+    let (order, orders_taken) = orders.split();
+    let (indicated, indications) = indication.split();
+    let (asker, answerer, ask) = question.split();
+    for handle in spares {
+        spares_up
+            .try_send(handle)
+            .map_err(|AffineSpscTrySendError(_)| Unclaimed(1))?;
+    }
+    for long in places.iter_mut() {
+        places_up
+            .try_send(long)
+            .map_err(|AffineSpscTrySendError(_)| Unclaimed(2))?;
+    }
+    Ok((
+        port::Receive::new(
+            line,
+            PortEnds {
+                down: down_rx,
+                spares: spares_up,
+                places: places_up,
+                orders: order,
+                indication: indications,
+                question: asker,
+            },
+        ),
+        port::AtRest::new(
+            resting,
+            KeeperParts {
+                ends: Ends {
+                    down: down_tx,
+                    spares: spares_rx,
+                    places: places_rx,
+                },
+                orders: orders_taken,
+                indication: indicated,
+                pend,
+                question: answerer,
+            },
+            ask,
+        ),
+    ))
+}
+
+/// Every unit still down after a stop given back up unread, by its reader:
+/// its buffer as a spare, its long place as a place.
+pub(crate) fn give_back_down(receive: &Receive) -> Result<(), Unclaimed> {
+    while let Ok(down) = receive.ends.down.try_receive() {
+        match down {
+            Down::Rebound { buffer, .. } => receive
+                .ends
+                .spares
+                .try_send(buffer)
+                .map_err(|AffineSpscTrySendError(_)| Unclaimed(3))?,
+            Down::Joined { place, .. } => receive
+                .ends
+                .places
+                .try_send(place)
+                .map_err(|AffineSpscTrySendError(_)| Unclaimed(4))?,
+        }
+    }
+    Ok(())
+}
+
+/// The keeper's record and outcome in the service's words.
+pub(crate) fn record_of(
+    record: &KeeperRecord,
+    outcome: KeeperOutcome<Option<WifiRxDmaDescriptorControl>>,
+) -> oer_hil_services_radio_pair::KeeperRecord {
+    use oer_chips_family_drivers_receive_list::Anomaly;
+    use oer_hil_services_radio_pair::AnomalySeen;
+    oer_hil_services_radio_pair::KeeperRecord {
+        entries: record.entries,
+        rebound: record.rebound,
+        joined: record.joined,
+        longer: record.longer,
+        no_spare: record.no_spare,
+        no_place: record.no_place,
+        down_full: record.down_full,
+        blocked: record.blocked,
+        anomaly: match outcome {
+            KeeperOutcome::Stopped => None,
+            KeeperOutcome::AfterAnomaly(Anomaly::Length { word }) => Some(AnomalySeen::Length {
+                word: word.map(|word| word.bits()),
+            }),
+            KeeperOutcome::AfterAnomaly(Anomaly::DoorbellPending) => {
+                Some(AnomalySeen::DoorbellPending)
+            }
+        },
+    }
+}
+
+/// The ring's state as the keeper tells it: the standing's four words,
+/// then each descriptor's control word.
+pub(crate) struct RingState;
+
+/// The words before the descriptors' control words.
+const HEAD: usize = 4;
+/// An index absent, or `NEXT` zero.
+const NONE: u32 = u32::MAX;
+/// `NEXT` at another address.
+const ELSEWHERE: u32 = u32::MAX - 1;
+
+const _: () = {
+    if REPORT != RING + HEAD {
+        panic!("a ring's report is its standing's words and one a descriptor")
+    }
+};
+
+impl RingWords<RING, REPORT> for RingState {
+    fn words(standing: Standing, controls: [WifiRxDmaDescriptorControl; RING]) -> [u32; REPORT] {
+        let index = |at: usize| u32::try_from(at).unwrap_or(NONE);
+        let head = [
+            standing.last.map_or(NONE, index),
+            match standing.next {
+                NextAt::Zero => NONE,
+                NextAt::Elsewhere => ELSEWHERE,
+                NextAt::Ring(at) => index(at),
+            },
+            index(standing.tail),
+            u32::from(standing.tail_done) | (u32::from(standing.unchanged) << 1),
+        ];
+        core::array::from_fn(|at| match at.checked_sub(HEAD) {
+            None => head.get(at).copied().unwrap_or(NONE),
+            Some(descriptor) => controls
+                .get(descriptor)
+                .map_or(NONE, |control| control.bits()),
+        })
+    }
+}
+
+/// The ring's standing and its descriptors' control words, from the
+/// keeper's answer.
+pub(crate) fn ring_report(words: [u32; REPORT]) -> (Standing, [WifiRxDmaDescriptorControl; RING]) {
+    let word = |at: usize| words.get(at).copied().unwrap_or(NONE);
+    let index = |word: u32| usize::try_from(word).ok();
+    let flags = word(3);
+    let standing = Standing {
+        last: match word(0) {
+            NONE => None,
+            at => index(at),
+        },
+        next: match word(1) {
+            NONE => NextAt::Zero,
+            ELSEWHERE => NextAt::Elsewhere,
+            at => index(at).map_or(NextAt::Elsewhere, NextAt::Ring),
+        },
+        tail: index(word(2)).unwrap_or(0),
+        tail_done: flags & 1 != 0,
+        unchanged: flags & 2 != 0,
+    };
+    let controls = core::array::from_fn(|at| {
+        WifiRxDmaDescriptorControl::from_bits(word(at.saturating_add(HEAD)))
+    });
+    (standing, controls)
+}

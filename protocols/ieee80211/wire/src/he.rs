@@ -1,4 +1,12 @@
-//! Allocation-free parsing for the bounded 2.4-GHz HE20 capability prefix.
+//! Allocation-free parsing of the HE Capabilities and HE Operation
+//! elements' fixed prefixes, and the HE-SIG-B of a 20 MHz HE MU PPDU.
+//!
+//! The elements' parsers read what serves every channel width up to 80 MHz:
+//! the HE MAC and PHY Capabilities Information, the ≤ 80 MHz HE-MCS maps
+//! and the Operation's fixed fields. The 160 MHz and 80+80 MHz maps are not
+//! read. The one width-dependent value is the packet padding
+//! ([`HePeerState::packet_padding_eight_us`]), taken for the RU of a 20 MHz
+//! PPDU, the width HE is offered at today.
 //!
 //! This module does not enable HE transmission. It owns the stateless peer
 //! representation recovered from reviewed vendor behavior. Register
@@ -7,9 +15,9 @@
 //! Received bytes reach the HE Capabilities and HE Operation element parsers
 //! (stored scan elements, parsed at association); nothing in them panics on
 //! those bytes, and they deny the panic lints item by item.
+use crate::element::ElementId;
+use crate::element::ElementIdExtension;
 
-pub const HE_CAPABILITIES_EXTENSION_ID: u8 = 35;
-pub const HE_OPERATION_EXTENSION_ID: u8 = 36;
 pub const HE_CAPABILITIES_IE_MIN_LEN: usize = 24;
 pub const HE_OPERATION_IE_MIN_LEN: usize = 9;
 
@@ -33,30 +41,20 @@ pub enum HeResourceUnit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeMuSigBNonMimoUser {
     NonMuMimo,
-    Scheduled {
-        station_id: u16,
-        nsts: u8,
-        beamformed: bool,
-        mcs: u8,
-        dcm: bool,
-        ldpc: bool,
-    },
+    /// A scheduled user: the field's station ID, NSTS, TXBF, MCS, DCM and
+    /// Coding, read from it.
+    Scheduled(SigBNonMimoUserFields),
 }
 
 impl HeMuSigBNonMimoUser {
-    pub const fn decode(word: u32) -> Self {
-        let station_id = SigBNonMimoUserFields::from_bytes(word.to_le_bytes()).station_id();
-        if station_id == 0x07fe {
+    /// The STA-ID that marks a user field not scheduled in this RU.
+    const NON_MU_MIMO_STATION_ID: u16 = 0x07fe;
+
+    pub const fn decode(fields: SigBNonMimoUserFields) -> Self {
+        if fields.station_id() == Self::NON_MU_MIMO_STATION_ID {
             Self::NonMuMimo
         } else {
-            Self::Scheduled {
-                station_id,
-                nsts: SigBNonMimoUserFields::from_bytes(word.to_le_bytes()).nsts(),
-                beamformed: SigBNonMimoUserFields::from_bytes(word.to_le_bytes()).beamformed(),
-                mcs: SigBNonMimoUserFields::from_bytes(word.to_le_bytes()).mcs(),
-                dcm: SigBNonMimoUserFields::from_bytes(word.to_le_bytes()).dcm(),
-                ldpc: SigBNonMimoUserFields::from_bytes(word.to_le_bytes()).ldpc(),
-            }
+            Self::Scheduled(fields)
         }
     }
 }
@@ -73,17 +71,16 @@ pub struct HeMuSigBMimoUser {
     pub station_id: u16,
     pub spatial_configuration: u8,
     pub mcs: u8,
-    pub ldpc: bool,
+    pub coding: SigBCoding,
 }
 
 impl HeMuSigBMimoUser {
-    pub const fn decode(word: u32) -> Self {
+    pub const fn decode(fields: SigBMimoUserFields) -> Self {
         Self {
-            station_id: SigBMimoUserFields::from_bytes(word.to_le_bytes()).station_id(),
-            spatial_configuration: SigBMimoUserFields::from_bytes(word.to_le_bytes())
-                .spatial_configuration(),
-            mcs: SigBMimoUserFields::from_bytes(word.to_le_bytes()).mcs(),
-            ldpc: SigBMimoUserFields::from_bytes(word.to_le_bytes()).ldpc(),
+            station_id: fields.station_id(),
+            spatial_configuration: fields.spatial_configuration(),
+            mcs: fields.mcs(),
+            coding: fields.coding(),
         }
     }
 }
@@ -189,14 +186,6 @@ impl HeMuMimoSpatialConfiguration {
         self.encoding
     }
 
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     pub fn nsts_for_user(self, user_index: u8) -> Option<u8> {
         if user_index >= self.user_count {
             return None;
@@ -204,14 +193,6 @@ impl HeMuMimoSpatialConfiguration {
         self.nsts.get(usize::from(user_index)).copied()
     }
 
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     pub fn total_nsts(self) -> u8 {
         self.total_nsts
     }
@@ -231,6 +212,15 @@ fn configuration_record(user_count: u8, encoding: u8) -> Option<&'static [u8; 8]
     }
 }
 
+/// The SIG-B Compression field of an HE MU PPDU's HE-SIG-A: a full-band
+/// MU-MIMO PPDU whose HE-SIG-B has no Common field, or not (IEEE Std
+/// 802.11ax-2021, 27.3.11.7, Table 27-20).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SigBCompression {
+    Compressed,
+    Uncompressed,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeMuSigBUser {
     NonMimo(HeMuSigBNonMimoUser),
@@ -238,11 +228,16 @@ pub enum HeMuSigBUser {
 }
 
 impl HeMuSigBUser {
-    pub const fn decode(word: u32, compressed_sig_b: bool) -> Self {
-        if compressed_sig_b {
-            Self::Mimo(HeMuSigBMimoUser::decode(word))
+    /// The user field in `octets`, as `compression` lays it out.
+    pub const fn decode(octets: [u8; 4], compression: SigBCompression) -> Self {
+        if matches!(compression, SigBCompression::Compressed) {
+            Self::Mimo(HeMuSigBMimoUser::decode(SigBMimoUserFields::from_bytes(
+                octets,
+            )))
         } else {
-            Self::NonMimo(HeMuSigBNonMimoUser::decode(word))
+            Self::NonMimo(HeMuSigBNonMimoUser::decode(
+                SigBNonMimoUserFields::from_bytes(octets),
+            ))
         }
     }
 }
@@ -518,7 +513,8 @@ pub fn read_sig_b_user_field(complete_bytes: &[u8], bit_offset: u16) -> Option<u
     oer_portable_wire::Reader::new(complete_bytes)
         .bits::<21>(usize::from(bit_offset))
         .ok()
-        .map(|word| word as u32)
+        .and_then(oer_portable_wire::U64::<21>::new)
+        .map(oer_portable_wire::U64::to_u32)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -531,16 +527,8 @@ pub enum HeMcsNssSupport {
 
 impl HeMcsNssSupport {
     /// The support the MCS/NSS `map` advertises for one spatial stream.
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
-    const fn one_stream_from_map(map: u16) -> Self {
-        match HeMcsMap::from_bytes(map.to_le_bytes()).nss1().get() {
+    const fn one_stream_from_map(map: HeMcsMap) -> Self {
+        match map.nss1().get() {
             0 => Self::Mcs0To7,
             1 => Self::Mcs0To9,
             2 => Self::Mcs0To11,
@@ -595,14 +583,6 @@ pub enum HeDcmConstellation {
 }
 
 impl HeDcmConstellation {
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     const fn from_encoding(encoding: u8) -> Self {
         match HeMcsMap::from_bytes([encoding, 0]).nss1().get() {
             0 => Self::NotSupported,
@@ -625,50 +605,47 @@ impl HeDcmConstellation {
     }
 }
 
+/// A parsed HE Capabilities element's fixed prefix: its HE PHY
+/// Capabilities Information field and its two one-stream HE-MCS maps, and
+/// what is derived from them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct He20Capabilities {
-    pub receive_mcs_map: u16,
-    pub transmit_mcs_map: u16,
-    pub receive_nss1: HeMcsNssSupport,
-    pub transmit_nss1: HeMcsNssSupport,
-    /// The peer can receive the optional HE SU 1x HE-LTF / 0.8-us GI form.
-    ///
-    /// SOURCE(esp32s31)\[LINUX_IEEE80211_HE_PHY_CAP1_GI_2026_07_29]: Linux v6.12
-    /// `include/linux/ieee80211.h` names HE PHY capability byte 1 bit `0x40`
-    /// `HE_LTF_AND_GI_FOR_HE_PPDUS_0_8US`. The S31 oracle's ordinary
-    /// `libpp[pp_he.o]::ppSelectTxFormat` never emits GI/LTF selector zero,
-    /// while hardware tests against a peer with this bit clear rejected
-    /// selector zero for MCS0 through MCS9 and accepted selectors one through
-    /// three.
-    pub one_ltf_800ns_gi: bool,
-    /// The peer can decode LDPC coding in an HE payload.
-    ///
-    /// SOURCE(esp32s31)\[BLOB_LIBNET80211_HE_CAP_LDPC]: complete
-    /// `libnet80211[ieee80211_he.o]::ieee80211_parse_hecap`
-    /// (size `0x2d8`) reads HE PHY capability byte one at element offset ten,
-    /// shifts it by five and masks one before publishing the decoded field in
-    /// its complete capability diagnostic. The same function subsequently
-    /// copies the complete 24-byte bounded prefix into peer state. This is
-    /// independent of the peer's DCM receive constellation.
-    pub ldpc_coding_in_payload: bool,
-    /// The peer can transmit HE STBC below 80 MHz.
-    ///
-    /// HE PHY capability byte 2 bit 2; local receive support is a separate
-    /// backend capability.
-    pub stbc_transmit_under_80_mhz: bool,
-    /// The peer can receive HE STBC below 80 MHz.
-    ///
-    /// SOURCE(esp32s31)\[BLOB_LIBNET80211_HE_CAP_STBC]: complete
-    /// `libnet80211[ieee80211_he.o]::ieee80211_add_hecap` copies
-    /// `g_phy_cap_rx_stbc` into HE PHY capability byte 2 bit 3. Complete
-    /// `esp_wifi_enable_rx_stbc` owns that one-byte capability flag and the
-    /// corresponding interface-state bits.
-    pub stbc_receive_under_80_mhz: bool,
+pub struct HeCapabilities {
+    pub phy: HePhyCapabilities,
+    pub receive_mcs_map: HeMcsMap,
+    pub transmit_mcs_map: HeMcsMap,
+}
+
+impl HeCapabilities {
+    /// The HE-MCS the peer receives on one stream.
+    pub const fn receive_nss1(self) -> HeMcsNssSupport {
+        HeMcsNssSupport::one_stream_from_map(self.receive_mcs_map)
+    }
+
+    /// The HE-MCS the peer transmits on one stream.
+    pub const fn transmit_nss1(self) -> HeMcsNssSupport {
+        HeMcsNssSupport::one_stream_from_map(self.transmit_mcs_map)
+    }
+
+    pub const fn supports_bidirectional_mcs9(self) -> bool {
+        self.receive_nss1().supports_mcs9() && self.transmit_nss1().supports_mcs9()
+    }
+
+    pub const fn supports_one_ltf_800ns_gi(self) -> bool {
+        self.phy.one_ltf_800ns_gi()
+    }
+
+    pub const fn supports_ldpc_coding_in_payload(self) -> bool {
+        self.phy.ldpc_coding_in_payload()
+    }
+
     /// Maximum DCM constellation the peer can transmit.
     ///
     /// HE PHY capability byte 3 bits 1:0. This is useful for the open RX
     /// policy, but is deliberately separate from [`Self::dcm_receive`].
-    pub dcm_transmit: HeDcmConstellation,
+    pub const fn dcm_transmit(self) -> HeDcmConstellation {
+        HeDcmConstellation::from_encoding(self.phy.dcm_transmit())
+    }
+
     /// Maximum DCM constellation the peer can receive.
     ///
     /// SOURCE(esp32s31)\[LINUX_IEEE80211_HE_PHY_CAP3_DCM_2026_07_29]: Linux
@@ -676,49 +653,91 @@ pub struct He20Capabilities {
     /// 4:3 `DCM_MAX_CONST_RX`. `libpp[trc.o]::rcGetDCMMaxRate`
     /// independently maps the same four capability levels to disabled,
     /// BPSK/MCS0, QPSK/MCS1 and 16-QAM/MCS3 for the vendor BCC path.
-    pub dcm_receive: HeDcmConstellation,
-    /// The peer can send SU beamforming feedback in a Trigger frame response.
-    pub triggered_su_beamforming_feedback: bool,
-    /// The peer can send partial-bandwidth MU feedback in a Trigger response.
-    pub triggered_mu_beamforming_partial_bandwidth_feedback: bool,
-    /// The peer can send CQI feedback in a Trigger frame response.
-    ///
-    /// HE PHY capability byte 6 bit 4. This is distinct from
-    /// [`Self::non_triggered_cqi_feedback`].
-    pub triggered_cqi_feedback: bool,
-    /// The peer can send CQI feedback without a Trigger frame.
-    ///
-    /// HE PHY capability byte 9 bit 1.
-    pub non_triggered_cqi_feedback: bool,
-}
-
-impl He20Capabilities {
-    pub const fn supports_bidirectional_mcs9(self) -> bool {
-        self.receive_nss1.supports_mcs9() && self.transmit_nss1.supports_mcs9()
-    }
-
-    pub const fn supports_one_ltf_800ns_gi(self) -> bool {
-        self.one_ltf_800ns_gi
-    }
-
-    pub const fn supports_ldpc_coding_in_payload(self) -> bool {
-        self.ldpc_coding_in_payload
-    }
-
-    pub const fn dcm_receive_constellation(self) -> HeDcmConstellation {
-        self.dcm_receive
+    pub const fn dcm_receive(self) -> HeDcmConstellation {
+        HeDcmConstellation::from_encoding(self.phy.dcm_receive())
     }
 }
 
+/// The color of an HE BSS: the six-bit BSS Color subfield of the HE
+/// Operation element (IEEE Std 802.11ax-2021, 9.4.2.249).
+///
+/// ```compile_fail,E0423
+/// # use oer_protocols_ieee80211_wire::he::BssColor;
+/// let _ = BssColor(64);
+/// ```
+///
+/// ```
+/// # use oer_protocols_ieee80211_wire::he::BssColor;
+/// assert!(BssColor::new(64).is_none());
+/// assert!(BssColor::new(63).is_some());
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct He20Operation {
-    pub bss_color: u8,
-    pub bss_color_enabled: bool,
-    pub partial_bss_color: bool,
-    pub basic_mcs_nss_map: u16,
+pub struct BssColor(oer_portable_wire::U8<6>);
+
+impl BssColor {
+    /// Color zero: no BSS color.
+    pub const ZERO: Self = Self(oer_portable_wire::U8::constant::<0>());
+
+    /// `color`, when it is a BSS color, 0 to 63.
+    pub const fn new(color: u8) -> Option<Self> {
+        match oer_portable_wire::U8::new(color) {
+            Some(color) => Some(Self(color)),
+            None => None,
+        }
+    }
+
+    /// The color its field holds.
+    pub const fn from_field(field: oer_portable_wire::U8<6>) -> Self {
+        Self(field)
+    }
+
+    /// The color.
+    pub const fn get(self) -> u8 {
+        self.0.get()
+    }
 }
 
-impl He20Operation {
+/// The Max Co-Hosted BSSID Indicator of a co-hosted BSS: the BSS shares
+/// its medium with up to 2^n BSSIDs (IEEE Std 802.11ax-2021, 9.4.2.249).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MaxCoHostedBssidIndicator(u8);
+
+impl MaxCoHostedBssidIndicator {
+    /// The indicator `value`, as its octet holds it.
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The indicator.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// A parsed HE Operation element: its HE Operation Parameters and BSS
+/// Color Information and its Basic HE-MCS And NSS Set.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeOperation {
+    pub fields: HeOperationFields,
+}
+
+impl HeOperation {
+    pub const fn bss_color(self) -> BssColor {
+        BssColor::from_field(self.fields.bss_color())
+    }
+
+    pub const fn bss_color_enabled(self) -> bool {
+        !self.fields.bss_color_disabled()
+    }
+
+    pub const fn partial_bss_color(self) -> bool {
+        self.fields.partial_bss_color()
+    }
+
+    pub const fn basic_mcs_nss_map(self) -> u16 {
+        self.fields.basic_mcs_nss()
+    }
+
     /// Return the BSS color published in an HE-SIG-A1 transmit vector.
     ///
     /// SOURCE(esp32s31): complete `libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` passes HE Operation byte-six bit seven inverted
@@ -728,26 +747,26 @@ impl He20Operation {
     /// whenever that enable bit is clear. Keeping the advertised numeric
     /// color separate from this effective transmit value prevents a disabled
     /// BSS color such as `0xae` from becoming active color 46.
-    pub const fn effective_bss_color(self) -> u8 {
-        if self.bss_color_enabled {
-            self.bss_color
+    pub const fn effective_bss_color(self) -> BssColor {
+        if self.bss_color_enabled() {
+            self.bss_color()
         } else {
-            0
+            BssColor::ZERO
         }
     }
 }
 
-/// Bounded HE20 peer state consumed by a chip-specific register backend.
+/// Bounded HE peer state consumed by a chip-specific register backend:
+/// the HE Capabilities element's fixed prefix, the padding it implies, the
+/// HE Operation element's fixed fields and its optional indicator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct He20PeerState {
+pub struct HePeerState {
     pub capability_prefix: [u8; HE_CAPABILITIES_IE_MIN_LEN],
-    pub packet_padding_eight_us: u8,
-    pub default_packet_extension_duration: u8,
-    pub bss_color: u8,
-    pub bss_color_enabled: bool,
-    pub partial_bss_color: bool,
-    pub basic_mcs_nss_map: u16,
-    pub rts_threshold: Option<u16>,
+    /// The packet padding the peer asks for: its Nominal Packet Padding, or
+    /// with PPE Thresholds present those of the 242-tone RU, the RU of a
+    /// 20 MHz PPDU (IEEE Std 802.11ax-2021, 9.4.2.248.5).
+    pub packet_padding: HePacketPadding,
+    pub operation: HeOperationFields,
     /// The HE Operation's Max Co-Hosted BSSID Indicator, present exactly
     /// when its Co-Hosted BSS bit is set.
     ///
@@ -756,30 +775,59 @@ pub struct He20PeerState {
     /// complete-IE byte four bit seven (Co-Hosted BSS) and, when it is set,
     /// the byte at element offset 12 with the VHT Operation Information
     /// (byte four bit six) or 9 without it to `hal_he_set_co_hosted_bss`.
-    pub max_co_hosted_bssid_indicator: Option<u8>,
+    pub max_co_hosted_bssid_indicator: Option<MaxCoHostedBssidIndicator>,
+}
+
+impl HePeerState {
+    pub const fn default_packet_extension_duration(self) -> DefaultPeDuration {
+        self.operation.default_pe()
+    }
+
+    pub const fn bss_color(self) -> BssColor {
+        BssColor::from_field(self.operation.bss_color())
+    }
+
+    pub const fn bss_color_enabled(self) -> bool {
+        !self.operation.bss_color_disabled()
+    }
+
+    pub const fn partial_bss_color(self) -> bool {
+        self.operation.partial_bss_color()
+    }
+
+    pub const fn basic_mcs_nss_map(self) -> u16 {
+        self.operation.basic_mcs_nss()
+    }
+
+    /// The HE Operation's TXOP Duration RTS Threshold; `None` for 0 and
+    /// 1023, which disable it.
+    pub const fn rts_threshold(self) -> Option<HeTxopDurationRtsThreshold> {
+        HeTxopDurationRtsThreshold::new(self.operation.rts_threshold())
+    }
+
     /// Raw HE Operation `ER-SU-Disable` bit.
     ///
     /// SOURCE(esp32s31): complete
     /// `libnet80211[ieee80211_he.o]::ieee80211_parse_heopr`
     /// logs complete-IE byte five bit zero as `ER-SU-Disable`, stores it at
     /// peer-state bit 10 and passes it unchanged to `libpp[hal_mac_ctl.o]::hal_he_set_ersu`.
-    pub extended_range_single_user_disabled: bool,
-}
+    pub const fn extended_range_single_user_disabled(self) -> bool {
+        self.operation.er_su_disabled()
+    }
 
-impl He20PeerState {
     pub const fn extended_range_single_user_permitted(self) -> bool {
-        !self.extended_range_single_user_disabled
+        !self.extended_range_single_user_disabled()
     }
 }
 
-/// What a 2.4 GHz, 20 MHz-only, one-stream HE station advertises in its HE
+/// What a 2.4 GHz, 20 MHz, one-stream HE station advertises in its HE
 /// Capabilities element: its HE MAC and HE PHY Capabilities Information and
 /// the highest HE-MCS it receives and transmits on one spatial stream.
 ///
 /// The caller owns which capabilities it can honour; this type has no
 /// default profile and takes nothing from a peer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct He20LocalCapabilities {
+pub struct HeLocalCapabilities {
     pub mac: HeMacCapabilities,
     pub phy: HePhyCapabilities,
     /// Rx HE-MCS Map ≤ 80 MHz, one spatial stream.
@@ -788,11 +836,86 @@ pub struct He20LocalCapabilities {
     pub transmit: HeMcsNssSupport,
 }
 
+/// The Supported Channel Width Set of an HE PHY Capabilities Information
+/// field, as far as a 24-octet element carries it: the widths up to 80 MHz,
+/// whose HE-MCS maps are the element's only ones.
+///
+/// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3 (HE PHY Capabilities
+/// Information field, Supported Channel Width Set: B0 40 MHz in the
+/// 2.4 GHz band, B1 40 and 80 MHz in the 5 and 6 GHz bands; B2 and B3 name
+/// 160 MHz and 80+80 MHz, whose maps this element does not hold); clause
+/// numbers as Linux `include/linux/ieee80211-he.h` cites them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeChannelWidthSet(ChannelWidthSetField);
+
+/// Finite HE TXOP Duration RTS Threshold in the element's native 32-µs
+/// units (IEEE Std 802.11ax-2021, 9.4.2.249, HE Operation Parameters).
+///
+/// Encodings zero and 1023 disable the rule and do not construct this type.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct HeTxopDurationRtsThreshold(core::num::NonZeroU16);
+
+impl HeTxopDurationRtsThreshold {
+    /// Admit an enabled threshold in the range 1 through 1022.
+    pub const fn new(units_32_us: u16) -> Option<Self> {
+        if units_32_us >= 0x03ff {
+            return None;
+        }
+        match core::num::NonZeroU16::new(units_32_us) {
+            Some(units) => Some(Self(units)),
+            None => None,
+        }
+    }
+
+    /// Threshold in native 32 microsecond units.
+    pub const fn units_32_us(self) -> u16 {
+        self.0.get()
+    }
+
+    /// The span of the domain `D` the threshold lasts: at most 1022 * 32 µs.
+    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
+        oer_portable_time::DomainDuration::from_micros((self.0.get() as u64).wrapping_mul(32))
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// The Supported Channel Width Set subfield's bits this element names,
+    /// and the seven-bit subfield they lie in.
+    struct ChannelWidthSetField[1] (little) {
+        ghz2_4_mhz40, with_ghz2_4_mhz40: bool = 0..1;
+        ghz5_mhz40_80, with_ghz5_mhz40_80: bool = 1..2;
+        set, with_set: (u8) = 0..7, view;
+    }
+}
+
+impl HeChannelWidthSet {
+    /// 20 MHz only, in any band.
+    pub const MHZ20: Self = Self(ChannelWidthSetField::from_bytes([0]));
+    /// B0: 40 MHz in the 2.4 GHz band.
+    pub const GHZ2_4_MHZ40: Self = Self(Self::MHZ20.0.with_ghz2_4_mhz40(true));
+    /// B1: 40 and 80 MHz in the 5 and 6 GHz bands.
+    pub const GHZ5_MHZ40_80: Self = Self(Self::MHZ20.0.with_ghz5_mhz40_80(true));
+
+    /// The widths of either set.
+    pub const fn union(self, other: Self) -> Self {
+        Self(
+            self.0
+                .with_ghz2_4_mhz40(self.0.ghz2_4_mhz40() || other.0.ghz2_4_mhz40())
+                .with_ghz5_mhz40_80(self.0.ghz5_mhz40_80() || other.0.ghz5_mhz40_80()),
+        )
+    }
+
+    /// The field's value.
+    pub const fn field(self) -> oer_portable_wire::U8<7> {
+        self.0.set()
+    }
+}
+
 /// The complete HE Capabilities element advertising `local`.
 ///
 /// The element's 24 octets fix three fields, which the encoder owns whatever
-/// `local` holds: the Channel Width Set of a 20 MHz-only station in the
-/// 2.4 GHz band (every bit clear), PPE Thresholds Present (clear: the element
+/// `local` holds: the Supported Channel Width Set (`widths`, at most 80 MHz),
+/// PPE Thresholds Present (clear: the element
 /// carries no PPE Thresholds field) and, in both HE-MCS maps, every spatial
 /// stream after the first as not supported. Without a 160 MHz or 80+80 MHz
 /// width the Supported HE-MCS And NSS Set holds only the ≤ 80 MHz maps.
@@ -801,19 +924,22 @@ pub struct He20LocalCapabilities {
 /// format) and 9.4.2.248.4 (Supported HE-MCS And NSS Set field); clause
 /// numbers as Linux `include/linux/ieee80211-he.h` cites them, the standard's
 /// text not consulted.
-pub const fn he20_capability_ie(local: He20LocalCapabilities) -> [u8; HE_CAPABILITIES_IE_MIN_LEN] {
+pub const fn he_capability_ie(
+    local: HeLocalCapabilities,
+    widths: HeChannelWidthSet,
+) -> [u8; HE_CAPABILITIES_IE_MIN_LEN] {
     let [m0, m1, m2, m3, m4, m5] = local.mac.to_bytes();
     let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10] = local
         .phy
-        .with_channel_width_set(oer_portable_wire::U8::ZERO)
+        .with_channel_width_set(widths.field())
         .with_ppe_present(false)
         .to_bytes();
     let [r0, r1] = local.receive.one_stream_map();
     let [t0, t1] = local.transmit.one_stream_map();
     [
-        255,
-        (HE_CAPABILITIES_IE_MIN_LEN - 2) as u8,
-        HE_CAPABILITIES_EXTENSION_ID,
+        ElementId::EXTENSION.value(),
+        const { crate::encoding::octet::<{ HE_CAPABILITIES_IE_MIN_LEN - 2 }>() },
+        ElementIdExtension::HE_CAPABILITIES.value(),
         m0,
         m1,
         m2,
@@ -844,23 +970,68 @@ pub enum HeElementError {
     LengthMismatch,
     TooShort,
     WrongExtension,
+    /// The HE Capabilities name Nominal Packet Padding code 3, which IEEE
+    /// Std 802.11ax-2021 9.4.2.248.3 reserves.
+    ReservedPacketPadding,
+}
+
+/// The packet padding a peer asks for (IEEE Std 802.11ax-2021, 9.4.2.248.3
+/// and .5): none, 8 µs or 16 µs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HePacketPadding {
+    #[default]
+    /// No additional packet padding or protection exchange.
+    None,
+    /// Eight microseconds of nominal packet padding.
+    Us8,
+    /// Sixteen microseconds of nominal packet padding.
+    Us16,
+}
+
+impl HePacketPadding {
+    /// The padding a Nominal Packet Padding code names; code 3 is reserved.
+    pub const fn from_nominal_code(code: oer_portable_wire::U8<2>) -> Result<Self, HeElementError> {
+        match code.get() {
+            0 => Ok(Self::None),
+            1 => Ok(Self::Us8),
+            2 => Ok(Self::Us16),
+            _ => Err(HeElementError::ReservedPacketPadding),
+        }
+    }
+
+    /// Nominal packet padding in microseconds.
+    pub const fn micros(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Us8 => 8,
+            Self::Us16 => 16,
+        }
+    }
+}
+
+oer_portable_wire::bitfield! {
+    /// The Default PE Duration subfield of the HE Operation Parameters, in
+    /// units of 4 µs; codes 5 to 7 are reserved (IEEE Std 802.11ax-2021,
+    /// 9.4.2.249).
+    pub enum DefaultPeDuration: u8 [3] {
+        Us0 = 0,
+        Us4 = 1,
+        Us8 = 2,
+        Us12 = 3,
+        Us16 = 4,
+        Reserved5 = 5,
+        Reserved6 = 6,
+        Reserved7 = 7,
+    }
 }
 
 /// The extension element `element`, split into its fixed `MINIMUM_LEN`-byte
 /// prefix (header included) and the optional bytes after it.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 fn validate_extension<const MINIMUM_LEN: usize>(
     element: &[u8],
-    extension: u8,
+    extension: ElementIdExtension,
 ) -> Result<(&[u8; MINIMUM_LEN], &[u8]), HeElementError> {
-    if element.first().copied() != Some(255) {
+    if element.first().copied().map(ElementId::new) != Some(ElementId::EXTENSION) {
         return Err(HeElementError::WrongElement);
     }
     let Some(declared_len) = element.get(1).copied() else {
@@ -874,68 +1045,39 @@ fn validate_extension<const MINIMUM_LEN: usize>(
         .array::<MINIMUM_LEN>()
         .map_err(|_| HeElementError::TooShort)?;
     let tail = reader.remaining();
-    if prefix.get(2).copied() != Some(extension) {
+    if prefix.get(2).copied().map(ElementIdExtension::new) != Some(extension) {
         return Err(HeElementError::WrongExtension);
     }
     Ok((prefix, tail))
 }
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
-pub fn parse_he20_capabilities(element: &[u8]) -> Result<He20Capabilities, HeElementError> {
-    let (element, _) =
-        validate_extension::<HE_CAPABILITIES_IE_MIN_LEN>(element, HE_CAPABILITIES_EXTENSION_ID)?;
+pub fn parse_he_capabilities(element: &[u8]) -> Result<HeCapabilities, HeElementError> {
+    let (element, _) = validate_extension::<HE_CAPABILITIES_IE_MIN_LEN>(
+        element,
+        ElementIdExtension::HE_CAPABILITIES,
+    )?;
     let mut reader = oer_portable_wire::Reader::new(element);
     reader.take(9).map_err(|_| HeElementError::TooShort)?;
     let phy = HePhyCapabilities::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
-    let receive_mcs_map = reader.u16_le().map_err(|_| HeElementError::TooShort)?;
-    let transmit_mcs_map = reader.u16_le().map_err(|_| HeElementError::TooShort)?;
-    Ok(He20Capabilities {
+    let receive_mcs_map =
+        HeMcsMap::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
+    let transmit_mcs_map =
+        HeMcsMap::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
+    Ok(HeCapabilities {
+        phy,
         receive_mcs_map,
         transmit_mcs_map,
-        receive_nss1: HeMcsNssSupport::one_stream_from_map(receive_mcs_map),
-        transmit_nss1: HeMcsNssSupport::one_stream_from_map(transmit_mcs_map),
-        one_ltf_800ns_gi: phy.one_ltf_800ns_gi(),
-        ldpc_coding_in_payload: phy.ldpc_coding_in_payload(),
-        stbc_transmit_under_80_mhz: phy.stbc_transmit_under_80_mhz(),
-        stbc_receive_under_80_mhz: phy.stbc_receive_under_80_mhz(),
-        dcm_transmit: HeDcmConstellation::from_encoding(phy.dcm_transmit()),
-        dcm_receive: HeDcmConstellation::from_encoding(phy.dcm_receive()),
-        triggered_su_beamforming_feedback: phy.triggered_su_beamforming_feedback(),
-        triggered_mu_beamforming_partial_bandwidth_feedback: phy
-            .triggered_mu_beamforming_partial_bandwidth_feedback(),
-        triggered_cqi_feedback: phy.triggered_cqi_feedback(),
-        non_triggered_cqi_feedback: phy.non_triggered_cqi_feedback(),
     })
 }
 
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
-pub fn parse_he20_operation(element: &[u8]) -> Result<He20Operation, HeElementError> {
+pub fn parse_he_operation(element: &[u8]) -> Result<HeOperation, HeElementError> {
     let (element, _) =
-        validate_extension::<HE_OPERATION_IE_MIN_LEN>(element, HE_OPERATION_EXTENSION_ID)?;
+        validate_extension::<HE_OPERATION_IE_MIN_LEN>(element, ElementIdExtension::HE_OPERATION)?;
     let mut reader = oer_portable_wire::Reader::new(element);
     reader.take(3).map_err(|_| HeElementError::TooShort)?;
     let fields =
         HeOperationFields::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
-    Ok(He20Operation {
-        bss_color: fields.bss_color(),
-        bss_color_enabled: !fields.bss_color_disabled(),
-        partial_bss_color: fields.partial_bss_color(),
-        basic_mcs_nss_map: fields.basic_mcs_nss(),
-    })
+    Ok(HeOperation { fields })
 }
 
 /// Recover the peer fields installed by the pinned HE capability and
@@ -946,22 +1088,16 @@ pub fn parse_he20_operation(element: &[u8]) -> Result<He20Operation, HeElementEr
 /// libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` bodies and their format strings. This function is
 /// deliberately pure; corresponding MMIO transforms are tracked separately
 /// by the hardware backend.
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
-pub fn parse_he20_peer_state(
+pub fn parse_he_peer_state(
     capability: &[u8],
     operation: &[u8],
-) -> Result<He20PeerState, HeElementError> {
-    let (capability, thresholds) =
-        validate_extension::<HE_CAPABILITIES_IE_MIN_LEN>(capability, HE_CAPABILITIES_EXTENSION_ID)?;
+) -> Result<HePeerState, HeElementError> {
+    let (capability, thresholds) = validate_extension::<HE_CAPABILITIES_IE_MIN_LEN>(
+        capability,
+        ElementIdExtension::HE_CAPABILITIES,
+    )?;
     let (operation, optional) =
-        validate_extension::<HE_OPERATION_IE_MIN_LEN>(operation, HE_OPERATION_EXTENSION_ID)?;
+        validate_extension::<HE_OPERATION_IE_MIN_LEN>(operation, ElementIdExtension::HE_OPERATION)?;
 
     let mut reader = oer_portable_wire::Reader::new(capability);
     reader.take(9).map_err(|_| HeElementError::TooShort)?;
@@ -971,8 +1107,8 @@ pub fn parse_he20_peer_state(
     let fields =
         HeOperationFields::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
     let capability_prefix = *capability;
-    let packet_padding_eight_us = if !phy.ppe_present() {
-        phy.nominal_padding().get()
+    let packet_padding = if !phy.ppe_present() {
+        HePacketPadding::from_nominal_code(phy.nominal_padding())?
     } else {
         // The PPE Thresholds field follows the fixed prefix.
         let [ppe0, ppe1, ..] = *thresholds else {
@@ -981,9 +1117,9 @@ pub fn parse_he20_peer_state(
         let ppe = PpeFields::from_bytes([ppe0, ppe1]);
         let ppet8 = ppe.ppet8();
         if ppe.ru0() && ppe.ppet16() == 7 && ppet8 == 0 {
-            2
+            HePacketPadding::Us16
         } else {
-            0
+            HePacketPadding::None
         }
     };
 
@@ -996,26 +1132,18 @@ pub fn parse_he20_peer_state(
         if fields.vht_operation_present() {
             optional.take(3).map_err(|_| HeElementError::TooShort)?;
         }
-        Some(optional.u8().map_err(|_| HeElementError::TooShort)?)
+        Some(MaxCoHostedBssidIndicator::new(
+            optional.u8().map_err(|_| HeElementError::TooShort)?,
+        ))
     } else {
         None
     };
 
-    let encoded_rts_threshold = fields.rts_threshold();
-    let rts_threshold =
-        (!matches!(encoded_rts_threshold, 0 | 0x03ff)).then_some(encoded_rts_threshold);
-
-    Ok(He20PeerState {
+    Ok(HePeerState {
         capability_prefix,
-        packet_padding_eight_us,
-        default_packet_extension_duration: fields.default_pe(),
-        bss_color: fields.bss_color(),
-        bss_color_enabled: !fields.bss_color_disabled(),
-        partial_bss_color: fields.partial_bss_color(),
-        basic_mcs_nss_map: fields.basic_mcs_nss(),
-        rts_threshold,
+        packet_padding,
+        operation: fields,
         max_co_hosted_bssid_indicator,
-        extended_range_single_user_disabled: fields.er_su_disabled(),
     })
 }
 
@@ -1080,10 +1208,39 @@ oer_portable_wire::bitfield! {
     pub struct HePhyCapabilities[11] (little) {
         pub channel_width_set, with_channel_width_set: (u8) = 1..8;
         pub device_class_a, with_device_class_a: bool = 12..13;
+        /// The peer can decode LDPC coding in an HE payload.
+        ///
+        /// SOURCE(esp32s31)\[BLOB_LIBNET80211_HE_CAP_LDPC]: complete
+        /// `libnet80211[ieee80211_he.o]::ieee80211_parse_hecap`
+        /// (size `0x2d8`) reads HE PHY capability byte one at element offset ten,
+        /// shifts it by five and masks one before publishing the decoded field in
+        /// its complete capability diagnostic. The same function subsequently
+        /// copies the complete 24-byte bounded prefix into peer state. This is
+        /// independent of the peer's DCM receive constellation.
         pub ldpc_coding_in_payload, with_ldpc_coding_in_payload: bool = 13..14;
+        /// The peer can receive the optional HE SU 1x HE-LTF / 0.8-us GI form.
+        ///
+        /// SOURCE(esp32s31)\[LINUX_IEEE80211_HE_PHY_CAP1_GI_2026_07_29]: Linux v6.12
+        /// `include/linux/ieee80211.h` names HE PHY capability byte 1 bit `0x40`
+        /// `HE_LTF_AND_GI_FOR_HE_PPDUS_0_8US`. The S31 oracle's ordinary
+        /// `libpp[pp_he.o]::ppSelectTxFormat` never emits GI/LTF selector zero,
+        /// while hardware tests against a peer with this bit clear rejected
+        /// selector zero for MCS0 through MCS9 and accepted selectors one through
+        /// three.
         pub one_ltf_800ns_gi, with_one_ltf_800ns_gi: bool = 14..15;
         pub ndp_4x_ltf_3200ns_gi, with_ndp_4x_ltf_3200ns_gi: bool = 17..18;
+        /// The peer can transmit HE STBC below 80 MHz.
+        ///
+        /// HE PHY capability byte 2 bit 2; local receive support is a separate
+        /// backend capability.
         pub stbc_transmit_under_80_mhz, with_stbc_transmit_under_80_mhz: bool = 18..19;
+        /// The peer can receive HE STBC below 80 MHz.
+        ///
+        /// SOURCE(esp32s31)\[BLOB_LIBNET80211_HE_CAP_STBC]: complete
+        /// `libnet80211[ieee80211_he.o]::ieee80211_add_hecap` copies
+        /// `g_phy_cap_rx_stbc` into HE PHY capability byte 2 bit 3. Complete
+        /// `esp_wifi_enable_rx_stbc` owns that one-byte capability flag and the
+        /// corresponding interface-state bits.
         pub stbc_receive_under_80_mhz, with_stbc_receive_under_80_mhz: bool = 19..20;
         pub ul_mu_partial_bandwidth_mu_mimo, with_ul_mu_partial_bandwidth_mu_mimo: bool = 23..24;
         pub dcm_transmit, with_dcm_transmit: u8 = 24..26;
@@ -1094,11 +1251,20 @@ oer_portable_wire::bitfield! {
         pub ng16_mu_feedback, with_ng16_mu_feedback: bool = 47..48;
         pub codebook_size_42_su, with_codebook_size_42_su: bool = 48..49;
         pub codebook_size_75_mu, with_codebook_size_75_mu: bool = 49..50;
+        /// The peer can send SU beamforming feedback in a Trigger frame response.
         pub triggered_su_beamforming_feedback, with_triggered_su_beamforming_feedback: bool = 50..51;
+        /// The peer can send partial-bandwidth MU feedback in a Trigger response.
         pub triggered_mu_beamforming_partial_bandwidth_feedback, with_triggered_mu_beamforming_partial_bandwidth_feedback: bool = 51..52;
+        /// The peer can send CQI feedback in a Trigger frame response.
+        ///
+        /// HE PHY capability byte 6 bit 4. This is distinct from
+        /// [`Self::non_triggered_cqi_feedback`].
         pub triggered_cqi_feedback, with_triggered_cqi_feedback: bool = 52..53;
         pub ppe_present, with_ppe_present: bool = 55..56;
         pub he_ppdu_20_mhz_in_40_mhz_2g, with_he_ppdu_20_mhz_in_40_mhz_2g: bool = 65..66;
+        /// The peer can send CQI feedback without a Trigger frame.
+        ///
+        /// HE PHY capability byte 9 bit 1.
         pub non_triggered_cqi_feedback, with_non_triggered_cqi_feedback: bool = 73..74;
         pub nominal_padding, with_nominal_padding: (u8) = 78..80;
         pub mu_ppdu_more_than_one_ru_maximum_ltf, with_mu_ppdu_more_than_one_ru_maximum_ltf: bool = 80..81;
@@ -1113,15 +1279,15 @@ impl HePhyCapabilities {
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.249 (HE Operation element).
     pub struct HeOperationFields[6] (little) {
-        pub default_pe, with_default_pe: u8 = 0..3;
+        pub default_pe, with_default_pe: (DefaultPeDuration) = 0..3;
         pub rts_threshold, with_rts_threshold: u16 = 4..14;
         pub vht_operation_present, with_vht_operation_present: bool = 14..15;
         pub co_hosted_bss, with_co_hosted_bss: bool = 15..16;
         pub er_su_disabled, with_er_su_disabled: bool = 16..17;
-        pub bss_color, with_bss_color: u8 = 24..30;
+        pub bss_color, with_bss_color: (u8) = 24..30;
         pub partial_bss_color, with_partial_bss_color: bool = 30..31;
         pub bss_color_disabled, with_bss_color_disabled: bool = 31..32;
-        pub basic_mcs_nss, with_basic_mcs_nss: u16 = 32..48;
+        pub basic_mcs_nss, with_basic_mcs_nss: {u16} = 32..48;
     }
 }
 oer_portable_wire::bitfield! {
@@ -1133,7 +1299,7 @@ oer_portable_wire::bitfield! {
         pub beamformed, with_beamformed: bool = 14..15;
         pub mcs, with_mcs: u8 = 15..19;
         pub dcm, with_dcm: bool = 19..20;
-        pub ldpc, with_ldpc: bool = 20..21;
+        pub coding, with_coding: (SigBCoding) = 20..21;
     }
 }
 oer_portable_wire::bitfield! {
@@ -1143,8 +1309,14 @@ oer_portable_wire::bitfield! {
         pub station_id, with_station_id: u16 = 0..11;
         pub spatial_configuration, with_spatial_configuration: u8 = 11..15;
         pub mcs, with_mcs: u8 = 15..19;
-        pub ldpc, with_ldpc: bool = 20..21;
+        pub coding, with_coding: (SigBCoding) = 20..21;
     }
+}
+oer_portable_wire::bitfield! {
+    /// The Coding subfield of an HE-SIG-B user field: BCC or LDPC.
+    /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B field, Table
+    /// 27-28 and Table 27-29).
+    pub enum SigBCoding: u8 [1] { Bcc = 0, Ldpc = 1 }
 }
 oer_portable_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.4 (Supported HE-MCS And NSS Set field).

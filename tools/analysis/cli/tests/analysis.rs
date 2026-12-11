@@ -1,6 +1,32 @@
 //! Function analysis of captured libraries in process: graphs, values,
 //! references, gaps and budgets of one function `entry`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![cfg(target_os = "linux")]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "test code: a test may panic"
+)]
 #[allow(dead_code)]
 mod support;
 use object::{
@@ -8,7 +34,11 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
+use oer_portable_clock::Clock as _;
+use oer_portable_time::Duration;
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
+// Virtual time stands still: a deadline at its start never passes.
+use oer_portable_time_virtual::{START, VirtualClock};
 use oer_tools_analysis_blobray_application::library::{
     Assumptions, LibraryOutcome, analyze_library,
 };
@@ -95,7 +125,11 @@ impl Analysis {
 }
 
 /// The analysis of `entry`, the one function of a library holding `object`.
-fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<Analysis> {
+fn analyze_with(
+    object: Vec<u8>,
+    memory: u64,
+    control: &mut Limits<VirtualClock<1>>,
+) -> Result<Analysis> {
     let library = Executable::new(support::archive(&[(b"entry.o", &object)], false));
     let memory = WorkingMemory::new(memory).unwrap();
     let mut found = None;
@@ -116,21 +150,23 @@ fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<An
                         semantics: analyzed.semantics,
                     }));
                 }
-                LibraryOutcome::Blocked { function, error }
-                    if function.name.as_deref() == Some(b"entry") =>
-                {
-                    found = Some(Err(error.clone()));
+                LibraryOutcome::Blocked {
+                    function, reason, ..
+                } if function.name.as_deref() == Some(b"entry") => {
+                    found = Some(Err(reason));
                 }
                 _ => (),
             }
             Ok(())
         },
     )?;
-    found.expect("entry is analyzed or blocked")
+    Ok(found
+        .expect("entry is analyzed or blocked")
+        .expect("entry is not blocked"))
 }
 
-fn limits() -> Limits {
-    Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(60))
+fn limits() -> Limits<VirtualClock<1>> {
+    Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START)
 }
 
 fn analyze(object: Vec<u8>) -> Analysis {
@@ -218,7 +254,7 @@ fn relax_with_null_symbol_is_metadata_not_a_missing_definition() {
         .unwrap();
     // Replace the third relocation with a valid r_sym=0 RELAX marker.
     let info = offset as usize + 2 * 12 + 4;
-    bytes[info..info + 4].copy_from_slice(&object::elf::R_RISCV_RELAX.to_le_bytes());
+    bytes[info..info + 4].copy_from_slice(&object::elf::R_RISCV_RELAX.0.to_le_bytes());
     let f = analyze(bytes);
     assert!(f.records.iter().any(|r| matches!(r, FunctionRecord::Reference { raw, reference_kind: ReferenceKind::Metadata, known: true, .. } if raw.target.definition == SymbolDefinition::Null && raw.target.symbol.index == 0)));
 }
@@ -233,9 +269,21 @@ fn cycles_terminate_and_budgets_stop_the_analysis() {
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     let mut code = [1, 0].repeat(20000);
     code.extend_from_slice(&[0x67, 0x80, 0, 0]);
-    for mut control in [
-        Limits::new(1, std::time::Duration::from_secs(60)),
-        Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::ZERO),
+    for (mut control, expected) in [
+        (
+            Limits::new(1, VirtualClock::<1>::new(), START),
+            ErrorCode::ResourceLimited,
+        ),
+        (
+            {
+                // A deadline one microsecond behind the clock has passed.
+                let clock = VirtualClock::<1>::new();
+                let deadline = clock.now();
+                clock.advance(Duration::from_micros(1)).unwrap();
+                Limits::new(DEFAULT_WORK_UNITS, clock, deadline)
+            },
+            ErrorCode::TimedOut,
+        ),
     ] {
         let error = analyze_with(
             object(&code, code.len() as u64, false),
@@ -244,7 +292,7 @@ fn cycles_terminate_and_budgets_stop_the_analysis() {
         )
         .err()
         .unwrap();
-        assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
+        assert_eq!(error.code, expected, "{error:?}");
     }
 }
 

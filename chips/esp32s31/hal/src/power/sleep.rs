@@ -16,6 +16,7 @@
 //! (`pmu_sleep_start`: wake and reject enables, acknowledgements, request
 //! and outcome).
 
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     ownership::SleepPeripherals,
     pmu::{
@@ -28,7 +29,7 @@ use oer_chips_family_drivers_pmu::{
     Access,
     sleep::{RawOutcome, Registers, RtcTicks, SleepClocks},
 };
-use oer_portable_mmio::{Bits, Fixed, Placement};
+use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -167,7 +168,7 @@ impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
 
 impl SleepRegisters {
     /// Own the root's sleep partition.
-    pub fn new(peripherals: SleepPeripherals) -> Self {
+    pub(crate) fn new(peripherals: SleepPeripherals) -> Self {
         let SleepPeripherals {
             pmu_sleep_state,
             pmu_sleep_control,

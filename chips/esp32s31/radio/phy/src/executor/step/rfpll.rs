@@ -4,7 +4,8 @@ use crate::{
     calibration::cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction},
     tracking::rfpll::Correction,
 };
-use oer_portable_time::{Clock, Instant};
+use oer_portable_clock::Clock;
+use oer_portable_time::Instant;
 
 /// Outline the platform clock conversion once without changing its identity,
 /// read count or time semantics in the direct observation loop.
@@ -17,6 +18,28 @@ impl<C: Clock + ?Sized> Clock for OutlinedClock<'_, C> {
     #[inline(always)]
     fn now(&self) -> Instant {
         clock_now(self.0)
+    }
+}
+impl<C: oer_portable_settle::SettleCounter + ?Sized> oer_portable_settle::SettleCounter
+    for OutlinedClock<'_, C>
+{
+    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        self.0.cycles(limit)
+    }
+    fn sample(&self) -> u32 {
+        self.0.sample()
+    }
+}
+
+impl<C: crate::executor::wait::WaitTally + ?Sized> crate::executor::wait::WaitTally
+    for OutlinedClock<'_, C>
+{
+    const COUNTS: bool = C::COUNTS;
+    fn waited(&self, kind: crate::executor::wait::Waited, asked: u64, taken: u64) {
+        self.0.waited(kind, asked, taken);
+    }
+    fn polled(&self, kind: crate::executor::wait::Polled, reads: u32, ready: bool, taken: u64) {
+        self.0.polled(kind, reads, ready, taken);
     }
 }
 
@@ -74,23 +97,16 @@ impl<'a> Run<'a> {
     }
 }
 
-/// Completion boundary of a direct I2C call.
-#[derive(Clone, Copy)]
-pub(super) enum I2cBoundary {
-    Command,
-    Transaction,
-}
-
-/// One shared direct observation policy. Command callers stop at one byte's
-/// completion edge; transaction callers finish the complete retained RMW.
+/// One direct observation policy: a call stops at one byte's completion
+/// edge; a masked write's retained transaction publishes its write on the
+/// next call.
 #[inline(never)]
-pub(super) fn direct_i2c<C: Clock + ?Sized>(
+pub(super) fn direct_i2c<C: Clock + ?Sized + oer_portable_settle::SettleCounter>(
     io: &mut Io<'_>,
     clock: &C,
     transaction: &mut PhyColdI2cTransaction,
     command: Option<crate::tracking::observation::RfpllCommand>,
     observed: bool,
-    boundary: I2cBoundary,
 ) -> Result<crate::tracking::observation::RfpllCommandSample, Failure> {
     let clock = &OutlinedClock(clock);
     use crate::tracking::observation::{RfpllCommand, RfpllCommandSample};
@@ -122,11 +138,7 @@ pub(super) fn direct_i2c<C: Clock + ?Sized>(
         } else {
             consumed
         };
-        Ok(if matches!(boundary, I2cBoundary::Command) {
-            completed
-        } else {
-            matches!(transaction.action(), PhyColdI2cAction::Complete(_))
-        })
+        Ok(completed)
     })?;
     if !complete {
         return Err(Failure::TimedOut);

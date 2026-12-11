@@ -369,7 +369,7 @@ impl<
             if let Some(received) = self.take() {
                 return Ok(received);
             }
-            if self.socket.closed {
+            if self.socket.life == super::Life::Closed {
                 return Err(SocketClosed);
             }
             let Some(inbound) = &mut self.socket.inbound else {
@@ -422,8 +422,12 @@ mod tests {
     use std::boxed::Box;
     use std::vec::Vec;
 
-    use oer_protocols_network_core::{Datagram, Pool, Remote, claim};
+    use oer_protocols_ieee802_wire::{EtherType, Eui48};
+    use oer_protocols_network_core::{
+        BlockPlace, Brand, Datagram, NetworkClaim, Pool, Remote, claim, with_local_network,
+    };
     use oer_protocols_network_port::{EthernetFrame, EthernetFrameView, FrameLengthError};
+    use oer_protocols_network_wire::address::Ipv4Address;
 
     use super::{LendingLanes, LendingSocket, LentDatagram, LentEnd, Received, lending_lanes};
     use crate::socket::ServiceEnd;
@@ -431,7 +435,7 @@ mod tests {
     const SIZE: usize = 64;
     const LANE: usize = 16;
     const PEER: Remote = Remote {
-        address: [192, 0, 2, 2],
+        address: Ipv4Address::new([192, 0, 2, 2]),
         port: 7,
     };
 
@@ -441,26 +445,26 @@ mod tests {
     impl EthernetFrame for Frame {
         fn view(&mut self) -> Result<EthernetFrameView<'_>, FrameLengthError> {
             Ok(EthernetFrameView {
-                destination: [2; 6],
-                source: [4; 6],
-                ether_type: 0x0800,
+                destination: Eui48::new([2; 6]),
+                source: Eui48::new([4; 6]),
+                ether_type: EtherType::IPV4,
                 payload: &self.0,
             })
         }
     }
 
-    type Socket<B> = LendingSocket<'static, 'static, B, SIZE, 4, LANE, 2, Frame>;
+    type Socket<'n, B> = LendingSocket<'n, 'n, B, SIZE, 4, LANE, 2, Frame>;
 
-    struct Ends<B: 'static> {
-        socket: Socket<B>,
-        end: ServiceEnd<'static, 'static, B, SIZE, 4, LANE, 2>,
-        lent: LentEnd<'static, B, Frame, LANE>,
-        pool: Pool<'static, B, SIZE, 1>,
+    struct Ends<'n, B> {
+        socket: Socket<'n, B>,
+        end: ServiceEnd<'n, 'n, B, SIZE, 4, LANE, 2>,
+        lent: LentEnd<'n, B, Frame, LANE>,
+        pool: Pool<'n, B, SIZE, 1>,
     }
 
-    fn ends<B: 'static>() -> Ends<B> {
-        let memory = Box::leak(Box::new([[0; SIZE]; 1]));
-        let (mut pool, _brand) = claim::<B, SIZE, 1>(memory).unwrap();
+    fn ends<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Ends<'n, B> {
+        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; 1]));
+        let (mut pool, _brand) = claim(right, memory);
         pool.loans().pool(LANE, 0).unwrap();
         pool.loans().grant(0, LANE).unwrap();
         let storage = Box::leak(Box::new(LendingLanes::new()));
@@ -474,7 +478,7 @@ mod tests {
     }
 
     /// A format copy arrives first, then `LANE` loans.
-    fn copy_then_loans<B>(ends: &mut Ends<B>) {
+    fn copy_then_loans<B>(ends: &mut Ends<'_, B>) {
         let mut block = ends.pool.take().unwrap();
         block.fill(b"copy").unwrap();
         assert!(
@@ -500,61 +504,64 @@ mod tests {
     }
 
     /// What each receive gave: `true` for the copy.
-    fn order<B>(
-        mut receive: impl FnMut() -> Option<Received<'static, 'static, B, SIZE, Frame>>,
+    fn order<'n, B: 'n>(
+        receive: impl FnMut() -> Option<Received<'n, 'n, B, SIZE, Frame>>,
     ) -> Vec<bool> {
-        core::iter::from_fn(|| receive())
+        core::iter::from_fn(receive)
             .map(|received| matches!(received, Received::Copied(_)))
             .collect()
     }
 
     #[test]
     fn a_copy_behind_loans_comes_within_two_tries() {
-        struct Net;
-        let mut ends = ends::<Net>();
-        copy_then_loans(&mut ends);
-        let socket = &mut ends.socket;
-        let order = order(|| socket.try_receive());
-        assert_eq!(order.len(), LANE + 1, "everything comes");
-        assert_eq!(order.iter().position(|copy| *copy), Some(1));
+        with_local_network(|right| {
+            let mut ends = ends(right);
+            copy_then_loans(&mut ends);
+            let socket = &mut ends.socket;
+            let order = order(|| socket.try_receive());
+            assert_eq!(order.len(), LANE + 1, "everything comes");
+            assert_eq!(order.iter().position(|copy| *copy), Some(1));
+        });
     }
 
     #[test]
     fn a_copy_behind_loans_comes_within_two_receives() {
-        struct Net;
-        let mut ends = ends::<Net>();
-        copy_then_loans(&mut ends);
-        let socket = &mut ends.socket;
-        let cx = &mut core::task::Context::from_waker(core::task::Waker::noop());
-        let order = order(|| {
-            let mut receive = core::pin::pin!(socket.receive());
-            match receive.as_mut().poll(cx) {
-                core::task::Poll::Ready(received) => received.ok(),
-                core::task::Poll::Pending => None,
-            }
+        with_local_network(|right| {
+            let mut ends = ends(right);
+            copy_then_loans(&mut ends);
+            let socket = &mut ends.socket;
+            let cx = &mut core::task::Context::from_waker(core::task::Waker::noop());
+            let order = order(|| {
+                let mut receive = core::pin::pin!(socket.receive());
+                match receive.as_mut().poll(cx) {
+                    core::task::Poll::Ready(received) => received.ok(),
+                    core::task::Poll::Pending => None,
+                }
+            });
+            assert_eq!(order.len(), LANE + 1, "everything comes");
+            assert_eq!(order.iter().position(|copy| *copy), Some(1));
         });
-        assert_eq!(order.len(), LANE + 1, "everything comes");
-        assert_eq!(order.iter().position(|copy| *copy), Some(1));
     }
 
     #[test]
     fn while_both_lanes_hold_datagrams_receives_alternate() {
-        struct Net;
-        let mut ends = ends::<Net>();
-        copy_then_loans(&mut ends);
-        let first = ends.socket.try_receive();
-        assert!(matches!(first, Some(Received::Lent(_))));
-        let Some(Received::Copied(copy)) = ends.socket.try_receive() else {
-            panic!("the copy's turn");
-        };
-        assert_eq!(copy.block.octets(), b"copy");
-        // A second copy waits behind one loan only.
-        assert!(ends.end.datagrams.try_send(copy).is_ok());
-        assert!(matches!(ends.socket.try_receive(), Some(Received::Lent(_))));
-        assert!(matches!(
-            ends.socket.try_receive(),
-            Some(Received::Copied(_))
-        ));
-        drop(first);
+        with_local_network(|right| {
+            let mut ends = ends(right);
+            copy_then_loans(&mut ends);
+            let first = ends.socket.try_receive();
+            assert!(matches!(first, Some(Received::Lent(_))));
+            let Some(Received::Copied(copy)) = ends.socket.try_receive() else {
+                panic!("the copy's turn");
+            };
+            assert_eq!(copy.block.octets(), b"copy");
+            // A second copy waits behind one loan only.
+            assert!(ends.end.datagrams.try_send(copy).is_ok());
+            assert!(matches!(ends.socket.try_receive(), Some(Received::Lent(_))));
+            assert!(matches!(
+                ends.socket.try_receive(),
+                Some(Received::Copied(_))
+            ));
+            drop(first);
+        });
     }
 }

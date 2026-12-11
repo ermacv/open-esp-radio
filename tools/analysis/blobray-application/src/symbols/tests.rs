@@ -1,4 +1,4 @@
-use super::{matches, string_at, strings};
+use super::{MIN_STRING, matches, string_at, strings};
 
 #[test]
 fn a_pattern_without_a_star_matches_a_substring_and_a_star_globs_the_whole_name() {
@@ -18,7 +18,7 @@ fn a_pattern_without_a_star_matches_a_substring_and_a_star_globs_the_whole_name(
 fn strings_are_terminated_text_runs_with_exact_escapes() {
     let bytes = b"0x%x,0x%x\0ab\0line\n\ttab\0caf\xc3\xa9\xff\0\x01\x02bad\0tail";
     assert_eq!(
-        strings(bytes, 4),
+        strings(bytes, MIN_STRING),
         [
             (0, "0x%x,0x%x".to_string()),
             (13, "line\\n\\ttab".to_string()),
@@ -31,4 +31,57 @@ fn strings_are_terminated_text_runs_with_exact_escapes() {
     assert_eq!(string_at(bytes, 30), None, "control bytes are not text");
     assert_eq!(string_at(bytes, 40), None, "no terminator");
     assert_eq!(string_at(bytes, 400), None);
+}
+
+/// A GNU archive of one member, `phy.o`, holding the bytes of an empty
+/// RISC-V object.
+fn archive() -> crate::in_process::Executable {
+    let member = object::write::Object::new(
+        object::BinaryFormat::Elf,
+        object::Architecture::Riscv32,
+        object::Endianness::Little,
+    )
+    .write()
+    .unwrap();
+    let mut bytes = b"!<arch>\n".to_vec();
+    bytes.extend_from_slice(
+        format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            "phy.o/",
+            0,
+            0,
+            0,
+            644,
+            member.len()
+        )
+        .as_bytes(),
+    );
+    bytes.extend_from_slice(&member);
+    if member.len() % 2 == 1 {
+        bytes.push(b'\n');
+    }
+    crate::in_process::Executable::new(bytes)
+}
+
+#[test]
+fn an_absent_member_is_refused_and_a_present_one_answers() {
+    let memory = oer_tools_analysis_riscv_model::WorkingMemory::new(64 << 20).unwrap();
+    let rows = super::string_rows(
+        &[archive()],
+        Some("phy.o"),
+        MIN_STRING,
+        &memory,
+        &mut || Ok(()),
+    )
+    .expect("a held member");
+    assert!(rows.is_empty(), "an empty object holds no strings");
+    let error = super::string_rows(&[archive()], Some("rf.o"), MIN_STRING, &memory, &mut || {
+        Ok(())
+    })
+    .expect_err("an absent member");
+    assert_eq!(
+        error.code,
+        oer_tools_analysis_riscv_model::ErrorCode::NotFound
+    );
+    assert_eq!(error.message, "--object rf.o: no input holds this member");
 }

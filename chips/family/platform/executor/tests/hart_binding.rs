@@ -1,7 +1,18 @@
 #![cfg(not(target_os = "none"))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 #[test]
 fn executor_startup_rejects_a_foreign_harts_route_at_monomorphization() {
+    use oer_tools_test_ui_cases::BuildIn;
     use std::{fs, path::Path, process::Command};
 
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -27,8 +38,7 @@ fn executor_startup_rejects_a_foreign_harts_route_at_monomorphization() {
         let result = Command::new("cargo")
             .args(["build", "--offline", "--lib", "--manifest-path"])
             .arg(scratch.path().join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(scratch.path().join("build"))
+            .build_in(&scratch.path().join("build"))
             .output()
             .expect("pinned compiler");
         fs::write(scratch.path().join(format!("{mode}.log")), &result.stderr)

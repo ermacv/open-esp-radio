@@ -4,34 +4,42 @@ use crate::Result;
 use oer_tools_image_checks::linker::strict::{
     FRAGMENT, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
 };
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use oer_tools_os_durable::{FileSystem, Kind};
+use oer_tools_os_process::Program;
+use std::path::{Path, PathBuf};
 
+/// Write the image linker's analysis specification of `spec` into `output`
+/// in `fs` and name it to `command`; without an `interrupts` contract, the
+/// linker's empty results too.
 pub(crate) fn configure(
-    command: &mut Command,
+    fs: &dyn FileSystem,
+    command: &mut Program,
     spec: &Spec,
     output: &Path,
     interrupts: bool,
 ) -> Result<PathBuf> {
     let analysis = Spec {
-        root: std::fs::canonicalize(&spec.root)?,
+        root: fs.canonicalize(&spec.root)?,
         chip: spec.chip.clone(),
-        stack_policy: std::fs::canonicalize(spec.root.join(&spec.stack_policy))?,
-        diagnostic: spec.diagnostic,
+        stack_policy: fs.canonicalize(&spec.root.join(&spec.stack_policy))?,
         task_stack_proven: spec.task_stack_proven,
         harts: spec.harts.clone(),
+        irq_stacks: spec.irq_stacks.clone(),
+        irq_stack_margin_percent: spec.irq_stack_margin_percent,
+        irq_stack_guard: spec.irq_stack_guard,
+        task_stack_reserve_bytes: spec.task_stack_reserve_bytes,
+        hot: spec.hot,
     };
     let path = std::path::absolute(output.join(SPEC_FILE))?;
-    std::fs::write(&path, toml::to_string(&analysis)?)?;
+    crate::write_over(fs, &path, toml::to_string(&analysis)?.as_bytes())?;
     // Only an image without an interrupt contract has known empty results
     // before Cargo runs. A reused strict link must keep its original record.
     if !interrupts {
-        std::fs::write(output.join(FRAGMENT), "")?;
-        std::fs::write(
-            output.join(PLACEMENT),
-            toml::to_string(&Placement::default())?,
+        crate::write_over(fs, &output.join(FRAGMENT), b"")?;
+        crate::write_over(
+            fs,
+            &output.join(PLACEMENT),
+            toml::to_string(&Placement::default())?.as_bytes(),
         )?;
     }
     command.env(SPEC_ENV, &path);
@@ -56,21 +64,89 @@ pub(crate) fn build_with_retry(
     Ok(())
 }
 
-pub(crate) fn restore_if_matching(
+/// The placement record and fragment of the runtime link the last build of
+/// an output left there, read before the build empties it: what a link
+/// Cargo reports Fresh, which runs no linker, is validated against.
+pub(crate) struct PreviousLink {
+    placement: Vec<u8>,
+    fragment: Vec<u8>,
+}
+
+/// The runtime link the last build left in `output` in `fs`; none when the
+/// output holds no record and fragment.
+pub(crate) fn previous_link(fs: &dyn FileSystem, output: &Path) -> Result<Option<PreviousLink>> {
+    let read = |file: &str| -> Result<Option<Vec<u8>>> {
+        let path = output.join(file);
+        match fs.read(&path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("{}: {error}", path.display()).into()),
+        }
+    };
+    Ok(match (read(PLACEMENT)?, read(FRAGMENT)?) {
+        (Some(placement), Some(fragment)) => Some(PreviousLink {
+            placement,
+            fragment,
+        }),
+        _ => None,
+    })
+}
+
+/// Build the runtime with `build`, then validate its link in `output` in
+/// `fs` ([`restore_if_matching`] against `previous`); a link that does not
+/// match is built once more after its package is invalidated.
+pub(crate) fn build_reusing(
+    fs: &dyn FileSystem,
+    build: impl FnMut(bool) -> Result<()>,
     output: &Path,
-    published: &Path,
+    previous: Option<&PreviousLink>,
+    elf: &Path,
+    specification: &Path,
+    linker: &Path,
+) -> Result<()> {
+    build_with_retry(build, || {
+        restore_if_matching(fs, output, previous, elf, specification, linker)
+    })
+}
+
+/// Whether the runtime link that `output` records in `fs` (where a linker
+/// run wrote one), else `previous`, is the one of `elf`, `specification` and
+/// `linker`; if so, `previous`'s record and fragment are restored into
+/// `output`.
+pub(crate) fn restore_if_matching(
+    fs: &dyn FileSystem,
+    output: &Path,
+    previous: Option<&PreviousLink>,
     elf: &Path,
     specification: &Path,
     linker: &Path,
 ) -> Result<bool> {
-    // A linker invocation writes into staging. Cargo Fresh leaves it absent,
-    // so validate the published record and restore it with its exact fragment.
-    let source = if output.join(PLACEMENT).is_file() {
-        output
+    // A linker run writes its record and fragment into the output. Cargo
+    // Fresh runs no linker and leaves them absent: validate the record the
+    // last build left, read before the output was emptied, and restore it
+    // with its exact fragment.
+    let written;
+    let (link, restore) = if matches!(fs.kind(&output.join(PLACEMENT)), Ok(Some(Kind::File))) {
+        let fragment = match fs.read(&output.join(FRAGMENT)) {
+            Ok(fragment) => fragment,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        written = PreviousLink {
+            placement: fs.read(&output.join(PLACEMENT))?,
+            fragment,
+        };
+        (&written, false)
     } else {
-        published
+        match previous {
+            Some(previous) => (previous, true),
+            None => return Ok(false),
+        }
     };
-    let placement = match Placement::read(source) {
+    let placement: Placement = match std::str::from_utf8(&link.placement)
+        .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })
+        .and_then(|text| toml::from_str(text).map_err(Into::into))
+    {
         Ok(placement) => placement,
         Err(error) => {
             eprintln!("runtime placement record cannot validate the link: {error}");
@@ -80,21 +156,15 @@ pub(crate) fn restore_if_matching(
     let Some(fingerprint) = &placement.fingerprint else {
         return Ok(false);
     };
-    if !fingerprint.matches(elf, specification, linker)? {
+    if !fingerprint.matches(fs, elf, specification, linker)? {
         return Ok(false);
     }
-    let fragment = match std::fs::read(source.join(FRAGMENT)) {
-        Ok(fragment) => fragment,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    if fragment != placement.fragment().as_bytes() {
+    if link.fragment != placement.fragment().as_bytes() {
         return Ok(false);
     }
-    if source != output {
-        for file in [FRAGMENT, PLACEMENT] {
-            std::fs::copy(source.join(file), output.join(file))?;
-        }
+    if restore {
+        crate::write_over(fs, &output.join(FRAGMENT), &link.fragment)?;
+        crate::write_over(fs, &output.join(PLACEMENT), &link.placement)?;
     }
     Ok(true)
 }
@@ -102,57 +172,74 @@ pub(crate) fn restore_if_matching(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_image_checks::linker::strict::Fingerprint;
+    use oer_tools_os_durable::Memory;
 
     #[test]
     fn configuring_interrupt_analysis_does_not_erase_linker_results() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        std::fs::write(root.join("stack.toml"), "policy").unwrap();
+        let fs = Memory::new();
+        let root = Path::new("/checkout");
+        fs.put(&root.join("stack.toml"), b"policy").unwrap();
         let spec = Spec {
             root: root.to_owned(),
             chip: "test".into(),
             stack_policy: "stack.toml".into(),
-            diagnostic: false,
             task_stack_proven: false,
             harts: Vec::new(),
+            irq_stacks: Vec::new(),
+            irq_stack_margin_percent: None,
+            irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard::Placed,
+            task_stack_reserve_bytes: None,
+            hot: None,
         };
-        let mut command = Command::new("not-executed");
-        configure(&mut command, &spec, root, true).unwrap();
-        assert!(!root.join(FRAGMENT).exists());
-        assert!(!root.join(PLACEMENT).exists());
+        let mut command = Program::new("not-executed");
+        let path = configure(&fs, &mut command, &spec, root, true).unwrap();
+        assert_eq!(path, root.join(SPEC_FILE));
+        let written: Spec =
+            toml::from_str(std::str::from_utf8(&fs.read(&path).unwrap()).unwrap()).unwrap();
+        assert_eq!(written.stack_policy, root.join("stack.toml"));
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == SPEC_ENV && value == Some(path.as_os_str()))
+        );
+        assert_eq!(fs.kind(&root.join(FRAGMENT)).unwrap(), None);
+        assert_eq!(fs.kind(&root.join(PLACEMENT)).unwrap(), None);
         for file in [FRAGMENT, PLACEMENT] {
-            std::fs::write(root.join(file), "preserved").unwrap();
+            fs.put(&root.join(file), b"preserved").unwrap();
         }
-        configure(&mut command, &spec, root, true).unwrap();
+        configure(&fs, &mut command, &spec, root, true).unwrap();
         for file in [FRAGMENT, PLACEMENT] {
-            assert_eq!(
-                std::fs::read_to_string(root.join(file)).unwrap(),
-                "preserved"
-            );
+            assert_eq!(fs.read(&root.join(file)).unwrap(), b"preserved");
         }
-        configure(&mut command, &spec, root, false).unwrap();
-        assert_eq!(std::fs::read(root.join(FRAGMENT)).unwrap(), b"");
-        assert!(Placement::read(root).unwrap().functions.is_empty());
+        configure(&fs, &mut command, &spec, root, false).unwrap();
+        assert_eq!(fs.read(&root.join(FRAGMENT)).unwrap(), b"");
+        assert!(Placement::read(&fs, root).unwrap().functions.is_empty());
+        // A policy that is not there is refused before anything is written.
+        let missing = Spec {
+            stack_policy: "gone.toml".into(),
+            ..spec
+        };
+        let other = Path::new("/other");
+        assert!(configure(&fs, &mut command, &missing, other, false).is_err());
+        assert_eq!(fs.kind(other).unwrap(), None);
     }
 
     #[test]
     fn reused_elf_keeps_its_nonempty_selection_and_fragment_in_the_new_bundle() {
-        use oer_tools_image_checks::linker::strict::{Fingerprint, PlacedFunction};
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+        use oer_tools_image_checks::linker::strict::PlacedFunction;
+        let fs = Memory::new();
+        let root = Path::new("/work");
         let output = root.join("staging");
         let published = root.join("published");
-        for path in [&output, &published] {
-            std::fs::create_dir(path).unwrap();
-        }
         let elf = root.join("runtime.elf");
         let linker = root.join("linker");
         let specification = output.join(SPEC_FILE);
         for path in [&elf, &linker, &specification] {
-            std::fs::write(path, b"unchanged").unwrap();
+            fs.put(path, b"unchanged").unwrap();
         }
         let digest = oer_tools_os_durable::sha256_bytes(b"unchanged");
-        let placement = Placement {
+        let placed = Placement {
             irq_stacks: Vec::new(),
             task_stacks: Vec::new(),
             functions: vec![PlacedFunction {
@@ -171,24 +258,106 @@ mod tests {
                 inputs: [(specification.clone(), digest)].into(),
             }),
         };
-        let text = toml::to_string(&placement).unwrap();
-        std::fs::write(published.join(PLACEMENT), &text).unwrap();
-        std::fs::write(published.join(FRAGMENT), placement.fragment()).unwrap();
-        assert!(restore_if_matching(&output, &published, &elf, &specification, &linker).unwrap());
+        let text = toml::to_string(&placed).unwrap();
+        // No published record yet: nothing to reuse.
+        assert!(
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
+        );
+        fs.put(&published.join(PLACEMENT), text.as_bytes()).unwrap();
+        // A record without its fragment is not reused.
+        assert!(
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
+        );
+        fs.put(&published.join(FRAGMENT), placed.fragment().as_bytes())
+            .unwrap();
+        assert!(
+            restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
+        );
+        assert_eq!(fs.read(&output.join(PLACEMENT)).unwrap(), text.as_bytes());
         assert_eq!(
-            std::fs::read_to_string(output.join(PLACEMENT)).unwrap(),
-            text
+            fs.read(&output.join(FRAGMENT)).unwrap(),
+            placed.fragment().as_bytes()
         );
         assert_eq!(
-            std::fs::read_to_string(output.join(FRAGMENT)).unwrap(),
-            placement.fragment()
-        );
-        assert_eq!(
-            Placement::read(&output).unwrap().functions[0].other_symbols,
+            Placement::read(&fs, &output).unwrap().functions[0].other_symbols,
             ["neighbour"]
         );
-        std::fs::write(&elf, b"another build").unwrap();
-        assert!(!restore_if_matching(&output, &published, &elf, &specification, &linker).unwrap());
+        // Another ELF, another linker, a gone input or another
+        // specification does not match.
+        fs.put(&elf, b"another build").unwrap();
+        assert!(
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
+        );
+        fs.put(&elf, b"unchanged").unwrap();
+        fs.put(&linker, b"another linker").unwrap();
+        assert!(
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
+        );
+        fs.put(&linker, b"unchanged").unwrap();
+        fs.remove_file(&specification).unwrap();
+        assert!(
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
+        );
+        fs.put(&specification, b"unchanged").unwrap();
+        assert!(
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &root.join("other"),
+                &linker
+            )
+            .unwrap()
+        );
     }
 
     #[test]

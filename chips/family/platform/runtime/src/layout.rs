@@ -7,7 +7,7 @@ use core::ptr::addr_of;
 include!(concat!(env!("OUT_DIR"), "/stack-symbols.rs"));
 include!(concat!(env!("OUT_DIR"), "/vector-markers.rs"));
 
-#[allow(unsafe_code, reason = "the linker script symbols")]
+#[expect(unsafe_code, reason = "the linker script symbols")]
 // SAFETY: the runtime linker script and generated vectors define these address
 // markers. Zero-size byte arrays and repr(C) VectorEntry markers read no code,
 // stack memory or memory at an absolute symbol's value. The one sized item,
@@ -43,7 +43,7 @@ unsafe extern "C" {
 /// payloads differ in it but by chance.
 pub fn payload_crc32() -> u32 {
     // The packer writes the word after the link: never the linked zero.
-    oer_portable_memory::read_volatile(&__runtime_payload_crc32)
+    oer_portable_mmio::read_volatile(&__runtime_payload_crc32)
 }
 
 /// The linked image's sections and stacks, as address ranges.
@@ -103,6 +103,8 @@ pub fn sections() -> Sections {
 pub(crate) struct HartStacks {
     pub irq: Range<usize>,
     pub task: Range<usize>,
+    /// The interrupt stack's guard bytes, in an image that places them.
+    #[cfg(irq_stack_guard)]
     pub guard: usize,
 }
 

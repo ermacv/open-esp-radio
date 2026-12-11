@@ -1,5 +1,3 @@
-#![allow(clippy::disallowed_macros, clippy::disallowed_methods)]
-
 extern crate std;
 
 use std::vec::Vec;
@@ -293,7 +291,7 @@ fn owned_prefix_lengths_refuse_overlong_input_and_borrow_exactly() {
     }
     assert!(crate::PrefixLength::<5>::new(6).is_none());
     assert!(crate::PrefixLength::<5>::new(usize::MAX).is_none());
-    assert_eq!(crate::PrefixLength::<0>::ZERO.borrow(&[]), &[]);
+    assert_eq!(crate::PrefixLength::<0>::ZERO.borrow::<u8>(&[]), &[]);
 }
 
 #[test]
@@ -311,24 +309,22 @@ fn unaligned_big_endian_fields_retain_reserved_end_bits() {
 }
 
 crate::bitfield! {
-    struct Proved32[4] (little) { value, with_value: (u32) = 0..32; }
+    struct Whole32[4] (little) { value, with_value: {u32} = 0..32; }
 }
 crate::bitfield! {
-    struct ProvedBigSpan[9] (big) { value, with_value: (u64) = 7..71; }
+    struct WholeBigSpan[9] (big) { value, with_value: {u64} = 7..71; }
 }
 
 #[test]
-fn full_width_and_unaligned_getters_retain_proofs_without_truncation() {
-    let field = Proved32::from_bytes(u32::MAX.to_le_bytes());
-    assert_eq!(field.value().get(), u32::MAX);
-    assert_eq!(
-        Proved32::from_bytes([0; 4]).with_value(field.value()),
-        field
-    );
+fn whole_and_unaligned_fields_read_and_write_without_truncation() {
+    let field = Whole32::from_bytes(u32::MAX.to_le_bytes());
+    assert_eq!(field.value(), u32::MAX);
+    assert_eq!(field.to_bytes(), u32::MAX.to_le_bytes());
+    assert_eq!(Whole32::from_bytes([0; 4]).with_value(field.value()), field);
     for raw in [0, 1, 0x0123_4567_89ab_cdef, u64::MAX] {
-        let original = ProvedBigSpan::from_bytes([0xa5; 9]);
-        let changed = original.with_value(crate::U64::new(raw).unwrap());
-        assert_eq!(changed.value().get(), raw);
+        let original = WholeBigSpan::from_bytes([0xa5; 9]);
+        let changed = original.with_value(raw);
+        assert_eq!(changed.value(), raw);
         assert_eq!(changed.with_value(changed.value()), changed);
         assert_eq!(changed.to_bytes()[0] & 0x80, 0x80);
         assert_eq!(changed.to_bytes()[8] & 0x7f, 0x25);
@@ -336,20 +332,20 @@ fn full_width_and_unaligned_getters_retain_proofs_without_truncation() {
 }
 
 crate::bitfield! {
-    struct PaddedLittle[12] (little) { value, with_value: (u64) = 15..79; }
+    struct PaddedLittle[12] (little) { value, with_value: {u64} = 15..79; }
 }
 crate::bitfield! {
-    struct PaddedBig[12] (big) { value, with_value: (u64) = 15..79; }
+    struct PaddedBig[12] (big) { value, with_value: {u64} = 15..79; }
 }
 
 #[test]
 fn const_fields_skip_whole_octets_and_preserve_surrounding_data() {
-    const VALUE: crate::U64<64> = crate::U64::constant::<0x0123_4567_89ab_cdef>();
+    const VALUE: u64 = 0x0123_4567_89ab_cdef;
     const LITTLE: PaddedLittle = PaddedLittle::from_bytes([0xa5; 12]).with_value(VALUE);
     const BIG: PaddedBig = PaddedBig::from_bytes([0xa5; 12]).with_value(VALUE);
-    const DECODED: [u64; 2] = [LITTLE.value().get(), BIG.value().get()];
+    const DECODED: [u64; 2] = [LITTLE.value(), BIG.value()];
 
-    assert_eq!(DECODED, [VALUE.get(); 2]);
+    assert_eq!(DECODED, [VALUE; 2]);
     assert_eq!(LITTLE.value(), VALUE);
     assert_eq!(BIG.value(), VALUE);
     // The field is the low 64 bits shifted by 15, retaining both partial
@@ -418,5 +414,165 @@ fn aligned_words_to_write_land_on_every_octet_in_order() {
             let expected: Vec<u8> = (1..=u8::try_from(length).unwrap()).collect();
             assert_eq!(written, expected);
         }
+    }
+}
+
+crate::bitfield! {
+    enum Quarter: u8 [2] { Second = 1, First = 0, Fourth = 3, Third = 2 }
+}
+crate::bitfield! {
+    struct Quarters[1] (little) {
+        low, with_low: (Quarter) = 0..2;
+        rest, with_rest: u8 = 2..6;
+        high, with_high: (Quarter) = 6..8;
+    }
+}
+
+/// A closed enum's every value decodes to its name and back, whatever the
+/// declaration order; its field's setter cannot refuse and keeps the other
+/// bits.
+#[test]
+fn a_closed_enum_field_reads_and_writes_every_value() {
+    let names = [
+        (0, Quarter::First),
+        (1, Quarter::Second),
+        (2, Quarter::Third),
+        (3, Quarter::Fourth),
+    ];
+    for (value, name) in names {
+        let proved = crate::U8::<2>::new(value).unwrap();
+        assert_eq!(Quarter::from_encoding(proved), name);
+        assert_eq!(name.encoding(), proved);
+        for (high_value, high) in names {
+            let written = Quarters::from_bytes([0])
+                .with_rest(0b1111)
+                .unwrap()
+                .with_low(name)
+                .with_high(high);
+            assert_eq!(
+                written.to_bytes(),
+                [value | 0b0011_1100 | (high_value << 6)]
+            );
+            assert_eq!(written.low(), name);
+            assert_eq!(written.high(), high);
+            assert_eq!(written.rest(), 0b1111);
+        }
+    }
+    assert_eq!(Quarter::BITS, 2);
+}
+
+/// A closed enum's declaration check: every value of the width, once.
+#[test]
+fn a_closed_enum_names_every_value_of_its_width_once() {
+    use crate::__private::names_every_value;
+    assert!(names_every_value(&[1, 0, 3, 2], 2));
+    assert!(names_every_value(&[0, 1], 1));
+    // A missing value, one value too many, a repeated and a too-wide one.
+    assert!(!names_every_value(&[0, 1, 2], 2));
+    assert!(!names_every_value(&[0, 1, 2], 1));
+    assert!(!names_every_value(&[0, 0], 1));
+    assert!(!names_every_value(&[0, 2], 1));
+    // A width no array of names can fill.
+    assert!(!names_every_value(&[0, 1], usize::BITS));
+    assert!(!names_every_value(&[0, 1], 64));
+}
+
+crate::bitfield! {
+    struct WholeOctets[5] (little) {
+        low, with_low: u8 = 0..4;
+        word, with_word: {u16} = 4..20;
+        high, with_high: u32 = 20..40;
+    }
+}
+
+/// A whole field reads and writes every value of its type, each octet it
+/// spans, and keeps every other bit of the struct.
+#[test]
+fn a_whole_field_writes_every_octet_and_keeps_the_rest() {
+    for value in [0, 1, 0x00ff, 0xff00, 0x1234, u16::MAX] {
+        for around in [[0; 5], [0xff; 5], [0xa5; 5]] {
+            let original = WholeOctets::from_bytes(around);
+            let written = original.with_word(value);
+            assert_eq!(written.word(), value);
+            assert_eq!(written.low(), original.low());
+            assert_eq!(written.high(), original.high());
+            assert_eq!(written.with_word(original.word()), original);
+            // Its neighbours' setters keep it.
+            let neighbours = written.with_low(0x9).unwrap().with_high(0xabcde).unwrap();
+            assert_eq!(neighbours.word(), value);
+        }
+    }
+    let written = WholeOctets::from_bytes([0; 5]).with_word(0xabcd);
+    assert_eq!(written.to_bytes(), [0xd0, 0xbc, 0x0a, 0, 0]);
+}
+
+/// A prefix shifted past a fixed head keeps its length plus the head's, in
+/// the larger array, whatever its length within its bound.
+#[test]
+fn a_prefix_after_a_head_is_its_length_plus_the_head() {
+    for length in 0..=4 {
+        let prefix = crate::PrefixLength::<4>::new(length).unwrap();
+        assert_eq!(prefix.after::<3, 7>().get(), length + 3);
+        assert_eq!(prefix.after::<3, 9>().get(), length + 3);
+    }
+}
+
+/// A prefix's length as a 16-bit count is its length, up to the bound.
+#[test]
+fn a_prefix_length_is_its_16_bit_count() {
+    for length in [0, 1, 255, 256, 4095] {
+        let prefix = crate::PrefixLength::<4095>::new(length).unwrap();
+        assert_eq!(usize::from(prefix.to_u16()), length);
+    }
+    assert_eq!(
+        crate::PrefixLength::<65535>::new(65535).unwrap().to_u16(),
+        u16::MAX
+    );
+}
+
+/// A prefix of any items, not only octets, is its admitted length.
+#[test]
+fn a_prefix_of_items_is_its_admitted_length() {
+    let mut items = [10_u16, 20, 30, 40];
+    let prefix = crate::PrefixLength::<4>::new(2).unwrap();
+    assert_eq!(prefix.borrow(&items), &[10, 20]);
+    prefix.borrow_mut(&mut items)[1] = 21;
+    assert_eq!(items, [10, 21, 30, 40]);
+}
+
+#[test]
+fn a_proven_length_and_value_narrow_without_loss_up_to_their_bounds() {
+    for length in [0, 1, 2, 254, 255] {
+        let admitted = crate::PrefixLength::<255>::new(length).unwrap();
+        assert_eq!(usize::from(admitted.to_u8()), length);
+    }
+    assert_eq!(crate::PrefixLength::<3>::constant::<3>().to_u8(), 3);
+    for value in [0, 1, 0x0102_0304, 0xffff_fffe, 0xffff_ffff] {
+        let admitted = crate::U64::<32>::new(value).unwrap();
+        assert_eq!(u64::from(admitted.to_u32()), value);
+    }
+    assert_eq!(
+        crate::U64::<21>::constant::<0x1f_fffe>().to_u32(),
+        0x1f_fffe
+    );
+}
+
+crate::octet_code! { "oer_portable_wire::tests";
+    /// A code of these tests.
+    TestCode {
+        /// The lowest.
+        LOWEST = 0,
+        /// The highest.
+        HIGHEST = 255,
+    }
+}
+
+#[test]
+fn an_octet_code_is_any_octet_and_its_named_values_are_theirs() {
+    for value in 0..=u8::MAX {
+        let code = TestCode::new(value);
+        assert_eq!(code.value(), value);
+        assert_eq!(code == TestCode::LOWEST, value == 0);
+        assert_eq!(code == TestCode::HIGHEST, value == 255);
     }
 }

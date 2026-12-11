@@ -1,23 +1,21 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        clippy::let_underscore_must_use,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 #![cfg_attr(
     test,
     allow(
-        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::disallowed_methods
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -51,6 +49,7 @@ extern crate std;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fuzz;
 
+pub mod action;
 pub mod address;
 pub mod ampdu;
 pub mod ap;
@@ -60,11 +59,11 @@ pub mod block_ack;
 pub mod ccmp;
 pub mod channel;
 pub mod channel_switch;
+mod closed_code;
 pub mod data;
 pub mod eapol;
 pub mod element;
 mod encoding;
-pub mod ethertype;
 pub mod extensions;
 pub mod qos;
 
@@ -75,8 +74,8 @@ pub mod ht;
 pub mod management;
 pub mod management_protection;
 pub mod monitor_injection;
-pub mod ndpa;
 pub mod phy;
+pub mod power;
 pub mod protection;
 pub mod rates;
 pub mod sae;
@@ -89,7 +88,6 @@ pub mod station;
 pub mod station_beacon;
 pub mod station_power_save;
 pub mod status;
-pub mod trigger;
 pub mod tsf;
 pub mod twt;
 

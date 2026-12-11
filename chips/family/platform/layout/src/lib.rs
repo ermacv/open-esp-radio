@@ -1,12 +1,23 @@
+#![cfg_attr(
+    feature = "build",
+    expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")
+)]
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "the rows no step rewrites"
 )]
 
 //! Staged-boot layout contract of the Espressif chips.
@@ -33,4 +44,4 @@ pub mod zeroed;
 #[cfg(feature = "build")]
 pub mod build;
 
-pub use memory::{Layout, Region};
+pub use memory::{Layout, LayoutFault, Region};

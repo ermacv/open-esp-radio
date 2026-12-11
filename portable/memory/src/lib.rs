@@ -1,19 +1,27 @@
+#![expect(clippy::cast_possible_truncation, reason = "transmit")]
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::mem_forget,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
+#![expect(clippy::arithmetic_side_effects, reason = "transmit")]
 
 //! Audited storage primitives for radio pipelines.
 //!
 //! This crate deliberately does not know about a chip, executor, network
 //! stack, descriptor layout or allocator. [`StableDmaBacking`] proves that a
-//! retained TX allocation cannot move, while [`RxHandoffPool`] transfers one
-//! final receive buffer through finite state-specific leases.
+//! retained TX allocation cannot move.
 //! [`StableDmaRange`] carries an unforgeable address/lifetime proof from those
 //! audited storage leaves into otherwise safe register APIs. [`DmaRef`] and
 //! [`DmaWindowAddress`] name placed DMA objects and buffers; [`VolatileCell`]
@@ -29,12 +37,17 @@
 //! [`signal`] owns the coalesced fact word, task cell and intrusive list;
 //! scheduling and interrupt policy stay with its callers.
 //! [`RequestSlot`] carries one request at a time from a client to a server
-//! and its answer back, without a lock. [`retained`] holds records in memory
+//! and its answer back, in one place and without a lock. [`retained`] holds records in memory
 //! that survives a reset, one holder at a time.
 //! [`init_in_place!`] initializes a complete struct directly in borrowed
 //! storage, cleaning up its initialized fields if construction stops early.
 //! [`WakingSpscQueue`] wakes the sole consumer and producer task of an
-//! affine SPSC queue through ordinary atomic wakers.
+//! `oer-portable-hand-over` queue through ordinary atomic wakers.
+//! [`arena`] gives the custody of buffers the hardware reads or writes: a
+//! handle the CPU holds, lent to the hardware and given back only by a
+//! release proof.
+//! [`Occupied`] is a place that holds a value, the handle that says so; its
+//! vacating gives the value and the empty place back.
 //! [`StaticPlace`] reserves static backing for short-lived values and pinned
 //! futures without extending their input loans.
 
@@ -43,57 +56,39 @@ pub extern crate core as __core;
 
 use core::marker::PhantomData;
 
-mod affine_spsc;
+pub mod arena;
 mod claim_cell;
 mod context_cell;
 mod dma_address;
 mod dma_bytes;
+mod exchange;
 mod execution_context;
 mod frame_len;
-mod handler_cell;
-mod indexed_custody;
 mod init_in_place;
-mod link;
+mod occupied;
 mod once_value;
 mod pinned_tx;
 mod request_slot;
 pub mod retained;
-mod return_bank;
-mod rx_external_handoff;
-mod rx_handoff;
 pub mod signal;
-mod slot_queue;
-mod static_place;
-mod static_ref;
-mod volatile;
 mod volatile_cell;
 mod waking_spsc;
 pub mod zeroed;
 
-pub use request_slot::{
-    Awaiting, ByValue, Doorbell, InPlace, InPlaceClient, InPlaceServer, Poster, RequestError,
-    RequestQuarantine, RequestSlot, Responder,
-};
+pub use request_slot::{InPlaceClient, InPlaceServer, RequestSlot};
 
-pub use affine_spsc::{
-    AffineIndexedSpscQueue, AffineIndexedSpscReceiver, AffineIndexedSpscSender, AffineSpscQueue,
-    AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender, AffineSpscTryReceiveError,
-    AffineSpscTrySendError, BatchedSpscReceiver, BatchedSpscSender, CachedSpscCursor,
-    CompactSpscCursor, LocalSpscReceiver, LocalSpscSender, SpscCursor, UniqueQueueIndex,
-};
-pub use claim_cell::{Claim, ClaimCell, Held, KEYS};
+pub use claim_cell::{Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
 pub use context_cell::{ContextCell, ContextProof};
 pub use dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress};
 pub use dma_bytes::DmaBytes;
-#[cfg(any(test, feature = "host-context"))]
+pub use exchange::{Answered, Answering, Asking, Exchange, Reply};
+#[cfg(any(test, feature = "test-support"))]
 pub use execution_context::HostContext;
 pub use execution_context::{Entered, ExecutionContext, Never};
-pub use frame_len::{FrameLen, FrameLenError, FrameRangeError, PoolError};
-pub use handler_cell::{HandlerCell, Installed};
-pub use indexed_custody::{CustodyDomain, Drained, IndexedCustody, Quarantine, RetainedName};
+pub use frame_len::{FrameLen, FrameLenError, PoolError};
 #[doc(hidden)]
 pub use init_in_place::__InitField;
-pub use link::{LinkSlot, NamePart, SlotKind, SlotName, TraceClockSlot};
+pub use occupied::Occupied;
 /// The local notify of a queue end: the default of every queue's notifies.
 pub use oer_portable_waker::AtomicWaker;
 pub use once_value::OnceValue;
@@ -102,21 +97,9 @@ pub use pinned_tx::{
     PinnedDmaTxPool, PinnedDmaTxPoolHandle, PinnedDmaTxRadioLease, ReturningStableDmaBacking,
     TaggedStableDmaBacking,
 };
-pub use return_bank::{ReturnBank, ReturnToken};
-pub use rx_external_handoff::{
-    ExternalRxAdoption, ExternalRxBuffer, ExternalRxDetachError, ExternalRxHandoffPool,
-    ExternalRxNetworkLease, ExternalRxRadioLease, ExternalRxReturn, ExternalRxReturnState,
-};
-pub use rx_handoff::{RxHandoffPool, RxNetworkLease, RxRadioLease};
-pub use slot_queue::{SlotReceiveError, SlotReceiver, SlotSendError, SlotSender, WakingSlotQueue};
-pub use static_place::{PlacedFuture, StaticPlace};
-pub use static_ref::StaticRef;
-pub use volatile::{read_volatile, write_volatile};
 pub use volatile_cell::VolatileCell;
 pub use waking_spsc::{
-    ClosingSpscClosed, ClosingSpscQueue, ClosingSpscReceiver, ClosingSpscReceptionClosed,
-    ClosingSpscSendError, ClosingSpscSendPermit, ClosingSpscSender, QueueNotify, WakingSpscQueue,
-    WakingSpscReceiver, WakingSpscSendPermit, WakingSpscSender,
+    QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit, WakingSpscSender,
 };
 
 /// Authority to prepare registers for one retained, software-owned TX chain.
@@ -133,7 +116,7 @@ pub use waking_spsc::{
 /// and all of its referenced backing at stable addresses. Hardware must not
 /// own the chain while a value implementing this trait exists. Safe code must
 /// not be able to construct an implementation independently of that owner.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "TX prepare authority is implemented only by audited DMA owners"
 )]
@@ -153,7 +136,7 @@ pub unsafe trait PreparedTxDma<Address> {
 /// owns the complete descriptor chain and backing allocation. It must retain
 /// or quarantine that allocation until completion, a proven abort, or a full
 /// reset stops the DMA actor. Safe code must not be able to forge the token.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "TX start authority is implemented only by audited DMA owners"
 )]
@@ -193,7 +176,7 @@ impl<'storage> StableDmaRange<'storage> {
     /// range. If a safe owner may be dropped or forgotten while DMA remains
     /// active, the backing allocation must remain valid independently (for
     /// example, static storage).
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "constructor is the audited DMA-address authority boundary"
     )]
@@ -267,7 +250,7 @@ impl<'a> StableDmaRegion<'a> {
     /// owner which returned this region is dropped or explicitly released.
     /// Forgetting that owner must leave the allocation live and exclusively
     /// reserved indefinitely, even after any borrows carried by the owner end.
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "constructor is the single stable-address proof boundary"
     )]
@@ -315,7 +298,7 @@ impl<'a> StableDmaRegion<'a> {
 /// run their destructors. Thus `Self: 'static` is not necessary; the allocation
 /// and its exclusion from reuse, rather than every field of `Self`, must
 /// survive an abandoned transaction.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "implementing the stable-address invariant requires an audited pinned pool"
 )]

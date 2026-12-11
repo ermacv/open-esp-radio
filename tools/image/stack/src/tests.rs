@@ -19,9 +19,6 @@ mod task_polls;
 #[path = "reached_cut_tests.rs"]
 mod reached_cut;
 
-#[path = "trap_exit_tests.rs"]
-mod trap_exits;
-
 /// Working memory of a test's analysis: no test comes near it.
 const TEST_MEMORY: u64 = 1 << 32;
 
@@ -162,6 +159,7 @@ const CALL_A5: u32 = 0x0007_80e7; // jalr ra, 0(a5)
 const TEXT: u32 = 0x1000;
 const BRANCH_NEXT: u32 = 0x0000_0263; // beq zero, zero, 4
 
+mod compiled_frames;
 mod external_branches;
 mod irq_paths;
 
@@ -246,6 +244,17 @@ struct Rodata<'a> {
 
 /// An executable of `symbols` at `text_base` and `rodata`.
 fn built(text_base: u32, symbols: &[Symbol], rodata: &Rodata<'_>) -> Vec<u8> {
+    recorded(text_base, symbols, rodata, None)
+}
+
+/// [`built`] whose `.stack_sizes` holds `records` instead of the symbols'
+/// frames, when given.
+fn recorded(
+    text_base: u32,
+    symbols: &[Symbol],
+    rodata: &Rodata<'_>,
+    records: Option<&[u8]>,
+) -> Vec<u8> {
     let rodata_words = rodata.words;
     let objects = rodata.objects;
     let relocated = rodata.relocated;
@@ -266,6 +275,9 @@ fn built(text_base: u32, symbols: &[Symbol], rodata: &Rodata<'_>) -> Vec<u8> {
             sizes.extend_from_slice(&address.to_le_bytes());
             sizes.push(frame);
         }
+    }
+    if let Some(records) = records {
+        sizes = records.to_vec();
     }
     let mut strtab = vec![0u8];
     let mut symtab = vec![0u8; 16];
@@ -499,6 +511,9 @@ fn every_reason_names_the_proof_it_needs_and_promises_no_stage() {
         Reason::Unframed,
         Reason::Recursion,
         Reason::NoCandidate,
+        Reason::Undecoded,
+        Reason::SummaryOmits,
+        Reason::UnpreservedCall,
     ];
     let hints: BTreeSet<&str> = reasons.iter().map(|reason| reason.needs()).collect();
     // Each reason has its own hint.
@@ -731,10 +746,83 @@ fn an_external_tail_does_not_hide_unknown_targets_stack_writes_or_decode_gaps() 
     }
 }
 
+/// `cm.jalt 32`, a Zcmt call through the jump-vector table the decoder
+/// refuses, then `c.nop`.
+const CM_JALT_NOP: u32 = 0x0001_a082;
+/// A word of the custom-0 major opcode.
+const CUSTOM_0: u32 = 0x0000_000b;
+const WFI: u32 = 0x1050_0073;
+const FENCE_I: u32 = 0x0000_100f;
+
+/// `root` with a 16-byte record and `word` between its prologue and epilogue.
+fn holding(word: u32) -> Vec<u8> {
+    executable(&[Symbol {
+        name: "root",
+        words: vec![SP_DOWN_16, SAVE_RA, word, LOAD_RA, SP_UP_16, RET],
+        frame: Some(16),
+    }])
+}
+
+#[test]
+fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
+    // The first byte of a 48-bit encoding (`011111`): nothing after it is
+    // read, and its hole stands for the rest.
+    const LONGER_THAN_32_BITS: u32 = 0x0000_001f;
+    for word in [CM_JALT_NOP, CUSTOM_0, LONGER_THAN_32_BITS] {
+        let analysis = analyze(&holding(word), &[], &[]).unwrap();
+        assert_eq!(analysis.functions[&TEXT].frame, Some(16));
+        let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+        assert_eq!(bound.bytes, None, "{word:#010x}");
+        assert_eq!(bound.partial, 16);
+        assert_eq!(bound.unresolved, [(TEXT + 8, Reason::Undecoded)]);
+    }
+    // The words known to transfer no control keep the number.
+    for word in [WFI, FENCE_I, MRET] {
+        let bound = analyze(&holding(word), &[], &[])
+            .unwrap()
+            .bound(TEXT, &mut ledger(), &mut || Ok(()))
+            .unwrap();
+        assert_eq!(bound.bytes, Some(16), "{word:#010x}");
+    }
+}
+
 #[test]
 fn frame_records_decode_with_uleb128_sizes() {
     let image = executable(&[leaf(Some(32))]);
     assert_eq!(stack_sizes(&image).unwrap(), BTreeMap::from([(TEXT, 32)]));
+}
+
+/// An executable of `leaf` whose `.stack_sizes` is one record of `leaf`'s
+/// address and the ULEB128 bytes `size`.
+fn leaf_recorded(size: &[u8]) -> Vec<u8> {
+    let mut records = TEXT.to_le_bytes().to_vec();
+    records.extend_from_slice(size);
+    let rodata = Rodata {
+        words: &[],
+        relocated: &[],
+        objects: &[],
+    };
+    recorded(TEXT, &[leaf(None)], &rodata, Some(&records))
+}
+
+#[test]
+fn a_frame_record_wider_than_64_bits_is_refused() {
+    // Ten bytes: nine with every low bit set, then the tenth's bit 0 (bit
+    // 63 of the value) is the last that fits.
+    let mut widest = vec![0xff; 9];
+    widest.push(0x01);
+    assert_eq!(
+        stack_sizes(&leaf_recorded(&widest)).unwrap(),
+        BTreeMap::from([(TEXT, u64::MAX)])
+    );
+    // Its bit 1 would be bit 64: dropped, the value would read 2^63 - 1.
+    let mut wider = vec![0xff; 9];
+    wider.push(0x02);
+    let error = stack_sizes(&leaf_recorded(&wider)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Integrity);
+    // A value whose continuation runs past the section is truncated.
+    let error = stack_sizes(&leaf_recorded(&[0x80])).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Integrity);
 }
 
 /// `slli a0, a0, 2; lui a2, %hi(RODATA); addi a2, a2, 0; add a0, a0, a2;
@@ -1211,6 +1299,166 @@ fn a_summary_stands_for_a_companion_function_the_code_does_not_bound() {
     );
 }
 
+/// A companion at `ROM` whose `dispatch` calls `leaf` (at `ROM + 32`) and
+/// its own `ret` at `ROM + 28`, then jumps through `a0`, which nothing
+/// resolves.
+fn rom_calling_leaf() -> Vec<u8> {
+    let dispatch = Symbol {
+        name: "dispatch",
+        words: vec![
+            SP_DOWN_16,
+            SAVE_RA,
+            call(ROM + 8, ROM + 32),
+            call(ROM + 12, ROM + 28),
+            LOAD_RA,
+            SP_UP_16,
+            0x0005_0067, // jalr zero, 0(a0)
+            RET,
+        ],
+        frame: None,
+    };
+    placed(ROM, &[dispatch, leaf(None)], &[], false, false)
+}
+
+#[test]
+fn a_summary_that_leaves_out_a_resolved_callee_is_refused() {
+    let rom = rom_calling_leaf();
+    let image = calls_rom();
+    let refused = analyze(&image, &[&rom], &[summary("dispatch", ROM, 16)]).unwrap();
+    assert!(refused.summaries.is_empty());
+    let facts = &refused.functions[&ROM];
+    assert_ne!(facts.source, Some(FrameSource::Summary));
+    // The call of `leaf` is the hole; the call of the function's own code
+    // is not.
+    assert_eq!(facts.holes, [(ROM + 8, Reason::SummaryOmits)]);
+    let bound = refused.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert!(bound.unresolved.contains(&(ROM + 8, Reason::SummaryOmits)));
+    // Naming the callee admits the summary: root's 16 bytes, the summary's
+    // 16, then `leaf`'s 32 below the summary's frame.
+    let mut naming = summary("dispatch", ROM, 16);
+    naming.calls = vec!["leaf".into()];
+    let applied = analyze(&image, &[&rom], &[naming]).unwrap();
+    assert_eq!(applied.summaries, BTreeSet::from(["dispatch".to_owned()]));
+    assert!(applied.functions[&ROM].holes.is_empty());
+    let bound = applied.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(64));
+}
+
+/// `jal t0, target` at `site`: a call linking the alternate link register.
+fn call_t0(site: u32, target: u32) -> u32 {
+    call(site, target) & !(31 << 7) | (5 << 7)
+}
+
+/// `jalr zero, 0(t0)`: the return of a callee linked through `t0`.
+const RETURN_T0: u32 = 0x0002_8067;
+
+/// `root` (16-byte record) calls `callee` (at `TEXT + 28`) through `t0`,
+/// then `leaf` through `ra`.
+fn calls_through_t0(callee: Symbol) -> Vec<u8> {
+    let callee_address = TEXT + 28;
+    let leaf_address = callee_address + 4 * callee.words.len() as u32;
+    executable(&[
+        Symbol {
+            name: "root",
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                call_t0(TEXT + 8, callee_address),
+                call(TEXT + 12, leaf_address),
+                LOAD_RA,
+                SP_UP_16,
+                RET,
+            ],
+            frame: Some(16),
+        },
+        callee,
+        leaf(Some(32)),
+    ])
+}
+
+#[test]
+fn a_call_through_t0_is_unresolved_unless_its_callee_keeps_sp() {
+    // Millicode's shape: the callee lowers `sp` and returns through `t0`
+    // with it lowered, so every later depth of the caller is short.
+    let save = Symbol {
+        name: "save",
+        words: vec![SP_DOWN_16, RETURN_T0],
+        frame: None,
+    };
+    let analysis = analyze(&calls_through_t0(save), &[], &[]).unwrap();
+    assert!(!analysis.functions[&(TEXT + 28)].keeps_sp);
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, None);
+    assert_eq!(bound.unresolved, [(TEXT + 8, Reason::UnpreservedCall)]);
+    // An outlined body's shape: it never moves `sp`, so the contract holds.
+    let outlined = Symbol {
+        name: "outlined",
+        words: vec![0x0006_8793, RETURN_T0], // mv a5, a3
+        frame: None,
+    };
+    let analysis = analyze(&calls_through_t0(outlined), &[], &[]).unwrap();
+    assert!(analysis.functions[&(TEXT + 28)].keeps_sp);
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(48));
+}
+
+/// A companion at `ROM` whose `saving` starts with `jal t0, save`, as
+/// `__riscv_save_N` callers of the ROM do, then calls `leaf` and returns.
+fn rom_saving() -> Vec<u8> {
+    let saving = Symbol {
+        name: "saving",
+        words: vec![call_t0(ROM, ROM + 12), call(ROM + 4, ROM + 20), RET],
+        frame: None,
+    };
+    let save = Symbol {
+        name: "save",
+        words: vec![SP_DOWN_16, RETURN_T0],
+        frame: None,
+    };
+    placed(ROM, &[saving, save, leaf(None)], &[], false, false)
+}
+
+#[test]
+fn a_summary_s_calls_run_below_its_frame_whatever_depth_its_entry_measured() {
+    let rom = rom_saving();
+    let image = calls_rom();
+    let alone = analyze(&image, &[&rom], &[]).unwrap();
+    // The value analysis measures 0 at the entry's `jal t0`, the summary's
+    // site, and keeps `sp` there across it.
+    assert_eq!(alone.functions[&ROM].site_depths.get(&ROM), Some(&0));
+    let bound = alone.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert!(bound.unresolved.contains(&(ROM, Reason::UnpreservedCall)));
+    let mut reviewed = summary("saving", ROM, 16);
+    reviewed.calls = vec!["save".into(), "leaf".into()];
+    let analysis = analyze(&image, &[&rom], &[reviewed]).unwrap();
+    assert_eq!(analysis.functions[&ROM].source, Some(FrameSource::Summary));
+    // root's 16 bytes, the summary's 16, then `leaf`'s 32 below them.
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(64));
+}
+
+#[test]
+fn a_summary_stands_for_an_undecoded_encoding() {
+    let rom = placed(
+        ROM,
+        &[Symbol {
+            name: "opaque",
+            words: vec![CUSTOM_0, RET],
+            // A record bounds the frame, yet the hole keeps the machine
+            // code from bounding the function.
+            frame: Some(8),
+        }],
+        &[],
+        false,
+        false,
+    );
+    let analysis = analyze(&calls_rom(), &[&rom], &[summary("opaque", ROM, 8)]).unwrap();
+    assert!(analysis.functions[&ROM].holes.is_empty());
+    let bound = analysis.bound(TEXT, &mut ledger(), &mut || Ok(())).unwrap();
+    assert_eq!(bound.bytes, Some(24));
+}
+
 #[test]
 fn a_summary_must_agree_with_code_the_analysis_bounds() {
     let rom = placed(ROM, &[leaf(None)], &[], false, false);
@@ -1403,10 +1651,13 @@ fn binding(source: u16, line: u8, level: u8, class: u8, hart: u8) -> [u32; 2] {
     ]
 }
 
-/// An image whose `__OER_INTERRUPT_TABLE` lists `entries` (source, line,
-/// level, class, hart, handler symbol index or none) in the interrupt
+/// One binding of a test table: source, line, level, class, hart, and the
+/// handler's address or none.
+type TableBinding = (u16, u8, u8, u8, u8, Option<u32>);
+
+/// An image whose `__OER_INTERRUPT_TABLE` lists `entries` in the interrupt
 /// table's binding layout.
-fn table_image(entries: &[(u16, u8, u8, u8, u8, Option<u32>)], relocate_handlers: bool) -> Vec<u8> {
+fn table_image(entries: &[TableBinding], relocate_handlers: bool) -> Vec<u8> {
     let handler = Symbol {
         name: "handler",
         words: vec![SP_DOWN_16, SP_UP_16, RET],
@@ -1462,34 +1713,42 @@ fn the_interrupt_table_reads_each_binding_and_its_relocated_handler() {
         entries,
         [
             TableEntry {
-                source: 25,
+                kind: Kind::Routed {
+                    source: 25,
+                    class: Class::Hardware
+                },
                 line: 16,
                 level: 1,
-                class: Class::Hardware,
                 core: 0,
                 handler: Some(TEXT)
             },
             TableEntry {
-                source: 67,
+                kind: Kind::Routed {
+                    source: 67,
+                    class: Class::Executor
+                },
                 line: 20,
                 level: 8,
-                class: Class::Executor,
                 core: 1,
                 handler: None
             },
             TableEntry {
-                source: 68,
+                kind: Kind::Routed {
+                    source: 68,
+                    class: Class::Exempt(Violation::ExecutorLevel)
+                },
                 line: 21,
                 level: 8,
-                class: Class::Exempt(Violation::ExecutorLevel),
                 core: 1,
                 handler: None
             },
             TableEntry {
-                source: 69,
+                kind: Kind::Routed {
+                    source: 69,
+                    class: Class::Exempt(Violation::WakerCall)
+                },
                 line: 47,
                 level: 8,
-                class: Class::Exempt(Violation::WakerCall),
                 core: 1,
                 handler: None
             },
@@ -1497,12 +1756,93 @@ fn the_interrupt_table_reads_each_binding_and_its_relocated_handler() {
     );
 }
 
+/// An image whose `__OER_LEVEL_TASK_TABLE` lists `tasks` (line, level,
+/// hart, handler symbol index or none) in the level task's layout.
+fn task_image(tasks: &[(u8, u8, u8, Option<u32>)]) -> Vec<u8> {
+    let handler = Symbol {
+        name: "handler",
+        words: vec![SP_DOWN_16, SP_UP_16, RET],
+        frame: Some(16),
+    };
+    let mut words = vec![RODATA + 8, tasks.len() as u32];
+    let mut relocated = vec![0];
+    for &(line, level, hart, target) in tasks {
+        words.push(u32::from(line) | u32::from(level) << 8 | u32::from(hart) << 16);
+        if target.is_some() {
+            relocated.push(words.len());
+        }
+        words.push(target.unwrap_or(0));
+    }
+    built(
+        TEXT,
+        &[handler],
+        &Rodata {
+            words: &words,
+            relocated: &relocated,
+            objects: &[
+                ("__OER_LEVEL_TASK_TABLE", 0, 8),
+                ("tasks", 8, 8 * tasks.len() as u32),
+            ],
+        },
+    )
+}
+
+/// `oer_chips_family_platform_interrupt_table::TaskBinding`, as the chips' contracts give it.
+const TASKS: TaskLayout = TaskLayout {
+    entry: 8,
+    line: Field { offset: 0, size: 1 },
+    level: Field { offset: 1, size: 1 },
+    core: Field { offset: 2, size: 1 },
+    handler: 4,
+};
+
+#[test]
+fn the_level_task_table_reads_each_task_with_no_source_and_its_relocated_handler() {
+    let elf = task_image(&[(34, 3, 0, Some(TEXT)), (35, 3, 1, None)]);
+    let tasks = with_facts(&elf, |facts| {
+        crate::level_task_table(facts, "__OER_LEVEL_TASK_TABLE", &TASKS, &mut Units(1000))
+    })
+    .unwrap();
+    assert_eq!(
+        tasks,
+        [
+            TableEntry {
+                kind: Kind::Task,
+                line: 34,
+                level: 3,
+                core: 0,
+                handler: Some(TEXT)
+            },
+            TableEntry {
+                kind: Kind::Task,
+                line: 35,
+                level: 3,
+                core: 1,
+                handler: None
+            },
+        ]
+    );
+    assert_eq!(tasks[0].class(), Class::LevelTask);
+    assert_eq!(tasks[0].to_string(), "the level task of line 34");
+}
+
 #[test]
 fn an_unknown_handler_class_fails_the_table() {
-    let elf = table_image(&[(25, 16, 1, 4, 0, Some(TEXT))], true);
+    let elf = table_image(&[(25, 16, 1, 5, 0, Some(TEXT))], true);
     let error = interrupt_table(&elf, "__OER_INTERRUPT_TABLE", &TABLE).unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
-    assert!(error.to_string().contains("no handler class 4"), "{error}");
+    assert!(error.to_string().contains("no handler class 5"), "{error}");
+}
+
+#[test]
+fn a_source_table_element_of_the_level_task_class_fails_the_table() {
+    let elf = table_image(&[(25, 34, 3, 4, 0, Some(TEXT))], true);
+    let error = interrupt_table(&elf, "__OER_INTERRUPT_TABLE", &TABLE).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
+    assert!(
+        error.to_string().contains("carries the level task's class"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1622,180 +1962,26 @@ fn a_relocated_data_word_takes_a_function_s_address() {
     assert!(!address_taken(&elf, TEXT + 4).unwrap());
 }
 
-/// `source`, a `no_std` program with an `_start`, compiled and linked for
-/// RV32 by the repository's `rustc` with debug information and the link's
+/// The committed fixtures (`fixtures/README.md`), which
+/// `tests/fixtures.rs` rebuilds.
+#[expect(
+    dead_code,
+    reason = "a fixture's build and sources are tests/fixtures.rs's, which rebuilds it"
+)]
+#[path = "../fixtures/catalog.rs"]
+mod catalog;
+
+/// The committed fixture `name` (`fixtures/README.md`): a program the
+/// pinned toolchain built for RV32 with debug information and the link's
 /// relocations kept, as images are.
-/// A build directory no other call shares: tests compiling one program run
-/// in parallel.
-fn build_directory(kind: &str) -> tempfile::TempDir {
-    tempfile::Builder::new().prefix(kind).tempdir().unwrap()
+pub(crate) fn fixture(name: &str) -> Vec<u8> {
+    catalog::FIXTURES
+        .iter()
+        .find(|fixture| fixture.name == name)
+        .unwrap_or_else(|| panic!("no fixture `{name}`"))
+        .elf
+        .to_vec()
 }
-
-pub(crate) fn compiled(source: &str) -> Vec<u8> {
-    compiled_linking(source, &[], "s")
-}
-
-/// [`compiled`], with the extra linker arguments `link`.
-fn compiled_linking(source: &str, link: &[&str], optimization: &str) -> Vec<u8> {
-    let build = build_directory("program");
-    let directory = build.path();
-    let input = directory.join("main.rs");
-    let output = directory.join("main.elf");
-    std::fs::write(&input, source).unwrap();
-    let status = std::process::Command::new("rustc")
-        // Frames come from `.stack_sizes`, as for images.
-        .env("RUSTC_BOOTSTRAP", "1")
-        .args(["-Z", "emit-stack-sizes"])
-        .args(["--edition", "2024", "--crate-type", "bin"])
-        .args(["--target", "riscv32imafc-unknown-none-elf"])
-        .args([
-            "-C",
-            &format!("opt-level={optimization}"),
-            "-C",
-            "debuginfo=2",
-            "-C",
-            "panic=abort",
-        ])
-        .args(["-C", "link-arg=--emit-relocs", "-C", "link-arg=-e_start"])
-        // `keep`, which a program defines to hold what `_start` does not
-        // reach, survives the link's garbage collection.
-        .args(["-C", "link-arg=--undefined=keep"])
-        .args(
-            link.iter()
-                .flat_map(|argument| ["-C".to_owned(), format!("link-arg={argument}")]),
-        )
-        .arg("-o")
-        .arg(&output)
-        .arg(&input)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let elf = std::fs::read(&output).unwrap();
-    elf
-}
-
-/// `program` linked against the library crate `shared` built from `library`
-/// at `library_debuginfo`, with several codegen units each, as images are.
-fn compiled_with_library(library: &str, library_debuginfo: &str, program: &str) -> Vec<u8> {
-    compiled_named_library(library, library_debuginfo, program, "shared", "main")
-}
-
-fn compiled_named_library(
-    library: &str,
-    library_debuginfo: &str,
-    program: &str,
-    library_name: &str,
-    program_name: &str,
-) -> Vec<u8> {
-    let build = build_directory("library");
-    let directory = build.path();
-    let rustc = |debuginfo: &str, arguments: &[&std::ffi::OsStr]| {
-        let status = std::process::Command::new("rustc")
-            .env("RUSTC_BOOTSTRAP", "1")
-            .args(["-Z", "emit-stack-sizes"])
-            .args(["--edition", "2024"])
-            .args(["--target", "riscv32imafc-unknown-none-elf"])
-            .args(["-C", "opt-level=s", "-C", "panic=abort"])
-            .arg("-C")
-            .arg(format!("debuginfo={debuginfo}"))
-            .args(["-C", "codegen-units=4"])
-            .args(arguments)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
-    let library_source = directory.join("shared.rs");
-    let program_source = directory.join("main.rs");
-    let output = directory.join("main.elf");
-    std::fs::write(&library_source, library).unwrap();
-    std::fs::write(&program_source, program).unwrap();
-    rustc(
-        library_debuginfo,
-        &[
-            "--crate-type".as_ref(),
-            "rlib".as_ref(),
-            "--crate-name".as_ref(),
-            library_name.as_ref(),
-            "--out-dir".as_ref(),
-            directory.as_os_str(),
-            library_source.as_os_str(),
-        ],
-    );
-    let rlib = directory.join(format!("lib{library_name}.rlib"));
-    let mut extern_shared = std::ffi::OsString::from(format!("{library_name}="));
-    extern_shared.push(&rlib);
-    rustc(
-        "2",
-        &[
-            "--crate-type".as_ref(),
-            "bin".as_ref(),
-            "--crate-name".as_ref(),
-            program_name.as_ref(),
-            "--extern".as_ref(),
-            extern_shared.as_os_str(),
-            "-C".as_ref(),
-            "link-arg=--emit-relocs".as_ref(),
-            "-C".as_ref(),
-            "link-arg=-e_start".as_ref(),
-            "-C".as_ref(),
-            "link-arg=--undefined=keep".as_ref(),
-            "-o".as_ref(),
-            output.as_os_str(),
-            program_source.as_os_str(),
-        ],
-    );
-    let elf = std::fs::read(&output).unwrap();
-    elf
-}
-
-const SHARED_LIBRARY: &str = r#"
-#![no_std]
-pub struct Payload<T> {
-    pub value: T,
-    pub tag: u16,
-}
-
-#[inline(never)]
-pub fn consume(payload: &mut Payload<u32>, extra: Option<&u8>) -> u32 {
-    payload.tag = payload.tag.wrapping_add(1);
-    payload.value + extra.map_or(0, |extra| u32::from(*extra))
-}
-"#;
-
-const SHARED_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-use shared::Payload;
-
-static mut HOOK: Option<fn(&mut Payload<u32>, Option<&u8>) -> u32> = None;
-
-mod local {
-    #[inline(never)]
-    pub fn replace(payload: &mut shared::Payload<u32>, _: Option<&u8>) -> u32 {
-        payload.value = 0;
-        1
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe { HOOK = Some(if on { shared::consume } else { local::replace }) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    let mut payload = Payload { value: 7, tag: 0 };
-    if let Some(hook) = unsafe { HOOK } {
-        core::hint::black_box(hook(&mut payload, None));
-    }
-    loop {}
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
 
 /// The soundness of matching Rust-ABI fields by type name rests on rustc
 /// naming one type identically in every crate and codegen unit: a field
@@ -1803,7 +1989,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// another unit.
 #[test]
 fn a_type_named_in_another_crate_or_unit_still_matches() {
-    let elf = compiled_with_library(SHARED_LIBRARY, "2", SHARED_PROGRAM);
+    let elf = fixture("shared-library");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -1842,65 +2028,11 @@ fn a_type_named_in_another_crate_or_unit_still_matches() {
     );
 }
 
-const MERGED_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut UNSIGNED: Option<fn(u32) -> u32> = None;
-static mut SIGNED: Option<fn(i32) -> i32> = None;
-
-#[inline(never)]
-#[unsafe(no_mangle)]
-fn step_unsigned(value: u32) -> u32 {
-    value.wrapping_mul(3).wrapping_add(1)
-}
-
-#[inline(never)]
-#[unsafe(no_mangle)]
-fn step_signed(value: i32) -> i32 {
-    value.wrapping_mul(3).wrapping_add(1)
-}
-
-#[inline(never)]
-fn halve_signed(value: i32) -> i32 {
-    value / 2
-}
-
-#[inline(never)]
-fn halve_unsigned(value: u32) -> u32 {
-    value >> 1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe {
-        UNSIGNED = Some(if on { step_unsigned } else { halve_unsigned });
-        SIGNED = Some(if on { step_signed } else { halve_signed });
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    if let Some(signed) = unsafe { SIGNED } {
-        core::hint::black_box(signed(1));
-    }
-    if let Some(unsigned) = unsafe { UNSIGNED } {
-        core::hint::black_box(unsigned(1));
-    }
-    loop {}
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
-
 /// Function merging puts `step_signed` and `step_unsigned` at one address.
 /// Auditing all aliases' storage uses preserves it for either field type.
 #[test]
 fn a_merged_function_of_another_type_stays_a_candidate() {
-    let elf = compiled(MERGED_PROGRAM);
+    let elf = fixture("merged");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -1941,48 +2073,10 @@ fn a_merged_function_of_another_type_stays_a_candidate() {
     }
 }
 
-const LIMITED_LIBRARY: &str = r#"
-#![no_std]
-#[inline(never)]
-pub fn limited(value: u32) -> u32 {
-    value.wrapping_mul(5) ^ 0x55
-}
-"#;
-
-const LIMITED_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut HOOK: Option<fn(u32) -> u32> = None;
-
-#[inline(never)]
-fn local(value: u32) -> u32 {
-    value >> 3
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe { HOOK = Some(if on { shared::limited } else { local }) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    if let Some(hook) = unsafe { HOOK } {
-        core::hint::black_box(hook(1));
-    }
-    loop {}
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
-
 /// Limited DWARF cannot turn an unproven storage use into an exclusion.
 #[test]
 fn a_function_of_a_unit_without_types_stays_a_candidate() {
-    let elf = compiled_with_library(LIMITED_LIBRARY, "limited", LIMITED_PROGRAM);
+    let elf = fixture("limited-library");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -2019,72 +2113,9 @@ fn a_function_of_a_unit_without_types_stays_a_candidate() {
     );
 }
 
-const WAKER_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-use core::task::{RawWaker, RawWakerVTable, Waker};
-
-static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, by_ref, drop);
-
-fn mark(value: u32) {
-    unsafe { core::ptr::write_volatile(0x1000 as *mut u32, value) }
-}
-unsafe fn clone(data: *const ()) -> RawWaker {
-    mark(1);
-    RawWaker::new(data, &VTABLE)
-}
-unsafe fn wake(_: *const ()) {
-    let mut buffer = [0_u32; 32];
-    for (i, word) in buffer.iter_mut().enumerate() {
-        unsafe { core::ptr::write_volatile(word, i as u32) };
-    }
-    mark(buffer[3]);
-}
-unsafe fn by_ref(_: *const ()) {
-    mark(3);
-}
-unsafe fn drop(_: *const ()) {
-    mark(4);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(waker: &Waker) {
-    waker.wake_by_ref();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep() -> *const RawWakerVTable {
-    &VTABLE
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    loop {}
-}
-"#;
-
-/// [`WAKER_PROGRAM`] with a second vtable a kept waker carries.
-fn second_vtable_program() -> String {
-    WAKER_PROGRAM.replace(
-        "#[panic_handler]",
-        r#"static OTHER: RawWakerVTable = RawWakerVTable::new(other_clone, by_ref, by_ref, drop);
-unsafe fn other_clone(data: *const ()) -> RawWaker {
-    mark(5);
-    RawWaker::new(data, &OTHER)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep_other() -> *const RawWakerVTable {
-    &OTHER
-}
-
-#[panic_handler]"#,
-    )
-}
-
 #[test]
 fn a_waker_call_reaches_its_slot_of_the_one_waker_vtable() {
-    let elf = compiled(WAKER_PROGRAM);
+    let elf = fixture("waker");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let vtable = census(&elf, &dwarf, &types, &analysis)
@@ -2162,9 +2193,9 @@ fn census(
     })
 }
 
-/// The census of `source`, linked keeping `undefined` too.
-fn census_of(source: &str, undefined: &str) -> Result<Option<[u32; 4]>> {
-    let elf = compiled_linking(source, &[&format!("--undefined={undefined}")], "s");
+/// The census of the fixture `name`.
+fn census_of(name: &str) -> Result<Option<[u32; 4]>> {
+    let elf = fixture(name);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     census(&elf, &dwarf, &types, &analysis)
@@ -2172,7 +2203,7 @@ fn census_of(source: &str, undefined: &str) -> Result<Option<[u32; 4]>> {
 
 #[test]
 fn a_second_waker_vtable_fails_the_image() {
-    let error = census_of(&second_vtable_program(), "keep_other").unwrap_err();
+    let error = census_of("second-vtable-keep-other").unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
         error.message.contains("two waker vtables"),
@@ -2181,22 +2212,13 @@ fn a_second_waker_vtable_fails_the_image() {
     );
     // The link discards the second one with `keep_other`: its DWARF location
     // is a tombstone outside every section, and the census counts one.
-    assert!(
-        census_of(&second_vtable_program(), "keep")
-            .unwrap()
-            .is_some()
-    );
+    assert!(census_of("second-vtable-keep").unwrap().is_some());
 }
 
 #[test]
 fn a_waker_vtable_in_writable_data_is_counted() {
-    let source = WAKER_PROGRAM
-        .replace(
-            "static VTABLE: RawWakerVTable",
-            "static mut VTABLE: RawWakerVTable",
-        )
-        .replace("&VTABLE", "unsafe { &*&raw const VTABLE }");
-    let elf = compiled(&source);
+    // `VTABLE` is `static mut`.
+    let elf = fixture("writable-vtable");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let vtable = census(&elf, &dwarf, &types, &analysis)
@@ -2215,13 +2237,7 @@ fn a_waker_vtable_in_writable_data_is_counted() {
     })
     .unwrap();
     // A second one there still fails the image.
-    let second = second_vtable_program()
-        .replace(
-            "static OTHER: RawWakerVTable",
-            "static mut OTHER: RawWakerVTable",
-        )
-        .replace("&OTHER", "unsafe { &*&raw const OTHER }");
-    let error = census_of(&second, "keep_other").unwrap_err();
+    let error = census_of("writable-vtable-second").unwrap_err();
     assert!(error.message.contains("two waker vtables"), "{error:?}");
 }
 
@@ -2229,27 +2245,13 @@ fn a_waker_vtable_in_writable_data_is_counted() {
 fn a_waker_clone_address_outside_a_vtable_fails_the_census() {
     // Code holding a clone function's address could build a vtable at run
     // time; so could a lone pointer to it in data.
-    for (kept, undefined) in [
-        (
-            r#"#[unsafe(no_mangle)]
-pub extern "C" fn keep_clone() -> unsafe fn(*const ()) -> RawWaker {
-    clone
-}
-"#,
-            "keep_clone",
-        ),
-        (
-            r#"static CLONE: unsafe fn(*const ()) -> RawWaker = clone;
-#[unsafe(no_mangle)]
-pub extern "C" fn keep_clone() -> *const unsafe fn(*const ()) -> RawWaker {
-    &CLONE
-}
-"#,
-            "keep_clone",
-        ),
+    // `keep_clone` returns the clone function, or a pointer to a static
+    // holding it.
+    for name in [
+        "clone-outside-vtable-function",
+        "clone-outside-vtable-pointer",
     ] {
-        let source = WAKER_PROGRAM.replace("#[panic_handler]", &format!("{kept}#[panic_handler]"));
-        let error = census_of(&source, undefined).unwrap_err();
+        let error = census_of(name).unwrap_err();
         assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
         assert!(
             error.message.contains("outside a waker vtable")
@@ -2263,16 +2265,7 @@ pub extern "C" fn keep_clone() -> *const unsafe fn(*const ()) -> RawWaker {
 #[test]
 fn a_typed_waker_vtable_without_its_layout_fails_the_census() {
     // A `RawWakerVTable` in `.bss` is written at run time.
-    let source = WAKER_PROGRAM.replace(
-        "#[panic_handler]",
-        r#"static mut SLOT: core::mem::MaybeUninit<RawWakerVTable> = core::mem::MaybeUninit::uninit();
-#[unsafe(no_mangle)]
-pub extern "C" fn keep_slot() -> *mut core::mem::MaybeUninit<RawWakerVTable> {
-    &raw mut SLOT
-}
-#[panic_handler]"#,
-    );
-    let error = census_of(&source, "keep_slot").unwrap_err();
+    let error = census_of("vtable-without-layout").unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
         error.message.contains("static `RawWakerVTable`"),
@@ -2281,55 +2274,11 @@ pub extern "C" fn keep_slot() -> *mut core::mem::MaybeUninit<RawWakerVTable> {
     );
 }
 
-/// A library built with line tables only, as the precompiled `core` is: its
-/// DWARF states no function's return. Its waker's clone function takes
-/// `CLONE_BODY` as its body.
-const UNTYPED_WAKER_LIBRARY: &str = r#"
-#![no_std]
-use core::task::{RawWaker, RawWakerVTable, Waker};
-
-pub static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, nothing, nothing, nothing);
-
-unsafe fn clone(data: *const ()) -> RawWaker {
-    CLONE_BODY
-}
-unsafe fn nothing(_: *const ()) {
-    unsafe { core::ptr::write_volatile(0x1000 as *mut u32, 7) }
-}
-
-#[inline(never)]
-pub fn waker() -> Waker {
-    unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) }
-}
-"#;
-
-/// A program keeping the untyped library's waker.
-const UNTYPED_WAKER_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(waker: &core::task::Waker) {
-    waker.wake_by_ref();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep() {
-    core::mem::forget(shared::waker());
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    loop {}
-}
-"#;
-
-/// The census of `program` linked with the untyped library whose clone
-/// function's body is `clone`, and whether the DWARF leaves the counted
-/// vtable's clone function untyped.
-fn untyped_census(clone: &str, program: &str) -> (Result<Option<[u32; 4]>>, bool) {
-    let library = UNTYPED_WAKER_LIBRARY.replace("CLONE_BODY", clone);
-    let elf = compiled_with_library(&library, "line-tables-only", program);
+/// The census of the fixture `name`, a program linked with a library built
+/// with line tables only, and whether the DWARF leaves the counted vtable's
+/// clone function untyped.
+fn untyped_census(name: &str) -> (Result<Option<[u32; 4]>>, bool) {
+    let elf = fixture(name);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let census = census(&elf, &dwarf, &types, &analysis);
@@ -2342,7 +2291,7 @@ fn untyped_census(clone: &str, program: &str) -> (Result<Option<[u32; 4]>>, bool
 fn an_untyped_waker_clone_heading_its_vtable_is_counted_by_layout() {
     // The clone function the DWARF gives no return type takes its vtable's
     // address, as `core`'s `Waker::noop` clone does.
-    let (census, untyped) = untyped_census("RawWaker::new(data, &VTABLE)", UNTYPED_WAKER_PROGRAM);
+    let (census, untyped) = untyped_census("untyped-clone-heading");
     assert!(
         census.unwrap().is_some(),
         "the census counts the untyped vtable"
@@ -2352,7 +2301,7 @@ fn an_untyped_waker_clone_heading_its_vtable_is_counted_by_layout() {
 
 #[test]
 fn an_untyped_row_of_function_pointers_its_head_does_not_name_fails_the_census() {
-    let (census, _) = untyped_census("let _ = data;\n    loop {}", UNTYPED_WAKER_PROGRAM);
+    let (census, _) = untyped_census("untyped-row");
     let error = census.unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
@@ -2364,13 +2313,8 @@ fn an_untyped_row_of_function_pointers_its_head_does_not_name_fails_the_census()
 
 #[test]
 fn a_typed_and_an_untyped_waker_vtable_are_two() {
-    let keep = "pub extern \"C\" fn keep() -> *const RawWakerVTable {\n    &VTABLE\n}";
-    assert!(WAKER_PROGRAM.contains(keep));
-    let program = WAKER_PROGRAM.replace(
-        keep,
-        "pub extern \"C\" fn keep() -> *const RawWakerVTable {\n    core::mem::forget(shared::waker());\n    &VTABLE\n}",
-    );
-    let (census, _) = untyped_census("RawWaker::new(data, &VTABLE)", &program);
+    // The program's `keep` also keeps the untyped library's waker.
+    let (census, _) = untyped_census("typed-and-untyped-vtables");
     let error = census.unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
@@ -2396,10 +2340,12 @@ fn a_hart_stacks_one_interrupt_per_level_and_an_exception() {
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (small, large) = (TEXT, TEXT + 12);
     let entry = |line, level, core, handler| TableEntry {
-        source: 0,
+        kind: Kind::Routed {
+            source: 0,
+            class: Class::Hardware,
+        },
         line,
         level,
-        class: Class::Hardware,
         core,
         handler: Some(handler),
     };
@@ -2478,78 +2424,40 @@ fn a_hart_stacks_one_interrupt_per_level_and_an_exception() {
     );
     let error = stacks(&table, &vectors[..2], 1).unwrap_err();
     assert!(error.message.contains("no vector for line 16"), "{error:?}");
+
+    // A level task's handler is its level's one member: its level adds to
+    // its hart's sum as a routed entry's does, and its line's vector must
+    // call it.
+    let task = TableEntry {
+        kind: Kind::Task,
+        line: 34,
+        level: 3,
+        core: 0,
+        handler: Some(large),
+    };
+    let mut with_task = table.to_vec();
+    with_task.push(task);
+    let mut task_vectors = vectors.to_vec();
+    task_vectors.push(vector(0, 34, large));
+    let harts = stacks(&with_task, &task_vectors, 1).unwrap();
+    assert_eq!(
+        levels(&harts[0]),
+        [(1, Some(112)), (3, Some(128)), (8, Some(128))]
+    );
+    assert_eq!(harts[0].bytes, Some(112 + 128 + 128 + 112));
+    assert_eq!(levels(&harts[1]), [(1, Some(112))]);
+    let error = stacks(&with_task, &vectors, 1).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("no vector for line 34 of the level task of line 34"),
+        "{error:?}"
+    );
 }
-
-const HOOK_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut HOOK: Option<fn(u32) -> u32> = None;
-static mut OTHER: Option<fn(u8)> = None;
-static mut NEGATE: Option<fn(i32) -> i32> = None;
-
-#[inline(never)]
-fn shallow(value: u32) -> u32 {
-    value + 1
-}
-
-#[inline(never)]
-fn twice(value: u32) -> u32 {
-    value * 2
-}
-
-#[inline(never)]
-fn negate(value: i32) -> i32 {
-    -value
-}
-
-#[inline(never)]
-fn halve(value: i32) -> i32 {
-    value / 2
-}
-
-#[inline(never)]
-fn deep(value: u8) {
-    let mut buffer = [0u32; 64];
-    for (i, word) in buffer.iter_mut().enumerate() {
-        unsafe { core::ptr::write_volatile(word, i as u32 + u32::from(value)) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe {
-        HOOK = Some(if on { shallow } else { twice });
-        if on {
-            OTHER = Some(deep);
-        }
-        if let Some(other) = OTHER {
-            other(1);
-        }
-        NEGATE = Some(if on { negate } else { halve });
-        if let Some(negate) = NEGATE {
-            core::hint::black_box(negate(1));
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(value: u32) -> u32 {
-    match unsafe { HOOK } {
-        Some(hook) => hook(value),
-        None => 0,
-    }
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    loop {}
-}
-"#;
 
 #[test]
 fn a_call_through_a_static_preserves_functions_with_unknown_stores() {
-    let elf = compiled(HOOK_PROGRAM);
+    let elf = fixture("hook");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -2729,46 +2637,9 @@ fn a_bound_assumes_what_the_resolutions_it_takes_assume() {
     );
 }
 
-const WRITER_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut LEVEL: u8 = 0;
-
-#[inline(always)]
-fn writer(value: u8) {
-    unsafe { core::ptr::write_volatile(&raw mut LEVEL, value) };
-}
-
-#[inline(never)]
-fn start_up() {
-    writer(1);
-}
-
-#[inline(never)]
-fn elsewhere(value: u8) {
-    writer(value);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    start_up();
-    elsewhere(2);
-    loop {}
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep() {}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
-
 #[test]
 fn every_inlined_copy_of_a_function_is_found_with_its_callers() {
-    let elf = compiled(WRITER_PROGRAM);
+    let elf = fixture("writer");
     let (dwarf, _) = debug(&elf);
     let found = dwarf.instances(&["main::writer", "main::absent"]);
     assert!(found["main::absent"].is_empty());
@@ -3070,8 +2941,8 @@ fn image_tables_read_a_labelled_table_a_sized_object_or_a_bounded_run() {
 fn shared_sections_give_the_inline_chain_copied_ones_give() {
     // The analysis's symbolizer reads its sections as ranges of the ELF's
     // bytes; the copying one reads each section's own copy.
-    for program in [WAKER_PROGRAM, WRITER_PROGRAM] {
-        let elf = compiled(program);
+    for name in ["waker", "writer"] {
+        let elf = fixture(name);
         let (dwarf, _) = debug(&elf);
         let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
         let mut inlined = 0;
@@ -3105,7 +2976,7 @@ fn the_analyzers_own_structures_fail_on_working_memory() {
         assert!(error.memory.is_some(), "{error:?}");
     };
     let tiny = WorkingMemory::new(1).unwrap();
-    let elf = compiled(WAKER_PROGRAM);
+    let elf = fixture("waker");
     let shared = std::rc::Rc::from(&elf[..]);
     limited(
         crate::read_debug(&shared, &mut kept(&tiny), &mut || Ok(()))
@@ -3166,10 +3037,37 @@ fn the_analyzers_own_structures_fail_on_working_memory() {
     assert_eq!(memory.used(), before);
 }
 
+/// The ELF32 `elf` with its section `name` marked compressed
+/// (`SHF_COMPRESSED`, ELF gABI "Section Compression"): its first bytes
+/// become a compression header naming zlib and the section's size, and no
+/// deflate stream follows. A reader that refuses compressed sections
+/// refuses it by the mark and the header alone.
+fn marked_compressed(elf: &[u8], name: &str) -> Vec<u8> {
+    use object::{Object, ObjectSection};
+    let file = object::read::elf::ElfFile32::<object::Endianness>::parse(elf).expect("ELF32");
+    let section = file.section_by_name(name).expect("the section");
+    let (offset, size) = section.file_range().expect("bytes in the file");
+    let index = section.index().0;
+    let word = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().expect("four bytes"));
+    let half = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().expect("two bytes"));
+    // Elf32_Ehdr: e_shoff at 32, e_shentsize at 46; Elf32_Shdr: sh_flags at 8.
+    let header = word(32) as usize + index * usize::from(half(46));
+    let mut marked = elf.to_vec();
+    let flags =
+        word(header + 8) | u32::try_from(object::elf::SHF_COMPRESSED.0).expect("a 32-bit flag");
+    marked[header + 8..header + 12].copy_from_slice(&flags.to_le_bytes());
+    // Elf32_Chdr: ch_type, ch_size, ch_addralign.
+    let at = offset as usize;
+    marked[at..at + 4].copy_from_slice(&object::elf::ELFCOMPRESS_ZLIB.0.to_le_bytes());
+    marked[at + 4..at + 8].copy_from_slice(&(size as u32).to_le_bytes());
+    marked[at + 8..at + 12].copy_from_slice(&1u32.to_le_bytes());
+    marked
+}
+
 #[test]
 fn a_compressed_debug_section_is_an_error_not_a_read() {
     // `oer-tools-analysis-elf` reads no compressed section; the analysis fails closed.
-    let compressed = compiled_linking(WRITER_PROGRAM, &["--compress-debug-sections=zlib"], "s");
+    let compressed = marked_compressed(&fixture("writer"), ".debug_info");
     let error = crate::read_debug(
         &std::rc::Rc::from(&compressed[..]),
         &mut ledger(),
@@ -3196,8 +3094,8 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
 }
 
 #[test]
-fn source_symbol_kinds_preserve_the_two_address_audits_distinct_policies() {
-    use crate::relocations::{FunctionUsePolicy, function_use};
+fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
+    use crate::relocations::function_use;
     use oer_tools_analysis_elf::{Elf, SectionKind};
     let f = Symbol {
         name: "f",
@@ -3226,26 +3124,20 @@ fn source_symbol_kinds_preserve_the_two_address_audits_distinct_policies() {
     };
     for text_symbol in [true, false] {
         let mut bytes = original.clone();
-        let info = (symbol_index as u32) << 8 | object::elf::R_RISCV_32;
+        let info = (symbol_index as u32) << 8 | object::elf::R_RISCV_32.0;
         bytes[info_at..info_at + 4].copy_from_slice(&info.to_le_bytes());
         bytes[info_at + 4..info_at + 8].copy_from_slice(&4_i32.to_le_bytes());
         if !text_symbol {
-            // A global untyped code entry remains a function, but only the
+            // A global untyped code entry remains a function, and the
             // typed-storage audit prefers this source identity over f+4.
             bytes[symbol_at + 12] = 0x10;
         }
         let analysis = analyze(&bytes, &[], &[]).unwrap();
         with_facts(&bytes, |image| {
             let use_ = &image.address_uses()[0];
-            let task = function_use(use_, &analysis, FunctionUsePolicy::TaskPoll)?.unwrap();
-            let typed = function_use(use_, &analysis, FunctionUsePolicy::TypedStorage)?.unwrap();
+            let typed = function_use(use_, &analysis)?.unwrap();
             assert_eq!(typed.function, Some(TEXT));
             assert!(!typed.exact);
-            assert_eq!(
-                task.function,
-                Some(if text_symbol { TEXT } else { TEXT + 4 })
-            );
-            assert_eq!(task.exact, !text_symbol);
             assert_eq!(
                 crate::taken_addresses(image, &mut ledger(), &mut || Ok(()))?,
                 BTreeSet::from([TEXT + 4])
@@ -3283,7 +3175,7 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
     let analysis = analyze(&main, &[&companion], &[]).unwrap();
     with_facts(&main, |main| {
         with_facts(&companion, |companion| {
-            use crate::relocations::{FunctionUsePolicy, function_use};
+            use crate::relocations::function_use;
             assert_ne!(
                 main.functions()[0].section,
                 companion.functions()[0].section
@@ -3292,16 +3184,9 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
             let b = &companion.address_uses()[0];
             assert_eq!(a.function.nearest.unwrap().entry, TEXT);
             assert_eq!(b.function.nearest.unwrap().entry, companion_base);
+            assert_eq!(function_use(a, &analysis)?.unwrap().function, Some(TEXT));
             assert_eq!(
-                function_use(a, &analysis, FunctionUsePolicy::TaskPoll)?
-                    .unwrap()
-                    .function,
-                Some(TEXT)
-            );
-            assert_eq!(
-                function_use(b, &analysis, FunctionUsePolicy::TaskPoll)?
-                    .unwrap()
-                    .function,
+                function_use(b, &analysis)?.unwrap().function,
                 Some(companion_base)
             );
             assert_eq!(
@@ -3320,10 +3205,9 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
 
 #[test]
 fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
-    let source = HOOK_PROGRAM
-        .replace("#[inline(never)]\nfn deep", "#[unsafe(no_mangle)]\n#[inline(never)]\npub fn deep")
-        .replace("fn deep(value: u8) {", "fn deep(value: u8) {\n    let callback: fn() = unsafe { core::mem::transmute(usize::from(value)) };\n    callback();");
-    let elf = compiled(&source);
+    // The hook program with `deep` exported, and calling a function
+    // pointer it makes from its argument.
+    let elf = fixture("hook-exposed-callee");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |needle: &str| {
@@ -3385,3 +3269,53 @@ fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
 
 #[path = "trap_semantics_tests.rs"]
 mod trap_semantics_tests;
+
+#[test]
+fn past_an_instruction_longer_than_32_bits_the_sweep_records_the_hole_and_no_call() {
+    // The first byte of a 48-bit encoding (`011111`), then a call: where the
+    // call begins is unknown, so the sweep records the hole and ends there.
+    let image = executable(&[
+        Symbol {
+            name: "root",
+            words: vec![0x0000_001f, call(TEXT + 4, TEXT + 12), RET],
+            frame: None,
+        },
+        Symbol {
+            name: "callee",
+            words: vec![RET],
+            frame: None,
+        },
+    ]);
+    let swept = swept(&image).unwrap();
+    assert_eq!(swept.undecoded, [TEXT]);
+    assert_eq!(
+        swept
+            .transfers
+            .iter()
+            .map(|transfer| transfer.site)
+            .collect::<Vec<_>>(),
+        []
+    );
+}
+
+#[test]
+fn a_zcmp_pop_writes_its_list_so_an_earlier_load_is_not_the_call_target() {
+    // lw s0, 0(a0); cm.pop {ra, s0}, 16 and c.nop; jalr ra, 0(s0); ret.
+    // The pop loads s0 from the frame: the call's target comes from a stack
+    // slot, not from the earlier load through a0.
+    let image = executable(&[Symbol {
+        name: "root",
+        words: vec![0x0005_2403, 0x0001_ba52, 0x0004_00e7, RET],
+        frame: None,
+    }]);
+    let swept = swept(&image).unwrap();
+    let call = swept
+        .transfers
+        .iter()
+        .find(|transfer| transfer.site == TEXT + 8)
+        .unwrap();
+    assert_eq!(call.kind, sweep::TransferKind::Call);
+    assert_eq!(call.target, None);
+    assert_eq!(call.source, Some(sweep::TargetSource::StackSlot));
+    assert_eq!(call.load, None);
+}

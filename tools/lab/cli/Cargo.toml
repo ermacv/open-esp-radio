@@ -13,22 +13,26 @@ name = "stand"
 path = "src/main.rs"
 
 [dependencies]
-clap = { version = "=4.5.48", features = ["derive"] }
+clap = { workspace = true, features = ["derive"] }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
-oer-tools-os-command-tree = { path = "../../os/command-tree", features = ["clap"] }
+oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
+oer-tools-os-clock = { path = "../../os/clock" }
 oer-tools-os-durable = { path = "../../os/durable" }
-oer-tools-os-process = { path = "../../os/process", features = ["clap"] }
+oer-tools-os-process = { path = "../../os/process"  }
+oer-tools-repository-checkout = { path = "../../repository/checkout", features = ["clap"] }
 oer-tools-lab-arbiter = { path = "../arbiter" }
 oer-tools-lab-model = { path = "../model" }
+oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-fixture = { path = "../fixture" }
 oer-tools-lab-client = { path = "../client" }
-oer-tools-os-toolchain = { path = "../../os/toolchain" }
-rustix = { version = "=1.1.4", features = ["process"] }
-serde_json = "=1.0.151"
+oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
+rustix = { workspace = true, features = ["fs", "process"] }
+serde_json = { workspace = true }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
+oer-tools-os-clock = { path = "../../os/clock", features = ["test-support"] }
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 
 [lints]
 workspace = true

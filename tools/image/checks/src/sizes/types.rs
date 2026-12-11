@@ -217,37 +217,10 @@ mod tests {
     use super::*;
     #[test]
     fn namespaces_generics_futures_and_arrays_keep_their_identity() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("fixture.rs");
-        let object = directory.path().join("fixture.o");
-        std::fs::write(&source, r#"
-mod alpha { pub struct State(pub [u8; 256]); }
-mod beta { pub struct State(pub [u8; 320]); }
-struct Generic<T>(T);
-async fn future<const N: usize>() { let value = [1u8; N]; core::future::pending::<()>().await; core::hint::black_box(value); }
-#[unsafe(no_mangle)] pub fn keep() {
-    core::hint::black_box(Generic(alpha::State([0;256])));
-    core::hint::black_box(Generic(beta::State([0;320])));
-    core::hint::black_box(future::<256>());
-    core::hint::black_box(future::<320>());
-}
-fn main() { keep(); }
-"#).unwrap();
-        let output = oer_tools_os_toolchain::command(oer_tools_os_toolchain::Tool::Rustc)
-            .unwrap()
-            .args(["--edition=2024", "-Cdebuginfo=2", "-Copt-level=1"])
-            .arg(&source)
-            .arg("-o")
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let bytes = std::fs::read(object).unwrap();
-        let file = Elf::parse(&bytes).unwrap();
+        // Types of one name in two modules, a generic over each and two
+        // instances of an async function (`fixtures/README.md`).
+        let bytes = include_bytes!("../../fixtures/type-identities/fixture.elf");
+        let file = Elf::parse(bytes).unwrap();
         let types = read(&file).unwrap();
         for (name, bytes) in [
             ("fixture::alpha::State", 256),

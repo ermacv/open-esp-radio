@@ -1,0 +1,106 @@
+//! The first consumer: the vendor's `phy_pbus_clear_reg` (complete rev0
+//! ROM) against our `pbus_clear`, over `PhyDevices` scripted as the PHY's
+//! `the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode`
+//! scripts them: both basebands, PBUS idle at its first read and 5 µs
+//! after each command.
+
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{PbusScript, PhyDevices, WifiBaseband},
+    registers::journal::{HostIdle, RadioMemories, with_hardware},
+};
+use oer_chips_esp32s31_radio_phy::{
+    RomShortDelay,
+    fault::PhyFault,
+    pbus_clear,
+    record::{PhyRecord, WaitSite},
+};
+use oer_portable_mmio::HostTooSmall;
+use oer_portable_time::Duration;
+use oer_tools_test_journal::{AsWritten, JournalLog};
+
+use crate::{
+    ours::Counting,
+    planes::{self, Viewed},
+    rom::Rom,
+    vendor,
+};
+
+/// The vendor's function.
+pub const VENDOR: &str = "phy_pbus_clear_reg";
+/// Ours, by its path.
+pub const OURS: &str = "oer_chips_esp32s31_radio_phy::pbus_clear";
+
+/// One case: the Wi-Fi baseband and when PBUS's force test reads idle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Case {
+    pub baseband: WifiBaseband,
+    pub idle: HostIdle,
+}
+
+/// The cases, in the order the PHY's test runs them.
+pub const CASES: [Case; 4] = {
+    const AT_ONCE: HostIdle = HostIdle::AtFirstRead;
+    const AFTER: HostIdle = HostIdle::AfterEachCommand(Duration::from_micros(5));
+    [
+        Case {
+            baseband: WifiBaseband::Disabled,
+            idle: AT_ONCE,
+        },
+        Case {
+            baseband: WifiBaseband::Disabled,
+            idle: AFTER,
+        },
+        Case {
+            baseband: WifiBaseband::Enabled,
+            idle: AT_ONCE,
+        },
+        Case {
+            baseband: WifiBaseband::Enabled,
+            idle: AFTER,
+        },
+    ]
+};
+
+type Devices = PhyDevices<AsWritten>;
+
+/// The models of `case`, made fresh for each side.
+const fn devices(case: Case) -> Devices {
+    PhyDevices::new(PbusScript::Idle(case.idle), case.baseband, AsWritten)
+}
+
+/// What a case's two runs left.
+pub struct Compared {
+    pub case: Case,
+    /// Our procedure's result and its record; none where the journal could
+    /// not hold the blocks.
+    pub ours: Result<(Result<(), PhyFault>, PhyRecord), HostTooSmall>,
+    pub ours_view: Vec<Viewed>,
+    pub vendor: vendor::Run,
+    pub vendor_view: Vec<Viewed>,
+}
+
+/// Run `case` on both sides: ours, then the vendor's from `entry` of `rom`.
+pub fn compare(rom: &Rom, entry: u32, case: Case) -> Compared {
+    let mut ours_log = JournalLog::marked(devices(case));
+    let memories = RadioMemories::new(&mut ours_log, 0);
+    let ours = {
+        let log = &ours_log;
+        let counter = Counting::new(log);
+        let mut record = PhyRecord::Clean;
+        with_hardware(log, memories, |hardware| {
+            pbus_clear::<RomShortDelay, _>(&counter, hardware, &mut record, WaitSite::WakePbusClear)
+        })
+        .map(|cleared| (cleared, record))
+    };
+    let mut vendor_log = JournalLog::marked(devices(case));
+    // The same memories as ours, which the vendor's bus reaches by address.
+    let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
+    let vendor = vendor::run(rom, entry, &[], &vendor_log);
+    Compared {
+        case,
+        ours,
+        ours_view: planes::view(&ours_log.entries()),
+        vendor,
+        vendor_view: planes::view(&vendor_log.entries()),
+    }
+}

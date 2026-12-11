@@ -1,8 +1,6 @@
-//! Ordered execution of prepared modem edges over a chip's register port.
-use super::{
-    ModemClockDependency, ModemClockLease, ModemClockPlanner, PoisonedModemClockAcquire,
-    PoisonedModemClockRelease, PreparedModemClockAcquire, PreparedModemClockRelease,
-};
+//! Performing the accounting's edges over a chip's register port.
+
+use super::{ModemClockDependency, ModemClockModule, ModemClocks, Released};
 
 /// The chip profile binds a dependency to one physical action.
 pub enum Action<Device, Clock> {
@@ -15,65 +13,71 @@ pub enum Action<Device, Clock> {
     },
 }
 
-/// Register atoms and held platform references for modem release.
+/// A chip's register atoms and platform clocks for the modem's edges. None
+/// can refuse.
 pub trait RegisterPort<D: ModemClockDependency> {
     type Device;
     type Clock;
-    type Error;
+
     fn action(dependency: D) -> Action<Self::Device, Self::Clock>;
-    fn configure_device(&mut self, device: Self::Device, enabled: bool);
-    fn release_clock(&mut self, clock: Self::Clock) -> Result<(), Self::Error>;
+    /// Publish the active modem state and its clock maps before the first
+    /// gate of anything opens.
+    fn publish_power_state(&mut self);
+    /// Withdraw it after the last gate of everything closed: known idle
+    /// values, nothing kept from before the publication.
+    fn withdraw_power_state(&mut self);
+    fn enable_device(&mut self, device: Self::Device);
+    fn disable_device(&mut self, device: Self::Device);
+    fn acquire_clock(&mut self, clock: Self::Clock);
+    fn release_clock(&mut self, clock: Self::Clock);
 }
 
-/// Acquisition additionally borrows the platform's provider.
-pub trait AcquirePort<D: ModemClockDependency>: RegisterPort<D> {
-    fn prepare_power_state(&mut self);
-    fn acquire_clock(&mut self, clock: Self::Clock) -> Result<(), Self::Error>;
-}
-
-/// Publish the common maps, execute low-bit-first edges and commit only success.
-#[allow(
-    clippy::result_large_err,
-    reason = "poison retains the allocation-free planner"
-)]
-pub fn acquire<D: ModemClockDependency, P: AcquirePort<D>>(
-    prepared: PreparedModemClockAcquire<D>,
+/// Hold `module`, publishing the power state at the first hold of
+/// anything, and perform each due edge, lowest device first.
+pub fn acquire<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
+    clocks: &mut ModemClocks<M>,
+    module: M,
     port: &mut P,
-) -> Result<(ModemClockPlanner<D>, ModemClockLease<D>), PoisonedModemClockAcquire<D>> {
-    port.prepare_power_state();
-    super::execute_acquire(prepared, |dependency| {
-        match <P as RegisterPort<D>>::action(dependency) {
-            Action::Device(device) => port.configure_device(device, true),
-            Action::Platform(clock) => port.acquire_clock(clock)?,
+) {
+    let edges = clocks.acquire(module, || port.publish_power_state());
+    for dependency in edges.low_bit_first() {
+        match P::action(dependency) {
+            Action::Device(device) => port.enable_device(device),
+            Action::Platform(clock) => port.acquire_clock(clock),
             Action::Source { clock, device } => {
-                port.acquire_clock(clock)?;
-                port.configure_device(device, true);
+                port.acquire_clock(clock);
+                port.enable_device(device);
             }
         }
-        Ok::<(), <P as RegisterPort<D>>::Error>(())
-    })
+    }
 }
 
-/// Close a device before its source; a refused edge retains the poisoned owner.
-#[allow(
-    clippy::result_large_err,
-    reason = "poison retains planner and lease without allocation"
-)]
-pub fn release<D: ModemClockDependency, P: RegisterPort<D>>(
-    prepared: PreparedModemClockRelease<D>,
+/// Release `module` and perform each due edge, lowest device first: a
+/// device closes before its source. The last release of everything then
+/// withdraws the power state.
+pub fn release<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
+    clocks: &mut ModemClocks<M>,
+    module: M,
     port: &mut P,
-) -> Result<ModemClockPlanner<D>, PoisonedModemClockRelease<D>> {
-    super::execute_release(prepared, |dependency| {
-        match <P as RegisterPort<D>>::action(dependency) {
-            Action::Device(device) => port.configure_device(device, false),
-            Action::Platform(clock) => port.release_clock(clock)?,
+) {
+    let (edges, last) = match clocks.release(module) {
+        Released::NotHeld => return,
+        Released::Held { edges } => (edges, false),
+        Released::Last { edges } => (edges, true),
+    };
+    for dependency in edges.low_bit_first() {
+        match P::action(dependency) {
+            Action::Device(device) => port.disable_device(device),
+            Action::Platform(clock) => port.release_clock(clock),
             Action::Source { clock, device } => {
-                port.configure_device(device, false);
-                port.release_clock(clock)?;
+                port.disable_device(device);
+                port.release_clock(clock);
             }
         }
-        Ok::<(), <P as RegisterPort<D>>::Error>(())
-    })
+    }
+    if last {
+        port.withdraw_power_state();
+    }
 }
 
 #[cfg(test)]

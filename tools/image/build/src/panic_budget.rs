@@ -26,8 +26,12 @@ const KEY: &str = "panic-budget";
 ///
 /// `cargo metadata` fails, the workspace has no `package`, or its budget is
 /// missing or malformed.
-pub fn declared(root: &Path, package: &str) -> Result<Contract> {
-    contract_of_metadata(&crate::manifest::workspace_metadata(root)?, package)
+pub fn declared(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    package: &str,
+) -> Result<Contract> {
+    contract_of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
 }
 
 fn contract_of_metadata(metadata: &Value, package: &str) -> Result<Contract> {
@@ -103,7 +107,6 @@ mod tests {
     fn every_image_declares_a_budget_that_parses() -> Result<()> {
         for text in [
             include_str!("../../../../hil/probes/esp32s31-boot-smoke/Cargo.toml"),
-            include_str!("../../../../hil/probes/esp32s31-radio-root/Cargo.toml"),
             include_str!("../../../../hil/images/aes/Cargo.toml"),
             include_str!("../../../../hil/images/wifi-station/Cargo.toml"),
         ] {

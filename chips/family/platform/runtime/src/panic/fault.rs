@@ -20,19 +20,12 @@ pub enum FaultReason {
     RouteWrongInterruptCount = 16,
     RouteWrongLevelBits = 17,
     RouteWrongHart = 18,
-    RouteNotInTable = 19,
     RouteForeignRoute = 20,
     RouteWrongLine = 21,
-    RouteNoSuchSource = 22,
-    RouteNoSuchLine = 23,
     RouteNoSuchLevel = 24,
-    RouteBindable = 25,
-    HilReceiverLimit = 26,
     HilConsole = 27,
     HilCheckpoint = 28,
     HilRateOverflow = 29,
-    RouteWrongClass = 31,
-    RouteHandlerCellMismatch = 32,
     /// Explicit host-requested HIL reset, not a hardware fault. Observations:
     /// request ID, acknowledgement sequence, session ID low/high words.
     HilRequested = 33,
@@ -66,11 +59,13 @@ pub enum FaultReason {
     /// Observations: the executor's software interrupt, the executor's hart,
     /// the waking hart and zero.
     WakerCrossedHarts = 40,
-    BindingRefused = 256,
+    /// A binding found its entry's storage claimed. Observations
+    /// (`BindFault::diagnostic`): the binding (the line in bits 0..8, the
+    /// hart in 8..16), then three zero words.
     BindingStorageClaimed = 257,
+    /// A binding found its entry's handler cell occupied. Observations as
+    /// [`Self::BindingStorageClaimed`].
     BindingHandlerOccupied = 258,
-    BindingLineRefused = 259,
-    BindingRouteRefused = 260,
 }
 
 impl FaultReason {
@@ -93,21 +88,12 @@ impl FaultReason {
             }
             Self::RouteWrongLevelBits => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
             Self::RouteWrongHart => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteNotInTable => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
             Self::RouteForeignRoute => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
             Self::RouteWrongLine => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteNoSuchSource => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteNoSuchLine => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
             Self::RouteNoSuchLevel => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteBindable => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::HilReceiverLimit => oer_portable_diagnostics::fault::Class::Exhaustion,
             Self::HilConsole => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::HilCheckpoint => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::HilRateOverflow => oer_portable_diagnostics::fault::Class::Exhaustion,
-            Self::RouteWrongClass => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteHandlerCellMismatch => {
-                oer_portable_diagnostics::fault::Class::ConfigurationBoot
-            }
             Self::HilRequested => oer_portable_diagnostics::fault::Class::RequestedReset,
             Self::RequestUnanswered => oer_portable_diagnostics::fault::Class::Cancellation,
             Self::SecondaryLaunch => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
@@ -116,15 +102,12 @@ impl FaultReason {
             Self::LivenessOverdue => oer_portable_diagnostics::fault::Class::Cancellation,
             Self::LivenessBroken => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::WakerCrossedHarts => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::BindingRefused => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
             Self::BindingStorageClaimed => {
                 oer_portable_diagnostics::fault::Class::SoftwareInvariant
             }
             Self::BindingHandlerOccupied => {
                 oer_portable_diagnostics::fault::Class::SoftwareInvariant
             }
-            Self::BindingLineRefused => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::BindingRouteRefused => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
             Self::OutsideExecutor => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::SignalContext => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
         }
@@ -147,19 +130,12 @@ impl FaultReason {
             16 => Some(Self::RouteWrongInterruptCount),
             17 => Some(Self::RouteWrongLevelBits),
             18 => Some(Self::RouteWrongHart),
-            19 => Some(Self::RouteNotInTable),
             20 => Some(Self::RouteForeignRoute),
             21 => Some(Self::RouteWrongLine),
-            22 => Some(Self::RouteNoSuchSource),
-            23 => Some(Self::RouteNoSuchLine),
             24 => Some(Self::RouteNoSuchLevel),
-            25 => Some(Self::RouteBindable),
-            26 => Some(Self::HilReceiverLimit),
             27 => Some(Self::HilConsole),
             28 => Some(Self::HilCheckpoint),
             29 => Some(Self::HilRateOverflow),
-            31 => Some(Self::RouteWrongClass),
-            32 => Some(Self::RouteHandlerCellMismatch),
             33 => Some(Self::HilRequested),
             34 => Some(Self::RequestUnanswered),
             35 => Some(Self::SecondaryLaunch),
@@ -168,11 +144,8 @@ impl FaultReason {
             38 => Some(Self::LivenessOverdue),
             39 => Some(Self::LivenessBroken),
             40 => Some(Self::WakerCrossedHarts),
-            256 => Some(Self::BindingRefused),
             257 => Some(Self::BindingStorageClaimed),
             258 => Some(Self::BindingHandlerOccupied),
-            259 => Some(Self::BindingLineRefused),
-            260 => Some(Self::BindingRouteRefused),
             _ => None,
         }
     }
@@ -195,19 +168,12 @@ impl FaultReason {
             Self::RouteWrongInterruptCount => "RouteWrongInterruptCount",
             Self::RouteWrongLevelBits => "RouteWrongLevelBits",
             Self::RouteWrongHart => "RouteWrongHart",
-            Self::RouteNotInTable => "RouteNotInTable",
             Self::RouteForeignRoute => "RouteForeignRoute",
             Self::RouteWrongLine => "RouteWrongLine",
-            Self::RouteNoSuchSource => "RouteNoSuchSource",
-            Self::RouteNoSuchLine => "RouteNoSuchLine",
             Self::RouteNoSuchLevel => "RouteNoSuchLevel",
-            Self::RouteBindable => "RouteBindable",
-            Self::HilReceiverLimit => "HilReceiverLimit",
             Self::HilConsole => "HilConsole",
             Self::HilCheckpoint => "HilCheckpoint",
             Self::HilRateOverflow => "HilRateOverflow",
-            Self::RouteWrongClass => "RouteWrongClass",
-            Self::RouteHandlerCellMismatch => "RouteHandlerCellMismatch",
             Self::HilRequested => "HilRequested",
             Self::RequestUnanswered => "RequestUnanswered",
             Self::SecondaryLaunch => "SecondaryLaunch",
@@ -216,11 +182,8 @@ impl FaultReason {
             Self::LivenessOverdue => "LivenessOverdue",
             Self::WakerCrossedHarts => "WakerCrossedHarts",
             Self::LivenessBroken => "LivenessBroken",
-            Self::BindingRefused => "BindingRefused",
             Self::BindingStorageClaimed => "BindingStorageClaimed",
             Self::BindingHandlerOccupied => "BindingHandlerOccupied",
-            Self::BindingLineRefused => "BindingLineRefused",
-            Self::BindingRouteRefused => "BindingRouteRefused",
         }
     }
 }
@@ -228,11 +191,8 @@ impl FaultReason {
 impl From<BindFaultCode> for FaultReason {
     fn from(code: BindFaultCode) -> Self {
         match code {
-            BindFaultCode::Refused => Self::BindingRefused,
             BindFaultCode::StorageClaimed => Self::BindingStorageClaimed,
             BindFaultCode::HandlerOccupied => Self::BindingHandlerOccupied,
-            BindFaultCode::LineRefused => Self::BindingLineRefused,
-            BindFaultCode::RouteRefused => Self::BindingRouteRefused,
         }
     }
 }

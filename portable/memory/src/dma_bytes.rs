@@ -1,5 +1,5 @@
 //! Bytes a DMA engine reads and writes behind the CPU's back.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "memory a DMA engine writes is reached only by volatile copies"
 )]
@@ -50,8 +50,11 @@ impl<const N: usize> DmaBytes<N> {
         for (index, (&old, &new)) in original.iter().zip(image).enumerate() {
             if old != new {
                 // SAFETY: `index` is below `N`, so the byte lies inside this
-                // live `UnsafeCell`; `&mut self` excludes every CPU reader.
-                unsafe { base.add(index).write_volatile(new) }
+                // live `UnsafeCell`.
+                let byte = unsafe { base.add(index) };
+                // SAFETY: the byte is valid for a write, and `&mut self`
+                // excludes every CPU reader.
+                unsafe { byte.write_volatile(new) }
             }
         }
     }
@@ -60,11 +63,14 @@ impl<const N: usize> DmaBytes<N> {
     pub fn update_byte(&mut self, index: usize, update: impl FnOnce(u8) -> u8) {
         if index < N {
             // SAFETY: `index` is below `N`, so the byte lies inside this live
-            // `UnsafeCell`; `&mut self` excludes every CPU reader.
-            unsafe {
-                let byte = self.0.get().cast::<u8>().add(index);
-                byte.write_volatile(update(byte.read_volatile()));
-            }
+            // `UnsafeCell`.
+            let byte = unsafe { self.0.get().cast::<u8>().add(index) };
+            // SAFETY: the byte is valid for a read; the engine's writes are
+            // what the volatile read observes.
+            let old = unsafe { byte.read_volatile() };
+            // SAFETY: the byte is valid for a write, and `&mut self` excludes
+            // every CPU reader.
+            unsafe { byte.write_volatile(update(old)) };
         }
     }
 }

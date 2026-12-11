@@ -1,8 +1,7 @@
-use crate::lifecycle::Request as LifecycleRequest;
+use crate::test_messages::{Trigger, Triggered};
 use oer_protocols_hil_protocol::base::{ImageKeyPage, sorted_keys};
-use oer_protocols_hil_protocol::lifecycle::{RequestReset, ResetAccepted};
 
-crate::requests! {
+crate::__requests! {
     enum WatchdogRequest (sessions = false) {
         Test(crate::test_messages::Probe),
     }
@@ -22,12 +21,27 @@ const SERVED: [Key; 5] = sorted_keys([
     Probe::KEY,
 ]);
 
-fn intake() -> Intake<'static> {
-    Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0)
+/// An intake with the decoder the console would lend it.
+struct Feeder {
+    intake: Intake<'static>,
+    decoder: oer_protocols_hil_protocol::FrameDecoder,
+}
+
+impl Feeder {
+    fn receive_byte<C: Requests>(&mut self, byte: u8, sent: Sent) -> Option<Request<C>> {
+        self.intake.receive_byte(&mut self.decoder, byte, sent)
+    }
+}
+
+fn intake() -> Feeder {
+    Feeder {
+        intake: Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0),
+        decoder: oer_protocols_hil_protocol::FrameDecoder::new(),
+    }
 }
 
 fn send<M: Message, C: Requests>(
-    intake: &mut Intake<'_>,
+    intake: &mut Feeder,
     boot: u64,
     session: u64,
     body: M,
@@ -36,9 +50,12 @@ fn send<M: Message, C: Requests>(
     let bytes = encoder
         .encode(&Envelope::new(boot, 1, session, 7, body))
         .unwrap();
-    intake
-        .receive::<C>(bytes, Sent::default())
-        .expect("one complete request")
+    let mut requests = bytes
+        .iter()
+        .filter_map(|byte| intake.receive_byte::<C>(*byte, Sent::default()));
+    let request = requests.next().expect("one complete request");
+    assert!(requests.next().is_none(), "one request only");
+    request
 }
 
 fn answer<C>(request: Request<C>) -> Answer {
@@ -65,7 +82,7 @@ fn the_base_module_answers_its_requests() {
         GetImageKeys { first: 0 },
     )) {
         Answer::ImageKeys(first) => {
-            let ImageKeyPage { total, keys, .. } = intake.image_keys().page(first);
+            let ImageKeyPage { total, keys, .. } = intake.intake.image_keys().page(first);
             assert_eq!(total, 5);
             assert_eq!(keys.as_slice(), &SERVED);
         }
@@ -99,7 +116,7 @@ fn image_key_discovery_needs_no_boot_but_every_other_request_does() {
 fn a_request_of_no_served_type_is_unsupported() {
     let mut intake = intake();
     assert!(matches!(
-        answer(send::<_, NoRequests>(&mut intake, BOOT, 0, RequestReset)),
+        answer(send::<_, NoRequests>(&mut intake, BOOT, 0, Trigger)),
         Answer::Rejected(RejectReason::Unsupported)
     ));
 }
@@ -131,14 +148,14 @@ fn the_image_serves_its_own_requests_outside_sessions() {
 
 #[test]
 fn an_image_with_sessions_keeps_them() {
-    crate::requests! {
+    crate::__requests! {
         enum Sessioned (sessions = true) {
-            Reset(RequestReset),
+            Reset(Trigger),
         }
     }
     let mut intake = intake();
-    match send::<_, Sessioned>(&mut intake, BOOT, 9, RequestReset) {
-        Request::Serve(identity, Sessioned::Reset(RequestReset)) => {
+    match send::<_, Sessioned>(&mut intake, BOOT, 9, Trigger) {
+        Request::Serve(identity, Sessioned::Reset(Trigger)) => {
             assert_eq!(identity.session_id, 9);
         }
         _ => panic!("an image with sessions serves a request of one"),
@@ -158,30 +175,31 @@ fn every_request_of_one_chunk_is_handed_over_in_order() {
         );
     }
     let mut seen = Vec::new();
-    intake.receive_each::<NoRequests>(&chunk, Sent::default(), |request| {
-        let Request::Answer(identity, Answer::Link(link)) = request else {
-            panic!("a link health answer");
-        };
-        seen.push((identity.request_id, link.rx_frames));
-    });
+    for byte in chunk {
+        if let Some(request) = intake.receive_byte::<NoRequests>(byte, Sent::default()) {
+            let Request::Answer(identity, Answer::Link(link)) = request else {
+                panic!("a link health answer");
+            };
+            seen.push((identity.request_id, link.rx_frames));
+        }
+    }
     assert_eq!(seen, [(3, 1), (4, 2)]);
 }
 
-crate::requests! {
+crate::__requests! {
     #[expect(dead_code, reason = "the test mounts the service for its keys alone")]
     enum Mounted (sessions = false) {
         Watchdog(Probe),
+        Again(crate::test_messages::Retrigger),
         #[cfg(any())]
         Absent(crate::test_messages::Switch),
     }
-    publishes [oer_protocols_hil_protocol::lifecycle::ResetAccepted, #[cfg(any())] crate::test_messages::Switched]
 }
 
-crate::requests! {
+crate::__requests! {
     enum Sharing (sessions = false) {
-        Reset(RequestReset),
+        Reset(Trigger),
     }
-    publishes [oer_protocols_hil_protocol::lifecycle::ResetAccepted]
 }
 
 crate::image_keys! {
@@ -189,40 +207,27 @@ crate::image_keys! {
 }
 
 #[test]
-fn a_service_reports_its_endpoints_their_responses_and_what_it_publishes() {
-    use crate::test_messages::ProbeArmed;
+fn a_service_reports_its_endpoints_and_their_responses() {
+    use crate::test_messages::{ProbeArmed, Retrigger};
     assert_eq!(
         Mounted::KEYS,
-        [Probe::KEY, ProbeArmed::KEY, ResetAccepted::KEY]
+        [Probe::KEY, ProbeArmed::KEY, Retrigger::KEY, Triggered::KEY]
     );
 }
 
 #[test]
-fn lifecycle_support_does_not_advertise_image_diagnostics() {
-    use crate::test_messages::{Marker, Probe, Switch};
-    for key in [Marker::KEY, Switch::KEY, Probe::KEY] {
-        assert!(!Base::KEYS.contains(&key));
-        assert!(!LifecycleRequest::KEYS.contains(&key));
-    }
-    assert_eq!(
-        LifecycleRequest::KEYS,
-        [RequestReset::KEY, ResetAccepted::KEY]
-    );
-}
-
-#[test]
-fn reset_is_mounted_explicitly_and_rejects_foreign_boots_and_sessions() {
+fn a_mounted_request_is_served_and_rejects_foreign_boots_and_sessions() {
     let mut intake = intake();
     assert!(matches!(
-        send::<_, LifecycleRequest>(&mut intake, BOOT, 0, RequestReset),
-        Request::Serve(_, LifecycleRequest::Reset(RequestReset))
+        send::<_, Sharing>(&mut intake, BOOT, 0, Trigger),
+        Request::Serve(_, Sharing::Reset(Trigger))
     ));
     for (boot, session, reason) in [
         (BOOT - 1, 0, RejectReason::BootId),
         (BOOT, 1, RejectReason::InvalidState),
     ] {
         assert!(matches!(
-            answer(send::<_, LifecycleRequest>(&mut intake, boot, session, RequestReset)),
+            answer(send::<_, Sharing>(&mut intake, boot, session, Trigger)),
             Answer::Rejected(actual) if actual == reason
         ));
     }
@@ -230,13 +235,14 @@ fn reset_is_mounted_explicitly_and_rejects_foreign_boots_and_sessions() {
 
 #[test]
 fn an_image_reports_the_base_module_and_each_shared_key_once() {
-    use crate::test_messages::ProbeArmed;
+    use crate::test_messages::{ProbeArmed, Retrigger};
     let mut expected: Vec<Key> = Base::KEYS.to_vec();
     expected.extend([
         Probe::KEY,
         ProbeArmed::KEY,
-        RequestReset::KEY,
-        ResetAccepted::KEY,
+        Retrigger::KEY,
+        Trigger::KEY,
+        Triggered::KEY,
     ]);
     expected.sort();
     assert_eq!(MOUNTED.keys(), expected.as_slice());

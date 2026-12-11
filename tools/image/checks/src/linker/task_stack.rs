@@ -5,9 +5,6 @@ use crate::{Result, stack::StackAudit};
 use oer_tools_chip_profile::policy::{StackPolicy, TaskStack};
 use serde::{Deserialize, Serialize};
 
-/// The largest change of the bound the relink may bring, as for the IRQ stacks.
-const BOUND_CHANGE_LIMIT_BYTES: u64 = 64;
-
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Allocation {
@@ -96,13 +93,17 @@ fn proven_bound(audit: &StackAudit, hart: u32, which: &str) -> Result<u64> {
     Ok(bytes)
 }
 
+/// The final link's bound equals the first's, as for the interrupt stacks
+/// (`irq_stacks::verify_bound`): the second link changes only the stack's
+/// size and its symbols, no frame or edge, so a difference is a fault of
+/// the analysis.
 fn verify_bound(planned: &Allocation, bound: u64) -> Result<()> {
-    if planned.first_bound.abs_diff(bound) > BOUND_CHANGE_LIMIT_BYTES {
+    if planned.first_bound != bound {
         return Err(format!(
-            "the task stack bound changed after relinking: {} -> {bound} bytes (difference {}, limit {BOUND_CHANGE_LIMIT_BYTES}); allocated {} bytes; no further link attempted",
-            planned.first_bound,
-            planned.first_bound.abs_diff(bound),
-            planned.bytes
+            "the task stack bound changed after relinking: first link {} bytes, final link \
+             {bound} bytes; the two links' bounds must be equal; allocated {} bytes; no further \
+             link attempted",
+            planned.first_bound, planned.bytes
         )
         .into());
     }
@@ -168,24 +169,41 @@ mod tests {
     }
 
     #[test]
-    fn a_bound_that_still_fits_passes_and_a_larger_change_stops_with_figures() {
+    fn an_equal_bound_passes_and_one_byte_apart_fails_with_both_bounds() {
         verify_bound(&planned(), 880).unwrap();
-        verify_bound(&planned(), 880 - 64).unwrap();
-        // 896 + 16384 = 17280 > 17264, within the 64-byte change limit.
-        let error = verify_bound(&planned(), 896).unwrap_err().to_string();
-        for figure in ["880", "896", "16384", "17280", "17264", "no further link"] {
-            assert!(error.contains(figure), "{error}");
+        for changed in [879, 881] {
+            let error = verify_bound(&planned(), changed).unwrap_err().to_string();
+            for figure in [
+                "first link 880 bytes",
+                &format!("final link {changed} bytes"),
+                "must be equal",
+                "allocated 17264 bytes",
+            ] {
+                assert!(error.contains(figure), "{error}");
+            }
         }
-        for bound in [880 + 65, 880 - 65] {
-            let error = verify_bound(&planned(), bound).unwrap_err().to_string();
-            assert!(error.contains("difference 65, limit 64"), "{error}");
+    }
+
+    #[test]
+    fn an_equal_bound_that_does_not_fit_its_reserve_stops_with_figures() {
+        let mut planned = planned();
+        planned.bytes = 17_000;
+        let error = verify_bound(&planned, 880).unwrap_err().to_string();
+        for figure in ["880", "16384", "17264", "17000", "no further link"] {
+            assert!(error.contains(figure), "{error}");
         }
     }
 
     #[test]
     fn the_size_source_names_where_the_size_came_from() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let policy = StackPolicy::load(&root.join("chips/esp32s31/facts/stack.toml")).unwrap();
+        let fs = oer_tools_os_durable::Memory::new();
+        let path = std::path::Path::new("/repository/chips/esp32s31/facts/stack.toml");
+        fs.put(
+            path,
+            include_bytes!("../../../../../chips/esp32s31/facts/stack.toml"),
+        )
+        .unwrap();
+        let policy = StackPolicy::load(&fs, path).unwrap();
         assert_eq!(SizeSource::of(&policy, 0, None), SizeSource::PerHartDefault);
         assert_eq!(
             SizeSource::of(&policy, 0, Some(&planned())),
@@ -209,7 +227,7 @@ mod hart_tests {
     fn an_unresolved_task_bound_names_the_call_site_and_its_function() {
         use crate::stack::tests::{TEXT, call};
 
-        let (_directory, policy) = policy_with(
+        let (fs, policy) = policy_with(
             "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\n\
              [core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
              minimum_free_bytes=16\n[core.0.interrupt_stack]\n",
@@ -218,7 +236,7 @@ mod hart_tests {
         let mut code = program(true);
         code[0].words[2] = call(TEXT + 8, TEXT + 36);
         let image = image(&code, &[("task_0", 0, 1024)]);
-        let audit = StackAudit::of(&image, &policy, &policy.runtime_task_stacks()).unwrap();
+        let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
 
         for which in ["first", "final"] {
             let error = proven_bound(&audit, 0, which).unwrap_err().to_string();
@@ -249,7 +267,7 @@ mod hart_tests {
                     source.push_str(&format!("[core.{hart}.task_stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
                 }
             }
-            let (_directory, policy) = policy_with(&source, "");
+            let (fs, policy) = policy_with(&source, "");
             let first_name = format!("task_{}", 0);
             let last_name = format!("task_{last}");
             let first = image(
@@ -259,7 +277,8 @@ mod hart_tests {
                     (last_name.as_str(), 1024, 1024),
                 ],
             );
-            let audit = StackAudit::of(&first, &policy, &policy.runtime_task_stacks()).unwrap();
+            let audit =
+                StackAudit::of(&fs, &first, &policy, &policy.runtime_task_stacks()).unwrap();
             let planned = select(&audit, &policy).unwrap();
             assert_eq!(
                 planned
@@ -273,7 +292,7 @@ mod hart_tests {
                 &[(first_name.as_str(), 0, 64), (last_name.as_str(), 128, 48)],
             );
             let mut audit =
-                StackAudit::of(&final_image, &policy, &policy.runtime_task_stacks()).unwrap();
+                StackAudit::of(&fs, &final_image, &policy, &policy.runtime_task_stacks()).unwrap();
             audit.stacks.reverse();
             verify(&audit, &planned).unwrap();
             let mut duplicate = planned.clone();
@@ -282,7 +301,8 @@ mod hart_tests {
             let mut partial = policy.clone();
             partial.task_stack_mut(last).unwrap().root = "indirect".into();
             let partial =
-                StackAudit::of(&final_image, &partial, &partial.runtime_task_stacks()).unwrap();
+                StackAudit::of(&fs, &final_image, &partial, &partial.runtime_task_stacks())
+                    .unwrap();
             assert!(verify(&partial, &planned).is_err());
             audit.stacks.pop();
             assert!(verify(&audit, &planned).is_err());

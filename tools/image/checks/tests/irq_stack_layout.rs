@@ -1,12 +1,51 @@
-//! Exercise the production SRAM layout with the pinned RISC-V linker.
+//! Exercise the production SRAM layout with the pinned RISC-V linker. Every
+//! input (the product's scripts, compiled in, the object, the fragments,
+//! the stacks and the script that includes them) is held in memory, a memfd
+//! lld reads by its `/proc/<pid>/fd` path; lld starts at the checkout's
+//! root and writes only its output, into a directory of this process's
+//! build under `CARGO_TARGET_TMPDIR`. The chip's profile and stack policy
+//! are read from the layer files this test compiled in, held in a
+//! [`Memory`] tree.
+#![expect(
+    clippy::panic_in_result_fn,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
 
-use std::{fs, process::Command};
+use std::{
+    path::Path,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use oer_tools_os_durable::Memory;
+
+use oer_tools_image_checks::linker::hot;
 
 use object::{
     Architecture, BinaryFormat, Endianness, Object as _, ObjectSection as _, ObjectSymbol as _,
     SectionKind, SymbolFlags, SymbolKind, SymbolScope,
     write::{Object, Symbol, SymbolSection},
 };
+
+mod build;
+
+use build::{Build, OnFailure, held};
 
 fn link(harts: u32, allocations: &[u32], origin: u32) -> Result<Vec<u8>, String> {
     link_with_task_stack(harts, allocations, origin, 196608)
@@ -37,35 +76,53 @@ fn link_stacks(
     let harts = allocations.len() as u32;
     assert_eq!(tasks.len(), allocations.len());
     assert_eq!(guards.len(), allocations.len());
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path();
-    fs::write(
-        path.join("memory.x"),
-        include_str!("../../../../chips/family/platform/layout/linker/runtime/memory.x"),
-    )
-    .unwrap();
-    fs::write(
-        path.join("sections.x"),
-        include_str!("../../../../chips/family/platform/layout/linker/runtime/sections.x"),
-    )
-    .unwrap();
+    // ORDERING: the counter only names the links' builds apart; nothing
+    // else is read through it.
+    static LINKS: AtomicUsize = AtomicUsize::new(0);
+    let build = Build::new(
+        &format!("irq-stack-layout-{}", LINKS.fetch_add(1, Ordering::Relaxed)),
+        OnFailure::Remove,
+    );
+    let directory = build.case("link");
     let (facts, _) = oer_chips_family_facts::generate::tracked("esp32s31").unwrap();
     let mut vectors = oer_chips_family_facts::generate::Vectors::of(&facts).unwrap();
     vectors.harts = harts;
     vectors.boot_hart = 0;
-    fs::write(
-        path.join("oer-staged-runtime-stacks.x"),
-        vectors.stack_linker(),
-    )
-    .unwrap();
-    for fragment in ["strict-text.x", "dma-window.x", "hot-code.x"] {
-        fs::write(path.join(fragment), "").unwrap();
+    let stacks = held("stacks", vectors.stack_linker().as_bytes());
+    let strict = held("strict-text", b"");
+    let window = held("dma-window", b"");
+    // The image takes hot level 1: the fixture's level-2 function stays
+    // with ordinary code.
+    let hot = held(
+        "hot-text",
+        hot::fragment(Some(hot::Level::try_from(1).unwrap())).as_bytes(),
+    );
+    // The product's sections, each fragment it includes by name held here.
+    let mut sections =
+        include_str!("../../../../chips/family/platform/layout/linker/runtime/sections.x")
+            .to_owned();
+    for (fragment, held) in [
+        ("strict-text.x", &strict),
+        (hot::FRAGMENT, &hot),
+        ("dma-window.x", &window),
+    ] {
+        let include = format!("INCLUDE {fragment}\n");
+        assert_eq!(sections.matches(&include).count(), 1, "{fragment}");
+        sections = sections.replace(&include, &format!("INCLUDE \"{}\"\n", held.1));
     }
-    fs::write(
-        path.join("link.x"),
-        "ENTRY(_runtime_start)\nINCLUDE memory.x\nINCLUDE sections.x\nINCLUDE oer-staged-runtime-stacks.x\n",
-    )
-    .unwrap();
+    let sections = held("sections", sections.as_bytes());
+    let memory = held(
+        "memory",
+        include_str!("../../../../chips/family/platform/layout/linker/runtime/memory.x").as_bytes(),
+    );
+    let script = held(
+        "link",
+        format!(
+            "ENTRY(_runtime_start)\nINCLUDE \"{}\"\nINCLUDE \"{}\"\nINCLUDE \"{}\"\n",
+            memory.1, sections.1, stacks.1
+        )
+        .as_bytes(),
+    );
 
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = object.add_section(Vec::new(), b".text._start".to_vec(), SectionKind::Text);
@@ -80,6 +137,23 @@ fn link_stacks(
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
+    for (section, symbol) in [
+        (&b".hot.1.text.fixture::taken"[..], &b"taken"[..]),
+        (b".hot.2.text.fixture::not_taken", b"not_taken"),
+    ] {
+        let hot = object.add_section(Vec::new(), section.to_vec(), SectionKind::Text);
+        object.append_section_data(hot, &0x00008067_u32.to_le_bytes(), 4);
+        object.add_symbol(Symbol {
+            name: symbol.to_vec(),
+            value: 0,
+            size: 4,
+            kind: SymbolKind::Text,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(hot),
+            flags: SymbolFlags::None,
+        });
+    }
     let isr = object.add_section(Vec::new(), b".isr.text".to_vec(), SectionKind::Text);
     object.append_section_data(isr, &0x00008067_u32.to_le_bytes(), 4);
     let bss = object.add_section(
@@ -88,12 +162,16 @@ fn link_stacks(
         SectionKind::UninitializedData,
     );
     object.append_section_bss(bss, 64, 4);
-    fs::write(path.join("fixture.o"), object.write().unwrap()).unwrap();
+    let fixture = held("fixture", &object.write().unwrap());
+    let output = directory.join("runtime.elf");
 
-    let mut command = Command::new(oer_tools_os_toolchain::lld().unwrap());
+    let mut command = Command::new(
+        oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
+    );
     command
-        .current_dir(path)
-        .args(["-T", "link.x", "fixture.o", "-o", "runtime.elf"]);
+        .current_dir(build::root())
+        .args(["-T", &script.1, &fixture.1, "-o"])
+        .arg(&output);
     for (name, value) in [
         ("SRAM_ORIGIN", origin),
         ("SRAM_LENGTH", 0x100000),
@@ -119,11 +197,11 @@ fn link_stacks(
             command.arg(format!("--defsym={name}={value}"));
         }
     }
-    let output = command.output().unwrap();
-    if output.status.success() {
-        Ok(fs::read(path.join("runtime.elf")).unwrap())
+    let result = command.output().unwrap();
+    if result.status.success() {
+        Ok(std::fs::read(&output).unwrap())
     } else {
-        Err(String::from_utf8(output.stderr).unwrap())
+        Err(String::from_utf8(result.stderr).unwrap())
     }
 }
 
@@ -157,6 +235,30 @@ fn exact_noload_stacks_precede_isr_code_and_leave_only_state_in_critical_bss() {
 }
 
 #[test]
+fn the_hot_levels_an_image_takes_load_in_sram_and_the_others_with_ordinary_code() {
+    let bytes = link(1, &[32768], 0x20000000).unwrap();
+    let elf = object::File::parse(&*bytes).unwrap();
+    let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
+    let section = |name: &str| elf.section_by_name(name).unwrap();
+    let level = section(".hot.1.text");
+    assert_eq!(address("taken"), level.address());
+    assert!(address("__runtime_hot_text_start") <= level.address());
+    assert_eq!(
+        address("__runtime_hot_text_end"),
+        level.address() + level.size()
+    );
+    let text = section(".text");
+    assert!((text.address()..text.address() + text.size()).contains(&address("not_taken")));
+    assert!(elf.section_by_name(".hot.2.text").is_none());
+    // One copy at start: the levels load at the hot code's offset (the
+    // script asserts it), so the load image is as long as the code.
+    assert_eq!(
+        address("__runtime_hot_text_load_end") - address("__runtime_hot_text_load_start"),
+        address("__runtime_hot_text_end") - address("__runtime_hot_text_start")
+    );
+}
+
+#[test]
 fn refuses_an_unaligned_hart_zero_bottom() {
     let error = link(1, &[32768], 0x20000040).unwrap_err();
     assert!(
@@ -179,16 +281,31 @@ fn checks_hart_one_alignment_only_when_it_exists() {
 
 #[test]
 fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_state() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    // The checkout's layer files, compiled in.
+    let tree = Memory::new();
+    let root = Path::new("/checkout");
+    for (path, text) in oer_chips_family_facts::tracked::FILES {
+        tree.put(&root.join(path), text.as_bytes()).unwrap();
+    }
     for chip in ["esp32s31"] {
-        let profile = oer_tools_chip_profile::Profile::load(&root, chip).unwrap();
-        let contract = profile.facts.interrupts.unwrap();
+        let base = oer_tools_chip_profile::Profile::load(&tree, root, chip).unwrap();
+        let harts = base.facts.interrupts.as_ref().unwrap().harts.clone();
+        // The image's profile: every hart declared, the policy's guards placed.
+        let policy = oer_tools_chip_profile::policy::StackPolicy::load(
+            &tree,
+            &root.join(base.stack_policy()),
+        )
+        .unwrap()
+        .for_image(&harts)
+        .unwrap();
+        let margin = policy.irq_stack_margin_percent().unwrap();
+        let profile = policy.runtime_profile(&base).unwrap();
+        let contract = profile.facts.interrupts.clone().unwrap();
         let mut sizes = vec![0; contract.harts.len()];
         for &hart in &contract.harts {
-            sizes[hart as usize] = contract
-                .irq_stack_allocation(hart, Some(if hart == 0 { 16192 } else { 1008 }))
-                .unwrap()
-                .bytes;
+            let bound = if hart == 0 { 16192 } else { 1008 };
+            let usable = oer_chips_family_facts::irq_stack_with_margin(bound, margin).unwrap();
+            sizes[hart as usize] = contract.irq_stack_allocation(hart, usable).unwrap().bytes;
         }
         let bytes = link(
             contract.harts.len() as u32,

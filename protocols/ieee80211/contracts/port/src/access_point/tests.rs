@@ -3,31 +3,34 @@ use super::*;
 /// The capabilities record of a backend of these tests.
 const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
     bands: crate::BandSet::GHZ2_4,
-    widths: crate::WidthSet::MHZ20,
+    formats: crate::FormatWidths {
+        non_ht: crate::WidthSet::MHZ20,
+        ht: crate::WidthSet::MHZ20,
+        he: crate::WidthSet::MHZ20,
+    },
     rates: crate::RateSupport {
-        dsss_cck: true,
-        ofdm: true,
+        dsss_cck: crate::Support::Supported,
+        ofdm: crate::Support::Supported,
         ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
-        he_max_bandwidth_mhz: 20,
-        he_dcm: false,
-        he_ldpc: false,
+
+        he_dcm: crate::Support::Unsupported,
+        he_ldpc: crate::Support::Unsupported,
         spatial_streams: 1,
     },
     services: crate::HardwareServices::FCS,
-    vifs: 2,
     tx_queues: 4,
     max_mpdu_length: 2304,
-    tx_power_ceiling_min_dbm: Some(0),
+    tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     individual_no_ack: crate::PhyFormatSet::NON_HT,
     station_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
     access_point_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
-    rx_block_ack_max_tid: 7,
+    rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
     rx_block_ack_max_window: 64,
     rx_amsdu_in_ampdu: true,
     edca_max_aifsn: 15,
     edca_max_cw_exponent: 10,
-    edca_max_txop_limit_units_32_us: u16::MAX,
+    edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
 };
 
 /// A backend that has sourced neither the beacon's Timestamp nor its TSF
@@ -83,4 +86,16 @@ fn only_the_declared_timestamp_rule_has_a_stamp() {
 #[test]
 fn a_beacon_contends_as_voice() {
     assert_eq!(BEACON_ACCESS_CATEGORY, WmmAccessCategory::Voice);
+}
+
+/// An access point's rule prints as its filter.
+#[test]
+fn an_access_points_receive_rule_prints_its_filter() {
+    let filter =
+        SupportedFilter::<Sourced, AccessPoint>::new(crate::ReceiveFilter::BSS_MEMBER).unwrap();
+    let rule = AccessPointReceive { filter };
+    assert_eq!(
+        std::format!("{rule:?}"),
+        std::format!("AccessPointReceive {{ filter: {filter:?} }}")
+    );
 }

@@ -1,0 +1,9 @@
+# SOURCE: what the MAC's stop, its reset and a buffer without its entry do
+# to a transmitted frame, measured by the MAC-reset probe's part two; raw
+# evidence is outside git.
+schema = 1
+
+[[sources]]
+id = "HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, probe esp32s31-mac-reset --features transmit, runs 11 to 17 (oer-notes tasks/155, 157, 158): a transmit buffer holding a bare MPDU, without the eight bytes before it and the four bytes of FCS room after it, ended at once with completion status 4, details 16 and 24, and nothing of it was on the air. With the eight bytes (the first word the MPDU's length with its FCS, the second zero) and the FCS room (6f0dac4a3), run 18's monitor saw 1 099 frames from the probe's address. Which field of a bare frame made the MAC refuse it is not established. Details: PR #1328, oer-notes research/tx-metadata-entry-2026-11-17.md."

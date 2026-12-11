@@ -14,20 +14,67 @@
 //! the application, the bootloader, the partition table and the OTA
 //! selection, at the offsets of the chip's [`FlashMap`]. A flash only writes
 //! a bundle's files (`ImageBundle::segments`).
-
+#![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::unwrap_in_result,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 
 mod around;
 pub mod build_log;
 pub mod cargo;
 pub mod compiler;
+pub mod console;
 mod critical_section;
 pub mod encode;
 pub mod esp_idf;
 pub mod exclusion;
 mod harts;
+mod hot;
 pub mod images;
 pub mod instrumentation;
+mod irq_stack;
 mod large_values;
 mod manifest;
 pub mod panic_budget;
@@ -51,7 +98,6 @@ use oer_tools_chip_profile::policy::StackPolicy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-pub use around::{BootFiles, around};
 use oer_tools_image_bundle::{CheckRecord, CheckResult, CheckedElf};
 pub use oer_tools_image_checks::{Check, CheckInput, CheckOutcome, Enforced, Gates};
 
@@ -109,24 +155,39 @@ impl Application {
 
 /// Build `spec`: the staged pipeline of its chip, with the instrumentation
 /// classes and the task-stack declaration its application makes.
-pub fn build(spec: &ImageSpec) -> Result<oer_tools_image_bundle::ImageBundle> {
-    let profile = profile(&spec.root, &spec.chip)?;
+pub fn build(
+    parent: oer_tools_os_process::Parent,
+    spec: &ImageSpec,
+) -> Result<oer_tools_image_bundle::ImageBundle> {
+    let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
     let instrumentation =
-        instrumentation::Instrumentation::declared(&spec.root, &spec.application)?;
-    let task_stack_proven = task_stack::declared_proven(&spec.root, &spec.application.package)?;
+        instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
+    let task_stack = task_stack::declared(parent, &spec.root, &spec.application.package)?;
     let critical_section_hart =
-        critical_section::declared(&spec.root, &spec.application.package, &profile)?;
-    let harts = harts::declared(&spec.root, &spec.application, &profile)?;
-    let panics = panic_budget::declared(&spec.root, &spec.application.package)?;
+        critical_section::declared(parent, &spec.root, &spec.application.package, &profile)?;
+    let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
+    let irq_stacks = irq_stack::declared(parent, &spec.root, &spec.application.package, &profile)?;
+    let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
+    let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
+    // The bundle's output is this build's alone; the host's file system
+    // holds it.
+    let lease = exclusion::lease(&spec.output)?;
     staged::build(
+        parent,
+        &oer_tools_os_durable::Host,
+        lease,
         spec,
         &profile,
-        &instrumentation,
-        task_stack_proven,
-        critical_section_hart,
-        &harts,
-        &panics,
-        staged::cargo,
+        staged::Declared {
+            instrumentation: &instrumentation,
+            task_stack,
+            critical_section_hart,
+            harts: &harts,
+            irq_stacks: &irq_stacks,
+            panics: &panics,
+            hot,
+        },
+        |input, bundle| staged::cargo(parent, input, bundle),
     )
 }
 
@@ -150,20 +211,29 @@ impl RuntimeCheck {
 /// image build's target, features and compiler configuration, without code
 /// generation, in its compile cache. Lints that need monomorphization
 /// (`large_assignments`) and the link-time gates still need [`build`].
-pub fn check(spec: &ImageSpec, check: RuntimeCheck) -> Result<()> {
+pub fn check(
+    parent: oer_tools_os_process::Parent,
+    spec: &ImageSpec,
+    check: RuntimeCheck,
+) -> Result<()> {
     // A type check makes no ELF: a requested check would pass unexamined.
     if spec.checks.is_some() {
         return Err("a runtime check builds no image; its gates need a build".into());
     }
-    let profile = profile(&spec.root, &spec.chip)?;
-    let harts = harts::declared(&spec.root, &spec.application, &profile)?;
-    let policy = StackPolicy::load(&spec.root.join(&spec.stack_policy))?.for_image(&harts)?;
+    let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
+    let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
+    let policy = StackPolicy::load(
+        &oer_tools_os_durable::Host,
+        &spec.root.join(&spec.stack_policy),
+    )?
+    .for_image(&harts)?;
     let instrumentation =
-        instrumentation::Instrumentation::declared(&spec.root, &spec.application)?;
+        instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
     let cache = compile_cache(&spec.root, &instrumentation);
     // The image linker the flags name is this checkout's.
-    let _cache = crate::compiler::lock_compile_cache(&cache)?;
+    let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
     let mut command = runtime_command(
+        parent,
         spec,
         &profile,
         check.subcommand(),
@@ -171,22 +241,27 @@ pub fn check(spec: &ImageSpec, check: RuntimeCheck) -> Result<()> {
         &instrumentation,
     )?;
     command.env("CARGO_TARGET_DIR", &cache);
-    cargo::ensure_fetched(&spec.root)?;
+    cargo::ensure_fetched(parent, &spec.root)?;
     // Through the shared runner, so a caller's output policy (xtask logs
     // child output by default) applies to the type check too.
-    oer_tools_os_process::run(&mut command).map_err(|error| {
+    oer_tools_os_process::run(parent, &mut command).map_err(|error| {
         format!(
             "the {} runtime {} failed: {error}",
             spec.application.package,
             check.subcommand()
         )
     })?;
+    cache_lock.release()?;
     Ok(())
 }
 
-/// The profile of `chip` at `root`, which must name its flash map.
-pub fn profile(root: &Path, chip: &str) -> Result<oer_tools_chip_profile::Profile> {
-    let profile = oer_tools_chip_profile::Profile::load(root, chip)?;
+/// The profile of `chip` at `root` in `fs`, which must name its flash map.
+pub fn profile(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    root: &Path,
+    chip: &str,
+) -> Result<oer_tools_chip_profile::Profile> {
+    let profile = oer_tools_chip_profile::Profile::load(fs, root, chip)?;
     if profile.facts.flash.is_none() {
         return Err(
             format!("chips/{chip}/facts/chip.toml names no [flash] map for its images").into(),
@@ -200,14 +275,15 @@ pub fn profile(root: &Path, chip: &str) -> Result<oer_tools_chip_profile::Profil
 /// application package for the chip's target with the firmware profile, its
 /// features alone, against the committed pins.
 fn runtime_command(
+    parent: oer_tools_os_process::Parent,
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
     subcommand: &str,
     policy: &StackPolicy,
     instrumentation: &instrumentation::Instrumentation,
-) -> Result<std::process::Command> {
+) -> Result<oer_tools_os_process::Program> {
     let application = &spec.application;
-    let mut command = cargo::command();
+    let mut command = cargo::command(parent);
     command
         .current_dir(&spec.root)
         .arg(subcommand)
@@ -237,6 +313,7 @@ fn runtime_command(
     }
     zeroed_inputs(&mut command, profile);
     crate::compiler::configure(
+        parent,
         &mut command,
         &crate::compiler::of_policy(
             policy,
@@ -253,7 +330,7 @@ fn runtime_command(
 /// Hand the image linker the chip's runtime layout of an image on the
 /// application entry, whose build script names no chip: the arguments a
 /// chip's layout crate prints for a probe or the bootstrap.
-fn runtime_link(command: &mut std::process::Command, spec: &ImageSpec) -> Result<()> {
+fn runtime_link(command: &mut oer_tools_os_process::Program, spec: &ImageSpec) -> Result<()> {
     let entry_feature = format!("oer/{}", spec.chip);
     if !spec.application.features.contains(&entry_feature) {
         return Ok(());
@@ -296,7 +373,7 @@ fn runtime_link(command: &mut std::process::Command, spec: &ImageSpec) -> Result
 /// Hand the image linker the input sections the chip's staged boot zeroes,
 /// which it refuses initialized bytes in.
 pub(crate) fn zeroed_inputs(
-    command: &mut std::process::Command,
+    command: &mut oer_tools_os_process::Program,
     profile: &oer_tools_chip_profile::Profile,
 ) {
     command.env(crate::compiler::ZEROED_INPUTS_ENV, profile.zeroed_inputs());
@@ -305,12 +382,6 @@ pub(crate) fn zeroed_inputs(
 /// The host's directory of the image build slots
 /// ([`crate::compiler::host_build_root`]).
 pub fn host_build_root() -> Result<PathBuf> {
-    // Unit tests build into the workspace's disposable target directory,
-    // never into the host's shared build root.
-    #[cfg(test)]
-    if std::env::var_os(crate::compiler::BUILD_ROOT_ENV).is_none_or(|root| root.is_empty()) {
-        return Ok(oer_tools_os_process::built_root().join("target/test-build-root"));
-    }
     crate::compiler::host_build_root()
 }
 
@@ -330,19 +401,79 @@ pub(crate) fn linker_cache(root: &Path) -> PathBuf {
 
 pub use crate::compiler::seed_build_cache;
 
-/// Copy `source` to `target` unless `target` already holds the same bytes, so
-/// that an unchanged file keeps the timestamp Cargo compares.
-fn replace_if_changed(source: &Path, target: &Path) -> Result<()> {
-    let bytes = std::fs::read(source)?;
-    if std::fs::read(target).is_ok_and(|existing| existing == bytes) {
+/// The output of `command`, a program that ends by itself, without
+/// interpreting its status: its standard input closed, both outputs read
+/// whole.
+pub(crate) fn output(
+    parent: oer_tools_os_process::Parent,
+    command: &mut oer_tools_os_process::Program,
+) -> Result<std::process::Output> {
+    use oer_tools_os_process::Stream;
+    command
+        .stdin(Stream::null())
+        .stdout(Stream::piped())
+        .stderr(Stream::piped());
+    oer_tools_os_process::owned::Child::spawn(parent, command)?
+        .wait_with_output_until(oer_tools_os_process::deadline::Deadline::never())
+}
+
+/// The mode of a new file of the compile cache: its owner's alone.
+const CACHE_FILE_MODE: u32 = 0o600;
+
+/// Copy `source` to `target` in `fs` unless `target` already holds the same
+/// bytes, so that an unchanged file keeps the timestamp Cargo compares. A
+/// changed one is written plainly, a new file at [`CACHE_FILE_MODE`]; one
+/// cut short differs from `source` and is written again by the next build.
+fn replace_if_changed(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    source: &Path,
+    target: &Path,
+) -> Result<()> {
+    let bytes = fs.read(source)?;
+    if fs.read(target).is_ok_and(|existing| existing == bytes) {
         return Ok(());
     }
-    let parent = target.parent().ok_or("target has no parent")?;
-    std::fs::create_dir_all(parent)?;
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::Write::write_all(&mut staged, &bytes)?;
-    staged.persist(target)?;
-    Ok(())
+    oer_tools_os_durable::write(fs, target, &bytes, CACHE_FILE_MODE)
+        .map_err(|error| format!("{}: {error}", target.display()).into())
+}
+
+/// What `path` itself names, without following a link: `None` when nothing
+/// is there (`ENOENT`, such as an entry removed since it was listed); any
+/// other error stays the error, as [`oer_tools_os_durable::FileSystem::kind`]
+/// answers for what a link names.
+pub(crate) fn entry_kind(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+) -> std::io::Result<Option<oer_tools_os_durable::Kind>> {
+    match fs.symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.kind)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Write `bytes` as the new file `path` in `fs`: a file of a build's
+/// emptied output, so one already there is refused.
+pub(crate) fn write_new(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    fs.create_new(path, oer_tools_os_durable::NEW_FILE_MODE)?
+        .write_all(bytes)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// Write `bytes` as the file `path` in `fs`, a plain write as
+/// `std::fs::write` makes: a new file, or the one already there emptied and
+/// written.
+pub(crate) fn write_over(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    oer_tools_os_durable::write(fs, path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 /// Copy the compiled `source` out of the compile cache, which a later build
@@ -364,10 +495,11 @@ mod tests;
 /// warnings beside it. A requested check without a result, or with one that
 /// does not pass, fails the build if it is enforced (a warning otherwise),
 /// after the results are written to
-/// [`files::CHECKS`](oer_tools_image_bundle::files::CHECKS) in its directory. An image
+/// [`files::CHECKS`](oer_tools_image_bundle::files::CHECKS) in its directory in `fs`. An image
 /// that declares its task stacks proven (`enforce_stack`) is also held to its
 /// stack check.
 pub(crate) fn apply_outcome(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     checks: &Gates,
     elf: CheckedElf,
     outcome: CheckOutcome,
@@ -411,9 +543,12 @@ pub(crate) fn apply_outcome(
     if failed.is_empty() {
         return Ok(());
     }
-    oer_tools_os_durable::atomic_json(
+    let mut checks = serde_json::to_vec_pretty(&bundle.checks)?;
+    checks.push(b'\n');
+    write_over(
+        fs,
         &bundle.path(oer_tools_image_bundle::files::CHECKS),
-        &bundle.checks,
+        &checks,
     )?;
     Err(format!("requested checks did not pass: {}", failed.join("; ")).into())
 }

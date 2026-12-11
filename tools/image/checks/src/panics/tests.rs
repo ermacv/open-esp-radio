@@ -329,14 +329,12 @@ fn the_pac_layer_is_budgeted_like_the_others() {
 
 #[test]
 fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
-    let (directory, policy) =
-        crate::stack::tests::policy_with("schema = 6\nmax_move_bytes = 4096\n", "");
+    let (fs, policy) = crate::stack::tests::policy_with("schema = 6\nmax_move_bytes = 4096\n", "");
+    let directory = Path::new(crate::stack::tests::POLICY_DIRECTORY);
     for (path, text) in oer_chips_family_facts::tracked::FILES {
-        let path = directory.path().join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        fs.put(&directory.join(path), text.as_bytes()).unwrap();
     }
-    let profile = oer_tools_chip_profile::Profile::load(directory.path(), "esp32s31").unwrap();
+    let profile = oer_tools_chip_profile::Profile::load(&fs, directory, "esp32s31").unwrap();
     let mut image = program();
     image.stack_sizes.insert(UNREACHED, 4097);
     let mut contract = Contract::default();
@@ -365,13 +363,16 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         sites,
         reached: BTreeSet::new(),
     }];
+    let clock = crate::stack::tests::clock();
     let input = crate::CheckInput {
-        root: directory.path(),
+        clock: &clock,
+        fs: &fs,
+        root: directory,
         profile: &profile,
         policy: &policy,
         elf: Path::new("unused.elf"),
         flat: None,
-        output: directory.path(),
+        output: directory,
         task_stack_proven: true,
         critical_section_hart: 0,
         stage_two_elf: None,
@@ -389,7 +390,10 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         } else {
             BOOTSTRAP_REPORT
         };
-        let text = std::fs::read_to_string(directory.path().join(name)).unwrap();
+        let text = String::from_utf8(
+            oer_tools_os_durable::FileSystem::read(&fs, &directory.join(name)).unwrap(),
+        )
+        .unwrap();
         for layer in Layer::ALL {
             assert!(text.contains(&format!("{layer}\t1\t0")), "{text}");
         }

@@ -1,0 +1,454 @@
+extern crate std;
+
+use oer_protocols_hil_protocol::{MAX_POSTCARD_BYTES, Service};
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+use super::*;
+
+fn encoded_length(message: &impl Serialize) -> usize {
+    let mut buffer = [0_u8; 2 * MAX_POSTCARD_BYTES];
+    postcard::to_slice(message, &mut buffer)
+        .expect("a test message fits twice the frame")
+        .len()
+}
+
+#[test]
+fn the_largest_answer_of_each_endpoint_fits_one_frame() {
+    let reading = Reading {
+        item: Item::WifiSharedIndexDc,
+        index: u8::MAX,
+        value: Value::Signed(i32::MIN),
+    };
+    let page = SnapshotPage::Readings {
+        page: u8::MAX,
+        pages: u8::MAX,
+        readings: core::iter::repeat_n(reading, PAGE_READINGS).collect(),
+    };
+    let counters = Counters::Counted {
+        mac: MacCounters {
+            mpdu: u16::MAX,
+            fcs_error: u16::MAX,
+            abort: u16::MAX,
+            abort_fcs_pass: u16::MAX,
+            power_drop_error: u16::MAX,
+            signal_field: u16::MAX,
+            end: u16::MAX,
+            data_success: u16::MAX,
+            other_unicast: u16::MAX,
+            buffer_full: u16::MAX,
+            fifo_overflow: u16::MAX,
+            last_unmatched_error: u16::MAX,
+            ack_interrupt: u16::MAX,
+        },
+        decode: DecodeCounters {
+            brx_agc: u16::MAX,
+            brx: u16::MAX,
+            nrx: u16::MAX,
+            nrx_abort: u16::MAX,
+            nrx_agc_exit: u16::MAX,
+            nrx_baseband_off: u16::MAX,
+            nrx_fdm_watchdog: u16::MAX,
+            nrx_restart: u16::MAX,
+            nrx_service: u16::MAX,
+            nrx_tx_over: u16::MAX,
+            nrx_unsupported: u16::MAX,
+        },
+        hang: HangCounters {
+            rx: u8::MAX,
+            tx: u8::MAX,
+            rx_tx_hang: u32::MAX,
+            rx_tx_panic: u32::MAX,
+        },
+        ring: Some(RingState {
+            standing: Standing {
+                last: Some(u8::MAX),
+                next: NextAt::Ring(u8::MAX),
+                tail: u8::MAX,
+                tail_word: TailWord::Completed,
+                cursor: Cursor::Moved,
+            },
+            controls: core::iter::repeat_n(u32::MAX, RING_DESCRIPTORS).collect(),
+            seats: core::iter::repeat_n(Seat::Done { length: u16::MAX }, RING_DESCRIPTORS)
+                .collect(),
+        }),
+    };
+    let ends = CaseEnds {
+        tag: u32::MAX,
+        acknowledged: [u32::MAX; BEFORE],
+        timeouts: [u32::MAX; BEFORE],
+        other: u32::MAX,
+    };
+    let sent = Sent::Sent {
+        cases: core::iter::repeat_n(ends, CASES).collect(),
+        micros: u32::MAX,
+    };
+    let counts = Counts {
+        sender: u32::MAX,
+        singles: u32::MAX,
+        chains: u32::MAX,
+        mismatched: u32::MAX,
+        lengths: u32::MAX,
+        foreign: u32::MAX,
+        group: u32::MAX,
+        indications: u32::MAX,
+        patterns: u32::MAX,
+        pattern_written: u32::MAX,
+        interrupts: Interrupts {
+            entries: u32::MAX,
+            with_receive: u32::MAX,
+            auxiliary_alone: u32::MAX,
+            auxiliary_to_receive: Spans {
+                count: u32::MAX,
+                shortest: Some(u32::MAX),
+                longest: u32::MAX,
+            },
+            longest_cycles: u32::MAX,
+            tx_complete: u32::MAX,
+            tx_queue_collision: u32::MAX,
+            rx_success: u32::MAX,
+            tx_timeout: u32::MAX,
+            auxiliary: u32::MAX,
+            unhandled: u32::MAX,
+            fatal: u32::MAX,
+            fatal_word_not_kept: u32::MAX,
+            fatal_word: Some(u32::MAX),
+        },
+        keeper: KeeperTimes {
+            serving: u32::MAX,
+            units: u32::MAX,
+            serving_cycles: u32::MAX,
+            exchange: Longest {
+                poll: u32::MAX,
+                service: u32::MAX,
+            },
+            join: Longest {
+                poll: u32::MAX,
+                service: u32::MAX,
+            },
+            empty: u32::MAX,
+            empty_cycles: u32::MAX,
+            empty_longest: u32::MAX,
+            wait_longest: u32::MAX,
+            gaps: u32::MAX,
+            gap_shortest: Some(u32::MAX),
+            gap_longest: u32::MAX,
+            least_spares: Some(u32::MAX),
+        },
+        rates: Rates {
+            ofdm_6m: u32::MAX,
+            ofdm_54m: u32::MAX,
+            other: u32::MAX,
+        },
+    };
+    let chain = ChainCase {
+        tag: u32::MAX,
+        chains: u32::MAX,
+        mismatched: u32::MAX,
+    };
+    let foreign = ForeignUnit {
+        transmitter: Some([u8::MAX; 6]),
+        length: u32::MAX,
+        kind: UnitKind::Joined,
+    };
+    let windowed = Windowed::Counted {
+        counts,
+        spares: u8::MAX,
+        chains: core::iter::repeat_n(chain, CASES).collect(),
+        foreign: core::iter::repeat_n(foreign, FOREIGN).collect(),
+    };
+    let keeper = KeeperRecord {
+        entries: u32::MAX,
+        rebound: u32::MAX,
+        joined: u32::MAX,
+        longer: u32::MAX,
+        no_spare: u32::MAX,
+        no_place: u32::MAX,
+        down_full: u32::MAX,
+        blocked: u32::MAX,
+        anomaly: Some(AnomalySeen::Length {
+            word: Some(u32::MAX),
+        }),
+    };
+    let record = PhyRecord {
+        count: u16::MAX,
+        last: Some(ExhaustedWait {
+            site: WaitSite::CloseTemperature,
+            transaction: Transaction::TemperatureDac,
+        }),
+    };
+    let turned = Turned::Turned {
+        before: counts,
+        after: counts,
+        handles: u8::MAX,
+        stop_micros: u32::MAX,
+        keeper,
+        rf: TurnedRf::ClosedAndWoken {
+            close_micros: u32::MAX,
+            wake_micros: u32::MAX,
+        },
+        start_micros: u32::MAX,
+        channel_micros: u32::MAX,
+        temperature_dac: Some(u8::MAX),
+        record,
+    };
+    let tracked = Turned::Turned {
+        before: counts,
+        after: counts,
+        handles: u8::MAX,
+        stop_micros: u32::MAX,
+        keeper,
+        rf: TurnedRf::Tracked {
+            close_micros: u32::MAX,
+            wake_micros: u32::MAX,
+            track_micros: u32::MAX,
+            conversions: Conversions {
+                ready: u32::MAX,
+                not_ready: u32::MAX,
+                earliest_micros: u32::MAX,
+                latest_micros: u32::MAX,
+                most_observations: u16::MAX,
+            },
+        },
+        start_micros: u32::MAX,
+        channel_micros: u32::MAX,
+        temperature_dac: Some(u8::MAX),
+        record,
+    };
+    let wait = Wait {
+        count: u32::MAX,
+        asked_micros: u32::MAX,
+        taken_micros: u32::MAX,
+    };
+    let poll = ReadinessPoll {
+        count: u32::MAX,
+        reads: u32::MAX,
+        ready: u32::MAX,
+        taken_micros: u32::MAX,
+        most_reads: u32::MAX,
+        longest_micros: u32::MAX,
+    };
+    let up = BroughtUp::Up {
+        station: [u8::MAX; 6],
+        ap: [u8::MAX; 6],
+        register_micros: u32::MAX,
+        register_polls: u32::MAX,
+        channel_micros: u32::MAX,
+        temperature_dac: Some(u8::MAX),
+        record,
+    };
+    let waits = Waits {
+        settle_spun: wait,
+        settle_timed: wait,
+        completion: wait,
+        bus_busy: wait,
+        engine_retry: wait,
+        yields: wait,
+        polls: ReadinessPolls {
+            dc_iq_readiness: poll,
+            tone_sar_ready: poll,
+            pwdet_ready: poll,
+            tx_dc_ready: poll,
+            frequency_ready: poll,
+            rfpll_lock: poll,
+            bus_command: poll,
+            pbus_force_test: poll,
+            sdm_stable: poll,
+            charge_pump_lock: poll,
+        },
+    };
+    let hang = HangCounters {
+        rx: u8::MAX,
+        tx: u8::MAX,
+        rx_tx_hang: u32::MAX,
+        rx_tx_panic: u32::MAX,
+    };
+    let failed = Sent::Failed(RoundFailure {
+        failure: Failure {
+            phase: u32::MAX,
+            index: u32::MAX,
+        },
+        round: u32::MAX,
+        tag: u32::MAX,
+        micros: u32::MAX,
+        bound_millis: u32::MAX,
+        queue: QueueState {
+            ownership: QueueOwnership::Published,
+            raised: [
+                QueueEvent::Completion,
+                QueueEvent::Timeout,
+                QueueEvent::Collision,
+            ]
+            .into_iter()
+            .collect(),
+            active_state: u8::MAX,
+            hang,
+        },
+    });
+    for (name, length) in [
+        ("snapshot page", encoded_length(&page)),
+        ("counters", encoded_length(&counters)),
+        ("sent", encoded_length(&sent)),
+        ("failed rounds", encoded_length(&failed)),
+        ("windowed", encoded_length(&windowed)),
+        ("turned", encoded_length(&turned)),
+        ("tracked", encoded_length(&tracked)),
+        ("brought up", encoded_length(&up)),
+        ("registration waits", encoded_length(&waits)),
+        (
+            "level waited",
+            encoded_length(&LevelWaited::Waited {
+                waits: core::iter::repeat_n(
+                    WaitSample {
+                        systimer_micros: u32::MAX,
+                        cycles: u32::MAX,
+                        alarm_to_poll_cycles: u32::MAX,
+                        alarms: u32::MAX,
+                    },
+                    LEVEL_WAITS,
+                )
+                .collect(),
+                cycles_per_micro: u32::MAX,
+                idle: Some(IdleSpan {
+                    wakes: u32::MAX,
+                    micros: u32::MAX,
+                }),
+            }),
+        ),
+        (
+            "level restarted",
+            encoded_length(&LevelRestarted::Restarted {
+                late_polls: u32::MAX,
+                start_polls: u32::MAX,
+            }),
+        ),
+        (
+            "taken down",
+            encoded_length(&TakenDown::Down {
+                record: Some(TakeDownRecord {
+                    close_control: Written::Missed,
+                    bluetooth_restore: Written::NotNeeded,
+                }),
+                cycles: u32::MAX,
+                polls: u32::MAX,
+                finished: true,
+                keeper,
+            }),
+        ),
+        (
+            "stopped",
+            encoded_length(&Stopped::Stopped {
+                micros: u32::MAX,
+                keeper: Some(keeper),
+            }),
+        ),
+        (
+            "restore-table",
+            encoded_length(&RestoreTable::Table {
+                points: core::iter::repeat_n(
+                    RestorePoint {
+                        at: RestoreAt::Tracked { common: true },
+                        start: u8::MAX,
+                        read: FieldsRead::Read {
+                            bus: BusForRead::Opened,
+                            fields: RestoreFieldValues {
+                                rx_dco_control: u8::MAX,
+                                pwdet_table_low: u8::MAX,
+                                pwdet_calibration: u8::MAX,
+                                tone: ToneControl {
+                                    selector_high: u8::MAX,
+                                    bits_8_9: u8::MAX,
+                                    negated_step_or_attenuation: u8::MAX,
+                                    tone: ToneArm::Armed,
+                                    bits_19_21: u8::MAX,
+                                    bits_22_23: u8::MAX,
+                                    txiq_polarity_image: u8::MAX,
+                                    bits_28_31: u8::MAX,
+                                },
+                            },
+                        },
+                    },
+                    RESTORE_POINTS,
+                )
+                .collect(),
+                not_kept: u8::MAX,
+            }),
+        ),
+        (
+            "bursted",
+            encoded_length(&Bursted::Sent {
+                ended: u16::MAX,
+                acknowledged: u16::MAX,
+            }),
+        ),
+    ] {
+        assert!(
+            length <= MAX_POSTCARD_BYTES,
+            "{name}: {length} bytes, past the frame's {MAX_POSTCARD_BYTES}"
+        );
+    }
+}
+
+#[test]
+fn every_request_fits_one_frame() {
+    for length in [
+        encoded_length(&SnapshotCold { page: u8::MAX }),
+        encoded_length(&SnapshotUp { page: u8::MAX }),
+        encoded_length(&Round { rounds: u32::MAX }),
+        encoded_length(&Single { length: u16::MAX }),
+        encoded_length(&Expect { sender: [0xff; 6] }),
+        encoded_length(&Target {
+            receiver: [0xff; 6],
+        }),
+        encoded_length(&Window {
+            millis: u32::MAX,
+            record: Record::Chains,
+        }),
+        encoded_length(&Stall { millis: u32::MAX }),
+        encoded_length(&Turn {
+            millis: u32::MAX,
+            kind: TurnKind::CloseAndWake,
+        }),
+        encoded_length(&HandOver),
+        encoded_length(&RestoreFields),
+        encoded_length(&LevelWait {
+            micros: u32::MAX,
+            count: u8::MAX,
+            withdraw: Withdraw::Dropped,
+        }),
+        encoded_length(&TakeDown {
+            kind: TakeDownKind::LetGoRegistration { polls: u32::MAX },
+        }),
+        encoded_length(&LevelRestart {
+            disabled: DisabledPend::With,
+        }),
+        encoded_length(&WarmReset {
+            kind: WarmResetKind::Watchdog,
+        }),
+        encoded_length(&Burst {
+            to: To::Receiver { length: u16::MAX },
+            frames: u16::MAX,
+            gap_micros: u32::MAX,
+            rate: Rate::Ofdm6M,
+        }),
+    ] {
+        assert!(length <= MAX_POSTCARD_BYTES, "{length} bytes");
+    }
+}
+
+#[test]
+fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
+    let sender: BTreeSet<_> = SenderRequest::KEYS.iter().copied().collect();
+    let receiver: BTreeSet<_> = ReceiverRequest::KEYS.iter().copied().collect();
+    let shared: BTreeSet<_> = sender.intersection(&receiver).copied().collect();
+    // Seven endpoints (two snapshots, the bring-up, the registration's
+    // waits, the counters, the stop, the level's restart) and their six
+    // answers: the two snapshots share their page.
+    assert_eq!(shared.len(), 13);
+    // Each side's own: the sender four endpoints and four answers, the
+    // receiver nine and eight (the hand-over's, the take-down's, the warm
+    // reset's and the restore fields' among them; the power words answer
+    // with the page).
+    assert_eq!(sender.len(), 13 + 8);
+    assert_eq!(receiver.len(), 13 + 19);
+}

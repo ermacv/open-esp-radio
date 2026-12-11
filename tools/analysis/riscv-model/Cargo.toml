@@ -9,13 +9,13 @@ publish = false
 description = "Identities, errors, run control, working memory and the function decoding and lifting contracts of the RV32 program model"
 
 [dependencies]
-hex = "=0.4.3"
-serde = { version = "=1.0.229", features = ["derive", "rc"] }
-sha2 = "=0.10.9"
-thiserror = "=2.0.19"
+hex = { workspace = true }
+serde = { workspace = true, features = ["derive", "rc"] }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
-serde_json = "=1.0.151"
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

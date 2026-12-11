@@ -8,10 +8,16 @@ repository.workspace = true
 description = "Portable IEEE 802.11 lower-MAC radio port: one hardware transmission attempt, receive events and controls"
 readme = "README.md"
 
+[features]
+# Rights made without a mint, for the tests of the cores that hold them.
+test-support = []
+
 [dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-wire = { path = "../../../../portable/wire" }
 heapless = "0.9.3"
 oer-protocols-ieee80211-wire = { path = "../../wire" }
+oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-security = { path = "../security" }
 oer-protocols-radio-coex = { path = "../../../radio/coex" }
 oer-protocols-radio-port = { path = "../../../radio/port" }
@@ -21,8 +27,6 @@ oer-portable-time = { path = "../../../../portable/time" }
 [dev-dependencies]
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
-# The crate's own tests exercise the generic radio-port conformance rules.
-oer-protocols-radio-port = { path = "../../../radio/port", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 
 [lints]

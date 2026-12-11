@@ -18,16 +18,20 @@
 //! it goes out.
 
 use oer_portable_time::{Duration, Instant};
+use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind, IndividualAddress};
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, RsnInterface, frames::RsnTxFrame,
 };
+use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_core_upper_mac::{
     ccmp::{CcmpRxReplayEpoch, InstalledCcmpTxKey},
     receive::{AdmittedData, Integrity, RxDropReason},
 };
+use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
 use oer_protocols_ieee80211_wire::{
-    address::{AddressFlags, Bssid, IndividualAddress},
+    address::Bssid,
     ap::{
         ApAssociationResponseError, ApDataFrame, ApDataFrameError, ApManagementRequest,
         ApProtectedDataPrefix, parse_ap_management_request, probe, profile::Advertisement,
@@ -59,18 +63,9 @@ use crate::service::{
 pub const AP_EAPOL_CAPACITY: usize =
     oer_protocols_ieee80211_core_security_rsn::frames::RSN_TX_EAPOL_CAPACITY;
 
-/// The EtherType of EAPOL (IEEE Std 802.1X-2020, 11.1.4).
-pub const EAPOL_ETHER_TYPE: u16 = 0x888e;
-
 /// How long the access point answers no further Probe Request after one:
 /// one response per interval, whatever its sender. The archive's policy.
 pub const PROBE_RESPONSE_INTERVAL: Duration = Duration::from_millis(10);
-
-/// The reason code of the access point's own teardown of a peer: the AP
-/// leaves, or ends an inactive or failed association (IEEE Std
-/// 802.11-2020, Table 9-49, 3: "deauthenticated because sending STA is
-/// leaving (or has left) the BSS").
-pub const AP_LEAVING_REASON: u16 = 3;
 
 /// Why the engine could not take an input or write a frame. Nothing of the
 /// peer table changed unless the variant says so.
@@ -169,7 +164,7 @@ pub struct ApMsdu<'f> {
     /// Its source: the peer.
     pub source: [u8; 6],
     /// The EtherType of its LLC/SNAP header.
-    pub ether_type: u16,
+    pub ether_type: EtherType,
     /// Its payload, in the received frame.
     pub payload: &'f [u8],
 }
@@ -178,8 +173,8 @@ impl<'f> ApMsdu<'f> {
     /// The MSDU's fields, as the network takes them.
     pub const fn parts(&self) -> MsduParts<'f> {
         MsduParts {
-            destination: self.destination,
-            source: self.source,
+            destination: Eui48::new(self.destination),
+            source: Eui48::new(self.source),
             ether_type: self.ether_type,
             payload: self.payload,
         }
@@ -219,15 +214,13 @@ pub enum ApReceived<'f> {
 
 /// What an EAPOL-Key frame moved the handshake to.
 #[derive(Debug)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "the next message moves once, by value, to its transmission"
 )]
 pub enum ApEapol {
     /// Nothing to do: a stale, duplicate or refused frame.
     Nothing,
-    /// Send the next message.
-    Transmit(ApEapolTransmit<AP_EAPOL_CAPACITY>),
     /// Message 2 is verified and derived a new PTK: install the peer's
     /// pairwise key ([`ApEngine::pairwise_key`]) with its controlled port
     /// closed, tell the engine on the key's terminal
@@ -440,21 +433,24 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         now: Instant,
     ) -> ApReceived<'f> {
         let peer = header.transmitter();
-        let Some(status) = self.service.peer_status(peer) else {
+        let Some(status) = self.service.peer_status(peer.octets()) else {
             return ApReceived::Nothing;
         };
-        let Some(bssid) = IndividualAddress::new(self.address()).and_then(Bssid::new) else {
+        let Some(bssid) = IndividualAddress::new(Eui48::new(self.address())).and_then(Bssid::new)
+        else {
             return ApReceived::Nothing;
         };
         let replay = self
             .replay
             .iter_mut()
             .flatten()
-            .find(|replay| replay.peer == peer)
+            .find(|replay| Eui48::new(replay.peer) == peer)
             .map(|replay| &mut replay.replay);
         let admitted = match AdmittedData::admit_uplink(header, bssid, peer, integrity, replay) {
             Ok(admitted) => admitted,
-            Err(RxDropReason::Replay | RxDropReason::Integrity | _) => return ApReceived::Nothing,
+            Err(RxDropReason::Replay | RxDropReason::Integrity | _) => {
+                return ApReceived::Nothing;
+            }
         };
         let Ok(mut msdus) = admitted.msdus() else {
             return ApReceived::Nothing;
@@ -469,19 +465,19 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
             return ApReceived::Nothing;
         };
         match status.phase {
-            ApPeerPhase::Securing if ether_type == EAPOL_ETHER_TYPE => ApReceived::Eapol {
-                peer,
+            ApPeerPhase::Securing if ether_type == EtherType::EAPOL => ApReceived::Eapol {
+                peer: peer.octets(),
                 body: payload,
             },
             ApPeerPhase::Authorized if admitted.protected() || !self.protects() => {
-                let _ = self.service.observe_activity(peer, now);
-                if ether_type == EAPOL_ETHER_TYPE {
+                let _ = self.service.observe_activity(peer.octets(), now);
+                if ether_type == EtherType::EAPOL {
                     // A rekey is not served; the frame changes nothing.
                     return ApReceived::Nothing;
                 }
                 ApReceived::Msdu(ApMsdu {
-                    destination,
-                    source,
+                    destination: destination.octets(),
+                    source: source.octets(),
                     ether_type,
                     payload,
                 })
@@ -505,7 +501,8 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         replay_counter: u64,
         output: &mut [u8],
     ) -> Result<ApReceived<'f>, ApEngineError> {
-        let Some(request) = parse_ap_management_request(&self.advertisement, frame, self.address())
+        let Some(request) =
+            parse_ap_management_request(&self.advertisement, frame, Eui48::new(self.address()))
         else {
             return Ok(ApReceived::Nothing);
         };
@@ -529,38 +526,51 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
                     .map_err(|_| ApEngineError::Probe)?;
                 // The Timestamp of a probe response is the TSF at its
                 // preparation, as the beacon's.
-                let tsf = self.tsf(now).map_or(0, Instant::as_micros);
+                let tsf = oer_protocols_ieee80211_wire::tsf::TsfInstant::from_micros(
+                    self.tsf(now).map_or(0, Instant::as_micros),
+                );
                 let len = probe::write_response(advertisement, peer, sequence, tsf, output)
                     .map_err(|_| ApEngineError::Probe)?;
                 self.probe_after = Some(now.saturating_add(PROBE_RESPONSE_INTERVAL));
                 Ok(ApReceived::Respond {
                     frame: ApFrame {
                         len,
-                        kind: ApFrameKind::Management { peer },
+                        kind: ApFrameKind::Management {
+                            peer: peer.octets(),
+                        },
                     },
                     after: ApAfter::Nothing,
                 })
             }
             ApManagementRequest::OpenAuthentication { peer } => {
-                let status = match self.service.peer_status(peer) {
+                let status = match self.service.peer_status(peer.octets()) {
                     // A retried request whose response was lost: the same
                     // success again, the peer's state kept.
-                    Some(status) if retry && status.phase != ApPeerPhase::Authenticated => 0,
+                    Some(status) if retry && status.phase != ApPeerPhase::Authenticated => {
+                        StatusCode::SUCCESS
+                    }
                     Some(_) => {
                         // A new authentication ends the peer's earlier
                         // association: its key comes off first.
-                        self.forget_replay(peer);
-                        self.authenticate(peer, now)?
+                        self.forget_replay(peer.octets());
+                        self.authenticate(peer.octets(), now)?
                     }
-                    None => self.authenticate(peer, now)?,
+                    None => self.authenticate(peer.octets(), now)?,
                 };
                 let sequence = self.service.next_management_sequence();
-                let len =
-                    write_open_authentication_response(output, address, peer, status, sequence)?;
+                let len = write_open_authentication_response(
+                    output,
+                    Eui48::new(address),
+                    peer,
+                    status,
+                    sequence,
+                )?;
                 Ok(ApReceived::Respond {
                     frame: ApFrame {
                         len,
-                        kind: ApFrameKind::Management { peer },
+                        kind: ApFrameKind::Management {
+                            peer: peer.octets(),
+                        },
                     },
                     after: ApAfter::Nothing,
                 })
@@ -570,10 +580,10 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
                 security,
                 maximum_legacy_rate_500kbps,
                 ht_capabilities,
-                qos_supported,
-                short_preamble,
+                qos,
+                preamble,
             } => {
-                let Some(status) = self.service.peer_status(peer) else {
+                let Some(status) = self.service.peer_status(peer.octets()) else {
                     return Ok(ApReceived::Nothing);
                 };
                 let (status_code, association_id, after) = if self
@@ -585,22 +595,26 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
                 {
                     // A repeated request whose response was lost: the same
                     // success again, no second Message 1.
-                    (0, status.association_id, ApAfter::Nothing)
+                    (
+                        StatusCode::SUCCESS,
+                        Some(status.association_id),
+                        ApAfter::Nothing,
+                    )
                 } else if status.phase != ApPeerPhase::Authenticated {
                     return Ok(ApReceived::Nothing);
                 } else {
                     let capabilities = ApAssociationCapabilities {
                         maximum_legacy_rate_500kbps,
-                        short_preamble,
+                        preamble,
                         ht: ht_capabilities,
-                        qos_supported,
+                        qos,
                     };
                     let action = if self.protects() {
                         let Some(nonce) = nonce else {
                             return Ok(ApReceived::Nothing);
                         };
                         self.service.associate_rsn(
-                            peer,
+                            peer.octets(),
                             security,
                             capabilities,
                             nonce,
@@ -609,7 +623,7 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
                         )?
                     } else {
                         self.service
-                            .associate_open(peer, security, capabilities, now)?
+                            .associate_open(peer.octets(), security, capabilities, now)?
                     };
                     let ApMlmeAction::AssociationResponse {
                         status,
@@ -620,19 +634,19 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
                         return Ok(ApReceived::Nothing);
                     };
                     let after = match association_id {
-                        Some(_) if self.protects() => ApAfter::BeginWpa2 { peer },
+                        Some(_) if self.protects() => ApAfter::BeginWpa2 {
+                            peer: peer.octets(),
+                        },
                         _ => ApAfter::Nothing,
                     };
-                    (status, association_id.unwrap_or(0), after)
+                    (status, association_id, after)
                 };
                 let sequence = self.service.next_management_sequence();
-                let protection = self
-                    .service
-                    .bss_protection(self.channel.bandwidth_mhz() == 40);
+                let protection = self.service.bss_protection(self.channel.width());
                 let len = write_ht_association_response_frame_for_security(
                     &self.advertisement,
                     output,
-                    address,
+                    Eui48::new(address),
                     peer,
                     status_code,
                     association_id,
@@ -645,23 +659,27 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
                 Ok(ApReceived::Respond {
                     frame: ApFrame {
                         len,
-                        kind: ApFrameKind::Management { peer },
+                        kind: ApFrameKind::Management {
+                            peer: peer.octets(),
+                        },
                     },
                     after,
                 })
             }
             ApManagementRequest::Disassociation { peer, .. }
             | ApManagementRequest::Deauthentication { peer, .. } => {
-                let Some(status) = self.service.peer_status(peer) else {
+                let Some(status) = self.service.peer_status(peer.octets()) else {
                     return Ok(ApReceived::Nothing);
                 };
                 // The AP's own teardown of the peer is in flight: it ends it.
                 if status.phase == ApPeerPhase::Closing {
                     return Ok(ApReceived::Nothing);
                 }
-                self.forget_replay(peer);
-                self.service.remove_peer(peer)?;
-                Ok(ApReceived::PeerLeft { peer })
+                self.forget_replay(peer.octets());
+                self.service.remove_peer(peer.octets())?;
+                Ok(ApReceived::PeerLeft {
+                    peer: peer.octets(),
+                })
             }
             // No SAE, no Block Ack agreement and no management protection
             // is offered: these requests change nothing.
@@ -672,7 +690,7 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
     }
 
     /// Authenticate `peer` by Open System: the status its slot allows.
-    fn authenticate(&mut self, peer: [u8; 6], now: Instant) -> Result<u16, ApEngineError> {
+    fn authenticate(&mut self, peer: [u8; 6], now: Instant) -> Result<StatusCode, ApEngineError> {
         match self.service.authenticate_open(peer, now)? {
             ApMlmeAction::AuthenticationResponse { status, .. } => Ok(status),
             _ => Err(ApEngineError::Service(ApServiceError::WrongPeerPhase)),
@@ -714,39 +732,25 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         body: &[u8],
         group_key: &InstalledCcmpTxKey<K>,
     ) -> Result<ApEapol, ApEngineError> {
-        let Ok(frame) =
-            OwnedEapolFrame::<AP_EAPOL_CAPACITY>::try_copy(RsnInterface::AccessPoint, peer, body)
-        else {
+        let Ok(frame) = OwnedEapolFrame::<AP_EAPOL_CAPACITY>::try_copy(
+            RsnInterface::AccessPoint,
+            Eui48::new(peer),
+            body,
+        ) else {
             return Ok(ApEapol::Nothing);
         };
-        let before = self.temporal_key(peer);
         Ok(match self.service.on_eapol(peer, frame, group_key)? {
             ApWpa2Progress::None => ApEapol::Nothing,
-            // A Message 3 for a PTK the peer had not derived before: a
-            // retried Message 3 or a repeated Message 2 of the same PTK
-            // installs nothing again.
-            ApWpa2Progress::Transmit(transmit)
-                if self
-                    .temporal_key(peer)
-                    .is_some_and(|key| Some(key) != before) =>
-            {
-                ApEapol::Install {
-                    peer,
-                    message3: transmit,
-                }
-            }
-            ApWpa2Progress::Transmit(transmit) => ApEapol::Transmit(transmit),
+            // The one message an EAPOL-Key frame answers is Message 3, to a
+            // Message 2 that derived a PTK the handshake did not hold: the
+            // authenticator builds it only while it awaits Message 2, which
+            // holds no PTK. A repeated Message 2 and Message 3's retry
+            // install nothing again: the first answers nothing, the second
+            // comes from the retry timer.
+            ApWpa2Progress::Transmit(message3) => ApEapol::Install { peer, message3 },
             ApWpa2Progress::AuthorizePeer => ApEapol::Authorize { peer },
             ApWpa2Progress::DeauthenticatePeer => ApEapol::Deauthenticate { peer },
         })
-    }
-
-    /// The temporal key `peer`'s handshake derived, if any.
-    fn temporal_key(&self, peer: [u8; 6]) -> Option<[u8; 16]> {
-        self.service
-            .pending_ptk(peer)
-            .ok()
-            .map(|ptk| *ptk.temporal_key())
     }
 
     /// `peer`'s pairwise key is installed: a new receive replay owner reads
@@ -786,18 +790,16 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         ApEngineError,
     > {
         let ptk = self.service.pending_ptk(peer)?;
-        let address = IndividualAddress::new(peer).ok_or(ApServiceError::UnknownPeer)?;
-        Ok((
-            oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(ptk.temporal_key()),
-            address,
-        ))
+        let address =
+            IndividualAddress::new(Eui48::new(peer)).ok_or(ApServiceError::UnknownPeer)?;
+        Ok((ptk.install_key(), address))
     }
 
     /// Whether the network takes `msdu`: addressed to the access point or
     /// to a group. An MSDU of one peer for another is not relayed.
     pub fn delivers(&self, msdu: &ApMsdu<'_>) -> bool {
-        let [first, ..] = msdu.destination;
-        msdu.destination == self.address() || AddressFlags::from_bytes([first]).group()
+        msdu.destination == self.address()
+            || matches!(Eui48::new(msdu.destination).kind(), Eui48Kind::Group(_))
     }
 
     /// Open the controlled port of `peer`, whose pairwise key is installed
@@ -827,11 +829,10 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
     pub fn eapol_sent(
         &mut self,
         context: crate::service::ApEapolTxContext,
-        acknowledged: bool,
+        outcome: MpduOutcome,
         now: Instant,
     ) -> Result<(), ApEngineError> {
-        self.service
-            .observe_wpa2_transmit(context, acknowledged, now)?;
+        self.service.observe_wpa2_transmit(context, outcome, now)?;
         Ok(())
     }
 
@@ -846,13 +847,13 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         frame: &RsnTxFrame<AP_EAPOL_CAPACITY>,
         output: &mut [u8],
     ) -> Result<ApFrame, ApEngineError> {
-        let peer = *frame.peer();
+        let peer = frame.peer().octets();
         let sequence = self.service.next_data_sequence();
         let len = ApDataFrame {
-            access_point: self.address(),
-            destination: peer,
+            access_point: Eui48::new(self.address()),
+            destination: Eui48::new(peer),
             sequence_number: sequence,
-            ether_type: EAPOL_ETHER_TYPE,
+            ether_type: EtherType::EAPOL,
             payload: frame.as_bytes(),
         }
         .encode(output)?;
@@ -934,10 +935,10 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         let sequence = self.service.next_management_sequence();
         let len = write_ap_peer_disconnect(
             output,
-            self.address(),
-            peer,
+            Eui48::new(self.address()),
+            Eui48::new(peer),
             kind,
-            AP_LEAVING_REASON,
+            ReasonCode::DEAUTH_LEAVING,
             sequence,
         )?;
         Ok(ApFrame {
@@ -969,7 +970,7 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         destination: [u8; 6],
         priority: WmmUserPriority,
     ) -> Option<(Option<ApAssociationIdentity>, WmmUserPriority)> {
-        if AddressFlags::from_bytes([destination[0]]).group() {
+        if matches!(Eui48::new(destination).kind(), Eui48Kind::Group(_)) {
             return Some((None, WmmUserPriority::UP0));
         }
         let binding = self.service.bind_peer(destination)?;
@@ -977,7 +978,7 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         if status.phase != ApPeerPhase::Authorized {
             return None;
         }
-        let tid = if status.qos_supported {
+        let tid = if status.qos == PeerQos::Qos {
             priority
         } else {
             WmmUserPriority::UP0
@@ -1006,12 +1007,12 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         &self,
         destination: [u8; 6],
         source: [u8; 6],
-        ether_type: u16,
+        ether_type: EtherType,
         tid: WmmUserPriority,
     ) -> Result<Option<ApMsduPlan>, ApEngineError> {
-        let group = AddressFlags::from_bytes([destination[0]]).group();
+        let group = matches!(Eui48::new(destination).kind(), Eui48Kind::Group(_));
         let (qos, kind) = if group {
-            (false, ApFrameKind::Group)
+            (PeerQos::NonQos, ApFrameKind::Group)
         } else {
             let Some(status) = self
                 .service
@@ -1021,7 +1022,7 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
                 return Ok(None);
             };
             (
-                status.qos_supported,
+                status.qos,
                 ApFrameKind::Pairwise {
                     peer: destination,
                     rate: oer_protocols_ieee80211_wire::phy::PhyRate::Legacy(legacy_rate(
@@ -1032,7 +1033,10 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         };
         // A QoS peer's frame goes under its TID, numbered in that TID's
         // space; any other frame as best effort, in the shared space.
-        let tid = if qos { tid } else { WmmUserPriority::UP0 };
+        let tid = match qos {
+            PeerQos::Qos => tid,
+            PeerQos::NonQos => WmmUserPriority::UP0,
+        };
         let plan = ApMsduPlan {
             peer: destination,
             source,
@@ -1090,9 +1094,9 @@ impl<'s, S: SppScope> ApEngine<'s, S> {
         }
         // Every check passed: the number is drawn, then the prefix encoded
         // apart, so nothing of the region changes before it is whole.
-        let sequence = if plan.qos {
+        let sequence = if plan.qos == PeerQos::Qos {
             self.service
-                .next_qos_sequence(plan.peer, plan.tid.value())
+                .next_qos_sequence(plan.peer, plan.tid)
                 .ok_or(ApServiceError::UnknownPeer)?
         } else {
             self.service.next_data_sequence()
@@ -1138,8 +1142,8 @@ const MAX_DATA_PREFIX: usize = oer_protocols_ieee80211_wire::data::IEEE80211_QOS
 pub struct ApMsduPlan {
     peer: [u8; 6],
     source: [u8; 6],
-    ether_type: u16,
-    qos: bool,
+    ether_type: EtherType,
+    qos: PeerQos,
     tid: WmmUserPriority,
     kind: ApFrameKind,
     prefix_len: usize,
@@ -1168,15 +1172,15 @@ impl ApMsduPlan {
         sequence_number: SequenceNumber,
     ) -> ApProtectedDataPrefix {
         ApProtectedDataPrefix {
-            access_point,
-            peer: self.peer,
+            access_point: Eui48::new(access_point),
+            peer: Eui48::new(self.peer),
             sequence_number,
-            user_priority: self.tid.value(),
+            user_priority: self.tid,
             peer_qos: self.qos,
-            more_data: false,
+            more_data: oer_protocols_ieee80211_wire::data::MoreData::Clear,
             msdu: MsduHeader {
-                destination: self.peer,
-                source: self.source,
+                destination: Eui48::new(self.peer),
+                source: Eui48::new(self.source),
                 ether_type: self.ether_type,
             },
         }
@@ -1234,47 +1238,9 @@ const fn legacy_rate(rate_500kbps: u8) -> oer_protocols_ieee80211_wire::phy::Leg
     }
 }
 
-/// The port's description of a frame the engine wrote in `bytes`: an
-/// acknowledged individual frame by `plan`, or a group frame at the plan's
-/// first rate. `None` for a header or length the port cannot take.
-pub fn port_frame<
-    'p,
-    K: oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities,
-    C: oer_protocols_ieee80211_contracts_port::TxBufferClass,
->(
-    bytes: &[u8],
-    frame: ApFrame,
-    plan: oer_protocols_ieee80211_contracts_port::RetryPlan<
-        oer_protocols_ieee80211_contracts_port::PortRate<'p, K>,
-    >,
-) -> Option<oer_protocols_ieee80211_contracts_port::ClassFrame<'p, C, K>> {
-    use oer_protocols_ieee80211_contracts_port::{
-        AckHeader, ClassFrame, GroupAddress, HeaderSpec, MpduLength, SizedFrame, TxFrame,
-    };
-    let header = oer_protocols_ieee80211_wire::frame::MacHeader::decode(bytes.get(..frame.len)?)?;
-    let length = MpduLength::new(frame.len)?;
-    let tx = match frame.kind {
-        ApFrameKind::Management { .. } | ApFrameKind::Pairwise { .. } => TxFrame::Individual {
-            frame: SizedFrame::new(
-                AckHeader::new(HeaderSpec::from_mac_header(header, IndividualAddress::new)?)?,
-                length,
-            )?,
-            plan,
-        },
-        ApFrameKind::Group | ApFrameKind::Beacon => TxFrame::Group {
-            frame: SizedFrame::new(
-                HeaderSpec::from_mac_header(header, GroupAddress::new)?,
-                length,
-            )?,
-            rate: plan.first().rate,
-        },
-    };
-    ClassFrame::new(tx).ok()
-}
-
 /// A due handshake edge.
 #[derive(Debug)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "the retransmission moves once, by value, to its transmission"
 )]

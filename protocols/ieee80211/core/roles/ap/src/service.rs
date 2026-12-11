@@ -3,9 +3,15 @@
 use core::fmt;
 use oer_portable_crypto::rfc3394::KeyWrapError;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
-use oer_protocols_ieee80211_wire::security::rsn::RSN_PMKID_LEN;
+use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::data::PeerQos;
+use oer_protocols_ieee80211_wire::management::AssociationId;
+use oer_protocols_ieee80211_wire::phy::DsssPreamble;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::security::Pmkid;
 use oer_protocols_ieee80211_wire::security::spp::SppScope;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::status::StatusCode;
 
 mod block_ack;
 mod management;
@@ -32,16 +38,19 @@ use crate::security_policy::ApSecurityPolicy;
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Pmk, Ptk, PtkContext,
-    authenticator::{RsnAuthenticator, RsnAuthenticatorError, RsnAuthenticatorStep},
+    authenticator::{
+        Message3Material, RsnApAuthorized, RsnApEapol, RsnApError, RsnApHandshake, RsnApRetransmit,
+        RsnApStart,
+    },
     element::{ValidatedRsnElement, validate_rsn_element},
     frames::{
         OwnedAssociationSecurityIes, RSN_PLAIN_KEY_DATA_CAPACITY, RsnFrameError, RsnGtk, RsnIgtk,
         RsnPlainKeyData, RsnTxFrame,
     },
     retry::{RsnRetry, RsnRetryAction, RsnRetryAlarm, RsnRetryConfig, RsnRetryError},
-    state::{RsnApPhase, RsnApState, RsnStateError},
+    state::RsnStateError,
 };
-use oer_protocols_ieee80211_wire::beacon::{TimAssociationId, TimBitmapError, TimVirtualBitmap};
+use oer_protocols_ieee80211_wire::beacon::{TimBitmapError, TimVirtualBitmap};
 use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::protection::{
     ApBssProtection, ErpProtection, HtOperationProtection, HtProtectionMode,
@@ -73,12 +82,13 @@ pub const AP_WPA2_SUBSEQUENT_RETRY_INTERVAL: oer_portable_time::Duration =
     oer_portable_time::Duration::from_secs(1);
 /// Retransmissions after the original M1 or M3 publication.
 pub const AP_WPA2_RETRY_ATTEMPTS: u8 = 3;
-pub const AP_TX_BLOCK_ACK_TID: u8 = 0;
+pub const AP_TX_BLOCK_ACK_TID: WmmUserPriority = WmmUserPriority::UP0;
 /// Bounded AP downlink window used for both negotiation and aggregate
 /// admission. AP and STA use the same 32-MPDU production aggregate contract;
 /// duplex fairness must be provided by the common MAC transaction scheduler,
 /// not by weakening the AP's negotiated BlockAck capability.
-pub const AP_TX_BLOCK_ACK_WINDOW: u16 = 32;
+pub const AP_TX_BLOCK_ACK_WINDOW: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow =
+    oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>();
 pub const AP_TX_BLOCK_ACK_NEGOTIATION_TIMEOUT: oer_portable_time::Duration =
     oer_portable_time::Duration::from_millis(100);
 
@@ -174,19 +184,18 @@ pub enum ApDownlinkDisposition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApAssociationIdentity {
     address: [u8; 6],
-    association_id: u16,
+    association_id: AssociationId,
     association_epoch: u32,
 }
 
 impl ApAssociationIdentity {
     pub const fn new(
         address: [u8; 6],
-        association_id: u16,
+        association_id: AssociationId,
         association_epoch: u32,
     ) -> Option<Self> {
         if address[0] & 1 != 0
-            || association_id == 0
-            || association_id as usize > AP_MAX_CLIENTS
+            || association_id.value() as usize > AP_MAX_CLIENTS
             || association_epoch == 0
         {
             return None;
@@ -202,7 +211,7 @@ impl ApAssociationIdentity {
         self.address
     }
 
-    pub const fn association_id(self) -> u16 {
+    pub const fn association_id(self) -> AssociationId {
         self.association_id
     }
 
@@ -260,7 +269,7 @@ impl ApBufferedUnicastRelease {
         self.identity.address()
     }
 
-    pub const fn association_id(&self) -> u16 {
+    pub const fn association_id(&self) -> AssociationId {
         self.identity.association_id()
     }
 
@@ -310,25 +319,42 @@ pub struct ApPeerClose {
     pub maximum_legacy_rate_500kbps: u8,
 }
 
+/// Whether a buffered release's token is out: a peer's, or the BSS's group
+/// release.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BufferedRelease {
+    Idle,
+    InFlight,
+}
+
+/// How a buffered frame the caller held ended: transmitted, or returned to
+/// its queue, where it stays advertised.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BufferedEnd {
+    Delivered,
+    Returned,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApAssociationCapabilities {
     pub maximum_legacy_rate_500kbps: u8,
-    /// Capability Information Short Preamble of the Association Request.
-    pub short_preamble: bool,
+    /// The shortest DSSS preamble the peer receives, from the Capability
+    /// Information of its Association Request.
+    pub preamble: DsssPreamble,
     pub ht: Option<HtPeerCapabilities>,
-    pub qos_supported: bool,
+    pub qos: PeerQos,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApMlmeAction {
     AuthenticationResponse {
         peer: [u8; 6],
-        status: u16,
+        status: StatusCode,
     },
     AssociationResponse {
         peer: [u8; 6],
-        status: u16,
-        association_id: Option<u16>,
+        status: StatusCode,
+        association_id: Option<AssociationId>,
     },
     BeginWpa2 {
         peer: [u8; 6],
@@ -370,12 +396,14 @@ impl From<TxBlockAckOriginatorError> for ApServiceError {
 pub enum ApWpa2Error {
     Service(ApServiceError),
     Frame(RsnFrameError),
-    KeyWrap(KeyWrapError),
-    MissingPairwiseKey,
+    /// The access point's software engine cannot stop: no wrap failure
+    /// is its.
+    KeyWrap(KeyWrapError<core::convert::Infallible>),
+    /// Message 3's key data and the wrap's semiblock of room exceed the
+    /// key-data buffer.
+    KeyDataTooLong,
     UnexpectedAction,
     Retry(RsnRetryError),
-    /// The AES engine refused an EAPOL-Key MIC's key or block.
-    Engine(oer_portable_crypto::block::BlockError),
     /// The installed GTK lent for Message 3's Key RSC is not the GTK
     /// installation this BSS announces (Key ID or generation differ). The
     /// call was refused before any handshake state changed.
@@ -422,23 +450,21 @@ impl From<RsnFrameError> for ApWpa2Error {
     }
 }
 
-impl From<KeyWrapError> for ApWpa2Error {
-    fn from(error: KeyWrapError) -> Self {
+impl From<KeyWrapError<core::convert::Infallible>> for ApWpa2Error {
+    fn from(error: KeyWrapError<core::convert::Infallible>) -> Self {
         Self::KeyWrap(error)
     }
 }
 
-impl From<RsnAuthenticatorError> for ApWpa2Error {
-    fn from(error: RsnAuthenticatorError) -> Self {
+impl From<RsnApError<core::convert::Infallible>> for ApWpa2Error {
+    fn from(error: RsnApError<core::convert::Infallible>) -> Self {
         match error {
-            RsnAuthenticatorError::Rejected(error) | RsnAuthenticatorError::State(error) => {
-                error.into()
-            }
-            RsnAuthenticatorError::Frame(error) => Self::Frame(error),
-            RsnAuthenticatorError::KeyWrap(error) => Self::KeyWrap(error),
-            RsnAuthenticatorError::MissingPairwiseKey => Self::MissingPairwiseKey,
-            RsnAuthenticatorError::UnexpectedAction => Self::UnexpectedAction,
-            RsnAuthenticatorError::Engine(error) => Self::Engine(error),
+            RsnApError::Rejected(error) => error.into(),
+            RsnApError::ReplayCounterExhausted => RsnStateError::ReplayCounterExhausted.into(),
+            RsnApError::Frame(error) => Self::Frame(error),
+            RsnApError::KeyWrap(error) => Self::KeyWrap(error),
+            RsnApError::KeyDataTooLong => Self::KeyDataTooLong,
+            RsnApError::Engine(never) => match never {},
         }
     }
 }
@@ -462,24 +488,36 @@ impl From<RsnStateError> for ApServiceError {
     }
 }
 
+/// A peer's four-way handshake, by what exists of it.
+enum ApHandshake {
+    /// No RSN association.
+    Absent,
+    /// The RSN association is accepted and its response is not yet on the
+    /// air: what Message 1 starts from.
+    Associated(RsnApStart),
+    Handshaking(RsnApHandshake),
+    /// The controlled port is open; the handshake and its keys are gone.
+    Authorized(RsnApAuthorized),
+}
+
 struct ApPeer {
     address: [u8; 6],
-    association_id: u16,
+    association_id: AssociationId,
     association_epoch: u32,
     phase: ApPeerPhase,
     /// The four-way handshake of an RSN association.
-    authenticator: Option<RsnAuthenticator>,
+    handshake: ApHandshake,
     /// The PMK of a WPA3 station: from its accepted SAE exchange, or the
     /// cached one its association resumed.
     pmk: Option<Pmk>,
     /// The PMKID of `pmk`.
-    pmkid: Option<[u8; RSN_PMKID_LEN]>,
+    pmkid: Option<Pmkid>,
     wpa2_retry: RsnRetry,
     wpa2_retry_alarm: Option<RsnRetryAlarm>,
     maximum_legacy_rate_500kbps: u8,
-    short_preamble: bool,
+    preamble: DsssPreamble,
     ht: Option<HtPeerCapabilities>,
-    qos_supported: bool,
+    qos: PeerQos,
     /// Independent QoS sequence spaces for this receiver's TIDs. TX BlockAck
     /// and receiver reorder state are peer+TID agreements; sharing these
     /// counters across AP clients creates artificial holes whenever the
@@ -488,7 +526,7 @@ struct ApPeer {
     tx_block_ack: TxBlockAckOriginator<1>,
     power_state: ApPeerPowerState,
     buffered_unicast_frames: u16,
-    buffered_release_in_flight: bool,
+    buffered_release: BufferedRelease,
     last_activity: oer_portable_time::Instant,
     deadline: oer_portable_time::Instant,
 }
@@ -603,14 +641,14 @@ impl ApPeer {
             association_epoch: self.association_epoch,
             phase: self.phase,
             maximum_legacy_rate_500kbps: self.maximum_legacy_rate_500kbps,
-            short_preamble: self.short_preamble,
+            preamble: self.preamble,
             ht: self.ht,
-            qos_supported: self.qos_supported,
+            qos: self.qos,
             tx_block_ack: self.tx_block_ack.operational(AP_TX_BLOCK_ACK_TID),
             tx_block_ack_generation: self.tx_block_ack.generation(AP_TX_BLOCK_ACK_TID),
             power_state: self.power_state,
             buffered_unicast_frames: self.buffered_unicast_frames,
-            buffered_release_in_flight: self.buffered_release_in_flight,
+            buffered_release: self.buffered_release,
             last_activity: self.last_activity,
             deadline: self.deadline,
         }
@@ -618,7 +656,7 @@ impl ApPeer {
 
     fn authenticated(
         address: [u8; 6],
-        association_id: u16,
+        association_id: AssociationId,
         association_epoch: u32,
         now: oer_portable_time::Instant,
     ) -> Result<Self, ApServiceError> {
@@ -627,7 +665,7 @@ impl ApPeer {
             association_id,
             association_epoch,
             phase: ApPeerPhase::Authenticated,
-            authenticator: None,
+            handshake: ApHandshake::Absent,
             pmk: None,
             pmkid: None,
             wpa2_retry: new_ap_wpa2_retry(),
@@ -635,14 +673,14 @@ impl ApPeer {
             // Authentication precedes rate negotiation. Keep the universally
             // compatible 1-Mbit/s value until Association succeeds.
             maximum_legacy_rate_500kbps: 2,
-            short_preamble: false,
+            preamble: DsssPreamble::Long,
             ht: None,
-            qos_supported: false,
+            qos: PeerQos::NonQos,
             qos_sequences: [SequenceCounter::new(SequenceNumber::ZERO); 8],
             tx_block_ack: new_ap_tx_block_ack()?,
             power_state: ApPeerPowerState::Active,
             buffered_unicast_frames: 0,
-            buffered_release_in_flight: false,
+            buffered_release: BufferedRelease::Idle,
             last_activity: now,
             deadline: now.saturating_add(AP_ASSOCIATION_DEADLINE),
         })
@@ -691,7 +729,7 @@ fn new_ap_tx_block_ack() -> Result<TxBlockAckOriginator<1>, ApServiceError> {
             // are both source-owned. The operational agreement still keeps
             // this bit false unless the peer echoes support in its ADDBA
             // response.
-            amsdu_tids: 1 << AP_TX_BLOCK_ACK_TID,
+            amsdu_tids: &[AP_TX_BLOCK_ACK_TID],
         },
     )
     .map_err(ApServiceError::BlockAck)
@@ -702,7 +740,7 @@ const fn new_ap_wpa2_retry() -> RsnRetry {
         // Every transmission of a step, the original and each retry, stays
         // in the authenticator's window of awaited replay counters.
         if AP_WPA2_RETRY_ATTEMPTS as usize + 1
-            > oer_protocols_ieee80211_core_security_rsn::state::RSN_AP_REPLAY_WINDOW
+            > oer_protocols_ieee80211_core_security_rsn::authenticator::RSN_AP_REPLAY_WINDOW
         {
             panic!("the AP WPA2 retries exceed the awaited replay window");
         }
@@ -722,23 +760,23 @@ const fn new_ap_wpa2_retry() -> RsnRetry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApPeerStatus {
     pub address: [u8; 6],
-    pub association_id: u16,
+    pub association_id: AssociationId,
     /// Non-reusable identity of this AID assignment. Reauthentication keeps
     /// the bounded AID slot but advances this epoch so receive-side duplicate
     /// history cannot cross association ownership.
     pub association_epoch: u32,
     pub phase: ApPeerPhase,
     pub maximum_legacy_rate_500kbps: u8,
-    pub short_preamble: bool,
+    pub preamble: DsssPreamble,
     pub ht: Option<HtPeerCapabilities>,
-    pub qos_supported: bool,
+    pub qos: PeerQos,
     pub tx_block_ack: Option<OperationalTxBlockAck>,
     /// Generation of the peer's TX Block Ack session; with an operational
     /// `tx_block_ack` it identifies that exact agreement.
     pub tx_block_ack_generation: u32,
     pub power_state: ApPeerPowerState,
     pub buffered_unicast_frames: u16,
-    pub buffered_release_in_flight: bool,
+    pub buffered_release: BufferedRelease,
     pub last_activity: oer_portable_time::Instant,
     pub deadline: oer_portable_time::Instant,
 }
@@ -789,7 +827,7 @@ pub struct AccessPointService<'peers, S: SppScope> {
     authorized_count: u8,
     buffered_group_frames: u16,
     buffered_group_release_generation: u32,
-    buffered_group_release_in_flight: bool,
+    buffered_group_release: BufferedRelease,
     operational_tx_block_ack: bool,
 }
 
@@ -936,7 +974,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             authorized_count: 0,
             buffered_group_frames: 0,
             buffered_group_release_generation: 0,
-            buffered_group_release_in_flight: false,
+            buffered_group_release: BufferedRelease::Idle,
             operational_tx_block_ack: false,
         })
     }
@@ -1000,7 +1038,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     /// mixed mode; otherwise a 20-MHz-only HT peer of a 40-MHz BSS selects
     /// 20-MHz protection. Overlapping legacy BSS detection (Nonmember mode) is
     /// not observed by this service. Authenticated peers are not members.
-    pub fn bss_protection(&self, forty_mhz_bss: bool) -> ApBssProtection {
+    pub fn bss_protection(&self, width: ChannelWidth) -> ApBssProtection {
         let mut non_erp_present = false;
         let mut barker_preamble = false;
         let mut non_ht_present = false;
@@ -1012,7 +1050,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         {
             let non_erp = peer.maximum_legacy_rate_500kbps <= 22;
             non_erp_present |= non_erp;
-            barker_preamble |= non_erp && !peer.short_preamble;
+            barker_preamble |= non_erp && peer.preamble == DsssPreamble::Long;
             match peer.ht {
                 None => non_ht_present = true,
                 Some(ht) => {
@@ -1023,14 +1061,18 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         }
         let mode = if non_ht_present {
             HtProtectionMode::NonHtMixed
-        } else if forty_mhz_bss && twenty_mhz_only {
+        } else if width.bandwidth_mhz() == 40 && twenty_mhz_only {
             HtProtectionMode::TwentyMhz
         } else {
             HtProtectionMode::None
         };
         ApBssProtection {
             non_erp_present,
-            erp: ErpProtection::new(non_erp_present, barker_preamble),
+            erp: ErpProtection::new(
+                oer_protocols_ieee80211_wire::protection::ErpInformation::from_bytes([0])
+                    .with_use_protection(non_erp_present)
+                    .with_barker(barker_preamble),
+            ),
             ht: HtOperationProtection {
                 mode,
                 non_greenfield_present,
@@ -1054,7 +1096,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             .flatten()
             .find(|existing| existing.address == peer)
             .and_then(|existing| existing.tx_block_ack.operational(AP_TX_BLOCK_ACK_TID))
-            .map(|agreement| agreement.window)
+            .map(|agreement| agreement.window.get())
     }
 
     pub const fn associated_count(&self) -> u8 {
@@ -1142,7 +1184,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     }
 
     fn bound_association(&self, identity: ApAssociationIdentity) -> Option<&ApPeer> {
-        let index = usize::from(identity.association_id.checked_sub(1)?);
+        let index = usize::from(identity.association_id.value().checked_sub(1)?);
         self.storage().peers.get(index)?.as_ref().filter(|peer| {
             peer.address == identity.address
                 && peer.association_id == identity.association_id
@@ -1151,7 +1193,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     }
 
     fn bound_association_mut(&mut self, identity: ApAssociationIdentity) -> Option<&mut ApPeer> {
-        let index = usize::from(identity.association_id.checked_sub(1)?);
+        let index = usize::from(identity.association_id.value().checked_sub(1)?);
         self.storage_mut()
             .peers
             .get_mut(index)?

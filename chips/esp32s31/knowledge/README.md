@@ -1,16 +1,7 @@
 # ESP32-S31 chip knowledge
 
-The reviewed ESP32-S31 PHY calibration relation, shared without copies:
-
-- `committed`: the `phy_param` fields production's committed calibration
-  words correspond to, with their byte offsets on both sides.
-
-It is chip knowledge and links no PHY: the radio probe
-(`hil/probes/esp32s31-radio`, its `calibration_projection`) computes
-production's words from the PHY state and publishes them, the Blobray
-tracking scenario (`tools/vendor/scenario/src/esp32s31`) compares them with the
-pinned vendor code.
-The crate is `no_std` so the probe images link it.
+The tables and pure functions the HAL, the drivers and the host tools share,
+without hardware access. The crate is `no_std`.
 
 ## Semantic calibration record
 

@@ -25,9 +25,11 @@ unavailable ROM summaries and incomplete signature audits. See the
 | --- | --- |
 | [`oer-tools-analysis-riscv-model`](riscv-model/README.md) | Identities, errors, run control, working memory and the function-record vocabulary every layer shares |
 | [`oer-tools-analysis-riscv-decode`](riscv-decode/README.md) | Instruction bytes to typed instructions for a selected extension set |
-| [`oer-tools-analysis-riscv-lift`](riscv-lift/README.md) | Function decoding, relocation interpretation, instruction semantics and placement-independent listings |
+| [`oer-tools-analysis-riscv-execute`](riscv-execute/README.md) | Concrete execution of one RV32 function, under the extensions its caller gives, over memory segments and a bus |
+| [`oer-tools-analysis-riscv-lift`](riscv-lift/README.md) | Function decoding, relocation interpretation and instruction semantics |
 | [`oer-tools-analysis-riscv-analysis`](riscv-analysis/README.md) | The bounded control-flow and value analysis of one function |
 | [`oer-tools-analysis-riscv-program`](riscv-program/README.md) | The view of one static RV32 image: segments, image memory, code symbols and executable sections |
+| [`oer-tools-analysis-vendor-run`](vendor-run/README.md) | `cargo vendor-run`: a vendor procedure executed from its pinned bytes against ours over the same device models; a consumer of the layer, not part of Blobray |
 | [`oer-tools-image-stack`](../image/stack/README.md) | Worst-case stack bounds of a static image; a consumer of the layer, not part of Blobray |
 
 The layer is Blobray's ISA layer: Blobray's application depends on the
@@ -41,11 +43,11 @@ Blobray's application.
 The workspace manifests declare these internal dependencies. Blobray's
 component boundaries are described in its
 [architecture](blobray-docs/design/architecture.md#crates-and-modules).
-Its linker adapters also use the host process library.
 
 | Package | May depend on |
 | --- | --- |
 | `oer-tools-analysis-elf`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-decode` | none |
+| `oer-tools-analysis-riscv-execute` | `oer-tools-analysis-riscv-decode` |
 | `oer-tools-analysis-riscv-lift` | `oer-tools-analysis-elf`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-model` |
 | `oer-tools-analysis-riscv-analysis` | `oer-tools-analysis-riscv-model` |
 | `oer-tools-analysis-riscv-program` | `oer-tools-analysis-elf`, `oer-tools-analysis-riscv-model` |

@@ -24,7 +24,7 @@ impl<W: DmaWindow> DmaWindowAddress<W> {
     /// `address` lies inside `W::RANGE`, in a static placed there or a
     /// buffer lent to the hardware, which stays reserved for as long as the
     /// hardware may read the address.
-    #[allow(unsafe_code, reason = "the caller promises a placed address")]
+    #[expect(unsafe_code, reason = "the caller promises a placed address")]
     pub const unsafe fn new_unchecked(address: u32) -> Self {
         Self {
             address,
@@ -89,7 +89,7 @@ impl<L: DmaLayout> DmaRef<L> {
     ///
     /// An `L`, aligned as `L` requires, lies at `address` for as long as the
     /// hardware may follow the reference.
-    #[allow(unsafe_code, reason = "the caller promises a placed layout")]
+    #[expect(unsafe_code, reason = "the caller promises a placed layout")]
     pub const unsafe fn new_unchecked(address: DmaWindowAddress<L::Window>) -> Self {
         Self {
             address,
@@ -102,9 +102,28 @@ impl<L: DmaLayout> DmaRef<L> {
         self.address
     }
 
-    /// The address as the hardware reads it.
-    pub const fn bits(self) -> u32 {
-        self.address.address
+    /// A model reference no hardware follows, for this crate's tests.
+    #[cfg(test)]
+    pub(crate) const fn model(address: u32) -> Self {
+        Self {
+            address: DmaWindowAddress {
+                address,
+                window: PhantomData,
+            },
+            layout: PhantomData,
+        }
+    }
+
+    /// The address of the byte `offset` bytes into the referenced `L`.
+    ///
+    /// The caller, in this crate, gives an `offset` below `size_of::<L>()`:
+    /// the byte lies inside the `L` this reference names, so inside its
+    /// window, and the sum does not wrap.
+    pub(crate) const fn byte_within(self, offset: u32) -> DmaWindowAddress<L::Window> {
+        DmaWindowAddress {
+            address: self.address.address.wrapping_add(offset),
+            window: PhantomData,
+        }
     }
 }
 

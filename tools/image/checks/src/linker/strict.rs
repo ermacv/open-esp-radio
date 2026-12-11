@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::interrupts::{InterruptPlacement, interrupt_stacks_of};
+use crate::interrupts::{InterruptPlacement, InterruptStacks, interrupt_stacks_of};
 use crate::stack::{Image, StackAudit};
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_os_durable::inputs::Inputs;
@@ -28,9 +28,6 @@ pub struct Spec {
     pub root: PathBuf,
     pub chip: String,
     pub stack_policy: PathBuf,
-    /// Diagnostic/probe images retain the contract maximum on every hart.
-    #[serde(default)]
-    pub diagnostic: bool,
     /// The image declares its per-hart task stacks proven: the link sizes it from
     /// the bound of the first ELF.
     #[serde(default)]
@@ -39,30 +36,62 @@ pub struct Spec {
     /// templates (`StackPolicy::for_image`).
     #[serde(default)]
     pub harts: Vec<u32>,
+    /// The interrupt-stack sizes the image declares for harts whose bound
+    /// is not proven (`[package.metadata.open-radio] irq-stack`).
+    #[serde(default)]
+    pub irq_stacks: Vec<super::irq_stacks::DeclaredIrqStack>,
+    /// The margin above a proven interrupt-stack bound the image chose
+    /// (`irq-stack-margin-percent`); absent, the stack policy's.
+    #[serde(default)]
+    pub irq_stack_margin_percent: Option<u32>,
+    /// Whether the image places its interrupt stacks' guards
+    /// (`irq-stack-guard`).
+    #[serde(default)]
+    pub irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard,
+    /// The task stacks' reserve the image chose under a proven bound
+    /// (`task-stack-reserve-bytes`); absent, the stack policy's.
+    #[serde(default)]
+    pub task_stack_reserve_bytes: Option<u32>,
+    /// The highest hot level the image takes (`hot`); absent, none.
+    #[serde(default)]
+    pub hot: Option<super::hot::Level>,
 }
 
 impl Spec {
-    pub fn read(path: &Path, inputs: &mut Inputs) -> Result<Self> {
-        Ok(toml::from_str(&inputs.read_to_string(path)?)?)
+    pub fn read(
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        path: &Path,
+        inputs: &mut Inputs,
+    ) -> Result<Self> {
+        Ok(toml::from_str(&inputs.read_to_string(fs, path)?)?)
     }
 
     fn image(
         &self,
+        parent: oer_tools_os_process::Parent,
+        clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
+        fs: &dyn oer_tools_os_durable::FileSystem,
         elf: &Path,
         inputs: &mut Inputs,
     ) -> Result<Option<(Image, oer_tools_chip_profile::Profile, StackPolicy)>> {
         let profile =
-            oer_tools_chip_profile::Profile::load_with_inputs(&self.root, &self.chip, inputs)?;
+            oer_tools_chip_profile::Profile::load_with_inputs(fs, &self.root, &self.chip, inputs)?;
         if profile.facts.memory.is_none() || profile.facts.interrupts.is_none() {
             return Ok(None);
         }
         let policy = oer_tools_chip_profile::policy::StackPolicy::load_with_inputs(
+            fs,
             &self.stack_policy,
             inputs,
         )?
-        .for_image(&self.harts)?;
+        .for_image(&self.harts)?
+        .with_image_irq_stack_margin(self.irq_stack_margin_percent)
+        .with_image_irq_stack_guard(self.irq_stack_guard)
+        .with_image_task_stack_reserve(self.task_stack_reserve_bytes);
         let profile = policy.runtime_profile(&profile)?;
-        let image = Image::read_with_inputs(&self.root, &profile, elf, inputs)?;
+        let mut image =
+            Image::read_with_inputs(parent, clock, fs, &self.root, &profile, elf, inputs)?;
+        image.hold_irq_stacks_to(&policy)?;
         Ok(Some((image, profile, policy)))
     }
 }
@@ -78,11 +107,12 @@ pub(crate) struct InputSection {
     pub symbols: Vec<String>,
 }
 
+/// A function to move into SRAM, by its symbols and its size.
 #[derive(Debug)]
-struct Requested {
-    name: String,
-    symbols: Vec<String>,
-    size: u64,
+pub(crate) struct Requested {
+    pub(crate) name: String,
+    pub(crate) symbols: Vec<String>,
+    pub(crate) size: u64,
 }
 
 /// One strict function moved with its whole defining input section.
@@ -116,15 +146,22 @@ pub struct Placement {
 
 impl Placement {
     /// No selection metadata means this image did not use automatic placement.
-    pub fn read(directory: &Path) -> Result<Self> {
-        match std::fs::read_to_string(directory.join(PLACEMENT)) {
-            Ok(text) => Ok(toml::from_str(&text)?),
+    /// The record is read in `fs`.
+    pub fn read(fs: &dyn oer_tools_os_durable::FileSystem, directory: &Path) -> Result<Self> {
+        match fs.read(&directory.join(PLACEMENT)) {
+            Ok(bytes) => Ok(toml::from_str(&String::from_utf8(bytes).map_err(
+                |error| std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+            )?)?),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.into()),
         }
     }
 
-    fn select(requested: &[Requested], sections: &[InputSection], free: u64) -> Result<Self> {
+    pub(crate) fn select(
+        requested: &[Requested],
+        sections: &[InputSection],
+        free: u64,
+    ) -> Result<Self> {
         let mut functions = Vec::new();
         let mut moved = BTreeSet::new();
         let mut bytes = 0_u64;
@@ -237,10 +274,10 @@ impl Placement {
         text
     }
 
-    /// Relaxation after relocation can change the final function sizes.
-    fn final_sizes(&mut self, output: &Path) -> Result<()> {
-        let bytes = std::fs::read(output)?;
-        let elf = oer_tools_analysis_elf::Elf::parse(&bytes)?;
+    /// Relaxation after relocation can change the final function sizes:
+    /// they are read from the final ELF's bytes `elf`.
+    pub(crate) fn final_sizes(&mut self, elf: &[u8]) -> Result<()> {
+        let elf = oer_tools_analysis_elf::Elf::parse(elf)?;
         let functions = elf.functions()?;
         for function in self.functions.iter_mut() {
             function.size = u64::from(
@@ -292,12 +329,15 @@ pub(super) fn script_name(name: &str, function: &str, file: bool) -> Result<()> 
 /// Analyze the first ELF using the final check's implementation. A partial
 /// stack is not a failed analysis and its known strict subset is still placed.
 pub(super) fn analyze(
+    parent: oer_tools_os_process::Parent,
+    clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     spec: &Spec,
     output: &Path,
     sections: &[InputSection],
     inputs: &mut Inputs,
 ) -> Result<Placement> {
-    let Some((image, profile, policy)) = spec.image(output, inputs)? else {
+    let Some((image, profile, policy)) = spec.image(parent, clock, fs, output, inputs)? else {
         if spec.task_stack_proven {
             return Err("the image declares its task stack proven, but its chip has no memory map and interrupt contract".into());
         }
@@ -327,37 +367,59 @@ pub(super) fn analyze(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let irq_stacks = super::irq_stacks::select(&stacks, spec.diagnostic)?;
-    let released = irq_stacks.iter().try_fold(0_u64, |sum, stack| -> Result<u64> {
-        let previous = stacks.allocated_bytes(stack.hart);
-        let released = previous.checked_sub(stack.bytes).ok_or_else(|| {
-            format!("hart {}'s first-pass IRQ allocation {previous} is smaller than the selected {} bytes", stack.hart, stack.bytes)
-        })?;
-        Ok(sum + u64::from(released))
-    })?;
-    let free = placement.free_sram() + released;
+    let irq_stacks = super::irq_stacks::select(&stacks, &spec.irq_stacks)?;
+    let free = free_after_stacks(&stacks, placement.free_sram(), &irq_stacks)?;
     let mut placement = Placement::select(&requested, sections, free)?;
     placement.irq_stacks = irq_stacks;
     if spec.task_stack_proven {
-        let audit = StackAudit::of(&image, &policy, &policy.runtime_task_stacks())?;
+        let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
         placement.task_stacks = super::task_stack::select(&audit, &policy)?;
     }
     Ok(placement)
 }
 
+/// The SRAM left for strict code once each interrupt stack takes its
+/// selected size: the first link's free SRAM with the placeholder stacks it
+/// placed given back. The placeholder cancels out, so the result does not
+/// depend on it; the stacks not fitting SRAM is an error with figures.
+pub(super) fn free_after_stacks(
+    stacks: &InterruptStacks,
+    free_sram: u64,
+    selected: &[super::irq_stacks::Allocation],
+) -> Result<u64> {
+    let mut placeholders = 0_u64;
+    let mut sized = 0_u64;
+    for stack in selected {
+        placeholders += u64::from(stacks.allocated_bytes(stack.hart)?);
+        sized += u64::from(stack.bytes);
+    }
+    (free_sram + placeholders)
+        .checked_sub(sized)
+        .ok_or_else(|| {
+            format!(
+                "the interrupt stacks need {sized} bytes of SRAM, {} more than it has",
+                sized - (free_sram + placeholders)
+            )
+            .into()
+        })
+}
+
 /// The second link is final: verify its bounds and linked allocations before fingerprinting.
 pub(super) fn verify(
+    parent: oer_tools_os_process::Parent,
+    clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     spec: &Spec,
     output: &Path,
     placement: &Placement,
     inputs: &mut Inputs,
 ) -> Result<()> {
-    let Some((image, _, policy)) = spec.image(output, inputs)? else {
+    let Some((image, _, policy)) = spec.image(parent, clock, fs, output, inputs)? else {
         return Ok(());
     };
     super::irq_stacks::verify(&interrupt_stacks_of(&image)?, &placement.irq_stacks)?;
     if !placement.task_stacks.is_empty() {
-        let audit = StackAudit::of(&image, &policy, &policy.runtime_task_stacks())?;
+        let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
         super::task_stack::verify(&audit, &placement.task_stacks)?;
     }
     Ok(())
@@ -365,20 +427,26 @@ pub(super) fn verify(
 
 /// Finish the selection record after at most one additional link.
 pub(super) fn save(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     mut placement: Placement,
     directory: &Path,
     output: &Path,
     inputs: Inputs,
 ) -> Result<()> {
     if !placement.functions.is_empty() {
-        placement.final_sizes(output)?;
+        placement.final_sizes(&fs.read(output)?)?;
     }
     placement.fingerprint = Some(Fingerprint::capture(
+        fs,
         output,
         &std::env::current_exe()?,
         inputs,
     )?);
-    std::fs::write(directory.join(PLACEMENT), toml::to_string(&placement)?)?;
+    crate::write_over(
+        fs,
+        directory.join(PLACEMENT),
+        toml::to_string(&placement)?.as_bytes(),
+    )?;
     Ok(())
 }
 

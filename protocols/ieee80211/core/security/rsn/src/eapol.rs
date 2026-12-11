@@ -1,19 +1,21 @@
 //! Validated borrowed and owned RSN EAPOL-Key packets and MIC verification.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
 use crate::AkmKeys;
-use crate::{Akm, Ptk, RSN_KCK_LEN, RsnInterface, RsnKeyConfirmationKey};
-use oer_portable_crypto::block::{Aes128Engine, BlockError};
+use crate::{Akm, Kck, Ptk, RsnInterface, RsnKeyConfirmationKey};
+use oer_portable_crypto::block::Aes128Engine;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{EapolKey, EapolParseError, KeyInformation};
+
+/// Why an EAPOL-Key frame's MIC did not verify.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MicFailure<S> {
+    /// The MIC is not the frame's under the key: a peer's frame to refuse.
+    Mismatch,
+    /// The AES engine stopped.
+    Engine(S),
+}
 
 pub const DEFAULT_EAPOL_FRAME_CAPACITY: usize = 512;
 
@@ -34,77 +36,31 @@ pub enum EapolKeyMessage {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EapolKeyInfo(u16);
-
-impl EapolKeyInfo {
-    pub const fn raw(self) -> u16 {
-        self.0
-    }
-
-    /// The field's subfields.
-    pub const fn fields(self) -> KeyInformation {
-        KeyInformation::from_raw(self.0)
-    }
-
-    pub const fn descriptor_version(self) -> u8 {
-        self.fields().descriptor_version().get()
-    }
-
-    pub const fn is_pairwise(self) -> bool {
-        self.fields().pairwise()
-    }
-
-    pub const fn install(self) -> bool {
-        self.fields().install()
-    }
-
-    pub const fn ack(self) -> bool {
-        self.fields().ack()
-    }
-
-    pub const fn mic(self) -> bool {
-        self.fields().mic()
-    }
-
-    pub const fn secure(self) -> bool {
-        self.fields().secure()
-    }
-
-    pub const fn error(self) -> bool {
-        self.fields().error()
-    }
-
-    pub const fn request(self) -> bool {
-        self.fields().request()
-    }
-
-    pub const fn encrypted_key_data(self) -> bool {
-        self.fields().encrypted_key_data()
-    }
-
-    pub const fn smk(self) -> bool {
-        self.fields().smk_message()
-    }
-
-    pub const fn classify(self) -> EapolKeyMessage {
-        if self.error() || self.request() || self.smk() {
-            return EapolKeyMessage::Other;
+impl EapolKeyMessage {
+    /// The message whose Key Information is `information`.
+    pub const fn of(information: KeyInformation) -> Self {
+        if information.error() || information.request() || information.smk_message() {
+            return Self::Other;
         }
 
-        if self.is_pairwise() {
-            match (self.ack(), self.mic(), self.install(), self.secure()) {
-                (true, false, false, false) => EapolKeyMessage::PairwiseMessage1,
-                (false, true, false, false) => EapolKeyMessage::PairwiseMessage2,
-                (true, true, true, _) => EapolKeyMessage::PairwiseMessage3,
-                (false, true, false, true) => EapolKeyMessage::PairwiseMessage4,
-                _ => EapolKeyMessage::Other,
+        if information.pairwise() {
+            match (
+                information.ack(),
+                information.mic(),
+                information.install(),
+                information.secure(),
+            ) {
+                (true, false, false, false) => Self::PairwiseMessage1,
+                (false, true, false, false) => Self::PairwiseMessage2,
+                (true, true, true, _) => Self::PairwiseMessage3,
+                (false, true, false, true) => Self::PairwiseMessage4,
+                _ => Self::Other,
             }
         } else {
-            match (self.ack(), self.mic()) {
-                (true, true) => EapolKeyMessage::GroupMessage1,
-                (false, true) => EapolKeyMessage::GroupMessage2,
-                _ => EapolKeyMessage::Other,
+            match (information.ack(), information.mic()) {
+                (true, true) => Self::GroupMessage1,
+                (false, true) => Self::GroupMessage2,
+                _ => Self::Other,
             }
         }
     }
@@ -124,27 +80,29 @@ impl<'a> EapolKeyFrame<'a> {
         self.0.bytes()
     }
 
-    pub const fn protocol_version(self) -> u8 {
+    pub const fn protocol_version(
+        self,
+    ) -> oer_protocols_ieee80211_wire::eapol::EapolProtocolVersion {
         self.0.protocol_version()
     }
 
-    pub const fn key_info(self) -> EapolKeyInfo {
-        EapolKeyInfo(self.0.key_information().raw())
+    pub const fn key_info(self) -> KeyInformation {
+        self.0.key_information()
     }
 
     pub const fn message(self) -> EapolKeyMessage {
-        self.key_info().classify()
+        EapolKeyMessage::of(self.key_info())
     }
 
     pub const fn key_length(self) -> u16 {
         self.0.key_length()
     }
 
-    pub const fn replay_counter(self) -> u64 {
+    pub const fn replay_counter(self) -> oer_protocols_ieee80211_wire::eapol::ReplayCounter {
         self.0.replay_counter()
     }
 
-    pub const fn nonce(self) -> &'a [u8; 32] {
+    pub const fn nonce(self) -> oer_protocols_ieee80211_wire::eapol::Nonce {
         self.0.nonce()
     }
 
@@ -168,13 +126,14 @@ impl<'a> EapolKeyFrame<'a> {
         self.0.key_data()
     }
 
-    /// Whether the MIC verifies under the PTK's KCK. An AES-CMAC suite runs
-    /// on `engine`; its refusal is the error.
-    pub fn verify_mic<E: Aes128Engine>(
+    /// The MIC checked under the PTK's KCK: it verifies, or the failure.
+    /// An AES-CMAC suite runs on `engine`; its refusal is
+    /// [`MicFailure::Engine`].
+    pub fn check_mic<E: Aes128Engine>(
         self,
         ptk: &Ptk,
         engine: &mut E,
-    ) -> Result<bool, BlockError> {
+    ) -> Result<(), MicFailure<E::Stop>> {
         self.verify_mic_with_kck(ptk.akm(), ptk.kck(), engine)
     }
 
@@ -182,28 +141,24 @@ impl<'a> EapolKeyFrame<'a> {
         self,
         key: &RsnKeyConfirmationKey,
         engine: &mut E,
-    ) -> Result<bool, BlockError> {
-        self.verify_mic_with_kck(key.akm(), key.as_bytes(), engine)
+    ) -> Result<(), MicFailure<E::Stop>> {
+        self.verify_mic_with_kck(key.akm(), key.kck(), engine)
     }
 
     fn verify_mic_with_kck<E: Aes128Engine>(
         self,
         akm: Akm,
-        kck: &[u8; RSN_KCK_LEN],
+        kck: &Kck,
         engine: &mut E,
-    ) -> Result<bool, BlockError> {
-        let mut mac = akm.mic(kck, engine)?;
-        for part in self.0.mic_input() {
-            mac.update(part)?;
-        }
-        mac.verify(self.0.mic())
+    ) -> Result<(), MicFailure<E::Stop>> {
+        akm.verify_mic(kck, engine, self.0.mic_input(), self.0.mic())
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnedEapolFrame<const N: usize = DEFAULT_EAPOL_FRAME_CAPACITY> {
     interface: RsnInterface,
-    peer: [u8; 6],
+    peer: Eui48,
     bytes: heapless::Vec<u8, N>,
 }
 
@@ -215,7 +170,7 @@ impl<const N: usize> OwnedEapolFrame<N> {
 
     pub fn try_copy(
         interface: RsnInterface,
-        peer: [u8; 6],
+        peer: Eui48,
         bytes: &[u8],
     ) -> Result<Self, EapolCopyError> {
         EapolKeyFrame::parse(bytes).map_err(EapolCopyError::Invalid)?;
@@ -232,8 +187,8 @@ impl<const N: usize> OwnedEapolFrame<N> {
         self.interface
     }
 
-    pub const fn peer(&self) -> &[u8; 6] {
-        &self.peer
+    pub const fn peer(&self) -> Eui48 {
+        self.peer
     }
 
     pub fn as_bytes(&self) -> &[u8] {

@@ -21,13 +21,19 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    fmt, fs,
-    path::PathBuf,
+    fmt,
+    path::{Path, PathBuf},
+    rc::Rc,
 };
 
-pub(crate) mod irq_stacks;
+pub mod hot;
+pub mod irq_stacks;
 pub mod strict;
 pub mod task_stack;
+use oer_portable_clock::Clock;
+use oer_tools_analysis_elf::Reason;
+use oer_tools_os_durable::{FileSystem, Kind};
+use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
 
 /// An input section bound for a zeroed region that carries an initializer.
@@ -64,14 +70,30 @@ impl fmt::Display for InitializedZeroSection {
 /// which such an image's own build script does not set.
 pub const RUNTIME_LINK_ENV: &str = "OER_IMAGE_RUNTIME_LINK";
 
-/// The arguments of [`RUNTIME_LINK_ENV`]'s file, after the link's own.
-fn runtime_link(arguments: &mut Vec<OsString>) -> std::result::Result<(), String> {
-    let Some(path) = std::env::var_os(RUNTIME_LINK_ENV) else {
+/// What the image pipeline hands a link in its environment, which the
+/// linker's `main` reads.
+#[derive(Clone, Debug, Default)]
+pub struct Handed {
+    /// The file [`RUNTIME_LINK_ENV`] names.
+    pub runtime_link: Option<PathBuf>,
+    /// The analysis specification [`strict::SPEC_ENV`] names.
+    pub spec: Option<PathBuf>,
+}
+
+/// The arguments of the [`Handed::runtime_link`] file at `path` in `fs`,
+/// after the link's own.
+fn runtime_link(
+    fs: &dyn FileSystem,
+    path: Option<&Path>,
+    arguments: &mut Vec<OsString>,
+) -> std::result::Result<(), String> {
+    let Some(path) = path else {
         return Ok(());
     };
-    let path = PathBuf::from(path);
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text = fs
+        .read(path)
+        .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     arguments.extend(
         text.lines()
             .filter(|line| !line.is_empty())
@@ -81,26 +103,42 @@ fn runtime_link(arguments: &mut Vec<OsString>) -> std::result::Result<(), String
 }
 
 /// Run the link: check its inputs, then the real linker. Returns the exit
-/// code.
-pub fn run(arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
-    let mut arguments = match expand_response_files(arguments) {
+/// code. `rust-lld`, and the downloads of a ROM ELF the store lacks, start
+/// under `parent`; the files are in `fs`, the analysis is timed on `clock`,
+/// and `handed` is what the pipeline handed the link.
+pub fn run(
+    parent: Parent,
+    clock: &Rc<dyn Clock>,
+    fs: &dyn FileSystem,
+    arguments: Vec<OsString>,
+    zeroed: &[String],
+    handed: &Handed,
+) -> i32 {
+    let mut arguments = match expand_response_files(fs, arguments) {
         Ok(arguments) => arguments,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
             return 1;
         }
     };
-    if let Err(error) = runtime_link(&mut arguments) {
+    if let Err(error) = runtime_link(fs, handed.runtime_link.as_deref(), &mut arguments) {
         eprintln!("oer-image-linker: {error}");
         return 1;
     }
-    let (violations, sections) = match inspect_inputs(&arguments, zeroed) {
-        Ok(inputs) => inputs,
+    let Inspection {
+        violations,
+        sections,
+        notes,
+    } = match inspect_inputs(fs, &arguments, zeroed) {
+        Ok(inspection) => inspection,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
             return 1;
         }
     };
+    for note in &notes {
+        eprintln!("oer-image-linker: {note}");
+    }
     if !violations.is_empty() {
         for violation in &violations {
             eprintln!("oer-image-linker: {violation}");
@@ -111,8 +149,15 @@ pub fn run(arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
         );
         return 1;
     }
-    let spec_path = std::env::var_os(strict::SPEC_ENV).map(PathBuf::from);
-    match link(&mut arguments, &sections, spec_path.as_deref(), run_linker) {
+    match link(
+        parent,
+        clock,
+        fs,
+        &mut arguments,
+        &sections,
+        handed.spec.as_deref(),
+        |arguments| run_linker(parent, arguments),
+    ) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
@@ -122,9 +167,12 @@ pub fn run(arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
 }
 
 fn link(
+    parent: Parent,
+    clock: &Rc<dyn Clock>,
+    fs: &dyn FileSystem,
     arguments: &mut Vec<OsString>,
     sections: &[InputSection],
-    spec: Option<&std::path::Path>,
+    spec: Option<&Path>,
     mut run_linker: impl FnMut(&[OsString]) -> i32,
 ) -> crate::Result<i32> {
     crate::codegen::linker_arguments(arguments)?;
@@ -145,13 +193,13 @@ fn link(
         )
     })?;
     let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
-    let spec = strict::Spec::read(spec_path, &mut inputs)?;
-    // The analysis-only first ELF reserves the policy maximum without guards.
-    // The final link supplies the selected physical guards from the chip contract.
+    let spec = strict::Spec::read(fs, spec_path, &mut inputs)?;
+    // The analysis-only first ELF reserves the policy's placeholder without guards.
+    // The final link supplies the guards the stack policy and the image chose.
     let profile =
-        oer_tools_chip_profile::Profile::load_with_inputs(&spec.root, &spec.chip, &mut inputs)?;
+        oer_tools_chip_profile::Profile::load_with_inputs(fs, &spec.root, &spec.chip, &mut inputs)?;
     if let Some(interrupts) = &profile.facts.interrupts {
-        for hart in interrupts.irq_stack_guard_bytes.keys() {
+        for hart in &interrupts.harts {
             arguments.push(format!("--defsym=__runtime_cpu{hart}_irq_stack_guard_bytes=0").into());
         }
     }
@@ -159,20 +207,30 @@ fn link(
         .parent()
         .ok_or("image linker specification has no directory")?;
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
-    // A previous build's fragments must never affect the first pass.
-    std::fs::write(directory.join(strict::FRAGMENT), "")?;
+    // A previous build's fragments must never affect the first pass. The
+    // hot levels the image takes are its choice, the same in both passes.
+    crate::write_over(fs, directory.join(strict::FRAGMENT), b"")?;
+    crate::write_over(
+        fs,
+        directory.join(hot::FRAGMENT),
+        hot::fragment(spec.hot).as_bytes(),
+    )?;
     arguments.push("-L".into());
     arguments.push(directory.into());
     let code = run_linker(arguments);
     if code != 0 {
         return Ok(code);
     }
-    let placement = strict::analyze(&spec, &output, sections, &mut inputs)?;
+    let placement = strict::analyze(parent, clock, fs, &spec, &output, sections, &mut inputs)?;
     if !placement.functions.is_empty()
         || !placement.irq_stacks.is_empty()
         || !placement.task_stacks.is_empty()
     {
-        std::fs::write(directory.join(strict::FRAGMENT), placement.fragment())?;
+        crate::write_over(
+            fs,
+            directory.join(strict::FRAGMENT),
+            placement.fragment().as_bytes(),
+        )?;
         for allocation in &placement.irq_stacks {
             set_defsym(
                 arguments,
@@ -205,8 +263,8 @@ fn link(
             return Ok(code);
         }
     }
-    strict::verify(&spec, &output, &placement, &mut inputs)?;
-    strict::save(placement, directory, &output, inputs)?;
+    strict::verify(parent, clock, fs, &spec, &output, &placement, &mut inputs)?;
+    strict::save(fs, placement, directory, &output, inputs)?;
     Ok(0)
 }
 
@@ -257,13 +315,14 @@ fn output_file(arguments: &[OsString]) -> Option<PathBuf> {
 }
 
 /// `rust-lld -flavor gnu` with the arguments, from the `PATH` rustc gives
-/// its linker (the sysroot's tool directory).
-fn run_linker(arguments: &[OsString]) -> i32 {
-    let mut command = oer_tools_os_process::command("rust-lld");
+/// its linker (the sysroot's tool directory), started under `parent`.
+fn run_linker(parent: Parent, arguments: &[OsString]) -> i32 {
+    let mut command = Program::new("rust-lld");
     if arguments.first().map(OsString::as_os_str) != Some(OsStr::new("-flavor")) {
         command.args(["-flavor", "gnu"]);
     }
-    match command.args(arguments).status() {
+    command.args(arguments);
+    match Child::spawn(parent, &mut command).and_then(|mut child| child.wait()) {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) => {
             eprintln!("oer-image-linker: cannot run rust-lld: {error}");
@@ -272,15 +331,19 @@ fn run_linker(arguments: &[OsString]) -> i32 {
     }
 }
 
-/// The arguments with every `@file` replaced by its GNU-tokenized contents,
-/// recursively.
-pub fn expand_response_files(arguments: Vec<OsString>) -> Result<Vec<OsString>, String> {
+/// The arguments with every `@file` in `fs` replaced by its GNU-tokenized
+/// contents, recursively.
+pub fn expand_response_files(
+    fs: &dyn FileSystem,
+    arguments: Vec<OsString>,
+) -> Result<Vec<OsString>, String> {
     let mut expanded = Vec::new();
-    expand_into(arguments, &mut expanded, 0)?;
+    expand_into(fs, arguments, &mut expanded, 0)?;
     Ok(expanded)
 }
 
 fn expand_into(
+    fs: &dyn FileSystem,
     arguments: Vec<OsString>,
     expanded: &mut Vec<OsString>,
     depth: u32,
@@ -294,9 +357,12 @@ fn expand_into(
             .and_then(|argument| argument.strip_prefix('@'))
         {
             Some(path) => {
-                let text = fs::read_to_string(path)
+                let text = fs
+                    .read(Path::new(path))
+                    .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
                     .map_err(|error| format!("cannot read response file {path}: {error}"))?;
                 expand_into(
+                    fs,
                     tokenize_gnu(&text)
                         .into_iter()
                         .map(OsString::from)
@@ -351,9 +417,10 @@ pub fn tokenize_gnu(text: &str) -> Vec<String> {
     tokens
 }
 
-/// Every input of the link: files named as arguments and `-l` libraries on
-/// the `-L` paths, in argument order.
-pub fn inputs(arguments: &[OsString]) -> Vec<PathBuf> {
+/// Every input of the link in `fs`: files named as arguments and `-l`
+/// libraries on the `-L` paths, in argument order.
+pub fn inputs(fs: &dyn FileSystem, arguments: &[OsString]) -> Vec<PathBuf> {
+    let is_file = |path: &Path| matches!(fs.kind(path), Ok(Some(Kind::File)));
     let mut search = Vec::new();
     let mut libraries = Vec::new();
     let mut files = Vec::new();
@@ -390,18 +457,15 @@ pub fn inputs(arguments: &[OsString]) -> Vec<PathBuf> {
         if let Some(found) = search
             .iter()
             .flat_map(|directory| names.iter().map(move |name| directory.join(name)))
-            .find(|path| path.is_file())
+            .find(|path| is_file(path))
         {
             files.push(found);
         }
     }
-    files.retain(|path| path.is_file());
+    files.retain(|path| is_file(path));
     files
 }
 
-/// The initialized zero sections of every ELF object among the inputs and
-/// their archive members; other inputs (linker scripts, metadata, bitcode)
-/// are not objects and carry no sections.
 /// The zeroed input patterns the image pipeline handed over.
 pub fn zeroed_inputs() -> Vec<String> {
     std::env::var("OER_IMAGE_ZEROED_INPUTS")
@@ -425,74 +489,108 @@ pub fn is_zeroed_input(zeroed: &[String], name: &str) -> bool {
         })
 }
 
+/// The initialized zero sections of every ELF object among the inputs and
+/// their archive members. An input that cannot be read, a malformed object,
+/// a thin archive and LLVM bitcode are refused by name; see
+/// [`inspect_inputs`].
 pub fn check_inputs(
+    fs: &dyn FileSystem,
     arguments: &[OsString],
     zeroed: &[String],
 ) -> Result<Vec<InitializedZeroSection>, String> {
-    inspect_inputs(arguments, zeroed).map(|(violations, _)| violations)
+    inspect_inputs(fs, arguments, zeroed).map(|inspection| inspection.violations)
 }
 
-fn inspect_inputs(
+/// What the link check read from the link's inputs.
+#[derive(Default)]
+pub(crate) struct Inspection {
+    violations: Vec<InitializedZeroSection>,
+    pub(crate) sections: Vec<InputSection>,
+    /// Each input that is no ELF object, named with what lld does with it.
+    notes: Vec<String>,
+}
+
+/// Every input of the link, checked: an ELF object's sections are read, an
+/// input that is no ELF is noted (lld reads it as a linker script), and an
+/// input the check cannot read is refused by name with its reason.
+pub(crate) fn inspect_inputs(
+    fs: &dyn FileSystem,
     arguments: &[OsString],
     zeroed: &[String],
-) -> Result<(Vec<InitializedZeroSection>, Vec<InputSection>), String> {
-    let mut violations = Vec::new();
-    let mut sections = Vec::new();
-    for input in inputs(arguments) {
-        let data = fs::read(&input)
+) -> Result<Inspection, String> {
+    let mut inspection = Inspection::default();
+    for input in inputs(fs, arguments) {
+        let data = fs
+            .read(&input)
             .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
-        check_file(
-            &input.display().to_string(),
-            &data,
-            zeroed,
-            &mut violations,
-            &mut sections,
-        );
+        check_file(&input.display().to_string(), &data, zeroed, &mut inspection)?;
     }
-    Ok((violations, sections))
+    Ok(inspection)
 }
 
+/// Checks one input `name`: each ELF object in it, or the input itself.
+/// Bitcode is refused: lld would compile it itself, after this check, so its
+/// sections would go unchecked.
 fn check_file(
     name: &str,
     data: &[u8],
     zeroed: &[String],
-    violations: &mut Vec<InitializedZeroSection>,
-    sections: &mut Vec<InputSection>,
-) {
-    if data.starts_with(b"!<arch>\n") {
-        // A thin archive holds no members of its own to check.
-        for (member, member_data) in oer_tools_analysis_elf::members(data).unwrap_or_default() {
-            check_object(
-                &format!("{name}({member})"),
-                &format!("{name}:{member}"),
-                member_data,
-                zeroed,
-                violations,
-                sections,
-            );
+    inspection: &mut Inspection,
+) -> Result<(), String> {
+    let objects = oer_tools_analysis_elf::objects(data)
+        .map_err(|error| format!("cannot read the archive {name}: {error}"))?;
+    for object in objects {
+        match object {
+            Ok(object) => {
+                let (shown, selector) = if object.member.is_empty() {
+                    (name.to_owned(), name.to_owned())
+                } else {
+                    (
+                        format!("{name}({})", object.member),
+                        format!("{name}:{}", object.member),
+                    )
+                };
+                check_object(&shown, &selector, &object.elf, zeroed, inspection)?;
+            }
+            Err(not) => {
+                let shown = if not.member.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{name}({})", not.member)
+                };
+                match not.reason {
+                    Reason::NotElf if not.member.is_empty() => inspection
+                        .notes
+                        .push(format!("{shown}: not ELF, lld reads it as a linker script")),
+                    Reason::NotElf => inspection.notes.push(format!(
+                        "{shown}: not ELF, no object lld takes from the archive"
+                    )),
+                    Reason::Bitcode(_)
+                    | Reason::Thin
+                    | Reason::Malformed(_)
+                    | Reason::Unreadable(_) => {
+                        return Err(format!(
+                            "{shown}: {}; the zero-init check cannot read it",
+                            not.reason
+                        ));
+                    }
+                }
+            }
         }
-        return;
     }
-    check_object(name, name, data, zeroed, violations, sections);
+    Ok(())
 }
 
 fn check_object(
     name: &str,
     selector: &str,
-    data: &[u8],
+    file: &oer_tools_analysis_elf::Elf<'_>,
     zeroed: &[String],
-    violations: &mut Vec<InitializedZeroSection>,
-    sections: &mut Vec<InputSection>,
-) {
-    if !data.starts_with(b"\x7fELF") {
-        return;
-    }
-    let Ok(file) = oer_tools_analysis_elf::Elf::parse(data) else {
-        return;
-    };
+    inspection: &mut Inspection,
+) -> Result<(), String> {
     for section in file.sections() {
         if section.executable && section.size > 0 {
-            sections.push(InputSection {
+            inspection.sections.push(InputSection {
                 file: selector.to_owned(),
                 index: section.index,
                 name: section.name.to_owned(),
@@ -511,7 +609,13 @@ fn check_object(
         let nonzero_bytes = section.data.iter().filter(|&&byte| byte != 0).count() as u64;
         let relocations = file
             .relocations(section.index)
-            .map_or(0, |relocations| relocations.count() as u64);
+            .map_err(|error| {
+                format!(
+                    "{name}: the relocations of {} cannot be read: {error}",
+                    section.name
+                )
+            })?
+            .count() as u64;
         if nonzero_bytes == 0 && relocations == 0 {
             continue;
         }
@@ -521,7 +625,7 @@ fn check_object(
             .map(|symbol| symbol.name.to_owned())
             .filter(|symbol| !symbol.is_empty() && !symbol.starts_with('$'))
             .collect();
-        violations.push(InitializedZeroSection {
+        inspection.violations.push(InitializedZeroSection {
             file: name.to_owned(),
             section: section.name.to_owned(),
             nonzero_bytes,
@@ -529,6 +633,7 @@ fn check_object(
             symbols,
         });
     }
+    Ok(())
 }
 
 #[cfg(test)]

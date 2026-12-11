@@ -1,77 +1,55 @@
 //! Hardware ownership, capabilities, and affine lifecycle transitions.
 
-use crate::power::PlatformClockBackend;
 #[cfg(test)]
 use crate::{radio::domain::RadioDomain, radio::ieee80211::channel};
 
 use crate::{
-    radio::ieee80211::{
-        dma::rx_dma::WifiRxDmaEngine, mac as wifi_mac, station_wake::StationWakeState,
-    },
+    radio::ieee80211::{mac as wifi_mac, station_wake::StationWakeState},
     radio::phy::i2c::PhyAdcRate,
     types::{
-        MacInterruptEnableState, MacInterruptMask, MacInterruptRawSnapshot, MacInterruptSnapshot,
-        MacPowerInterruptSnapshot,
+        MacInterruptMask, MacInterruptRawSnapshot, MacInterruptSnapshot, MacPowerInterruptSnapshot,
     },
 };
 
-use crate::*;
+use crate::{
+    Future, PacMacInterruptEnableRegisters, PacMacInterruptEventRegisters,
+    PacMacPowerInterruptRegisters, RadioPhyRegisters, types,
+};
 
-use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
-use crate::radio::phy::registers::RadioPhyParts;
+use crate::radio::ieee80211::registers::WifiRadioRegisters;
+use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::radio::phy::{baseband::ops as bb_ops, restore::PhyRouteState};
-
-pub mod maintenance;
+use crate::types::TxIqMismatchPolarity;
 
 pub use crate::radio::phy::registration::{PhyRegistrationEpoch, PhyRegistrationGrant};
 
-/// One PAC-observed image of the Wi-Fi baseband enable condition.
-///
-/// The shared PBus work-mode leaf uses this condition only to decide whether
-/// its caller must execute the recovered settle pulse. Keeping it separate
-/// prevents the protocol-neutral PHY owner from retaining Wi-Fi state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct WifiBasebandEnableObservation(pub(crate) bool);
-
-impl WifiBasebandEnableObservation {
-    /// Record one semantic PAC readback made by the lifecycle owner.
-    pub const fn from_pac_readback(enabled: bool) -> Self {
-        Self(enabled)
-    }
-
-    #[cfg(target_arch = "riscv32")]
-    pub(crate) const fn is_enabled(self) -> bool {
-        self.0
-    }
-}
-
-use crate::radio::domain::transaction::PhyHardware;
+use crate::radio::domain::PhyHardware;
 
 pub(crate) mod sealed {
 
-    use crate::{radio::phy::restore::PhyRouteState, system::owner::WifiBasebandEnableObservation};
+    use crate::radio::phy::restore::PhyRouteState;
 
     use super::RadioPhyRegisters;
 
     pub trait SharedPhyAccess {
-        fn pac(&self) -> &RadioPhyRegisters;
+        /// Where the registers live: the chip's blocks, or a test's memory.
+        type Placement: crate::radio::phy::registers::RadioPlacement;
+        fn pac(&self) -> &RadioPhyRegisters<Self::Placement>;
         /// The route PHY software state lent together with the registers.
         fn route_state(&self) -> &PhyRouteState;
         /// Borrow the shared PHY registers together with the route restore
         /// slot that serializes PHY calibrations.
-        fn parts_mut(&mut self) -> (&mut RadioPhyRegisters, &mut PhyRouteState);
+        fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &mut PhyRouteState);
     }
 
-    pub trait SharedPhyContext {
-        fn wifi_baseband_enable_observation(&self) -> WifiBasebandEnableObservation;
-    }
+    pub trait SharedPhyContext {}
 
     pub trait PhyInitializationAccess {}
 }
 
 /// Sealed protocol-neutral port accepted by named PHY HAL operations.
 ///
-/// External crates can borrow an owned [`PhyHardware`] or channel transaction but cannot implement this trait for an arbitrary owner or recover
+/// External crates can borrow a lent [`PhyHardware`] or channel HAL but cannot implement this trait for an arbitrary owner or recover
 /// the underlying PAC.
 pub trait SharedPhyAccess: sealed::SharedPhyAccess {
     /// The registration that currently describes this PHY partition.
@@ -82,17 +60,22 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         sealed::SharedPhyAccess::route_state(self).registration_epoch()
     }
 
-    fn set_phy_calibration_clock(&mut self, enabled: bool) {
-        crate::radio::phy::clock::ops::set_calibration_clock(
+    fn enable_phy_calibration_clock(&mut self) {
+        crate::radio::phy::clock::ops::enable_calibration_clock(
             &mut phy_blocks_mut(self).phy_clock_oracle,
-            enabled,
         );
     }
 
-    fn set_rx_gain_dc_calibration(&mut self, enabled: bool) {
+    fn disable_phy_calibration_clock(&mut self) {
+        crate::radio::phy::clock::ops::disable_calibration_clock(
+            &mut phy_blocks_mut(self).phy_clock_oracle,
+        );
+    }
+
+    fn set_rx_gain_dc_calibration(&mut self, calibration: crate::types::PhyRxGainDcCalibration) {
         bb_ops::set_rx_gain_dc_calibration(
             &mut phy_blocks_mut(self).phy_baseband_config_oracle,
-            enabled,
+            calibration,
         );
     }
 
@@ -104,63 +87,48 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         );
     }
 
-    fn configure_calibration_tone(&mut self, enabled: bool, selector: u16, step: u8) {
-        bb_ops::configure_calibration_tone(
+    fn start_calibration_tone(&mut self, selector: u16, step: u8) {
+        bb_ops::start_calibration_tone(
             &mut phy_blocks_mut(self).phy_baseband_config_oracle,
-            enabled,
             selector,
             step,
         );
     }
 
-    fn configure_tx_iq_correction(&mut self, begin: bool) {
-        bb_ops::configure_tx_iq_correction(
+    fn stop_calibration_tone(&mut self, selector: u16, step: u8) {
+        bb_ops::stop_calibration_tone(
             &mut phy_blocks_mut(self).phy_baseband_config_oracle,
-            begin,
+            selector,
+            step,
         );
     }
 
-    /// Capture the first-path TX-IQ tone-control state into the route slot.
-    ///
-    /// A second caller is rejected before reading the register and therefore
-    /// cannot replace another calibration's restore authority.
-    fn prepare_txiq_tone_control_restore(
-        &mut self,
-    ) -> Result<(), crate::radio::phy::restore::TxIqToneControlPrepareError> {
-        let (phy, restore) = sealed::SharedPhyAccess::parts_mut(self);
-        restore.prepare_txiq_with(|| {
-            crate::radio::phy::baseband::ops::TxIqToneControlFields::capture(
-                &phy.peripherals.phy_baseband_config_oracle,
-            )
-        })
+    fn begin_tx_iq_correction(&mut self) {
+        bb_ops::begin_tx_iq_correction(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
     }
 
-    /// Restore and consume the saved TX-IQ tone-control state.
-    ///
-    /// A caller without a successful prepare operation is rejected before
-    /// MMIO. The slot is cleared only after the complete accessor write.
-    fn restore_txiq_tone_control(
-        &mut self,
-    ) -> Result<(), crate::radio::phy::restore::TxIqToneControlRestoreError> {
-        let (phy, restore) = sealed::SharedPhyAccess::parts_mut(self);
-        restore.restore_txiq_with(|fields| {
-            fields.restore(&mut phy.peripherals.phy_baseband_config_oracle)
-        })
+    fn end_tx_iq_correction(&mut self) {
+        bb_ops::end_tx_iq_correction(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
     }
 
-    fn configure_txiq_mismatch_power(
+    fn configure_txiq_mismatch_power_first(
         &mut self,
-        first: bool,
-        polarity: bool,
+        polarity: TxIqMismatchPolarity,
         attenuation: u8,
         selector: u16,
     ) {
-        bb_ops::configure_txiq_mismatch_power(
+        bb_ops::configure_txiq_mismatch_power_first(
             &mut phy_blocks_mut(self).phy_baseband_config_oracle,
-            first,
             polarity,
             attenuation,
             selector,
+        );
+    }
+
+    fn configure_txiq_mismatch_power_second(&mut self, polarity: TxIqMismatchPolarity) {
+        bb_ops::configure_txiq_mismatch_power_second(
+            &mut phy_blocks_mut(self).phy_baseband_config_oracle,
+            polarity,
         );
     }
 
@@ -202,15 +170,18 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         bb_ops::configure_adc_rate(&mut phy_blocks_mut(self).phy_baseband_config_oracle, rate);
     }
 
-    fn set_power_detector_tone_armed(&mut self, armed: bool) {
-        bb_ops::set_power_detector_tone_armed(
-            &mut phy_blocks_mut(self).phy_baseband_config_oracle,
-            armed,
-        );
+    fn set_power_detector_tone(&mut self, tone: crate::types::PhyTone) {
+        bb_ops::set_power_detector_tone(&mut phy_blocks_mut(self).phy_baseband_config_oracle, tone);
     }
 
     fn stop_power_detector_tone(&mut self) {
         bb_ops::stop_power_detector_tone(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
+    }
+
+    /// The complete pinned libphy `phy_stop_tx_tone_new` leaf: both tone
+    /// paths off, the DAC scale and the TX gain compensation untouched.
+    fn stop_calibration_tone_paths(&mut self) {
+        bb_ops::stop_calibration_tone_paths(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
     }
 
     fn trigger_tx_dc_measurement(&mut self) {
@@ -235,28 +206,40 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         );
     }
 
-    fn set_rf_circuit_power(&mut self, enabled: bool) {
-        phy_pac_mut(self).set_rf_circuit_power(enabled);
+    fn power_on_rf_circuits(&mut self) {
+        phy_pac_mut(self).power_on_rf_circuits();
     }
 
-    fn set_bb_i2c_power_tie(&mut self, enabled: bool) {
-        phy_pac_mut(self).set_bb_i2c_power_tie(enabled);
+    fn power_off_rf_circuits(&mut self) {
+        phy_pac_mut(self).power_off_rf_circuits();
+    }
+
+    fn tie_baseband_i2c_power(&mut self) {
+        phy_pac_mut(self).tie_baseband_i2c_power();
     }
 
     fn analog_i2c_is_powered(&self) -> bool {
         sealed::SharedPhyAccess::pac(self).analog_i2c_is_powered()
     }
 
-    fn set_analog_i2c_power(&mut self, enabled: bool) {
-        phy_pac_mut(self).set_analog_i2c_power(enabled);
+    fn power_on_analog_i2c(&mut self) {
+        phy_pac_mut(self).power_on_analog_i2c();
+    }
+
+    fn power_off_analog_i2c(&mut self) {
+        phy_pac_mut(self).power_off_analog_i2c();
     }
 
     fn analog_i2c_reset_is_released(&self) -> bool {
         sealed::SharedPhyAccess::pac(self).analog_i2c_reset_is_released()
     }
 
-    fn set_analog_i2c_reset_released(&mut self, released: bool) {
-        phy_pac_mut(self).set_analog_i2c_reset_released(released);
+    fn release_analog_i2c_reset(&mut self) {
+        phy_pac_mut(self).release_analog_i2c_reset();
+    }
+
+    fn assert_analog_i2c_reset(&mut self) {
+        phy_pac_mut(self).assert_analog_i2c_reset();
     }
 
     fn enable_frontend_baseband_power(&mut self) {
@@ -264,15 +247,10 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
     }
 }
 
-/// Shared PHY access paired with one explicit Wi-Fi-baseband observation.
-///
-/// Only the PBus work-mode settle decision needs this additional context.
-/// Ordinary shared-PHY leaves require [`SharedPhyAccess`] alone.
-pub trait SharedPhyContext: SharedPhyAccess + sealed::SharedPhyContext {
-    fn wifi_baseband_enable_observation(&self) -> WifiBasebandEnableObservation {
-        sealed::SharedPhyContext::wifi_baseband_enable_observation(self)
-    }
-}
+/// Shared PHY access of the PHY's lifecycle owner: the PBus work-mode settle
+/// decision and the leaves bounded by it take this owner, and a channel
+/// transaction, which has [`SharedPhyAccess`] alone, cannot reach them.
+pub trait SharedPhyContext: SharedPhyAccess + sealed::SharedPhyContext {}
 
 /// Common PHY-initialization port that tracks temporary Wi-Fi-BB edges.
 ///
@@ -295,54 +273,63 @@ pub trait PhyInitializationAccess: SharedPhyContext + sealed::PhyInitializationA
     }
 }
 
-impl sealed::SharedPhyAccess for PhyHardware {
-    fn pac(&self) -> &RadioPhyRegisters {
-        &self.registers
+impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
+    type Placement = P;
+
+    fn pac(&self) -> &RadioPhyRegisters<P> {
+        self.registers
     }
 
     fn route_state(&self) -> &PhyRouteState {
-        &self.restore
+        self.restore
     }
 
-    fn parts_mut(&mut self) -> (&mut RadioPhyRegisters, &mut PhyRouteState) {
-        (&mut self.registers, &mut self.restore)
-    }
-}
-
-impl sealed::SharedPhyContext for PhyHardware {
-    fn wifi_baseband_enable_observation(&self) -> WifiBasebandEnableObservation {
-        WifiBasebandEnableObservation::from_pac_readback(self.registers.wifi_baseband_is_enabled())
+    fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &mut PhyRouteState) {
+        (self.registers, self.restore)
     }
 }
 
-impl SharedPhyAccess for PhyHardware {}
-impl SharedPhyContext for PhyHardware {}
+impl<P: RadioPlacement> sealed::SharedPhyContext for PhyHardware<'_, P> {}
 
-impl sealed::PhyInitializationAccess for PhyHardware {}
+impl<P: RadioPlacement> SharedPhyAccess for PhyHardware<'_, P> {}
+impl<P: RadioPlacement> SharedPhyContext for PhyHardware<'_, P> {}
 
-impl PhyInitializationAccess for PhyHardware {}
+impl<P: RadioPlacement> sealed::PhyInitializationAccess for PhyHardware<'_, P> {}
 
-pub(crate) fn phy_pac(access: &(impl SharedPhyAccess + ?Sized)) -> &RadioPhyRegisters {
+impl<P: RadioPlacement> PhyInitializationAccess for PhyHardware<'_, P> {}
+
+/// The placement of the registers an access holds.
+type PlacementOf<A> = <A as sealed::SharedPhyAccess>::Placement;
+
+pub(crate) fn phy_pac<A: SharedPhyAccess + ?Sized>(
+    access: &A,
+) -> &RadioPhyRegisters<PlacementOf<A>> {
     sealed::SharedPhyAccess::pac(access)
 }
 
-pub(crate) fn phy_pac_mut(access: &mut (impl SharedPhyAccess + ?Sized)) -> &mut RadioPhyRegisters {
+pub(crate) fn phy_pac_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> &mut RadioPhyRegisters<PlacementOf<A>> {
     sealed::SharedPhyAccess::parts_mut(access).0
 }
 
 /// The generated blocks of the radio-PHY partition the access holds.
-pub(crate) fn phy_blocks(access: &(impl SharedPhyAccess + ?Sized)) -> &RadioPhyParts {
+pub(crate) fn phy_blocks<A: SharedPhyAccess + ?Sized>(
+    access: &A,
+) -> &RadioPhyParts<PlacementOf<A>> {
     &phy_pac(access).peripherals
 }
 
 /// The generated blocks of the radio-PHY partition the access holds.
-pub(crate) fn phy_blocks_mut(access: &mut (impl SharedPhyAccess + ?Sized)) -> &mut RadioPhyParts {
+pub(crate) fn phy_blocks_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> &mut RadioPhyParts<PlacementOf<A>> {
     &mut phy_pac_mut(access).peripherals
 }
 
-pub(crate) fn phy_parts_mut(
-    access: &mut (impl SharedPhyAccess + ?Sized),
-) -> (&mut RadioPhyRegisters, &mut PhyRouteState) {
+pub(crate) fn phy_parts_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> (&mut RadioPhyRegisters<PlacementOf<A>>, &mut PhyRouteState) {
     sealed::SharedPhyAccess::parts_mut(access)
 }
 
@@ -376,9 +363,7 @@ pub(crate) fn phy_parts_mut(
 /// ```
 pub struct RadioAccess {
     pub(crate) registers: WifiRadioRegisters,
-    rx_dma: WifiRxDmaEngine,
     station_wake: StationWakeState,
-    initialized: bool,
 }
 
 impl RadioAccess {
@@ -388,45 +373,25 @@ impl RadioAccess {
     #[doc(hidden)]
     pub fn claim_for_host_test() -> Self {
         let (_shared, partitions) = crate::system::root::RadioHardware::for_host_test()
-            .split::<crate::power::test_clocks::CountingBackend, _>(
-                (),
-                crate::radio::domain::transaction::PhyIdentity::for_host_test(),
-            )
-            .expect("identity capacity");
+            .split(crate::system::root::host_place());
         let clocked = crate::radio::ieee80211::client::WifiClocked::for_host_test(
-            crate::radio::ieee80211::client::WifiCold::from_partition(partitions.wifi),
+            crate::radio::ieee80211::client::WifiCold::from_partition(partitions.wifi).0,
         );
         clocked.into_running().0
     }
 
     pub(crate) fn from_clocked(
         registers: WifiRadioRegisters,
-        rx_dma: WifiRxDmaRegisters,
         station_wake: StationWakeState,
-        initialized: bool,
     ) -> Self {
         Self {
             registers,
-            rx_dma: WifiRxDmaEngine::new(rx_dma),
             station_wake,
-            initialized,
         }
     }
 
-    pub(crate) fn into_clocked_parts(
-        self,
-    ) -> (
-        WifiRadioRegisters,
-        WifiRxDmaRegisters,
-        StationWakeState,
-        bool,
-    ) {
-        (
-            self.registers,
-            self.rx_dma.into_registers(),
-            self.station_wake,
-            self.initialized,
-        )
+    pub(crate) fn into_clocked_parts(self) -> (WifiRadioRegisters, StationWakeState) {
+        (self.registers, self.station_wake)
     }
 
     pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_> {
@@ -439,53 +404,23 @@ impl RadioAccess {
         self.wifi_mac_hal().set_station_tsf(value);
     }
 
-    /// The RX DMA engine, the only owner of the RX descriptor walker.
-    pub fn rx_dma(&mut self) -> &mut WifiRxDmaEngine {
-        &mut self.rx_dma
-    }
-
-    /// The MAC HAL and the RX DMA engine at once, for a receive path that
-    /// drives both.
-    pub fn split_rx_dma(&mut self) -> (wifi_mac::WifiMacHal<'_>, &mut WifiRxDmaEngine) {
-        (
-            wifi_mac::WifiMacHal::from_mac(&mut self.registers),
-            &mut self.rx_dma,
-        )
-    }
-
-    /// Borrow the channel HAL for one channel transaction, with the shared
+    /// Borrow the channel HAL for one channel operation, with the shared
     /// PHY borrowed from the radio domain.
     #[cfg(test)]
-    pub fn channel_hal<'hal, B: PlatformClockBackend, P, T>(
+    pub fn channel_hal<'hal, P>(
         &'hal mut self,
         platform: &'hal mut P,
-        radio: &'hal mut RadioDomain<B, T>,
+        radio: &'hal mut RadioDomain,
+        _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> channel::RadioChannelHal<'hal, P> {
         let (phy, restore) = radio.phy_parts_mut();
         channel::RadioChannelHal::from_leased(platform, &mut self.registers, phy, restore)
-    }
-
-    /// Consume PHY custody for one channel operation, borrowing its MAC and platform.
-    pub fn channel_transaction<'hal, B: PlatformClockBackend, P, T>(
-        &'hal mut self,
-        platform: &'hal mut P,
-        radio: crate::radio::domain::transaction::RadioTransaction<B, T>,
-    ) -> crate::radio::ieee80211::channel::ChannelTransaction<'hal, B, P, T> {
-        crate::radio::ieee80211::channel::ChannelTransaction::new(
-            radio,
-            &mut self.registers,
-            platform,
-        )
     }
 
     /// Read the calibrated baseband observation without exposing the PAC
     /// owner or its register encoding.
     pub fn read_noise_floor_dbm(&self) -> i8 {
         self.registers.read_noise_floor_dbm()
-    }
-
-    pub fn access_point_receive_policy_snapshot(&self) -> wifi_mac::MacApReceivePolicySnapshot {
-        self.registers.ap_receive_policy_snapshot()
     }
 
     pub fn receive_statistics_snapshot(&self) -> wifi_mac::MacRxStatisticsSnapshot {
@@ -498,23 +433,6 @@ impl RadioAccess {
 
     pub fn coex_priority_snapshot(&self) -> wifi_mac::MacCoexPrioritySnapshot {
         self.registers.mac_coex_priority_snapshot()
-    }
-
-    pub fn receive_dma_snapshot(&self) -> wifi_mac::MacRxDmaSnapshot {
-        self.rx_dma.snapshot()
-    }
-
-    /// Latch one indirect SoftAP receive-BA bank through the reviewed HAL
-    /// projection without exposing its PAC owner.
-    pub fn extra_softap_rx_block_ack_entry_snapshot(
-        &mut self,
-        index: u8,
-    ) -> Option<wifi_mac::ExtraSoftApRxBlockAckEntrySnapshot> {
-        let index = types::MacExtraSoftApRxBlockAckEntryIndex::new(u32::from(index))?;
-        Some(
-            self.wifi_mac_hal()
-                .extra_softap_rx_block_ack_entry_snapshot(index),
-        )
     }
 
     /// Sample one ordinary direct receive-BA bank without exposing its PAC
@@ -533,18 +451,6 @@ impl RadioAccess {
         reservation: types::MacHeTbLinkReservation,
     ) -> types::MacHeTriggerTxQueueSnapshot {
         self.registers.he_trigger_based_queue_snapshot(reservation)
-    }
-
-    pub fn he_trigger_receive_diagnostics(&self) -> types::MacHeTriggerRxDiagnostics {
-        self.registers.he_trigger_receive_diagnostics()
-    }
-
-    pub(crate) fn pac(&self) -> &WifiRadioRegisters {
-        &self.registers
-    }
-
-    pub(crate) fn pac_mut(&mut self) -> &mut WifiRadioRegisters {
-        &mut self.registers
     }
 
     /// Borrow the Wi-Fi MAC together with the station wake state.
@@ -582,54 +488,67 @@ impl RadioAccess {
     }
 }
 
-/// The Wi-Fi MAC's interrupt banks, for one binding of the image's
-/// interrupt table: the radio interrupt handler holds both for the image's
-/// life, and every write of their enable, status and clear words is its.
-#[must_use = "the Wi-Fi interrupt banks belong to the radio interrupt handler"]
+/// The Wi-Fi MAC's interrupt banks, as the root hands them out: the MAC
+/// bank's enable word, its events and the WDEVPWR bank, each one owner.
+#[must_use = "the Wi-Fi interrupt banks are the receive port's and the MAC handler's"]
 pub struct WifiInterruptBanks {
-    /// The MAC bank (`MODEM_WIFI_MAC`).
-    pub mac: MacInterruptRegisters,
+    /// The MAC bank's enable word (`MODEM_WIFI_MAC`): the receive port's.
+    pub mac_enable: MacInterruptEnableRegisters,
+    /// The MAC bank's events (`MODEM_WIFI_MAC`): the MAC handler's.
+    pub mac_events: MacInterruptEventRegisters,
     /// The WDEVPWR bank (`MODEM_WIFI_PWR`).
     pub power: MacPowerInterruptRegisters,
 }
 
 impl WifiInterruptBanks {
-    /// Take both banks from the root's partition. This performs no MMIO.
+    /// Take the banks from the root's partition. This performs no MMIO.
     pub(crate) fn new(
         partition: oer_chips_esp32s31_pac::ownership::WifiInterruptPeripherals,
     ) -> Self {
-        let (mac, power) = crate::radio::ieee80211::registers::interrupt_banks(partition);
+        let (enable, events, power) =
+            crate::radio::ieee80211::registers::interrupt_banks(partition);
         Self {
-            mac: MacInterruptRegisters { inner: mac },
+            mac_enable: MacInterruptEnableRegisters { inner: enable },
+            mac_events: MacInterruptEventRegisters { inner: events },
             power: MacPowerInterruptRegisters { inner: power },
         }
     }
 }
 
-/// The MAC interrupt bank (`MODEM_WIFI_MAC`), which the radio interrupt
-/// handler holds.
-pub struct MacInterruptRegisters {
-    pub(crate) inner: PacMacInterruptRegisters,
+/// The MAC interrupt bank's enable word as the root hands it out: it masks
+/// the bank, and enables causes only with the authority of its events
+/// ([`Self::with_events`]).
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct MacInterruptEnableRegisters {
+    pub(crate) inner: PacMacInterruptEnableRegisters,
 }
 
-impl oer_portable_mmio::InterruptSource for MacInterruptRegisters {
-    const SOURCE: u16 =
-        <oer_chips_esp32s31_pac::wifi_mac::WifiMacInterrupt as oer_portable_mmio::InterruptSource>::SOURCE;
+impl MacInterruptEnableRegisters {
+    /// Mask every MAC source; nothing is acknowledged.
+    pub fn mask_all_mac_interrupts(&mut self) {
+        self.inner.mask_all_mac_interrupts();
+    }
+
+    /// The enable word with the authority of the bank's events: their part
+    /// bound to its handler, or no line receiving the source.
+    pub fn with_events(
+        self,
+        _authority: &impl oer_chips_family_platform_interrupt_table::EventAuthority<
+            MacInterruptEventRegisters,
+        >,
+    ) -> MacInterruptEnable {
+        MacInterruptEnable { inner: self.inner }
+    }
 }
 
-impl MacInterruptRegisters {
-    /// Observe opaque station delivery lanes on this bank's existing owner.
-    pub fn mac_opaque_interrupt_enable(
-        &self,
-    ) -> crate::radio::ieee80211::registers::MacOpaqueInterruptEnables {
-        self.inner.mac_opaque_interrupt_enable()
-    }
+/// The MAC interrupt bank's enable word, its events' authority given: the
+/// receive port's, which publishes the bank's mask and masks it.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct MacInterruptEnable {
+    inner: PacMacInterruptEnableRegisters,
+}
 
-    /// Read the three RX delivery enables independently.
-    pub fn mac_rx_interrupt_enable(&self) -> crate::radio::ieee80211::registers::MacRxInterrupts {
-        self.inner.mac_rx_interrupt_enable()
-    }
-
+impl MacInterruptEnable {
     /// Change only RX delivery enables; preserve other lanes and acknowledge nothing.
     pub fn set_mac_rx_interrupt_enable(
         &mut self,
@@ -648,29 +567,6 @@ impl MacInterruptRegisters {
         self.inner.publish_mac_interrupt_mask(event_mask);
     }
 
-    /// Read the currently published MAC interrupt mask.
-    pub fn mac_interrupt_enable(&self) -> MacInterruptEnableState {
-        self.inner.mac_interrupt_enable()
-    }
-
-    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
-        self.inner.mac_interrupt_status()
-    }
-
-    /// Sample unmasked MAC RAW for inspection and one acknowledgement.
-    pub fn mac_interrupt_raw(&self) -> MacInterruptRawSnapshot {
-        self.inner.mac_interrupt_raw()
-    }
-
-    /// Acknowledge only the sampled RAW events. Retain fatal samples instead.
-    pub fn acknowledge_mac_interrupt_raw(&mut self, snapshot: MacInterruptRawSnapshot) {
-        self.inner.acknowledge_mac_interrupt_raw(snapshot);
-    }
-
-    pub fn acknowledge_mac_interrupts(&mut self, snapshot: MacInterruptSnapshot) {
-        self.inner.acknowledge_mac_interrupts(snapshot);
-    }
-
     pub fn mask_rx_delivery_interrupts(&mut self) {
         self.inner.mask_rx_delivery_interrupts();
     }
@@ -680,8 +576,39 @@ impl MacInterruptRegisters {
     }
 }
 
-/// The WDEVPWR interrupt bank (`MODEM_WIFI_PWR`), which the radio interrupt
-/// handler holds.
+/// The MAC interrupt bank's events (`MODEM_WIFI_MAC`): its raw, status and
+/// clear words, which the MAC handler holds.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct MacInterruptEventRegisters {
+    pub(crate) inner: PacMacInterruptEventRegisters,
+}
+
+impl oer_portable_mmio::InterruptSource for MacInterruptEventRegisters {
+    const SOURCE: u16 =
+        <oer_chips_esp32s31_pac::wifi_mac::WifiMacInterruptEvents as oer_portable_mmio::InterruptSource>::SOURCE;
+}
+
+impl MacInterruptEventRegisters {
+    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
+        self.inner.mac_interrupt_status()
+    }
+
+    /// Sample unmasked MAC RAW for inspection and one acknowledgement.
+    pub fn mac_interrupt_raw(&self) -> MacInterruptRawSnapshot {
+        self.inner.mac_interrupt_raw()
+    }
+
+    /// Acknowledge only the sampled RAW events.
+    pub fn acknowledge_mac_interrupt_raw(&mut self, snapshot: MacInterruptRawSnapshot) {
+        self.inner.acknowledge_mac_interrupt_raw(snapshot);
+    }
+
+    pub fn acknowledge_mac_interrupts(&mut self, snapshot: MacInterruptSnapshot) {
+        self.inner.acknowledge_mac_interrupts(snapshot);
+    }
+}
+
+/// The WDEVPWR interrupt bank (`MODEM_WIFI_PWR`).
 pub struct MacPowerInterruptRegisters {
     pub(crate) inner: PacMacPowerInterruptRegisters,
 }

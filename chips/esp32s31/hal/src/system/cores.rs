@@ -57,7 +57,7 @@ use oer_chips_family_boot::drivers::cores::{
     self as driver, CoreState, STALL_POLLS, Stopped, Unconfirmed,
 };
 use oer_portable_diagnostics::Note;
-use oer_portable_memory::{Claim, ClaimCell, Held};
+use oer_portable_memory::{Claim, ClaimCell, Held, HoldKey};
 use oer_portable_mmio::Placement;
 
 use crate::system::platform::core_control::{CoreControlRegisters, Uart0ClockRegisters};
@@ -73,15 +73,28 @@ pub use oer_chips_family_platform_port::SecondaryEntry;
 /// Keeps a value on the hart that made it: not `Send`.
 type ThisHart = PhantomData<*const ()>;
 
-/// A fatal path's key of its hart in the cells.
-pub(crate) const fn key(hart: Hart) -> u8 {
-    const {
-        assert!(
-            HARTS <= oer_portable_memory::KEYS as usize,
-            "every hart has a fatal election key"
-        );
+/// Every hart's fatal key in the cells, made from its index by the
+/// constructor that refuses an index not below the cells' keys: a hart
+/// without a key does not build.
+const HART_KEYS: [HoldKey; HARTS] = {
+    let Ok(boot) = HoldKey::new(BOOT_HART.get() as u8) else {
+        panic!("every hart has a fatal election key")
+    };
+    let mut keys = [boot; HARTS];
+    let mut at = 0;
+    while at < HARTS {
+        let Ok(key) = HoldKey::new(Hart::ALL[at].get() as u8) else {
+            panic!("every hart has a fatal election key")
+        };
+        keys[at] = key;
+        at += 1;
     }
-    hart.get() as u8
+    keys
+};
+
+/// A fatal path's key of its hart in the cells.
+pub(crate) const fn key(hart: Hart) -> HoldKey {
+    *hart.at(&HART_KEYS)
 }
 
 /// The chip's core-control words, installed once by the reset root.
@@ -264,52 +277,78 @@ impl Fatal<'_> {
 /// a correctness requirement; the proof grants no peripheral takeover.
 pub fn fatal(fatal_path: impl for<'a> FnOnce(Fatal<'a>)) -> ! {
     fatal_with(
-        || {
-            #[cfg(target_arch = "riscv32")]
-            let _ = oer_portable_riscv::swap_interrupt_threshold(u8::MAX);
-        },
-        || {
-            #[cfg(target_arch = "riscv32")]
-            oer_portable_riscv::disable_interrupts();
-        },
+        mask_threshold,
+        disable_interrupts,
         current_hart,
         fatal_path,
-        || {
-            #[cfg(target_arch = "riscv32")]
-            oer_portable_riscv::disable_interrupts();
-            loop {
-                #[cfg(target_arch = "riscv32")]
-                oer_portable_riscv::wait_for_interrupt();
-                #[cfg(not(target_arch = "riscv32"))]
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "the host has no WFI; this fatal path is terminal"
-                )]
-                core::hint::spin_loop();
-            }
-        },
+        halt,
     )
+}
+
+/// The CLIC threshold at its maximum. Functions of this module rather than
+/// closures of [`fatal`]: a closure of a generic function is a type of each
+/// instance, and these keep one body for every fatal path.
+fn mask_threshold() {
+    #[cfg(target_arch = "riscv32")]
+    let _ = oer_portable_riscv::swap_interrupt_threshold(u8::MAX);
+}
+
+/// `mstatus.MIE` clear.
+fn disable_interrupts() {
+    #[cfg(target_arch = "riscv32")]
+    oer_portable_riscv::disable_interrupts();
+}
+
+/// The terminal wait.
+#[expect(
+    clippy::infinite_loop,
+    reason = "the terminal wait: it returns `Infallible`, the type the fatal path's halt parameter takes"
+)]
+fn halt() -> core::convert::Infallible {
+    #[cfg(target_arch = "riscv32")]
+    oer_portable_riscv::disable_interrupts();
+    loop {
+        #[cfg(target_arch = "riscv32")]
+        oer_portable_riscv::wait_for_interrupt();
+        #[cfg(not(target_arch = "riscv32"))]
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the host has no WFI; this fatal path is terminal"
+        )]
+        core::hint::spin_loop();
+    }
 }
 
 /// Keep the mask, record/reset and terminal wait in order; host tests supply
 /// a local hart model and a terminal observer.
-fn fatal_with(
-    mask_threshold: impl FnOnce(),
-    disable_interrupts: impl FnOnce(),
-    identify: impl FnOnce() -> Result<Hart, Fault>,
+fn fatal_with<M: FnOnce(), D: FnOnce(), I: FnOnce() -> Result<Hart, Fault>>(
+    mask_threshold: M,
+    disable_interrupts: D,
+    identify: I,
     fatal_path: impl for<'a> FnOnce(Fatal<'a>),
     halt: impl FnOnce() -> core::convert::Infallible,
 ) -> ! {
-    mask_threshold();
-    disable_interrupts();
-    // No access of the fatal path moves before the mask.
-    core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    let hart = masked(mask_threshold, disable_interrupts, identify);
     fatal_path(Fatal {
-        hart: identify(),
+        hart,
         _path: PhantomData,
         _hart: PhantomData,
     });
     match halt() {}
+}
+
+/// Mask, then identify the hart: one body for every fatal path of the image.
+#[inline(never)]
+fn masked<M: FnOnce(), D: FnOnce(), I: FnOnce() -> Result<Hart, Fault>>(
+    mask_threshold: M,
+    disable_interrupts: D,
+    identify: I,
+) -> Result<Hart, Fault> {
+    mask_threshold();
+    disable_interrupts();
+    // No access of the fatal path moves before the mask.
+    core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    identify()
 }
 
 /// Why a fatal path did not stop the world.
@@ -420,6 +459,10 @@ pub const RESET_UNPREPARED: oer_portable_diagnostics::Name<32> =
 /// fatal note ([`RESET_UNPREPARED`]) if the block is free and returns
 /// [`AwaitWatchdog`]: its hart then halts, masked, until an armed watchdog
 /// resets the chip. No second owner of the words is made.
+#[expect(
+    clippy::infinite_loop,
+    reason = "after the reset trigger the hart waits for the reset; the path that cannot reset returns `AwaitWatchdog`"
+)]
 pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
     let reset = match fatal.hart {
         Ok(hart) => {
@@ -439,7 +482,7 @@ pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
             #[cfg(target_arch = "riscv32")]
             oer_portable_riscv::wait_for_interrupt();
             #[cfg(not(target_arch = "riscv32"))]
-            #[allow(
+            #[expect(
                 clippy::disallowed_methods,
                 reason = "the host has no WFI; this reset path is terminal"
             )]

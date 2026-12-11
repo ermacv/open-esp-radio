@@ -11,8 +11,9 @@
 
 use crate::system::memory::dma_address::PlacedRegion;
 use crate::system::memory::dma_static::{Placed, PlacedBacking};
-use core::{marker::PhantomPinned, mem::ManuallyDrop, pin::Pin};
+use core::{marker::PhantomPinned, pin::Pin};
 
+use crate::radio::ieee80211::tx_frame::TxFrame;
 use crate::types::MacTxQueueDetached;
 use oer_portable_memory::{HardwareOwnedTxDma, PreparedTxDma, StableDmaRange};
 use pin_project::pin_project;
@@ -32,7 +33,6 @@ pub enum TxDmaState {
     Reserved,
     HardwareOwned,
     Completed,
-    ResetRequired,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,10 +79,6 @@ impl TxDmaStorage {
     ///
     /// The storage has no DMA address in space `S`: the placement comes
     /// back whole beside the cause, nothing bound.
-    #[allow(
-        clippy::result_large_err,
-        reason = "a refused pin returns its placement whole"
-    )]
     pub fn pin<S: DmaSpace, L>(
         placed: Placed<Self>,
     ) -> Result<PinnedTxDmaStorage<L>, (TxDmaStorageError, Placed<Self>)> {
@@ -92,7 +88,7 @@ impl TxDmaStorage {
                     .link::<WifiTxDmaDescriptor>(storage.descriptor.layout())
                     .map_err(|_| TxDmaStorageError::Address)?;
                 let descriptor_range = range
-                    .subrange(head.bits(), DESCRIPTOR_BYTES)
+                    .subrange(head.address().get(), DESCRIPTOR_BYTES)
                     .ok_or(TxDmaStorageError::Address)?;
                 Ok((head, descriptor_range))
             })
@@ -122,7 +118,7 @@ pub struct TxDmaBinding {
 
 impl TxDmaBinding {
     pub const fn descriptor_address(&self) -> u32 {
-        self.descriptor_head.bits()
+        self.descriptor_head.address().get()
     }
 
     pub const fn admits_descriptor(&self, address: u32) -> bool {
@@ -141,7 +137,7 @@ impl TxDmaStart<'_> {
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "start token is exposed only after the owner records hardware ownership"
 )]
@@ -158,15 +154,16 @@ unsafe impl HardwareOwnedTxDma<DmaRef<WifiTxDmaDescriptor>> for TxDmaStart<'_> {
 
 /// An attached buffer lease and the DMA region its placement proved.
 struct Attached<L> {
-    lease: ManuallyDrop<L>,
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
+    lease: core::mem::ManuallyDrop<L>,
     region: PlacedRegion,
 }
 
 /// Unique movable owner of one permanently located TX descriptor and the
 /// buffer lease attached to it.
 ///
-/// The allocation, descriptor state and quarantine marker outlive this
-/// movable capability. Dropping a hardware-owned capability performs no
+/// The allocation and its descriptor state outlive this movable
+/// capability. Dropping a hardware-owned capability performs no
 /// implicit detach and never unwinds; the descriptor remains unavailable
 /// until the queue is explicitly detached or the radio is reset, and the
 /// attached lease is leaked, never returned, since the hardware may still
@@ -184,7 +181,6 @@ pub enum TxDmaAccess<'owner, L> {
     Reserved,
     HardwareOwned,
     Completed,
-    ResetRequired,
 }
 
 /// Exclusive software authority over one free TX descriptor and its buffer.
@@ -222,7 +218,6 @@ impl<L> PinnedTxDmaStorage<L> {
             TxDmaState::Reserved => TxDmaAccess::Reserved,
             TxDmaState::HardwareOwned => TxDmaAccess::HardwareOwned,
             TxDmaState::Completed => TxDmaAccess::Completed,
-            TxDmaState::ResetRequired => TxDmaAccess::ResetRequired,
         }
     }
 
@@ -232,13 +227,14 @@ impl<L> PinnedTxDmaStorage<L> {
 
     /// Take the attached lease back while the descriptor is free; `None`
     /// otherwise, or when none is attached.
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
     pub fn detach(&mut self) -> Option<L> {
         if self.state() != TxDmaState::Free {
             return None;
         }
         self.backing
             .take()
-            .map(|attached| ManuallyDrop::into_inner(attached.lease))
+            .map(|attached| core::mem::ManuallyDrop::into_inner(attached.lease))
     }
 
     /// Borrow the prepare-phase capability for one reserved descriptor.
@@ -261,7 +257,7 @@ impl<L> PinnedTxDmaStorage<L> {
         &mut self,
         detached: MacTxQueueDetached<'_>,
     ) -> Result<(), TxDmaStorageError> {
-        if !detached.confirms_descriptor_head(self.binding.descriptor_head.bits()) {
+        if !detached.confirms_descriptor_head(self.binding.descriptor_head.address().get()) {
             return Err(TxDmaStorageError::Address);
         }
         self.transition_to_free(TxDmaState::Completed)
@@ -269,25 +265,12 @@ impl<L> PinnedTxDmaStorage<L> {
 
     pub fn release_aborted(
         &mut self,
-        detached: MacTxQueueDetached<'_>,
+        detached: impl crate::types::MacTxQueueReleased,
     ) -> Result<(), TxDmaStorageError> {
-        if !detached.confirms_descriptor_head(self.binding.descriptor_head.bits()) {
-            return Err(TxDmaStorageError::Address);
-        }
+        detached
+            .releases(self.binding.descriptor_head.address().get())
+            .map_err(|_| TxDmaStorageError::Address)?;
         self.transition_to_free(TxDmaState::HardwareOwned)
-    }
-
-    pub fn require_reset(&mut self) -> Result<(), TxDmaStorageError> {
-        self.transition(TxDmaState::HardwareOwned, TxDmaState::ResetRequired)
-    }
-
-    /// Fail closed after an impossible completion sequence or failed detach.
-    ///
-    /// Quarantine deliberately has no recovery edge. It is valid from every
-    /// state because retaining otherwise idle backing is safe, while guessing
-    /// that an asynchronously observed queue no longer references it is not.
-    pub fn quarantine(&mut self) {
-        *self.storage.as_mut().project().state = TxDmaState::ResetRequired;
     }
 
     fn transition(
@@ -318,6 +301,7 @@ impl<L: PlacedBacking> PinnedTxDmaStorage<L> {
     /// Attach the buffer the descriptor publishes, while the descriptor is
     /// free and holds none. A lease without a proved, nonempty DMA region
     /// is refused unchanged.
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
     pub fn attach(&mut self, backing: L) -> Result<(), L> {
         if self.state() != TxDmaState::Free || self.backing.is_some() {
             return Err(backing);
@@ -325,7 +309,7 @@ impl<L: PlacedBacking> PinnedTxDmaStorage<L> {
         match backing.dma_region() {
             Ok(region) if !region.is_empty() => {
                 self.backing = Some(Attached {
-                    lease: ManuallyDrop::new(backing),
+                    lease: core::mem::ManuallyDrop::new(backing),
                     region,
                 });
                 Ok(())
@@ -335,22 +319,15 @@ impl<L: PlacedBacking> PinnedTxDmaStorage<L> {
     }
 
     /// The private transition is callable only through the free loan.
-    fn reserve_free(
-        &mut self,
-        buffer_capacity: u32,
-        transfer_length: u32,
-    ) -> Result<(), TxDmaStorageError> {
+    fn reserve_free(&mut self, frame: TxFrame) -> Result<(), TxDmaStorageError> {
         let Some(attached) = self.backing.as_mut() else {
             return Err(TxDmaStorageError::Backing);
         };
-        if buffer_capacity == 0
-            || buffer_capacity > attached.region.len()
-            || transfer_length == 0
-            || transfer_length > buffer_capacity
-        {
+        // The layout was made over a buffer; this is the one attached.
+        if frame.descriptor_capacity() > attached.region.len() {
             return Err(TxDmaStorageError::InvalidLength);
         }
-        let word0 = tx_owned_word(buffer_capacity, transfer_length)
+        let word0 = tx_owned_word(frame.descriptor_capacity(), frame.transfer_length())
             .ok_or(TxDmaStorageError::InvalidLength)?;
         // The CPU's last write to the buffer precedes this edge: make it
         // visible before the descriptor names the buffer.
@@ -368,6 +345,7 @@ impl<L: PlacedBacking> PinnedTxDmaStorage<L> {
 }
 
 impl<L> Drop for PinnedTxDmaStorage<L> {
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
     fn drop(&mut self) {
         let Some(attached) = self.backing.take() else {
             return;
@@ -375,11 +353,11 @@ impl<L> Drop for PinnedTxDmaStorage<L> {
         match self.state() {
             // No queue holds the descriptor: the lease returns.
             TxDmaState::Free | TxDmaState::Reserved => {
-                drop(ManuallyDrop::into_inner(attached.lease));
+                drop(core::mem::ManuallyDrop::into_inner(attached.lease));
             }
             // The hardware may still read the buffer: the lease is leaked,
             // its allocation never reused.
-            TxDmaState::HardwareOwned | TxDmaState::Completed | TxDmaState::ResetRequired => {
+            TxDmaState::HardwareOwned | TxDmaState::Completed => {
                 let _leaked = attached;
             }
         }
@@ -405,15 +383,12 @@ impl<'owner, L: PlacedBacking> TxDmaFree<'owner, L> {
             .ok_or(TxDmaStorageError::Backing)
     }
 
-    /// Consume free authority and publish a software-owned descriptor. A
-    /// rejected external length, or no attached buffer, leaves the
-    /// allocation free.
-    pub fn reserve(
-        self,
-        buffer_capacity: u32,
-        transfer_length: u32,
-    ) -> Result<(), TxDmaStorageError> {
-        self.owner.reserve_free(buffer_capacity, transfer_length)
+    /// Consume free authority and publish a software-owned descriptor for
+    /// `frame`, the attached buffer's layout ([`TxFrame::lay_out`]). A layout
+    /// larger than the buffer, or no attached buffer, leaves the allocation
+    /// free.
+    pub fn reserve(self, frame: TxFrame) -> Result<(), TxDmaStorageError> {
+        self.owner.reserve_free(frame)
     }
 }
 
@@ -422,6 +397,7 @@ mod sealed {
     /// Held by the owners of this crate alone.
     pub trait Owner {}
 }
+#[cfg(test)]
 pub(crate) use sealed::Owner as CommitOwner;
 
 /// A prepared chain that hands itself to the hardware.
@@ -493,7 +469,7 @@ impl<L> TxDmaPublication<'_, L> {
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "publication token retains the initialized software-owned descriptor"
 )]

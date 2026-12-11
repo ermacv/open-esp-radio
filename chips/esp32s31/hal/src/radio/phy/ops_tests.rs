@@ -9,7 +9,6 @@
 //! error. The access order inside one operation is not visible in host
 //! memory: each operation keeps the vendor order by construction.
 
-use crate::radio::modem::values::{CfrValue, ForcedRxGain};
 use crate::radio::phy::registers::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters,
 };
@@ -25,7 +24,7 @@ use oer_chips_esp32s31_pac::{
 use std::{vec, vec::Vec};
 
 use crate::radio::phy::{
-    agc::ops as agc, baseband::ops as bb, clock::ops as clk, frequency::ops as fr, i2c::master,
+    agc::ops as agc, baseband::ops as bb, clock::ops as clk, frequency::ops as fr,
     iq_estimator::ops as iq, memory::ops as mm, pbus::ops as pb, power_detector::platform as pd,
     temperature::ops as ts,
 };
@@ -59,15 +58,24 @@ fn estimator_restoration_returns_saved_fields_and_enable_state() {
     let saved = iq::capture_configuration(&estimator);
     assert!(!saved.enabled());
     iq::configure(&mut estimator, 1000);
-    iq::set_start_enabled(&mut estimator, true);
-    iq::set_measurement_enabled(&mut estimator, true);
+    iq::set_start_enabled(&mut estimator, crate::types::PhyEstimatorStart::Enabled);
+    iq::set_measurement_enabled(
+        &mut estimator,
+        crate::types::PhyEstimatorMeasurement::Enabled,
+    );
     iq::restore_configuration(&mut estimator, saved);
     assert_eq!(
         estimator.read_estimator_control().bits_2_16_opaque().get(),
         123
     );
-    assert!(!estimator.read_estimator_control().start_enable());
-    assert!(!estimator.read_estimator_control().measurement_enable());
+    assert!(matches!(
+        estimator.read_estimator_control().start_enable(),
+        oer_chips_esp32s31_pac::fe::estimator_control::StartEnable::Disabled
+    ));
+    assert!(matches!(
+        estimator.read_estimator_control().measurement_enable(),
+        oer_chips_esp32s31_pac::fe::estimator_control::MeasurementEnable::Disabled
+    ));
 }
 
 #[test]
@@ -82,7 +90,7 @@ fn frequency_read_restore_preserves_other_owner_changes_and_never_pulses_writers
         w.set_channel_switch_pulse(false);
     });
     let saved = fr::capture_read_configuration(&frequency).expect("quiet engine");
-    fr::set_hardware_control(&mut frequency, false);
+    fr::set_hardware_control(&mut frequency, crate::types::PhyFrequencyControl::Software);
     fr::read_memory(
         &mut frequency,
         fr::FrequencyMemoryAddress::new(0x400).expect("in the memory"),
@@ -95,7 +103,10 @@ fn frequency_read_restore_preserves_other_owner_changes_and_never_pulses_writers
     assert_eq!(control.channel_index(), 17);
     assert_eq!(control.memory_address_low().get(), 0);
     assert!(!control.memory_address_high());
-    assert!(!control.hardware_frequency_disable());
+    assert!(matches!(
+        control.hardware_frequency_disable(),
+        oer_chips_esp32s31_pac::fe::frequency_control::HardwareFrequencyDisable::Hardware
+    ));
     assert!(!control.memory_write_pulse());
     assert!(!control.channel_switch_pulse());
     assert_eq!(
@@ -194,7 +205,7 @@ golden!(
     AgcRegisters,
     8223,
     |b| {
-        agc::set_enabled(&mut b, true);
+        agc::enable(&mut b);
     },
     [
         (0x00000000, &[]),
@@ -253,7 +264,7 @@ golden!(
     AgcRegisters,
     8223,
     |b| {
-        agc::configure_rf_rx_saturation(&mut b, true);
+        agc::enable_rf_rx_saturation(&mut b);
     },
     [
         (0x00000000, &[(0x705c, 0xd1080800), (0x7068, 0x00000404)]),
@@ -296,7 +307,7 @@ golden!(
     AgcRegisters,
     8223,
     |b| {
-        agc::configure_rx_11b_optimization(&mut b, true);
+        agc::enable_rx_11b_optimization(&mut b);
     },
     [
         (
@@ -321,24 +332,11 @@ golden!(
 );
 
 golden!(
-    agc_forced_rx_gain,
-    AgcRegisters,
-    8223,
-    |b| {
-        agc::configure_forced_rx_gain(&mut b, true, ForcedRxGain::new(0x5a).unwrap());
-    },
-    [
-        (0x00000000, &[(0x702c, 0x5a800000)]),
-        (0xffffffff, &[(0x702c, 0x5affffff)]),
-    ]
-);
-
-golden!(
     bb_tx_power_tracking,
     BasebandRegisters,
     7989,
     |b| {
-        bb::configure_tx_power_tracking(&mut b, true);
+        bb::configure_tx_power_tracking(&mut b, crate::types::PhyTxPowerTracking::Enabled);
     },
     [
         (
@@ -468,7 +466,7 @@ golden!(
     BasebandRegisters,
     7989,
     |b| {
-        bb::configure_calibration_tone(&mut b, false, 0x155, 3);
+        bb::stop_calibration_tone(&mut b, 0x155, 3);
     },
     [
         (
@@ -498,7 +496,12 @@ golden!(
     BasebandRegisters,
     7989,
     |b| {
-        bb::configure_txiq_mismatch_power(&mut b, true, true, 7, 0x2a6);
+        bb::configure_txiq_mismatch_power_first(
+            &mut b,
+            bb::TxIqMismatchPolarity::Inverted,
+            7,
+            0x2a6,
+        );
     },
     [
         (0x00000000, &[(0x041c, 0x042fe4a9), (0x0428, 0x00000002)]),
@@ -517,6 +520,22 @@ golden!(
     [
         (0x00000000, &[(0x0c0c, 0x00000fe1)]),
         (0xffffffff, &[(0x0c0c, 0xffffefe1)]),
+    ]
+);
+
+golden!(
+    bb_rx_iq_coefficients_keep_their_low_bits,
+    BasebandRegisters,
+    7989,
+    |b| {
+        bb::set_rx_iq_gain_coefficient(&mut b, -1);
+        bb::set_rx_iq_phase_coefficient(&mut b, -100);
+    },
+    // The two's-complement bytes 0xff and 0x9c keep their low six and
+    // seven bits: 0x3f at 21:16 and 0x1c at 28:22.
+    [
+        (0x00000000, &[(0x0438, 0x073f0000)]),
+        (0xffffffff, &[(0x0438, 0xe73fffff)])
     ]
 );
 
@@ -551,19 +570,6 @@ golden!(
 );
 
 golden!(
-    bb_forced_iccfr,
-    BasebandRegisters,
-    7989,
-    |b| {
-        bb::configure_forced_iccfr(&mut b, true, true, CfrValue::new(0xabc).unwrap());
-    },
-    [
-        (0x00000000, &[(0x7478, 0x0000f579)]),
-        (0xffffffff, &[(0x7478, 0xfffff579), (0x747c, 0xf9ffffff)]),
-    ]
-);
-
-golden!(
     clock_open_frontend_baseband,
     ClockRegisters,
     7969,
@@ -588,7 +594,12 @@ golden!(
     ClockRegisters,
     7969,
     |b| {
-        bb::configure_forced_digital_gain(&mut b, true, -2, 5);
+        bb::configure_forced_digital_gain(
+            &mut b,
+            crate::types::PhyForcedDigitalGain::Enabled,
+            -2,
+            5,
+        );
     },
     [
         (0x00000000, &[(0x0408, 0x000105fe)]),
@@ -601,7 +612,10 @@ golden!(
     FrequencyRegisters,
     7994,
     |b| {
-        fr::initialize_registers(&mut b, true);
+        fr::initialize_registers(
+            &mut b,
+            crate::types::FrequencyRegisterMode::ParameterOverride,
+        );
     },
     [
         (
@@ -628,7 +642,7 @@ golden!(
     FrequencyRegisters,
     7994,
     |b| {
-        fr::set_baseband_mode(&mut b, fr::BasebandMode::Calibration);
+        fr::set_baseband_mode(&mut b, crate::types::BasebandMode::Calibration);
     },
     [
         (0x00000000, &[(0x0028, 0x00000002)]),
@@ -641,7 +655,7 @@ golden!(
     FrequencyRegisters,
     7994,
     |b| {
-        fr::set_baseband_mode(&mut b, fr::BasebandMode::Idle);
+        fr::set_baseband_mode(&mut b, crate::types::BasebandMode::Idle);
     },
     [(0x00000000, &[]), (0xffffffff, &[(0x0028, 0xfffffffc)]),]
 );
@@ -654,7 +668,9 @@ golden!(
         fr::write_memory(
             &mut b,
             fr::FrequencyMemoryAddress::new(0x5a5).expect("in the memory"),
-            crate::layouts::PhyFrequencyMemoryWordWord::from_bits(0xab_cdef),
+            fr::FrequencyMemoryPayload::CapAndSdm(
+                crate::layouts::PhyFrequencyMemoryRecordCapAndSdm::from_bits(0xab_cdef),
+            ),
             0x12,
         );
     },
@@ -663,6 +679,42 @@ golden!(
         (0xffffffff, &[(0x001c, 0xffeda5ff), (0x002c, 0x12abcdef)]),
     ]
 );
+
+// A carried word with bits above the data field's 24 leaves the mode as
+// written, whichever of the four words it is: the setter cuts the word to
+// its field (tasks/388).
+#[test]
+fn frequency_write_memory_cuts_each_carried_word_to_the_data_field() {
+    use crate::layouts::{
+        PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
+        PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
+    };
+    const WIDE: u32 = 0xff12_3456;
+    for payload in [
+        fr::FrequencyMemoryPayload::CapAndSdm(PhyFrequencyMemoryRecordCapAndSdm::from_bits(WIDE)),
+        fr::FrequencyMemoryPayload::SdmHigh(PhyFrequencyMemoryRecordSdmHigh::from_bits(WIDE)),
+        fr::FrequencyMemoryPayload::XtalDuty(PhyFrequencyMemoryRecordXtalDuty::from_bits(WIDE)),
+        fr::FrequencyMemoryPayload::I2cCommand(PhyFrequencyI2cCommandCommand::from_bits(WIDE)),
+    ] {
+        // The control word as `frequency_write_memory` records it.
+        for (fill, control) in [(0, 0x0005_a500), (u32::MAX, 0xffed_a5ff)] {
+            check(
+                7994,
+                fill,
+                &[(0x001c, control), (0x002c, 0x0712_3456)],
+                |memory| {
+                    let mut b = FrequencyRegisters::host(memory).expect("memory holds the block");
+                    fr::write_memory(
+                        &mut b,
+                        fr::FrequencyMemoryAddress::new(0x5a5).expect("in the memory"),
+                        payload,
+                        0x07,
+                    );
+                },
+            );
+        }
+    }
+}
 
 // Complete images from the published FE register model: address bit 10 is
 // bit 18 of control, the read pulse is bit 16 of word 0x20, mode is 1:0
@@ -782,15 +834,10 @@ golden!(
     |b| {
         mm::program_pbus_memory_entry(
             &mut b,
-            Some(mm::PbusMemoryGroupBoundary {
-                group: 7,
-                first_entry: 0x21,
-                last_entry: 0x3c,
-            }),
+            mm::PbusMemoryGroupBoundary::new(7, 0x21, 0x3c),
             0x1234_5678,
-            0x2a5,
-        )
-        .unwrap();
+            mm::PbusMemoryCommand::new(0x2a5).unwrap(),
+        );
     },
     [
         (
@@ -909,11 +956,47 @@ golden!(
     PhyPbus,
     instances::fe::SIZE / 4,
     |b| {
-        pb::publish_force_test(&mut b, 0x13, 1, 0x3a5);
+        pb::publish_command(
+            &mut b,
+            crate::radio::phy::pbus::ForceTest::new(
+                crate::radio::phy::pbus::PbusPoint::new(
+                    crate::radio::phy::pbus::Selector::DcoB,
+                    crate::radio::phy::pbus::PbusPath::First,
+                ),
+                0x3a5,
+            ),
+        );
     },
     [
         (0x00000000, &[(0x0884, 0x0000e94e)]),
         (0xffffffff, &[(0x0884, 0xfffee94f)]),
+    ]
+);
+
+// The value's spill lands on a cleared bit: test value 0x3a4 has bit 9
+// set, path 2 has bit 0 clear. The ROM's composition
+// (3 << 2 | 0x3a4 << 6 | 2 << 15) & 0x0001fffc, with the transaction bit,
+// is 0x0001e90e: SELECTOR 0x3, TEST_VALUE 0x1a4, PATH 2 | 1 (the test
+// value's bit 9) = 3.
+golden!(
+    pbus_force_test_value_spills_into_the_path,
+    PhyPbus,
+    instances::fe::SIZE / 4,
+    |b| {
+        pb::publish_command(
+            &mut b,
+            crate::radio::phy::pbus::ForceTest::new(
+                crate::radio::phy::pbus::PbusPoint::new(
+                    crate::radio::phy::pbus::Selector::DcoB,
+                    crate::radio::phy::pbus::PbusPath::Second,
+                ),
+                0x3a4,
+            ),
+        );
+    },
+    [
+        (0x00000000, &[(0x0884, 0x0001e90e)]),
+        (0xffffffff, &[(0x0884, 0xffffe90f)]),
     ]
 );
 
@@ -922,9 +1005,9 @@ golden!(
     PhyPbus,
     instances::fe::SIZE / 4,
     |b| {
-        pb::set_rx_clock_pair(&mut b, true);
-        pb::set_tx_clock_pair(&mut b, true);
-        pb::set_force_txrx_mode(&mut b, true, false);
+        pb::set_rx_clock_pair(&mut b, crate::types::PhyClockPair::Enabled);
+        pb::set_tx_clock_pair(&mut b, crate::types::PhyClockPair::Enabled);
+        pb::set_force_txrx_mode(&mut b, crate::types::PhyForceTxRxPhase::EnableFinalPhase);
     },
     [
         (0x00000000, &[(0x0890, 0x0003ca00)]),
@@ -953,7 +1036,10 @@ golden!(
         ts::enable_register_bank(&mut b);
         ts::enable_phy_readout(&mut b);
         ts::enable_phy_conversion(&mut b);
-        ts::set_power(&mut b, true);
+        ts::set_power(
+            &mut b,
+            oer_chips_esp32s31_pac::tsens::ctrl::PowerUp::Enabled,
+        );
     },
     [
         (0x00000000, &[(0x0000, 0x00400000), (0x0018, 0x00800201)]),
@@ -966,8 +1052,14 @@ golden!(
     LpPericlkrst,
     instances::lp_periclkrst::SIZE / 4,
     |b| {
-        ts::set_clock(&mut b, true);
-        ts::set_reset(&mut b, false);
+        ts::set_clock(
+            &mut b,
+            oer_chips_esp32s31_pac::lp_peri_clkrst::tsens_ctrl::LpTsensClkEn::Enabled,
+        );
+        ts::set_reset(
+            &mut b,
+            oer_chips_esp32s31_pac::dictionaries::Reset::Released,
+        );
     },
     [
         (0x00000000, &[(0x0030, 0x40000000)]),
@@ -993,9 +1085,12 @@ golden!(
     I2cAnaMst,
     instances::i2c_ana_mst::SIZE / 4,
     |b| {
-        master::configure_clock_selection(&mut b);
-        master::configure_master_registers(&mut b);
-        master::set_bbpll_calibration(&mut b, true);
+        crate::peripherals::analog_bus::configure_clock_selection(&mut b);
+        crate::peripherals::analog_bus::configure_master_registers(&mut b);
+        crate::peripherals::analog_bus::set_bbpll_calibration(
+            &mut b,
+            crate::types::PhyBbpllCalibration::Enabled,
+        );
     },
     [
         (
@@ -1024,12 +1119,12 @@ golden!(
     PhyI2cCommandRam,
     instances::i2c_ana_mst_mem::SIZE / 4,
     |b| {
-        master::configure_command_memory(
-            &mut b,
-            crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
-                0x11, 0x22, 0x33, 0x3e, 0x55, 0x66,
-            ),
+        let inputs = crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
+            0x11, 0x22, 0x33, 0x3e, 0x55, 0x66,
         );
+        crate::peripherals::analog_bus::load_command_memory(&mut b, |slot| {
+            inputs.command_memory_entry(slot)
+        });
     },
     [
         (
@@ -1143,7 +1238,154 @@ fn a_frequency_memory_address_past_the_memory_does_not_exist() {
         Some(0x7ff)
     );
     assert_eq!(
-        fr::FrequencyMemoryAddress::scaled::<7, 6>(u8::MAX, u8::MAX).get(),
+        fr::FrequencyMemoryAddress::scaled::<7, { 255 + 6 }>(u8::MAX).get(),
         255 + 255 * 7 + 6
     );
 }
+
+// The second halves of the operations this area split, each image the
+// base's old operation gave for the other value.
+
+golden!(
+    agc_disable,
+    AgcRegisters,
+    8223,
+    |b| {
+        agc::disable(&mut b);
+    },
+    [(0x00000000, &[(0x7030, 0x20000000)]), (0xffffffff, &[]),]
+);
+
+golden!(
+    agc_rf_rx_saturation_disable,
+    AgcRegisters,
+    8223,
+    |b| {
+        agc::disable_rf_rx_saturation(&mut b);
+    },
+    [
+        (0x00000000, &[(0x705c, 0x00000400), (0x7068, 0x00000404)]),
+        (0xffffffff, &[(0x705c, 0x2ef00400), (0x7068, 0x00000404)]),
+    ]
+);
+
+golden!(
+    agc_rx_11b_optimization_disable,
+    AgcRegisters,
+    8223,
+    |b| {
+        agc::disable_rx_11b_optimization(&mut b);
+    },
+    [
+        (
+            0x00000000,
+            &[
+                (0x7044, 0x003e1800),
+                (0x7104, 0x000001c8),
+                (0x7124, 0x00006004),
+                (0x8004, 0x00006000)
+            ]
+        ),
+        (
+            0xffffffff,
+            &[
+                (0x7044, 0xfffed8ff),
+                (0x7104, 0xffffffc8),
+                (0x7124, 0xffff63f4),
+                (0x8004, 0xffff6fff)
+            ]
+        ),
+    ]
+);
+
+golden!(
+    bb_calibration_tone_start,
+    BasebandRegisters,
+    7989,
+    |b| {
+        bb::start_calibration_tone(&mut b, 0x155, 3);
+    },
+    [
+        (0x00000000, &[(0x041c, 0x0007f455), (0x0428, 0x00000001)]),
+        (
+            0xffffffff,
+            &[
+                (0x040c, 0xfffffffc),
+                (0x0410, 0x00000000),
+                (0x0414, 0x00000000),
+                (0x041c, 0xf007f455),
+                (0x0420, 0xf0000000),
+                (0x0428, 0xfffffff1)
+            ]
+        ),
+    ]
+);
+
+golden!(
+    bb_txiq_mismatch_second_inverted,
+    BasebandRegisters,
+    7989,
+    |b| {
+        bb::configure_txiq_mismatch_power_second(&mut b, bb::TxIqMismatchPolarity::Inverted);
+    },
+    [
+        (0x00000000, &[(0x041c, 0x08000000)]),
+        (0xffffffff, &[(0x041c, 0xf8ffffff)]),
+    ]
+);
+
+golden!(
+    bb_txiq_mismatch_second_normal,
+    BasebandRegisters,
+    7989,
+    |b| {
+        bb::configure_txiq_mismatch_power_second(&mut b, bb::TxIqMismatchPolarity::Normal);
+    },
+    [
+        (0x00000000, &[(0x041c, 0x01000000)]),
+        (0xffffffff, &[(0x041c, 0xf1ffffff)]),
+    ]
+);
+
+golden!(
+    bb_tx_iq_correction_begin,
+    BasebandRegisters,
+    7989,
+    |b| {
+        bb::begin_tx_iq_correction(&mut b);
+    },
+    [
+        (0x00000000, &[(0x0c0c, 0x00002000)]),
+        (0xffffffff, &[(0x0c0c, 0xffffbfff)]),
+    ]
+);
+
+golden!(
+    bb_tx_iq_correction_end,
+    BasebandRegisters,
+    7989,
+    |b| {
+        bb::end_tx_iq_correction(&mut b);
+    },
+    [(0x00000000, &[(0x0c0c, 0x00004000)]), (0xffffffff, &[]),]
+);
+
+golden!(
+    clock_calibration_clock_enable,
+    ClockRegisters,
+    7969,
+    |b| {
+        clk::enable_calibration_clock(&mut b);
+    },
+    [(0x00000000, &[(0x0800, 0x00000004)]), (0xffffffff, &[]),]
+);
+
+golden!(
+    clock_calibration_clock_disable,
+    ClockRegisters,
+    7969,
+    |b| {
+        clk::disable_calibration_clock(&mut b);
+    },
+    [(0x00000000, &[]), (0xffffffff, &[(0x0800, 0xfffffffb)]),]
+);

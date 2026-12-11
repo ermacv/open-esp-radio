@@ -6,7 +6,7 @@ const TA: [u8; 6] = [0x70, 0x15, 0xfb, 0xa8, 0x48, 0xf0];
 
 fn two_station_frame() -> [u8; 25] {
     let mut frame = [0_u8; 25];
-    frame[0] = NDPA_FRAME_CONTROL as u8;
+    frame[0] = NDPA_FRAME_CONTROL.to_bytes()[0];
     frame[1] = 0x08;
     frame[2..4].copy_from_slice(&0x1234_u16.to_le_bytes());
     frame[4..10].copy_from_slice(&RA);
@@ -22,10 +22,10 @@ fn decodes_the_complete_blob_geometry_and_aid_membership() {
     let frame = two_station_frame();
     let ndpa = HeNdpa::parse(&frame).unwrap();
 
-    assert_eq!(ndpa.frame_control(), 0x0854);
+    assert_eq!(ndpa.frame_control().to_bytes(), [0x54, 0x08]);
     assert_eq!(ndpa.duration(), 0x1234);
-    assert_eq!(ndpa.receiver_address(), &RA);
-    assert_eq!(ndpa.transmitter_address(), &TA);
+    assert_eq!(ndpa.receiver_address(), RA);
+    assert_eq!(ndpa.transmitter_address(), TA);
     // The general address view reads the same RA and TA, and requires both.
     let fields = crate::frame::AddressFields::parse(&frame).unwrap();
     assert_eq!(fields.receiver(), RA);
@@ -39,11 +39,15 @@ fn decodes_the_complete_blob_geometry_and_aid_membership() {
     let mut stations = ndpa.stations();
     assert_eq!(
         stations.next(),
-        Some(HeNdpaStationInfo { raw: 0xa5a5_8123 })
+        Some(HeNdpaStationInfo {
+            fields: NdpaStationFields::from_bytes(0xa5a5_8123_u32.to_le_bytes())
+        })
     );
     assert_eq!(
         stations.next(),
-        Some(HeNdpaStationInfo { raw: 0x5a5a_8456 })
+        Some(HeNdpaStationInfo {
+            fields: NdpaStationFields::from_bytes(0x5a5a_8456_u32.to_le_bytes())
+        })
     );
     assert_eq!(stations.next(), None);
     assert!(ndpa.contains_association_id(0x123));
@@ -62,7 +66,7 @@ fn fails_closed_on_non_he_or_partial_station_info() {
     frame[0] = 0x44;
     assert_eq!(HeNdpa::parse(&frame), Err(HeNdpaError::NotNdpa));
 
-    frame[0] = NDPA_FRAME_CONTROL as u8;
+    frame[0] = NDPA_FRAME_CONTROL.to_bytes()[0];
     assert_eq!(
         HeNdpa::parse(&frame[..24]),
         Err(HeNdpaError::MisalignedStationInfo)
@@ -72,16 +76,12 @@ fn fails_closed_on_non_he_or_partial_station_info() {
 
 #[test]
 fn encodes_the_complete_vendor_he20_sounding_exchange_ndpa() {
-    let station = HeNdpaStationEncoding {
-        association_id: 29,
-        resource_unit_start_index: 0,
-        resource_unit_end_index: 8,
-        feedback_type_and_ng_encoding: 0,
-        disambiguation: true,
-        codebook_size: false,
-        nc_encoding: 0,
-    };
-    assert_eq!(station.encode(), Ok(0x0820_001d));
+    let station = NdpaStationFields::from_bytes([0; 4])
+        .with_association_id(29)
+        .and_then(|fields| fields.with_resource_unit_end_index(8))
+        .unwrap()
+        .with_disambiguation(true);
+    assert_eq!(u32::from_le_bytes(station.to_bytes()), 0x0820_001d);
 
     let encoding = HeNdpaEncoding {
         duration: 100,
@@ -113,55 +113,31 @@ fn encodes_the_complete_vendor_he20_sounding_exchange_ndpa() {
 
 #[test]
 fn ndpa_encoder_rejects_every_unowned_boundary() {
-    let valid = HeNdpaStationEncoding {
-        association_id: 1,
-        resource_unit_start_index: 0,
-        resource_unit_end_index: 8,
-        feedback_type_and_ng_encoding: 0,
-        disambiguation: true,
-        codebook_size: false,
-        nc_encoding: 0,
-    };
+    let valid = NdpaStationFields::from_bytes([0; 4])
+        .with_association_id(1)
+        .and_then(|fields| fields.with_resource_unit_end_index(8))
+        .unwrap()
+        .with_disambiguation(true);
+    // A value past its field is refused by the field's setter.
+    for refused in [
+        valid.with_association_id(0x0800),
+        valid.with_resource_unit_end_index(0x80),
+        valid.with_feedback_type_and_ng_encoding(4),
+        valid.with_nc_encoding(8),
+    ] {
+        assert_eq!(refused, Err(oer_portable_wire::Error::ValueOutOfRange));
+    }
+    let reversed = valid.with_resource_unit_start_index(9).unwrap();
     assert_eq!(
-        HeNdpaStationEncoding {
-            association_id: 0x0800,
-            ..valid
+        HeNdpaEncoding {
+            duration: 100,
+            receiver_address: RA,
+            transmitter_address: TA,
+            dialog_token: 1,
+            stations: core::slice::from_ref(&reversed),
         }
-        .encode(),
-        Err(HeNdpaEncodingError::AssociationIdOutOfRange)
-    );
-    assert_eq!(
-        HeNdpaStationEncoding {
-            resource_unit_start_index: 9,
-            resource_unit_end_index: 8,
-            ..valid
-        }
-        .encode(),
+        .encode(&mut [0_u8; 21]),
         Err(HeNdpaEncodingError::ReversedResourceUnitRange)
-    );
-    assert_eq!(
-        HeNdpaStationEncoding {
-            resource_unit_end_index: 0x80,
-            ..valid
-        }
-        .encode(),
-        Err(HeNdpaEncodingError::ResourceUnitIndexOutOfRange)
-    );
-    assert_eq!(
-        HeNdpaStationEncoding {
-            feedback_type_and_ng_encoding: 4,
-            ..valid
-        }
-        .encode(),
-        Err(HeNdpaEncodingError::FeedbackTypeAndNgOutOfRange)
-    );
-    assert_eq!(
-        HeNdpaStationEncoding {
-            nc_encoding: 8,
-            ..valid
-        }
-        .encode(),
-        Err(HeNdpaEncodingError::NcOutOfRange)
     );
 
     let encoding = HeNdpaEncoding {
@@ -198,7 +174,7 @@ fn ndpa_encoder_rejects_every_unowned_boundary() {
 #[test]
 fn decodes_the_complete_vendor_he20_compressed_feedback_header() {
     let mut report = [0_u8; 112];
-    report[0..2].copy_from_slice(&ACTION_NO_ACK_FRAME_CONTROL.to_le_bytes());
+    report[0..2].copy_from_slice(&ACTION_NO_ACK_FRAME_CONTROL.to_bytes());
     report[4..10].copy_from_slice(&[0xdc, 0x15, 0xc8, 0x54, 0xbc, 0x1e]);
     report[10..16].copy_from_slice(&RA);
     report[16..22].copy_from_slice(&[0xdc, 0x15, 0xc8, 0x54, 0xbc, 0x1e]);
@@ -219,11 +195,14 @@ fn decodes_the_complete_vendor_he20_compressed_feedback_header() {
     let decoded = HeCompressedBeamformingReport::parse(&report).unwrap();
     assert_eq!(
         decoded.receiver_address(),
-        &[0xdc, 0x15, 0xc8, 0x54, 0xbc, 0x1e]
+        [0xdc, 0x15, 0xc8, 0x54, 0xbc, 0x1e]
     );
-    assert_eq!(decoded.transmitter_address(), &RA);
+    assert_eq!(decoded.transmitter_address(), RA);
     assert_eq!(decoded.sequence_number(), seq(10));
-    assert_eq!(decoded.mimo_control(), 0x000d_c400_8208);
+    assert_eq!(
+        decoded.mimo_control(),
+        MimoControlFields::from_bytes([0x08, 0x82, 0x00, 0xc4, 0x0d])
+    );
     assert_eq!(decoded.column_count(), 1);
     assert_eq!(decoded.row_count(), 2);
     assert_eq!(decoded.bandwidth_encoding(), 0);
@@ -243,7 +222,7 @@ fn decodes_the_complete_vendor_he20_compressed_feedback_header() {
 #[test]
 fn compressed_feedback_parser_rejects_other_actions_and_missing_snr() {
     let mut report = [0_u8; 32];
-    report[0..2].copy_from_slice(&ACTION_NO_ACK_FRAME_CONTROL.to_le_bytes());
+    report[0..2].copy_from_slice(&ACTION_NO_ACK_FRAME_CONTROL.to_bytes());
     report[24] = HE_ACTION_CATEGORY;
     report[25] = HE_COMPRESSED_BEAMFORMING_AND_CQI_ACTION;
     report[26] = 1;
@@ -281,4 +260,26 @@ fn every_prefix_of_an_ndpa_or_report_is_handled() {
             let _ = (parsed.average_snr(), parsed.feedback_matrices());
         }
     }
+}
+
+/// Each subfield of a STA Info is read from its own bits.
+#[test]
+fn a_station_info_reads_each_subfield() {
+    // AID 0x123, RU 5..9, feedback/Ng 2, disambiguation, codebook, Nc 6.
+    let word: u32 = 0x123 | (5 << 11) | (9 << 18) | (2 << 25) | (1 << 27) | (1 << 28) | (6 << 29);
+    let station = HeNdpaStationInfo {
+        fields: NdpaStationFields::from_bytes(word.to_le_bytes()),
+    };
+    assert_eq!(station.association_id(), 0x123);
+    assert_eq!(station.resource_unit_start_index(), 5);
+    assert_eq!(station.resource_unit_end_index(), 9);
+    assert_eq!(station.feedback_type_and_ng_encoding(), 2);
+    assert!(station.disambiguation());
+    assert!(station.codebook_size());
+    assert_eq!(station.nc_encoding(), 6);
+    let clear = HeNdpaStationInfo {
+        fields: NdpaStationFields::from_bytes(0x123_u32.to_le_bytes()),
+    };
+    assert!(!clear.disambiguation());
+    assert!(!clear.codebook_size());
 }

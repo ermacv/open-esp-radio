@@ -27,7 +27,7 @@ impl StageTwoHandoff {
     ///
     /// Call once per boot, on CPU0, before anything resets or remaps PSRAM
     /// and while interrupts are disabled: the staged runtime's entry does.
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "minting the proof is the runtime entry's promise"
     )]
@@ -43,7 +43,7 @@ impl StageTwoHandoff {
 ///
 /// `adopt` takes over the mapping the bootstrap left without resetting or
 /// remapping PSRAM, and leaves interrupts disabled.
-#[allow(unsafe_code, reason = "the trait carries the board's adoption promise")]
+#[expect(unsafe_code, reason = "the trait carries the board's adoption promise")]
 pub unsafe trait AdoptsBootstrapMapping {
     /// The adopted mapping, as the board hands it to the image.
     type Mapping;
@@ -77,7 +77,7 @@ impl SecondaryEntry {
     /// waits for the launch's acknowledgement before it touches anything
     /// else, then installs its own memory attributes, global pointer and
     /// stack. The ROM may jump to it with any stack and trap vector.
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "minting the entry is the runtime's generated-entry promise"
     )]

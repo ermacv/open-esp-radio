@@ -1,5 +1,6 @@
 use crate::ap::profile::tests::TEST_ADVERTISEMENT;
 use crate::sequence::seq;
+use oer_protocols_ieee802_wire::Eui48;
 
 use super::{
     AP_BEACON_CAPACITY, ApBeaconBuildError, ApBeaconProtectionError, dtim, stamp,
@@ -33,15 +34,36 @@ fn the_access_point_s_tsf_drives_dtim_and_group_indication_and_the_timestamp_sta
     let mut bytes = beacon();
     bytes[24..32].copy_from_slice(&[0xa5; 8]);
 
-    assert_eq!(stamp(&mut bytes, 0, true), Some((1, 2)));
+    assert_eq!(
+        stamp(
+            &mut bytes,
+            crate::tsf::TsfInstant::from_micros(0),
+            crate::station_beacon::BufferedTraffic::Buffered
+        ),
+        Some((1, 2))
+    );
     assert_eq!(dtim(&bytes), Some((38, 1, 2)));
     assert_eq!(bytes[42] & 1, 0);
 
-    assert_eq!(stamp(&mut bytes, 100 * 1_024, true), Some((0, 2)));
+    assert_eq!(
+        stamp(
+            &mut bytes,
+            crate::tsf::TsfInstant::from_micros(100 * 1_024),
+            crate::station_beacon::BufferedTraffic::Buffered
+        ),
+        Some((0, 2))
+    );
     assert_eq!(dtim(&bytes), Some((38, 0, 2)));
     assert_eq!(bytes[42] & 1, 1);
 
-    assert_eq!(stamp(&mut bytes, 3 * 100 * 1_024, false), Some((0, 2)));
+    assert_eq!(
+        stamp(
+            &mut bytes,
+            crate::tsf::TsfInstant::from_micros(3 * 100 * 1_024),
+            crate::station_beacon::BufferedTraffic::Clear
+        ),
+        Some((0, 2))
+    );
     assert_eq!(bytes[42] & 1, 0);
     assert_eq!(
         bytes[24..32],
@@ -58,10 +80,10 @@ fn a_wpa3_beacon_carries_its_rsne_and_rsnxe_to_the_scan_record() {
     let len = write_ht_beacon(
         &TEST_ADVERTISEMENT,
         &mut bytes,
-        ap,
+        Eui48::new(ap),
         &ssid,
         crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(6).unwrap()),
-        100,
+        crate::tsf::TimeUnits::new(100),
         2,
         seq(1),
         test_elements::WPA3_PERSONAL,
@@ -78,9 +100,39 @@ fn a_wpa3_beacon_carries_its_rsne_and_rsnxe_to_the_scan_record() {
     assert!(beacon.ends_with(&test_elements::SAE_H2E_RSNXE));
 
     let record = parse_management(beacon).unwrap();
-    assert!(record.privacy);
+    assert!(record.privacy());
     assert_eq!(record.rsn_ie_bytes(), test_elements::WPA3_PERSONAL_RSNE);
     assert_eq!(record.rsnxe_bytes(), test_elements::SAE_H2E_RSNXE);
+}
+
+/// A management frame of another subtype with a beacon's body is no scan
+/// record.
+#[test]
+fn only_a_beacon_or_a_probe_response_is_a_scan_record() {
+    let ap = [0x02, 0, 0, 0, 0, 1];
+    let ssid = Ssid::new(b"open-radio-ap").unwrap();
+    let mut bytes = [0; AP_BEACON_CAPACITY];
+    let len = write_ht_beacon(
+        &TEST_ADVERTISEMENT,
+        &mut bytes,
+        Eui48::new(ap),
+        &ssid,
+        crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(6).unwrap()),
+        crate::tsf::TimeUnits::new(100),
+        2,
+        seq(1),
+        test_elements::WPA3_PERSONAL,
+        ApBssProtection::default(),
+    )
+    .unwrap();
+    let frame = &mut bytes[..len];
+    assert!(parse_management(frame).is_some());
+    // Probe Response, subtype 5.
+    frame[0] = 0x50;
+    assert!(parse_management(frame).is_some());
+    // Probe Request, subtype 4.
+    frame[0] = 0x40;
+    assert!(parse_management(frame).is_none());
 }
 
 #[test]
@@ -91,10 +143,10 @@ fn builds_the_bounded_wpa2_ht20_beacon() {
     let len = write_ht_beacon(
         &TEST_ADVERTISEMENT,
         &mut bytes,
-        ap,
+        Eui48::new(ap),
         &ssid,
         crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(6).unwrap()),
-        100,
+        crate::tsf::TimeUnits::new(100),
         2,
         seq(0x0abc),
         test_elements::WPA2_PERSONAL,
@@ -127,10 +179,10 @@ fn ht40_beacon_advertises_the_validated_secondary_channel() {
     let len = write_ht_beacon(
         &TEST_ADVERTISEMENT,
         &mut bytes,
-        [2; 6],
+        Eui48::new([2; 6]),
         &ssid,
         crate::channel::Channel::from_ghz2_4_channel(channel),
-        100,
+        crate::tsf::TimeUnits::new(100),
         2,
         seq(0),
         test_elements::WPA2_PERSONAL,
@@ -172,10 +224,10 @@ fn rejects_unrepresentable_beacon_policy_before_mutation() {
         write_ht_beacon(
             &TEST_ADVERTISEMENT,
             &mut bytes,
-            [0; 6],
+            Eui48::new([0; 6]),
             &ssid,
             crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(14).unwrap()),
-            100,
+            crate::tsf::TimeUnits::new(100),
             2,
             seq(0),
             test_elements::WPA2_PERSONAL,
@@ -192,10 +244,10 @@ fn protection_update_rewrites_only_erp_and_ht_operation_after_tim_growth() {
     let len = write_ht_beacon(
         &TEST_ADVERTISEMENT,
         &mut bytes,
-        [2; 6],
+        Eui48::new([2; 6]),
         &Ssid::new(b"ap").unwrap(),
         crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(6).unwrap()),
-        100,
+        crate::tsf::TimeUnits::new(100),
         2,
         seq(0),
         BssSecurityElements::OPEN,
@@ -204,14 +256,21 @@ fn protection_update_rewrites_only_erp_and_ht_operation_after_tim_growth() {
     .unwrap();
     let mut bitmap = crate::beacon::TimVirtualBitmap::<4>::try_new().unwrap();
     bitmap
-        .set(crate::beacon::TimAssociationId::new(25).unwrap(), true)
+        .set(
+            crate::management::AssociationId::new(25).unwrap(),
+            crate::station_beacon::BufferedTraffic::Buffered,
+        )
         .unwrap();
     let len = write_tim_partial_virtual_bitmap(&mut bytes, len, bitmap.partial()).unwrap();
     let before = bytes;
 
     let protection = ApBssProtection {
         non_erp_present: true,
-        erp: ErpProtection::new(true, true),
+        erp: ErpProtection::new(
+            crate::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(true)
+                .with_barker(true),
+        ),
         ht: HtOperationProtection {
             mode: HtProtectionMode::NonHtMixed,
             non_greenfield_present: true,
@@ -249,7 +308,7 @@ const OFDM_ADVERTISEMENT: crate::ap::profile::Advertisement =
         ),
         TEST_ADVERTISEMENT.ht,
         TEST_ADVERTISEMENT.wmm,
-        0x0001,
+        crate::management::CapabilityInformation::from_bytes([0x01, 0x00]),
     )
     .unwrap();
 
@@ -266,10 +325,10 @@ fn a_5_ghz_beacon_carries_no_dsss_parameter_set_erp_or_dsss_rate() {
         write_ht_beacon(
             &TEST_ADVERTISEMENT,
             &mut bytes,
-            ap,
+            Eui48::new(ap),
             &ssid,
             channel,
-            100,
+            crate::tsf::TimeUnits::new(100),
             1,
             seq(0),
             test_elements::WPA2_PERSONAL,
@@ -280,10 +339,10 @@ fn a_5_ghz_beacon_carries_no_dsss_parameter_set_erp_or_dsss_rate() {
     let len = write_ht_beacon(
         &OFDM_ADVERTISEMENT,
         &mut bytes,
-        ap,
+        Eui48::new(ap),
         &ssid,
         channel,
-        100,
+        crate::tsf::TimeUnits::new(100),
         1,
         seq(0),
         test_elements::WPA2_PERSONAL,
@@ -312,7 +371,11 @@ fn a_5_ghz_beacon_carries_no_dsss_parameter_set_erp_or_dsss_rate() {
     // The protection update needs no ERP element in the band.
     let protection = ApBssProtection {
         non_erp_present: false,
-        erp: ErpProtection::new(false, false),
+        erp: ErpProtection::new(
+            crate::protection::ErpInformation::from_bytes([0])
+                .with_use_protection(false)
+                .with_barker(false),
+        ),
         ht: HtOperationProtection {
             mode: HtProtectionMode::NonHtMixed,
             non_greenfield_present: false,
@@ -364,10 +427,10 @@ fn template_edits_insert_count_and_remove_elements_after_the_tim() {
     let len = write_ht_beacon(
         &TEST_ADVERTISEMENT,
         &mut bytes,
-        [0x02, 0, 0, 0, 0, 1],
+        Eui48::new([0x02, 0, 0, 0, 0, 1]),
         &Ssid::new(b"ap").unwrap(),
         crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(6).unwrap()),
-        100,
+        crate::tsf::TimeUnits::new(100),
         2,
         seq(1),
         BssSecurityElements::OPEN,
@@ -388,7 +451,12 @@ fn template_edits_insert_count_and_remove_elements_after_the_tim() {
     write_channel_switch_count(&mut bytes, inserted, 2).unwrap();
     assert_eq!(bytes[after_tim + 4], 2);
 
-    let removed = remove_elements(&mut bytes, inserted, &[37]).unwrap();
+    let removed = remove_elements(
+        &mut bytes,
+        inserted,
+        &[crate::element::ElementId::CHANNEL_SWITCH_ANNOUNCEMENT],
+    )
+    .unwrap();
     assert_eq!(removed, len);
     assert_eq!(bytes, original);
     assert_eq!(write_channel_switch_count(&mut bytes, removed, 2), None);
@@ -403,4 +471,37 @@ fn template_edits_insert_count_and_remove_elements_after_the_tim() {
         insert_after_tim(&mut no_tim, 36, &announcement),
         Err(BeaconTemplateError::Malformed)
     );
+}
+
+/// A template of `elements` after the fixed fields.
+fn template(elements: &[&[u8]]) -> std::vec::Vec<u8> {
+    let mut frame = std::vec![0_u8; 36];
+    for element in elements {
+        frame.extend_from_slice(element);
+    }
+    frame
+}
+
+/// The protection fields are an ERP element of one octet and an HT Operation
+/// of 22; a beacon that has the DSSS element needs the first.
+#[test]
+fn protection_is_written_to_elements_of_their_lengths_alone() {
+    let protection = crate::protection::ApBssProtection::default();
+    let mut ht = [0_u8; 24];
+    ht[..2].copy_from_slice(&[61, 22]);
+    let mut long_ht = [0_u8; 25];
+    long_ht[..2].copy_from_slice(&[61, 23]);
+    let missing = Err(crate::beacon::ApBeaconProtectionError::MissingProtectionElement);
+    for (elements, result) in [
+        (&[&ht[..]][..], Ok(())),
+        (&[&[3, 1, 6], &ht[..]], missing),
+        (&[&[3, 1, 6], &[42, 1, 0], &ht[..]], Ok(())),
+        (&[&[3, 1, 6], &[42, 2, 0, 0], &ht[..]], missing),
+        (&[&long_ht[..]], missing),
+    ] {
+        assert_eq!(
+            update_bss_protection(&mut template(elements), protection),
+            result
+        );
+    }
 }

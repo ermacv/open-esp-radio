@@ -1,12 +1,16 @@
 use super::*;
-use oer_portable_time::Clock as _;
+use oer_portable_clock::Clock as _;
+
+const CONTROL: &str = "/run/user/1000/open-esp-radio/linux-net/wpa-control";
 
 const OPEN: &str = r#"{"ssid_hex":"4c6162","security":"open","frequency_mhz":2437,"phy":"ht","ipv4":{"mode":"dhcp"}}"#;
 
 #[test]
 fn open_profile_preserves_ssid_bytes_without_psk_or_rsn() {
     let profile = Profile::parse(OPEN).expect("valid test fixture");
-    let cfg = profile.supplicant().expect("valid test fixture");
+    let cfg = profile
+        .supplicant(CONTROL.as_ref())
+        .expect("valid test fixture");
     assert!(cfg.contains("ssid=4c6162\n"));
     assert!(cfg.contains("key_mgmt=NONE\n"));
     assert!(cfg.contains("auth_alg=OPEN\n"));
@@ -25,7 +29,7 @@ fn wpa2_static_and_non_ht_remain_explicit_profiles() {
         .replace("\"ht\"", "\"non-ht\"")
         .replace("\"dhcp\"", "\"static\",\"address\":\"192.0.2.8/24\"");
     let p = Profile::parse(&json).expect("valid test fixture");
-    let cfg = p.supplicant().expect("valid test fixture");
+    let cfg = p.supplicant(CONTROL.as_ref()).expect("valid test fixture");
     assert!(cfg.contains("key_mgmt=WPA-PSK\n"));
     assert!(cfg.contains("proto=RSN\n"));
     assert!(cfg.contains("disable_ht=1\n"));
@@ -34,6 +38,21 @@ fn wpa2_static_and_non_ht_remain_explicit_profiles() {
     assert!(!format!("{p:?}").contains("made-up"));
     let none = Profile::parse(&OPEN.replace("\"dhcp\"", "\"none\"")).expect("valid test fixture");
     assert_eq!(none.setup(), "none 2437\n");
+}
+#[test]
+fn the_supplicant_socket_lies_in_the_given_directory_without_a_group() {
+    let profile = Profile::parse(OPEN).expect("valid test fixture");
+    let cfg = profile
+        .supplicant(CONTROL.as_ref())
+        .expect("valid test fixture");
+    assert_eq!(
+        cfg.lines().next(),
+        Some(format!("ctrl_interface=DIR={CONTROL}").as_str())
+    );
+    assert!(!cfg.contains("GROUP="));
+    for refused in ["", "/run/user/1000/a b", "/run/user/1000/a\nGROUP=network"] {
+        assert!(profile.supplicant(refused.as_ref()).is_err(), "{refused:?}");
+    }
 }
 #[test]
 fn profiles_reject_ambiguous_security_unknown_fields_and_shell_input() {
@@ -64,7 +83,7 @@ fn credentials_are_quoted_only_in_the_private_config() {
         Profile::parse(&OPEN.replace("\"open\"", r#""wpa2","passphrase":"made\\up\"password""#))
             .expect("valid test fixture");
     assert!(
-        p.supplicant()
+        p.supplicant(CONTROL.as_ref())
             .expect("valid test fixture")
             .contains(r#"psk="made\\up\"password""#)
     );

@@ -4,18 +4,10 @@
 //! values and traffic classification live in `qos`; parsing does not admit TX.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
+use crate::element::ElementId;
 use crate::qos::WmmAccessCategory;
 
-const VENDOR_ELEMENT_ID: u8 = 221;
 const WMM_PARAMETER_BODY_LEN: u8 = 24;
 const WMM_OUI_AND_TYPE: [u8; 4] = [0x00, 0x50, 0xf2, 0x02];
 const WMM_PARAMETER_SUBTYPE: u8 = 1;
@@ -31,15 +23,53 @@ pub struct WmmAcParameters {
     pub aifsn: oer_portable_wire::U8<4>,
     pub ecw_min: oer_portable_wire::U8<4>,
     pub ecw_max: oer_portable_wire::U8<4>,
-    /// TXOP limit in the element's native 32-us units.
-    pub txop_limit_units_32_us: u16,
+    /// The record's TXOP limit.
+    pub txop_limit: TxopLimit,
+}
+
+/// A TXOP limit in units of 32 µs; zero allows one frame per access.
+///
+/// SOURCE: IEEE Std 802.11-2020, 9.4.2.28 (EDCA Parameter Set element,
+/// TXOP Limit subfield, Figure 9-286), which the WMM AC Parameter Record
+/// repeats (Wi-Fi Alliance WMM Specification 1.2, 2.2.2).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct TxopLimit(u16);
+
+impl TxopLimit {
+    /// The limit of one frame per access.
+    pub const ONE_FRAME: Self = Self(0);
+
+    /// The limit of `units` 32 µs.
+    pub const fn new(units: u16) -> Self {
+        Self(units)
+    }
+
+    /// The count of 32 µs units.
+    pub const fn units(self) -> u16 {
+        self.0
+    }
+
+    /// The span of the domain `D` the limit lasts: every count fits, as
+    /// `u16::MAX * 32` is below `2^21`.
+    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
+        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(32))
+    }
+}
+
+/// The U-APSD bit of a WMM Parameter Element's QoS Info field: the access
+/// point supports unscheduled automatic power-save delivery, or not (Wi-Fi
+/// Alliance WMM Specification 1.2, 2.2.1, Figure 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uapsd {
+    Supported,
+    NotSupported,
 }
 
 /// Complete WMM Parameter Set indexed by the standard ACI value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WmmParameterSet {
     pub parameter_set_count: u8,
-    pub uapsd: bool,
+    pub uapsd: Uapsd,
     access_categories: [WmmAcParameters; 4],
 }
 
@@ -48,7 +78,7 @@ impl WmmParameterSet {
     /// category, indexed by ACI.
     pub const fn new(
         parameter_set_count: u8,
-        uapsd: bool,
+        uapsd: Uapsd,
         access_categories: [WmmAcParameters; 4],
     ) -> Self {
         Self {
@@ -68,35 +98,35 @@ impl WmmParameterSet {
     /// ACI order.
     pub const STANDARD_DEFAULT: Self = Self::new(
         0,
-        false,
+        Uapsd::NotSupported,
         [
             // AC_BE: aCWmin, aCWmax, AIFSN 3.
             WmmAcParameters::contention(
                 oer_portable_wire::U8::constant::<3>(),
                 oer_portable_wire::U8::constant::<4>(),
                 oer_portable_wire::U8::constant::<10>(),
-                0,
+                TxopLimit::ONE_FRAME,
             ),
             // AC_BK: aCWmin, aCWmax, AIFSN 7.
             WmmAcParameters::contention(
                 oer_portable_wire::U8::constant::<7>(),
                 oer_portable_wire::U8::constant::<4>(),
                 oer_portable_wire::U8::constant::<10>(),
-                0,
+                TxopLimit::ONE_FRAME,
             ),
             // AC_VI: (aCWmin+1)/2-1, aCWmin, AIFSN 2, TXOP 3.008 ms.
             WmmAcParameters::contention(
                 oer_portable_wire::U8::constant::<2>(),
                 oer_portable_wire::U8::constant::<3>(),
                 oer_portable_wire::U8::constant::<4>(),
-                94,
+                TxopLimit::new(94),
             ),
             // AC_VO: (aCWmin+1)/4-1, (aCWmin+1)/2-1, AIFSN 2, TXOP 1.504 ms.
             WmmAcParameters::contention(
                 oer_portable_wire::U8::constant::<2>(),
                 oer_portable_wire::U8::constant::<2>(),
                 oer_portable_wire::U8::constant::<3>(),
-                47,
+                TxopLimit::new(47),
             ),
         ],
     );
@@ -106,12 +136,12 @@ impl WmmParameterSet {
     /// (AIFSN 2) with aCWmin 15 and aCWmax 1023 and holds no TXOP.
     pub const DCF: Self = Self::new(
         0,
-        false,
+        Uapsd::NotSupported,
         [WmmAcParameters::contention(
             oer_portable_wire::U8::constant::<2>(),
             oer_portable_wire::U8::constant::<4>(),
             oer_portable_wire::U8::constant::<10>(),
-            0,
+            TxopLimit::ONE_FRAME,
         ); 4],
     );
 }
@@ -122,14 +152,14 @@ impl WmmAcParameters {
         aifsn: oer_portable_wire::U8<4>,
         ecw_min: oer_portable_wire::U8<4>,
         ecw_max: oer_portable_wire::U8<4>,
-        txop_limit_units_32_us: u16,
+        txop_limit: TxopLimit,
     ) -> Self {
         Self {
             admission_control_mandatory: false,
             aifsn,
             ecw_min,
             ecw_max,
-            txop_limit_units_32_us,
+            txop_limit,
         }
     }
 }
@@ -139,7 +169,7 @@ impl WmmAcParameters {
 /// no numeric category index or offset calculation participates in encoding.
 pub(crate) const fn encode_wmm_parameter_element(
     parameter_set_count: u8,
-    uapsd: bool,
+    uapsd: Uapsd,
     categories: [WmmAcParameters; 4],
 ) -> [u8; WMM_PARAMETER_ELEMENT_LEN] {
     const fn record(category: WmmAccessCategory, parameters: WmmAcParameters) -> [u8; 4] {
@@ -156,9 +186,7 @@ pub(crate) const fn encode_wmm_parameter_element(
             })
             .with_ecw_min(parameters.ecw_min)
             .with_ecw_max(parameters.ecw_max)
-            .with_txop(oer_portable_wire::U16::from_low_bits(
-                parameters.txop_limit_units_32_us,
-            ))
+            .with_txop(parameters.txop_limit.units())
             .to_bytes()
     }
     let [be, bk, vi, vo] = categories;
@@ -168,7 +196,7 @@ pub(crate) const fn encode_wmm_parameter_element(
     let [vo0, vo1, vo2, vo3] = record(WmmAccessCategory::Voice, vo);
     let [oui0, oui1, oui2, kind] = WMM_OUI_AND_TYPE;
     [
-        VENDOR_ELEMENT_ID,
+        ElementId::VENDOR_SPECIFIC.value(),
         WMM_PARAMETER_BODY_LEN,
         oui0,
         oui1,
@@ -177,7 +205,7 @@ pub(crate) const fn encode_wmm_parameter_element(
         WMM_PARAMETER_SUBTYPE,
         WMM_VERSION,
         QosInfo::from_bytes([parameter_set_count])
-            .with_uapsd(uapsd)
+            .with_uapsd(matches!(uapsd, Uapsd::Supported))
             .to_bytes()[0],
         0, // Reserved octet before the AC records.
         be0,
@@ -230,7 +258,7 @@ pub fn parse_wmm_parameter_element(element: &[u8]) -> Option<WmmParameterSet> {
         _reserved,
         records @ ..,
     ] = fixed;
-    if id != VENDOR_ELEMENT_ID
+    if ElementId::new(id) != ElementId::VENDOR_SPECIFIC
         || length < WMM_PARAMETER_BODY_LEN
         || element.len() < usize::from(length) + 2
         || [oui0, oui1, oui2, kind] != WMM_OUI_AND_TYPE
@@ -258,7 +286,7 @@ pub fn parse_wmm_parameter_element(element: &[u8]) -> Option<WmmParameterSet> {
             aifsn: fields.aifsn(),
             ecw_min: fields.ecw_min(),
             ecw_max: fields.ecw_max(),
-            txop_limit_units_32_us: fields.txop().get(),
+            txop_limit: TxopLimit::new(fields.txop()),
         };
     }
     if seen != ALL_ACCESS_CATEGORIES {
@@ -267,7 +295,11 @@ pub fn parse_wmm_parameter_element(element: &[u8]) -> Option<WmmParameterSet> {
 
     Some(WmmParameterSet {
         parameter_set_count: QosInfo::from_bytes([qos_info]).count(),
-        uapsd: QosInfo::from_bytes([qos_info]).uapsd(),
+        uapsd: if QosInfo::from_bytes([qos_info]).uapsd() {
+            Uapsd::Supported
+        } else {
+            Uapsd::NotSupported
+        },
         access_categories,
     })
 }
@@ -280,7 +312,7 @@ oer_portable_wire::bitfield! {
         pub aci, with_aci: (u8) = 5..7;
         pub ecw_min, with_ecw_min: (u8) = 8..12;
         pub ecw_max, with_ecw_max: (u8) = 12..16;
-        pub txop, with_txop: (u16) = 16..32;
+        pub txop, with_txop: {u16} = 16..32;
     }
 }
 oer_portable_wire::bitfield! {

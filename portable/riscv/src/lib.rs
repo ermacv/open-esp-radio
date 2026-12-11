@@ -1,14 +1,15 @@
+#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 
 //! Architectural RISC-V instructions and constants: CSR access, local interrupt
@@ -90,6 +91,9 @@ pub mod machine {
 /// Core-Local Interrupt Controller CSRs and typed line encodings.
 pub mod clic;
 
+mod hart;
+pub use hart::{OnHart, OtherHart};
+
 /// The debug-trigger module's CSRs and the `mcontrol` trigger encoding.
 pub mod trigger {
     /// `tselect`: selects the trigger the other trigger CSRs address.
@@ -169,7 +173,7 @@ pub mod trigger {
 }
 
 #[cfg(target_arch = "riscv32")]
-#[allow(unsafe_code, reason = "architectural CSR and wait instructions")]
+#[expect(unsafe_code, reason = "architectural CSR and wait instructions")]
 mod instructions;
 #[cfg(target_arch = "riscv32")]
 pub use instructions::*;
@@ -179,7 +183,7 @@ pub use instructions::*;
 #[inline]
 pub fn fence() {
     #[cfg(target_arch = "riscv32")]
-    #[allow(unsafe_code, reason = "an ordering instruction")]
+    #[expect(unsafe_code, reason = "an ordering instruction")]
     // SAFETY: the instruction only orders memory and device accesses; it
     // reads and writes no memory and changes no register Rust relies on.
     unsafe {
@@ -199,7 +203,7 @@ pub fn fence() {
 #[inline(always)]
 pub fn fence_w_o() {
     #[cfg(target_arch = "riscv32")]
-    #[allow(unsafe_code, reason = "an ordering instruction")]
+    #[expect(unsafe_code, reason = "an ordering instruction")]
     // SAFETY: the instruction only orders memory writes before device
     // outputs; it reads and writes no memory and changes no register Rust
     // relies on. Without `nomem` it is also a compiler barrier.
@@ -218,7 +222,7 @@ pub fn fence_w_o() {
 #[inline(always)]
 pub fn fence_o_rw() {
     #[cfg(target_arch = "riscv32")]
-    #[allow(unsafe_code, reason = "an ordering instruction")]
+    #[expect(unsafe_code, reason = "an ordering instruction")]
     // SAFETY: the instruction only orders device outputs before memory
     // accesses; it reads and writes no memory and changes no register Rust
     // relies on. Without `nomem` it is also a compiler barrier.

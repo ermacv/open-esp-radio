@@ -3,7 +3,7 @@
 //! `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`,
 //! `components/esp_hw_support/modem/port/esp32s31/modem_clock_impl.c`;
 //! `modem/include/modem/modem_clock_impl.h` and S31 `soc_caps.h`.
-//! DATADUMP has no module dependency. Analog I2C counts live with its platform owner.
+//! DATADUMP has no module dependency.
 
 /// Exact low-bit-first dependency identities, in the vendor device order.
 ///
@@ -66,19 +66,6 @@ impl Dependency {
         Self::BtIeee802154CommonBaseband,
         Self::Ieee802154ApbAndMac,
     ];
-
-    /// The vendor keeps this refcount in the platform analog-I2C owner.
-    pub fn refcounted(self) -> bool {
-        !matches!(self, Self::AnalogI2cMaster)
-    }
-
-    /// Hardware stays enabled while Wi-Fi is initialized.
-    pub fn retained_while_wifi_initialized(self) -> bool {
-        matches!(
-            self,
-            Self::WifiApb | Self::WifiBb44m | Self::WifiMac | Self::WifiBb | Self::WifiBb80x1
-        )
-    }
 }
 
 /// Radio modules that request modem clocks, with their vendor dependency sets.
@@ -107,9 +94,27 @@ pub enum ModemClockModule {
 }
 
 impl ModemClockModule {
+    /// Every module, in declaration order.
+    pub const ALL: [Self; 10] = [
+        Self::AnalogI2cMaster,
+        Self::Phy,
+        Self::ModemAdcCommonFe,
+        Self::Coexistence,
+        Self::Wifi,
+        Self::Bluetooth,
+        Self::PhyCalibration,
+        Self::Ieee802154,
+        Self::ModemEtm,
+        Self::BluetoothApb,
+    ];
+
     /// The module's exact vendor dependency set.
     pub const fn dependencies(self) -> &'static [Dependency] {
-        use Dependency::*;
+        use Dependency::{
+            AnalogI2cMaster, BtApbAndSecurity, BtIeee802154CommonBaseband, BtMac, BtPeripheral,
+            Coexistence, Etm, Ieee802154ApbAndMac, ModemAdcCommonFe, ModemPrivateFe,
+            Pll160AndModemSource, WifiApb, WifiBb, WifiBb44m, WifiBb80x1, WifiMac,
+        };
         match self {
             Self::AnalogI2cMaster => &[AnalogI2cMaster],
             Self::Phy => &[

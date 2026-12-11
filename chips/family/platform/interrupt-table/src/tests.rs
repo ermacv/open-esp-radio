@@ -1,28 +1,152 @@
-use crate::{Entry, Error, Router};
-use oer_portable_riscv::clic::{Control, LineState, Trigger};
+use crate::{Entry, Error, LineExpectation, LineObservation, Router};
+use oer_portable_riscv::clic::Control;
 
 crate::__fake_table!();
 
 #[test]
 fn install_silences_every_source_and_disables_every_line_before_it_checks() {
-    let router = Router::<_, 0>::install(FakeController::new(0), INTERRUPT_TABLE).unwrap();
-    let controller = &router.controller;
-    assert!(controller.routes.iter().all(Option::is_none));
-    assert!(
-        controller
-            .lines
+    for hart in [0, 1] {
+        let controller = match hart {
+            0 => {
+                Router::<_, 0, _>::install(FakeController::new(0), InterruptTable)
+                    .unwrap()
+                    .controller
+            }
+            _ => {
+                Router::<_, 1, _>::install(FakeController::new(1), InterruptTable)
+                    .unwrap()
+                    .controller
+            }
+        };
+        assert!(controller.routes.iter().all(Option::is_none));
+        assert!(
+            controller
+                .lines
+                .iter()
+                .all(|line| *line == FakeLine::Disabled)
+        );
+        // Every source silent first: no line is touched while a source
+        // still holds it.
+        let first_line = controller
+            .writes
             .iter()
-            .all(|line| *line == LineState::DISABLED)
+            .position(|write| matches!(write, Write::Disable { .. }))
+            .unwrap();
+        assert_eq!(first_line, 8);
+        // Nothing but the silences and the disables: a level task's line
+        // too waits for its entry's binding.
+        assert_eq!(controller.writes.len(), 8 + 48, "hart {hart}");
+    }
+}
+
+#[test]
+fn verify_expects_a_level_task_line_disabled_or_bound_as_a_task_at_its_level() {
+    let task = LineExpectation::Task(Control::level::<3, 3>());
+    // Disabled before its binding, its task's binding after it.
+    let mut router = fake_router::<0>();
+    assert_eq!(router.verify(), Ok(()));
+    router.controller.lines[34] = FakeLine::Task(Control::level::<3, 3>());
+    assert_eq!(router.verify(), Ok(()));
+    for (held, observed) in [
+        (
+            FakeLine::Bound(Control::level::<3, 3>()),
+            0x100 | u32::from(Control::level::<3, 3>().bits()),
+        ),
+        (
+            FakeLine::Task(Control::level::<2, 3>()),
+            0x200 | u32::from(Control::level::<2, 3>().bits()),
+        ),
+        (FakeLine::Foreign(0x5f03_0100), 0x5f03_0100),
+    ] {
+        let mut router = fake_router::<0>();
+        router.controller.lines[34] = held;
+        assert_eq!(
+            router.verify(),
+            Err(Error::WrongLine {
+                line: 34,
+                observed: LineObservation::of_word(observed),
+                expected: task,
+            })
+        );
+    }
+    // A source routed to the task's line is no entry's there.
+    let mut router = fake_router::<0>();
+    router.controller.routes[3] = Some(34);
+    assert_eq!(
+        router.verify(),
+        Err(Error::ForeignRoute {
+            source: 3,
+            line: 34
+        })
     );
-    // Every source silent first: no line is touched while a source still
-    // holds it.
-    let first_line = controller
-        .writes
-        .iter()
-        .position(|write| matches!(write, Write::Line { .. }))
-        .unwrap();
-    assert_eq!(first_line, 8);
-    assert_eq!(controller.writes.len(), 8 + 48);
+    // Hart 1 has no task: its line 34 is disabled.
+    let mut router = fake_router::<1>();
+    router.controller.lines[34] = FakeLine::Task(Control::level::<3, 3>());
+    assert_eq!(
+        router.verify(),
+        Err(Error::WrongLine {
+            line: 34,
+            observed: LineObservation::of_word(task.record()),
+            expected: LineExpectation::Disabled,
+        })
+    );
+}
+
+#[test]
+fn a_level_task_is_laid_out_in_its_own_table_and_never_in_the_source_table() {
+    assert_eq!(<KeeperToken as Entry>::CLASS, crate::Class::LevelTask);
+    assert_eq!(
+        <KeeperToken as Entry>::CONTEXT,
+        crate::Context { level: 3, hart: 0 }
+    );
+    // The exported task table: the keeper's task, then the one the build
+    // leaves out, with no handler.
+    let [keeper, absent] = LEVEL_TASK_TABLE else {
+        panic!("two level tasks");
+    };
+    assert_eq!((keeper.line, keeper.level, keeper.hart), (34, 3, 0));
+    assert!(keeper.handler.is_some());
+    assert_eq!((absent.line, absent.level, absent.hart), (35, 3, 0));
+    assert!(absent.handler.is_none());
+    assert_eq!(<InterruptTable as crate::Table>::TASKS.len(), 2);
+    // No element of the source table is a task's.
+    assert!(
+        INTERRUPT_TABLE
+            .iter()
+            .all(|binding| binding.class != crate::Class::LevelTask && binding.line < 34)
+    );
+}
+
+#[test]
+fn a_binding_fault_records_its_line_and_hart_in_its_first_word() {
+    for (line, hart) in [(34, 0), (17, 1), (47, 1)] {
+        let fault = crate::BindFault {
+            line,
+            hart,
+            kind: crate::BindFaultKind::HandlerOccupied,
+        };
+        assert_eq!(
+            fault.diagnostic(),
+            (
+                crate::BindFaultCode::HandlerOccupied,
+                [u32::from(line) | u32::from(hart) << 8, 0, 0, 0]
+            )
+        );
+    }
+}
+
+#[test]
+fn a_task_line_s_record_names_its_kind_apart_from_a_routed_line() {
+    let control = Control::level::<3, 3>();
+    assert_eq!(LineExpectation::Disabled.record(), 0);
+    assert_eq!(
+        LineExpectation::Bound(control).record(),
+        0x100 | u32::from(control.bits())
+    );
+    assert_eq!(
+        LineExpectation::Task(control).record(),
+        0x200 | u32::from(control.bits())
+    );
 }
 
 #[test]
@@ -40,19 +164,17 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
     let mut router = fake_router::<0>();
     // The timer's source on its own line, but the line at another level.
     router.controller.routes[3] = Some(16);
-    router.controller.lines[16] = LineState::vectored(Control::level::<2, 3>());
+    router.controller.lines[16] = FakeLine::Bound(Control::level::<2, 3>());
     assert_eq!(
         router.verify(),
         Err(Error::WrongLine {
             line: 16,
-            state: LineState::vectored(Control::level::<2, 3>()),
-            expected: LineState::vectored(Control::level::<1, 3>()),
+            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<2, 3>().bits())),
+            expected: LineExpectation::Bound(Control::level::<1, 3>()),
         })
     );
-    router.controller.lines[16] = LineState {
-        trigger: Trigger::PositiveEdge,
-        ..LineState::vectored(Control::level::<1, 3>())
-    };
+    // An attribute no binding writes, as an edge trigger.
+    router.controller.lines[16] = FakeLine::Foreign(0x5f02_0100);
     assert!(matches!(
         router.verify(),
         Err(Error::WrongLine { line: 16, .. })
@@ -70,13 +192,26 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
     );
 
     let mut router = fake_router::<0>();
-    router.controller.lines[40] = LineState::vectored(Control::level::<3, 3>());
+    router.controller.lines[40] = FakeLine::Bound(Control::level::<3, 3>());
     assert_eq!(
         router.verify(),
         Err(Error::WrongLine {
             line: 40,
-            state: LineState::vectored(Control::level::<3, 3>()),
-            expected: LineState::DISABLED,
+            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<3, 3>().bits())),
+            expected: LineExpectation::Disabled,
+        })
+    );
+
+    // The timer's line bound at its level with its source routed nowhere:
+    // a line no routed source holds is disabled, an entry's line too.
+    let mut router = fake_router::<0>();
+    router.controller.lines[16] = FakeLine::Bound(Control::level::<1, 3>());
+    assert_eq!(
+        router.verify(),
+        Err(Error::WrongLine {
+            line: 16,
+            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<1, 3>().bits())),
+            expected: LineExpectation::Disabled,
         })
     );
 }
@@ -84,7 +219,7 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
 #[test]
 fn a_router_of_one_hart_refuses_the_controller_of_another() {
     assert_eq!(
-        Router::<_, 0>::install(FakeController::new(1), INTERRUPT_TABLE).err(),
+        Router::<_, 0, _>::install(FakeController::new(1), InterruptTable).err(),
         Some(Error::WrongHart {
             hart: 0,
             current: 1
@@ -105,88 +240,18 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     let before = zero.controller.writes.len();
     let (token, radio_part) = (tokens.radio, RadioIrq);
 
-    // A table cannot reinterpret a token's class or route it to a handler
-    // that reads another cell. Both refusals precede placement and writes.
-    let original = &INTERRUPT_TABLE[0];
-    let table = |class, handler| {
-        std::boxed::Box::leak(std::boxed::Box::new([crate::Binding {
-            source: original.source,
-            line: original.line,
-            level: original.level,
-            hart: original.hart,
-            class,
-            handler: Some(handler),
-        }])) as &'static crate::Table
-    };
-    let mut wrong_class = Router::<_, 0>::install(
-        FakeController::new(0),
-        table(crate::Class::Executor, timer_handler),
-    )
-    .unwrap();
-    let before_class = wrong_class.controller.writes.len();
-    let crate::BindError::Refused {
-        error,
-        token: timer,
-        part,
-    } = wrong_class
-        .bind(tokens.timer, TimerIrq::default())
-        .unwrap_err()
-    else {
-        panic!("class mismatch must return the unchanged owners");
-    };
-    assert_eq!(
-        error,
-        Error::WrongClass {
-            source: 3,
-            table: crate::Class::Executor,
-            entry: crate::Class::Hardware
-        }
-    );
-    assert_eq!(wrong_class.controller.writes.len(), before_class);
-    assert!(
-        wrong_class
-            .controller
-            .lines
-            .iter()
-            .all(|line| !line.enabled)
-    );
-
-    static OTHER_CELL: oer_portable_memory::HandlerCell<TimerIrq> =
-        oer_portable_memory::HandlerCell::new();
-    extern "C" fn other_cell_handler() {
-        let _ = OTHER_CELL.with(on_timer);
-    }
-    let mut wrong_cell = Router::<_, 0>::install(
-        FakeController::new(0),
-        table(TimerToken::CLASS, other_cell_handler as extern "C" fn()),
-    )
-    .unwrap();
-    let before_cell = wrong_cell.controller.writes.len();
-    let crate::BindError::Refused {
-        error,
-        token: timer,
-        part,
-    } = wrong_cell.bind(timer, part).unwrap_err()
-    else {
-        panic!("cell mismatch must return the unchanged owners");
-    };
-    assert_eq!(error, Error::HandlerCellMismatch { source: 3 });
-    assert_eq!(wrong_cell.controller.writes.len(), before_cell);
-    assert!(wrong_cell.controller.lines.iter().all(|line| !line.enabled));
-    assert!(OTHER_CELL.with(|_| ()).is_none());
-
     // Before its binding the timer's handler finds no part and runs nothing.
-    assert!(<TimerToken as Entry>::cell().with(|_| ()).is_none());
+    assert!(<TimerToken as Entry>::PROOF.cell().with(|_| ()).is_none());
     timer_handler();
 
-    let _bound: crate::Bound<TimerToken> = zero.bind(timer, part).unwrap();
+    let _bound: crate::Bound<TimerToken> = zero.bind(tokens.timer, TimerIrq::default()).unwrap();
     assert_eq!(crate::Bound::<TimerToken>::SOURCE, 3);
     assert_eq!(
         zero.controller.writes[before..],
         [
-            Write::Line {
+            Write::Bind {
                 line: 16,
-                state: LineState::vectored(Control::level::<1, 3>())
+                control: Control::level::<1, 3>()
             },
             Write::Route {
                 source: 3,
@@ -196,7 +261,9 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     );
     zero.verify().unwrap();
     assert_eq!(
-        <TimerToken as Entry>::cell().with(|part| part.handled),
+        <TimerToken as Entry>::PROOF
+            .cell()
+            .with(|part| part.handled),
         Some(0)
     );
     timer_handler();
@@ -204,7 +271,9 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     // Each call of the line's symbol ran the entry's handler on the bound
     // part once.
     assert_eq!(
-        <TimerToken as Entry>::cell().with(|part| part.handled),
+        <TimerToken as Entry>::PROOF
+            .cell()
+            .with(|part| part.handled),
         Some(2)
     );
 
@@ -216,9 +285,9 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     assert_eq!(
         zero.controller.writes[before..],
         [
-            Write::Line {
+            Write::Bind {
                 line: 18,
-                state: LineState::vectored(Control::level::<1, 3>())
+                control: Control::level::<1, 3>()
             },
             Write::Route {
                 source: 4,
@@ -233,37 +302,63 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     zero.verify().unwrap();
     pair_handler();
     assert_eq!(
-        <PairToken as Entry>::cell().with(|part| part.handled),
+        <PairToken as Entry>::PROOF.cell().with(|part| part.handled),
         Some(1)
     );
 
     // Bypassing the once gate cannot replace a bound part or write a route.
-    #[allow(clippy::disallowed_methods, reason = "regression for a forged token")]
     let forged = TimerToken(crate::__private::Unique::new());
     let before = zero.controller.writes.len();
-    let crate::BindError::Fault(fault) = zero.bind(forged, TimerIrq::default()).unwrap_err() else {
-        panic!("a duplicate token must retain its part in quarantine");
-    };
+    let fault = zero.bind(forged, TimerIrq::default()).unwrap_err();
     assert_eq!(fault.fault.kind, crate::BindFaultKind::StorageClaimed);
     assert_eq!(zero.controller.writes.len(), before);
     timer_handler();
-    assert_eq!(TimerToken::cell().with(|part| part.handled), Some(3));
+    assert_eq!(TimerToken::PROOF.cell().with(|part| part.handled), Some(3));
+
+    // The keeper's level task: its part placed, its line bound as a task's
+    // and nothing routed; before its binding its handler runs nothing.
+    let keeper_handler = LEVEL_TASK_TABLE[0].handler.unwrap();
+    keeper_handler();
+    assert!(<KeeperToken as Entry>::PROOF.cell().with(|_| ()).is_none());
+    let before = zero.controller.writes.len();
+    let routes = zero.controller.routes;
+    let _bound: crate::Bound<KeeperToken> =
+        zero.bind(tokens.keeper, KeeperPart::default()).unwrap();
+    assert_eq!(crate::Bound::<KeeperToken>::LEVEL, 3);
+    assert_eq!(
+        zero.controller.writes[before..],
+        [Write::BindTask {
+            line: 34,
+            control: Control::level::<3, 3>()
+        }]
+    );
+    assert_eq!(zero.controller.routes, routes);
+    zero.verify().unwrap();
+    keeper_handler();
+    keeper_handler();
+    assert_eq!(
+        <KeeperToken as Entry>::PROOF
+            .cell()
+            .with(|part| part.handled),
+        Some(2)
+    );
 
     let mut one = fake_router::<1>();
     let _bound = one.bind(token, radio_part).unwrap();
     assert_eq!(one.controller.routes[5], Some(17));
     assert_eq!(
         one.controller.lines[17],
-        LineState::vectored(Control::level::<2, 3>())
+        FakeLine::Bound(Control::level::<2, 3>())
     );
     one.verify().unwrap();
 }
 
 #[test]
 fn the_table_lays_out_each_entry_as_the_tools_read_it() {
-    let [timer, radio, pair_4, pair_7, absent] = INTERRUPT_TABLE else {
-        panic!("five bindings");
+    let [timer, radio, pair_4, pair_7, occupied, absent] = INTERRUPT_TABLE else {
+        panic!("six bindings");
     };
+    assert_eq!((occupied.source, occupied.line), (2, 19));
     assert_eq!(
         (
             timer.source,
@@ -300,89 +395,13 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
     assert!(absent.handler.is_none());
 }
 
-extern "C" fn no_handler() {}
-
-/// A table whose one entry of hart 0 is `binding`, as a table of wider
-/// `Lines` than the controller's would hold it.
-fn table_of(source: u16, line: u8, level: u8) -> &'static crate::Table {
-    std::boxed::Box::leak(std::boxed::Box::new([crate::Binding {
-        source,
-        line,
-        level,
-        class: crate::Class::Hardware,
-        hart: 0,
-        handler: Some(no_handler),
-    }]))
-}
-
-#[test]
-fn install_refuses_an_entry_outside_the_controller_before_any_write() {
-    for (table, error) in [
-        (table_of(84, 20, 3), Error::NoSuchSource { source: 84 }),
-        (table_of(3, 60, 3), Error::NoSuchLine { line: 60 }),
-        (table_of(3, 48, 3), Error::NoSuchLine { line: 48 }),
-        (table_of(3, 20, 9), Error::NoSuchLevel { level: 9 }),
-        (table_of(3, 20, 0), Error::NoSuchLevel { level: 0 }),
-    ] {
-        assert_eq!(
-            Router::<_, 0>::install(FakeController::new(0), table).err(),
-            Some(error)
-        );
-    }
-    // Another hart's entry is its own router's to check.
-    let other = std::boxed::Box::leak(std::boxed::Box::new([crate::Binding {
-        hart: 1,
-        ..crate::Binding {
-            source: 84,
-            line: 60,
-            level: 3,
-            class: crate::Class::Hardware,
-            hart: 0,
-            handler: Some(no_handler),
-        }
-    }]));
-    assert!(Router::<_, 0>::install(FakeController::new(0), other).is_ok());
-}
-
-#[test]
-fn a_controller_refuses_a_source_or_line_it_lacks_and_writes_nothing() {
-    use crate::Controller;
-    let mut controller = FakeController::new(0);
-    assert_eq!(controller.route(3, 48), Err(Error::NoSuchLine { line: 48 }));
-    assert_eq!(
-        controller.route(8, 20),
-        Err(Error::NoSuchSource { source: 8 })
-    );
-    assert_eq!(
-        controller.silence(8),
-        Err(Error::NoSuchSource { source: 8 })
-    );
-    assert_eq!(
-        controller.set_line(48, LineState::DISABLED),
-        Err(Error::NoSuchLine { line: 48 })
-    );
-    assert!(controller.writes.is_empty());
-}
-
 #[test]
 fn only_a_silent_source_no_entry_binds_gets_the_polling_proof() {
     let mut router = fake_router::<0>();
     // The absent entry's build leaves it out: nothing binds source 6.
     let _silent: crate::Silent<AbsentIrq> = router.silent().unwrap();
-    // The timer's entry binds source 3, the radio's (hart one) source 5.
-    assert_eq!(
-        router.silent::<TimerIrq>().err(),
-        Some(Error::Bindable { source: 3 })
-    );
-    assert_eq!(
-        router.silent::<RadioIrq>().err(),
-        Some(Error::Bindable { source: 5 })
-    );
-    // A part of several sources is silent only when each of them is.
-    assert_eq!(
-        router.silent::<PairIrq>().err(),
-        Some(Error::Bindable { source: 4 })
-    );
+    // A part an entry binds has no silence: it fails to compile
+    // (`Router::silent`).
     router.controller.routes[6] = Some(30);
     assert_eq!(
         router.silent::<AbsentIrq>().err(),
@@ -390,5 +409,31 @@ fn only_a_silent_source_no_entry_binds_gets_the_polling_proof() {
             source: 6,
             line: 30
         })
+    );
+}
+
+#[test]
+fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing() {
+    use crate::BindFaultCode;
+    let mut router = fake_router::<0>();
+    // A part another context installed in the entry's cell before it.
+    let previous = std::boxed::Box::leak(std::boxed::Box::new(OccupiedIrq::default()));
+    let _installed = OccupiedToken::PROOF.cell().install(previous).ok().unwrap();
+    let token = OccupiedToken(crate::__private::Unique::new());
+    let before = router.controller.writes.len();
+    let error = router.bind(token, OccupiedIrq::default()).unwrap_err();
+    assert_eq!((error.fault.line, error.fault.hart), (19, 0));
+    assert_eq!(
+        error.fault.diagnostic(),
+        (BindFaultCode::HandlerOccupied, [19, 0, 0, 0])
+    );
+    // Nothing written and nothing routed; the installed part stays.
+    assert_eq!(router.controller.writes.len(), before);
+    assert_eq!(router.controller.routes[2], None);
+    let vector = INTERRUPT_TABLE[4].handler.unwrap();
+    vector();
+    assert_eq!(
+        OccupiedToken::PROOF.cell().with(|part| part.handled),
+        Some(1)
     );
 }

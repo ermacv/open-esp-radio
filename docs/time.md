@@ -1,34 +1,32 @@
 # Clocks, stamps and alarms
 
-How time is represented across the stack. The vocabulary is in `oer-portable-time`
-(`portable/time`) and `oer-protocols-radio-port` (`protocols/radio/port`); measured
+How time is represented across the stack. The values are in `oer-portable-time`
+(`portable/time`), the monotonic clock's ports in `oer-portable-clock`
+(`portable/clock`), and the radio ports' clock vocabulary in `oer-protocols-radio-port` (`protocols/radio/port`); measured
 facts about the Wi-Fi stamp are cataloged as
 `HIL_OPEN_MAC_LOCAL_TIME_RATE_2026_10_03` in
 [hil-open.toml](../chips/esp32s31/registers/evidence/hil-open.toml).
 
 ## Three kinds of time object
 
-- A **clock** reads "now" in its domain and nothing else: `oer_portable_time::Clock`
+- A **clock** reads "now" in its domain and nothing else: `oer_portable_clock::Clock`
   for monotonic time, a port's `now()` for its radio domain.
 - A **stamp** is a value the hardware recorded when an event happened. It
   carries its domain and the generation of its clock relation
   (`oer_protocols_radio_port::RadioStamp<D>`).
 - An **alarm** wakes something at an instant of its domain. An executor wait
-  is an alarm of monotonic time (`oer_portable_time::Timer`). A hardware timer of a MAC
-  or PHY (station TBTT, the TSF timers, the BLE modem LP timer) is an alarm of
+  is an alarm of monotonic time (`oer_portable_clock::Timer`). A hardware timer of a MAC
+  or PHY (station TBTT, the TSF timers) is an alarm of
   its own domain, armed through a port or driver operation, never an
-  `oer_portable_time::Timer`.
+  `oer_portable_clock::Timer`.
 
 ## Domains
 
 | Domain | Counted by | Type | Relation to monotonic time |
 | --- | --- | --- | --- |
-| Monotonic CPU time | the system timer, through `oer-portable-embassy-time` | `oer_portable_time::Instant` | itself |
+| Monotonic CPU time (`Monotonic`) | the system timer, through `oer-portable-embassy-time` | `oer_portable_time::Instant` | itself |
 | ESP32-S31 Wi-Fi MAC local time | `WIFI_MAC_LOCAL_TIME` (`MacLocalTime`), widened by `MacTimeline` | `Ieee80211Instant`, `Ieee80211Stamp` | affine; its relation owner is the lower-MAC port backend, generations `Ieee80211ClockGeneration` |
 | An interface's TSF | the MAC's TSF of that interface | `TsfInstant`, as `VifTsf` with its interface | affine to the port's radio clock (`TSF_RELATION`, `TSF_DRIFT_PPM` = 200 ppm: the AP's timer and the station's crystal), sampled by `TsfSample` |
-| BLE controller | the controller clock, extended from its 32-bit latch | `LeInstant` | none |
-| BLE modem LP timer | the modem LP timer | `BluetoothModemLpTimerInstant` (wrapping, no claimed unit) | none |
-| IEEE 802.15.4 | the runtime's monotonic clock | `Ieee802154Instant` | identical |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
 
 A TSF generation (`TsfGeneration`) starts with the epoch each relation owner
@@ -44,11 +42,12 @@ sample of another generation does not convert (`StaleSample`).
   returns for the executor is a monotonic `Instant`; an instant it returns for
   a hardware alarm stays in that alarm's domain, and the driver arms it.
 - Domains do not mix at the type level: a port's instants are
-  `RadioInstant<D>` of its domain `D`, a coordinate in its owner's radio
-  epoch. Raw microseconds establish no relation between clocks.
-- Radio arithmetic belongs to `oer-portable-time`: `RadioDuration<D>` spans add only
+  `DomainInstant<D>` of its domain `D`, a coordinate in its owner's epoch.
+  Raw microseconds establish no relation between clocks.
+- Arithmetic belongs to `oer-portable-time`: `DomainDuration<D>` spans add only
   to instants of the same domain. Checked operations return `None` outside
-  the represented range; nothing wraps, narrows or clamps. `RadioWindow` is
+  the represented range; nothing wraps, narrows or clamps, but for the
+  monotonic domain's explicit saturation for deadlines. `DomainWindow` is
   non-empty and half-open; touching windows do not overlap.
 - Time crosses domains only through `ClockRelation<A, B>` (identical, or
   affine within a drift bound), a `RelationSample<A, B>` of back-to-back
@@ -67,6 +66,6 @@ sample of another generation does not convert (`StaleSample`).
   above as read-only capabilities (`MacLocalTime`) or port operations.
 - Only adapters, the executor binding (`chips/family/platform/executor`, the time
   driver) and the firmware depend on `embassy-time`, dev dependencies
-  included; every lower layer reads and waits through the `oer-portable-time` ports,
+  included; every lower layer reads and waits through the `oer-portable-clock` ports,
   takes its timer from its owner or caller, and is tested with
   `oer-portable-time-virtual`.

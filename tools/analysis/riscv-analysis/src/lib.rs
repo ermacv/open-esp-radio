@@ -1,16 +1,88 @@
 //! Bounded local control-flow exploration. No filesystem, project or ISA implementation.
-
+#![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::enum_glob_use,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::panic_in_result_fn,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::large_types_passed_by_value,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_possible_wrap,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 use oer_tools_analysis_riscv_model::*;
 mod dispatch;
 #[cfg(test)]
 mod noreturn_tests;
 mod references;
-pub mod stack_context;
 mod tables;
 mod value_sets;
 mod values;
-pub mod writes;
 pub use dispatch::{RecognizedTables, jump_tables};
 pub use references::PreparedReferences;
 pub use tables::{
@@ -18,6 +90,34 @@ pub use tables::{
     research_following_tables_with_options,
 };
 pub use values::fold_integer;
+
+/// The same closure contract used by task publication: unknown calls retain
+/// their continuation, unknown non-calls can enter unobserved local blocks.
+/// Fall-through and call continuations must stay inside the function;
+/// conflicts and stops never close its graph.
+pub fn closes_local_graph(record: &FunctionRecord) -> bool {
+    match record {
+        FunctionRecord::Gap { reason, .. } => *reason == GapReason::Unvisited,
+        FunctionRecord::Edge {
+            target,
+            relation,
+            external,
+            ..
+        } => closes_local_edge(*target, *relation, *external),
+        _ => true,
+    }
+}
+
+pub(crate) fn closes_local_edge(target: Option<u64>, relation: EdgeKind, external: bool) -> bool {
+    !matches!(relation, EdgeKind::Conflict | EdgeKind::Stop)
+        && !(external
+            && matches!(
+                relation,
+                EdgeKind::Fallthrough | EdgeKind::PossibleContinuation
+            ))
+        && (target.is_some()
+            || matches!(relation, EdgeKind::Call | EdgeKind::Return | EdgeKind::Trap))
+}
 
 /// Whether the image proves illegal-instruction exceptions cannot resume.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -85,7 +185,7 @@ struct GraphClosure<'a> {
 }
 impl FunctionSink for GraphClosure<'_> {
     fn record(&mut self, record: &FunctionRecord, c: &mut dyn RunControl) -> Result<()> {
-        self.closed &= writes::closes_local_graph(record);
+        self.closed &= closes_local_graph(record);
         self.output.record(record, c)
     }
 }
@@ -123,7 +223,7 @@ pub fn analyze(
     sink: &mut dyn FunctionSink,
 ) -> Result<AnalysisSummary> {
     analyze_with(
-        input, decoder, memory, control, sink, false, None, false, false, None, None, None,
+        input, decoder, memory, control, sink, false, None, false, false,
     )
 }
 /// The same CFG/value engine with a bounded expression DAG and explicit ABI assumption.
@@ -145,8 +245,6 @@ pub fn research(
             abi,
             symbolic_spills: false,
             relocated_loads: false,
-            stack_calls: None,
-            stack_context: None,
         },
     )
 }
@@ -155,17 +253,12 @@ pub fn research(
 /// keep exact stack words; the opt-in profile also captures symbolic words at
 /// exact affine entry-register addresses, using the same bounded word lattice.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct ResearchOptions<'a> {
+pub struct ResearchOptions {
     pub abi: Option<CallAbi>,
     pub symbolic_spills: bool,
     /// Retain symbolic values loaded through resolved relocations, using the
     /// same bounded expression DAG as ordinary loads. Disabled by default.
     pub relocated_loads: bool,
-    /// Checked call writes and optional word postconditions from canonical facts;
-    /// never a ROM default. Every cached use revalidates target and live inputs.
-    pub stack_calls: Option<&'a writes::StackCalls<'a>>,
-    /// The current machine-proved invocation context, independently of the cache.
-    pub stack_context: Option<&'a stack_context::StackContext<'a>>,
 }
 
 pub fn research_with_options(
@@ -174,7 +267,7 @@ pub fn research_with_options(
     memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
-    options: ResearchOptions<'_>,
+    options: ResearchOptions,
 ) -> Result<AnalysisSummary> {
     analyze_with(
         input,
@@ -186,25 +279,19 @@ pub fn research_with_options(
         options.abi,
         options.symbolic_spills,
         options.relocated_loads,
-        options.stack_calls,
-        options.stack_context,
-        None,
     )
 }
 #[allow(clippy::too_many_arguments)]
-fn analyze_with<'m>(
+fn analyze_with(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
-    memory: &'m WorkingMemory,
+    memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
     symbolic: bool,
     abi: Option<CallAbi>,
     symbolic_spills: bool,
     relocated_loads: bool,
-    stack_calls: Option<&writes::StackCalls<'_>>,
-    stack_context: Option<&stack_context::StackContext<'_>>,
-    mut context: Option<&mut writes::context::ContextRun<'_, 'm>>,
 ) -> Result<AnalysisSummary> {
     // Prove call targets on the graph with every possible continuation.
     // In particular, AUIPC/JALR needs the value analysis, including all
@@ -220,10 +307,7 @@ fn analyze_with<'m>(
         abi,
         symbolic_spills,
         relocated_loads,
-        stack_calls,
-        stack_context,
         &[],
-        context.as_deref_mut(),
     )?;
     if noreturn.is_empty() {
         for record in records.iter() {
@@ -245,10 +329,7 @@ fn analyze_with<'m>(
         abi,
         symbolic_spills,
         relocated_loads,
-        stack_calls,
-        stack_context,
         &noreturn,
-        context,
     )
     .map(|(mut final_summary, _)| {
         for (total, earlier) in final_summary
@@ -273,10 +354,7 @@ fn analyze_pass<'m>(
     abi: Option<CallAbi>,
     symbolic_spills: bool,
     relocated_loads: bool,
-    stack_calls: Option<&writes::StackCalls<'_>>,
-    stack_context: Option<&stack_context::StackContext<'_>>,
     noreturn: &[u64],
-    context: Option<&mut writes::context::ContextRun<'_, 'm>>,
 ) -> Result<(AnalysisSummary, AdmittedVec<'m, u64>)> {
     let mut closure = GraphClosure {
         output: sink,
@@ -293,17 +371,21 @@ fn analyze_pass<'m>(
         )?;
     }
     control.phase(RunPhase::AnalyzeFunction)?;
+    // INVARIANT: the caller's function view gives the bytes of its extent,
+    // aligned and inside its section. Removed by a function view that proves
+    // its extent equals its bytes.
     let end = input
         .extent
         .start
         .checked_add(input.extent.length)
-        .ok_or_else(|| Error::new(ErrorCode::InvalidRequest, "code extent overflow"))?;
+        .ok_or_else(|| Error::new(ErrorCode::Invariant, "code extent overflow"))?;
+    // INVARIANT: as above.
     if input.bytes.is_empty()
         || input.bytes.len() as u64 != input.extent.length
         || !input.extent.start.is_multiple_of(2)
     {
         return Err(Error::new(
-            ErrorCode::InvalidRequest,
+            ErrorCode::Invariant,
             "code view and extent disagree",
         ));
     }
@@ -440,9 +522,12 @@ fn analyze_pass<'m>(
             continue;
         };
         let width = u64::from(decoded.length);
+        // INVARIANT: the decoder returns a length of 2 or 4 that fits in the
+        // bytes it was given. Removed by a length enum and a decoder that
+        // takes the remaining bytes as its bound.
         if !matches!(width, 2 | 4) || offset.checked_add(width).is_none_or(|e| e > end) {
             return Err(Error::new(
-                ErrorCode::Integrity,
+                ErrorCode::Invariant,
                 "decoder returned an invalid instruction width",
             ));
         }
@@ -635,7 +720,7 @@ fn analyze_pass<'m>(
                     }
                 }
             }
-            sink.closed &= writes::closes_local_edge(destination, relation, external);
+            sink.closed &= closes_local_edge(destination, relation, external);
             edges.push(Edge {
                 from: offset,
                 target: destination,
@@ -674,11 +759,8 @@ fn analyze_pass<'m>(
         abi,
         symbolic_spills,
         relocated_loads,
-        stack_calls,
-        stack_context,
         &mut found_noreturn,
         closed_graph,
-        context,
     )?;
     summary.semantics.complete &= summary.coverage.decoding && summary.coverage.control_flow;
     summary.instructions = nodes.len() as u64;
@@ -777,9 +859,6 @@ mod tests {
     /// A decoder the analysis must never reach.
     struct Unreached;
     impl FunctionDecoder for Unreached {
-        fn identity(&self) -> &'static str {
-            "unreached"
-        }
         fn decode(&self, _: &[u8]) -> Option<DecodedOp> {
             unreachable!("the graph's capacity is admitted before decoding")
         }
@@ -794,9 +873,6 @@ mod tests {
         }
     }
     impl FunctionSemantics for Unreached {
-        fn semantic_identity(&self) -> &'static str {
-            "unreached"
-        }
         fn lift(&self, _: &[u8]) -> SemanticOp {
             unreachable!()
         }
@@ -815,9 +891,6 @@ mod tests {
     /// falls through.
     struct Jalr;
     impl FunctionDecoder for Jalr {
-        fn identity(&self) -> &'static str {
-            "jalr"
-        }
         fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
             Some(DecodedOp {
                 length: 2,
@@ -844,9 +917,6 @@ mod tests {
         }
     }
     impl FunctionSemantics for Jalr {
-        fn semantic_identity(&self) -> &'static str {
-            "jalr"
-        }
         fn lift(&self, _: &[u8]) -> SemanticOp {
             SemanticOp::None
         }

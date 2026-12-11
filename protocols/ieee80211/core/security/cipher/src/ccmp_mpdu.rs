@@ -11,20 +11,9 @@
 //! [Linux v6.12 `ccmp_gcmp_aad` / `ccmp_special_blocks`](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/wpa.c).
 //!
 //! Received frames reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
 use crate::ccm::{self, MIC_LEN, NONCE_LEN};
-use oer_portable_crypto::{
-    block::{Aes128Engine, BlockError},
-    ccm::CcmError,
-};
+use oer_portable_crypto::{block::Aes128Engine, ccm::CcmError};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::protected::{CcmpAad, ProtectedMpdu, ProtectedMpduError};
 use oer_protocols_ieee80211_wire::security::Spp;
@@ -32,19 +21,19 @@ use zeroize::Zeroize;
 
 /// Why a protected data or management MPDU cannot be authenticated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CcmpMpduError {
+pub enum CcmpMpduError<S> {
     MalformedHeader,
     NotProtected,
     InvalidCcmpHeader,
     Truncated,
     TooLong,
     InvalidMic,
-    /// The AES engine refused the key or a block; the frame's body is erased.
-    Engine(BlockError),
+    /// The AES engine stopped; the frame's body is erased.
+    Engine(S),
 }
 
-impl From<CcmError> for CcmpMpduError {
-    fn from(error: CcmError) -> Self {
+impl<S> From<CcmError<S>> for CcmpMpduError<S> {
+    fn from(error: CcmError<S>) -> Self {
         match error {
             // The CCMP AAD is at most 30 bytes, so only the body can be too long.
             CcmError::AadTooLong | CcmError::BodyTooLong => Self::TooLong,
@@ -78,7 +67,7 @@ impl CcmpAssociation {
         engine: &mut E,
         key: &Ccmp128Key,
         frame: &mut [u8],
-    ) -> Result<(), CcmpMpduError> {
+    ) -> Result<(), CcmpMpduError<E::Stop>> {
         let blocks = self.blocks(frame)?;
         let (_, body_and_mic) = frame
             .split_at_mut_checked(blocks.body_start)
@@ -86,7 +75,7 @@ impl CcmpAssociation {
         let (body, mic) = body_and_mic
             .split_at_mut_checked(blocks.body_len)
             .ok_or(CcmpMpduError::Truncated)?;
-        let tag = match ccm::seal(engine, key.as_bytes(), &blocks.nonce, &blocks.aad, body) {
+        let tag = match ccm::seal(engine, key.aes_key(), &blocks.nonce, &blocks.aad, body) {
             Ok(tag) => tag,
             Err(error) => {
                 if let CcmError::Engine(_) = error {
@@ -109,7 +98,7 @@ impl CcmpAssociation {
         engine: &mut E,
         key: &Ccmp128Key,
         frame: &'a mut [u8],
-    ) -> Result<&'a [u8], CcmpMpduError> {
+    ) -> Result<&'a [u8], CcmpMpduError<E::Stop>> {
         let blocks = self.blocks(frame)?;
         let (_, body_and_mic) = frame
             .split_at_mut_checked(blocks.body_start)
@@ -122,11 +111,11 @@ impl CcmpAssociation {
             .ok_or(CcmpMpduError::Truncated)?;
         if let Err(error) = ccm::open(
             engine,
-            key.as_bytes(),
+            key.aes_key(),
             &blocks.nonce,
             &blocks.aad,
             body,
-            mic,
+            *mic,
         ) {
             body.zeroize();
             return Err(error.into());
@@ -134,7 +123,7 @@ impl CcmpAssociation {
         Ok(body)
     }
 
-    fn blocks(&self, frame: &[u8]) -> Result<Blocks, CcmpMpduError> {
+    fn blocks<S>(&self, frame: &[u8]) -> Result<Blocks, CcmpMpduError<S>> {
         let mpdu = ProtectedMpdu::parse(frame).map_err(|error| match error {
             ProtectedMpduError::MalformedHeader => CcmpMpduError::MalformedHeader,
             ProtectedMpduError::NotProtected => CcmpMpduError::NotProtected,

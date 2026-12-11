@@ -1,19 +1,18 @@
-//! One SAR/PWDET conversion, advanced by timer events with short I/O loans.
-use oer_portable_time::{Clock, Duration, Instant};
+//! One SAR/PWDET conversion, in the task of its caller, lent the registers.
+use crate::executor::wait::{PhyShortDelay, Polled, WaitTally};
+use crate::fault::PhyFault;
+use crate::record::{PhyRecord, Transaction, WaitSite};
+use oer_portable_settle::SettleCounter;
+use oer_portable_time::Duration;
 
 // MEASUREMENT: s31-a run 1792521908966-002e2465, 21,512 conversions,
 // 100 forced tracking ticks, post-2-us-settle ready observations <= 20 us.
 // Twice that maximum bounds only not-ready samples, never late ready samples.
 pub(crate) const READY_LIMIT: Duration = Duration::from_micros(40);
-const SAMPLE_INTERVAL: Duration = Duration::from_micros(1);
-
-pub(crate) trait Io {
-    fn arm_tone(&mut self);
-    fn trigger(&mut self);
-    fn ready(&mut self) -> bool;
-    fn clear_tone(&mut self);
-    fn sample(&mut self) -> u16;
-}
+const SAMPLE_INTERVAL_MICROS: u64 = 1;
+#[cfg(test)]
+const ARM_SETTLE_MICROS: u64 = 1;
+const TRIGGER_SETTLE_MICROS: u64 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Readiness {
@@ -21,169 +20,177 @@ pub struct Readiness {
     pub observations: u16,
     pub ready: bool,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Sample {
-    pub value: u16,
-    pub readiness: Readiness,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Error {
-    NotReady(Readiness),
-    DeadlineOverflow,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum State {
-    Arm,
-    Trigger(Instant),
-    Observe {
-        at: Instant,
-        started: Instant,
-        deadline: Instant,
-    },
-    Complete(Result<Sample, Error>),
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Event {
-    Wait { at: Instant, delay: Duration },
-    Complete(Result<Sample, Error>),
-}
 
-/// SOURCE: rev0 ROM `phy_pwdet_tone_start`: tone arm, minimum 1 us,
-/// SAR trigger, minimum 2 us, ready observation, optional clear, result read.
-/// Each event executes at most one bounded atom. Edge events return a fresh
-/// relative minimum interval; the driver arms it without subtracting a clock.
-/// HW17 (`research/hw-sar-hold.md`) qualifies retained
-/// ready/result through 100 us. A ready sample succeeds even after the limit;
-/// an unready sample then fails without consuming invalid data.
-pub(crate) struct Engine {
-    state: State,
-    clear_tone: bool,
-    observations: u16,
-}
-impl Engine {
-    pub(crate) const fn new(clear_tone: bool) -> Self {
-        Self {
-            state: State::Arm,
-            clear_tone,
-            observations: 0,
-        }
+/// The tone SAR's ready poll: [`READY_SAMPLES`] samples at most, the
+/// first at once after the trigger's settle, a hold of
+/// [`SAMPLE_INTERVAL_MICROS`] after each that is not ready and none after
+/// the last. `READY_LIMIT`'s measurement is its source: the count holds
+/// for at least that time.
+pub(crate) const READY_SAMPLES: u16 = 40;
+const _: () = {
+    if (READY_SAMPLES as u64) * SAMPLE_INTERVAL_MICROS < READY_LIMIT.as_micros() {
+        panic!("a tone conversion's poll holds for at least its measured bound");
     }
-    pub(crate) fn advance(&mut self, clock: &impl Clock, io: &mut impl Io) -> Event {
-        let now = clock.now();
-        match self.state {
-            State::Arm => {
-                let Some(_) = now.checked_add(SAMPLE_INTERVAL) else {
-                    return self.complete(Err(Error::DeadlineOverflow));
-                };
-                io.arm_tone();
-                let Some(at) = clock.now().checked_add(SAMPLE_INTERVAL) else {
-                    return self.complete(Err(Error::DeadlineOverflow));
-                };
-                self.state = State::Trigger(at);
-                Event::Wait {
-                    at,
-                    delay: SAMPLE_INTERVAL,
-                }
-            }
-            State::Trigger(at) if now < at => Event::Wait {
-                at,
-                delay: Duration::from_micros(
-                    at.saturating_duration_since(now)
-                        .as_micros()
-                        .saturating_add(1),
-                ),
-            },
-            State::Trigger(_) => {
-                let Some(at) = now.checked_add(Duration::from_micros(2)) else {
-                    return self.complete(Err(Error::DeadlineOverflow));
-                };
-                let Some(_) = at.checked_add(READY_LIMIT) else {
-                    return self.complete(Err(Error::DeadlineOverflow));
-                };
-                io.trigger();
-                let Some(at) = clock.now().checked_add(Duration::from_micros(2)) else {
-                    return self.complete(Err(Error::DeadlineOverflow));
-                };
-                let Some(deadline) = at.checked_add(READY_LIMIT) else {
-                    return self.complete(Err(Error::DeadlineOverflow));
-                };
-                self.state = State::Observe {
-                    at,
-                    started: at,
-                    deadline,
-                };
-                Event::Wait {
-                    at,
-                    delay: Duration::from_micros(2),
-                }
-            }
-            State::Observe { at, .. } if now < at => Event::Wait {
-                at,
-                delay: Duration::from_micros(
-                    at.saturating_duration_since(now)
-                        .as_micros()
-                        .saturating_add(1),
-                ),
-            },
-            State::Observe {
-                started, deadline, ..
-            } => {
-                // `now` precedes this read: a handler running after it must
-                // not expire a conversion the read had not yet seen finish.
-                let ready = io.ready();
-                self.observations = self.observations.saturating_add(1);
-                let readiness = Readiness {
-                    elapsed_micros: clock.now().saturating_duration_since(started).as_micros(),
-                    observations: self.observations,
-                    ready,
-                };
-                if ready {
-                    if self.clear_tone {
-                        io.clear_tone();
-                    }
-                    let value = io.sample();
-                    self.complete(Ok(Sample { value, readiness }))
-                } else if now >= deadline {
-                    self.complete(Err(Error::NotReady(readiness)))
-                } else {
-                    let at = clock.now().saturating_add(SAMPLE_INTERVAL).min(deadline);
-                    self.state = State::Observe {
-                        at,
-                        started,
-                        deadline,
-                    };
-                    Event::Wait {
-                        at,
-                        delay: SAMPLE_INTERVAL,
-                    }
-                }
-            }
-            State::Complete(result) => Event::Complete(result),
-        }
-    }
-    fn complete(&mut self, result: Result<Sample, Error>) -> Event {
-        self.state = State::Complete(result);
-        Event::Complete(result)
-    }
-}
+};
+const READY_HOLD: oer_portable_settle::SettleLimit = crate::executor::wait::SETTLE_ONE_MICRO;
 
-#[cfg(target_arch = "riscv32")]
-impl Io for oer_chips_esp32s31_hal::radio::domain::transaction::PhyHardware {
-    fn arm_tone(&mut self) {
-        crate::hardware::arm_phy_power_detector_tone(self);
-    }
-    fn trigger(&mut self) {
-        oer_chips_esp32s31_hal::radio::phy::power_detector::trigger_sar(self);
-    }
-    fn ready(&mut self) -> bool {
-        oer_chips_esp32s31_hal::radio::phy::power_detector::sample_ready(self)
-    }
-    fn clear_tone(&mut self) {
-        crate::hardware::clear_phy_power_detector_tone_arm(self);
-    }
-    fn sample(&mut self) -> u16 {
-        oer_chips_esp32s31_hal::radio::phy::power_detector::sample_sar(self)
-    }
-}
+/// The longest one tone conversion spins: its two settles and every hold
+/// of a poll that never sees ready; the reads are reads.
 #[cfg(test)]
-mod tests;
+pub(crate) const TONE_CONVERSION_BOUND: Duration = Duration::from_micros(
+    ARM_SETTLE_MICROS + TRIGGER_SETTLE_MICROS + (READY_SAMPLES as u64 - 1) * SAMPLE_INTERVAL_MICROS,
+);
+
+/// The longest one reference conversion of the power detector spins: its
+/// two settles and its observation settle.
+#[cfg(test)]
+pub(crate) const REFERENCE_CONVERSION_BOUND: Duration = Duration::from_micros(
+    ARM_SETTLE_MICROS + TRIGGER_SETTLE_MICROS + crate::executor::wait::poll::OBSERVATION_MICROS,
+);
+
+/// Which poll reads a conversion's readiness.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReadyPoll {
+    /// A tone conversion's: [`READY_SAMPLES`] samples with their holds,
+    /// tallied as [`Polled::ToneSarReady`].
+    Tone,
+    /// The power detector's reference measurement: one observation
+    /// settle of reads, tallied as [`Polled::PwdetReady`].
+    Reference,
+}
+
+/// What the tone's arm is once a conversion is ready.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ToneArm {
+    /// Left armed.
+    Kept,
+    /// Cleared before the result is read.
+    Cleared,
+}
+
+/// A watcher of conversions: told each conversion's readiness poll.
+pub(crate) trait Watch {
+    /// Whether it watches: one that does not costs no clock read.
+    const WATCHES: bool;
+    fn conversion(&mut self, readiness: Readiness);
+}
+
+/// A watcher that watches nothing.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Unwatched;
+
+impl Watch for Unwatched {
+    const WATCHES: bool = false;
+    fn conversion(&mut self, _readiness: Readiness) {}
+}
+
+/// One conversion, whole: the tone armed, 1 µs, the SAR triggered, 2 µs,
+/// then `poll` until ready; when ready the arm as `arm` says and the
+/// result read. `watch` is told the poll: its time from the second
+/// settle's end, its reads, and whether it saw ready.
+///
+/// SOURCE: rev0 ROM `phy_pwdet_tone_start`: tone arm, minimum 1 µs, SAR
+/// trigger, minimum 2 µs, ready observation, optional clear, result read.
+/// HW17 (`research/hw-sar-hold.md`) qualifies retained ready/result
+/// through 100 µs, so a read later than readiness loses nothing.
+///
+/// # Errors
+///
+/// [`PhyFault::SarReady`]: the poll never saw ready; no result is read and
+/// the record keeps `site`.
+pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W: Watch>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    poll: ReadyPoll,
+    arm: ToneArm,
+    watch: &mut W,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<u16, PhyFault> {
+    use oer_chips_esp32s31_hal::radio::phy::power_detector;
+    const {
+        if (D::MAX_MICROS as u64) < TRIGGER_SETTLE_MICROS {
+            panic!("the backend completes a conversion's settles");
+        }
+    }
+    crate::hardware::arm_phy_power_detector_tone(registers);
+    D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
+    power_detector::trigger_sar(registers);
+    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    let started = if K::COUNTS || W::WATCHES {
+        counter.sample()
+    } else {
+        0
+    };
+    let (kind, reads, ready) = match poll {
+        ReadyPoll::Tone => {
+            let mut reads = 0_u16;
+            let mut ready = false;
+            for sample in 1..=READY_SAMPLES {
+                reads = sample;
+                if power_detector::sample_ready(registers) {
+                    ready = true;
+                    break;
+                }
+                if sample < READY_SAMPLES {
+                    D::settle(counter, READY_HOLD);
+                }
+            }
+            (Polled::ToneSarReady, reads, ready)
+        }
+        ReadyPoll::Reference => {
+            let mut reads = 0_u16;
+            let ready = crate::executor::wait::poll::settled(counter, || {
+                reads = reads.saturating_add(1);
+                power_detector::sample_ready(registers).then_some(())
+            })
+            .is_ok();
+            (Polled::PwdetReady, reads, ready)
+        }
+    };
+    if W::WATCHES {
+        watch.conversion(Readiness {
+            elapsed_micros: crate::executor::wait::poll::micros_of(
+                counter,
+                counter.sample().wrapping_sub(started),
+            ),
+            observations: reads,
+            ready,
+        });
+    }
+    crate::executor::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
+    if !ready {
+        record.exhausted(site, Transaction::SarReady);
+        return Err(PhyFault::SarReady);
+    }
+    if arm == ToneArm::Cleared {
+        crate::hardware::clear_phy_power_detector_tone_arm(registers);
+    }
+    Ok(power_detector::sample_sar(registers))
+}
+
+/// `samples` conversions ([`convert`] by `poll`) and their average,
+/// rounded down: rev0 ROM `phy_get_tone_sar_dout_`'s sum over its count.
+///
+/// # Errors
+///
+/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
+/// conversions after it do not run and the record keeps `site`.
+pub(crate) fn tone_sar<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    samples: core::num::NonZeroU8,
+    poll: ReadyPoll,
+    arm: ToneArm,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<u16, PhyFault> {
+    let mut sum = 0_u32;
+    for _ in 0..samples.get() {
+        let value =
+            convert::<D, K, _>(counter, registers, poll, arm, &mut Unwatched, record, site)?;
+        sum = sum.wrapping_add(u32::from(value));
+    }
+    // The average of `samples` values of 16 bits fits 16 bits.
+    Ok((sum / core::num::NonZeroU32::from(samples)) as u16)
+}

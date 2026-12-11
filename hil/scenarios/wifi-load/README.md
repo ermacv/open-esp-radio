@@ -83,7 +83,7 @@ through collection of the finished window
 p95, max, replies; `OER_WIFI_LOAD_PROBES=off` sends no probes), each hart's busy share (1 − idle/window: the boot hart's
 radio and station, hart 1's network and load) with each executor's work
 share, each named part's polls (tasks, the station work's and the network's
-futures and the datapath actor's spans: count, rate, share of the window
+futures: count, rate, share of the window
 with an open poll's part, and the mean and longest of the ended polls), and
 the window's counters (the boot hart's cycles and retired instructions, their
 rate per microsecond and per cycle, the datagrams the network delivered with the hart's instructions over
@@ -253,7 +253,7 @@ transmissions per MPDU. RX and TX stay the image's.
   (null from the measuring build). `rx`: the data MPDUs addressed to the station that
   reached its port, by their PPDU's rate as the receive metadata decodes
   it (`mpdus`: `total`, every nonzero `rates` entry, e.g. `HT40 SGI MCS7`,
-  with its `count` and `percent`, and `ht40_percent`, `short_gi_percent`,
+  with its `count` and `percent`, and `width_40_mhz_percent` (the share of HT MPDUs at 40 MHz), `short_gi_percent`,
   `mcs7_percent`), and by A-MPDU containment (`in_ampdu`, `single`,
   `containment_unknown`, `in_ampdu_percent`). The metadata marks no
   A-MPDU boundary: `ampdus` and `mpdus_per_ampdu` stay null. `tx`: the
@@ -350,8 +350,8 @@ which no source states), and `l2_bypassed`. With
 image's boot hart (the radio's) every period over the window and records
 a `profile`: ticks, stride and effective period, the samples by
 interrupted raw CLIC level
-(0 task code; with three level bits P1 `0x1f`, P2 `0x3f`, P3 `0x5f`, as
-the CPU report's executor levels), the 40
+(0 task code; with three level bits P1 `0x1f`, P2 `0x3f`, P3 `0x5f`, P4
+`0x7f` and P5 `0x9f`; the executors' levels as the CPU report's), the 40
 functions and the 40 innermost inlined functions with the most samples, and
 every raw sample as `[tick, pc, level, ra]`: `ra` is the interrupted return
 address register the image's interrupt entry recorded (null when it

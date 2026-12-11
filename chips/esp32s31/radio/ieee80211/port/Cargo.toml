@@ -1,0 +1,28 @@
+[package]
+name = "oer-chips-esp32s31-radio-ieee80211-port"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish.workspace = true
+description = "The ESP32-S31 Wi-Fi port's receive side over the HAL's ring: its keeper as a level's task, the queues it serves, the port's start and stop and the indication"
+readme = "README.md"
+
+[dependencies]
+oer-chips-esp32s31-hal = { path = "../../../hal" }
+oer-chips-family-drivers-receive-list = { workspace = true }
+oer-chips-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table" }
+oer-chips-family-platform-port = { path = "../../../../family/platform/port" }
+oer-portable-hot = { path = "../../../../../portable/hot" }
+oer-portable-memory = { path = "../../../../../portable/memory" }
+oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
+oer-portable-receive-keeper = { workspace = true }
+
+
+[dev-dependencies]
+oer-chips-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table", features = ["test-support"] }
+oer-portable-riscv = { path = "../../../../../portable/riscv", features = ["test-support"] }
+
+[lints]
+workspace = true

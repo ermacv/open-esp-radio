@@ -5,19 +5,11 @@
 //! it does not revisit raw offsets after validating the header.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
-use crate::frame::{FrameControlFields, QosControl};
+use crate::frame::FrameControlFields;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use crate::ccmp::CcmpHeader;
-use crate::data::IEEE80211_LEGACY_DATA_HEADER_LEN;
 use crate::sequence::SequenceNumber;
 
 use super::{
@@ -68,9 +60,7 @@ fn parse_data_fragment<'frame>(
     if header.qos_amsdu_present {
         return Err(OpenDataFragmentError::AmsduUnsupported);
     }
-    if header.identity.receiver_address == [0; 6]
-        || crate::address::AddressFlags::from_bytes([header.identity.receiver_address[0]]).group()
-    {
+    if IndividualAddress::for_interface(header.identity.receiver_address).is_err() {
         // IEEE fragmentation is defined only for an individual Address 1.
         // Ordinary group-addressed MPDUs remain valid and therefore this
         // check belongs to the fragment constructor, not the shared identity
@@ -78,7 +68,7 @@ fn parse_data_fragment<'frame>(
         return Err(OpenDataFragmentError::InvalidReceiver);
     }
     let destination = header.identity.destination();
-    if destination == [0; 6] || crate::address::AddressFlags::from_bytes([destination[0]]).group() {
+    if IndividualAddress::for_interface(destination).is_err() {
         // In To-DS/AP direction Address 1 is the individual BSSID while
         // Address 3 is the MSDU destination. Fragmentation is forbidden for
         // that group-addressed MSDU even though its immediate receiver is
@@ -86,11 +76,8 @@ fn parse_data_fragment<'frame>(
         return Err(OpenDataFragmentError::InvalidDestination);
     }
     let sequence_control = header.sequence_control;
-    let fragment_number =
-        crate::sequence::SequenceControl::from_bytes((sequence_control).to_le_bytes()).fragment();
-    let more_fragments =
-        FrameControlFields::from_bytes(header.frame_control.to_le_bytes()).more_fragments();
-    if fragment_number == 0 && !more_fragments {
+    let frame_control = header.frame_control;
+    if sequence_control.fragment() == 0 && !frame_control.more_fragments() {
         return Err(OpenDataFragmentError::NotFragmented);
     }
     if payload.is_empty() {
@@ -98,10 +85,8 @@ fn parse_data_fragment<'frame>(
     }
     Ok(OpenDataFragment {
         identity: header.identity,
+        frame_control,
         sequence_control,
-        fragment_number,
-        more_fragments,
-        retry: FrameControlFields::from_bytes(header.frame_control.to_le_bytes()).retry(),
         packet_number,
         payload,
     })
@@ -133,8 +118,8 @@ pub fn parse_ccmp_data_identity(
 #[derive(Clone, Copy)]
 struct ParsedOpenDataHeader<'frame> {
     identity: OpenDataFragmentIdentity,
-    frame_control: u16,
-    sequence_control: u16,
+    frame_control: FrameControlFields,
+    sequence_control: crate::sequence::SequenceControl,
     payload: &'frame [u8],
     qos_amsdu_present: bool,
 }
@@ -145,49 +130,22 @@ fn parse_data_header(
     protection: DataFragmentProtection,
 ) -> Result<ParsedOpenDataHeader<'_>, OpenDataFragmentError> {
     let mut reader = oer_portable_wire::Reader::new(mpdu);
-    let header = reader
-        .array::<IEEE80211_LEGACY_DATA_HEADER_LEN>()
-        .map_err(|_| OpenDataFragmentError::Truncated)?;
+    let truncated = |_| OpenDataFragmentError::Truncated;
+    // The three-address header, read whole before any field decides: a
+    // frame shorter than it is truncated whatever its Frame Control says.
+    let frame_control = FrameControlFields::from_bytes(reader.read().map_err(truncated)?);
+    let _duration: [u8; 2] = reader.read().map_err(truncated)?;
+    let receiver_address = Eui48::read(&mut reader).map_err(truncated)?;
+    let transmitter_address = Eui48::read(&mut reader).map_err(truncated)?;
+    let address3 = Eui48::read(&mut reader).map_err(truncated)?;
+    let sequence_control =
+        crate::sequence::SequenceControl::from_bytes(reader.read().map_err(truncated)?);
     let remainder = reader.remaining();
-    let [
-        fc0,
-        fc1,
-        _duration0,
-        _duration1,
-        r0,
-        r1,
-        r2,
-        r3,
-        r4,
-        r5,
-        t0,
-        t1,
-        t2,
-        t3,
-        t4,
-        t5,
-        a0,
-        a1,
-        a2,
-        a3,
-        a4,
-        a5,
-        sc0,
-        sc1,
-    ] = *header;
-    let receiver_address = [r0, r1, r2, r3, r4, r5];
-    let transmitter_address = [t0, t1, t2, t3, t4, t5];
-    let address3 = [a0, a1, a2, a3, a4, a5];
-    let frame_control = u16::from_le_bytes([fc0, fc1]);
-    let subtype = FrameControlFields::from_raw(frame_control).type_and_subtype();
-    if FrameControlFields::from_raw(frame_control).version() != 0 || (subtype != 2 && subtype != 34)
-    {
+    let subtype = frame_control.type_and_subtype();
+    if frame_control.version() != 0 || (subtype != 2 && subtype != 34) {
         return Err(OpenDataFragmentError::NotData);
     }
-    match (
-        protection,
-        FrameControlFields::from_raw(frame_control).protected(),
-    ) {
+    match (protection, frame_control.protected()) {
         (DataFragmentProtection::Open, true) => {
             return Err(OpenDataFragmentError::Protected);
         }
@@ -196,11 +154,11 @@ fn parse_data_header(
         }
         _ => {}
     }
-    if FrameControlFields::from_raw(frame_control).order() {
+    if frame_control.order() {
         return Err(OpenDataFragmentError::OrderedUnsupported);
     }
     let role_matches = matches!(
-        (role, FrameControlFields::from_raw(frame_control).ds()),
+        (role, frame_control.ds()),
         (DataInterfaceRole::Station, 2) | (DataInterfaceRole::AccessPoint, 1)
     );
     if !role_matches {
@@ -209,17 +167,12 @@ fn parse_data_header(
 
     let (qos_control, payload) = if subtype == 34 {
         let mut reader = oer_portable_wire::Reader::new(remainder);
-        let qos = reader
-            .u16_le()
-            .map_err(|_| OpenDataFragmentError::Truncated)?;
+        let qos = crate::frame::QosControl::from_bytes(reader.read().map_err(truncated)?);
         (Some(qos), reader.remaining())
     } else {
         (None, remainder)
     };
-    let sequence_control = u16::from_le_bytes([sc0, sc1]);
-    if transmitter_address == [0; 6]
-        || crate::address::AddressFlags::from_bytes([transmitter_address[0]]).group()
-    {
+    if IndividualAddress::for_interface(transmitter_address).is_err() {
         return Err(OpenDataFragmentError::InvalidTransmitter);
     }
     Ok(ParsedOpenDataHeader {
@@ -235,10 +188,31 @@ fn parse_data_header(
         frame_control,
         sequence_control,
         payload,
-        qos_amsdu_present: qos_control
-            .is_some_and(|qos| QosControl::from_bytes(qos.to_le_bytes()).amsdu()),
+        qos_amsdu_present: qos_control.is_some_and(|qos| qos.amsdu()),
     })
 }
 
 #[cfg(test)]
 mod fuzz_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::qos::Tid;
+
+    #[test]
+    fn an_identity_names_the_tid_of_its_qos_field() {
+        let mut frame = [0; 34];
+        // QoS Data, From DS, of TID 9.
+        frame[..2].copy_from_slice(&[0x88, 0x02]);
+        for at in [4, 10, 16] {
+            frame[at..at + 6].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+        }
+        frame[24] = 9;
+        let identity = parse_open_data_identity(DataInterfaceRole::Station, &frame).unwrap();
+        assert_eq!(identity.tid(), Some(Tid::constant::<9>()));
+        frame[0] = 0x08;
+        let identity = parse_open_data_identity(DataInterfaceRole::Station, &frame).unwrap();
+        assert_eq!(identity.tid(), None);
+    }
+}

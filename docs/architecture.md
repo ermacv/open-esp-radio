@@ -18,11 +18,20 @@ the end go deeper.
   Bluetooth.
 - **Configuration.** An image chooses at build time what it holds and where
   it runs: no Wi-Fi role, the station, the access point or both, and the
-  network on the radio's hart or on another. A part not chosen costs the
-  image nothing. Chips of the family with one core are consumers of the
-  one-hart placement. The network's interface contract is to carry several
-  interfaces (Wi-Fi station, Wi-Fi access point, both at once, Ethernet,
-  IEEE 802.15.4); today it carries one.
+  network on the radio's hart or on another. Chips of the family with one
+  core are consumers of the one-hart placement. The network's interface
+  contract is to carry several interfaces (Wi-Fi station, Wi-Fi access
+  point, both at once, Ethernet, IEEE 802.15.4); today it carries one.
+- **Not used, not paid.** An image pays in code and memory only for what it
+  uses: a role, a PPDU format's optional mechanisms and a security suite it
+  does not choose are not in it. An image with both roles is to hold their
+  common logic once (the engine, the installation machine, the arbiter, the
+  controller, the pump, the port), so that it is smaller than the two
+  single-role images together. A choice removes code by being a capability
+  of the application entry or a type parameter of a closed set; a constant
+  is not relied on to remove code. Today roles are capabilities of the
+  entry; the optional mechanisms of a format and the security suites are not
+  yet selectable, and every image holds them.
 - **Vendor parity is not a goal.** Clean architecture with hard boundaries,
   sans-IO protocols tested on the host and hardware offloads come first.
   Vendor code is evidence of hardware behaviour, not a design to copy; a
@@ -41,16 +50,14 @@ the end go deeper.
 application          credentials, the network core, sockets
   protocol runtime   one async loop per role set, over the protocol's port
   protocols          sans-IO state machines: frames, MAC, RSN, station, AP,
-                     BLE link layer and HCI, IEEE 802.15.4 MAC
   radio port         lifecycle and capacity vocabulary shared by the ports
 image                boot (chosen peripherals and services), application tasks
   application entry  `oer` over `chips/<chip>/app`: peripherals taken once,
                      drivers and services with defaults, their interrupts,
                      executors and service tasks, record and reset on the
                      image's behalf
-  service / facade   radio system (one owner of the shared RF front-end),
-                     protocol facades, the chip's composition (`runtime`)
-  chip adapters      ESP32-S31 Wi-Fi, BLE and IEEE 802.15.4 backends
+  composition        the chip's composition (`platform/runtime`)
+  chip adapters      ESP32-S31 Wi-Fi backend
   drivers            block and subsystem operations: PHY (calibration,
                      tracking, channel, TX power; Rust port of libphy), boot
                      blocks, watchdog, console, coexistence, family engines
@@ -105,9 +112,9 @@ dependencies ([layer tests](../tools/test/layers/README.md)).
 | HAL | `Hal` | the root and its partitions, owners, typestate, routing; atoms; implementations of the family drivers' register ports and of the platform contracts; the DMA memory core | waits, polls, deadlines, `async`, retries, error policy, reference counts and membership, algorithms, startup order; chip drivers, services, protocols |
 | Driver | `HardwareDriver`, `ChipAdapter` | sequences over register ports or HAL atoms, waits that yield to the executor (named boot waits before it), typed errors, stop and recovery, calibration and scheduling algorithms | the PAC, raw pointers, protocol cores and runtimes, the platform runtime |
 | Platform | `PlatformContract`, `Platform` | startup order, the boot deadline, staging, handoff and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past the HAL; chip knowledge past the platform port |
-| Service / facade | `ServiceClient`, `Service`, `Composition`, `Facade` | one owner of a resource for its clients; a composition or facade assembles a protocol runtime with its backend | the PAC, a second claim, diagnostic counters in a product API |
+| Composition | `Composition` | the chip's side of an image: it assembles a protocol runtime with its backend | the PAC, a second claim, diagnostic counters in a product API |
 | Application entry | `Sdk` | the default interrupt layout, executors and service tasks of the drivers and services an image selects; their terminal policy on the image's behalf | the PAC, register access, policy the image did not delegate to it |
-| Image | firmware | profile, board, interrupt table, tasks, chosen facades, instrumentation cfgs | copies of driver or platform logic |
+| Image | firmware | profile, board, interrupt table, tasks, the entry's capabilities it selects, instrumentation cfgs | copies of driver or platform logic |
 
 A HAL atom is one field or word access through a PAC accessor, one sampled
 acknowledgement or trigger, a typestate transition matching one such write,
@@ -119,32 +126,30 @@ implements it; a `ChipAdapter` implements a protocol port or a family engine
 contract over the HAL. Family policy chosen with the cores is
 `CoreSidePolicy` and counts as a core; an instrumentation event vocabulary
 is an `ObservationContract` and depends on no owner. No other chip role
-except `Composition` and `Facade` reaches a protocol core or runtime by any
+except `Composition` reaches a protocol core or runtime by any
 normal path. HIL has `HilProtocol` (framing and message skeleton), `HilAgent` (the
-device library), `HilBinding` (the dictionary beside one facade or one
-test-only service) and `HilImage`, an application of the entry (`Sdk`) with
+device library), `HilBinding` (the dictionary of one HIL service: its
+requests, answers and, where it is generic, its handler over a product
+contract) and `HilImage`, an application of the entry (`Sdk`) with
 the HIL agent on the entry (`HilSdkAgent`), the bindings and the agent. HAL files whose production code waits are a per-file list in the
 layer tests that only shrinks, and so are the HAL's files and directories
-that decide (the Wi-Fi DMA's machines, the Bluetooth engine, the PHY's
+that decide (the Wi-Fi DMA's machines, the PHY's
 calibration machines and temperature resource, the domain's transactions),
 by their lines ([HAL](../chips/esp32s31/hal/README.md)).
 
 Wi-Fi is split into `wire` (over-the-air formats), `contracts/` (the
 backend port and the installed-protection contract), the sans-IO cores under
-`core/` (`upper-mac` and `arbiter`, the security transforms and handshakes in
+`core/` (`upper-mac`, `datapath` (the data plane, the link's numbering and the
+transmit queues) and `arbiter`, the security transforms and handshakes in
 `security/`, the `roles/` station and access point, and `extensions/`), a
 `runtime`, and `testing/` (the backend conformance suite and the reference
-model), which no product package depends on. Bluetooth LE has wire formats, a
-backend port, synchronous LL/controller cores, an executor-independent
-runtime and a reference model. IEEE 802.15.4 has `wire`, `port`, the `mac`
-core and a separate host reference `model`. A backend depends on its
+model), which no product package depends on. A backend depends on its
 protocol's port, wire formats, protocol contracts and implemented `cipher`
 only. A protocol contract (`protocols/<protocol>/contracts/*`) owns what a
 protocol installs and a backend programs, apart from the codecs and the
 cores; it depends on portable support alone. The IEEE 802.11 security
 contract owns the CCMP-128 temporal key: no `Clone` or owned extraction,
-redacted `Debug`, zeroized on an ordinary drop and retained by a
-quarantined owner until the chip resets.
+redacted `Debug`, and zeroized on its drop.
 
 Each format belongs to its codec. IEEE 802.11 codecs carry an MSDU as its
 fields: destination, source, the EtherType of its RFC 1042 LLC/SNAP header
@@ -170,19 +175,18 @@ management frames keep the Voice queue. A changed ACM applies to the next
 MSDU; a numbered one keeps its TID.
 
 Cryptographic operations shared by protocols have one contract each in
-`portable/crypto` (`oer-portable-crypto`). One operation is one request: the request
-owns its key and buffers and runs to completion in one call over a
-synchronous engine the caller lends for that call (`block::unwrap_now`),
-which returns the response and the same buffers; no operation outlives the
-call, and consuming the request erases the key. Mode algorithms
-(RFC 3394) have one copy there, run to completion in place in the request's
-buffer over a synchronous block engine that finishes each block on return or
-refuses it with a typed error. A protocol's synchronous software primitive
+`portable/crypto` (`oer-portable-crypto`). An operation is a function over what
+its caller lends it for the call: a synchronous engine, the key and the
+buffer it works in place (`rfc3394::unwrap`, which answers the plaintext as
+a slice of that buffer); no operation outlives the call. Mode algorithms (CCM, CMAC, RFC 3394) have one copy there, over a
+synchronous block engine that finishes each block on return or answers its
+stop, which carries nothing (`EngineStopped`; a software engine cannot stop,
+its stop is `Infallible`). A protocol's synchronous software primitive
 lives in its `cipher`. The chip composition chooses the engine as a static type.
 The S31 Typical AES engine lives in `chips/esp32s31/drivers/aes`, over the HAL's
 `peripherals::aes` atoms and exclusive crypto clock/reset word. The shared
-`runtime::crypto` selects it and supplies it to the Wi-Fi facade in
-`Resources`. The image's composition places the AES owner on a hart: the
+chip composition's `crypto` (`oer-chips-esp32s31-platform-runtime`) selects
+it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
 boot hart takes it from `Hardware` (Wi-Fi images), or an image that
 launches hart 1 moves `AesParts` into hart 1's launch parts and builds the
 engine there over hart 1's router (boot-smoke). Its `Silent` proof holds on
@@ -192,10 +196,13 @@ before that hart first unmasks. The engine (`oer-chips-esp32s31-drivers-aes::Aes
 is a synchronous AES-128 engine: it owns AES by value, retains IRQ55 with
 `Silent`, waits for each Typical block on its `STATE` flag within a named
 settle and erases the hardware key and intermediates when its keyed view
-drops. A failed engine retains its owner and refuses further keys with a
-typed error. Its one owner is the Wi-Fi station, the image that takes it
-from the library (`AesPeripheral::engine`) or boot-smoke's hart-1 task. An
-operation borrows it for the length of its call (`oer_portable_crypto::block::unwrap_now`),
+drops. A block that times out or ends in an unsupported status ends its
+keyed run with the engine's stop, and what the stop observed stays in the
+engine's record for its holder (`last_stop`); nothing else of the failure
+outlives the keyed view, and the next key starts the accelerator as the first
+did. Its one owner is the image that takes it from the library
+(`AesPeripheral::engine`) or boot-smoke's hart-1 task. An
+operation borrows it for the length of its call (`oer_portable_crypto::rfc3394::unwrap`),
 so no operation outlives the call and no AES service, client or async
 operation exists.
 
@@ -204,66 +211,47 @@ time enter as values; actions and the next deadline leave as values. They
 never await, so they run under any executor and in host tests with virtual
 time; the layer tests scan every package under `protocols/` but a runtime,
 a port, a model, an agent and a testing package for waiting, with a list of
-the files that still wait which only shrinks. Only a protocol's runtime awaits, and it binds no executor: time comes
-from `oer-portable-time`, interrupt signals from `portable/`, no executor,
+the files that still wait which only shrinks. Time's values
+(`oer-portable-time`: the instant and span of a clock's domain, the window,
+the relation of two domains) are every layer's, a codec's and a dictionary's
+included; its ports (`oer-portable-clock`: the monotonic `Clock` and `Timer`)
+and the settle are not a core's, and the layer tests refuse a core that
+depends on either. Only a protocol's runtime awaits, and it binds no executor: time comes
+from `oer-portable-clock`, interrupt signals from `portable/`, no executor,
 `embassy-time`, `embassy-sync` or HAL dependency
 (`embassy-futures` is allowed). The firmware composition declares the tasks
 that poll the futures.
-The Wi-Fi station runtime exposes `station::Control`, the station's
-`lifecycle::Lifecycle` and its `datapath::Actor`.
-Control and the neutral network end are constructed before port installation.
-The runtime owns the nominal command, status, event and failure vocabulary of
-Control. Exhaustive conversions from core values run inside the runtime;
-Control exposes neither station nor upper-MAC core types. The Wi-Fi HIL
-binding mirrors this runtime vocabulary without depending on a core. HIL
-traffic originates at the host or peer; the device uses the network core's
-ICMP echo reply. Instrumented image collectors retain diagnostic
-observations separately from the product contract.
-Commands contain a kind and correlation, with no installation lifetime or pool
-path. The lifecycle receives the station's affine command credits at
-installation, retains each through its refusal or terminal, and restores it
-before delivering the lossless concrete callback. A duplicate in-flight kind
-has its own typed admission refusal. The lifecycle runs the station and
-arbiter cores and commands the actor in messages; the actor alone calls the
-generic data port. The chip facade `oer-chips-esp32s31-radio-ieee80211-station` assembles the S31 backend,
-arbiter, station and runtime as `station(resources, config) -> (Control,
-network end, network stopper, Runners { datapath, station })`. The station runs its EAPOL-Key data unwrap, its
-AES-CMAC EAPOL-Key MIC and its protected-management CCMP and BIP
-synchronously in its step over the engine its callbacks supply
-(`StaCallbacks::AesEngine`); the facade's is the AES accelerator,
-which the image hands to the station's `Profile`. Images select the interrupt entries, callbacks and observers, and
-spawn the two returned tasks.
-Automatic reconnect and graceful station shutdown belong to the product
-runtime. The facade configures reconnect with its own policy values; disabled
-is the facade's default. The application entry's `wifi::Config::new` gives a
-reconnect every second (`wifi::RECONNECT`), which the HIL station image
-keeps: it takes one join per boot, and the policy brings the station back
-after a lost association or a restart.
-Each `Control::connect` carries its network's profile (SSID and security);
-only an idle station takes it, and it stays for later connections, so the
-policy never connects first and reconnects with the kept profile. The
-policy becomes active when an application's connect links; one that ends
-without a link leaves the station idle and the retries to the application.
-Explicit Disconnect pauses reconnect.
-Policy requests use the lifecycle's existing affine command credits and
-normal Control events. A facade Stop disconnects once, waits for link-down,
-returns the network's transmit memory, stops the network and then retires
-the lifecycle and the actor. HIL retains command correlation and socket workload lifetime,
-without its own station policy loop or product counters.
+The Wi-Fi runtime (`oer-protocols-ieee80211-runtime`) holds
+`installation::drive`, which carries a step of the installation machine
+(`oer-protocols-ieee80211-core-installation`) out on the port. The machine
+is one sans-IO machine a port: it decides every transition of the port's
+installation for every role (start, retune, halt, restart, release),
+through the port's stop, the data plane's, the controller's tokens, the
+stopped port's cleanup, the network's stop, the retirement, the
+reinstall and the release. A step yields one thing at a time and is resumed
+with the port contract's own answer; `drive` answers each ask at once,
+passes each message and end on to its party and returns the step's rest,
+which names what comes next (a wake, with the instant of a deadline or of
+the retry time, or the next round). A controller asks from its permit
+(live: anything; spent: a restart or a release), which only the machine
+makes, one at its placement and one at each end but a release's: a request
+while another is open, a run of an installation without tokens and a
+request after a release cannot be written, and each request is closed by
+exactly one end. The machine is the one holder of the port's proofs and of
+the stop's right, so `drive` is the only caller of the port's transitions,
+by type.
 The neutral `oer-protocols-network-port::NetDevice` transfers Ethernet owners and publishes
-the link epoch; the transmit owner (`OwnedTransmit`, the runtime's `LocalTx`)
+the link epoch; the transmit owner (`OwnedTransmit`)
 writes each frame in the role's transmit buffer it goes to the radio in. The
 network core (`oer-protocols-network-core` and its runtime) is the one network:
-an instance over one role's port, with the storage and brand the image lends
+an instance over one role's port, with the storage the image lends and a brand of its own
 ([docs/network.md](network.md)). Its interface is leased by DHCP or given;
 reassociation is a new link epoch, which the core's DHCP client follows.
 Stop wakes independently of queue capacity. The HIL network vocabulary
 serializes the core's configuration without constructing a network. Neither
 the neutral device nor the configuration exposes a Wi-Fi core type. TCP has
 no implementation.
-Finite connected-task shutdown lives in `oer-portable-time` behind its non-default
-`connected-tasks` feature, without `embassy-sync`; `oer-portable-cooperate` retains only
-hardware-atom admission and its bounds.
+`oer-portable-cooperate` holds only hardware-atom admission and its bounds.
 Drivers own hardware and wait; adapters bind executors.
 
 Direct normal dependencies on external async crates follow their role,
@@ -271,41 +259,34 @@ including aliases, optional entries and target-specific entries:
 
 - `embassy-futures` is allowed except in wire, cipher, protocol cores,
   core-side policy, facts, PAC and HAL roles.
-- `embassy-sync` is development-only. Its one remaining normal edge is
-  checked against a shrinking [deviation list](repository-layout.md#known-deviations).
-  Transitive uses inside `bt-hci` do not admit direct uses.
+- `embassy-sync` and `bt-hci` have no home: no package of the workspace
+  depends on either.
 - `embassy-time` belongs to `portable/embassy/time` and the application
   entry (`oer`), which re-exports the executors' clock;
   `embassy-time-driver` belongs to `chips/family/platform/executor`.
-- `bt-hci` belongs to `oer-protocols-bluetooth-hci` and `tools/`. The HCI codec exports selected packet, command and event values,
-  without re-exporting the crate. Protocol sources never use
-  `bt_hci::controller`.
 
 The sans-IO safety and panic rules cover all crates under `protocols/` and
 `portable/`, except the unsafe homes `oer-portable-mmio`, `oer-portable-riscv`, `oer-portable-memory` and `oer-portable-waker`.
 They also cover the following Espressif crates: their ordinary dependency closures
-contain no PAC, HAL, mmio or riscv crate, and their roots forbid unsafe code.
+contain no PAC, HAL or mmio crate and not `oer-portable-riscv` (the ISA string's reader `oer-portable-riscv-isa` is portable data), and their roots forbid unsafe code.
 Build and development dependencies do not determine this membership.
-Explicit crate-root `deny` of both `clippy::disallowed_methods` and
-`clippy::disallowed_macros` marks a cleaned sans-IO crate whose local
-`clippy.toml` contains the complete catalogue in
-`tools/test/layers/sans-io-lints.toml`, the common root entries and its
-existing local entries.
+The workspace denies both `clippy::disallowed_methods` and
+`clippy::disallowed_macros` for every package; the root `clippy.toml` holds
+the whole catalogue for every product crate, and a sans-IO crate (testing
+packages aside) has no configuration of its own.
 
 | Package | Directory |
 | --- | --- |
+| `oer-chips-family-registers-analog-i2c` | `chips/family/registers/analog-i2c` |
 | `oer-chips-family-drivers-regi2c` | `chips/family/drivers/regi2c` |
 | `oer-chips-family-boot` | `chips/family/boot` |
 | `oer-chips-family-radio-coex` | `chips/family/radio/coex` |
 | `oer-chips-family-drivers-efuse` | `chips/family/drivers/efuse` |
 | `oer-chips-family-facts` | `chips/family/facts` |
 | `oer-chips-family-radio-ieee80211-policy` | `chips/family/radio/ieee80211/policy` |
-| `oer-chips-family-radio-ieee802154-engine` | `chips/family/radio/ieee802154/engine` |
-| `oer-chips-family-radio-ieee802154-values` | `chips/family/radio/ieee802154/values` |
 | `oer-chips-family-radio-modem-clock` | `chips/family/radio/modem-clock` |
 | `oer-chips-family-radio-power` | `chips/family/radio/power` |
 | `oer-chips-family-radio-phy` | `chips/family/radio/phy` |
-| `oer-chips-family-radio-bluetooth-ports` | `chips/family/radio/bluetooth/ports` |
 
 The console `oer-chips-family-drivers-usb-serial-jtag` depends transitively on mmio
 through `oer-chips-family-platform-interrupt-table`, which owns platform interrupt
@@ -334,21 +315,22 @@ The platform port names the counter owner; the executor binding requires
 strobe/VALID/LO/HI atoms, and the family driver owns settling, verification
 and the bootstrap's named `Monotonic::start_initial_latch_check` check.
 The core driver likewise owns status, confirmation, peer-stop and reset
-preparation; HAL keeps ownership, fatal election/quarantine and the final
+preparation; HAL keeps ownership, fatal election, the sealing of the
+control owners that are not released before the reset, and the final
 system-reset trigger.
 `oer-chips-esp32s31-platform-runtime` is the chip's side of an image's platform: the
 executor's binding `Esp32s31`, which images name in every executor type
-(`Executor<Esp32s31, 0>`), and the PHY transaction and Wi-Fi fault records,
+(`Executor<Esp32s31, 0>`), and the Wi-Fi fault records,
 which need both the HAL's types and the runtime's retained memory and fatal
 path. Its `platform` boundary supplies typed interrupt parts, runtime preparation,
-factory identity, entropy and timer installation. The reusable console and
-SAR/PWDET bindings keep the existing driver/handler ownership. Trace clocks
+factory identity, entropy and timer installation. The reusable console
+binding keeps the existing driver/handler ownership. Trace clocks
 and unanswered request resets bind through that same platform.
 
 The application entry is three crates. `oer` is what an image uses: the
 chip's implementation selected by a feature (`esp32s31`) that the image
 pipeline sets from the board, its re-exports and `entry!`. A chip's
-`chips/<chip>/app` implements it above the chip's compositions and facades
+`chips/<chip>/app` implements it above the chip's composition
 (boot sequence, interrupt table, executors, service tasks, peripherals and
 the Wi-Fi, AES and console API); `chips/family/app` holds what every chip's
 entry shares (boot identity, the typed channel between task groups, the IP
@@ -380,14 +362,14 @@ takes the same entry and drivers and runs its scenarios' logic on them,
 controlled at runtime by its host program, adding only the entry's features
 it needs (`console`, `observe`), explicit settings and the handlers of its
 services, which it serves through the HIL agent on the entry (`hil/agent`).
-An image on the entry depends on nothing the entry places (compositions,
-facades, platform, interrupt table) besides it; `oer-tools-test-layers`
+An image on the entry depends on nothing the entry places (the composition,
+platform, interrupt table) besides it; `oer-tools-test-layers`
 checks these direct dependencies. Every HIL image is an image on the entry;
 `oer-tools-test-layers` checks that each depends on it. Probes select their
 entries, priorities and task spawning through the compositions directly.
 These crates are outside the sans-IO layer. `oer-chips-family-drivers-watchdog` is
 also a platform owner: it owns hardware reset arming and the affine
-system-deadline lease. `oer-portable-time::deadline` contains only the deadline policy,
+system-deadline lease. Its `policy` contains only the deadline's policy,
 taking time observations and returning typed completion errors; it owns no
 hardware or reset callback. The sans-IO rules forbid unsafe
 code, runtime panic paths and dependencies on fatal, reset, retained-record,
@@ -396,6 +378,47 @@ image or HAL owner decides when to reset ([unsafe boundaries](unsafe.md)).
 
 Code whose value is recovered knowledge or a pure algorithm is kept when it
 moves; ownership, orchestration and wiring are rebuilt.
+
+### A sequence or a machine
+
+Every operation has a state, and the two forms differ in where it lives:
+in a sequence it is the place in the text and the frame's locals, in a
+machine it is a value somebody holds. The form is chosen by who decides
+the next step.
+
+- **Our code decides.** It commands, and the other side answers only
+  what it was asked, within a bound: a register, a bus command, a
+  bounded poll. The operation is a sequence, a plain function, or an
+  `async fn` where a wait leaves its level. Its order is the order of
+  its lines, and a `match` stands only where the operation really
+  chooses. The PHY's procedures, the clocks, the analog bus and the
+  bootstrap are of this kind.
+- **The other side decides.** An input comes that was not asked for, in
+  an order we do not choose, a wrong one included: the air, a peer, the
+  host, hardware that speaks when it chooses (a receive ring that
+  fills, a transmission's status, a fault's interrupt). The state is a
+  value: an enum that has an answer for every input in every variant.
+  Where a `match` names each pair, the build checks that none is
+  missing; a wildcard arm over the state or the input gives that check
+  away. The sans-IO cores are of this kind, and a state a standard
+  names keeps that name.
+
+A place in a sequence is a value all the same where it has to exist
+outside the stack that runs it: it outlives a reset or a sleep, another
+party reads it, another task continues it, or there is one for each of
+many peers (a station's entry). Hardware is on both sides of the line:
+programmed, it is the first kind; as a source of events, the second,
+where its handler latches and the level's task holds the state.
+
+The cut is IEC 61508-7's two techniques: structured programming
+(C.2.7 in the 2000 edition: sequences, iterations and selection, so
+that a program can be analysed without running it) for what the program
+orders itself, and a finite state machine (B.2.3.2: an action for every
+input in every state, checked for completeness) for what the outside
+orders. A machine that only replays a fixed order (a step enum or a
+counter with an interpreter that carries its actions out) is a sequence
+written twice: the PHY's machines that remain are of this kind and are
+debt to remove, never a precedent to repeat.
 
 ## Execution
 
@@ -408,16 +431,38 @@ the image's parts for it through the image's SRAM mailbox
 (`secondary_entry!`); the hart then makes its own interrupt context and may
 run its own executor.
 
+A task reads the image's monotonic time and waits on it through the ports of
+`oer-portable-clock`, which its owner or caller gives it: the executor's
+clock in an image, virtual time in a host test. A package that must not wait
+(a protocol core, a codec) depends on neither those ports nor the settle; it
+takes time as values.
+
 P*n* names level *n* of the 8 the CLIC offers. Each context's level, and each
-entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
+entry's line and hart, come from `[interrupt-layout]` in the chip's facts;
+the application's grid is `app_wake` P1, `radio_executor` P2, `keeper` P3,
+`radio` P4 and `profile` P5. In the built tree the application entry's table
+has entries at P1 only; P2 to P5 are levels of the grid with no entry of the
+entry's. A probe image declares its own contexts and entries (the pair's
+probes have their radio's level task at P2 and its timer's handler at P4).
+
+A level is given by a deadline: the levels stand in the order of the time
+from an event to the end of what must be done about it. One activity enters
+another's work only for a reason said in numbers, its deadline against the
+other's longest run; without that reason two activities share a level, and
+what has no such deadline lies on the application's level. Two activities
+that share a level between the handlers and the application are one task:
+it serves them in an order written in it and holds the level's state by
+`&mut`. At most one of them waits in the middle of its work; the others run
+to their end at each entry.
 
 | Context | Runs | Rule |
 | --- | --- | --- |
-| P3, boot hart | radio interrupt handlers and each radio's composed `FROM_CPU` doorbell; the IEEE 802.15.4 engine (192 µs turnaround) | Wi-Fi and BLE handlers only latch status and post events |
-| P2, boot hart, TIMG0 T0 CPU line 16 | SAR/PWDET conversion steps in `Exempt(ExecutorLevel)` | one bounded step per event; below FROM_CPU2 CPU line 17 |
-| P2, boot hart | one radio executor on `FROM_CPU2`, CPU line 17: BLE lower link layer, the radio-system actor, including PHY calibration and tracking | cooperative admission between hardware atoms; long waits use timers |
-| P1 / thread, boot hart | role bodies, network stack, application; the Wi-Fi datapath actor and the station lifecycle, two tasks on one executor | the actor and the lifecycle never preempt each other and share no lock: they talk only in single-producer queues of that executor. One signal wakes the actor (`ACTOR_SIGNAL`: its own task, and hart 1's network task through `FromPeerHart`), and one the access point's runner (`ACCESS_POINT_SIGNAL`, likewise); nothing on hart 1 wakes the lifecycle. The actor alone touches the data port; each turn reads the clock once and serves bounded units, and it wakes itself only when a budget ran out with work left |
-| hart 1, images that declare it | the image's hart-1 main on its own PSRAM task stack, with its SRAM interrupt stack and the common exception path installed; its own router and an interrupt-mode executor on `FROM_CPU1` (hart 1's line 16, P2) with its tasks, and that executor's SYSTIMER alarm on hart 1's line 17 (P3): in boot-smoke the exchange's server, the AES engine and the liveness responder, on alarm 1. The entry's task group (`oer`, `group`) runs a thread-mode executor on `FROM_CPU1` instead (hart 1's lines 40 and 41, P1) with the group's networks and the image's future, on alarm 2, beside the boot hart's radio and station | its sources route only to hart 1's bank; it reaches the boot hart's tasks only by raising their executor's signal (`FromPeerHart`); its timers come through an alarm grant, and the boot hart's writer executor programs its comparator; no `critical-section` and no SYSTIMER register write on hart 1 but its own alarm's acknowledgement |
+| P5 (`profile`) | no entry in a built image | above every other level, so that what samples there sees what it interrupts |
+| P4 (`radio`), boot hart | no entry of the application entry's; a probe's hardware handler above its level task (the pair's TIMG0 T0 alarm, line 18) | a source's interrupt handler shares no state: it reads and acknowledges its hardware, latches what it read and pends; the machine it feeds has one entry, its level's task |
+| P3 (`keeper`), boot hart | a level task, in an image whose table declares one: the level's one task, on a line of its own | its entry strict up to its poll; no entry with a source on its level and hart |
+| P2 (`radio_executor`), boot hart | no entry of the application entry's; a probe's level task (the pair's radio task, line 17, waiting on TIMG0 T0) | an executor: cooperative admission between hardware atoms, long waits on timers; a level task: one task, which gives the CPU up only by waiting on its event or its timer |
+| P1 / thread, boot hart | the application executor's wake (line 40) and alarm (line 41), and the console (line 42, `console`): the library's service tasks and the application | tasks of one executor never preempt each other and share no lock: they talk only in single-producer queues of that executor |
+| hart 1, images that declare it | the image's hart-1 main on its own PSRAM task stack, with its SRAM interrupt stack and the common exception path installed; its own router and an interrupt-mode executor on `FROM_CPU1` (hart 1's line 16, P2) with its tasks, and that executor's SYSTIMER alarm on hart 1's line 17 (P3): in boot-smoke the exchange's server, the AES engine and the liveness responder, on alarm 1. The entry's task group (`oer`, `group`) runs a thread-mode executor on `FROM_CPU1` instead (hart 1's lines 40 and 41, P1) with the group's networks and the image's future, on alarm 2 | its sources route only to hart 1's bank; it reaches the boot hart's tasks only by raising their executor's signal (`FromPeerHart`); its timers come through an alarm grant, and the boot hart's writer executor programs its comparator; no `critical-section` and no SYSTIMER register write on hart 1 but its own alarm's acknowledgement |
 
 - `oer-portable-memory::ExecutionContext` owns the unsafe memory-exclusion contract.
   `Entered<X>` is non-transferable, checks entry and rechecks each
@@ -430,6 +475,72 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   or waker. Each executor mode and software line has its own typed list.
 - An interrupt handler never shares a lock with a task and reaches tasks
   through static typed signals, never through an executor's waker.
+- A source's interrupt handler shares no state with anything: it reads and
+  acknowledges its hardware, latches what it read and pends. A machine has
+  one entry, its level's task, however many sources feed it.
+- A software wake from the same hart is the CLIC's pend of the woken line
+  (a level's task); a wake from another hart is a `FROM_CPU` source, the one
+  mechanism shown to cross harts. Software lines, levels and timers are
+  counted against every radio and both harts. On a chip without a CLIC
+  there is one hart and `FROM_CPU` plays both parts; which mechanism backs
+  a level's software entry is behind the chip's controller. The executors'
+  wakes are `FROM_CPU` sources on either hart.
+- The pend of a level task's line is a store of the line's pending byte
+  through its hart's pending bytes (on the S31 the CLIC's `IP` bytes, a
+  shared part each hart reaches as its own), which takes the proof that the
+  code runs on that hart, `oer_portable_riscv::OnHart<H>`: zero-sized,
+  neither `Send` nor `Sync`, made only where the hart is known by
+  construction. A hart's start takes it once, by reading `mhartid`
+  (`OnHart::check`, through the runtime's `Hart<H>::on_hart`), and an
+  entry's vector gives it to its handler through the witness of the call
+  (`Here<'_, E>`, the build checking the entry's hart), the one `unsafe`
+  promise (`OnHart::assume`). A level task's pend (`Pend`) names its two
+  raisers, an entry above it (a handler whose raise its witness proves, or
+  a level task that raises from its task) and a task of an executor below
+  it, on its hart, checked at build, and fixes its line;
+  a read of a pending byte (an observer's, the fatal path's) takes no
+  proof.
+- A level between the handlers and the application runs one task: an entry
+  of the image's table (`oer-chips-family-platform-interrupt-table`) of
+  class `LevelTask` whose part lists no source, with the token, cell and
+  binding every entry has and a handler `fn(&mut Part)` that runs the task
+  to its end on each entry. Its line is a software line of its own that its
+  raisers pend; `Router::bind` places the part, binds the line
+  hardware-vectored and positive-edge (the trigger follows from the class: a
+  routed line is level-triggered), its pending bit cleared before its
+  enable, routes nothing and returns its `Bound` proof. The image exports
+  the task in a table of its own, `__OER_LEVEL_TASK_TABLE` (line, level,
+  hart, handler), with no source and no class, and never in the source
+  table. At compile time: a task's part lists no source and every other
+  entry's lists one; one task a level and hart, never on an executor's
+  level, and no entry with a source on its level of its hart. Hardware
+  reaches a level's task only through a handler above it, which pends it.
+  The image checks read both tables: a task's entry is strict up to its
+  poll, as an executor's is, and its level is one level of its hart's
+  interrupt stack bound.
+- A level's task of the `Task` form (`TaskPart => Host, …, Task`) is one
+  `async fn` in a static place of its host (`oer-chips-family-platform-executor`'s
+  `level`): the router binds its line disabled and gives its control
+  (enable, disable, clear) once to the one holder of its `LevelLine`, which
+  stays in its owner's place; a start takes the proof of rest (the line
+  enabled and pended), the end gives the output with the proof of the end,
+  and the retirement takes that proof (the line disabled, its pending byte
+  cleared, the place empty) and gives the proof of rest again.
+  The entry polls the future under its poll boundary with the level waker
+  (the binding's one vtable, its data the address of the place's pend
+  slot); its code beyond the poll is task code, which may lie
+  in PSRAM, its hot path in SRAM by `#[hot]`. Its timer is a hardware timer
+  of its own whose handler, a `Hardware` entry above it, pends its line;
+  a wait records its deadline and the task's driver arms the alarm.
+- A level's task between the handlers and the application (a `LevelTask`
+  entry, or an interrupt-mode executor's task) talks to its owner alone.
+  The owner runs on the application's level (in the pair's probes, an
+  object whose methods the HIL console calls): it commands the level's
+  task through its private hand-over (`portable/memory`'s `Exchange`, one
+  command in work and its one result) and answers. The
+  level's task wakes its owner below it; the owner starts a command by the
+  level's wake on the same hart. The hand-over's ends are split once at the
+  image's composition and named nowhere else.
 - Each hart has its own local interrupt controller (the S31 CLIC is
   context-relative) and one router. The root pairs each hart's CLIC parts,
   which the PAC claims once per hart, with that hart's route bank in one
@@ -437,7 +548,10 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   hart, `SecondaryHandoff::adopt` for a secondary hart) makes it a
   controller, on that hart (a runtime hart check), and the controller and
   its router stay there (`!Send`). The router names its hart in its type
-  (`Router<C, H>`): a binding of another hart's entry fails to compile. Each hart sets its own CLIC's level bits.
+  (`Router<C, H, T>`, with its table `T`): a binding of another hart's or
+  another table's entry fails to compile, and so does a table whose entry
+  lies outside the controller; the router asks its table nothing at run
+  time. Each hart sets its own CLIC's level bits.
   A hart's interrupt enable consumes its `PreAdmission<H>` and returns its
   router with `Hart<H>`.
 - Each executor starts with a borrowed affine `Hart<H>`; its interrupt entry
@@ -496,8 +610,9 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   posts a beat that the responder task on the other hart echoes within the
   stated deadline; an echo the supervisor does not take before the deadline
   (its timer read after the take) ends supervision with a typed `Overdue`
-  and quarantines the seat, and the image records `LivenessOverdue` and
-  resets. Every `peer` request carries its deadline from its post: the
+  and the supervisor's client answers that `Overdue` from then on (every
+  later round reports the same overdue beat), and the image records
+  `LivenessOverdue` and resets. Every `peer` request carries its deadline from its post: the
   client keeps it across cancelled waits and never returns a late answer.
   The supervisor also watches every request of its executor's clients:
   each channel holds a seat of the supervisor's static obligation table,
@@ -511,15 +626,43 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   supervisor's own executor stops nothing supervises, and the RTC watchdog
   that executor feeds is the only bound. Period and deadline are stated
   configuration.
-- Drivers never block or spin. A named settle of a known length up to 20 µs
-  may busy-wait and counts against its context's step bound; a wait of
-  unknown length is a timer-woken step with a deadline.
+- Driver code never blocks: a wait leaves its level through the level's
+  timer, or yields to its executor. What is spun is bounded and named: a
+  settle of up to 20 µs, which counts against its context's step bound, and
+  a poll whose count and period are named. Every stretch that holds a level
+  off (a run between two waits, a stretch at a raised interrupt threshold or
+  with interrupts masked) has a declared longest length, said at its site
+  and counted against the deadline of each live source of each level it
+  holds off: a stretch that holds the proof that a source is off is not
+  counted against that source's deadline. A task that runs a stretch at a
+  raised threshold takes a higher level for that stretch, by that level's
+  kind of reason, the stretch's deadline against the longest run of each
+  level it holds off: it raises to the lowest level the reason names, and
+  its body is a plain function, so it holds no wait.
+  No task raises its threshold today. In the pair's probes the threshold is
+  written by an interrupt's exit, which gives back the interrupted
+  context's own, and by the panic and fatal paths, which raise it to the
+  maximum and do not return. The critical section's implementation raises
+  it to the maximum too, but no code of the tree enters a section, and the
+  image check's `critical-section.txt` finds no caller linked in those
+  images. `mstatus.MIE` is cleared by the vectors, by the thread-mode
+  executor's check before it waits for an interrupt, by the painting of the
+  interrupt stack at boot, before interrupts are enabled, and by the panic
+  and fatal paths (`interrupt-masks.txt`).
   The AES driver waits for each Typical block synchronously on its `STATE`
   flag within such a settle, sourced from the measured block time; a block
   still working at its end is a typed timeout.
-  PHY short busy-wait settles count `mcycle` through `oer-portable-riscv`, at the stable CPU
-  frequency the clock owner adopts from its register state during runtime
-  handover. They require neither a ROM delay nor ROM clock calibration.
+  Every such settle is `oer_portable_settle::settle`, counted in cycles of a
+  `SettleCounter`. On the chip that counter is the HAL's `CycleCounter`: the
+  runtime handover adopts the CPU rate from the clock registers as a value
+  (a clock of no known rate or a fractional divider is the adoption's
+  typed failure, `UnsupportedCpuClock`, which stops the boot), and the counter made
+  from it samples `mcycle` and rounds each limit up to whole cycles. Each
+  driver takes a copy where it takes its clock (the AES engine, entropy, the
+  MAC stop, the TX abort, the receive ring's doorbell, the PHY beside its
+  timer). The counter holds the rate the image runs at; a lower rate would
+  make a settle longer than its limit, never shorter. No settle needs a ROM
+  delay or ROM clock calibration.
 - PHY's shared transport and RX-gain drivers check CPU admission between
   complete hardware atoms. The contracts are a 50 µs atom and a 1 ms poll
   without a ready peer; admission stops at 900 µs to reserve the next atom
@@ -539,32 +682,35 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   the router's `Silent` proof instead. A part of several sources (a radio's
   interrupt banks and its doorbell) routes them all to its one line, and its
   handler learns which fired from the peripherals' status. A part is bound
-  once and its handler holds it for the image's life: a task asks the
-  handler for each bank transition, and the CPU route never changes.
-  IEEE 802.15.4 prepares its IRQ owner before binding: while task code still
-  owns both sides, it masks delivery, issues STOP and both timer stops and
-  discards all fourteen stale event lanes without sampling. No pre-bind event
-  can be serviced. The bindable IRQ owner is returned only after this step;
-  bound activation then publishes the same ten runtime events as later
-  sessions through the task owner alone. No task accesses the handler cell.
-  Polling retains `Silent` after the same pre-bind discard.
-  Binding returns a recoverable input refusal before placement. A failed
-  admitted placement, handler installation or controller write returns a named
-  fault with source observations, retaining its token and part in quarantine.
+  once and its handler holds it for the image's life, and the CPU route
+  never changes. A bank whose enable word is a part of its own (TIMG0's
+  program, the Wi-Fi MAC's enable) leaves that word with its driver, which
+  enables the bank's events with the proof of their part.
+  A binding is refused for nothing of the table's: an entry's membership,
+  class, handler and cell are its table's by type, and the controller's
+  writes name only its own line and sources, by an entry's number at compile
+  time. A failed placement or handler installation returns a named fault
+  with source observations; its token and part stay in `Quarantined` and are
+  not released before the reset.
   The image records/resets through the existing retained slot, without
   publishing `Bound`, releasing owners or rolling back an unconfirmed write.
   Fault capture stores numeric reasons without reading cached text. Next-boot
   thread reporting decodes their names. The boot-zeroed claim preserves the
   current boot's first fault while allowing it to replace an unconsumed record
-  from an older boot. Console and Wi-Fi input bind refusals terminate as image
-  configuration faults through this same path.
+  from an older boot. Console and Wi-Fi binding faults terminate through this
+  same path.
   The table fails to compile when two entries share a line, or two entries or
   one part list a source twice, and a binding when its entry lies outside
   the chip's interrupt controller.
 - `chips/family/platform/interrupt-table` (`oer-chips-family-platform-interrupt-table`) owns
   the Espressif interrupt matrix contract, vector ABI and platform-runtime
-  symbol names. Architectural CLIC line values live in `oer-portable-riscv::clic`;
-  chip facts select line geometry and MNLBITS. Signal task cells, atomic
+  symbol names. Its controller contract binds a line at a level, disables
+  it and checks it against the table, naming no trigger, enable or
+  vectoring: those are the chip's, written in its HAL by the register
+  model's values, and a line's observation is its register's word, carried
+  into a record unread. `oer-portable-riscv::clic` holds the CSR numbers and
+  the arithmetic of a line's control byte; chip facts select line geometry
+  and MNLBITS. Signal task cells, atomic
   facts and intrusive lists live in `oer-portable-memory::signal`. Chip crates and
   firmware use interrupt-table directly; portable support and protocol cores
   do not depend on it.
@@ -583,7 +729,7 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   The declaration checks the executor's software source, the same-level
   raiser's class, the directions and the common hart, or for a peer-hart
   raiser a different one.
-  Doorbell construction, Wi-Fi activation and BLE gate exchange check that
+  Doorbell construction and Wi-Fi activation check that
   the request handler is above the requesting executor on the same hart;
   the driver also checks the doorbell against the bound handler. These are
   const checks over the table's entries, with no separate level-order proof
@@ -640,7 +786,7 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   Compiler `panic_const_async_fn_resumed` sites have a separate row outside
   the budgets and target of 0, based on the executor's runtime `DONE` check
   (not a type guarantee) and `.await` never polling a completed child again.
-- The boot-smoke, radio-root and wifi-station images write diagnostic
+- The boot-smoke image writes diagnostic
   bytes directly, without `core::fmt` writer or argument dispatch. Host and
   test renderers may format values.
   Panic capture keeps static messages through `PanicMessage::as_str()`;
@@ -664,11 +810,12 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   the jump and that the entry installs its own stack pointer first. There is no
   baseline of accepted holes, and an observed depth above a bound fails the run.
   The frame/move limit (4 KiB) is a reporting threshold: larger frames and
-  moves produce messages without failing the build. Stack guards are reported,
+  moves produce messages without failing the build. A stack guard is the
+  image's choice, placed unless the image declines it; it is reported,
   never a gate: frame coverage, unknown guard-window frames and guard storage
-  cannot fail build, run or analysis. The IRQ bound plus margin must fit the
-  contract maximum excluding guard bytes; a physical guard is omitted when it
-  does not fit beside that bound and margin. Proven task, interrupt
+  cannot fail build, run or analysis. An interrupt stack is sized from its
+  proven bound plus the image's margin, or from the size an image without
+  the proof declares; the SRAM it is placed in limits it. Proven task, interrupt
   and bootstrap stack bounds, unresolved-path restrictions and placement
   remain gates. Code and stacks run from PSRAM after
   the staged bootstrap. Details: [memory and stacks](memory.md).
@@ -679,35 +826,91 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
   token or lease beyond it, an actor across tasks. A handle shared over a
   mutex is not ownership. A read-only capability without side effects may be
   `Copy`.
+- A level of hardware that is set up and taken down is a guard: a value
+  made before the level's first write, borrowing its parent level and the
+  part it uses, whose destructor is the level's stop. The level is up
+  exactly while its guard lives; leaving a scope by any way, an error, its
+  end or a future let go, takes the levels down in the reverse of their
+  set-up, so no failure path is written. The destructor's stop does not
+  wait (writes and their bounded settles); an end that waits or answers is
+  an awaited call beside it, and the destructor stays the last resort.
+  What its writes observed is a diagnostic record. A guard is never
+  forgotten, and a state that alternates inside a level is a state of
+  that level, not a guard of its own ([A level is a guard](../CLAUDE.md)).
+- A machine, a state whose operations have an order (a driver, a role,
+  the PHY), is made, lives and is taken down on one task, and its order
+  is types there. Its handle, proofs and views stay on that task; across
+  a task, a level or a hart only data go (a command, an answer, a
+  buffer's handle, a part at rest before its machine is made or after it
+  is taken down), through a hand-over that holds what is in flight. An
+  operation on hardware is awaited to its end by the task that owns its
+  machine, and an abort reaches it as an input it reads; the boundary's
+  kind chooses the hand-over's primitive at the composition, not the
+  owner's code ([A machine stays on its task](../CLAUDE.md)).
 - Who controls a state decides its form: the caller's own state is a
   typestate or token; the world's (air, hardware, peers, time) a typed
   refusal or outcome. A `Busy` the caller's own state explains is a design
   defect.
+- A state is a sum: an enum whose variant holds exactly what exists in
+  it, no flag or slot beside it. A core is joined to its pump by a step
+  that yields one thing at a time and is resumed with its answer: what
+  answers at once (a call of the port) is asked inside the step, and only
+  what comes later (another task, the next turn, a deadline) is an input.
+  Neither side keeps a ticket, a flag "asked" or a slot for an answer; the
+  pump is a loop of one `match` with no field. A request's order is the
+  caller's type, a permit the request takes and its end returns, so a core
+  has no refusal for "not now, you already asked". Clippy's
+  `struct_excessive_bools` and `fn_params_excessive_bools` are errors
+  with no `allow` or `expect`; the layer tests list what no lint sees
+  (`HIDDEN_FLAGS`, `HIDDEN_BOOL_PARAMETERS`, `OPTION_SLOTS`).
+- A hardware block serves a core in one of two forms, chosen by the
+  operation, not by the block. **An operation that answers within
+  the step** (its result is a function of what it was given, and its
+  wait is a named settle of the execution rule: an AES block on the
+  S31's Typical accelerator) is a capability: a trait in
+  `portable/`, the core generic over it, the block's driver held in
+  its place by the task that runs the cores and lent by `&mut` to
+  the one step that needs it. A keyed run is a borrowed view whose
+  drop takes the block down, so nothing of a key outlives the call.
+  **An operation that answers later** (a DMA run ended by an
+  interrupt, a multiplication on an elliptic curve, a software
+  computation longer than a step may hold its task) is a request the
+  step yields and a completion that enters a later step: "awaiting
+  it" is a variant of the core's state, its order a permit, its
+  operands named by their place. A long software computation is cut
+  into bounded pieces behind the same request, so a core cannot tell
+  what served it. A core never owns a block's driver and never names
+  an implementation; a block's refusal is a handled error of the
+  operation, with no software fallback. A user in another context is
+  not lent the block: it has an engine of its own, or asks the owner
+  through its hand-over. A core that holds an engine (the station's
+  callbacks) or names one (the access point's software AES) is debt
+  to remove, never a precedent to repeat.
 - A guarantee is written down only with what enforces it: a type with a
   compile-fail test, or a stated run-time check. A type-level mechanism names
   the bug it prevents.
-- DMA-reachable storage is permanent and is released only after a proof that
-  DMA stopped; otherwise it is quarantined until reset.
+- DMA-reachable storage is permanent. A buffer lent to the hardware gives no
+  bytes until its release proof, which the HAL atom that observed the
+  hardware's end makes; the proof gives the handle back, and no path leaves a
+  buffer out of its pool. The single-frame transmit storage does not have
+  this form yet: a lease the hardware may still read is leaked when its
+  owner is let go.
 - A hardware-impossible fault needs the bounded `SOURCE:` proof below.
   A type named `Fault` does not establish impossibility. API length, range
   and ownership refusals are typed errors. An image or HAL owner may choose
   a terminal decision after a handled error without relabelling it impossible.
-  Unconfirmed hardware/DMA owners stay quarantined through record/reset;
-  watchdog expiry is not an explicit fault transition.
+  A fault no stop can take down (a CPU exception, an invalid hart, a
+  peripheral whose own reset a stand run refuted) ends in a named fault and
+  `fatal::reset_recording`, its owners not released before the reset. That
+  is the terminal sequence, not a state an owner is left in. What its owner
+  can take down is stopped, three owners excepted today: a refused
+  binding's token and part, a peer's client after a late answer, and the
+  single-frame transmit lease. Watchdog expiry is not an explicit fault
+  transition.
 - Packet pools accept `oer-portable-memory::FrameLen<CAP>` at publication and prefix
   access. Runtime construction validates input; constants are checked at
-  monomorphization. A refused consuming range operation returns the original
-  lease, and refused index/state claims lend no bytes. Only affine leases
+  monomorphization. Refused index/state claims lend no bytes. Only affine leases
   publish or release their current slot.
-- Dropping a by-value request responder without answering permanently
-  quarantines its seat. The client receives `RequestError::Unanswered` once,
-  without a new poster. `RequestQuarantine` retains dependent owners without
-  running their destructors. Images report this software lifecycle terminal
-  through platform-runtime's shared `panic::reset_request` helper. Its retained
-  words preserve the request kind/site, doorbell slot index, caller epoch
-  when held, and wrapping per-slot post sequence. Each typed radio
-  operation has a distinct kind; successful join answers update the cell's
-  epoch. This diagnostic describes software lifecycle, not a hardware fault.
 - A fatal path never takes over a block another owner holds: it attempts
   record/reset, subject to the limits below. Its stop of the
   other hart (`StopTheWorld`: its hart masked, the other hart confirmed
@@ -719,7 +922,7 @@ entry's line and hart, come from `[interrupt-layout]` in the chip's facts.
 
 ## Operation results
 
-Five kinds of thing come out of an operation. They are categories of meaning,
+Six kinds of thing come out of an operation. They are categories of meaning,
 not a mapping onto `Ok` and `Err`:
 
 | Kind | Answers | With correct code and hardware | Form |
@@ -729,6 +932,7 @@ not a mapping onto `Ok` and `Err`:
 | Outcome | how an accepted operation ended | yes | a typed end stating only what is known |
 | Refusal | why an operation was not accepted | yes | `Err` with its owners back and what comes next |
 | Fault | a contract or the hardware model broke | no | a named fault with its observations, for its owner |
+| Indication | that a peripheral needs its owner's stop | no | one latched fact with no payload, for the core that owns the peripheral's life; never a return value |
 
 An `Err` may carry a failed outcome or a fault on its way to its owner, and an
 operation may return the state it reached beside its result. A status may keep
@@ -755,7 +959,9 @@ For each case, take the first of these that fits:
 5. It is the world's and final for this input: refuse, owners back.
 6. An accepted operation ended: an outcome. An unknown end says unknown, with
    its named cause and known observations.
-7. Anything else: a fault, at the level that holds the owners.
+7. The hardware did what its model excludes, and the owner of the
+   peripheral can take it down: an indication, answered by the stop.
+8. Anything else: a fault, at the level that holds the owners.
 
 **Temporary unavailability** has three shapes, in order of preference:
 
@@ -863,30 +1069,20 @@ The terminal policy is:
 
 - A reachable handled error may end in an owner-selected record/reset when
   safe continuation is not established. It uses neither `panic!` nor an
-  impossibility label. Quarantine and the PHY Drop obligations still apply.
+  impossibility label.
 - A debugger does not change product record/reset policy. Stopping after
   recording requires an explicitly selected debug/probe mode and a checked
   watchdog policy; a spin alone proves no watchdog freeze.
 - Retained diagnostics use best-effort LP RAM alongside raw, per-hart reset
   causes. There is no guarantee after power loss. A valid old record need
   not explain the most recent brownout, watchdog or debugger reset.
-- The Wi-Fi station's terminal exits are the lifecycle's ends other than a
-  stop or a restart: `StartRefused` (the first start, with its cause),
-  `StopUnconfirmed`, `RetuneUnconfirmed`, `Faulted` (the actor ended on the
-  port's named fault or its own broken contract, owners kept) and
-  `Contract` (an owner the lifecycle did not send), plus a failed
-  reinstall. The image records each with its typed cause path and resets;
-  air input never ends the actor. A refused start (`Unavailable`) and a
-  confirmed stop whose radio release failed (`ReleaseFailed`) reset
-  nothing: `Station::connect` and `Station::stop` answer their typed
-  causes, and a leave the release posted is never posted again. A first
-  fault that leaves every owner in its place is no terminal exit: the port
-  takes it back (`DataPort::recover_for_stop`) and from then on admits and
-  publishes nothing new, however late the stop comes, while what is out comes
-  home. The radio stops, the port reinstalls and the station restarts, with
-  the cause in its restart status. A
-  second fault of one installation, or one that holds an owner no stop can
-  return, stays a terminal exit.
+- An anomaly of the Wi-Fi hardware is no terminal exit and no return
+  value: the port raises one indication with no payload, "the port needs a
+  stop" (`Facts::needs_stop`), and the installation machine answers it with
+  the stop it has. A start or a retune in progress is given up and its
+  request ends; a running radio's run is interrupted, its data stops and
+  then the radio. A stop always ends in `Stopped`; the port keeps no
+  fault.
 - Repeated boot failure requires a record and explicit reset with the
   watchdog preserved. An implicit watchdog expiry, diagnostic idle mode or
   a retained "three failures" counter does not implement this policy.
@@ -932,13 +1128,11 @@ The current mechanisms have narrower guarantees than the policy:
   Commit publishes its completion marker last. A fresh boot may overwrite
   stale, unconsumed bytes with its first terminal record.
 - Peek does not clear. Each reporter clears only after its complete output
-  succeeds. Ordinary panic renderers acknowledge the exact snapshot; HIL's
-  platform panic and postmortem remain until the complete boot-evidence frame
-  and CRLF reach the transport. A refused output retains the record.
-- Payloads preserve panic text, Wi-Fi RAW, IEEE 802.15.4 entry observations and completed service prefix, HIL
-  failure records and postmortem data, the S31 exception observations, and RX-chain observations.
-  PHY retains operation/epoch, SAR RAW/ST, queue lengths, invalid delay and
-  numeric foreign-reunion identities. None of these values grants ownership.
+  succeeds. Ordinary panic renderers acknowledge the exact snapshot. The HIL
+  console serves what the boot read before that. A refused output retains the record.
+- Payloads preserve panic text, Wi-Fi RAW, HIL
+  failure records, the S31 exception observations, and RX-chain observations.
+  PHY retains operation and epoch. None of these values grants ownership.
   Every S31 image on the staged runtime, the SDK's included, binds one
   exception hook (`oer-chips-esp32s31-platform-runtime::exception`). It repeats none of the
   frame's registers: after the stop it samples the trapping hart's pending
@@ -966,8 +1160,7 @@ The current mechanisms have narrower guarantees than the policy:
   watchdog's `ResetRtc`, super watchdog, brownout or power loss. Checksums
   validate stored words, not power-fail atomicity. Every staged image reports
   per-hart raw reset causes through the chip composition at boot, beside the
-  retained diagnostics; output is best effort. Isolated facts probes use their
-  own session diagnostic channel. Bootstrap reporting remains separate.
+  retained diagnostics; output is best effort. Bootstrap reporting remains separate.
 
 [`terminal-sites.toml`](../tools/test/layers/terminal-sites.toml) and its
 [source check](../tools/test/layers/tests/terminal_sites.rs) inventory the
@@ -978,8 +1171,9 @@ defines the scan's scope and limits.
 ## Hardware
 
 - **One root at reset.** The S31 workspace contains no esp-* platform
-  crates or bridges. Host `espflash` and its transitive image-format parser
-  serve image encoding and the stand. The reset root claims the chip once
+  crates or bridges. Host `espflash` and its two transitive dependencies,
+  `esp-idf-part` (the image format) and `esp-metadata-generated` (its chip
+  metadata), serve image encoding and the stand. The reset root claims the chip once
   through the PAC's single `take()`. The HAL's `Root::take` returns that
   unique owner; `Root::into_bootstrap` and `Root::into_runtime` split its
   partitions for each image's phase. Only these owned partitions grant
@@ -1012,7 +1206,7 @@ defines the scan's scope and limits.
   image's executor binding names, and architectural CSR access and waits
   from `oer-portable-riscv`.
   Embassy futures, network and time utilities follow the external-crate
-  homes above; remaining direct `embassy-sync` uses are listed deviations.
+  homes above.
   Tasks run on the static executor (`chips/family/platform/executor`), in static
   slots, polled by direct calls, with one waker vtable, the binding's, whose
   data names the executor and task.
@@ -1034,8 +1228,9 @@ defines the scan's scope and limits.
   into its generated entry during boot, before any executor
   ([secondary launch](../chips/esp32s31/facts/README.md#secondary-hart-launch-and-containment)).
   An architectural ID outside this list is `InvalidHart { raw }`, never a
-  different hart. The fatal path records the full raw ID, quarantines free
-  control owners and requests reset; it never takes a lent or held owner.
+  different hart. The fatal path records the full raw ID, seals the free
+  control owners, which are not released before the reset, and requests
+  reset; it never takes a lent or held owner.
   The next boot reports the retained fault before clearing it; console
   refusal retains the record.
   The runtime's `Hart<H>` execution token and `PreAdmission<H>` stack-install
@@ -1060,7 +1255,7 @@ defines the scan's scope and limits.
   and index), RAM regions and the memory the hardware reads and writes (DMA
   descriptors, the RX control prefix, TX descriptor words, BLE exchange
   memory), all in `chips/<chip>/registers/`: `types/`, `layouts/` and
-  `chip.toml`, with sources in `evidence/` and the schema-6 ownership policy
+  `chip.toml`, with sources in `evidence/` and the schema-7 ownership policy
   in `policy.toml` ([hardware memory](hardware-memory.md)). A bit is
   described, opaque (a use observed, meaning unknown), reserved or absent;
   only described and opaque bits are fields, each of one access class.
@@ -1084,24 +1279,34 @@ defines the scan's scope and limits.
   ([PAC](../chips/esp32s31/pac/README.md),
   [the thin PAC](../tools/registers/model/README.md#the-thin-pac)).
 - **Radio access.** The HAL root returns one `RadioHardware` by value.
-  Its split gives the radio system the shared `RadioDomain` and each
+  Its split gives the PHY's owner the shared `RadioDomain` and each
   protocol its partition. The Wi-Fi driver owns its `RadioAccess` through
   the runtime epoch and lends it with `&mut`. There is no shared register
   arena or dynamic borrow guard.
 
-The family `oer-chips-family-radio-power` executes common radio power prerequisites,
-semantic power checks, ordered cold-baseline restoration and platform clock
-reference transitions over HAL register ports. HAL keeps the clock-word claim,
-register atoms, the permanent PSRAM MPLL owner and PHY custody. S31 modem clock
+No owner of common power exists. Wi-Fi's power-up is its own three things
+(its power gate, its low-power clock selected and deselected to its reset
+values at its power-down, its block's reset); every field the radio's
+modules share is written only by the modem clock accounting, at its first
+hold and its last release, the modem's bus clock, ICG code and maps being its
+edge of "any holder". A take-down writes known values and keeps nothing a
+set-up found: the last release writes the ICG code, the maps, the gates of
+coexistence and of the analog-I2C master (with its source select) and the
+bus clock to their reset or off values. The 160 MHz reference's gate is not
+the radio's: the console's PLL chain hangs on it, so a hold opens it and no
+release writes it. HAL keeps the clock-word claim, register atoms and PHY custody. S31 modem clock
 tables live in `knowledge::modem_clock`, with a HAL newtype implementing the
-family dependency contract. `oer-chips-family-radio-modem-clock::execution` orders the
-upstream-source and device edges; failed edges retain the poisoned planner and
-its leases. The radio family also owns common-power and coexistence membership,
-registration epoch policy, BTBB gain-generation admission, module lease slots,
-and the low-power/external-coexistence edge order. The S31 HAL binding retains
+family dependency and module contracts. `oer-chips-family-radio-modem-clock`
+keeps which modules are held and derives each dependency's edge from that,
+and its `execution` orders the upstream-source and device edges; none can
+refuse, and a second hold of a module or a release of one not held changes
+nothing. The PHY's right (`PhyStateRight`) is the authority over the PHY's
+and calibration's holds, Wi-Fi's partition over Wi-Fi's. The
+family `oer-chips-family-radio-power` keeps the registration's epoch and Wi-Fi's
+low-power clock choice. The S31 HAL binding retains
 affine public proofs and clock guards and lends its register atoms to those
-drivers. PHY transactions retain the complete family state with their exact
-seat and both cancellation guards. Neither family depends on a chip or protocol
+drivers. The PHY's registers are lent from the domain for the length of one
+operation. Neither family depends on a chip or protocol
 driver.
 
 The family `oer-chips-family-radio-phy` owns analog-I2C power/reset decisions,
@@ -1111,94 +1316,75 @@ ports. The serial port uses an opaque S31-validated address for command
 publication; a fake port cannot manufacture an address for the hardware port. The S31 PHY supplies the retained-wake
 command profile and adopted-clock delay binding. HAL retains the physical
 parts, fixed vendor write series, calibration restore storage and exact affine
-transaction custody, including the existing fault ABI.
+transaction custody, including the existing fault ABI. The analog bus is
+the HAL's device (`peripherals::analog_bus`): its atoms and its whole
+transactions (byte read and write, field read and write, the command
+memory's load), each opening the wait its caller gives; the PHY's old
+machines and the family's ports run over those atoms, and the boot's
+brownout threshold is the bus's field write.
 
 ## Radio system
 
-One actor on the P2 executor owns the shared RF front-end: PHY registration,
-calibration and tracking, channel retune, modem clocks, coexistence timers
-and sleep. Clients reach it through per-client cells; PHY membership is a
-typestate (`Untracked`, `Tracked`, `Suspended`). It owns the HAL's
-`RadioDomain` by value.
+No built image owns the radio but probes. A probe holds the HAL's radio
+domain (`RadioDomain<B>`) and the PHY's one owner: the place of the PHY's
+state and the proofs of RF open and closed (the
+[PHY architecture](../chips/esp32s31/radio/phy/README.md), "The one owner").
+This section describes what the build holds.
 
-The radio system depends on client contracts, never on protocol drivers,
-including through optional, target-specific or transitive normal dependencies.
-`oer-chips-esp32s31-radio-client::bluetooth::RadioController` defines the controller
-lifecycle operations the actor invokes; the Bluetooth driver implements it.
-
-- **PHY.** Constructing the actor does not calibrate. After the executor
-  starts, the first client join calls `prepare` → `register_concurrent_phy`
-  → `run_phy_register` in the P2 actor, including cold calibration or the
-  admitted cache path. Initial client tracking settles pending work before
-  operational use. While a tracked member exists, the actor drains requests,
-  then waits on its doorbell versus the PHY tracking deadline. A timer win
-  calls `track_concurrent_phy`, which evaluates demand and runs due work.
-  The default period is 1 s, with eligibility at `previous + period + 1 µs`.
-  SYSTIMER Alarm0 at P3 acknowledges and pends P2; the P2 executor dispatches
-  timers and polls the actor. A failed tick, or a tracking deadline the
-  clock cannot hold, ends the actor's run with a `TrackingFault`: the actor
-  keeps every owner, and the image records the fault's class and variant
-  path (`oer-chips-esp32s31-platform-runtime::radio_fault`) and resets. The direct
-  maintenance TXDC/PWDET path submits
-  each SAR/PWDET conversion to TIMG0 T0's P2 handler. Its explicit machine
-  performs tone arm, the vendor's minimum 1 µs wait, SAR trigger, the minimum
-  2 µs wait and timer-driven readiness samples. Edge steps return fixed relative
-  1/2 µs intervals, reloaded after the hardware action without subtracting a
-  later clock reading. A microsecond boundary cannot consume part of a minimum;
-  interrupt latency and programming overhead can lengthen it. It judges ready before checking
-  the 40 µs not-ready limit. It never polls a future. Other PHY leaves and the
-  registration graph remain async.
-  The actor arms before depositing an affine bundle into an `oer-portable-memory`
-  one-slot request cell. The bundle holds `PhyTransaction` (registers, restore
-  slots, epoch and grant-protect state), `Timg0AlarmProgram`, its binding proof
-  and the machine. The waiting future keeps `DetachedRadioDomain`; its drop
-  guard therefore still records cancellation while the handler holds the PHY.
-  The handler retains `Timg0AlarmInterrupt` for the image's lifetime,
-  acknowledges RAW through CLR before every step, and returns custody through
-  a one-slot reply cell and an `IrqSignal` declared with `FromExecutorLevel`.
-  Startup stops/masks T0 and explicitly clears stale RAW before unmasking;
-  rearming alone does not clear it. A pending event without a bundle is a named
-  `SarAlarmWithoutBundle` fault retaining RAW/ST and request/reply lengths;
-  `service` returns the fault in a `Result`, and the image keeps the owners
-  quarantined while its direct retained reset call records the reason.
-  Cancellation of the lifecycle future likewise retains any in-flight alarm until reset;
-  terminal completion already stops/masks it before reply. The leaf's async
-  suspension count is unchanged: a reply wait replaces its timer wait.
-  `Client::sample` validates/registers its receiving context in one `poll_fn`
-  and waits for the reply in another. The image uses the measured S31 hart0 P2
-  pair, line 17 before 16 (HW23_S31_P2_ARBITRATION_20261027), and moves P1
-  entries to lines 40–42 preserving their relative order. This observation
-  qualifies only the P2 pair, not the other lines or levels. A higher-priority
-  pending executor round runs first; there is no bound on starvation under
-  continuously pending P2 executor work. Handler latency and RF quality with
-  these event gaps are not measured.
-  Registration, tracking, RF close and retained wake consume the domain and
-  return it with their typed result. `RadioDomain::detach` owns a PHY
-  transaction containing the registers, restore slots, registration epoch
-  and grant-protect state. Its return owner retains the attachment and
-  common power/clock obligations, without register access. Splitting that
-  pair permits transfer; reunion accepts only the exact affine domain
-  identity, independently of registration-epoch equality. Cancellation,
-  including before the first poll, retains both payloads in quarantine and
-  resets through a named retained fault; the next boot prints the reason.
-  Channel selection and retune also hold an owned transaction across every
-  wait; their future owns `ChannelTransaction`, whose channel HAL lends
-  its registers within that custody. The retained
-  cancellation payload names the operation and epoch in the common fault envelope. The
-  actor cannot retune while its domain is transferred. `admit_maintenance` checks pending tracking state; it has no hard
-  RF-window calendar. The actor enforces no one-period maximum deferral or
-  shift counter, and queued requests can postpone a tick. Grant-protect
-  requests bracket RF-sensitive work without proving an exclusive RF grant.
-  A retune is one transaction; a failure after the first RF write poisons the
-  PHY domain. Calibration
+- **PHY.** Nothing calibrates before the owner's `register`, which fills the
+  state's place and runs `run_phy_register` over it: cold calibration or the
+  admitted cache path. Its result is the registered handle and `RfOpen`.
+  `close` takes `RfOpen` and gives `RfClosed`, `wake` the reverse; the
+  channel and a tracking pass take `RfOpen` and give it back. The owner asks
+  `tracking_due(&PhyState, now)` after every registration and every wake and
+  runs `track` when a pass is due; the period is 1 s, the vendor's
+  `PHY_TRACK_PLL_PERIOD_IN_US`. A failed operation returns its leaf cause
+  and has consumed its proof. SYSTIMER Alarm0 at P4 (`radio`) acknowledges
+  and pends P2; the P2 executor dispatches timers and polls the owner's
+  task. The power detector's
+  conversions run inside the tracking pass, in the radio level's task, lent
+  the PHY's registers (`tx::sar::convert`): the tone armed, a named settle of
+  at least 1 µs, the SAR triggered, a named settle of at least 2 µs, then
+  readiness read, with a 1 µs wait on the level's timer between unready
+  reads up to the 40 µs bound from the second settle's end. A read precedes
+  the bound's comparison, so a late wake that finds the conversion finished
+  succeeds; an unready end reads no result. No interrupt handler and no
+  hardware timer of its own take part; TIMG0 is free.
+  The PHY is a guard: its parts (the right and the memory of its state)
+  rest in the owner's frame, and a registration borrows them with the
+  domain and the timer, makes the core (whose destructor is the take-down)
+  before its first write and gives `RfOpen`; the close takes `RfOpen` and
+  gives `RfClosed`, the wake the reverse, and the channel and a tracking
+  pass take `RfOpen` and give it back. An operation's failure or its
+  future let go drops the core and takes the PHY down; so does the guard let go at the
+  owner's end. The take-down ends the calibrations' obligations, makes the
+  close's edges, releases TSENS, writes the PHY's own power, enable and
+  reset fields off and releases the PHY's modules; a registration begins
+  with the take, which makes the HAL's state of the PHY idle whatever it
+  finds; what its bounded writes did is the
+  domain's record of the last take-down. While a guard lives the domain is
+  reached through it.
+  The domain is built once in the place its owner
+  gives (`RadioHardware::split`) and the reunion empties that place. No
+  function of the PHY's path fails to return. The channel's registers are
+  the client's `RadioChannelHal`, a borrow of the domain and the MAC. There
+  is no RF-window calendar. Grant-protect requests bracket RF-sensitive work
+  without proving an exclusive RF grant. Calibration
   matches the vendor when each field stays within the vendor's spread for
   that field, measured in the same run on the same board; the comparison
   runs when the calibration sources change. A change to how a calibration
   field is computed or replayed raises the calibration revision, so a cached
   record of another revision is never replayed.
-- **Power and reset.** Common radio power enables the shared domain without
-  resetting the Wi-Fi MAC. Wi-Fi resets its own baseband and MAC after PHY
-  calibration at its client entry. Brownout policy belongs to the bootstrap.
+- **Power and reset.** Wi-Fi's power-up pulses its baseband and MAC at
+  every power-up, as the block's owner does when it takes it. The radio domain's owner resets the MAC's block
+  (`RST_WIFIMAC`, in the shared reset word only it writes) and writes back,
+  in the same step, what
+  the domain keeps inside that block: the PHY's channel field of the tuned
+  channel and Wi-Fi's constants of the same words, so that each word has one
+  writing context. The answer is the reset's proof (`MacBlockReset`) and the
+  coexistence priorities. The Wi-Fi owner then runs its cold preparation in
+  its own task, on its own partition, and the preparation takes the proof.
+  Brownout policy belongs to the bootstrap.
 - **Regulatory domain.** `oer-protocols-radio-regulatory` holds a validated domain (a
   generated subset of `wireless-regdb`) fixed for an installation; without
   one no radio installs. Every tune, install, scan and transmission of all
@@ -1213,11 +1399,10 @@ lifecycle operations the actor invokes; the Bluetooth driver implements it.
   one coexistence owner maps (client, kind) to a priority through the chip
   family's table (`oer-chips-family-radio-coex`). Each MAC's PTI registers belong to
   its driver. Windows shorter than a grant are enforced by PTI alone and
-  reported as blackouts. The runtime that combines the policy and the
-  schedule does not exist yet. `RadioDomain::coex_ports` lends disjoint
-  policy-timer and clock owners through exclusive borrows. The policy port
-  cannot select reserved timer 5; each clock sample performs fresh reads.
-  The family coexistence traits remain independent of these HAL owners.
+  reported as blackouts. No coexistence runtime exists: the radio domain
+  answers each event's priority from the vendor table, which no code
+  changes, and programs coexistence timer 5 alone, for the PHY's grant
+  protect.
 - **Low-power clock** is a type (`LpClock<RcSlow | Xtal32k>`).
 
 ## Radio ports
@@ -1227,51 +1412,57 @@ A port is the contract between a protocol's logic and a chip backend
 protocol ports are not frozen; they grow with the protocols, each change with
 its model and conformance case.
 
-- Queue splitting and initial body lending return typed construction errors.
-  The hardware backend's P2 registration guard wraps admitted state and failed
-  construction before publishing a frontend. Mandatory cancellation cleanup
-  runs in that owner guard, even before its first poll. Portable lifecycle and
-  slot code return typed failure observations and never invoke hardware cleanup.
-  Failed construction retains its registered owner and source cause; it
-  publishes no frontend or ordinary join. No missing resource is replaced with
-  an empty or newly minted owner.
 - Reference models are backends and use the port's conformance cases.
-  Wi-Fi, Bluetooth LE and IEEE 802.15.4 models live in their protocol's
-  `model` host crate. Frame protection
-  lives in `cipher` where a software implementation exists; IEEE 802.15.4
-  currently describes hardware offload through its port.
-- The Wi-Fi data port (`DataPort`) has one owner, the datapath actor. The
-  station lifecycle never borrows the port: it sends `PortCommand`s and
-  frames to the actor and takes back their terminals and owners in
-  messages. A refused submission returns its owners; a port's named fault
-  ends the actor with every owner kept. Installations of one static identity
-  are minted by `radio_port::Installations`; a token of another installation
-  is refused at run time.
-- `DataPort` is the one physical owner of an installation (MAC, receive
-  ring, interrupt owner, DMA, transmit queues). The access point reaches it
-  through `AccessPointPort` beside the station's entry points: its own
-  admission, commands and issuer on its own permissions (configure, keys,
-  the one beacon permission), the same `submit`, queues and sink. Each role
-  stops with its own commands without touching the other's; `poll_stop`
-  stops the shared owner for both. A beacon contends as voice, one at a
-  time; who writes its Timestamp and the TSF control are backend
-  declarations, absent until sourced. The port's tokens name the
-  installation that issued them (`IssuedSlot`); both roles' operations
-  refuse an earlier installation's token at their acceptance point with
-  its owners. The gate, tickets, buffers and Block Ack slots carry no
-  generation.
+  Wi-Fi's model lives in its protocol's `model` host crate. Frame protection
+  lives in `cipher` where a software implementation exists.
+- A port's owner runs on the application's level; the tasks of its levels
+  are its own, commanded through its private hand-over and named nowhere
+  outside it. The pair's probes are the composition that applies it today:
+  their radio's owner on P1, called by the HIL console, and the radio's
+  task on P2.
+- The Wi-Fi port is two traits of one owner, the task that holds it (the
+  contract; on the S31 its receive side is the port crate,
+  `chips/esp32s31/radio/ieee80211/port`): the
+  radio's life (`RadioPort`: start, retune, stop, retire, release) and the
+  data path (`DataPort`: chains, commands, the gate; `ReceivePort`:
+  receive as a round). It is the owner of its hardware in the sense of
+  RAII: what an operation sets up, its opposite takes down, and a stop
+  returns the port to its state before the start. No call returns an
+  error.
+- Every right of an installation (the radio's position, the stop's right,
+  a chain, a queue with its chain of one, the command place, a key or
+  agreement slot, the gate) is a value branded by the installation and
+  made only by the contract from the port's `PortKey`, which only the
+  installation's mint hands out; a transition consumes the right it takes
+  and returns the next, so a call with a stale or a foreign right cannot be
+  written. The installation's rights are two kinds of bundle: the radio's,
+  once (the long chains, the queues, the command's place), and one an
+  interface of its layout (its keys' and agreements' places, its receive
+  rule), each right of an interface typed by its interface, so that it
+  reaches only that interface's calls; the machine holds every bundle
+  while the data is stopped, the engine while it flows
+  ([the contract's interfaces](../protocols/ieee80211/contracts/port/README.md#interfaces)). The radio's life is called only by `drive`, from the steps of
+  the installation machine, which alone holds the radio's rights and the
+  stop's right; the gate is closed at each start and opened only on a
+  running radio.
+- A chain is filled and published once, through its place: a queue's place
+  (free, its chain of one on the air, or carried by a long chain) and a long
+  chain's (idle, open, on the air) are the contract's sums, lent by `&mut`;
+  a place answers the proof of its state and a transition is the proof's,
+  which writes the next state, so no holder takes a right out of a place. A
+  publication takes its queue's proof that it is free, so a queue carries one
+  chain; a chain of one goes as one MPDU and ends as one; a long chain
+  sends a prefix, the longest its rate admits, one frame at least, and
+  the frames that did not go stay in their places with no attempt spent.
+  Every frame goes by its memory's handle, a role's as the network's, and
+  comes home at its settlement: the port holds descriptors alone. Receive is a
+  round that services the ring once and returns, at its close, every unit
+  not taken.
 - A caller that drops an admitted request detaches only its waker; the port
   keeps the registration and buffer lease until the terminal event and
   reclaims exactly once. Event streams end with the uninstall.
-- A slot installation (Bluetooth LE) is abandoned through a static typed
-  signal, executed only in the driver's context, which silences routes; a
-  stop the driver does not confirm in its bound leaves the installation
-  quarantined. The Wi-Fi port answers `StopUnconfirmed` when its stop
-  cannot prove the MAC and its DMA quiet; the installation then stays
-  quarantined. A retired Wi-Fi installation masks the ring's interrupts and
-  erases the keys.
-- No radio-system token crosses a port; PHY membership stays inside the
-  backend. The Bluetooth LE port takes the form of the Wi-Fi lower-MAC port.
+- The Wi-Fi port's stop always ends; the data's stop removes
+  its keys and agreements by their own commands before a retirement.
 
 ## Protocols
 
@@ -1282,110 +1473,11 @@ its model and conformance case.
   machine: no fixed data or control-frame rate; frames before association and
   to a group use the lowest rate the BSS basic set allows. MSDU age starts at
   software admission. Monitor is a tap in the shared lower-MAC loop, not a
-  role; ESP-NOW and FTM are clients of the lower-MAC port. The station runs
-  as two tasks: the datapath actor owns the data port, carries the data both
-  ways, numbers the link's frames, owns the receive agreements and the rate
-  selection; the lifecycle runs the station and arbiter cores and commands
-  the actor in messages. The station hands its link (keys and numbers) to
-  the actor at connection and takes it back at disconnection. A station
-  failure restarts the station on the next installation without a reset. A STA+AP pair keeps
-  the access point running when the upstream cannot rejoin.
-- **Bluetooth LE** (`protocols/bluetooth`, backend `chips/esp32s31/radio/bluetooth`).
-  Wire formats carry no protocol state or clock domain. The port owns radio
-  vocabulary and the shared DTM window calculation; backends autonomously
-  progress the admitted test with the Core Part F interval grid and 5 ms RX
-  windows. Public backend identity crosses as an explicit wire value with
-  named canonical/air byte order; the driver depends on neither LL nor HCI.
-  The backend does not parse air PDUs: wire codecs, LL decisions and role
-  policy stay above the port. An address needed by the backend crosses the
-  port as a `LeDeviceAddress`, separately from encoded packet bytes. Role
-  images contain only hardware scheduler values, SRAM layout, channels and
-  execution timing.
-  The family `oer-chips-family-radio-bluetooth-ports` declares separate task/interrupt
-  register ports, controller-time ports, modify/stop progress and non-repeating
-  installation identities. HAL implements them with its existing owners and
-  retains affine receipts, arena brands, memory projection and DMA custody.
-  Execution-lock/modify/stop orchestration, diagnostic settling, interrupt
-  exchange, terminal-release policy and hardware workers still reside in HAL.
-  HCI is the world boundary. The controller's DTM service owns correlation,
-  command credit, pending commands, session leases and retained faulty terminals
-  without IO. The LE runtime awaits capacity and terminals and runs the HCI
-  service loop over composition-owned transport and port traits. The H4
-  packet-indicator codec is one module of HCI; firmware owns the transport
-  (the serial port, the gap that ends an unfinished command), HAL entropy,
-  installation/shutdown and task spawning. The LL
-  exposes per-connection progression; arbitration between conflicting
-  connections and Host receive backpressure are not implemented. Controller
-  memory is generated layouts with a HAL handover engine; no controller
-  address reaches the driver. How much of an interval a connection event may
-  take is policy of the portable link
-  layer, from timing allowances the backend reports. The permanently bound
-  Bluetooth handler retains the modem LP timer's register owner and positional
-  epoch while P2 processes the software queue. A value-only time snapshot goes
-  to P2; an unarmed deadline plan returns through a single-slot queue. Only the
-  handler performs rollover acknowledgement and the sourced compare-disable,
-  counter/rollover sample, target or software-pending publication and bit-18
-  command. During planning the handler acknowledges new pending/rollover facts
-  and retains their software work until the in-flight plan returns. P2 shares
-  no register writer or lock with the handler.
-  The primary handler also acknowledges controller-time overflow and counts
-  every observed wrap independently of scheduler-notification coalescing. P2
-  brackets a live latch with that count and requests a post-latch handler
-  service barrier before its second read. That entry counts hardware-pending
-  overflow before P2 resumes. P2 retries a crossing transaction and joins the
-  stable count and low raw word into continuous time. Sample gaps
-  may span multiple raw periods; P3 still services each hardware wrap. Terminal
-  output release masks and clears overflow before the bank leaves the handler.
-  Admission checks primary/task enables before HAL/PHY initialization against
-  the explicit production baseline, dynamic and task-lifecycle set; an enable
-  outside that set is a named `ForeignEnable` fault. Release alternates handler
-  and task steps, masks sourced feature lanes and task17, and acknowledges sampled
-  NRT with the runtime transaction before the
-  last visible fault check preceding masking and before final release confirmation.
-  NRT admission refuses both writes for a pair containing a shared primary fault
-  or overflow clear lane; release retains that exact pair in `ReleaseNotQuiet`.
-  Other sampled NRT lanes are acknowledged even outside the fixed cleanup subset.
-  Release writes fixed non-fault primary/NRT W1C images under the mask and
-  acknowledges the task WT bank. Fault lanes are excluded from unconditional W1C,
-  so arrivals after the check remain retained. Release verifies zero primary/task enables and rejects
-  residual visible status as `ReleaseNotQuiet`. It never reopens ENA or changes
-  matrix routing; masked pending is not observable and no zero-pending proof
-  follows. Bank1 CC0/CC1/overflow have hw32 masked-W1C coverage; bank0/NRT
-  and other feature lanes have vendor coverage, not hardware verification. The opaque task +0x4bc view is diagnostic-only and is never read by
-  production. Both faults retain primary observations and task enables and
-  quarantine owners for the image's terminal policy. The separate CTE interrupt bank is outside this policy;
-  production has no enabled CTE interrupt consumer. These sequential reads
-  neither prove producer shutdown nor name opaque causes.
-- **IEEE 802.15.4** (`protocols/ieee802154`, driver
-  `chips/esp32s31/radio/ieee802154/backend`). The S31 driver implements the family
-  engine's LL contract over HAL's owned polling transactions and retains the
-  engine with its placed DMA storage through detach/rebind. The family owner's
-  borrowed `service` returns `Fault` with the complete source observation and
-  entry state before acknowledgement or dispatch for unsupported samples. Supported
-  samples retain their completed dispatch prefix, current state and typed invariant
-  reason on failure, without replay or rollback. The S31 driver's consuming
-  ISR entry quarantines the MAC and DMA owners without release or reuse;
-  the engine owns neither quarantine nor retained/reset policy. PHY HIL owns the
-  fault payload codec, common-format retained slot and safe `fatal::reset_recording` call,
-  reporting the previous fault on the next boot and retaining it on output refusal.
-  The family engine owns reset/foundation readback, static policy and interrupt
-  startup/teardown order over hardware-free register-port contracts. HAL owns
-  PAC access, DMA allocation/projection and affine startup/teardown phases;
-  only the final pre-bind discard fence releases a bindable IRQ owner. The
-  existing S31Mac adapter retains its Silent polling pair. HAL's normal
-  dependency closure contains neither engine nor driver. Chip knowledge
-  supplies hardware-free power facts; the driver composes the engine's typed
-  level set. The port boundary follows the
-  OpenThread radio platform: the backend executes acknowledgement, a single
-  clear-channel assessment per transmission and the cipher as advertised
-  capabilities; the CSMA-CA backoff between assessments, retries, the
-  pending-table policy, keys and counters stay in the core. The port owns
-  shared pending tables, pending-bit selection and enhanced-ACK probing
-  tables: the core configures their data and the backend executes the
-  advertised offloads. Validated channels are wire values. CSL phase and
-  network-time calculations stay in the core; wire codecs write ready IE
-  values. Configuration is admitted in any radio state.
-
+  role; FTM is a client of the lower-MAC port. The installation
+  machine decides every transition of a port's installation for every role,
+  and `drive` carries its steps out on the port. The engine
+  (`core/datapath`) fills and publishes the arenas, settles their ends and
+  charges what an attempt cost on the air.
 ### Names of standard mechanisms
 
 - A mechanism or format defined by a standard is named after that
@@ -1424,7 +1516,8 @@ result.
 `()` is the empty sink: no event is built and the point leaves no code. IEEE
 802.11 packages depend on no `oer-portable-trace`, transport serialization or HIL;
 `oer-tools-test-layers` checks it. A runtime holds its composition's sink and lends
-it to its cores; a facade maps protocol events into its image's collection.
+it to its cores; the composition or the image maps protocol events into the
+image's collection.
 
 `oer-portable-trace` contains only event values, encoding, decoding, ordering of
 caller-owned record slices and the observer contract
@@ -1439,8 +1532,8 @@ of an image declaring the `trace` class keeps.
 Instrumentation is never a Cargo feature of a library under
 `chips/`, `protocols/` or `portable/`; `oer-tools-test-layers` rejects feature
 names carrying an instrumentation word, and its list of remaining ones only
-shrinks. `oer-portable-trace-recorder` owns the
-retained recorder, commit/clear protocol, global installation and previous-boot
+shrinks. `oer-portable-trace-recorder`, outside the build with the old
+Wi-Fi backend that used it, owns the retained recorder, commit/clear protocol, global installation and previous-boot
 policy. The image places its retained storage and recorder and supplies its
 clock with `trace_clock!`. It preserves OETR layout 1: the six-word
 header, 16-byte entries, three-word snapshot headers and snapshot payload words.
@@ -1464,18 +1557,14 @@ the entry hands them out in every build. `debug-control` separately names
 knobs that force paths under `oer_debug_control`, and `fault-injection` a
 one-shot fault on a real path under `oer_fault_injection`, which changes nothing
 else, so an image that measures can carry it; neither is an observer. Only
-`cargo fw` sets these cfgs for an image declaring the corresponding class. Comparison probe images (`cargo fw probe`) are built
-over the production crates' public API alone. The separately admitted
-`hil/probes/esp32s31-facts` image takes the PAC once for short hardware
-facts experiments, without HAL or production runtime dependencies. The HAL may
+`cargo fw` sets these cfgs for an image declaring the corresponding class. Probe images (`cargo fw probe`) are built
+over the production crates' public API alone. The HAL may
 expose typed access to registers that production does not use, on the owner
-that already holds them, so a comparison probe reaches them through the public
+that already holds them, so a probe reaches them through the public
 API. Such access grants nothing the owner's partition does not hold, and
 production has no `cfg(oer_probe)`, probe constructor or probe module.
-A comparison probe's observation needs do not justify generalizing driver
-attachment, lifecycle or retirement APIs. Bluetooth retains the concrete
-`ChipGate` for these paths; the additional typed register access stays on
-the existing HAL owner.
+A probe's observation needs do not justify generalizing driver
+attachment, lifecycle or retirement APIs.
 
 ### Switchable network-core diagnostics
 
@@ -1487,12 +1576,12 @@ and credits restored; loans out and published but unprocessed returns at a
 `no_credit` refusal; materialised frames; and the time split of the core's
 main stages. The counters, where each is counted and the cost while off are
 in [the runtime's README](../protocols/network/runtime/README.md#diagnostics).
-Only an observing image (`oer::observe`) carries them: its network
+Only an observing image carries them: its network
 service counts through them, the network's task their one writer, and the
-image switches, resets and reads them, as the `hil-wifi-station` image does
-for its load service. Every other network image's service has `()`, which
-leaves no code, so the remaining cost while off is the observing image's
-alone.
+image switches, resets and reads them. No built image carries them: the one
+that did, `hil-wifi-station` for its load service, is outside the build.
+Every other network image's service has `()`, which leaves no code, so the
+remaining cost while off is the observing image's alone.
 
 - Diagnostics are off by default.
 - Off, the core reads no clock and updates no diagnostic counter; the cost
@@ -1513,46 +1602,68 @@ alone.
   not boards; the stand file holds no credentials. One LAB service per host
   (`tools/lab/service`) owns the stand's leases and every access to its
   hardware: `cargo hil`, `cargo fw` and `cargo stand` build against its
-  client (`tools/lab/client`) only, lease from it and ask it for every
+  client and the records it carries (`tools/lab/client`,
+  `tools/lab/records`), `cargo stand` also against the scheduling library
+  whose directory it reads and imports (`tools/lab/arbiter`), never against
+  the service; they lease from it and ask it for every
   operation; the tools are trusted, and their own commands stay their
   processes. A board's radio works only on its image's command: after a
   lease a board is reset into its image and is ready again, nothing proven.
   The router is granted again only with its AP down, a resource whose
   emission is unknown closes the air, and a client's release answers with
   what was left unavailable. The board's hardware end is the service's alone. The HIL
-  core takes a leased board and carries data and commands over the console
-  the service streams.
+  harness leases a board and opens its console, which the service streams;
+  the HIL core carries data and commands over it.
 - **Analysis.** Binary analysis is a set of building blocks (ELF view, RV32
-  decoding, lifting, control-flow and value analysis, concrete execution)
-  under `tools/analysis`, with Blobray as the entry point for vendor
-  libraries; ELF is read only through `object`. Vendor register sequences
-  are compared by hand with `tools/vendor`; a scenario prints its verdict and
-  keeps nothing.
+  decoding, lifting, control-flow and value analysis) under `tools/analysis`,
+  with Blobray as the entry point for vendor libraries; ELF is read only
+  through `object`. Vendor register sequences are compared by hand with
+  `tools/vendor`.
 
 ## HIL
 
-The HIL core carries data and commands between the host and the device
-under test; it stores nothing and knows no scenario, service or equipment.
+The HIL core is `protocols/hil` (the protocol and the agent) and
+`tools/hil/link`: it carries data and commands between the host and the
+device under test; it stores nothing and knows no scenario, service or
+equipment. The harness (`tools/hil/harness`) holds the run, not the core:
+it leases the board, runs the cases over the link and writes the run's
+results file.
 
 | Part | Where | Knows |
 | --- | --- | --- |
-| Protocol | `protocols/hil/protocol` | Keys, framing, the envelope, `base` (Hello, image keys, boot evidence, link health, refusal), `lifecycle` (requested reset) and generic capture pages |
-| Agent | `protocols/hil/agent` | The device's request intake, console, image keys and services: `service!` declares a service whose every endpoint has a required handler method, and `image_keys!` refuses two services of an image serving one request at compile time |
+| Protocol | `protocols/hil/protocol` | Keys, framing (a message serialized once from its reference into the encoder's buffer), the envelope, `base` (Hello, image keys, boot evidence, link health, refusal) |
+| Agent | `protocols/hil/agent` | The device's request intake, console, image keys and services: `service!` declares a service and the kind of each endpoint, and `image_keys!` refuses two services of an image serving one request at compile time |
 | Link | `tools/hil/link` | One board's serial line: frames, their boot (`boot_id`), request/response correlation, missing-message counts and the device's diagnostic lines |
 | Harness | `tools/hil/harness` | A scenario program's life cycle: build its image through the image pipeline, lease and write the board, connect, check the image's services, run the cases, release |
 | CLI | `tools/hil/cli` | `cargo hil list` and `run`: scenarios are packages marked `hil-scenario` in their metadata |
-| SDK agent | `hil/agent` | The agent on the application entry: the HIL console over the SDK's console, the base module from the SDK's boot identity and evidence, and the one-deep hand-over of a request to the image's worker |
-| Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `hil-agent/` the agent on the application entry, one host program per scenario with its cases and verdict |
+| SDK agent | `hil/agent` | The agent on the application entry: the HIL console over the SDK's console, the base module from the SDK's boot identity and evidence, and the image's handlers it calls |
+| Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `agent/` the agent on the application entry, one host program per scenario with its cases and verdict |
 
-A boot is named by the `boot_id` every frame carries. Its first frame is its
-Hello, which also names the image (`image_crc32`, the stage-two payload
-CRC-32 the bundle records); `base::GetHello` asks a running boot for the same
-boot's Hello again.
+A boot is named by the `boot_id` every frame carries. Its Hello also names
+the image (`image_crc32`, the stage-two payload CRC-32 the bundle records);
+`base::GetHello` asks a running boot for the same boot's Hello again.
 A frame of another boot means the device restarted: every request of the
 earlier boot ended with it. A request without a response is unconfirmed:
 its boot takes no further request in the scenario. A case's verdict is pass,
 fail (the device refutes it) or incomplete (the stand, the link, an
 unconfirmed request or a cancellation); the program exits 0, 1 or 2.
+
+An endpoint is of one of two kinds, which its service declares. An
+**observation** is answered at once: a synchronous method of what observes,
+called in the console's step that decoded the request. A **command** is
+answered later: an `async` method of what commands, which the console's task
+awaits beside its read of the endpoint. The image gives the console the two
+as separate values, so an observation is answered while a command works;
+one command is in work at a time, and a second is refused `Rejected(Busy)`.
+
+Only the host decides what a device may send: a device sends a reply to a
+request (the endpoint's response or `base::Rejected`) and one greeting, its
+Hello, as the first frame of each boot; it sends no other frame. The
+channel is an ordered byte stream to one peer: a lost frame is detected (a
+device frame by the gap in its boot's `message_sequence`, a host frame by
+its missing reply) and not repaired, a repeat or a reordering of a boot's
+sequence ends the link, bytes between frames (the ROM's text, the device's
+`OER-DIAG` lines) are allowed, and datagrams are outside it.
 
 Domain message codecs live beside their owners; a message's key hashes its
 path and schema, and the host checks the keys the image announces before

@@ -6652,6 +6652,7 @@ description = "Cleared for interface zero by the associated-STA policy-five tran
 
 [[registers.fields]]
 name = "ADDRESS_CHECK_ENABLE"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "31"
 class = "plain"
 description = "MACBSSID_EN: hal_mac_set_bssid clears this bit before changing the address and sets it after publication; the reachable associated-STA policy branch also sets it."
@@ -6696,11 +6697,13 @@ value-range = { min = 0x0, max = 0x3f, sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFEC
 
 [[registers.fields]]
 name = "BSS_COLOR_ENABLE"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "27"
 class = "plain"
 
 [[registers.fields]]
 name = "PARTIAL_BSS_COLOR_ENABLE"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "28"
 class = "plain"
 
@@ -6912,6 +6915,7 @@ write-range = { min = 0x0, max = 0xffff }
 
 [[registers.fields]]
 name = "RX_POLICY_ENABLE"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "16"
 class = "plain"
 description = "Set by a separate fresh-read RMW in hal_mac_set_addr and by the reachable associated-STA policy branch."
@@ -6952,6 +6956,7 @@ description = "Write one after publishing old_tail.next to make a prepared live-
 
 [[registers.fields]]
 name = "WALKER_ENABLE"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "31"
 class = "plain"
 description = "Set by libpp[hal_mac.o]::hal_mac_rx_enable and cleared by libpp[hal_mac.o]::hal_mac_rx_disable; gates the RX descriptor walker."
@@ -7776,7 +7781,7 @@ write-range = { min = 0x0, max = 0xffff }
 
 [[registers.fields]]
 name = "INTERFACE"
-values = [{ name = "STATION", value = 0 }, { name = "ACCESS_POINT", value = 1 }, { name = "CONTEXT_2", value = 2 }, { name = "CONTEXT_3", value = 3 }]
+values = { dictionary = "INTERFACE" }
 bits = "17:16"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
@@ -7897,6 +7902,7 @@ description = "Complete extra-SoftAP add/reset/delete pulses this bit high then 
 
 [[registers.fields]]
 name = "EXTRA_SOFTAP_READBACK_LATCH"
+values = [{ name = "RELEASED", value = 0 }, { name = "LATCHED", value = 1 }]
 bits = "9"
 class = "plain"
 description = "Complete extra-SoftAP diagnostics, reset and delete set this bit while reading the entry selected in the staging control and clear it afterwards."
@@ -8574,7 +8580,7 @@ description = "Complete libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate writes th
 
 [[registers.fields]]
 name = "RATE_0"
-values = [{ name = "ORDINARY", value = 128 }, { name = "EXTENDED_RANGE", value = 160 }]
+values = { dictionary = "ERSU_ACK_RATE" }
 bits = "7:0"
 class = "plain"
 description = "First byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate."
@@ -8582,7 +8588,7 @@ write-range = { min = 0x0, max = 0xff }
 
 [[registers.fields]]
 name = "RATE_1"
-values = [{ name = "ORDINARY", value = 128 }, { name = "EXTENDED_RANGE", value = 160 }]
+values = { dictionary = "ERSU_ACK_RATE" }
 bits = "15:8"
 class = "plain"
 description = "Second byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate."
@@ -8590,7 +8596,7 @@ write-range = { min = 0x0, max = 0xff }
 
 [[registers.fields]]
 name = "RATE_2"
-values = [{ name = "ORDINARY", value = 128 }, { name = "EXTENDED_RANGE", value = 160 }]
+values = { dictionary = "ERSU_ACK_RATE" }
 bits = "23:16"
 class = "plain"
 description = "Third byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate."
@@ -8598,7 +8604,7 @@ write-range = { min = 0x0, max = 0xff }
 
 [[registers.fields]]
 name = "RATE_3"
-values = [{ name = "ORDINARY", value = 128 }, { name = "EXTENDED_RANGE", value = 160 }]
+values = { dictionary = "ERSU_ACK_RATE" }
 bits = "31:24"
 class = "plain"
 description = "Fourth byte written by libpp[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate."
@@ -8615,7 +8621,6 @@ name = "POWER_INDEX"
 bits = "13:8"
 class = "plain"
 description = "PHY gain-table index selected for the response rate; not dBm."
-write-range = { min = 0x0, max = 0x3f }
 
 [[registers.fields]]
 name = "RATE_INDEX"
@@ -8660,25 +8665,25 @@ description = "Three trigger-based power words populated from rates 16 through 2
 name = "POWER_0"
 bits = "5:0"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "POWER_1"
 bits = "13:8"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "POWER_2"
 bits = "21:16"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "POWER_3"
 bits = "29:24"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers]]
 name = "TB_RU_POWER_TAIL"
@@ -8689,7 +8694,7 @@ description = "Complete hal_init_tb_ru_power publishes the unadjusted rate-16 po
 name = "POWER_INDEX"
 bits = "29:24"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "BITS_0_23_OPAQUE"
@@ -8713,31 +8718,31 @@ description = "Packed trigger-based resource-unit power deltas selected by raw T
 name = "POWER_0"
 bits = "5:0"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "POWER_1"
 bits = "11:6"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "POWER_2"
 bits = "17:12"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "POWER_3"
 bits = "23:18"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "POWER_4"
 bits = "29:24"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Six-bit PHY gain-table index of its rate; not dBm."
 
 [[registers.fields]]
 name = "BITS_30_31_OPAQUE"
@@ -8944,11 +8949,13 @@ write-range = { min = 0x0, max = 0x3 }
 
 [[registers.fields]]
 name = "BPSK_DCM"
+values = { dictionary = "BF_REPORT_DCM" }
 bits = "7"
 class = "plain"
 
 [[registers.fields]]
 name = "BPSK_ERSU"
+values = { dictionary = "BF_REPORT_ERSU" }
 bits = "8"
 class = "plain"
 
@@ -8968,11 +8975,13 @@ write-range = { min = 0x0, max = 0x3 }
 
 [[registers.fields]]
 name = "QPSK_DCM"
+values = { dictionary = "BF_REPORT_DCM" }
 bits = "16"
 class = "plain"
 
 [[registers.fields]]
 name = "QPSK_ERSU"
+values = { dictionary = "BF_REPORT_ERSU" }
 bits = "17"
 class = "plain"
 
@@ -8992,11 +9001,13 @@ write-range = { min = 0x0, max = 0x3 }
 
 [[registers.fields]]
 name = "QAM16_DCM"
+values = { dictionary = "BF_REPORT_DCM" }
 bits = "25"
 class = "plain"
 
 [[registers.fields]]
 name = "QAM16_ERSU"
+values = { dictionary = "BF_REPORT_ERSU" }
 bits = "26"
 class = "plain"
 
@@ -9030,7 +9041,7 @@ class = "plain"
 [[registers]]
 name = "I2C_TX_RATE_CONTROL"
 offset = 0x48c
-description = "Complete phy_i2c_txrate_init replaces both evidenced rate fields before dispatching TX-gain compensation."
+description = "Complete phy_i2c_txrate_init replaces both evidenced rate fields before dispatching TX-gain compensation. The word lies inside the WIFI_MAC block: an RST_WIFIMAC pulse returns both fields to 0, and the PHY registration, which runs before the MAC's first reset in the vendor's start as in ours, leaves no effect past that reset; the vendor's station runs with 0 (SOURCE: HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118)."
 
 [[registers.fields]]
 name = "BITS_0_1_OPAQUE"
@@ -9642,6 +9653,7 @@ description = "Set together with low bits 1:0 in all inspected enable profiles a
 
 [[registers.fields]]
 name = "SPP_AMSDU"
+values = { dictionary = "SPP_AMSDU" }
 bits = "9"
 class = "plain"
 description = "Authenticate the QoS A-MSDU-present bit in CCMP for this interface. SOURCE(esp32s31): libpp[hal_crypto.o]::hal_crypto_enable +0x2e..+0x34 consumes argument four from libpp[wdev.o]::wDev_Insert_KeyEntry; libnet80211[ieee80211_supplicant.o]::ieee80211_get_spp selects the association decision upstream."
@@ -9696,6 +9708,7 @@ description = "Set together with low bits 1:0 in all inspected enable profiles a
 
 [[registers.fields]]
 name = "SPP_AMSDU"
+values = { dictionary = "SPP_AMSDU" }
 bits = "9"
 class = "plain"
 description = "Authenticate the QoS A-MSDU-present bit in CCMP for this interface. SOURCE(esp32s31): libpp[hal_crypto.o]::hal_crypto_enable +0x2e..+0x34 consumes argument four from libpp[wdev.o]::wDev_Insert_KeyEntry; libnet80211[ieee80211_supplicant.o]::ieee80211_get_spp selects the association decision upstream."
@@ -10051,6 +10064,7 @@ description = "Interrupt-enable bits whose event identities remain unknown. In t
 
 [[registers.fields]]
 name = "RX_ASSOCIATED_AUXILIARY_5"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "5"
 class = "plain"
 description = "Enable for the status bit observed together with RX_SUCCESS during sustained receive traffic."
@@ -10099,6 +10113,7 @@ description = "Unknown event enabled by the complete cold receive mask. The comm
 
 [[registers.fields]]
 name = "RX_SUCCESS"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "14"
 class = "plain"
 description = "Enable for successful receive completion."
@@ -10131,7 +10146,7 @@ description = "Interrupt-enable bit whose event identity remains unknown."
 name = "FATAL_ASSERTION"
 bits = "21"
 class = "plain"
-description = "Vendor fatal Wi-Fi assertion diagnostic; physical trigger unknown. SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026."
+description = "Vendor fatal Wi-Fi assertion diagnostic; physical trigger unknown. The vendor's routine posts event 14 for it (pp_post(14, 1)); the lower-MAC task's case 14 logs \"wifi assert\" and loops for good: nothing is reset or recovered. SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026."
 
 [[registers.fields]]
 name = "BIT_22_OPAQUE"
@@ -10147,6 +10162,7 @@ description = "Unknown event enabled by the complete cold receive mask. The comm
 
 [[registers.fields]]
 name = "RX_ASSOCIATED_AUXILIARY_24"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "24"
 class = "plain"
 description = "Enable for the status bit observed together with RX_SUCCESS during sustained receive traffic."
@@ -10190,7 +10206,7 @@ description = "Raw event observations; identities are not independently decoded 
 name = "FATAL_ASSERTION"
 bits = "21"
 class = "read-observed"
-description = "Unmasked carrier of the vendor fatal assertion path; physical producer unknown. SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026 (STATUS21 fatal consumer), BLOB_LIBPP_ISR_REGISTER_DUMP (matching raw event bank)."
+description = "Unmasked carrier of the vendor fatal assertion path; physical producer unknown. The vendor's routine posts event 14 for it (pp_post(14, 1)); the lower-MAC task's case 14 logs \"wifi assert\" and loops for good: nothing is reset or recovered. SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026 (STATUS21 fatal consumer), BLOB_LIBPP_ISR_REGISTER_DUMP (matching raw event bank)."
 
 [[registers.fields]]
 name = "BITS_22_31_OPAQUE"
@@ -10291,7 +10307,7 @@ description = "Masked event bit whose identity remains unknown."
 name = "FATAL_ASSERTION"
 bits = "21"
 class = "read-only"
-description = "Vendor fatal Wi-Fi assertion diagnostic; physical trigger unknown. SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026."
+description = "Vendor fatal Wi-Fi assertion diagnostic; physical trigger unknown. The vendor's routine posts event 14 for it (pp_post(14, 1)); the lower-MAC task's case 14 logs \"wifi assert\" and loops for good: nothing is reset or recovered. SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026."
 
 [[registers.fields]]
 name = "BIT_22_OPAQUE"
@@ -10637,6 +10653,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "AUTO_ACK_ALLOW_ERSU"
+values = [{ name = "DISALLOWED", value = 0 }, { name = "ALLOWED", value = 1 }]
 bits = "10"
 class = "plain"
 description = "Complete dbg_read_rx_misc names the bit AUTOACK_ALLOW_ERSU. Complete libpp[hal_mac_ctl.o]::hal_he_set_ersu clears it for a nonzero HE Operation ER-SU argument and sets it for zero; the PAC preserves that counterintuitive instruction-exact polarity."
@@ -10648,6 +10665,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "TB_CARE_CCA_AND_NAV"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "12"
 class = "plain"
 description = "Complete dbg_tb_ignore_cca_enable clears this bit and logs \"tb ignore CCA and NAV\" for a nonzero argument; it sets the bit and logs \"tb care CCA and NAV\" for zero."
@@ -10744,12 +10762,14 @@ class = "plain"
 
 [[registers.fields]]
 name = "UL_MU_DATA_DISABLE"
+values = [{ name = "ENABLED", value = 0 }, { name = "DISABLED", value = 1 }]
 bits = "30"
 class = "plain"
 description = "HE Operating Mode Control UL MU Data Disable copied from HT-Control bit 17 by wifi_htc_omc_txcb."
 
 [[registers.fields]]
 name = "UL_MU_DISABLE"
+values = [{ name = "ENABLED", value = 0 }, { name = "DISABLED", value = 1 }]
 bits = "31"
 class = "plain"
 description = "HE Operating Mode Control UL MU Disable copied from HT-Control bit 11 by wifi_htc_omc_txcb."
@@ -11445,12 +11465,14 @@ write-range = { min = 0x0, max = 0x3ff }
 name = "SOFTWARE_RTS"
 bits = "31"
 class = "plain"
+values = [{ name = "NONE", value = 0x0, description = "No hardware-generated RTS precedes the PPDU." }, { name = "REQUESTED", value = 0x1, description = "A hardware-generated RTS to the PPDU receiver precedes it." }]
 description = "Complete dbg_read_txq_conf2 passes bit 31 as the SW_RTS format argument at sp+4; hal_he_set_tx_protection updates this bit from its enable argument. Bounded HT40 MCS7 SGI diagnostics observe hardware-generated RTS to the data receiver followed by CTS, data and ACK/BlockAck, including control frames on both 20-MHz halves. Ordinary protected admission and the complete automatic NAV algorithm remain separate contracts."
 
 [[registers.fields]]
 name = "SOFTWARE_CTS"
 bits = "30"
 class = "plain"
+values = [{ name = "NONE", value = 0x0, description = "No hardware-generated CTS precedes the PPDU." }, { name = "REQUESTED", value = 0x1, description = "A hardware-generated CTS addressed to this transmitter precedes the PPDU." }]
 description = "Complete dbg_read_txq_conf2 passes bit 30 as the SW_CTS format argument at sp+8. Bounded HT40 MCS7 SGI diagnostics observe hardware-generated CTS addressed to the transmitter before unicast data, on both 20-MHz halves. This establishes the request in that profile; it does not qualify the full ordinary protected-publication lifecycle."
 
 [[registers]]
@@ -11473,7 +11495,7 @@ write-range = { min = 0x0, max = 0x3ff }
 
 [[registers.fields]]
 name = "INTERFACE"
-values = [{ name = "STATION", value = 0 }, { name = "ACCESS_POINT", value = 1 }, { name = "CONTEXT_2", value = 2 }, { name = "CONTEXT_3", value = 3 }]
+values = { dictionary = "INTERFACE" }
 bits = "23:22"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
@@ -11648,48 +11670,56 @@ class = "plain"
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_0_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "13"
 class = "plain"
 description = "Trigger-based TID zero enabled by successful HE BlockAck setup."
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_1_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "14"
 class = "plain"
 description = "Trigger-based TID one enabled by successful HE BlockAck setup."
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_2_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "15"
 class = "plain"
 description = "Trigger-based TID two enabled by successful HE BlockAck setup."
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_3_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "16"
 class = "plain"
 description = "Trigger-based TID three enabled by successful HE BlockAck setup."
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_4_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "17"
 class = "plain"
 description = "Trigger-based TID four enabled by successful HE BlockAck setup."
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_5_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "18"
 class = "plain"
 description = "Trigger-based TID five enabled by successful HE BlockAck setup."
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_6_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "19"
 class = "plain"
 description = "Trigger-based TID six enabled by successful HE BlockAck setup."
 
 [[registers.fields]]
 name = "TRIGGER_BASED_TID_7_ENABLED"
+values = { dictionary = "TRIGGER_BASED_TID" }
 bits = "20"
 class = "plain"
 description = "Trigger-based TID seven enabled by successful HE BlockAck setup."
@@ -12269,6 +12299,7 @@ description = "The complete leaf updates CLASS_DISABLE bits first and GLOBAL_DIS
 
 [[registers.fields]]
 name = "GLOBAL_DISABLE"
+values = [{ name = "ENABLED", value = 0 }, { name = "DISABLED", value = 1 }]
 bits = "0"
 class = "plain"
 
@@ -12343,7 +12374,7 @@ write-range = { min = 0x0, max = 0xffff }
 
 [[registers.fields]]
 name = "INTERFACE"
-values = [{ name = "STATION", value = 0 }, { name = "ACCESS_POINT", value = 1 }, { name = "CONTEXT_2", value = 2 }, { name = "CONTEXT_3", value = 3 }]
+values = { dictionary = "INTERFACE" }
 bits = "17:16"
 class = "plain"
 write-range = { min = 0x0, max = 0x3 }
@@ -13753,6 +13784,7 @@ description = "Complete libpp[hal_mac.o]::mac_tx_set_pti publishes the original 
 name = "TXOP"
 bits = "0"
 class = "plain"
+values = [{ name = "NONE", value = 0x0, description = "The PPDU holds no TXOP: descriptor word-zero bit 29 clear." }, { name = "HELD", value = 0x1, description = "The PPDU is sent within a TXOP: descriptor word-zero bit 29 set." }]
 description = "Complete libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu sets or clears this bit from descriptor word-zero bit 29 before libpp[hal_mac.o]::mac_tx_set_pti publishes the four coexistence lanes. The bit is independent of those lanes and must not retain the preceding queue transaction's value."
 
 [[registers.fields]]
@@ -14040,7 +14072,7 @@ description = "Bounded HE SU formatter-required low control bit."
 name = "BITS_5_7_OPAQUE"
 bits = "7:5"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown. The vendor formatter copies TX metadata head bits 26:25 into bits 6:5 (zero when the head's bits 27:25 are 0b100) and head bit 28 into bit 7 (WIFI_TX_METADATA_HEAD.CONTROL.BITS_25_28_OPAQUE); every ordinary vendor TX path clears those head bits, so an ordinary frame's value is zero."
+description = "Observed source use; the individual hardware meaning is unknown. The vendor formatter copies TX metadata entry bits 26:25 into bits 6:5 (zero when the entry's bits 27:25 are 0b100) and entry bit 28 into bit 7 (WIFI_TX_METADATA_ENTRY.CONTROL.BITS_25_28_OPAQUE); every ordinary vendor TX path clears those entry bits, so an ordinary frame's value is zero."
 
 [[registers.fields]]
 name = "CONTROL_REQUIRED_8"
@@ -14957,7 +14989,7 @@ write-range = { min = 0x0, max = 0x7 }
 
 [[registers.fields]]
 name = "INTERFACE"
-values = [{ name = "STATION", value = 0 }, { name = "ACCESS_POINT", value = 1 }, { name = "CONTEXT_2", value = 2 }, { name = "CONTEXT_3", value = 3 }]
+values = { dictionary = "INTERFACE" }
 bits = "25:24"
 class = "plain"
 description = "Interface the key belongs to: 0 station, 1 access point."
@@ -15118,3 +15150,45 @@ sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "ROM_REV0_HAL_MAC_RX_GATE"]
 status = "RAW"
 clear = "CLEAR"
 sources = ["BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_LIBPP_HAL_MAC_INTERRUPT_CLR_EVENT", "BLOB_LIBPP_WIFI_IRQ_FACTS_20261026"]
+
+[[dictionaries]]
+name = "ERSU_ACK_RATE"
+description = "An ER-SU ACK rate byte: the ordinary rate, or the extended-range one. hal_he_set_ersu_ack_rate writes the same byte to all four RATE fields of ERSU_ACK_RATE, argument zero selecting 0x80 and nonzero 0xa0."
+width = 8
+values = [{ name = "ORDINARY", value = 0x80, description = "The ordinary ACK rate (hal_he_set_ersu_ack_rate argument zero).", sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }, { name = "EXTENDED_RANGE", value = 0xa0, description = "The extended-range ACK rate (hal_he_set_ersu_ack_rate argument nonzero).", sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_BF_CONFIG"]
+
+[[dictionaries]]
+name = "INTERFACE"
+description = "A MAC interface selector: the hardware context a TX queue, a receive BlockAck agreement or a key belongs to. The address, BSSID, crypto, TX and receive BlockAck transactions share it."
+width = 2
+values = [{ name = "STATION", value = 0x0, description = "The infrastructure-station context, traced from the vendor's station callers.", sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "BLOB_LIBPP_HAL_CRYPTO"] }, { name = "ACCESS_POINT", value = 0x1, description = "The SoftAP context, traced from the vendor's access-point callers.", sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "BLOB_LIBPP_HAL_CRYPTO"] }, { name = "CONTEXT_2", value = 0x2, description = "The third selector the EDCA and receive BlockAck leaves accept; its protocol role is not assigned.", sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK"] }, { name = "CONTEXT_3", value = 0x3, description = "The fourth selector the EDCA and receive BlockAck leaves accept; its protocol role is not assigned.", sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK"] }]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "BLOB_LIBPP_HAL_CRYPTO"]
+
+[[dictionaries]]
+name = "TRIGGER_BASED_TID"
+description = "Whether one TID takes part in HE trigger-based BSR handling: hal_he_set_tid_bitmap sets its bit of HE_BUFFER_STATUS_CONTROL, hal_he_clr_tid_bitmap clears it."
+width = 1
+values = [{ name = "DISABLED", value = 0x0, description = "The TID takes no part in trigger-based BSR handling (hal_he_clr_tid_bitmap).", sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP"] }, { name = "ENABLED", value = 0x1, description = "The TID takes part in trigger-based BSR handling (hal_he_set_tid_bitmap).", sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP"] }]
+sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBNET80211_HE_TID_BITMAP"]
+
+[[dictionaries]]
+name = "SPP_AMSDU"
+description = "Whether CCMP authenticates the QoS A-MSDU-present bit for an interface: hal_crypto_enable takes the association's SPP decision (wDev_Insert_KeyEntry's argument four)."
+width = 1
+values = [{ name = "UNAUTHENTICATED", value = 0x0, description = "The A-MSDU-present bit is not authenticated.", sources = ["BLOB_LIBPP_SPP_AMSDU"] }, { name = "AUTHENTICATED", value = 0x1, description = "The A-MSDU-present bit is authenticated (SPP A-MSDU).", sources = ["BLOB_LIBPP_SPP_AMSDU"] }]
+sources = ["BLOB_LIBPP_SPP_AMSDU"]
+
+[[dictionaries]]
+name = "BF_REPORT_DCM"
+description = "Whether a beamforming report response uses DCM: hal_he_set_bf_report_rate publishes the same choice for its 16-QAM, QPSK and BPSK profiles."
+width = 1
+values = [{ name = "DISABLED", value = 0x0, description = "The report response uses no DCM.", sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }, { name = "ENABLED", value = 0x1, description = "The report response uses DCM.", sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"]
+
+[[dictionaries]]
+name = "BF_REPORT_ERSU"
+description = "Whether a beamforming report response is an extended-range SU PPDU: hal_he_set_bf_report_rate publishes the same choice for its 16-QAM, QPSK and BPSK profiles."
+width = 1
+values = [{ name = "DISABLED", value = 0x0, description = "The report response is no extended-range SU PPDU.", sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }, { name = "ENABLED", value = 0x1, description = "The report response is an extended-range SU PPDU.", sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"] }]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG"]

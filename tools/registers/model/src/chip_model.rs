@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::FileSystem;
+
 use crate::{MemoryLayout, RegisterEvidenceSet, ReviewAnnotation, analog::AnalogAddress};
 
 mod block_type;
@@ -29,12 +31,12 @@ use block_type::{Context, ExpansionBudget, check_name};
 pub use controls::{ControlKind, ExpandedControl, ExpandedGateGroup, ResolvedField};
 pub use error::{Error, ErrorKind};
 pub use source::{
-    AnalogInstance, AnalogSpace, ClockSource, Command, Control, Dim, Extent, Field, FieldClass,
-    GateGroup, Group, Instance, Interrupt, InterruptOutput, InterruptPair, InterruptSources,
-    LayoutPlacement, Mux, OpaqueReview, Pointer, PointerEncoding, ROOT_SCHEMA, RamRegion, ReadSafe,
-    Register, Reserved, Reset, ReviewOverride, RootFile, SharedControl, Sourced, Space,
-    TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview, UnboundInterrupt, Value, ValueRange, View,
-    WriteRange,
+    AnalogInstance, AnalogSpace, ClockSource, Command, Control, Definitions, Dictionary, Dim,
+    Extent, Field, FieldClass, Flag, FlagSet, GateGroup, Group, Instance, Integer, Interrupt,
+    InterruptOutput, InterruptPair, InterruptSources, LayoutPlacement, Mux, OpaqueReview, Pointer,
+    PointerEncoding, ROOT_SCHEMA, RamRegion, ReadSafe, Register, Reserved, Reset, ReviewOverride,
+    RootFile, SharedControl, Sourced, Space, TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview,
+    UnboundInterrupt, Value, ValueRange, View, Window, WriteRange,
 };
 
 /// Where an expanded register is.
@@ -83,6 +85,7 @@ pub struct ChipModel {
     root: RootFile,
     pub hart_geometry: Option<topology::Geometry>,
     types: BTreeMap<String, BlockType>,
+    definitions: Definitions,
     layouts: Vec<MemoryLayout>,
     registers: Vec<ExpandedRegister>,
     controls: Vec<ExpandedControl>,
@@ -90,16 +93,20 @@ pub struct ChipModel {
 }
 
 impl ChipModel {
-    /// Load the root at `path`, the types and layouts it includes (relative
-    /// to its directory), check every rule and expand every instance. Every
-    /// `sources` entry must be an ID of `evidence`.
-    pub fn load(path: &Path, evidence: &RegisterEvidenceSet) -> Result<Self, Error> {
+    /// Load the root at `path` in `fs`, the types and layouts it includes
+    /// (relative to its directory), check every rule and expand every
+    /// instance. Every `sources` entry must be an ID of `evidence`.
+    pub fn load(
+        fs: &dyn FileSystem,
+        path: &Path,
+        evidence: &RegisterEvidenceSet,
+    ) -> Result<Self, Error> {
         let ids = evidence
             .source_ids()
             .into_iter()
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
-        let text = std::fs::read_to_string(path)
+        let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "kebab-case")]
@@ -109,7 +116,7 @@ impl ChipModel {
         let source: HartSource = toml_edit::de::from_str(&text)
             .map_err(|e| Error::new(path, "", ErrorKind::Parse(e.to_string())))?;
         let base = path.parent().unwrap_or(Path::new("."));
-        let harts = topology::count(base, source.hart_facts.as_deref())?;
+        let harts = topology::count(fs, base, source.hart_facts.as_deref())?;
         let resolved = topology::resolve(&text, harts, path)?;
         let mut root: RootFile = toml_edit::de::from_str(&resolved)
             .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;
@@ -140,8 +147,9 @@ impl ChipModel {
         let base = path.parent().unwrap_or(Path::new("."));
 
         topology::instances(&mut root, path)?;
-        let types = load_types(context, base, &root.types, harts)?;
-        let mut layouts = load_layouts(context, base, &root.layouts)?;
+        let definitions = load_definitions(fs, context, base, root.definitions.as_deref())?;
+        let types = load_types(fs, context, base, &root.types, harts, &definitions)?;
+        let mut layouts = load_layouts(fs, context, base, &root.layouts)?;
         let regions = check_ram_regions(context, &root.ram_regions)?;
         let mut names = BTreeSet::new();
         check_instances(context, &root, &types, harts, &mut names)?;
@@ -159,6 +167,7 @@ impl ChipModel {
             root,
             hart_geometry: harts,
             types,
+            definitions,
             layouts,
             registers,
             controls: controls.links,
@@ -220,6 +229,11 @@ impl ChipModel {
         &self.root.ram_regions
     }
 
+    /// The chip's shared dictionaries and flag sets.
+    pub fn definitions(&self) -> &Definitions {
+        &self.definitions
+    }
+
     /// The memory layouts, each with the placement the root gives it.
     pub fn layouts(&self) -> &[MemoryLayout] {
         &self.layouts
@@ -262,19 +276,79 @@ fn safe_include(
     Ok(())
 }
 
+/// The chip's shared dictionaries and flag sets, each checked, every name
+/// once.
+fn load_definitions(
+    fs: &dyn FileSystem,
+    context: Context<'_>,
+    base: &Path,
+    include: Option<&str>,
+) -> Result<Definitions, Error> {
+    let Some(include) = include else {
+        return Ok(Definitions::default());
+    };
+    safe_include(context, include, &mut BTreeSet::new())?;
+    let path = base.join(include);
+    let text = crate::read_text(fs, &path)
+        .map_err(|error| Error::new(&path, "", ErrorKind::Read(error)))?;
+    let definitions: Definitions = toml_edit::de::from_str(&text)
+        .map_err(|error| Error::new(&path, "", ErrorKind::Parse(error.to_string())))?;
+    let context = Context {
+        path: &path,
+        ..context
+    };
+    if definitions.schema != DEFINITIONS_SCHEMA {
+        return Err(context.error(
+            "",
+            ErrorKind::Schema {
+                expected: DEFINITIONS_SCHEMA,
+                found: definitions.schema,
+            },
+        ));
+    }
+    let mut names = BTreeSet::new();
+    for dictionary in &definitions.dictionaries {
+        block_type::check_dictionary(context, &dictionary.name, dictionary)?;
+        if !names.insert(dictionary.name.clone()) {
+            return Err(context.error(
+                &dictionary.name,
+                ErrorKind::Duplicate(dictionary.name.clone()),
+            ));
+        }
+    }
+    for flags in &definitions.flags {
+        block_type::check_flags(context, &flags.name, flags)?;
+        if !names.insert(flags.name.clone()) || !names.insert(flags.flag.clone()) {
+            return Err(context.error(&flags.name, ErrorKind::Duplicate(flags.name.clone())));
+        }
+    }
+    Ok(definitions)
+}
+
+/// The schema of a chip's definitions file.
+const DEFINITIONS_SCHEMA: u32 = 1;
+
 fn load_types(
+    fs: &dyn FileSystem,
     context: Context<'_>,
     base: &Path,
     includes: &[String],
     harts: Option<topology::Geometry>,
+    definitions: &Definitions,
 ) -> Result<BTreeMap<String, BlockType>, Error> {
     let mut seen = BTreeSet::new();
     let mut types = BTreeMap::new();
     let mut budget = ExpansionBudget::default();
     for include in includes {
         safe_include(context, include, &mut seen)?;
-        let block_type =
-            BlockType::load(&base.join(include), context.evidence, &mut budget, harts)?;
+        let block_type = BlockType::load(
+            fs,
+            &base.join(include),
+            context.evidence,
+            &mut budget,
+            harts,
+            definitions,
+        )?;
         let name = block_type.name().to_owned();
         if types.contains_key(&name) {
             return Err(Error::new(
@@ -290,6 +364,7 @@ fn load_types(
 
 /// Memory layouts keep their own format; the root, not the file, places them.
 fn load_layouts(
+    fs: &dyn FileSystem,
     context: Context<'_>,
     base: &Path,
     includes: &[String],
@@ -301,7 +376,7 @@ fn load_layouts(
     if includes.is_empty() {
         return Ok(Vec::new());
     }
-    let layouts = crate::layouts::parse_layouts(base, includes, &mut BTreeMap::new())
+    let layouts = crate::layouts::parse_layouts(fs, base, includes, &mut BTreeMap::new())
         .map_err(|error| context.error("", ErrorKind::Layouts(Box::new(error))))?;
     for layout in &layouts {
         if !layout.placement.is_empty() {

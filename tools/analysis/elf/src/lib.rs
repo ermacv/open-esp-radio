@@ -7,19 +7,38 @@
 //! parsing `llvm-nm` or `llvm-objdump` output or walking `object` itself.
 //! It depends on no other repository package, so Blobray's standalone
 //! extraction takes it by path.
-
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 use object::read::archive::ArchiveFile;
 use object::{
-    Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
+    Object as _, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
 };
 use std::collections::BTreeMap;
 use std::fmt;
 
+mod attributes;
 pub mod classify;
 pub mod dwarf;
 pub mod rv32;
+
+pub use attributes::Architecture;
 
 /// Why a file could not be read.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,7 +136,7 @@ impl SymbolKind {
     /// the ELF reader: common objects are data and GNU indirect functions text.
     pub fn of_type(st_type: u8) -> Self {
         use object::elf::*;
-        match st_type {
+        match SymbolType(st_type) {
             STT_FUNC | STT_GNU_IFUNC => Self::Text,
             STT_OBJECT | STT_COMMON => Self::Data,
             STT_SECTION => Self::Section,
@@ -227,7 +246,7 @@ impl SectionKind {
     /// Classify the raw section-header `sh_type`.
     pub fn of(sh_type: u32) -> Self {
         use object::elf::*;
-        match sh_type {
+        match object::elf::SectionType(sh_type) {
             SHT_PROGBITS => Self::Program,
             SHT_NOBITS => Self::NoBits,
             SHT_SYMTAB => Self::SymbolTable,
@@ -235,7 +254,7 @@ impl SectionKind {
             SHT_REL => Self::Rel,
             SHT_RELA => Self::Rela,
             SHT_DYNAMIC => Self::Dynamic,
-            other => Self::Other(other),
+            other => Self::Other(other.0),
         }
     }
 }
@@ -258,17 +277,17 @@ pub struct ProgramHeader {
 impl ProgramHeader {
     /// `PF_R`.
     pub fn readable(&self) -> bool {
-        self.flags & object::elf::PF_R != 0
+        self.flags & object::elf::PF_R.0 != 0
     }
 
     /// `PF_W`.
     pub fn writable(&self) -> bool {
-        self.flags & object::elf::PF_W != 0
+        self.flags & object::elf::PF_W.0 != 0
     }
 
     /// `PF_X`.
     pub fn executable(&self) -> bool {
-        self.flags & object::elf::PF_X != 0
+        self.flags & object::elf::PF_X.0 != 0
     }
 }
 
@@ -290,14 +309,16 @@ pub enum ProgramHeaderKind {
 impl Section<'_> {
     /// Whether `address` lies in the section's address range.
     pub fn contains(&self, address: u64) -> bool {
-        self.address <= address && address - self.address < self.size
+        address
+            .checked_sub(self.address)
+            .is_some_and(|offset| offset < self.size)
     }
 
     /// The little-endian word at `address`, when the file holds it.
     pub fn word(&self, address: u64) -> Option<u32> {
         let at = usize::try_from(address.checked_sub(self.address)?).ok()?;
-        let bytes = self.data.get(at..at.checked_add(4)?)?;
-        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        let bytes = self.data.get(at..)?.first_chunk::<4>()?;
+        Some(u32::from_le_bytes(*bytes))
     }
 }
 
@@ -403,6 +424,8 @@ pub struct Site {
 pub struct Code<'data> {
     /// Archive member, or empty for a standalone file.
     pub member: String,
+    /// Index of its symbol in the static symbol table.
+    pub symbol: usize,
     pub name: &'data str,
     pub bytes: &'data [u8],
     pub sites: Vec<Site>,
@@ -419,32 +442,168 @@ pub fn is_binary(bytes: &[u8]) -> bool {
     bytes.starts_with(b"!<arch>\n") || bytes.starts_with(b"\x7fELF")
 }
 
-/// Every member of the static archive `bytes`, by name, in archive order.
-/// A thin archive, whose members live elsewhere, is refused.
-pub fn members(bytes: &[u8]) -> Result<Vec<(String, &[u8])>> {
-    let archive = ArchiveFile::parse(bytes).map_err(parse_error)?;
-    if archive.is_thin() {
-        return Err(Error::new("thin archives hold no members"));
-    }
-    let mut members = Vec::new();
-    for member in archive.members() {
-        let member = member.map_err(parse_error)?;
-        let name = String::from_utf8_lossy(member.name()).into_owned();
-        members.push((name, member.data(bytes).map_err(parse_error)?));
-    }
-    Ok(members)
+/// One member of [`objects`] that is an ELF file: its place in the
+/// archive, its member name (empty for a single file) and the parsed file.
+pub struct Object<'data> {
+    pub index: usize,
+    pub member: String,
+    pub elf: Elf<'data>,
 }
 
-/// The ELF objects of `bytes`: each member of a static archive that parses
-/// as one, by member name, or the single ELF file with an empty name.
-pub fn objects(bytes: &[u8]) -> Result<Vec<(String, Elf<'_>)>> {
-    if bytes.starts_with(b"!<arch>\n") {
-        return Ok(members(bytes)?
-            .into_iter()
-            .filter_map(|(name, data)| Elf::parse(data).ok().map(|elf| (name, elf)))
-            .collect());
+/// One member of [`objects`] that is no ELF object, by name, with why.
+#[derive(Debug, Eq, PartialEq)]
+pub struct NotObject<'data> {
+    pub index: usize,
+    pub member: String,
+    pub reason: Reason<'data>,
+}
+
+/// Why a member is no ELF object.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Reason<'data> {
+    /// Neither ELF nor LLVM bitcode: a linker script, metadata, text or
+    /// another format.
+    NotElf,
+    /// LLVM bitcode (raw or in its wrapper), with its bytes.
+    Bitcode(&'data [u8]),
+    /// A member of a thin archive, whose bytes live outside the archive.
+    Thin,
+    /// ELF magic, but the file does not parse.
+    Malformed(Error),
+    /// The archive's member header or data cannot be read; no member after
+    /// it is read.
+    Unreadable(Error),
+}
+
+impl fmt::Display for Reason<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotElf => f.write_str("not an ELF object"),
+            Self::Bitcode(_) => f.write_str("LLVM bitcode"),
+            Self::Thin => f.write_str("a thin archive's member, whose bytes live elsewhere"),
+            Self::Malformed(error) => write!(f, "malformed ELF: {error}"),
+            Self::Unreadable(error) => write!(f, "unreadable member: {error}"),
+        }
     }
-    Ok(vec![(String::new(), Elf::parse(bytes)?)])
+}
+
+impl fmt::Display for NotObject<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.member.is_empty() {
+            write!(f, "member {}: {}", self.index, self.reason)
+        } else {
+            write!(f, "{}: {}", self.member, self.reason)
+        }
+    }
+}
+
+impl From<NotObject<'_>> for Error {
+    fn from(not: NotObject<'_>) -> Self {
+        Self(not.to_string())
+    }
+}
+
+/// Whether `bytes` are LLVM bitcode: its raw magic or its wrapper's.
+pub fn is_bitcode(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"BC\xc0\xde") || bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
+}
+
+/// Every member of `bytes`, in archive order, as an [`Object`] or as the
+/// [`NotObject`] that names why it is none: each member of a static or thin
+/// archive, or the single file `bytes` with an empty name. An archive whose
+/// header cannot be read is refused.
+pub fn objects(bytes: &[u8]) -> Result<Objects<'_>> {
+    if bytes.starts_with(b"!<arch>\n") || bytes.starts_with(b"!<thin>\n") {
+        let archive = ArchiveFile::parse(bytes).map_err(parse_error)?;
+        return Ok(Objects(Members::Archive {
+            bytes,
+            members: archive.members(),
+            index: 0,
+        }));
+    }
+    Ok(Objects(Members::Single(Some(bytes))))
+}
+
+/// The members [`objects`] reads, one at a time.
+pub struct Objects<'data>(Members<'data>);
+
+enum Members<'data> {
+    Single(Option<&'data [u8]>),
+    Archive {
+        bytes: &'data [u8],
+        members: object::read::archive::ArchiveMemberIterator<'data>,
+        index: usize,
+    },
+    /// After an unreadable member header: nothing after it can be found.
+    Ended,
+}
+
+impl<'data> Iterator for Objects<'data> {
+    type Item = std::result::Result<Object<'data>, NotObject<'data>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            Members::Single(bytes) => bytes.take().map(|bytes| classify(0, String::new(), bytes)),
+            Members::Archive {
+                bytes,
+                members,
+                index,
+            } => {
+                let at = *index;
+                *index = at.saturating_add(1);
+                let member = match members.next()? {
+                    Ok(member) => member,
+                    Err(error) => {
+                        self.0 = Members::Ended;
+                        return Some(Err(NotObject {
+                            index: at,
+                            member: String::new(),
+                            reason: Reason::Unreadable(parse_error(error)),
+                        }));
+                    }
+                };
+                let name = String::from_utf8_lossy(member.name()).into_owned();
+                if member.is_thin() {
+                    return Some(Err(NotObject {
+                        index: at,
+                        member: name,
+                        reason: Reason::Thin,
+                    }));
+                }
+                Some(match member.data(*bytes) {
+                    Ok(data) => classify(at, name, data),
+                    Err(error) => Err(NotObject {
+                        index: at,
+                        member: name,
+                        reason: Reason::Unreadable(parse_error(error)),
+                    }),
+                })
+            }
+            Members::Ended => None,
+        }
+    }
+}
+
+fn classify<'data>(
+    index: usize,
+    member: String,
+    bytes: &'data [u8],
+) -> std::result::Result<Object<'data>, NotObject<'data>> {
+    let reason = if bytes.starts_with(b"\x7fELF") {
+        match Elf::parse(bytes) {
+            Ok(elf) => return Ok(Object { index, member, elf }),
+            Err(error) => Reason::Malformed(error),
+        }
+    } else if is_bitcode(bytes) {
+        Reason::Bitcode(bytes)
+    } else {
+        Reason::NotElf
+    };
+    Err(NotObject {
+        index,
+        member,
+        reason,
+    })
 }
 
 impl<'data> Elf<'data> {
@@ -475,11 +634,6 @@ impl<'data> Elf<'data> {
             return Err(Error::new("not a static little-endian RV32 executable"));
         }
         Ok(elf)
-    }
-
-    /// Whether the file is an executable.
-    pub fn is_executable(&self) -> bool {
-        self.file.kind() == object::ObjectKind::Executable
     }
 
     /// Whether the file is a relocatable object.
@@ -552,13 +706,13 @@ impl<'data> Elf<'data> {
                         object::elf::PT_DYNAMIC => ProgramHeaderKind::Dynamic,
                         object::elf::PT_INTERP => ProgramHeaderKind::Interpreter,
                         object::elf::PT_TLS => ProgramHeaderKind::Tls,
-                        other => ProgramHeaderKind::Other(other),
+                        other => ProgramHeaderKind::Other(other.0),
                     },
                     address: header.p_vaddr(endian).into(),
                     file_offset: header.p_offset(endian).into(),
                     file_size: header.p_filesz(endian).into(),
                     memory_size: header.p_memsz(endian).into(),
-                    flags: header.p_flags(endian),
+                    flags: header.p_flags(endian).0,
                 })
                 .collect()
         }
@@ -572,7 +726,7 @@ impl<'data> Elf<'data> {
     /// The raw `e_flags` of the file header.
     pub fn header_flags(&self) -> u32 {
         match self.file.flags() {
-            object::FileFlags::Elf { e_flags, .. } => e_flags,
+            object::FileFlags::Elf { e_flags, .. } => e_flags.0,
             _ => 0,
         }
     }
@@ -619,7 +773,7 @@ impl<'data> Elf<'data> {
             size: segment.size(),
             executable: matches!(
                 segment.flags(),
-                object::SegmentFlags::Elf { p_flags } if p_flags & object::elf::PF_X != 0
+                object::SegmentFlags::Elf { p_flags, .. } if p_flags.contains(object::elf::PF_X)
             ),
             data: segment.data().unwrap_or_default(),
         })
@@ -690,11 +844,19 @@ impl<'data> Elf<'data> {
                 .and_then(|index| sections.get(&index))
                 .is_some_and(|section| section.executable)
         };
-        let sized: Vec<(u64, u64)> = self
+        let sized = self
             .symbols()
             .filter(|s| s.kind == SymbolKind::Text && s.size > 0)
-            .map(|s| (s.address, s.address + s.size))
-            .collect();
+            .map(|s| {
+                let end = s.address.checked_add(s.size).ok_or_else(|| {
+                    Error::new(format!(
+                        "function symbol {}: its address {:#x} and size {:#x} pass the address space",
+                        s.name, s.address, s.size
+                    ))
+                })?;
+                Ok((s.address, end))
+            })
+            .collect::<Result<Vec<(u64, u64)>>>()?;
         let mut by_address: BTreeMap<u32, (u32, Vec<String>, usize)> = BTreeMap::new();
         for s in self.symbols() {
             let untyped_entry = s.kind == SymbolKind::Unknown
@@ -718,9 +880,9 @@ impl<'data> Elf<'data> {
             entry.0 = entry.0.max(size);
             entry.1.push(s.name.to_owned());
         }
-        let starts: Vec<u32> = by_address.keys().copied().collect();
         let mut functions = Vec::with_capacity(by_address.len());
-        for (index, (address, (size, mut names, section))) in by_address.into_iter().enumerate() {
+        let mut by_address = by_address.into_iter().peekable();
+        while let Some((address, (size, mut names, section))) = by_address.next() {
             names.sort();
             names.dedup();
             let size = if size != 0 {
@@ -729,10 +891,15 @@ impl<'data> Elf<'data> {
                 let header = sections
                     .get(&section)
                     .ok_or_else(|| Error::new("symbol in a missing section"))?;
-                let end = header.address + header.size;
-                let next = starts
-                    .get(index + 1)
-                    .map_or(end, |&next| u64::from(next).min(end));
+                let end = header.address.checked_add(header.size).ok_or_else(|| {
+                    Error::new(format!(
+                        "section {}: its address {:#x} and size {:#x} pass the address space",
+                        header.name, header.address, header.size
+                    ))
+                })?;
+                let next = by_address
+                    .peek()
+                    .map_or(end, |&(next, _)| u64::from(next).min(end));
                 u32::try_from(next.saturating_sub(u64::from(address)))
                     .map_err(|_| Error::new("function extent beyond RV32"))?
             };
@@ -754,19 +921,45 @@ impl<'data> Elf<'data> {
     /// section through its section symbol or a local symbol is a
     /// [`Reference::Local`] offset, addend included.
     pub fn code(&self, member: &str) -> Result<Vec<Code<'data>>> {
+        self.sized_functions(member, |s| !s.name.is_empty())
+    }
+
+    /// Every defined, sized function symbol as [`Elf::code`] reads it,
+    /// unnamed ones included.
+    pub fn every_code(&self, member: &str) -> Result<Vec<Code<'data>>> {
+        self.sized_functions(member, |_| true)
+    }
+
+    /// The defined, sized function symbols `keep` admits, with their bytes
+    /// and relocations.
+    fn sized_functions(
+        &self,
+        member: &str,
+        keep: impl Fn(&Symbol<'data>) -> bool,
+    ) -> Result<Vec<Code<'data>>> {
         let mut relocations: BTreeMap<usize, Vec<Relocation>> = BTreeMap::new();
         for s in self.sections() {
             relocations.insert(s.index, self.relocations(s.index)?.collect());
         }
         let mut out = Vec::new();
         for s in self.symbols() {
-            if s.kind != SymbolKind::Text || s.size == 0 || !s.defined || s.name.is_empty() {
+            if s.kind != SymbolKind::Text || s.size == 0 || !s.defined || !keep(&s) {
                 continue;
             }
             let Some(index) = s.section else { continue };
             let header = self.section(index)?;
-            let start = usize::try_from(s.address - header.address)
-                .map_err(|_| Error::new("function offset overflow"))?;
+            let start = s
+                .address
+                .checked_sub(header.address)
+                .ok_or_else(|| {
+                    Error::new(format!(
+                        "{member}: {} at {:#x} lies below its section {} at {:#x}",
+                        s.name, s.address, header.name, header.address
+                    ))
+                })
+                .and_then(|offset| {
+                    usize::try_from(offset).map_err(|_| Error::new("function offset overflow"))
+                })?;
             let end = start
                 .checked_add(usize::try_from(s.size).map_err(|_| Error::new("size overflow"))?)
                 .ok_or_else(|| Error::new("function extent overflow"))?;
@@ -776,41 +969,52 @@ impl<'data> Elf<'data> {
                     s.name
                 )));
             };
+            // A position `in_section` of the function's section, with the
+            // relocation's addend, as an offset from the function's start:
+            // the file's numbers, whose sum need not fit.
+            let local = |r: &Relocation, in_section: Option<i64>| {
+                in_section
+                    .and_then(|offset| offset.checked_add(r.addend))
+                    .zip(i64::try_from(start).ok())
+                    .and_then(|(offset, start)| offset.checked_sub(start))
+                    .map(Reference::Local)
+                    .ok_or_else(|| {
+                        Error::new(format!(
+                            "{member}: {}: the relocation at {:#x} names a position outside the address space",
+                            s.name, r.at
+                        ))
+                    })
+            };
             let mut sites = Vec::new();
             for r in relocations.get(&index).into_iter().flatten() {
+                // The relocation's place in the function, if it is inside it.
                 let Some(offset) =
                     r.at.checked_sub(header.address)
                         .and_then(|o| usize::try_from(o).ok())
+                        .filter(|offset| *offset < end)
+                        .and_then(|offset| offset.checked_sub(start))
                 else {
                     continue;
                 };
-                if offset < start || offset >= end {
-                    continue;
-                }
                 let reference = match r.target {
                     Target::Symbol(target) => {
                         let target = self.symbol_at(target)?;
                         if target.section == Some(index)
                             && (target.kind == SymbolKind::Section || !target.global)
                         {
-                            Reference::Local(
-                                target.address as i64 - header.address as i64 + r.addend
-                                    - start as i64,
-                            )
+                            local(r, signed_difference(target.address, header.address))?
                         } else if target.name.is_empty() || target.kind == SymbolKind::Section {
                             Reference::Anonymous
                         } else {
                             Reference::Symbol(target.name.to_owned())
                         }
                     }
-                    Target::Section(target) if target == index => {
-                        Reference::Local(r.addend - start as i64)
-                    }
+                    Target::Section(target) if target == index => local(r, Some(0))?,
                     Target::Section(_) => Reference::Anonymous,
                     Target::Absolute | Target::Other => Reference::Other,
                 };
                 sites.push(Site {
-                    offset: offset - start,
+                    offset,
                     r_type: r.r_type,
                     reference,
                 });
@@ -818,6 +1022,7 @@ impl<'data> Elf<'data> {
             sites.sort_by_key(|site| (site.offset, site.r_type));
             out.push(Code {
                 member: member.to_owned(),
+                symbol: s.index,
                 name: s.name,
                 bytes,
                 sites,
@@ -842,7 +1047,7 @@ fn raw_symbol<'data>(entry: object::Symbol<'data, '_>) -> RawSymbol<'data> {
 
 fn symbol_kind(entry: &object::Symbol<'_, '_>) -> SymbolKind {
     match entry.flags() {
-        object::SymbolFlags::Elf { st_info, .. } => SymbolKind::of_type(st_info & 0xf),
+        object::SymbolFlags::Elf { st_info, .. } => SymbolKind::of_type(st_info.st_type().0),
         _ => SymbolKind::Unknown,
     }
 }
@@ -866,7 +1071,7 @@ fn section<'data>(
     header: &object::Section<'data, '_>,
 ) -> Section<'data> {
     let flags = classify::SectionFlags(match header.flags() {
-        object::SectionFlags::Elf { sh_flags } => sh_flags,
+        object::SectionFlags::Elf { sh_flags, .. } => sh_flags.0,
         _ => 0,
     });
     // Only `SHT_NOBITS` (and the null section) occupy no file bytes.
@@ -904,15 +1109,25 @@ fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32) {
             .elf_section_table()
             .section(index)
             .map_or((0, 0), |header| {
-                (header.sh_type(elf.endian()), header.sh_info(elf.endian()))
+                (header.sh_type(elf.endian()).0, header.sh_info(elf.endian()))
             }),
         object::File::Elf64(elf) => elf
             .elf_section_table()
             .section(index)
             .map_or((0, 0), |header| {
-                (header.sh_type(elf.endian()), header.sh_info(elf.endian()))
+                (header.sh_type(elf.endian()).0, header.sh_info(elf.endian()))
             }),
         _ => (0, 0),
+    }
+}
+
+/// `minuend - subtrahend` of two of a file's addresses, if an `i64` holds it.
+fn signed_difference(minuend: u64, subtrahend: u64) -> Option<i64> {
+    match minuend.checked_sub(subtrahend) {
+        Some(ahead) => i64::try_from(ahead).ok(),
+        None => subtrahend
+            .checked_sub(minuend)
+            .and_then(|behind| 0_i64.checked_sub_unsigned(behind)),
     }
 }
 
@@ -923,7 +1138,7 @@ fn relocation(section: usize, at: u64, r: &object::Relocation) -> Option<Relocat
     Some(Relocation {
         section,
         at,
-        r_type,
+        r_type: r_type.0,
         target: match r.target() {
             RelocationTarget::Symbol(index) => Target::Symbol(index.0),
             RelocationTarget::Section(index) => Target::Section(index.0),

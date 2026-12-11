@@ -1,11 +1,10 @@
-//! The ESP32-S31 table through the chip-neutral planner: each module emits
-//! its vendor dependency edges, lowest first, at refcount boundaries.
+//! The ESP32-S31 table through the chip-neutral accounting: each module has
+//! its vendor dependency edges, lowest first, where no other held module
+//! lists them.
 
 use std::vec::Vec;
 
-use oer_chips_family_radio_modem_clock::{
-    DependencySet, execute_acquire, execute_release, table_is_consistent,
-};
+use oer_chips_family_radio_modem_clock::DependencySet;
 
 use super::*;
 
@@ -20,165 +19,108 @@ const IEEE802154_EDGES: [Dependency; 7] = [
     Dependency(crate::power::clock::ChipDependency::Ieee802154ApbAndMac),
 ];
 
-fn acquire(
-    planner: ModemClockPlanner,
-    dependencies: DependencySet<Dependency>,
-) -> (ModemClockPlanner, ModemClockLease, Vec<Dependency>) {
-    let mut edges = Vec::new();
-    let prepared = planner
-        .prepare_acquire(dependencies)
-        .unwrap_or_else(|_| panic!("managed baseline"));
-    let (planner, lease) = execute_acquire(prepared, |dependency| {
-        edges.push(dependency);
-        Ok::<(), ()>(())
-    })
-    .unwrap_or_else(|_| panic!("every edge performed"));
-    (planner, lease, edges)
+fn acquire(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
+    clocks
+        .acquire(Module(module), || ())
+        .low_bit_first()
+        .collect()
 }
 
-fn release(
-    planner: ModemClockPlanner,
-    lease: ModemClockLease,
-) -> (ModemClockPlanner, Vec<Dependency>) {
-    let mut edges = Vec::new();
-    let prepared = planner
-        .prepare_release(lease)
-        .unwrap_or_else(|_| panic!("exact lease"));
-    let planner = execute_release(prepared, |dependency| {
-        edges.push(dependency);
-        Ok::<(), ()>(())
-    })
-    .unwrap_or_else(|_| panic!("every edge performed"));
-    (planner, edges)
+fn release(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
+    use oer_chips_family_radio_modem_clock::Released;
+    match clocks.release(Module(module)) {
+        Released::NotHeld => Vec::new(),
+        Released::Held { edges } | Released::Last { edges } => edges.low_bit_first().collect(),
+    }
 }
 
 #[test]
-fn the_table_is_consistent() {
-    assert!(table_is_consistent::<Dependency>());
+fn the_tables_are_in_index_order() {
+    use oer_chips_family_radio_modem_clock::ModemClockModule as _;
+    for (position, dependency) in Dependency::LOW_BIT_FIRST.iter().enumerate() {
+        assert_eq!(dependency.index().get(), position);
+    }
+    for (position, module) in Module::ALL.iter().enumerate() {
+        assert_eq!(module.index().get(), position);
+        assert_eq!(module.dependencies(), set(module.0));
+    }
+}
+
+fn chip(dependencies: &[ChipDependency]) -> Vec<Dependency> {
+    dependencies.iter().copied().map(Dependency).collect()
+}
+
+fn set(module: ModemClockModule) -> DependencySet<Dependency> {
+    crate::power::clock::module_dependencies(module)
 }
 
 #[test]
 fn the_ieee802154_set_is_acquired_and_released_low_bit_first() {
-    let identity = ModemClockPlannerIdentity::new().expect("identity capacity");
-    let planner = ModemClockPlanner::managed(identity);
-    let (planner, lease, edges) = acquire(
-        planner,
-        crate::power::clock::module_dependencies(ModemClockModule::Ieee802154),
+    let mut clocks = ModemClocks::new();
+    assert_eq!(
+        acquire(&mut clocks, ModemClockModule::Ieee802154),
+        IEEE802154_EDGES
     );
-    assert_eq!(edges, IEEE802154_EDGES);
-    let (_planner, edges) = release(planner, lease);
-    assert_eq!(edges, IEEE802154_EDGES);
+    assert_eq!(
+        release(&mut clocks, ModemClockModule::Ieee802154),
+        IEEE802154_EDGES
+    );
 }
 
 #[test]
 fn a_second_module_enables_only_its_missing_dependencies() {
-    let identity = ModemClockPlannerIdentity::new().expect("identity capacity");
-    let planner = ModemClockPlanner::managed(identity);
-    let (planner, wifi, _) = acquire(
-        planner,
-        crate::power::clock::module_dependencies(ModemClockModule::Wifi),
-    );
+    use ChipDependency as D;
+    let mut clocks = ModemClocks::new();
+    acquire(&mut clocks, ModemClockModule::Wifi);
     // Coexistence, the PLL source and the 80x1 clock are already on for Wi-Fi.
-    let (planner, bluetooth, edges) = acquire(
-        planner,
-        crate::power::clock::module_dependencies(ModemClockModule::Bluetooth),
-    );
     assert_eq!(
-        edges,
-        [
-            Dependency(crate::power::clock::ChipDependency::Etm),
-            Dependency(crate::power::clock::ChipDependency::BtMac),
-            Dependency(crate::power::clock::ChipDependency::BtPeripheral),
-            Dependency(crate::power::clock::ChipDependency::BtApbAndSecurity),
-            Dependency(crate::power::clock::ChipDependency::BtIeee802154CommonBaseband),
-        ]
+        acquire(&mut clocks, ModemClockModule::Bluetooth),
+        chip(&[
+            D::Etm,
+            D::BtMac,
+            D::BtPeripheral,
+            D::BtApbAndSecurity,
+            D::BtIeee802154CommonBaseband
+        ])
     );
     // Leaving Wi-Fi keeps every dependency Bluetooth still uses.
-    let (planner, edges) = release(planner, wifi);
     assert_eq!(
-        edges,
-        [
-            Dependency(crate::power::clock::ChipDependency::WifiApb),
-            Dependency(crate::power::clock::ChipDependency::WifiBb44m),
-            Dependency(crate::power::clock::ChipDependency::WifiMac),
-            Dependency(crate::power::clock::ChipDependency::WifiBb),
-        ]
+        release(&mut clocks, ModemClockModule::Wifi),
+        chip(&[D::WifiApb, D::WifiBb44m, D::WifiMac, D::WifiBb])
     );
-    let (_planner, edges) = release(planner, bluetooth);
     assert_eq!(
-        edges,
-        [
-            Dependency(crate::power::clock::ChipDependency::Pll160AndModemSource),
-            Dependency(crate::power::clock::ChipDependency::Coexistence),
-            Dependency(crate::power::clock::ChipDependency::WifiBb80x1),
-            Dependency(crate::power::clock::ChipDependency::Etm),
-            Dependency(crate::power::clock::ChipDependency::BtMac),
-            Dependency(crate::power::clock::ChipDependency::BtPeripheral),
-            Dependency(crate::power::clock::ChipDependency::BtApbAndSecurity),
-            Dependency(crate::power::clock::ChipDependency::BtIeee802154CommonBaseband),
-        ]
+        release(&mut clocks, ModemClockModule::Bluetooth),
+        chip(&[
+            D::Pll160AndModemSource,
+            D::Coexistence,
+            D::WifiBb80x1,
+            D::Etm,
+            D::BtMac,
+            D::BtPeripheral,
+            D::BtApbAndSecurity,
+            D::BtIeee802154CommonBaseband,
+        ])
     );
 }
 
 #[test]
-fn the_analog_i2c_master_edge_follows_every_module_request() {
-    let identity = ModemClockPlannerIdentity::new().expect("identity capacity");
-    let planner = ModemClockPlanner::managed(identity);
-    let (planner, first, first_edges) = acquire(
-        planner,
-        crate::power::clock::module_dependencies(ModemClockModule::Phy),
-    );
-    assert!(first_edges.contains(&Dependency(
-        crate::power::clock::ChipDependency::AnalogI2cMaster
-    )));
-    let (planner, second, second_edges) = acquire(
-        planner,
-        crate::power::clock::module_dependencies(ModemClockModule::AnalogI2cMaster),
-    );
-    // The platform owner counts analog-I2C references, so each request
-    // reaches it even while the dependency is already enabled.
-    assert_eq!(
-        second_edges,
-        [Dependency(
-            crate::power::clock::ChipDependency::AnalogI2cMaster
-        )]
-    );
-    let (planner, released) = release(planner, second);
-    assert_eq!(
-        released,
-        [Dependency(
-            crate::power::clock::ChipDependency::AnalogI2cMaster
-        )]
-    );
-    let (_planner, released) = release(planner, first);
-    assert!(released.contains(&Dependency(
-        crate::power::clock::ChipDependency::AnalogI2cMaster
-    )));
+fn the_analog_i2c_master_edge_follows_its_last_lister() {
+    let analog = Dependency(ChipDependency::AnalogI2cMaster);
+    let mut clocks = ModemClocks::new();
+    assert!(acquire(&mut clocks, ModemClockModule::Phy).contains(&analog));
+    // The PHY lists the master already: a second lister has no edge.
+    assert!(acquire(&mut clocks, ModemClockModule::AnalogI2cMaster).is_empty());
+    assert!(release(&mut clocks, ModemClockModule::AnalogI2cMaster).is_empty());
+    assert!(release(&mut clocks, ModemClockModule::Phy).contains(&analog));
 }
 
+/// The PHY's module held twice has the first hold's edges alone, and its
+/// release once has them all: the accounting keeps which modules are held.
 #[test]
-fn initialized_wifi_keeps_its_clocks_and_re_enables_them_on_the_next_request() {
-    let identity = ModemClockPlannerIdentity::new().expect("identity capacity");
-    let mut planner = ModemClockPlanner::managed(identity);
-    planner.set_wifi_initialized(true);
-    let (planner, wifi, _) = acquire(
-        planner,
-        crate::power::clock::module_dependencies(ModemClockModule::Wifi),
-    );
-    let (planner, released) = release(planner, wifi);
-    // Only the dependencies outside the Wi-Fi clock group are switched off.
-    assert_eq!(
-        released,
-        [
-            Dependency(crate::power::clock::ChipDependency::Pll160AndModemSource),
-            Dependency(crate::power::clock::ChipDependency::Coexistence)
-        ]
-    );
-    // The next zero-to-one request enables them again, including the
-    // baseband reset carried by the WifiBb edge.
-    let (_planner, _lease, edges) = acquire(
-        planner,
-        crate::power::clock::module_dependencies(ModemClockModule::Wifi),
-    );
-    assert!(edges.contains(&Dependency(crate::power::clock::ChipDependency::WifiBb)));
+fn a_module_held_twice_is_held_once() {
+    let mut clocks = ModemClocks::new();
+    let first = acquire(&mut clocks, ModemClockModule::Phy);
+    assert!(acquire(&mut clocks, ModemClockModule::Phy).is_empty());
+    assert_eq!(release(&mut clocks, ModemClockModule::Phy), first);
+    assert!(release(&mut clocks, ModemClockModule::Phy).is_empty());
 }

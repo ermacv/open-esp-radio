@@ -1,6 +1,9 @@
 //! Work a local producer declares: a place and no block, a frame its producer
 //! fills in the port's slot, and the ends of that work.
 
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::ip::IpProtocol;
 use std::cell::Cell;
 use std::vec::Vec;
 
@@ -35,7 +38,7 @@ fn declines(
 
 fn broadcast() -> Remote {
     Remote {
-        address: [192, 0, 2, 255],
+        address: Ipv4Address::new([192, 0, 2, 255]),
         port: 7,
     }
 }
@@ -71,7 +74,7 @@ fn a_declared_work_holds_a_place_and_no_block() {
         assert_eq!(demand.ready().length, 14 + 20 + 8 + 100);
         assert_eq!(demand.ready().flow, Some(socket.flow()));
         assert_eq!(demand.ready().dscp, dscp);
-        assert_eq!(demand.ready().peer, [0xFF; 6]);
+        assert_eq!(demand.ready().peer, Eui48::new([0xFF; 6]));
         assert!(
             stack.queued().next().is_none(),
             "nothing to evict: no block"
@@ -86,7 +89,7 @@ fn a_declaration_is_refused_as_a_send_is() {
     world_on!(interface(OUR_IP, 24, None), |stack| {
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let far = Remote {
-            address: [198, 51, 100, 1],
+            address: Ipv4Address::new([198, 51, 100, 1]),
             port: 7,
         };
         assert_eq!(
@@ -109,13 +112,13 @@ fn a_declaration_is_refused_as_a_send_is() {
         let other = stack.open_local(6001, best_effort()).unwrap();
         for (on, last) in [(&socket, 3), (&other, 4)] {
             let remote = Remote {
-                address: [192, 0, 2, last],
+                address: Ipv4Address::new([192, 0, 2, last]),
                 port: 7,
             };
             assert!(stack.declare(at(0), on, remote, 10, 7).is_ok());
         }
         let third = Remote {
-            address: [192, 0, 2, 5],
+            address: Ipv4Address::new([192, 0, 2, 5]),
             port: 7,
         };
         assert_eq!(
@@ -142,13 +145,13 @@ fn a_produced_frame_is_written_in_the_slot_and_its_checksum_verifies() {
         assert_eq!(end_of(stack, &socket.ends()), None, "told once");
         let frame = stack.port_mut().sent.pop().unwrap();
         let (ethernet, packet) = EthernetHeader::parse(&frame).unwrap();
-        assert_eq!(ethernet.destination, PEER);
-        assert_eq!(ethernet.source, LOCAL);
+        assert_eq!(ethernet.destination, Eui48::new(PEER));
+        assert_eq!(ethernet.source, Eui48::new(LOCAL));
         assert_eq!(ethernet.ether_type, EtherType::IPV4);
         assert!(Checksum::new().with(&packet[..20]).verifies());
         let ip = Ipv4Header::parse(packet).unwrap();
-        assert_eq!(ip.addresses()[..4], OUR_IP);
-        assert_eq!(ip.addresses()[4..], PEER_IP);
+        assert_eq!(ip.source().octets(), OUR_IP);
+        assert_eq!(ip.destination().octets(), PEER_IP);
         assert_eq!(packet[1] >> 2, 10, "the socket's DSCP");
         let datagram = ip.payload();
         let (udp, data) = UdpHeader::parse(datagram).unwrap();
@@ -160,9 +163,9 @@ fn a_produced_frame_is_written_in_the_slot_and_its_checksum_verifies() {
         assert!(
             Checksum::new()
                 .with(&ipv4_pseudo_header(
-                    OUR_IP,
-                    PEER_IP,
-                    PROTOCOL_UDP,
+                    Ipv4Address::new(OUR_IP),
+                    Ipv4Address::new(PEER_IP),
+                    IpProtocol::UDP,
                     udp.length
                 ))
                 .with(datagram)
@@ -198,9 +201,9 @@ fn a_header_and_filler_go_out_whole_under_a_checksum_that_verifies() {
             assert!(
                 Checksum::new()
                     .with(&ipv4_pseudo_header(
-                        OUR_IP,
-                        PEER_IP,
-                        PROTOCOL_UDP,
+                        Ipv4Address::new(OUR_IP),
+                        Ipv4Address::new(PEER_IP),
+                        IpProtocol::UDP,
                         udp.length
                     ))
                     .with(datagram)
@@ -225,9 +228,9 @@ fn datagram_of(frame: &[u8]) -> (Vec<u8>, bool) {
     let (udp, _) = UdpHeader::parse(datagram).unwrap();
     let verifies = Checksum::new()
         .with(&ipv4_pseudo_header(
-            OUR_IP,
-            PEER_IP,
-            PROTOCOL_UDP,
+            Ipv4Address::new(OUR_IP),
+            Ipv4Address::new(PEER_IP),
+            IpProtocol::UDP,
             udp.length,
         ))
         .with(datagram)
@@ -244,7 +247,7 @@ fn datagram_of(frame: &[u8]) -> (Vec<u8>, bool) {
 fn a_filler_run_the_buffer_holds_is_kept_and_not_written_again() {
     world!(|stack| {
         knows_peer(stack);
-        stack.port_mut().keeps_buffer = true;
+        stack.port_mut().faults.inject(PortFault::KeepsBuffer);
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let run = Held {
             at: 42 + 28,
@@ -288,7 +291,7 @@ fn a_filler_run_the_buffer_holds_is_kept_and_not_written_again() {
 fn a_longer_frame_writes_past_the_run_and_another_frame_ends_it() {
     world!(|stack| {
         knows_peer(stack);
-        stack.port_mut().keeps_buffer = true;
+        stack.port_mut().faults.inject(PortFault::KeepsBuffer);
         let local = stack.open_local(6000, best_effort()).unwrap();
         let channel = stack.open(5000, best_effort()).unwrap();
         let short = stack.declare(at(1), &local, peer(), 40, 15).unwrap();
@@ -296,7 +299,7 @@ fn a_longer_frame_writes_past_the_run_and_another_frame_ends_it() {
             produce_next(stack, at(1), header_and_filler).unwrap(),
             Some((short, 15))
         );
-        let _ = stack.port_mut().sent.pop();
+        drop(stack.port_mut().sent.pop());
         let long = stack.declare(at(1), &local, peer(), 300, 16).unwrap();
         assert_eq!(
             produce_next(stack, at(1), header_and_filler).unwrap(),
@@ -363,7 +366,7 @@ fn a_refusal_before_the_fill_never_calls_it_and_the_work_stays() {
     world!(|stack| {
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let work = stack.declare(at(0), &socket, broadcast(), 8, 19).unwrap();
-        stack.port_mut().full = true;
+        stack.port_mut().faults.inject(PortFault::Full);
         let calls = Cell::new(0);
         assert_eq!(
             produce_next(stack, at(0), writes(&calls)),
@@ -371,7 +374,7 @@ fn a_refusal_before_the_fill_never_calls_it_and_the_work_stays() {
         );
         assert_eq!(calls.get(), 0);
         assert_eq!(end_of(stack, &socket.ends()), None, "it stays");
-        stack.port_mut().full = false;
+        stack.port_mut().faults.clear(PortFault::Full);
         let given = produce_next(stack, at(0), writes(&calls)).unwrap();
         assert_eq!(calls.get(), 1, "one fill");
         assert_eq!(given, Some((work, 19)));
@@ -423,7 +426,7 @@ fn a_yes_after_a_declined_fill_is_unknown_and_the_port_s_fault() {
     world!(|stack| {
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let work = stack.declare(at(0), &socket, broadcast(), 8, 22).unwrap();
-        stack.port_mut().careless = true;
+        stack.port_mut().faults.inject(PortFault::Careless);
         let calls = Cell::new(0);
         assert_eq!(
             produce_next(stack, at(0), declines(&calls)),
@@ -444,7 +447,7 @@ fn a_port_refusal_after_a_declined_fill_ends_it_declined_and_is_the_port_s_fault
     world!(|stack| {
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let work = stack.declare(at(0), &socket, broadcast(), 8, 23).unwrap();
-        stack.port_mut().misreports = true;
+        stack.port_mut().faults.inject(PortFault::Misreports);
         let calls = Cell::new(0);
         assert_eq!(
             produce_next(stack, at(0), declines(&calls)),
@@ -518,38 +521,40 @@ fn a_close_ends_declared_work_and_its_stale_grant_fills_nothing() {
 
 #[test]
 fn a_retired_core_ends_declared_work_retired() {
-    brand!(Net);
-    let (pool, brand) = claimed::<Net>();
-    let mut stack: Stack<Net> =
-        NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
-    let socket = stack.open_local(6000, best_effort()).unwrap();
-    let work = stack.declare(at(0), &socket, broadcast(), 8, 27).unwrap();
-    let mut retired = stack.retire();
-    let results: Vec<_> = retired.results.take_declared(&socket).collect();
-    assert_eq!(results, [(work, 27, Outcome::Retired)]);
-    assert_eq!(retired.results.take_declared(&socket).count(), 0, "once");
-    assert_eq!(retired.pool.outstanding(), 0);
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let mut stack: Stack<_> =
+            NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        let socket = stack.open_local(6000, best_effort()).unwrap();
+        let work = stack.declare(at(0), &socket, broadcast(), 8, 27).unwrap();
+        let mut retired = stack.retire();
+        let results: Vec<_> = retired.results.take_declared(&socket).collect();
+        assert_eq!(results, [(work, 27, Outcome::Retired)]);
+        assert_eq!(retired.results.take_declared(&socket).count(), 0, "once");
+        assert_eq!(retired.pool.outstanding(), 0);
+    });
 }
 
 /// A work its port took ended in its publication: a retirement after it
 /// keeps only the works still open, each once.
 #[test]
 fn a_retired_core_keeps_only_the_works_no_publication_ended() {
-    brand!(Net);
-    let (pool, brand) = claimed::<Net>();
-    let mut stack: Stack<Net> =
-        NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
-    let socket = stack.open_local(6000, best_effort()).unwrap();
-    let sent = stack.declare(at(0), &socket, broadcast(), 8, 40).unwrap();
-    let open = stack.declare(at(0), &socket, broadcast(), 8, 41).unwrap();
-    let calls = Cell::new(0);
-    assert_eq!(
-        produce_next(&mut stack, at(0), writes(&calls)).unwrap(),
-        Some((sent, 40))
-    );
-    let mut retired = stack.retire();
-    let results: Vec<_> = retired.results.take_declared(&socket).collect();
-    assert_eq!(results, [(open, 41, Outcome::Retired)]);
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let mut stack: Stack<_> =
+            NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        let socket = stack.open_local(6000, best_effort()).unwrap();
+        let sent = stack.declare(at(0), &socket, broadcast(), 8, 40).unwrap();
+        let open = stack.declare(at(0), &socket, broadcast(), 8, 41).unwrap();
+        let calls = Cell::new(0);
+        assert_eq!(
+            produce_next(&mut stack, at(0), writes(&calls)).unwrap(),
+            Some((sent, 40))
+        );
+        let mut retired = stack.retire();
+        let results: Vec<_> = retired.results.take_declared(&socket).collect();
+        assert_eq!(results, [(open, 41, Outcome::Retired)]);
+    });
 }
 
 /// A retired core's results are its own sockets': a socket an earlier core
@@ -557,32 +562,33 @@ fn a_retired_core_keeps_only_the_works_no_publication_ended() {
 /// slot takes its own, once.
 #[test]
 fn a_retired_socket_takes_no_result_of_a_later_socket_in_its_slot() {
-    brand!(Net);
-    let (pool, brand) = claimed::<Net>();
-    let mut first: Stack<Net> =
-        NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
-    let old = first.open_local(6000, best_effort()).unwrap();
-    let _old_work = first.declare(at(0), &old, broadcast(), 8, 50).unwrap();
-    let mut retired = first.retire();
-    assert_eq!(retired.results.take_declared(&old).count(), 1);
-    let mut next: Stack<Net> = NetworkOwner::new(
-        retired.brand,
-        interface(OUR_IP, 24, None),
-        retired.pool,
-        retired.port,
-    );
-    let socket = next.open_local(6000, best_effort()).unwrap();
-    assert_eq!(socket.flow(), old.flow(), "the same slot");
-    let work = next.declare(at(0), &socket, broadcast(), 8, 51).unwrap();
-    let mut retired = next.retire();
-    assert_eq!(
-        retired.results.take_declared(&old).count(),
-        0,
-        "an earlier socket of the slot takes nothing"
-    );
-    let results: Vec<_> = retired.results.take_declared(&socket).collect();
-    assert_eq!(results, [(work, 51, Outcome::Retired)], "its own, kept");
-    assert_eq!(retired.results.take_declared(&socket).count(), 0, "once");
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let mut first: Stack<_> =
+            NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        let old = first.open_local(6000, best_effort()).unwrap();
+        let _old_work = first.declare(at(0), &old, broadcast(), 8, 50).unwrap();
+        let mut retired = first.retire();
+        assert_eq!(retired.results.take_declared(&old).count(), 1);
+        let mut next: Stack<_> = NetworkOwner::new(
+            retired.brand,
+            interface(OUR_IP, 24, None),
+            retired.pool,
+            retired.port,
+        );
+        let socket = next.open_local(6000, best_effort()).unwrap();
+        assert_eq!(socket.flow(), old.flow(), "the same slot");
+        let work = next.declare(at(0), &socket, broadcast(), 8, 51).unwrap();
+        let mut retired = next.retire();
+        assert_eq!(
+            retired.results.take_declared(&old).count(),
+            0,
+            "an earlier socket of the slot takes nothing"
+        );
+        let results: Vec<_> = retired.results.take_declared(&socket).collect();
+        assert_eq!(results, [(work, 51, Outcome::Retired)], "its own, kept");
+        assert_eq!(retired.results.take_declared(&socket).count(), 0, "once");
+    });
 }
 
 #[test]
@@ -657,9 +663,9 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         // A final refusal of the port.
         let block = filled(stack.pool(), b"x");
         let command = stack.send(at(1), &channel, peer(), block).unwrap();
-        stack.port_mut().rejects = true;
+        stack.port_mut().faults.inject(PortFault::Rejects);
         assert!(send_next(stack, at(1)).is_err());
-        stack.port_mut().rejects = false;
+        stack.port_mut().faults.clear(PortFault::Rejects);
         moved(stack, "a reject");
         let _ = stack.take_result(command);
         // An eviction.
@@ -679,12 +685,14 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         // A resolution given up.
         let socket = stack.open_local(6001, best_effort()).unwrap();
         let far = Remote {
-            address: [192, 0, 2, 9],
+            address: Ipv4Address::new([192, 0, 2, 9]),
             port: 7,
         };
         let work = stack.declare(at(2), &socket, far, 8, 35).unwrap();
         let mut now = at(2);
+        let mut passes = Passes::default();
         while let Some(demand) = stack.poll_demand(now) {
+            passes.one();
             stack
                 .transmit(now, demand.grant(), unproduced, &())
                 .unwrap();

@@ -1,4 +1,17 @@
 //! One capture through the analyzer, Blobray callback, human renderer and JSON.
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_sign_loss,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test code: a test may panic"
+)]
 use object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind, SymbolFlags, SymbolKind,
     SymbolScope,
@@ -138,7 +151,7 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
         assert!(records.iter().any(|record| matches!(record,
             oer_tools_analysis_riscv_model::FunctionRecord::Dispatch { displacement: d, .. } if *d == displacement
         )));
-        assert_eq!(oer_tools_analysis_cli::wire::FUNCTION_RECORDS_SCHEMA, 11);
+        assert_eq!(oer_tools_analysis_cli::wire::FUNCTION_RECORDS_SCHEMA, 13);
         let expected = if alternative {
             JumpDispatch::TargetSet {
                 site: 0x2c,

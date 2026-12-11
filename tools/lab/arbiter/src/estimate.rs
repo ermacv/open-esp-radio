@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::history::{LeaseOutcome, LeaseRecord};
+use oer_tools_lab_records::history::{LeaseOutcome, LeaseRecord};
 
 /// Estimate of work without completed history.
 pub const DEFAULT_ESTIMATE: Duration = Duration::from_secs(15 * 60);
@@ -119,20 +119,10 @@ pub fn parse_duration(text: &str) -> crate::Result<Duration> {
     Ok(Duration::from_secs(total))
 }
 
-/// `45s`, `12m30s`, `1h05m`.
-pub fn format_duration(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    match (seconds / 3600, seconds % 3600 / 60, seconds % 60) {
-        (0, 0, s) => format!("{s}s"),
-        (0, m, 0) => format!("{m}m"),
-        (0, m, s) => format!("{m}m{s:02}s"),
-        (h, m, _) => format!("{h}h{m:02}m"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_lab_records::status::format_duration;
 
     fn record(work: &str, seconds: u64, outcome: LeaseOutcome) -> LeaseRecord {
         LeaseRecord {

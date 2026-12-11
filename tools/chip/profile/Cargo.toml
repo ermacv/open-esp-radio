@@ -11,14 +11,14 @@ description = "The chip profiles (chip.toml) and the stack policies (stack.toml)
 [dependencies]
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-os-durable = { path = "../../os/durable" }
-serde = { version = "=1.0.229", features = ["derive"] }
-toml = "=1.1.4"
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
 
 [dev-dependencies]
 oer-chips-esp32s31-knowledge = { path = "../../../chips/esp32s31/knowledge" }
 oer-chips-esp32s31-platform-layout = { path = "../../../chips/esp32s31/platform/layout" }
 oer-chips-family-platform-layout = { path = "../../../chips/family/platform/layout" }
-tempfile = "=3.27.0"
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]
 workspace = true

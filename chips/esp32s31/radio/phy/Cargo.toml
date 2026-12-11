@@ -11,10 +11,13 @@ description = "Allocation-free Rust ESP32-S31 PHY state machines"
 radio-health = []
 
 [dependencies]
+oer-portable-clock = { path = "../../../../portable/clock" }
 oer-chips-family-radio-phy = { path = "../../../family/radio/phy" }
-oer-chips-family-drivers-regi2c = { path = "../../../family/drivers/regi2c" }
+oer-chips-family-registers-analog-i2c = { path = "../../../family/registers/analog-i2c" }
 oer-portable-diagnostics = { path = "../../../../portable/diagnostics" }
+oer-portable-hot = { path = "../../../../portable/hot" }
 oer-portable-time = { path = "../../../../portable/time" }
+oer-portable-settle = { path = "../../../../portable/settle" }
 oer-portable-cooperate = { path = "../../../../portable/cooperate" }
 oer-portable-memory = { path = "../../../../portable/memory" }
 oer-chips-family-platform-interrupt-table = { path = "../../../family/platform/interrupt-table" }
@@ -22,9 +25,13 @@ pin-project-lite = "0.2.17"
 oer-chips-esp32s31-hal = { path = "../../hal" }
 
 [dev-dependencies]
-oer-chips-family-platform-interrupt-table = { path = "../../../family/platform/interrupt-table", features = ["host-signal"] }
+oer-chips-family-platform-interrupt-table = { path = "../../../family/platform/interrupt-table", features = ["test-support"] }
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 oer-chips-esp32s31-hal = { path = "../../hal", features = ["test-support"] }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
+tempfile = "=3.27.0"
 
 [lints]
 workspace = true

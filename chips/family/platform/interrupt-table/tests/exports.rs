@@ -1,6 +1,17 @@
 #![cfg(not(target_os = "none"))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 #![forbid(unsafe_code)]
 
+use oer_tools_test_ui_cases::BuildIn;
 use std::{fs, path::Path, process::Command};
 
 // Both the policy and the ABI are checked through an external expansion:
@@ -47,6 +58,7 @@ dependencies = ["oer-chips-family-platform-interrupt-table", "oer-portable-memor
             "--manifest-path",
         ])
         .arg(scratch.path().join("Cargo.toml"))
+        .build_dir_in(&scratch.path().join("build"))
         .output()
         .unwrap();
     assert!(
@@ -79,7 +91,6 @@ dependencies = ["oer-chips-family-platform-interrupt-table", "oer-portable-memor
         );
     }
     let source = r#"#![forbid(unsafe_code)]
-#![deny(clippy::disallowed_methods)]
 oer_chips_family_platform_interrupt_table::__fake_parts!();
 oer_chips_family_platform_interrupt_table::__fake_controller!();
 pub fn on_timer(_: &mut TimerIrq) {}
@@ -104,8 +115,7 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
             .args(args)
             .args(["--offline", "--locked", "--lib", "--manifest-path"])
             .arg(scratch.path().join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(scratch.path().join("build"))
+            .build_in(&scratch.path().join("build"))
             .env("CLIPPY_CONF_DIR", manifest.ancestors().nth(3).unwrap())
             .args(if args == ["rustc"] {
                 &export_args[..]
@@ -141,7 +151,7 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
         "{diagnostics}"
     );
 
-    fs::write(&case, format!("{source}\npub fn proof() {{ let _ = oer_chips_family_platform_interrupt_table::__private::EntryProof::<TimerToken>::new(TimerToken::PROOF.handler(), <TimerToken as oer_chips_family_platform_interrupt_table::Entry>::cell()); }}\nuse oer_chips_family_platform_interrupt_table::Entry;" )).unwrap();
+    fs::write(&case, format!("{source}\npub fn proof() {{ static CELL: oer_chips_family_platform_interrupt_table::HandlerCell<TimerIrq> = oer_chips_family_platform_interrupt_table::HandlerCell::new(); let _ = oer_chips_family_platform_interrupt_table::__private::EntryProof::<TimerToken>::new(TimerToken::PROOF.handler(), &CELL); }}\nuse oer_chips_family_platform_interrupt_table::Entry;" )).unwrap();
     let reject = run("direct-proof", &["clippy"]);
     assert_eq!(reject.status.code(), Some(101));
     assert!(
@@ -149,30 +159,45 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
             .contains("implementations and handler/cell proofs come from")
     );
 
+    // Only the entry's vector lends its part and the witness of the call.
+    fs::write(
+        &case,
+        format!("{source}\npub fn forge() {{ oer_chips_family_platform_interrupt_table::__private::vector::<TimerToken>(|_part, _here| {{}}); }}\n"),
+    )
+    .unwrap();
+    let reject = run("direct-vector", &["clippy"]);
+    assert_eq!(reject.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&reject.stderr)
+            .contains("an entry's part and its witness are lent by its vector alone"),
+        "{}",
+        String::from_utf8_lossy(&reject.stderr)
+    );
+
     for (name, body, expected) in [
         (
             "wrong-signature",
-            "fn wrong() -> u8 { 0 } oer_portable_memory::link_fn! { define oer_portable_memory::TraceClockSlot => fn __oer_trace_now_micros() -> u8 = wrong; }",
+            "fn wrong() -> u8 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define oer_chips_family_platform_interrupt_table::__FakeClockSlot => fn __oer_test_clock() -> u8 = wrong; }",
             "mismatched types",
         ),
         (
             "wrong-kind",
-            r#"fn clock() -> u64 { 0 } oer_portable_memory::link_fn! { @static oer_portable_memory::TraceClockSlot, "__oer_trace_now_micros" => static BAD: fn() -> u64 = clock; }"#,
+            r#"fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { @static oer_chips_family_platform_interrupt_table::__FakeClockSlot, "__oer_test_clock" => static BAD: fn() -> u64 = clock; }"#,
             "a function slot cannot define a static",
         ),
         (
             "wrong-name",
-            "fn clock() -> u64 { 0 } oer_portable_memory::link_fn! { define oer_portable_memory::TraceClockSlot => fn memcpy() -> u64 = clock; }",
+            "fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define oer_chips_family_platform_interrupt_table::__FakeClockSlot => fn memcpy() -> u64 = clock; }",
             "definition names another slot",
         ),
         (
             "wrong-abi",
-            r#"oer_portable_memory::link_fn! { @function oer_portable_memory::TraceClockSlot, "__oer_trace_now_micros" => extern "C" fn bad() -> u64 { 0 } }"#,
+            r#"oer_chips_family_platform_interrupt_table::link_fn! { @function oer_chips_family_platform_interrupt_table::__FakeClockSlot, "__oer_test_clock" => extern "C" fn bad() -> u64 { 0 } }"#,
             "mismatched types",
         ),
         (
             "free-name",
-            r#"oer_portable_memory::link_fn! { export "memcpy" => static BAD: u8 = 0; }"#,
+            r#"oer_chips_family_platform_interrupt_table::link_fn! { export "memcpy" => static BAD: u8 = 0; }"#,
             "no rules expected",
         ),
         (
@@ -186,9 +211,6 @@ impl oer_chips_family_platform_interrupt_table::Entry for Forged {
     const CLASS: oer_chips_family_platform_interrupt_table::Class = oer_chips_family_platform_interrupt_table::Class::Hardware;
     fn storage() -> &'static oer_chips_family_platform_interrupt_table::__private::StaticCell<TimerIrq> {
         <TimerToken as oer_chips_family_platform_interrupt_table::Entry>::storage()
-    }
-    fn cell() -> &'static oer_portable_memory::HandlerCell<TimerIrq> {
-        <TimerToken as oer_chips_family_platform_interrupt_table::Entry>::cell()
     }
 }"#,
             "not all trait items implemented",

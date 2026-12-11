@@ -1,9 +1,21 @@
 //! WPA2 handshakes, key/replay transitions and retry publication.
 //! Every method borrows the same service and peer storage; no second owner exists.
 
-use super::*;
-use oer_protocols_ieee80211_core_security_cipher::aes::SoftwareAes128;
+use super::{
+    AccessPointSecurityMaterial, AccessPointService, Akm, ApAssociationSecurityObservation,
+    ApEapolTransmit, ApEapolTxCompletion, ApEapolTxContext, ApGroupKeyInstallation,
+    ApGroupTransmitKey, ApHandshake, ApMlmeAction, ApPeer, ApPeerClose, ApPeerCloseKind,
+    ApPeerPhase, ApSecurityPolicy, ApServiceError, ApWpa2Error, ApWpa2Progress,
+    ApWpa2RetryProgress, AssociationAkm, AssociationSecurity, GroupManagementCipher,
+    LinkProtection, Message3Material, OwnedAssociationSecurityIes, OwnedEapolFrame, Pmk, Ptk,
+    PtkContext, RSN_PLAIN_KEY_DATA_CAPACITY, RsnApEapol, RsnApError, RsnApHandshake,
+    RsnApRetransmit, RsnAssociation, RsnFrameError, RsnGtk, RsnIgtk, RsnPlainKeyData,
+    RsnRetryAction, SaePwe, SppScope, ValidatedRsnElement, validate_rsn_element,
+};
+use oer_portable_aes_software::SoftwareAes128;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpTxPacketNumber, InstalledCcmpTxKey};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
+use oer_protocols_ieee80211_wire::scan::ElementOccurrence;
 use oer_protocols_ieee80211_wire::security::{SppCapability, SppError, rsn::rsnx_capabilities};
 
 /// Why an association cannot use the advertised RSN profile.
@@ -46,20 +58,18 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         policy: ApSecurityPolicy,
         security: ApAssociationSecurityObservation<'_>,
     ) -> Result<AdmittedRsn, ApAssociationSecurityError> {
-        if !security.privacy
-            || security.rsn_ie_count != 1
-            || security.rsnxe_count > 1
-            || security.rsnxe_count == 0 && security.rsnxe.is_some()
-            || security.rsnxe_count == 1 && security.rsnxe.is_none()
-        {
+        let (true, ElementOccurrence::Once(rsn_ie)) = (security.privacy(), security.rsn_ie) else {
             return Err(ApAssociationSecurityError::InvalidElements);
-        }
-        let rsn = validate_rsn_element(
-            security
-                .rsn_ie
-                .ok_or(ApAssociationSecurityError::InvalidElements)?,
-        )
-        .map_err(|_| ApAssociationSecurityError::InvalidElements)?;
+        };
+        let rsnxe = match security.rsnxe {
+            ElementOccurrence::Absent => None,
+            ElementOccurrence::Once(rsnxe) => Some(rsnxe),
+            ElementOccurrence::Repeated => {
+                return Err(ApAssociationSecurityError::InvalidElements);
+            }
+        };
+        let rsn = validate_rsn_element(rsn_ie)
+            .map_err(|_| ApAssociationSecurityError::InvalidElements)?;
         let spp = S::admit_ap(
             policy.spp_capability(),
             SppCapability::from_rsn(rsn.capabilities()).map_err(ApAssociationSecurityError::Spp)?,
@@ -67,8 +77,8 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         .map_err(ApAssociationSecurityError::Spp)?;
         let protection = rsn.management_frame_protection();
         let management = policy.management_protection();
-        if management.required() && !protection.capable
-            || !management.capable() && protection.required
+        if management.required() && !protection.capable()
+            || !management.capable() && protection.required()
         {
             return Err(ApAssociationSecurityError::InvalidElements);
         }
@@ -92,7 +102,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
                     .lists_akm(Akm::Sae)
                     .map_err(ApAssociationSecurityError::RetainedElement)? =>
             {
-                AssociationAkm::Sae(if security.rsnxe.is_some_and(announces_sae_h2e) {
+                AssociationAkm::Sae(if rsnxe.is_some_and(announces_sae_h2e) {
                     SaePwe::HashToElement
                 } else {
                     SaePwe::HuntingAndPecking
@@ -102,12 +112,12 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
                 return Err(ApAssociationSecurityError::InvalidElements);
             }
         };
-        let ies = OwnedAssociationSecurityIes::try_copy(rsn.owned(), security.rsnxe.unwrap_or(&[]))
+        let ies = OwnedAssociationSecurityIes::try_copy(rsn.owned(), rsnxe.unwrap_or(&[]))
             .map_err(|_| ApAssociationSecurityError::InvalidElements)?;
         let association = RsnAssociation {
             akm,
             spp,
-            management: (management.capable() && protection.capable)
+            management: (management.capable() && protection.capable())
                 .then_some(GroupManagementCipher::BipCmac128),
             pmkid: None,
         };
@@ -130,28 +140,31 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         Ok(ApMlmeAction::BeginWpa2 { peer })
     }
 
-    /// The authenticator state of `peer`'s handshake.
-    pub fn wpa2(&self, peer: [u8; 6]) -> Result<&RsnApState, ApServiceError> {
-        if self.link_protection() != LinkProtection::Ccmp {
-            return Err(ApServiceError::SecurityModeMismatch);
-        }
-        Ok(self.authenticator(peer)?.state())
-    }
-
+    /// Whether `peer`'s Message 4 verified: its handshake proves it, or
+    /// its controlled port is open.
     pub fn wpa2_authorized(&self, peer: [u8; 6]) -> Result<bool, ApServiceError> {
-        let existing = self.checked_peer(peer)?;
-        Ok(existing.authenticator.as_ref().map(RsnAuthenticator::phase)
-            == Some(RsnApPhase::Authorized))
+        Ok(match &self.checked_peer(peer)?.handshake {
+            ApHandshake::Handshaking(handshake) => handshake.authorization().is_ok(),
+            ApHandshake::Authorized(_) => true,
+            ApHandshake::Absent | ApHandshake::Associated(_) => false,
+        })
     }
 
     /// Derive a peer's PTK with the suite its Association selected.
     pub fn derive_ptk(&self, peer: [u8; 6], context: PtkContext) -> Result<Ptk, ApServiceError> {
-        let akm = self.authenticator(peer)?.state().akm();
+        let akm = match &self.checked_peer(peer)?.handshake {
+            ApHandshake::Associated(start) => start.akm(),
+            ApHandshake::Handshaking(handshake) => handshake.akm(),
+            ApHandshake::Absent | ApHandshake::Authorized(_) => {
+                return Err(ApServiceError::WrongPeerPhase);
+            }
+        };
         Ok(self.peer_pmk(peer)?.derive_ptk(akm, context))
     }
 
     /// Build Message 1 only after the successful Association Response reached
-    /// TX complete. The AP state retains the replay/nonce transaction.
+    /// TX complete: the handshake starts from its checked inputs, built
+    /// straight into the holder's variant.
     pub fn begin_wpa2_frame<const N: usize>(
         &mut self,
         peer: [u8; 6],
@@ -159,7 +172,19 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         if self.link_protection() != LinkProtection::Ccmp {
             return Err(ApServiceError::SecurityModeMismatch.into());
         }
-        let (frame, transmit) = self.authenticator_mut(peer)?.message1()?;
+        let existing = self.checked_peer_mut(peer)?;
+        // A refusal moves nothing: the state is asked before it is taken.
+        if !matches!(existing.handshake, ApHandshake::Associated(_)) {
+            return Err(ApServiceError::WrongPeerPhase.into());
+        }
+        let ApHandshake::Associated(start) =
+            core::mem::replace(&mut existing.handshake, ApHandshake::Absent)
+        else {
+            // Not reached: the holder was `Associated` under the same borrow.
+            return Err(ApServiceError::WrongPeerPhase.into());
+        };
+        let (handshake, frame, transmit) = RsnApHandshake::start::<N>(start);
+        existing.handshake = ApHandshake::Handshaking(handshake);
         self.bind_eapol(frame, transmit)
     }
 
@@ -173,7 +198,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     pub fn observe_wpa2_transmit(
         &mut self,
         context: ApEapolTxContext,
-        acknowledged: bool,
+        outcome: MpduOutcome,
         now: oer_portable_time::Instant,
     ) -> Result<ApEapolTxCompletion, ApWpa2Error> {
         let inactive_timeout = self.inactive_timeout.duration();
@@ -187,16 +212,16 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         if existing.phase != ApPeerPhase::Securing {
             return Ok(ApEapolTxCompletion::Superseded);
         }
-        let state = existing
-            .authenticator
-            .as_ref()
-            .ok_or(ApServiceError::WrongPeerPhase)?
-            .state();
-        if state.phase() == RsnApPhase::Authorized || state.phase() == RsnApPhase::Failed {
-            return Ok(ApEapolTxCompletion::Superseded);
-        }
-        // Only the latest built transmission owns the response window.
-        let Some(current) = state.outstanding_transmit()? else {
+        let current = match &existing.handshake {
+            ApHandshake::Absent => return Err(ApServiceError::WrongPeerPhase.into()),
+            ApHandshake::Associated(_) | ApHandshake::Authorized(_) => {
+                return Ok(ApEapolTxCompletion::Superseded);
+            }
+            ApHandshake::Handshaking(handshake) => handshake.latest(),
+        };
+        // Only the latest built transmission owns the response window; none
+        // does once the peer is authorized.
+        let Some(current) = current else {
             return Ok(ApEapolTxCompletion::Superseded);
         };
         if current.message != transmit.message || current.replay_counter != transmit.replay_counter
@@ -210,7 +235,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             let mut alarm = existing.wpa2_retry.arm(transmit.message, now)?;
             // hostapd extends only the acknowledged initial M1 window. M3
             // retains the short first timeout, then uses the subsequent one.
-            if acknowledged
+            if outcome == MpduOutcome::Acknowledged
                 && transmit.message
                     == oer_protocols_ieee80211_core_security_rsn::state::RsnTxMessage::PairwiseMessage1
             {
@@ -269,23 +294,14 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         };
         match action {
             RsnRetryAction::Stale => Ok(ApWpa2RetryProgress::None),
+            // The handshake retransmits the message of its phase, the one
+            // the retry owner was armed for.
             RsnRetryAction::Transmit {
-                message,
+                message: _,
                 next_alarm,
             } => {
                 self.checked_peer_mut(peer_address)?.wpa2_retry_alarm = Some(next_alarm);
-                let frame = match message {
-                    oer_protocols_ieee80211_core_security_rsn::state::RsnTxMessage::PairwiseMessage1 => {
-                        let (frame, transmit) = self
-                            .authenticator_mut(peer_address)?
-                            .retransmit_message1()?;
-                        self.bind_eapol(frame, transmit)?
-                    }
-                    oer_protocols_ieee80211_core_security_rsn::state::RsnTxMessage::PairwiseMessage3 => {
-                        self.retransmit_message3(peer_address, group_packet_numbers)?
-                    }
-                    _ => return Err(ApWpa2Error::UnexpectedAction),
-                };
+                let frame = self.retransmit(peer_address, group_packet_numbers)?;
                 Ok(ApWpa2RetryProgress::Transmit(frame))
             }
             RsnRetryAction::Exhausted => {
@@ -321,36 +337,47 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
             return Err(ApServiceError::SecurityModeMismatch.into());
         }
         let group_packet_numbers = self.group_packet_numbers(group_key)?;
-        let (authenticator, pmk) = self.authenticator_and_pmk(peer)?;
-        let step = match authenticator.on_frame(pmk, frame, &mut SoftwareAes128) {
+        let index = self.peer_index(peer).ok_or(ApServiceError::UnknownPeer)?;
+        match &self.checked_peer(peer)?.handshake {
+            ApHandshake::Handshaking(_) => {}
+            // A frame before Message 1 answers nothing; one after
+            // authorization neither authorizes nor installs again.
+            ApHandshake::Associated(_) | ApHandshake::Authorized(_) => {
+                return Ok(ApWpa2Progress::None);
+            }
+            ApHandshake::Absent => return Err(ApServiceError::WrongPeerPhase.into()),
+        }
+        // Message 3 is built in the step that verifies Message 2, so its key
+        // data is built before every received frame. Only a handshake that
+        // awaits Message 2 builds it, with the IGTK's current IPN, which the
+        // built Message 3 then keeps for its retries.
+        let management_ipn = self.igtk().map_or([0; 6], RsnIgtk::packet_number);
+        let plain = self.message3_key_data(management_ipn)?;
+        let (handshake, pmk) = self.handshake_and_pmk(peer)?;
+        let step = match handshake.on_eapol(
+            pmk,
+            frame,
+            Message3Material {
+                key_data: &plain,
+                group_packet_number: group_packet_numbers.last(),
+            },
+            &mut SoftwareAes128,
+        ) {
             Ok(step) => step,
             // Unsupported, stale and otherwise unauthenticated EAPOL is a
             // peer-local receive reject, not a role-control failure.
-            Err(RsnAuthenticatorError::Rejected(_)) => return Ok(ApWpa2Progress::None),
+            Err(RsnApError::Rejected(_)) => return Ok(ApWpa2Progress::None),
             Err(error) => return Err(error.into()),
         };
         match step {
-            RsnAuthenticatorStep::None => Ok(ApWpa2Progress::None),
-            RsnAuthenticatorStep::PrepareMessage3(preparation) => {
-                let index = self.peer_index(peer).ok_or(ApServiceError::UnknownPeer)?;
-                let management_ipn = self.igtk().map_or([0; 6], RsnIgtk::packet_number);
+            RsnApEapol::None => Ok(ApWpa2Progress::None),
+            RsnApEapol::Message3(frame, transmit) => {
                 *self
                     .storage_mut()
                     .message3_management_ipns
                     .get_mut(index)
                     .ok_or(ApServiceError::PeerStorageInvariant { index })? = management_ipn;
-                let plain = self.message3_key_data(peer)?;
                 let existing = self.checked_peer_mut(peer)?;
-                let (frame, transmit) = existing
-                    .authenticator
-                    .as_mut()
-                    .ok_or(ApServiceError::WrongPeerPhase)?
-                    .complete_message3(
-                        preparation,
-                        &plain,
-                        group_packet_numbers.last(),
-                        &mut SoftwareAes128,
-                    )?;
                 // Valid M2 closes the Message-1 response window. Message 3
                 // receives a fresh schedule only after its own terminal TX
                 // completion.
@@ -358,73 +385,74 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
                 existing.wpa2_retry_alarm = None;
                 Ok(ApWpa2Progress::Transmit(self.bind_eapol(frame, transmit)?))
             }
-            RsnAuthenticatorStep::Authorized => {
+            RsnApEapol::Authorized => {
                 let existing = self.checked_peer_mut(peer)?;
                 existing.wpa2_retry.cancel();
                 existing.wpa2_retry_alarm = None;
                 Ok(ApWpa2Progress::AuthorizePeer)
             }
-            RsnAuthenticatorStep::Deauthenticate => Ok(ApWpa2Progress::DeauthenticatePeer),
+            // The handshake ended: its machine is dropped and no response
+            // window remains.
+            RsnApEapol::End(_) => {
+                let existing = self.checked_peer_mut(peer)?;
+                existing.handshake = ApHandshake::Absent;
+                existing.wpa2_retry.cancel();
+                existing.wpa2_retry_alarm = None;
+                Ok(ApWpa2Progress::DeauthenticatePeer)
+            }
         }
     }
 
-    /// The pending Message 3 again under the next replay counter, with the
-    /// key data of its first publication and the GTK's current packet
-    /// number as its Key RSC.
-    fn retransmit_message3<const N: usize>(
+    /// The handshake's current message again under the next replay counter:
+    /// Message 1, or Message 3 with the key data of its first publication
+    /// and the GTK's current packet number as its Key RSC.
+    fn retransmit<const N: usize>(
         &mut self,
         peer: [u8; 6],
         group_packet_numbers: &CcmpTxPacketNumber,
     ) -> Result<ApEapolTransmit<N>, ApWpa2Error> {
-        if self.authenticator(peer)?.pending_ptk().is_none() {
-            return Err(ApWpa2Error::MissingPairwiseKey);
-        }
-        let plain = self.message3_key_data(peer)?;
-        let (frame, transmit) = self.authenticator_mut(peer)?.retransmit_message3(
-            &plain,
-            group_packet_numbers.last(),
+        let index = self.peer_index(peer).ok_or(ApServiceError::UnknownPeer)?;
+        let plain = self.message3_key_data(self.message3_management_ipn(index)?)?;
+        let ApHandshake::Handshaking(handshake) = &mut self.checked_peer_mut(peer)?.handshake
+        else {
+            return Err(ApServiceError::WrongPeerPhase.into());
+        };
+        match handshake.retransmit::<N, _, _>(
+            Message3Material {
+                key_data: &plain,
+                group_packet_number: group_packet_numbers.last(),
+            },
             &mut SoftwareAes128,
-        )?;
-        self.bind_eapol(frame, transmit)
+        )? {
+            RsnApRetransmit::Message1(frame, transmit)
+            | RsnApRetransmit::Message3(frame, transmit) => self.bind_eapol(frame, transmit),
+            // An authorized handshake cancelled its retry owner.
+            RsnApRetransmit::Authorized => Err(ApWpa2Error::UnexpectedAction),
+        }
     }
 
     pub fn pending_ptk(&self, peer: [u8; 6]) -> Result<&Ptk, ApServiceError> {
-        self.authenticator(peer)?
-            .pending_ptk()
-            .ok_or(ApServiceError::WrongPeerPhase)
+        match &self.checked_peer(peer)?.handshake {
+            ApHandshake::Handshaking(handshake) => handshake.ptk(),
+            ApHandshake::Absent | ApHandshake::Associated(_) | ApHandshake::Authorized(_) => None,
+        }
+        .ok_or(ApServiceError::WrongPeerPhase)
     }
 
-    fn authenticator(&self, peer: [u8; 6]) -> Result<&RsnAuthenticator, ApServiceError> {
-        self.checked_peer(peer)?
-            .authenticator
-            .as_ref()
-            .ok_or(ApServiceError::WrongPeerPhase)
-    }
-
-    fn authenticator_mut(
-        &mut self,
-        peer: [u8; 6],
-    ) -> Result<&mut RsnAuthenticator, ApServiceError> {
-        self.checked_peer_mut(peer)?
-            .authenticator
-            .as_mut()
-            .ok_or(ApServiceError::WrongPeerPhase)
-    }
-
-    /// `peer`'s authenticator and the PMK of its association, borrowed
+    /// `peer`'s handshake and the PMK of its association, borrowed
     /// together: the BSS's for WPA2-Personal, the station's own for
     /// WPA3-Personal.
-    fn authenticator_and_pmk(
+    fn handshake_and_pmk(
         &mut self,
         peer: [u8; 6],
-    ) -> Result<(&mut RsnAuthenticator, &Pmk), ApServiceError> {
+    ) -> Result<(&mut RsnApHandshake, &Pmk), ApServiceError> {
         let Self {
             security,
             peer_storage,
             ..
         } = self;
         let ApPeer {
-            authenticator,
+            handshake,
             pmk: station_pmk,
             ..
         } = peer_storage
@@ -441,10 +469,20 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
                 station_pmk.as_ref().ok_or(ApServiceError::WrongPeerPhase)
             }
         }?;
-        let authenticator = authenticator
-            .as_mut()
-            .ok_or(ApServiceError::WrongPeerPhase)?;
-        Ok((authenticator, pmk))
+        let ApHandshake::Handshaking(handshake) = handshake else {
+            return Err(ApServiceError::WrongPeerPhase);
+        };
+        Ok((handshake, pmk))
+    }
+
+    /// The IGTK IPN `peer`'s first Message 3 carried, which its retries
+    /// repeat.
+    fn message3_management_ipn(&self, index: usize) -> Result<[u8; 6], ApServiceError> {
+        self.storage()
+            .message3_management_ipns
+            .get(index)
+            .copied()
+            .ok_or(ApServiceError::PeerStorageInvariant { index })
     }
 
     /// The installation of the GTK this BSS announces in Message 3.
@@ -501,7 +539,7 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     /// the GTK and, when management frames are protected, the IGTK.
     fn message3_key_data(
         &self,
-        peer: [u8; 6],
+        management_ipn: [u8; 6],
     ) -> Result<RsnPlainKeyData<RSN_PLAIN_KEY_DATA_CAPACITY>, ApWpa2Error> {
         let policy = self.security_policy();
         let advertised = policy.advertisement();
@@ -517,22 +555,12 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         for (destination, source) in elements.iter_mut().zip(rsn.iter().chain(rsnx)) {
             *destination = *source;
         }
-        let index = self.peer_index(peer).ok_or(ApServiceError::UnknownPeer)?;
         // A retried Message 3 repeats the IPN captured at its first
         // publication. Only WPA2 without management protection is claimed;
         // the WPA3/PMF correctness of that snapshot is not.
-        let igtk = match self.igtk() {
-            Some(igtk) => Some(RsnIgtk::new(
-                igtk.key_id(),
-                *self
-                    .storage()
-                    .message3_management_ipns
-                    .get(index)
-                    .ok_or(ApServiceError::PeerStorageInvariant { index })?,
-                igtk.key(),
-            )?),
-            None => None,
-        };
+        let igtk = self
+            .igtk()
+            .map(|igtk| igtk.with_packet_number(management_ipn));
         Ok(RsnPlainKeyData::build(
             elements,
             self.gtk()?,
@@ -552,14 +580,18 @@ impl<'peers, S: SppScope> AccessPointService<'peers, S> {
         let management_protection = self.security_policy().management_protection().required();
         let index = self.peer_index(peer).ok_or(ApServiceError::UnknownPeer)?;
         let existing = self.checked_peer_mut(peer)?;
-        let Some(authenticator) = existing
-            .authenticator
-            .as_mut()
-            .filter(|authenticator| authenticator.phase() == RsnApPhase::Authorized)
-        else {
-            return Err(ApServiceError::WrongPeerPhase);
+        let authorized = match &existing.handshake {
+            ApHandshake::Handshaking(handshake) => handshake
+                .authorization()
+                .map_err(|_| ApServiceError::WrongPeerPhase)?,
+            // Authorizing again changes no key and reopens no replay state.
+            ApHandshake::Authorized(authorized) => *authorized,
+            ApHandshake::Absent | ApHandshake::Associated(_) => {
+                return Err(ApServiceError::WrongPeerPhase);
+            }
         };
-        authenticator.forget_handshake_keys();
+        // The handshake and its keys go; the proof stays.
+        existing.handshake = ApHandshake::Authorized(authorized);
         existing.phase = ApPeerPhase::Authorized;
         existing.wpa2_retry.cancel();
         existing.wpa2_retry_alarm = None;
@@ -610,17 +642,17 @@ pub fn admit_association_security<S: SppScope>(
     policy: ApSecurityPolicy,
     security: ApAssociationSecurityObservation<'_>,
 ) -> Result<AssociationSecurity, ApAssociationSecurityError> {
-    if security.malformed_elements || security.legacy_wpa_present {
+    if (security.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Truncated)
+        || (security.legacy_wpa == oer_protocols_ieee80211_wire::scan::ElementPresence::Present)
+    {
         return Err(ApAssociationSecurityError::InvalidElements);
     }
     match policy.link_protection() {
-        LinkProtection::Open => (!security.privacy
-            && security.rsn_ie_count == 0
-            && security.rsn_ie.is_none()
-            && security.rsnxe_count == 0
-            && security.rsnxe.is_none())
-        .then_some(AssociationSecurity::Open)
-        .ok_or(ApAssociationSecurityError::InvalidElements),
+        LinkProtection::Open => (!security.privacy()
+            && security.rsn_ie == ElementOccurrence::Absent
+            && security.rsnxe == ElementOccurrence::Absent)
+            .then_some(AssociationSecurity::Open)
+            .ok_or(ApAssociationSecurityError::InvalidElements),
         LinkProtection::Ccmp => {
             AccessPointService::<S>::validated_association_security(policy, security)
                 .map(|admitted| AssociationSecurity::Rsn(admitted.association))
@@ -635,7 +667,10 @@ fn announces_sae_h2e(rsnxe: &[u8]) -> bool {
 
 #[cfg(test)]
 mod invariant_tests {
-    #![allow(clippy::disallowed_macros)]
+    #![allow(
+        clippy::disallowed_macros,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )]
     use super::*;
     use oer_protocols_ieee80211_wire::security::rsn::RsnSyntaxError;
 

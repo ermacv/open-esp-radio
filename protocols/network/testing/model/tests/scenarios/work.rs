@@ -9,8 +9,10 @@
 //! instruction counter weighs them (see the crate's README).
 
 use super::*;
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_wire::address::Ipv4Address;
 
-use oer_protocols_network_core::{Declined, Payload, SendRefusal};
+use oer_protocols_network_core::{BlockPlace, Declined, Payload, SendRefusal};
 use oer_protocols_network_runtime::TurnEnd;
 use oer_protocols_network_runtime::{
     Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
@@ -38,9 +40,9 @@ const LOAD_PORT: u16 = 5001;
 /// How long the load runs.
 const RUN: u64 = SECOND / 10;
 
-type LoadOwner = NetworkOwner<
-    'static,
-    LoadNet,
+type LoadOwner<'n, B> = NetworkOwner<
+    'n,
+    B,
     LOAD_SIZE,
     LOAD_SOCKETS,
     LOAD_CREDITS,
@@ -51,8 +53,6 @@ type LoadOwner = NetworkOwner<
     // The load producer's tag, kept in each declared work's place.
     u64,
 >;
-
-struct LoadNet;
 
 /// What the producer was asked.
 #[derive(Clone, Copy, Debug, Default)]
@@ -189,17 +189,17 @@ struct Account {
 }
 
 impl Account {
-    /// `count` per frame the port took.
-    fn per_frame(&self, count: u64) -> f64 {
-        count as f64 / self.moved.accepted.max(1) as f64
+    /// `count` per frame the port took, in thousandths.
+    fn per_frame(&self, count: u64) -> Thousandths {
+        Thousandths(count.saturating_mul(1000) / self.moved.accepted.max(1))
     }
 
     fn report(&self) {
         let d = &self.diagnosis;
         println!(
-            "frames {} carried {} turns {} | per frame: turns {:.3} waits {:.3} ready {:.3} yields {:.3} \
-             walked {:.3} told {:.3} materialised {:.3} | producer per frame: offers {:.3} fills {:.3} \
-             currents {:.3} generations {:.3} registers {:.3} ended {:.3} refused {}",
+            "frames {} carried {} turns {} | per frame: turns {} waits {} ready {} yields {} \
+             walked {} told {} materialised {} | producer per frame: offers {} fills {} \
+             currents {} generations {} registers {} ended {} refused {}",
             self.moved.accepted,
             self.carried,
             self.moved.turns,
@@ -221,17 +221,37 @@ impl Account {
     }
 }
 
+/// A ratio in thousandths, printed with three decimals.
+struct Thousandths(u64);
+
+impl std::fmt::Display for Thousandths {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{:03}", self.0 / 1000, self.0 % 1000)
+    }
+}
+
 /// Run the load for [`RUN`] on a medium where a frame costs
 /// `micros_per_frame` of air, and count its work.
 fn load(micros_per_frame: u32) -> Account {
+    with_local_network(|right| load_on(right, micros_per_frame))
+}
+
+fn load_on<B: Brand>(right: NetworkClaim<B>, micros_per_frame: u32) -> Account {
     let mut spec = peer(1, 0);
     spec.overhead_micros = micros_per_frame;
-    let medium = Medium::new(LOCAL, OUR_IP, AT_THE_PORT, &[spec]);
+    let medium = Medium::new(
+        Eui48::new(LOCAL),
+        Ipv4Address::new(OUR_IP),
+        AT_THE_PORT,
+        &[spec],
+    );
     medium.batch(AGGREGATE);
     let clock = clock();
-    let memory = Box::leak(Box::new([[0; LOAD_SIZE]; LOAD_BLOCKS]));
-    let (pool, brand) = claim::<LoadNet, LOAD_SIZE, LOAD_BLOCKS>(memory).unwrap();
-    let owner: LoadOwner = NetworkOwner::new(brand, interface(), pool, medium.clone());
+    let memory = Box::leak(Box::new(
+        [const { BlockPlace::<LOAD_SIZE>::new() }; LOAD_BLOCKS],
+    ));
+    let (pool, brand) = claim(right, memory);
+    let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool, medium.clone());
     let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::new())).split();
     let asked = Rc::new(RefCell::new(Asked::default()));
     let producer = Load {
@@ -245,9 +265,9 @@ fn load(micros_per_frame: u32) -> Account {
     let end: &'static LocalEnd = Box::leak(Box::new(LocalEnd::new()));
     let counted = Counted::default();
     let mut service: Service<
-        'static,
-        'static,
-        LoadNet,
+        '_,
+        '_,
+        B,
         LOAD_SIZE,
         LOAD_SOCKETS,
         LOAD_CREDITS,

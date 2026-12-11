@@ -1,4 +1,5 @@
 use super::model::{self, Config, Report};
+use oer_tools_os_process::Parent;
 use oer_tools_os_process::linux_socket::LinkAddress;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -15,10 +16,11 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const MONITOR: &str = "oerprobe0";
 
-fn iw(args: &[&str]) -> Result<String> {
+fn iw(parent: Parent, args: &[&str]) -> Result<String> {
     let output = oer_tools_os_process::output(
-        oer_tools_os_process::command("/usr/bin/iw").args(args),
-        Some(std::time::Duration::from_secs(5)),
+        parent,
+        oer_tools_os_process::Program::new("/usr/bin/iw").args(args),
+        std::time::Duration::from_secs(5),
     )?;
     if !output.status.success() {
         return Err(format!("iw failed: {}", String::from_utf8_lossy(&output.stderr)).into());
@@ -26,14 +28,16 @@ fn iw(args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
+/// The monitor interface; `iw` deletes it under `parent`.
 struct Monitor {
+    parent: Parent,
     owned: bool,
 }
 impl Drop for Monitor {
     fn drop(&mut self) {
         if self.owned {
             oer_tools_os_process::cleanup(|| {
-                let _ = iw(&["dev", MONITOR, "del"]);
+                let _ = iw(self.parent, &["dev", MONITOR, "del"]);
             });
         }
     }
@@ -111,30 +115,30 @@ fn socket() -> Result<OwnedFd> {
     Ok(fd)
 }
 
-pub fn run() -> Result<()> {
+pub fn run(parent: Parent) -> Result<()> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let control = Control::new(std::io::stdin())?;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open("/run/open-radio-probe.lock")?;
-    let _lock = oer_tools_os_process::lock::FileLock::try_lock(
-        lock,
-        std::path::Path::new("/run/open-radio-probe.lock"),
-        oer_tools_os_process::lock::Mode::Exclusive,
+    use std::os::unix::fs::DirBuilderExt as _;
+    // The probe's lock lies in the network helper's state directory.
+    let state = oer_tools_lab_fixture::linux_net::state_dir()?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)?;
+    let path = state.join("probe.lock");
+    use oer_tools_os_process::lock::{FileLock, Mode, Moved};
+    let lock = FileLock::try_acquire(
+        &path,
+        Mode::Exclusive,
+        Moved::Variables(&[oer_tools_lab_fixture::linux_net::RUNTIME]),
     )?
-    .ok_or("another probe holds /run/open-radio-probe.lock")?;
+    .ok_or_else(|| format!("another probe holds {}", path.display()))?;
     let config: Config =
         serde_json::from_str(&control.line(Instant::now() + std::time::Duration::from_secs(10))?)?;
     config.validate()?;
     // The fixture's controlled client is wlan0. An existing monitor or missing
     // association is rejected before acquiring any resources.
-    let link = iw(&["dev", "wlan0", "link"])?;
+    let link = iw(parent, &["dev", "wlan0", "link"])?;
     let bssid_text = link
         .lines()
         .find_map(|s| s.trim().strip_prefix("Connected to "))
@@ -155,30 +159,37 @@ pub fn run() -> Result<()> {
     {
         return Err("probe source association does not match scenario SSID/channel".into());
     }
-    if iw(&["dev"])?
+    if iw(parent, &["dev"])?
         .lines()
         .any(|line| line.trim() == format!("Interface {MONITOR}"))
     {
         return Err("probe monitor is already owned".into());
     }
-    let info = iw(&["dev", "wlan0", "info"])?;
+    let info = iw(parent, &["dev", "wlan0", "info"])?;
     let phy = info
         .lines()
         .find_map(|s| s.trim().strip_prefix("wiphy "))
         .ok_or("missing source PHY")?;
-    let mut monitor = Monitor { owned: true };
-    iw(&[
-        "phy",
-        &format!("phy{phy}"),
-        "interface",
-        "add",
-        MONITOR,
-        "type",
-        "monitor",
-    ])?;
+    let mut monitor = Monitor {
+        parent,
+        owned: true,
+    };
+    iw(
+        parent,
+        &[
+            "phy",
+            &format!("phy{phy}"),
+            "interface",
+            "add",
+            MONITOR,
+            "type",
+            "monitor",
+        ],
+    )?;
     let status = oer_tools_os_process::output(
-        oer_tools_os_process::command("/usr/bin/ip").args(["link", "set", MONITOR, "up"]),
-        Some(std::time::Duration::from_secs(5)),
+        parent,
+        oer_tools_os_process::Program::new("/usr/bin/ip").args(["link", "set", MONITOR, "up"]),
+        std::time::Duration::from_secs(5),
     )?
     .status;
     if !status.success() {
@@ -224,7 +235,7 @@ pub fn run() -> Result<()> {
     drop(fd);
     // Report only after teardown. Failure of explicit removal is evidence,
     // while Drop remains the fallback on every earlier error.
-    if let Err(error) = iw(&["dev", MONITOR, "del"]) {
+    if let Err(error) = iw(parent, &["dev", MONITOR, "del"]) {
         report.error = Some(format!("probe cleanup failed: {error}"));
     } else {
         monitor.owned = false;
@@ -232,5 +243,6 @@ pub fn run() -> Result<()> {
     serde_json::to_writer(std::io::stdout().lock(), &report)?;
     println!();
     report.validate()?;
+    lock.release()?;
     Ok(())
 }

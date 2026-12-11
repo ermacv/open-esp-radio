@@ -12,9 +12,6 @@ pub struct Entry {
     pub member: String,
     pub symbol: String,
     pub code: String,
-    /// The verification decision files that name the function: their
-    /// exclusions describe its code at `code`.
-    pub decisions: Vec<String>,
 }
 
 /// The entries of a registry file's `text`.
@@ -37,23 +34,11 @@ pub fn parse(text: &str) -> Result<Vec<Entry>> {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("registry function lacks `{key}`").into())
         };
-        let decisions = value
-            .get("decisions")
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-            .map(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| "registry decision is not a file name".into())
-            })
-            .collect::<Result<Vec<String>>>()?;
         entries.push(Entry {
             artifact: field("artifact")?,
             member: field("member")?,
             symbol: field("symbol")?,
             code: field("code")?,
-            decisions,
         });
     }
     Ok(entries)
@@ -63,8 +48,7 @@ pub fn parse(text: &str) -> Result<Vec<Entry>> {
 pub fn render(entries: &[Entry]) -> String {
     let mut text = String::from(
         "# Code fingerprints of the vendor functions production `SOURCE:` blocks\n\
-         # and the register model cite, and those observation and state decisions\n\
-         # exclude code of, as reviewed. Maintained by\n\
+         # and the register model cite, as reviewed. Maintained by\n\
          # `cargo vendor-check provenance`; checked by `cargo vendor-check\n\
          # check provenance`.\n\
          schema = 1\n",
@@ -74,16 +58,12 @@ pub fn render(entries: &[Entry]) -> String {
             "\n[[function]]\nartifact = \"{}\"\nmember = \"{}\"\nsymbol = \"{}\"\ncode = \"{}\"\n",
             entry.artifact, entry.member, entry.symbol, entry.code
         ));
-        if !entry.decisions.is_empty() {
-            let files: Vec<String> = entry.decisions.iter().map(|f| format!("\"{f}\"")).collect();
-            text.push_str(&format!("decisions = [{}]\n", files.join(", ")));
-        }
     }
     text
 }
 
 /// The registered functions of `chip`: every vendor function production,
-/// the register model or a verification decision cites.
+/// or the register model cites.
 pub fn registered(root: &Path, chip: &str) -> Result<Vec<Entry>> {
     let path = crate::artifacts::project::Project::new(root, chip)?.provenance_registry();
     parse(&std::fs::read_to_string(root.join(&path)).map_err(|e| format!("{path}: {e}"))?)
@@ -101,14 +81,12 @@ mod tests {
                 member: "bt_bb_v2.o".into(),
                 symbol: "bt_bb_v2_init_cmplx".into(),
                 code: "ab".into(),
-                decisions: vec![],
             },
             Entry {
                 artifact: "libpp".into(),
                 member: "hal_mac_tx.o".into(),
                 symbol: "mac_tx_set_txop_q".into(),
                 code: "abc".into(),
-                decisions: vec!["state.rs".into()],
             },
         ];
         assert_eq!(parse(&render(&entries)).unwrap(), entries);
@@ -116,8 +94,7 @@ mod tests {
 
     #[test]
     fn this_checkout_registers_functions() {
-        let repository = crate::artifacts::repository();
-        let root = repository.path();
-        assert!(!registered(&root, "esp32s31").unwrap().is_empty());
+        let registry = include_str!("../../../../chips/esp32s31/vendor/facts/provenance.toml");
+        assert!(!parse(registry).unwrap().is_empty());
     }
 }

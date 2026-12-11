@@ -1,30 +1,23 @@
 //! The HE init prefix over host memory: what it sets, what it keeps.
 
-use std::vec;
-
-use oer_chips_esp32s31_pac::{instances, wifi_bb::PhyAgcOracleWifiBb};
-
 use crate::radio::ieee80211::registers::HostWords;
 
 /// Run the prefix over memory filled with `fill`; return the memory before
-/// and after and the AGC word's memory before and after.
-fn run(fill: u32) -> (HostWords, HostWords, std::vec::Vec<u32>, std::vec::Vec<u32>) {
+/// and after. The prefix borrows nothing of the PHY: its AGC read is the
+/// radio system's MAC reset's.
+fn run(fill: u32) -> (HostWords, HostWords) {
     let before = HostWords::filled(fill);
     let mut after = before.clone();
-    let agc_before = vec![fill; instances::wifi_bb::SIZE.div_ceil(4)];
-    let mut agc_after = agc_before.clone();
     {
-        let agc = PhyAgcOracleWifiBb::host(&mut agc_after).expect("the part's host words");
         let mut owners = after.owners();
-        owners.registers.initialize_mac_he_prefix(&agc);
+        owners.registers.initialize_mac_he_prefix();
     }
-    (before, after, agc_before, agc_after)
+    (before, after)
 }
 
 #[test]
 fn the_prefix_from_zero_sets_every_vendor_field() {
-    let (before, mut after, agc_before, agc_after) = run(0);
-    assert_eq!(agc_before, agc_after, "the AGC word is only read");
+    let (before, mut after) = run(0);
     let changes = before.changes(&after);
     assert!(
         changes.iter().all(
@@ -56,20 +49,20 @@ fn the_prefix_from_zero_sets_every_vendor_field() {
         (
             report.qam16_rate(),
             report.qam16_signal_mode(),
-            report.qam16_dcm(),
-            report.qam16_ersu(),
+            (report.qam16_dcm() == crate::types::MacHeBeamformingReportDcm::Enabled),
+            (report.qam16_ersu() == crate::types::MacHeBeamformingReportErsu::Enabled),
         ),
         (
             report.qpsk_rate(),
             report.qpsk_signal_mode(),
-            report.qpsk_dcm(),
-            report.qpsk_ersu(),
+            (report.qpsk_dcm() == crate::types::MacHeBeamformingReportDcm::Enabled),
+            (report.qpsk_ersu() == crate::types::MacHeBeamformingReportErsu::Enabled),
         ),
         (
             report.bpsk_rate(),
             report.bpsk_signal_mode(),
-            report.bpsk_dcm(),
-            report.bpsk_ersu(),
+            (report.bpsk_dcm() == crate::types::MacHeBeamformingReportDcm::Enabled),
+            (report.bpsk_ersu() == crate::types::MacHeBeamformingReportErsu::Enabled),
         ),
     ] {
         assert_eq!(
@@ -97,14 +90,18 @@ fn the_prefix_from_zero_sets_every_vendor_field() {
 
 #[test]
 fn the_prefix_from_ones_clears_its_bits_and_keeps_the_others() {
-    let (_, mut after, _, _) = run(u32::MAX);
+    let (_, mut after) = run(u32::MAX);
     let owners = after.owners();
     let registers = &owners.registers;
     let options = registers
         .mac
         .wifi_mac_he_init_suffix
         .read_he_default_control();
-    assert!(!options.ul_mu_disable() && !options.ul_mu_data_disable());
+    assert!(
+        !(options.ul_mu_disable() == crate::types::MacHeUplinkMultiUserDisable::Disabled)
+            && !(options.ul_mu_data_disable()
+                == crate::types::MacHeUplinkMultiUserDataDisable::Disabled)
+    );
     assert!(options.bsr_update_enable(), "the UL-MU edges keep the rest");
     let prefix = &registers.mac.wifi_mac_he_init_prefix;
     let timing = prefix.read_bf_timing_control();
@@ -120,6 +117,9 @@ fn the_prefix_from_ones_clears_its_bits_and_keeps_the_others() {
     assert!(!tb.clear_14() && !tb.clear_15());
     assert_eq!(tb.bits_16_31_opaque(), 0xffff);
     let report = prefix.read_bf_report_rate();
-    assert!(!report.qam16_dcm() && !report.bpsk_ersu());
+    assert!(
+        !(report.qam16_dcm() == crate::types::MacHeBeamformingReportDcm::Enabled)
+            && !(report.bpsk_ersu() == crate::types::MacHeBeamformingReportErsu::Enabled)
+    );
     assert_eq!(report.bits_27_31_opaque().get(), 0x1f);
 }

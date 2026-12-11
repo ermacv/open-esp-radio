@@ -118,7 +118,7 @@ struct Slot {
 // Private to with_slot: no caller can apply a proof to a different slot.
 struct SlotContext(PhantomData<*mut ()>);
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the slot access proof replaces its Sync promise"
 )]
@@ -210,7 +210,7 @@ enum TimeSetupOwners<P: ExecutorPlatform, A: Entry> {
         _part: A::Part,
     },
     Binding {
-        _error: oer_chips_family_platform_interrupt_table::BindError<A>,
+        _error: oer_chips_family_platform_interrupt_table::Quarantined<A>,
     },
 }
 
@@ -238,18 +238,21 @@ pub struct TimeDriverReady<B: Binding> {
 /// # Errors
 /// A stuck counter latch or refused route returns the supplied inputs in
 /// quarantine. Duplicate installation records a fault and resets.
-pub fn init<B: Binding, const WRITER_SWI: u8, A, C, const H: u8>(
+pub fn init<B: Binding, const WRITER_SWI: u8, A, C, const H: u8, IT>(
     systimer: SystemTimer<PortOf<B>>,
-    router: &mut oer_chips_family_platform_interrupt_table::Router<C, H>,
+    router: &mut oer_chips_family_platform_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
 ) -> Result<TimeDriverReady<B>, SetupFailure<B, A>>
 where
-    A: Entry,
+    A: Entry<Table = IT>,
     A::Part: AlarmPart,
     C: oer_chips_family_platform_interrupt_table::Controller,
+    IT: oer_chips_family_platform_interrupt_table::Table,
 {
     let identity = const { SoftwareInterrupt::constant::<WRITER_SWI>() };
+    // ORDERING: Acquire, stronger than it needs: the word is read only here
+    // and by the exchange below, which decides; it publishes no data.
     let writer = WRITER.load(Ordering::Acquire);
     if writer != NO_EXECUTOR {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
@@ -274,6 +277,9 @@ where
     if storage.bank.install(cell.write(bank)).is_err() {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
     }
+    // ORDERING: AcqRel on success, Acquire on failure, stronger than they
+    // need: the word is read only by this installation, and the bank above
+    // is published by its own cell's `Release`.
     if let Err(writer) =
         WRITER.compare_exchange(NO_EXECUTOR, WRITER_SWI, Ordering::AcqRel, Ordering::Acquire)
     {
@@ -282,7 +288,7 @@ where
     crate::hart_binding::check::<H, A>();
     let mut part = part;
     assign::<B, WRITER_SWI, A>(identity, &mut part);
-    route::<B, WRITER_SWI, A, C, H>(router, alarm, part)
+    route::<B, WRITER_SWI, A, C, H, IT>(router, alarm, part)
         .map(|()| TimeDriverReady {
             writer: identity,
             _binding: PhantomData,
@@ -303,21 +309,22 @@ where
 /// # Errors
 /// A refused route returns its token and part in quarantine. Duplicate
 /// assignment or an unavailable timer bank records a fault and resets.
-pub fn bind<B: Binding, const SWI: u8, A, C, const H: u8>(
+pub fn bind<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
     ready: &mut TimeDriverReady<B>,
-    router: &mut oer_chips_family_platform_interrupt_table::Router<C, H>,
+    router: &mut oer_chips_family_platform_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
-) -> Result<(), Failure<PortOf<B>, oer_chips_family_platform_interrupt_table::BindError<A>>>
+) -> Result<(), Failure<PortOf<B>, oer_chips_family_platform_interrupt_table::Quarantined<A>>>
 where
-    A: Entry,
+    A: Entry<Table = IT>,
     A::Part: AlarmPart,
     C: oer_chips_family_platform_interrupt_table::Controller,
+    IT: oer_chips_family_platform_interrupt_table::Table,
 {
     crate::hart_binding::check::<H, A>();
     let mut part = part;
     assign::<B, SWI, A>(ready.writer, &mut part);
-    route::<B, SWI, A, C, H>(router, alarm, part)
+    route::<B, SWI, A, C, H, IT>(router, alarm, part)
 }
 
 /// Executor `SWI`'s comparator, bound by the writer and ready to be routed
@@ -370,16 +377,18 @@ where
     ///
     /// # Errors
     /// A refused route returns its token and part in quarantine.
-    pub fn bind<const H: u8, C>(
+    pub fn bind<const H: u8, C, IT>(
         self,
         _hart: &oer_chips_family_platform_runtime::Hart<H>,
-        router: &mut oer_chips_family_platform_interrupt_table::Router<C, H>,
-    ) -> Result<(), Failure<PortOf<B>, oer_chips_family_platform_interrupt_table::BindError<A>>>
+        router: &mut oer_chips_family_platform_interrupt_table::Router<C, H, IT>,
+    ) -> Result<(), Failure<PortOf<B>, oer_chips_family_platform_interrupt_table::Quarantined<A>>>
     where
+        A: Entry<Table = IT>,
         C: oer_chips_family_platform_interrupt_table::Controller,
+        IT: oer_chips_family_platform_interrupt_table::Table,
     {
         crate::hart_binding::check::<H, A>();
-        route::<B, SWI, A, C, H>(router, self.alarm, self.part)
+        route::<B, SWI, A, C, H, IT>(router, self.alarm, self.part)
     }
 }
 
@@ -448,20 +457,21 @@ where
 }
 
 /// Route `alarm` with the running hart's router.
-fn route<B: Binding, const SWI: u8, A, C, const H: u8>(
-    router: &mut oer_chips_family_platform_interrupt_table::Router<C, H>,
+fn route<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
+    router: &mut oer_chips_family_platform_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
-) -> Result<(), Failure<PortOf<B>, oer_chips_family_platform_interrupt_table::BindError<A>>>
+) -> Result<(), Failure<PortOf<B>, oer_chips_family_platform_interrupt_table::Quarantined<A>>>
 where
-    A: Entry,
+    A: Entry<Table = IT>,
     A::Part: AlarmPart,
     C: oer_chips_family_platform_interrupt_table::Controller,
+    IT: oer_chips_family_platform_interrupt_table::Table,
 {
     router
         .bind(alarm, part)
         .map(|_bound| ())
-        .map_err(|refused| Failure::new(Fault::binding(SWI, &refused), refused))
+        .map_err(|held| Failure::new(Fault::binding(&held), held))
 }
 
 /// Program `comparator` for `deadline` (microseconds), in the writer's
@@ -551,6 +561,9 @@ pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInt
     #[cfg(not(oer_trace))]
     let observer = oer_portable_trace::Noop;
     let _ = with_slot::<B, _>(swi, |slot| {
+        // ORDERING: AcqRel, stronger than it needs: the flag carries only
+        // itself (the alarm fired, for the trace); the queue's deadlines are
+        // read from the counter, not from the handler's writes.
         let fired = alarm_slot(comparator, &ALARM_FIRED).swap(false, Ordering::AcqRel);
         let start = now::<B>();
         timer_observe!(observer, swi, Dispatch, start, u64::from(fired));
@@ -614,6 +627,8 @@ where
             now::<T::Binding>()
         );
     }
+    // ORDERING: Release, stronger than it needs: the flag carries only itself;
+    // the executor's pend below wakes its round.
     alarm_slot(P::COMPARATOR, &ALARM_FIRED).store(true, Ordering::Release);
     if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get() {
         pend::<T::Binding>(executor);

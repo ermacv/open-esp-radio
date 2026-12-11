@@ -1,7 +1,8 @@
 //! Split-MAC offload boundaries, service capabilities, receive metadata and
 //! the terminal status of one logical MPDU exchange.
 
-use crate::{HardwareServices, RxCryptoStatus, RxEvidence, TxStatus};
+use crate::{Aggregation, HardwareServices, RxCryptoStatus, RxEvidence, TxStatus};
+use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{channel::Channel, phy::PhyRate};
 
 /// Owner that must perform one indivisible MAC operation.
@@ -58,7 +59,7 @@ pub struct MacResourceLimits {
     /// Receive BlockAck agreement banks exposed by the service.
     pub rx_block_ack_entries: u8,
     /// Highest receive BlockAck TID accepted by the service.
-    pub rx_block_ack_max_tid: u8,
+    pub rx_block_ack_max_tid: Tid,
     /// Maximum receive reorder window retained by the complete service.
     pub rx_block_ack_max_window: u16,
     /// Maximum transmit BlockAck window retained by the complete service.
@@ -79,38 +80,29 @@ pub struct MacResourceLimits {
     pub access_point_encrypted_clients: u8,
 }
 
-/// Virtual-interface roles implemented by the complete driver today.
+/// The monitor taps the complete driver implements today. The interfaces a
+/// port serves are its layouts' types, not a value here.
 ///
-/// This advertises source-owned service, not latent hardware ability. For
-/// example, a chip with several address filters still reports zero AP VIFs
-/// until the AP owner graph and lifecycle exist.
+/// This advertises source-owned service, not latent hardware ability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacInterfaceCapabilities {
-    pub station_interfaces: u8,
-    pub access_point_interfaces: u8,
-    pub simultaneous_station_access_point: bool,
     /// A monitor tap can own the radio without a protocol VIF.
-    pub standalone_monitor: bool,
+    pub standalone_monitor: crate::Support,
     /// A monitor tap can remain active while a protocol VIF runs.
-    pub monitor_with_interfaces: bool,
-    pub raw_monitor_tap: bool,
-    pub normalized_monitor_tap: bool,
-    pub protocol_validated_monitor_tap: bool,
+    pub monitor_with_interfaces: crate::Support,
+    pub raw_monitor_tap: crate::Support,
+    pub normalized_monitor_tap: crate::Support,
+    pub protocol_validated_monitor_tap: crate::Support,
 }
 
 impl MacInterfaceCapabilities {
-    pub const fn supports_role(self, role: crate::VifRole) -> bool {
-        match role {
-            crate::VifRole::Station => self.station_interfaces != 0,
-            crate::VifRole::AccessPoint => self.access_point_interfaces != 0,
-        }
-    }
-
     pub const fn supports_monitor_tap(self, point: crate::MonitorTapPoint) -> bool {
         match point {
-            crate::MonitorTapPoint::Raw => self.raw_monitor_tap,
-            crate::MonitorTapPoint::Normalized => self.normalized_monitor_tap,
-            crate::MonitorTapPoint::ProtocolValidated => self.protocol_validated_monitor_tap,
+            crate::MonitorTapPoint::Raw => self.raw_monitor_tap.is_supported(),
+            crate::MonitorTapPoint::Normalized => self.normalized_monitor_tap.is_supported(),
+            crate::MonitorTapPoint::ProtocolValidated => {
+                self.protocol_validated_monitor_tap.is_supported()
+            }
         }
     }
 }
@@ -179,25 +171,15 @@ pub struct MacRxMetadata<Rate = PhyRate> {
     /// a backend's configured channel is not per-frame evidence.
     pub channel: RxEvidence<Channel>,
     pub rate: RxEvidence<Rate>,
-    pub rssi_dbm: RxEvidence<i8>,
+    pub rssi_dbm: RxEvidence<oer_protocols_ieee80211_wire::power::Dbm>,
     pub crypto: RxEvidence<RxCryptoStatus>,
-    /// Whether the hardware marked this as an IEEE VHT/HE S-MPDU (an MPDU
-    /// carried alone in an A-MPDU subframe with the delimiter EOF bit set).
-    /// This is not a synonym for an ordinary non-aggregated MPDU.
-    pub s_mpdu: RxEvidence<bool>,
-    /// Whether this MPDU was carried in an A-MPDU container.
-    ///
-    /// This does not state how many MPDUs the container carried. In
-    /// particular, an S-MPDU is the sole MPDU in a VHT/HE A-MPDU and
-    /// therefore has both `s_mpdu=true` and `ampdu=true`. Provenance remains
-    /// explicit because HT supplies an RXVECTOR Aggregation bit, while the
-    /// VHT/HE PPDU format establishes A-MPDU containment by protocol rule.
-    pub ampdu: RxEvidence<bool>,
+    /// How this MPDU was carried in its PPDU, with its provenance.
+    pub aggregation: RxEvidence<Aggregation>,
     /// Whether this MPDU carries an A-MSDU payload.
     ///
-    /// A-MPDU and A-MSDU are independent dimensions and deliberately retain
-    /// independent evidence. Protocol parsing can prove the latter without
-    /// proving the former.
+    /// A-MPDU and A-MSDU are independent, each with its own evidence: the
+    /// QoS Control field's A-MSDU Present subfield (IEEE Std 802.11-2020,
+    /// 9.2.4.5) can be proved by protocol parsing without the aggregation.
     pub amsdu: RxEvidence<bool>,
 }
 
@@ -210,8 +192,7 @@ impl<Rate> MacRxMetadata<Rate> {
             rate: RxEvidence::Unavailable,
             rssi_dbm: RxEvidence::Unavailable,
             crypto: RxEvidence::Unavailable,
-            s_mpdu: RxEvidence::Unavailable,
-            ampdu: RxEvidence::Unavailable,
+            aggregation: RxEvidence::Unavailable,
             amsdu: RxEvidence::Unavailable,
         }
     }
@@ -225,8 +206,7 @@ impl<Rate> MacRxMetadata<Rate> {
             rate: self.rate.and_then(convert),
             rssi_dbm: self.rssi_dbm,
             crypto: self.crypto,
-            s_mpdu: self.s_mpdu,
-            ampdu: self.ampdu,
+            aggregation: self.aggregation,
             amsdu: self.amsdu,
         }
     }
@@ -266,7 +246,7 @@ pub struct MacTxStatus<Rate = PhyRate> {
     /// Signed ACK SNR sample when the hardware reports a valid one.
     pub ack_snr_db: Option<i8>,
     /// Measured on-air duration when the backend can report it.
-    pub airtime_micros: Option<u32>,
+    pub airtime: Option<oer_portable_time::Duration>,
 }
 
 impl MacServiceCapabilities {

@@ -28,12 +28,17 @@ pub(super) struct Values {
     pub(super) variants: Vec<(String, u32, Option<String>)>,
     /// Every value of the field's width is named.
     pub(super) complete: bool,
+    /// The values are a dictionary of the type's, shared by its fields:
+    /// the enum is the type module's, not the field's.
+    pub(super) shared: bool,
+    /// The dictionary is the chip's: the enum is the root's `dictionaries`.
+    pub(super) chip: bool,
 }
 
 /// The type a field's writer takes.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Setter {
-    /// `bool`, `u8`, `u16`, `u32` or `oer_portable_mmio::Bits<WIDTH>`.
+    /// `bool`, `u8`, `u16`, `u32` or `crate::Bits<WIDTH>`.
     Native,
     /// The field's value enumeration: its only writable values.
     Enum,
@@ -42,6 +47,56 @@ pub(super) enum Setter {
     /// A typed address of the field's placement: `oer_portable_memory::DmaRef` of its
     /// target layout, or the window's `DmaWindowAddress`.
     Pointer,
+    /// The chip's flag set the field holds.
+    Flags,
+}
+
+/// A layout range a field carries.
+pub(super) struct Carried {
+    /// The accessors' stem after the field's: the range's name.
+    stem: String,
+    /// The range's Rust type, as the register module sees `layouts`.
+    ty: String,
+    /// The bits the range's fields reach, unshifted.
+    reach: u32,
+    /// The range's word type: narrower than the register's `u32`, its value
+    /// is widened before it is cut and narrowed when it is read.
+    word: &'static str,
+}
+
+/// The ranges `field` carries, each with the bits its fields reach.
+fn carried(field: &Field, layouts: &[crate::layouts::MemoryLayout]) -> Vec<Carried> {
+    field
+        .carries
+        .iter()
+        .filter_map(|carried| {
+            let (layout, unit) = carried.split_once('.')?;
+            let range = layouts
+                .iter()
+                .find(|candidate| candidate.name == layout)?
+                .units
+                .iter()
+                .find(|candidate| candidate.name == unit)?;
+            let reach = range.fields.iter().fold(0_u32, |reach, carried_field| {
+                reach
+                    | u32::MAX
+                        .checked_shr(32_u32.saturating_sub(carried_field.width))
+                        .unwrap_or(0)
+                        .checked_shl(carried_field.low)
+                        .unwrap_or(0)
+            });
+            Some(Carried {
+                stem: names::snake(unit),
+                ty: format!(
+                    "{}{}",
+                    crate::layouts::camel(layout),
+                    crate::layouts::camel(unit)
+                ),
+                reach,
+                word: crate::layouts::storage(8 * range.size),
+            })
+        })
+        .collect()
 }
 
 /// What the hardware reads in an address field (`pointer` facts): the
@@ -88,6 +143,11 @@ pub(super) struct FieldPlan<'m> {
     /// A write range narrower than the field's width.
     pub(super) range: Option<(u32, u32)>,
     pub(super) setter: Setter,
+    /// The layout ranges the field carries.
+    pub(super) carries: Vec<Carried>,
+    /// The policy's vendor narrowings of the field, each a setter of its
+    /// own on the writer.
+    pub(super) narrowings: Vec<&'m crate::chip_policy::VendorNarrowing>,
 }
 
 impl FieldPlan<'_> {
@@ -169,7 +229,7 @@ impl FieldPlan<'_> {
             8 => "u8".to_owned(),
             16 => "u16".to_owned(),
             32 => "u32".to_owned(),
-            width => format!("oer_portable_mmio::Bits<{width}>"),
+            width => format!("crate::Bits<{width}>"),
         }
     }
 
@@ -197,9 +257,42 @@ impl FieldPlan<'_> {
                 Some(target) => format!("oer_portable_memory::DmaRef<{layouts}::{target}>"),
                 None => format!("{layouts}::DmaWindowAddress"),
             },
-            (Setter::Enum, Some(values), _) => qualify(&values.name),
+            (Setter::Enum, Some(_), _) => self.value_type(module),
+            (Setter::Flags, ..) => self.flags_type(module),
             (Setter::Range, ..) => qualify(&self.range_name()),
             _ => self.native(),
+        }
+    }
+
+    /// The field's value enum, as seen from the type module (`module` is the
+    /// register module's name) or from the register module: a dictionary
+    /// of the type's lives in the type module's `dictionaries`.
+    pub(super) fn value_type(&self, module: Option<&str>) -> String {
+        let Some(values) = &self.values else {
+            return self.native();
+        };
+        match (values.shared, module) {
+            (true, Some(_)) if values.chip => format!("super::dictionaries::{}", values.name),
+            (true, None) if values.chip => format!("super::super::dictionaries::{}", values.name),
+            (true, Some(_)) => format!("dictionaries::{}", values.name),
+            (true, None) => format!("super::dictionaries::{}", values.name),
+            (false, Some(module)) => format!("{module}::{}", values.name),
+            (false, None) => values.name.clone(),
+        }
+    }
+
+    /// The chip's flag set the field holds, as seen from the type module
+    /// or from the register module.
+    pub(super) fn flags_type(&self, module: Option<&str>) -> String {
+        let name = self
+            .field
+            .flags
+            .as_ref()
+            .map(|flags| names::camel(&flags.name))
+            .unwrap_or_default();
+        match module {
+            Some(_) => format!("super::dictionaries::{name}"),
+            None => format!("super::super::dictionaries::{name}"),
         }
     }
 
@@ -208,7 +301,7 @@ impl FieldPlan<'_> {
         match (self.setter, &self.pointer) {
             (Setter::Pointer, Some(pointer)) => {
                 let mut address = match pointer.target {
-                    Some(_) => format!("{var}.bits()"),
+                    Some(_) => format!("{var}.address().get()"),
                     None => format!("{var}.get()"),
                 };
                 if pointer.member_offset != 0 {
@@ -224,6 +317,7 @@ impl FieldPlan<'_> {
                 }
             }
             (Setter::Enum, _) => format!("{var}.bits()"),
+            (Setter::Flags, _) => format!("{var}.field_bits()"),
             (Setter::Range, _) => format!("{var}.get()"),
             _ => self.native_bits(var),
         }
@@ -249,6 +343,9 @@ impl FieldPlan<'_> {
     }
 
     /// The field's value in `bits`, the register image, as its reader type.
+    /// An 8- or 16-bit field is masked to its width before its cast: the
+    /// value's range is the type's by construction, which the cast lints
+    /// see, and the compiler emits the same extraction.
     pub(super) fn read_expression(&self, bits: &str) -> String {
         if self.width == 1 {
             return format!("({bits} & 0x{:08x}) != 0", self.mask());
@@ -260,10 +357,10 @@ impl FieldPlan<'_> {
         };
         match self.width {
             32 => shifted,
-            8 => format!("{shifted} as u8"),
-            16 => format!("{shifted} as u16"),
+            8 => format!("({shifted} & 0xff) as u8"),
+            16 => format!("({shifted} & 0xffff) as u16"),
             _ => format!(
-                "oer_portable_mmio::Bits::truncate({})",
+                "crate::Bits::cut({})",
                 shifted.trim_start_matches('(').trim_end_matches(')')
             ),
         }
@@ -291,7 +388,7 @@ pub(super) struct Template<'m> {
     pub(super) width: u32,
     pub(super) elements: Vec<Elem>,
     /// `(offset, stride, count)` when the elements are one evenly spaced
-    /// array, indexed by `oer_portable_mmio::Index<count>`.
+    /// array, indexed by `oer_portable_bounded::Index<count>`.
     pub(super) array: Option<(u64, u64, u64)>,
     pub(super) fields: Vec<FieldPlan<'m>>,
     pub(super) fifo: bool,
@@ -300,6 +397,8 @@ pub(super) struct Template<'m> {
     pub(super) reserved: u32,
     /// The reset value of the reserved bits: a write from zero stores it.
     pub(super) reserved_reset: u32,
+    /// The policy names it a record word: its read value gives the word.
+    pub(super) record: bool,
 }
 
 impl Template<'_> {
@@ -534,8 +633,14 @@ pub(super) struct TypePlan<'m> {
 
 impl<'m> TypePlan<'m> {
     /// Plan the type `block`; `regions` are the root's RAM regions, which
-    /// give a pointer's high field its prefix.
-    pub(super) fn new(block: &'m BlockType, regions: &[RamRegion]) -> Result<Self, Error> {
+    /// give a pointer's high field its prefix, and `layouts` its layouts,
+    /// which give a carried range its reach.
+    pub(super) fn new(
+        block: &'m BlockType,
+        regions: &[RamRegion],
+        layouts: &[crate::layouts::MemoryLayout],
+        narrowings: &[(&str, &str, &'m crate::chip_policy::VendorNarrowing)],
+    ) -> Result<Self, Error> {
         let name = block.name();
         let prefix = names::block_prefix(block);
         // The fixed value of each high field: its pointers' placement
@@ -634,6 +739,29 @@ impl<'m> TypePlan<'m> {
                     commands.get(&(key.as_str(), field.name.as_str())).copied(),
                 )?;
                 plan.prefix = prefixes.get(&format!("{key}.{}", field.name)).copied();
+                plan.narrowings = narrowings
+                    .iter()
+                    .filter(|(register, name, _)| *register == key.as_str() && *name == field.name)
+                    .map(|(_, _, narrowing)| *narrowing)
+                    .collect();
+                if !plan.narrowings.is_empty()
+                    && (!plan.setter()
+                        || plan.setter != Setter::Native
+                        || plan.field.family.is_some())
+                {
+                    return Err(Error::new(
+                        &format!("{entity}.{}", field.name),
+                        "a vendor narrowing is on a field written by its own native setter",
+                    ));
+                }
+                if plan.prefix.is_some() && (field.window.is_some() || !plan.narrowings.is_empty())
+                {
+                    return Err(Error::new(
+                        &format!("{entity}.{}", field.name),
+                        "a window or a vendor narrowing is on a field written by its own native setter",
+                    ));
+                }
+                plan.carries = carried(field, layouts);
                 plan.doorbell = block
                     .file
                     .doorbells
@@ -665,6 +793,7 @@ impl<'m> TypePlan<'m> {
                     .any(|command| command.register == *key),
                 reserved,
                 reserved_reset,
+                record: false,
             });
         }
         templates.sort_by_key(|template| {
@@ -676,6 +805,17 @@ impl<'m> TypePlan<'m> {
                 template.key.clone(),
             )
         });
+        for (key, field, narrowing) in narrowings {
+            let matched = templates.iter().any(|template| {
+                template.key == *key && template.fields.iter().any(|plan| plan.field.name == *field)
+            });
+            if !matched {
+                return Err(Error::new(
+                    &narrowing.name,
+                    format!("{key}.{field} is no field of {name}"),
+                ));
+            }
+        }
         let plan = Self {
             name,
             module: names::ident(&names::snake(name)),
@@ -702,7 +842,7 @@ impl<'m> TypePlan<'m> {
             let mut methods: BTreeMap<String, &str> = BTreeMap::new();
             for field in template.fields.iter().filter(|field| field.family_first()) {
                 let mut names = vec![field.method()];
-                if field.values.is_some() {
+                if field.values.as_ref().is_some_and(|values| !values.complete) {
                     names.push(format!("{}_variant", field.stem));
                 }
                 if field.setter() {
@@ -710,6 +850,12 @@ impl<'m> TypePlan<'m> {
                 }
                 if field.prefix.is_some() {
                     names.push(format!("set_{}_prefix", field.stem));
+                }
+                if field.setter() && field.field.window.is_some() {
+                    names.push(format!("set_{}_window", field.stem));
+                }
+                for narrowing in &field.narrowings {
+                    names.push(narrowing.name.clone());
                 }
                 if template.w1c() {
                     names.push(format!("retain_{}", field.stem));
@@ -838,9 +984,11 @@ fn field_plan<'m>(
         }
         let complete = width < 32 && seen.len() as u64 == 1_u64 << width;
         Some(Values {
-            name: names::camel(&stem),
+            name: names::camel(field.dictionary.as_deref().unwrap_or(&stem)),
             variants,
             complete,
+            shared: field.dictionary.is_some(),
+            chip: field.chip_dictionary,
         })
     };
     // A narrower write range wins over a complete enumeration: the
@@ -865,6 +1013,8 @@ fn field_plan<'m>(
     });
     let setter = if pointer.is_some() {
         Setter::Pointer
+    } else if field.flags.is_some() {
+        Setter::Flags
     } else if only_values {
         Setter::Enum
     } else if range.is_some() && !zero {
@@ -876,6 +1026,14 @@ fn field_plan<'m>(
         return Err(Error::new(
             &entity,
             "a command register's bit is one self-clearing bit",
+        ));
+    }
+    let plain =
+        matches!(field.class, FieldClass::Plain | FieldClass::WriteOnly) && !zero && role.is_none();
+    if field.window.is_some() && (!plain || setter != Setter::Native) {
+        return Err(Error::new(
+            &entity,
+            "a window is on a field written by its own native setter",
         ));
     }
     Ok(FieldPlan {
@@ -896,6 +1054,8 @@ fn field_plan<'m>(
         values,
         range,
         setter,
+        carries: Vec::new(),
+        narrowings: Vec::new(),
     })
 }
 
@@ -990,14 +1150,21 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
             field.field.name,
             field.mask()
         );
-        if let Some(values) = &field.values {
-            render_values(output, field, values);
+        if let Some(values) = field.values.as_ref().filter(|values| !values.shared) {
+            render_values(
+                output,
+                &format!("the `{}` field", field.field.name),
+                values,
+                field.ones(),
+                Some(field.low),
+            );
         }
         if field.setter == Setter::Range
             && let Some((min, max)) = field.range
         {
             render_range(output, field, min, max);
         }
+        render_open_from(output, field);
     }
     if template.readable() {
         output.push_str(
@@ -1007,6 +1174,14 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
         );
         for field in template.fields.iter().filter(|field| field.getter()) {
             render_getter(output, field, "self");
+            render_carried_getters(output, field);
+        }
+        if template.record {
+            output.push_str(
+                "/// The whole word as the hardware has it, for a diagnostic record\n\
+                 /// and nothing else: it decides nothing.\n\
+                 #[inline]\npub const fn record_word(self) -> u32 {\nself.0\n}\n",
+            );
         }
         output.push_str("}\n\n");
     }
@@ -1065,13 +1240,16 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
             if !field.family_first() {
                 continue;
             }
+            // A family's lanes are fields of one 32-bit word, so its index is
+            // below 32 and its low byte is the whole index: the shift widens
+            // that byte, losing nothing.
             if let Some(family) = &field.field.family {
                 let bits = field.write_bits_of("value");
                 let stem = field.family_stem();
                 let ones = field.ones();
                 let _ = writeln!(
                     output,
-                    "/// Set one indexed field, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_mmio::Index<{}>, value: {}) -> &mut Self {{\nlet shift = {}u32.wrapping_add((index.get() as u32).wrapping_mul({}u32));\nlet mask = {ones}u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
+                    "/// Set one indexed field, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{}>, value: {}) -> &mut Self {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet mask = {ones}u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
                     family.count,
                     field.write_type(None),
                     field.low,
@@ -1095,6 +1273,53 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                 field.stem,
                 field.write_type(None),
             );
+            for Carried { stem, ty, word, .. } in &field.carries {
+                let word = if *word != "u32" {
+                    "u32::from(value.bits())"
+                } else {
+                    "value.bits()"
+                };
+                let cut = format!("({word} & 0x{:x})", field.ones());
+                let positioned = if field.low == 0 {
+                    cut
+                } else {
+                    format!("({cut} << {})", field.low)
+                };
+                let _ = writeln!(
+                    output,
+                    "/// Set `{}` to a `{ty}` word cut to the field's width: the\n\
+                     /// word's bits above it are not written, and every other lane is kept.\n\
+                     #[inline]\npub fn set_{}_{stem}(&mut self, value: super::super::layouts::{ty}) -> &mut Self {{\n\
+                     self.0 = (self.0 & 0x{:08x}) | {positioned};\nself\n}}\n",
+                    field.field.name,
+                    field.stem,
+                    !field.mask(),
+                );
+            }
+            if let Some(window) = &field.field.window {
+                render_narrowed(
+                    output,
+                    field,
+                    &format!("set_{}_window", field.stem),
+                    (
+                        window.quantity,
+                        window.from,
+                        crate::chip_policy::Arithmetic::LowBits,
+                    ),
+                    "The hardware takes no other bit of the quantity.",
+                    &window.sources,
+                );
+            }
+            for narrowing in &field.narrowings {
+                render_narrowed(
+                    output,
+                    field,
+                    &narrowing.name,
+                    (narrowing.value, narrowing.from, narrowing.arithmetic),
+                    &narrowing.description,
+                    &narrowing.sources,
+                );
+            }
             // A pointer takes a typed reference or the zero image, the null
             // reference; never an integer.
             if field.setter == Setter::Pointer {
@@ -1141,6 +1366,116 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
     output.push_str("}\n\n");
 }
 
+/// A setter of a wider number: a window's quantity or a vendor's number,
+/// whole, its arithmetic writing the field. The field's other lanes are
+/// kept. The one way a value is fitted into a field outside the PAC, a fact
+/// of the model or of the policy with its sources.
+fn render_narrowed(
+    output: &mut String,
+    field: &FieldPlan<'_>,
+    method: &str,
+    (value, from, arithmetic): (
+        crate::chip_model::Integer,
+        u32,
+        crate::chip_policy::Arithmetic,
+    ),
+    why: &str,
+    sources: &[String],
+) {
+    use crate::{chip_model::Integer, chip_policy::Arithmetic};
+    let ty = value.name();
+    // The number (shifted to the field for the low bits, clamped for the
+    // saturation) as an unsigned word of at most 32 bits.
+    let (prelude, number, summary) = match arithmetic {
+        Arithmetic::LowBits => {
+            let shifted = if from == 0 {
+                "value".to_owned()
+            } else {
+                format!("(value >> {from})")
+            };
+            (
+                String::new(),
+                shifted,
+                format!("bits {from}..{} of the `{ty}`", from + field.width),
+            )
+        }
+        Arithmetic::SymmetricSaturation => {
+            let limit = (1_u64 << (field.width - 1)) - 1;
+            (
+                format!(
+                    "#[expect(\n    clippy::manual_clamp,\n    reason = \"`Ord::clamp` asserts its bounds at run time; this form has no panic path\"\n)]\nlet value = if value < -{limit}_{ty} {{\n-{limit}_{ty}\n}} else if value > {limit}_{ty} {{\n{limit}_{ty}\n}} else {{\nvalue\n}};\n"
+                ),
+                "value".to_owned(),
+                format!("the `{ty}` clamped to ±{limit}, in two's complement"),
+            )
+        }
+    };
+    let word = match value {
+        Integer::U8 | Integer::U16 => format!("u32::from({number})"),
+        Integer::U32 => number,
+        Integer::U64 => format!(
+            "{{ let [b0, b1, b2, b3, _, _, _, _] = {number}.to_le_bytes(); u32::from_le_bytes([b0, b1, b2, b3]) }}"
+        ),
+        Integer::I32 => format!("{number}.cast_unsigned()"),
+        Integer::I8 | Integer::I16 => format!("u32::from({number}.cast_unsigned())"),
+    };
+    // A field of the whole word takes the word; a narrower one its bits,
+    // the word's other lanes kept.
+    let assignment = if field.width == 32 {
+        format!("self.0 = {word};")
+    } else {
+        let cut_bits = format!("({word} & 0x{:x})", field.ones());
+        let positioned = if field.low == 0 {
+            cut_bits
+        } else {
+            format!("({cut_bits} << {})", field.low)
+        };
+        format!(
+            "self.0 = (self.0 & 0x{:08x}) | {positioned};",
+            !field.mask()
+        )
+    };
+    let _ = writeln!(
+        output,
+        "/// Set `{}` to {summary}: {}\n///\n/// SOURCE: {}.\n\
+         #[inline]\npub fn {method}(&mut self, value: {ty}) -> &mut Self {{\n{prelude}\
+         {assignment}\nself\n}}\n",
+        field.field.name,
+        clean(why),
+        sources.join(", "),
+    );
+}
+
+/// The field read as each layout range it carries.
+fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
+    for Carried {
+        stem,
+        ty,
+        reach,
+        word,
+    } in &field.carries
+    {
+        let shifted = if field.low == 0 {
+            "self.0".to_owned()
+        } else {
+            format!("(self.0 >> {})", field.low)
+        };
+        let read = if *word == "u32" {
+            format!("{shifted} & 0x{reach:x}")
+        } else {
+            format!("({shifted} & 0x{reach:x}) as {word}")
+        };
+        let _ = writeln!(
+            output,
+            "/// `{}` read as a `{ty}` word: only the bits the range's fields\n\
+             /// reach, so a wider field's other bits stay out of it.\n#[inline]\n\
+             pub const fn {}_{stem}(self) -> super::super::layouts::{ty} {{\n\
+             super::super::layouts::{ty}::from_bits({read})\n}}\n",
+            field.field.name, field.stem,
+        );
+    }
+}
+
 fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
     if !field.family_first() {
         return;
@@ -1148,14 +1483,14 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
     if let Some(family) = &field.field.family {
         let expression = match field.width {
             1 => "(bits & 1) != 0".into(),
-            8 => "bits as u8".into(),
-            16 => "bits as u16".into(),
+            8 => "(bits & 0xff) as u8".into(),
+            16 => "(bits & 0xffff) as u16".into(),
             32 => "bits".into(),
-            _ => "oer_portable_mmio::Bits::truncate(bits)".to_string(),
+            _ => "crate::Bits::cut(bits)".to_string(),
         };
         let _ = writeln!(
             output,
-            "/// Read one indexed field.\n#[inline]\npub const fn {}({receiver}, index: oer_portable_mmio::Index<{}>) -> {} {{\nlet shift = {}u32.wrapping_add((index.get() as u32).wrapping_mul({}u32));\nlet bits = self.0.wrapping_shr(shift);\n{expression}\n}}",
+            "/// Read one indexed field.\n#[inline]\npub const fn {}({receiver}, index: oer_portable_bounded::Index<{}>) -> {} {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet bits = self.0.wrapping_shr(shift);\n{expression}\n}}",
             field.method(),
             family.count,
             field.native(),
@@ -1170,58 +1505,69 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
             let _ = writeln!(output, "/// The `{}` field.", field.field.name);
         }
     }
-    let _ = writeln!(
-        output,
-        "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}\n}}\n",
-        field.method(),
-        field.native(),
-        field.read_expression("self.0")
-    );
-    if let Some(values) = &field.values {
-        let shifted = if field.low == 0 {
-            "self.0".to_owned()
-        } else {
-            format!("(self.0 >> {})", field.low)
-        };
-        let (result, body) = if values.complete {
-            (
-                values.name.clone(),
-                format!(
-                    "{}::from_field({})",
-                    values.name,
-                    shifted.trim_start_matches('(').trim_end_matches(')')
-                ),
-            )
-        } else if field.width == 32 {
-            (
-                format!("Option<{}>", values.name),
-                format!("{}::from_bits(self.0)", values.name),
-            )
-        } else {
-            (
-                format!("Option<{}>", values.name),
-                format!(
-                    "{}::from_bits({shifted} & 0x{:x})",
-                    values.name,
-                    field.ones()
-                ),
-            )
-        };
+    let shifted = if field.low == 0 {
+        "self.0".to_owned()
+    } else {
+        format!("(self.0 >> {})", field.low)
+    };
+    // A field holding a flag set reads as the set, every bit as read.
+    if field.setter == Setter::Flags {
         let _ = writeln!(
             output,
-            "/// The `{}` field as its declared value{}.\n#[inline]\npub const fn {}_variant({receiver}) -> {result} {{\n{body}\n}}\n",
-            field.field.name,
-            if values.complete {
-                ""
-            } else {
-                ", if it is one"
-            },
-            field.stem,
+            "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}::from_field({shifted} & 0x{:x})\n}}\n",
+            field.method(),
+            field.flags_type(None),
+            field.flags_type(None),
+            field.ones(),
         );
+        return;
+    }
+    // A field whose every value is named reads as its name; a field with a
+    // few named values reads as its number, and as a name if it is one.
+    match &field.values {
+        Some(values) if values.complete => {
+            let _ = writeln!(
+                output,
+                "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}::from_field({})\n}}\n",
+                field.method(),
+                field.value_type(None),
+                field.value_type(None),
+                shifted.trim_start_matches('(').trim_end_matches(')')
+            );
+        }
+        partial => {
+            let _ = writeln!(
+                output,
+                "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}\n}}\n",
+                field.method(),
+                field.native(),
+                field.read_expression("self.0")
+            );
+            if partial.is_some() {
+                let body = if field.width == 32 {
+                    format!("{}::from_bits(self.0)", field.value_type(None))
+                } else {
+                    format!(
+                        "{}::from_bits({shifted} & 0x{:x})",
+                        field.value_type(None),
+                        field.ones()
+                    )
+                };
+                let _ = writeln!(
+                    output,
+                    "/// The `{}` field as its declared value, if it is one.\n#[inline]\npub const fn {}_variant({receiver}) -> Option<{}> {{\n{body}\n}}\n",
+                    field.field.name,
+                    field.stem,
+                    field.value_type(None),
+                );
+            }
+        }
     }
 }
 
-fn render_values(output: &mut String, field: &FieldPlan<'_>, values: &Values) {
+/// The enum of `values`: a field's own (`low` its position) or a type's
+/// dictionary (no position: its fields lie at several).
+fn render_values(output: &mut String, label: &str, values: &Values, ones: u32, low: Option<u32>) {
     let name = &values.name;
     let repr = if values
         .variants
@@ -1234,11 +1580,9 @@ fn render_values(output: &mut String, field: &FieldPlan<'_>, values: &Values) {
     };
     let _ = writeln!(
         output,
-        "/// The declared values of the `{}` field.\n\
+        "/// The declared values of {label}.\n\
          #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\n\
-         #[allow(clippy::enum_variant_names, reason = \"the variants are the model's value names\")]\n\
-         {repr}pub enum {name} {{",
-        field.field.name
+         {repr}pub enum {name} {{"
     );
     let mut unique = BTreeMap::new();
     for (variant, value, description) in &values.variants {
@@ -1254,15 +1598,17 @@ fn render_values(output: &mut String, field: &FieldPlan<'_>, values: &Values) {
         output,
         "}}\n\nimpl {name} {{\n/// The value's field bits.\n#[inline]\npub const fn bits(self) -> u32 {{\nself as u32\n}}\n"
     );
-    let positioned = if field.low == 0 {
-        "self.bits()".to_owned()
-    } else {
-        format!("self.bits() << {}", field.low)
-    };
-    let _ = writeln!(
-        output,
-        "/// The value positioned in its register.\n#[inline]\npub const fn register_bits(self) -> u32 {{ {positioned} }}\n"
-    );
+    if let Some(low) = low {
+        let positioned = if low == 0 {
+            "self.bits()".to_owned()
+        } else {
+            format!("self.bits() << {low}")
+        };
+        let _ = writeln!(
+            output,
+            "/// The value positioned in its register.\n#[inline]\npub const fn register_bits(self) -> u32 {{ {positioned} }}\n"
+        );
+    }
     let mut canonical = BTreeMap::new();
     let mut variants = Vec::new();
     for (variant, value, description) in &values.variants {
@@ -1272,7 +1618,7 @@ fn render_values(output: &mut String, field: &FieldPlan<'_>, values: &Values) {
             }
             let _ = writeln!(
                 output,
-                "/// Context-specific name for the same field image.\n#[allow(non_upper_case_globals)]\npub const {variant}: Self = Self::{first};"
+                "/// Context-specific name for the same field image.\n#[expect(non_upper_case_globals, reason = \"a context's name of the model's value\")]\npub const {variant}: Self = Self::{first};"
             );
         } else {
             canonical.insert(*value, variant);
@@ -1291,8 +1637,7 @@ fn render_values(output: &mut String, field: &FieldPlan<'_>, values: &Values) {
             "/// The value of the field in the low bits of `bits`; the field has\n\
              /// exactly the declared values.\n\
              #[inline]\npub const fn from_field(bits: u32) -> Self {{\n\
-             match bits & 0x{:x} {{\n{arms}_ => Self::{},\n}}\n}}\n",
-            field.ones(),
+             match bits & 0x{ones:x} {{\n{arms}_ => Self::{},\n}}\n}}\n",
             last.0
         );
     } else {
@@ -1308,6 +1653,194 @@ fn render_values(output: &mut String, field: &FieldPlan<'_>, values: &Values) {
         );
     }
     output.push_str("}\n\n");
+}
+
+/// The type's dictionaries, one enum each, in its `dictionaries` module.
+pub(super) fn render_dictionaries(output: &mut String, block: &BlockType) -> Result<(), Error> {
+    let dictionaries = &block.file.dictionaries;
+    if dictionaries.is_empty() {
+        return Ok(());
+    }
+    output.push_str(
+        "/// Value lists fields of one meaning share, each with its sources.\npub mod dictionaries {\n",
+    );
+    render_dictionary_enums(output, &block.file.header.name, dictionaries)?;
+    output.push_str("}\n\n");
+    Ok(())
+}
+
+/// The chip's shared dictionaries and flag sets, in the root's
+/// `dictionaries`: the fields of several types name them.
+pub(super) fn render_chip_definitions(
+    output: &mut String,
+    definitions: &crate::chip_model::Definitions,
+) -> Result<(), Error> {
+    if definitions.dictionaries.is_empty() && definitions.flags.is_empty() {
+        return Ok(());
+    }
+    output.push_str(
+        "/// The chip's value lists and flag sets that fields of several types\n/// share, each with its sources.\npub mod dictionaries {\n",
+    );
+    render_dictionary_enums(output, "chip", &definitions.dictionaries)?;
+    for flags in &definitions.flags {
+        let set = names::camel(&flags.name);
+        let flag = names::camel(&flags.flag);
+        push_doc(output, &clean(&flags.description), "");
+        let _ = writeln!(
+            output,
+            "///\n/// One flag of [`{set}`].\n#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\npub enum {flag} {{"
+        );
+        for bit in &flags.bits {
+            if let Some(description) = &bit.description {
+                push_doc(output, &clean(description), "");
+            }
+            let _ = writeln!(
+                output,
+                "/// SOURCE: {}.\n{},",
+                bit.sources.join(", "),
+                names::camel(&bit.name)
+            );
+        }
+        output.push_str("}\n\n");
+        let _ = writeln!(
+            output,
+            "impl {flag} {{\n/// The flag's bit in the set.\nconst fn mask(self) -> u32 {{\nmatch self {{"
+        );
+        for bit in &flags.bits {
+            let _ = writeln!(
+                output,
+                "Self::{} => 0x{:x},",
+                names::camel(&bit.name),
+                1_u32 << bit.bit
+            );
+        }
+        output.push_str("}\n}\n}\n\n");
+        push_doc(output, &clean(&flags.description), "");
+        let _ = writeln!(
+            output,
+            "///\n/// A set of [`{flag}`]s: a union of flags is its only combination,\n/// and the bits no flag names are kept as read.\n///\n/// SOURCE: {}.\n#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\npub struct {set}(u32);\n\n\
+             impl {set} {{\n/// No flag.\npub const EMPTY: Self = Self(0);\n\n\
+             /// The set with `flag` too.\n#[must_use]\npub const fn with(self, flag: {flag}) -> Self {{\nSelf(self.0 | flag.mask())\n}}\n\n\
+             /// The flags of either set.\n#[must_use]\npub const fn union(self, other: Self) -> Self {{\nSelf(self.0 | other.0)\n}}\n\n\
+             /// Whether the set holds `flag`.\npub const fn contains(self, flag: {flag}) -> bool {{\nself.0 & flag.mask() != 0\n}}\n\n\
+             /// The set a field's bits read as.\npub(crate) const fn from_field(bits: u32) -> Self {{\nSelf(bits)\n}}\n\n\
+             /// The set's bits, for its field's setter.\npub(crate) const fn field_bits(self) -> u32 {{\nself.0\n}}\n}}\n",
+            flags.sources.join(", ")
+        );
+    }
+    output.push_str("}\n\n");
+    Ok(())
+}
+
+/// One enum per dictionary, with its sources and conversions.
+fn render_dictionary_enums(
+    output: &mut String,
+    owner: &str,
+    dictionaries: &[crate::chip_model::Dictionary],
+) -> Result<(), Error> {
+    for dictionary in dictionaries {
+        let entity = format!("{owner}.{}", dictionary.name);
+        let mut variants: Vec<(String, u32, Option<String>)> = Vec::new();
+        let mut seen = BTreeSet::new();
+        for value in &dictionary.values {
+            let mut variant = names::camel(&value.name);
+            if variant.starts_with(|character: char| character.is_ascii_digit()) {
+                variant.insert(0, 'V');
+            }
+            if !names::valid(&variant) || variants.iter().any(|(other, ..)| *other == variant) {
+                return Err(Error::new(
+                    &entity,
+                    format!("value {} names no variant", value.name),
+                ));
+            }
+            seen.insert(value.value);
+            variants.push((variant, value.value, value.description.clone()));
+        }
+        let width = dictionary.width;
+        let values = Values {
+            name: names::camel(&dictionary.name),
+            variants,
+            complete: width < 32 && seen.len() as u64 == 1_u64 << width,
+            shared: true,
+            chip: false,
+        };
+        push_doc(output, &clean(&dictionary.description), "");
+        let _ = writeln!(
+            output,
+            "///\n/// SOURCE: {}.",
+            dictionary.sources.join(", ")
+        );
+        render_values(
+            output,
+            &format!("the `{}` dictionary", dictionary.name),
+            &values,
+            u32::MAX >> (32 - width),
+            None,
+        );
+        // An open dictionary's fields stay open for writing: their native
+        // setters take a name through `From`, the value masked to its width.
+        if !values.complete {
+            let (target, body) = match width {
+                8 => ("u8".to_owned(), "(value.bits() & 0xff) as u8".to_owned()),
+                16 => (
+                    "u16".to_owned(),
+                    "(value.bits() & 0xffff) as u16".to_owned(),
+                ),
+                32 => ("u32".to_owned(), "value.bits()".to_owned()),
+                _ => (
+                    format!("crate::Bits<{width}>"),
+                    "crate::Bits::cut(value.bits())".to_owned(),
+                ),
+            };
+            let _ = writeln!(
+                output,
+                "impl From<{name}> for {target} {{\n#[inline]\nfn from(value: {name}) -> Self {{\n{body}\n}}\n}}\n",
+                name = values.name,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A field with named values that stays open for writing (its setter takes
+/// the number or a bounded range) takes a name too: `From` of its enum into
+/// the setter's type, with no truncation, when every name lies in the range.
+fn render_open_from(output: &mut String, field: &FieldPlan<'_>) {
+    let Some(values) = field.values.as_ref().filter(|values| !values.shared) else {
+        return;
+    };
+    if field.field.family.is_some() || !field.setter() {
+        return;
+    }
+    let name = &values.name;
+    let (target, body) = match (field.setter, field.range) {
+        (Setter::Native, _) => {
+            let body = match field.width {
+                1 => "value.bits() != 0".to_owned(),
+                8 => "(value.bits() & 0xff) as u8".to_owned(),
+                16 => "(value.bits() & 0xffff) as u16".to_owned(),
+                32 => "value.bits()".to_owned(),
+                _ => "crate::Bits::cut(value.bits())".to_owned(),
+            };
+            (field.native(), body)
+        }
+        (Setter::Range, Some((min, max)))
+            if values
+                .variants
+                .iter()
+                .all(|(_, value, _)| *value >= min && *value <= max) =>
+        {
+            (field.range_name(), "Self(value.bits())".to_owned())
+        }
+        _ => return,
+    };
+    let _ = writeln!(
+        output,
+        "/// A named value of the `{}` field, written as the field's value.\n\
+         impl From<{name}> for {target} {{\n\
+         #[inline]\nfn from(value: {name}) -> Self {{\n{body}\n}}\n}}\n",
+        field.field.name
+    );
 }
 
 fn render_range(output: &mut String, field: &FieldPlan<'_>, min: u32, max: u32) {
@@ -1332,7 +1865,7 @@ fn render_range(output: &mut String, field: &FieldPlan<'_>, min: u32, max: u32) 
          if {check} {{ Some(Self(value)) }} else {{ None }}\n}}\n\n\
          /// The constant `V`, checked at compile time.\n\
          #[inline]\npub const fn constant<const V: u32>() -> Self {{\n\
-         const {{ assert!(V >= 0x{min:x} && V <= 0x{max:x}, \"the value lies in the field's write range\") }};\n\
+         const {{ if V < 0x{min:x} || V > 0x{max:x} {{ panic!(\"the value lies in the field's write range\") }} }};\n\
          Self(V)\n}}\n\n\
          /// The value.\n\
          #[inline]\npub const fn get(self) -> u32 {{\nself.0\n}}\n}}\n",
@@ -1341,11 +1874,19 @@ fn render_range(output: &mut String, field: &FieldPlan<'_>, min: u32, max: u32) 
 }
 
 /// How an owner's method names a word: one element, or every element of
-/// an array by an `oer_portable_mmio::Index`.
+/// an array by an `oer_portable_bounded::Index`.
 #[derive(Clone, Copy)]
 pub(super) enum Call {
     Fixed(u64),
     Indexed {
+        offset: u64,
+        stride: u64,
+        count: u64,
+    },
+    /// One byte register, by its own byte access.
+    FixedByte(u64),
+    /// Every element of an array of byte registers.
+    IndexedByte {
         offset: u64,
         stride: u64,
         count: u64,
@@ -1356,7 +1897,10 @@ impl Call {
     fn parameter(self) -> String {
         match self {
             Self::Fixed(_) => String::new(),
-            Self::Indexed { count, .. } => format!(", index: oer_portable_mmio::Index<{count}>"),
+            Self::Indexed { count, .. } | Self::IndexedByte { count, .. } => {
+                format!(", index: oer_portable_bounded::Index<{count}>")
+            }
+            Self::FixedByte(_) => String::new(),
         }
     }
 
@@ -1368,6 +1912,12 @@ impl Call {
                 stride,
                 count,
             } => format!("read_indexed::<0x{offset:x}, 0x{stride:x}, {count}>(index)"),
+            Self::FixedByte(offset) => format!("read_byte::<0x{offset:x}>()"),
+            Self::IndexedByte {
+                offset,
+                stride,
+                count,
+            } => format!("read_byte_indexed::<0x{offset:x}, 0x{stride:x}, {count}>(index)"),
         }
     }
 
@@ -1379,6 +1929,34 @@ impl Call {
                 stride,
                 count,
             } => format!("write_indexed::<0x{offset:x}, 0x{stride:x}, {count}>(index, {value})"),
+            Self::FixedByte(offset) => format!("write_byte::<0x{offset:x}>({value})"),
+            Self::IndexedByte {
+                offset,
+                stride,
+                count,
+            } => {
+                format!("write_byte_indexed::<0x{offset:x}, 0x{stride:x}, {count}>(index, {value})")
+            }
+        }
+    }
+
+    /// The same word as a byte register's access, for a narrow template.
+    pub(super) fn of(self, template: &Template<'_>) -> Self {
+        match (self, template.narrow()) {
+            (Self::Fixed(offset), true) => Self::FixedByte(offset),
+            (
+                Self::Indexed {
+                    offset,
+                    stride,
+                    count,
+                },
+                true,
+            ) => Self::IndexedByte {
+                offset,
+                stride,
+                count,
+            },
+            (call, _) => call,
         }
     }
 }
@@ -1404,6 +1982,7 @@ pub(super) fn render_methods(
     call: Call,
     mode: Mode,
 ) -> Result<(), Error> {
+    let call = call.of(template);
     let module = template.module();
     let index = call.parameter();
     let name = &template.key;
@@ -1759,6 +2338,12 @@ fn render_shared(
     call: Call,
 ) -> Result<(), Error> {
     let offsets = match call {
+        Call::FixedByte(_) | Call::IndexedByte { .. } => {
+            return Err(Error::new(
+                &template.key,
+                "a shared part reaches no byte register yet",
+            ));
+        }
         Call::Fixed(offset) => vec![(stem.to_owned(), offset)],
         Call::Indexed {
             offset,

@@ -87,9 +87,8 @@ sources = ["S31_MMIO_AUDIT_20100024", "S31_MMIO_DECLARED_20100024"]
 sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPHY_PHY_BB_INIT", "BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"]
 completeness = "partial"
 
-[review.entity."FREQUENCY_PARAMETER_1_STATUS.BITS_0_1_OPAQUE"]
+[review.entity."FREQUENCY_PARAMETER_1_STATUS.BASEBAND_MODE"]
 sources = ["BLOB_LIBPHY_PHY_BB_INIT", "S31_MMIO_DECLARED_20100028"]
-completeness = "complete"
 
 [review.entity."FREQUENCY_PARAMETER_1_STATUS.FREQUENCY_READY"]
 sources = ["BLOB_LIBPHY_PHY_RFPLL_CHANNEL"]
@@ -1240,11 +1239,12 @@ offset = 0x28
 description = "Complete phy_freq_reg_init writes 0x25824e58; phy_bb_init replaces the low baseband-mode field, and the open channel state machine samples bit 8 for the evidenced ready edge. rom[]::phy_freq_reg_init+0x5c stores 0x25824e58: unassigned bits 7:2 receive 0x16 and bits 22:21 receive zero. The getter at phy_get_freq_mem_param+0x16 excludes both ranges from its consumed mask. Their meaning and reset values remain unknown."
 
 [[registers.fields]]
-name = "BITS_0_1_OPAQUE"
+name = "BASEBAND_MODE"
+write-values-only = true
 bits = "1:0"
 class = "plain"
 description = "Complete phy_bb_init writes encoding two before calibration and zero after the initial channel setup."
-value-range = { min = 0x0, max = 0x3, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"] }
+values = [{ name = "IDLE", value = 0, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"] }, { name = "CALIBRATION", value = 2, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"] }]
 
 [[registers.fields]]
 name = "FREQUENCY_READY"
@@ -1274,6 +1274,12 @@ name = "DATA"
 bits = "23:0"
 class = "write-only"
 write-range = { min = 0x0, max = 0xffffff }
+carries = [
+    "PHY_FREQUENCY_MEMORY_RECORD.CAP_AND_SDM",
+    "PHY_FREQUENCY_MEMORY_RECORD.SDM_HIGH",
+    "PHY_FREQUENCY_MEMORY_RECORD.XTAL_DUTY",
+    "PHY_FREQUENCY_I2C_COMMAND.COMMAND",
+]
 
 [[registers.fields]]
 name = "MODE"
@@ -1365,6 +1371,7 @@ name = "VALUE"
 bits = "31:0"
 class = "read-only"
 description = "Complete phy_read_rf_freq_mem returns this full read-only result to its caller."
+carries = ["PHY_FREQUENCY_MEMORY_RECORD.CAP_AND_SDM"]
 
 [[registers]]
 name = "WORD_0400_OPAQUE"
@@ -1402,6 +1409,7 @@ value-range = { min = 0x0, max = 0xff, sources = ["BLOB_LIBPHY_CALIBRATION_20260
 
 [[registers.fields]]
 name = "FORCE_DIGITAL_GAIN_ENABLE"
+values = [{ name = "DISABLED", value = 0 }, { name = "ENABLED", value = 1 }]
 bits = "16"
 class = "plain"
 
@@ -1726,13 +1734,13 @@ description = "Shared RX-IQ coefficient and correction-mode word."
 name = "RX_IQ_GAIN_COEFFICIENT"
 bits = "21:16"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
+description = "Signed RX-IQ gain coefficient, two's complement."
 
 [[registers.fields]]
 name = "RX_IQ_PHASE_COEFFICIENT"
 bits = "28:22"
 class = "plain"
-write-range = { min = 0x0, max = 0x7f }
+description = "Signed RX-IQ phase coefficient, two's complement."
 
 [[registers.fields]]
 name = "RX_IQ_CORRECTION_MODE_LOW"
@@ -1851,7 +1859,6 @@ name = "BITS_2_16_OPAQUE"
 bits = "16:2"
 class = "plain"
 description = "Fifteen-bit caller value shifted left by two."
-write-range = { min = 0x0, max = 0x7fff }
 
 [[registers.fields]]
 name = "BITS_19_20_OPAQUE"
@@ -2428,6 +2435,7 @@ name = "SELECTOR"
 bits = "5:2"
 class = "plain"
 description = "Debug group selector: 0 RFRX, 1 BB, 2/3 DCO, 4/5 RFTX for the evidenced paths. Treat other selector/path combinations as undocumented."
+values = [{ name = "RFRX", value = 0, description = "The RFRX group.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "BB", value = 1, description = "The BB group.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "DCO_A", value = 2, description = "The DCO group's first selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "DCO_B", value = 3, description = "The DCO group's second selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "RFTX_A", value = 4, description = "The RFTX group's first selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "RFTX_B", value = 5, description = "The RFTX group's second selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }]
 
 [[registers.fields]]
 name = "TEST_VALUE"
@@ -2440,6 +2448,7 @@ name = "PATH"
 bits = "16:15"
 class = "plain"
 description = "Physical two-bit path field. High retained bits of a wide\n                test-value argument are ORed into this field by the complete\n                ROM command encoder. The debug printer exercises paths 1 and\n                2 for RFRX, BB, DCO and selector-4 RFTX, and path 1 for\n                selector-5 RFTX."
+values = [{ name = "FIRST", value = 1, description = "Path 1: the debug printer's first path of a group.", sources = ["VENDOR_PHY_PBUS_GROUPS", "ROM_REV0_PHY_PBUS"] }, { name = "SECOND", value = 2, description = "Path 2: the debug printer's second path of a group.", sources = ["VENDOR_PHY_PBUS_GROUPS", "ROM_REV0_PHY_PBUS"] }]
 
 [[registers]]
 name = "MODE"
@@ -2784,13 +2793,11 @@ description = "Shared TX-IQ coefficient and correction-mode word."
 name = "TX_IQ_GAIN_COEFFICIENT"
 bits = "5:0"
 class = "plain"
-write-range = { min = 0x0, max = 0x3f }
 
 [[registers.fields]]
 name = "TX_IQ_PHASE_COEFFICIENT"
 bits = "12:6"
 class = "plain"
-write-range = { min = 0x0, max = 0x7f }
 
 [[registers.fields]]
 name = "TX_IQ_CORRECTION_MODE_LOW"

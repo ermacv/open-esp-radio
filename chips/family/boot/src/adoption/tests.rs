@@ -1,9 +1,3 @@
-#![allow(clippy::unwrap_used)]
-#![allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    clippy::arithmetic_side_effects
-)]
 use super::*;
 use std::vec;
 #[path = "../../tests/support/adoption.rs"]
@@ -20,15 +14,13 @@ use support::{Log, Op};
 fn adoption_preserves_order_owners_watchdog_words_and_the_unarmed_window() {
     let log = Log::new(None);
     let mut ready = initialize(log.owners()).unwrap();
-    assert_eq!(ready.clock.id, 12);
     assert_eq!(ready.resources.id, 15);
-    assert!(core::ptr::eq(ready.clock.log, &log));
+    assert!(core::ptr::eq(ready.resources.log, &log));
     assert_eq!(
         log.operations(),
         [
             Op::Cpu,
             Op::Console,
-            Op::Clocks,
             Op::Cores,
             Op::Debug,
             Op::Timer0Clock,
@@ -51,14 +43,14 @@ fn adoption_preserves_order_owners_watchdog_words_and_the_unarmed_window() {
         ]
     );
     let events = log.events.borrow();
-    let clock_adoption = events.iter().find(|(_, op)| *op == Op::Clocks).unwrap().0;
+    let console = events.iter().find(|(_, op)| *op == Op::Console).unwrap().0;
     let rtc_enable = events
         .iter()
         .find(|(_, op)| *op == Op::Running(2, true, false))
         .unwrap()
         .0;
     assert_eq!(
-        rtc_enable.checked_duration_since(clock_adoption),
+        rtc_enable.checked_duration_since(console),
         Some(Duration::from_micros(17))
     );
     drop(events);
@@ -76,11 +68,11 @@ fn refused_installation_stops_at_its_original_step_before_any_watchdog_write() {
         (InitError::ConsoleInstalled, vec![Op::Cpu, Op::Console]),
         (
             InitError::CoreControlInstalled,
-            vec![Op::Cpu, Op::Console, Op::Clocks, Op::Cores],
+            vec![Op::Cpu, Op::Console, Op::Cores],
         ),
         (
             InitError::DebugStatusPublished,
-            vec![Op::Cpu, Op::Console, Op::Clocks, Op::Cores, Op::Debug],
+            vec![Op::Cpu, Op::Console, Op::Cores, Op::Debug],
         ),
     ] {
         let log = Log::new(Some(error));
@@ -95,36 +87,55 @@ fn refused_installation_stops_at_its_original_step_before_any_watchdog_write() {
 }
 
 #[test]
-fn cpu_adoption_preserves_integer_rate_and_refuses_fractional_or_unknown_rates() {
-    use core::cell::Cell;
-    struct Clock<'a> {
-        sample: CpuRate,
-        published: &'a Cell<Option<u32>>,
-    }
-    impl CpuClock for Clock<'_> {
-        fn sample(&self) -> CpuRate {
-            CpuRate {
-                fractional: self.sample.fractional,
-                integer_hz: self.sample.integer_hz,
-            }
-        }
-        fn publish(self, rate_hz: Option<u32>) {
-            self.published.set(rate_hz);
+fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
+    struct Clock(CpuRate);
+    impl CpuClock for Clock {
+        fn sample(self) -> CpuRate {
+            self.0
         }
     }
-    for (fractional, integer_hz, expected) in [
-        (false, Some(160_000_000), Some(160_000_000)),
-        (true, Some(160_000_000), None),
-        (false, None, None),
+    let rate = |hz| CpuHz::new(hz).expect("a test rate is nonzero");
+    for hz in [40_000_000, 160_000_000, 320_000_000] {
+        assert_eq!(
+            adopt_cpu_clock(Clock(CpuRate::Integer(rate(hz)))),
+            Ok(rate(hz))
+        );
+    }
+    for (unsupported, reason) in [
+        (UnsupportedCpuClock::UnknownRate, "cpu-clock-rate-unknown"),
+        (
+            UnsupportedCpuClock::FractionalDivider,
+            "cpu-clock-fractional",
+        ),
     ] {
-        let published = Cell::new(Some(40_000_000));
-        adopt_cpu_clock(Clock {
-            sample: CpuRate {
-                fractional,
-                integer_hz,
-            },
-            published: &published,
-        });
-        assert_eq!(published.get(), expected);
+        assert_eq!(
+            adopt_cpu_clock(Clock(CpuRate::Unsupported(unsupported))),
+            Err(unsupported)
+        );
+        assert_eq!(unsupported.reason(), reason);
     }
+    assert_eq!(CpuHz::new(0), None);
+}
+
+#[test]
+fn an_unsupported_cpu_clock_stops_the_adoption_before_the_console() {
+    let log = Log::new(None);
+    assert_eq!(
+        initialize(log.owners()).map(|ready| ready.cpu.get()).ok(),
+        Some(160_000_000),
+        "the adopted rate reaches the port's output"
+    );
+    let unsupported = CpuRate::Unsupported(UnsupportedCpuClock::UnknownRate);
+    let log = Log {
+        cpu: unsupported,
+        ..Log::new(None)
+    };
+    let failure = InitError::CpuClock(UnsupportedCpuClock::UnknownRate);
+    assert!(matches!(initialize(log.owners()), Err(error) if error == failure));
+    assert_eq!(
+        log.operations(),
+        [Op::Cpu],
+        "nothing after the clock's sample"
+    );
+    assert_eq!(failure.reason(), "cpu-clock-rate-unknown");
 }

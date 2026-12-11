@@ -4,65 +4,43 @@
 //! Each type admits only the values its operation's fields take; the
 //! operations turn them into the generated accessors' field values.
 
-/// Reviewed Wi-Fi MAC interface selector shared by address, BSSID, crypto, TX and ordinary receive-BlockAck transactions.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum MacInterface {
-    /// Infrastructure-station hardware context; traced from STA callers into interface and key-control fields.
-    Station,
-    /// SoftAP hardware context; traced from AP callers into interface and key-control fields.
-    AccessPoint,
-    /// Reviewed third hardware selector accepted by the complete EDCA and RX BlockAck leaves; its protocol-role semantics are not assigned.
-    Context2,
-    /// Reviewed fourth hardware selector accepted by the complete EDCA and RX BlockAck leaves; its protocol-role semantics are not assigned.
-    Context3,
+/// The MAC interface selector: the model's `INTERFACE` dictionary, which
+/// every interface field of the MAC takes.
+pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::Interface as MacInterface;
+
+/// The interface's selector in a TX queue's `PLCP1.BSSID_SELECT`, which the
+/// model leaves a number: the HAL writes the interface's own value there.
+///
+/// SOURCE: `libpp[hal_mac_tx.o]::mac_tx_set_plcp1+0x38..0x46` (pinned
+/// `esp32-wifi-lib@f856b5db`, `libpp.a` SHA-256 `4b9cd74b…`) stores bits
+/// 24:17 from one byte of the frame's control block (`+0x10`): the key
+/// entry index in its low six bits, this selector in its top two;
+/// `libpp[hal_debug.o]::dbg_read_key_entry` prints bits 24:23 as
+/// `bssid_sel`. The vendor's station frames carry zero there
+/// (`HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29`, PLCP1 `0x0401a000`). That
+/// the selector is the interface's value for every interface is the HAL's
+/// reading, not a vendor record: no capture of an access point's frame
+/// establishes selector one.
+pub(crate) const fn interface_bssid_select(
+    interface: MacInterface,
+) -> oer_chips_esp32s31_pac::Bits<{ oer_chips_esp32s31_pac::wifi_mac::plcp1::BSSID_SELECT_WIDTH }> {
+    match interface {
+        MacInterface::Station => oer_chips_esp32s31_pac::Bits::constant::<0>(),
+        MacInterface::AccessPoint => oer_chips_esp32s31_pac::Bits::constant::<1>(),
+        MacInterface::Context2 => oer_chips_esp32s31_pac::Bits::constant::<2>(),
+        MacInterface::Context3 => oer_chips_esp32s31_pac::Bits::constant::<3>(),
+    }
 }
 
-impl MacInterface {
-    /// Numeric image for diagnostics.
-    pub const fn bits(self) -> u32 {
-        match self {
-            Self::Station => oer_chips_esp32s31_pac::wifi_mac::config::Interface::Station.bits(),
-            Self::AccessPoint => {
-                oer_chips_esp32s31_pac::wifi_mac::config::Interface::AccessPoint.bits()
-            }
-            Self::Context2 => oer_chips_esp32s31_pac::wifi_mac::config::Interface::Context2.bits(),
-            Self::Context3 => oer_chips_esp32s31_pac::wifi_mac::config::Interface::Context3.bits(),
-        }
-    }
-
-    /// The interface's element of the four-entry interface register arrays.
-    pub const fn index(
-        self,
-    ) -> oer_portable_mmio::Index<{ oer_chips_esp32s31_pac::wifi_mac::config::COUNT }> {
-        match self {
-            Self::Station => oer_portable_mmio::Index::constant::<0>(),
-            Self::AccessPoint => oer_portable_mmio::Index::constant::<1>(),
-            Self::Context2 => oer_portable_mmio::Index::constant::<2>(),
-            Self::Context3 => oer_portable_mmio::Index::constant::<3>(),
-        }
-    }
-
-    /// The interface a two-bit interface field holds: every value is one.
-    pub const fn from_field(
-        value: oer_portable_mmio::Bits<
-            { oer_chips_esp32s31_pac::wifi_mac::config::INTERFACE_WIDTH },
-        >,
-    ) -> Self {
-        use oer_chips_esp32s31_pac::wifi_mac::config::Interface;
-        match Interface::from_field(value.get()) {
-            Interface::Station => Self::Station,
-            Interface::AccessPoint => Self::AccessPoint,
-            Interface::Context2 => Self::Context2,
-            Interface::Context3 => Self::Context3,
-        }
-    }
-
-    /// The two-bit field value of the interface.
-    pub const fn field(
-        self,
-    ) -> oer_portable_mmio::Bits<{ oer_chips_esp32s31_pac::wifi_mac::config::INTERFACE_WIDTH }>
-    {
-        oer_portable_mmio::Bits::truncate(self.bits())
+/// The interface's element of the four-entry interface register arrays.
+pub const fn interface_index(
+    interface: MacInterface,
+) -> oer_portable_bounded::Index<{ oer_chips_esp32s31_pac::wifi_mac::config::COUNT }> {
+    match interface {
+        MacInterface::Station => oer_portable_bounded::Index::constant::<0>(),
+        MacInterface::AccessPoint => oer_portable_bounded::Index::constant::<1>(),
+        MacInterface::Context2 => oer_portable_bounded::Index::constant::<2>(),
+        MacInterface::Context3 => oer_portable_bounded::Index::constant::<3>(),
     }
 }
 
@@ -150,38 +128,6 @@ impl MacRxBeaconClearRequest {
     }
 }
 
-/// The eighteen-bit slow-clock calibration hal_timer_update_by_rtc publishes.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacSlowClockCalibrationValue(u32);
-
-impl MacSlowClockCalibrationValue {
-    pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 = oer_chips_esp32s31_pac::modem_pwr::slow_clock_calibration::VALUE_MAX;
-
-    /// Construct a value only when it lies in the reviewed inclusive range.
-    pub const fn new(value: u32) -> Option<Self> {
-        if value <= Self::MAX {
-            Some(Self(value))
-        } else {
-            None
-        }
-    }
-
-    /// The value of a 18-bit field, which the range holds whole.
-    pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
-            { oer_chips_esp32s31_pac::modem_pwr::slow_clock_calibration::VALUE_WIDTH },
-        >,
-    ) -> Self {
-        Self(bits.get())
-    }
-
-    /// Return the checked numeric value.
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
-
 /// The low twenty address bits of a Wi-Fi DMA descriptor that the RX walker cursors and the TX queue head hold.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WifiDescriptorAddressLow(u32);
@@ -201,7 +147,7 @@ impl WifiDescriptorAddressLow {
 
     /// The value of a 20-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             { oer_chips_esp32s31_pac::wifi_mac::control_n::DESCRIPTOR_ADDRESS_LOW_WIDTH },
         >,
     ) -> Self {
@@ -216,7 +162,11 @@ impl WifiDescriptorAddressLow {
 
 /// One reviewed four-bit Wi-Fi packet-traffic-information value. Its scheduling policy remains outside the PAC.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacPti(u32);
+pub struct MacPti(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::default_control::WIFI_DEFAULT_PTI_WIDTH },
+    >,
+);
 
 impl MacPti {
     pub const MIN: u32 = 0x00000000;
@@ -224,42 +174,51 @@ impl MacPti {
 
     /// Preserve a shared coexistence priority in the MAC field. The entire
     /// source domain must fit the generated field geometry at compile time.
-    pub const fn from_coex(pti: oer_chips_family_radio_coex::CoexPti) -> Self {
-        const {
-            if oer_chips_family_radio_coex::CoexPti::MAX as u32 > Self::MAX {
-                panic!("the coexistence priority domain must fit the MAC PTI field");
-            }
-        };
-        Self(pti.value() as u32)
+    pub fn from_coex(pti: oer_chips_family_radio_coex::CoexPti) -> Self {
+        // The field holds every number below sixteen, checked by the `From`
+        // where it is monomorphized.
+        Self(oer_chips_esp32s31_pac::Bits::from(pti.index()))
     }
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
-        if value <= Self::MAX {
-            Some(Self(value))
-        } else {
-            None
+        match oer_chips_esp32s31_pac::Bits::new(value) {
+            Ok(bits) => Some(Self(bits)),
+            Err(_) => None,
         }
     }
 
     /// The value of a 4-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             { oer_chips_esp32s31_pac::wifi_mac::default_control::WIFI_DEFAULT_PTI_WIDTH },
         >,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The priority as the four-bit PTI fields hold it.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::default_control::WIFI_DEFAULT_PTI_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Non-zero eleven-bit association identifier accepted by the reviewed HE association transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacAssociationId(u32);
+pub struct MacAssociationId(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::bssid_high::ASSOCIATION_ID_WIDTH },
+    >,
+);
 
 impl MacAssociationId {
     pub const MIN: u32 = 0x00000001;
@@ -268,7 +227,10 @@ impl MacAssociationId {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value >= Self::MIN && value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -276,13 +238,26 @@ impl MacAssociationId {
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::bssid_high::ASSOCIATION_ID_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Three-bit minimum MPDU start-spacing value accepted by the reviewed HE association transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacMinimumMpduStartSpacing(u32);
+pub struct MacMinimumMpduStartSpacing(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH },
+    >,
+);
 
 impl MacMinimumMpduStartSpacing {
     pub const MIN: u32 = 0x00000000;
@@ -292,7 +267,10 @@ impl MacMinimumMpduStartSpacing {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -300,22 +278,35 @@ impl MacMinimumMpduStartSpacing {
 
     /// The value of a 3-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             { oer_chips_esp32s31_pac::wifi_mac::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH },
         >,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Six-bit BSS color accepted by the reviewed HE BSSID lifecycle transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacHeBssColor(u32);
+pub struct MacHeBssColor(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::multi_bssid_control::BSS_COLOR_WIDTH },
+    >,
+);
 
 impl MacHeBssColor {
     pub const MIN: u32 = 0x00000000;
@@ -324,7 +315,10 @@ impl MacHeBssColor {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -332,22 +326,35 @@ impl MacHeBssColor {
 
     /// The value of a 6-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             { oer_chips_esp32s31_pac::wifi_mac::multi_bssid_control::BSS_COLOR_WIDTH },
         >,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::multi_bssid_control::BSS_COLOR_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Three-bit Default PE Duration accepted by complete hal_he_set_default_pe.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacHeDefaultPacketExtensionDuration(u32);
+pub struct MacHeDefaultPacketExtensionDuration(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::he_default_control::DEFAULT_PE_DURATION_WIDTH },
+    >,
+);
 
 impl MacHeDefaultPacketExtensionDuration {
     pub const MIN: u32 = 0x00000000;
@@ -357,7 +364,10 @@ impl MacHeDefaultPacketExtensionDuration {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -365,22 +375,35 @@ impl MacHeDefaultPacketExtensionDuration {
 
     /// The value of a 3-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             { oer_chips_esp32s31_pac::wifi_mac::he_default_control::DEFAULT_PE_DURATION_WIDTH },
         >,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::he_default_control::DEFAULT_PE_DURATION_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Five-bit nominal packet-padding duration accepted by the reviewed HE peer transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacHePacketPaddingDuration(u32);
+pub struct MacHePacketPaddingDuration(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::he_packet_padding::BPSK_DURATION_WIDTH },
+    >,
+);
 
 impl MacHePacketPaddingDuration {
     pub const MIN: u32 = 0x00000000;
@@ -389,7 +412,10 @@ impl MacHePacketPaddingDuration {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -397,15 +423,24 @@ impl MacHePacketPaddingDuration {
 
     /// The value of a 5-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             { oer_chips_esp32s31_pac::wifi_mac::he_packet_padding::BPSK_DURATION_WIDTH },
         >,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::he_packet_padding::BPSK_DURATION_WIDTH },
+    > {
         self.0
     }
 }
@@ -429,7 +464,7 @@ impl MacItwtClearIndex {
     }
 
     /// The value of a 5-bit field, which the range holds whole.
-    pub const fn from_bits(bits: oer_portable_mmio::Bits<5>) -> Self {
+    pub const fn from_bits(bits: oer_chips_esp32s31_pac::Bits<5>) -> Self {
         Self(bits.get())
     }
 
@@ -479,7 +514,7 @@ impl MacTxQueueIndex {
         }
     }
 
-    pub const fn from_bits(bits: oer_portable_mmio::Bits<2>) -> Self {
+    pub const fn from_bits(bits: oer_chips_esp32s31_pac::Bits<2>) -> Self {
         match bits.get() {
             0 => Self::Zero,
             1 => Self::One,
@@ -505,7 +540,9 @@ const _: () = {
 
 /// Twelve-bit descriptor metadata count published by complete hal_set_tx_pti.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacTxPtiCount(u32);
+pub struct MacTxPtiCount(
+    oer_chips_esp32s31_pac::Bits<{ oer_chips_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH }>,
+);
 
 impl MacTxPtiCount {
     pub const MIN: u32 = 0x00000000;
@@ -513,22 +550,28 @@ impl MacTxPtiCount {
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
-        if value <= Self::MAX {
-            Some(Self(value))
-        } else {
-            None
+        match oer_chips_esp32s31_pac::Bits::new(value) {
+            Ok(bits) => Some(Self(bits)),
+            Err(_) => None,
         }
     }
 
     /// The value of a 12-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<{ oer_chips_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH }>,
+        bits: oer_chips_esp32s31_pac::Bits<{ oer_chips_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH }>,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The count as the PTI word's `COUNT` field holds it.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<{ oer_chips_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH }> {
         self.0
     }
 }
@@ -575,7 +618,7 @@ impl MacRxBlockAckEntryIndex {
     }
 
     /// The value of a 3-bit field, which the range holds whole.
-    pub const fn from_bits(bits: oer_portable_mmio::Bits<3>) -> Self {
+    pub const fn from_bits(bits: oer_chips_esp32s31_pac::Bits<3>) -> Self {
         Self(bits.get())
     }
 
@@ -587,7 +630,11 @@ impl MacRxBlockAckEntryIndex {
 
 /// One of the eight extra-SoftAP receive BlockAck entries selected through the shared staging window.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacExtraSoftApRxBlockAckEntryIndex(u32);
+pub struct MacExtraSoftApRxBlockAckEntryIndex(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::extra_softap_rx_block_ack_control::INDEX_WIDTH },
+    >,
+);
 
 impl MacExtraSoftApRxBlockAckEntryIndex {
     pub const MIN: u32 = 0x00000000;
@@ -597,26 +644,37 @@ impl MacExtraSoftApRxBlockAckEntryIndex {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
     }
 
-    /// The value of a 3-bit field, which the range holds whole.
-    pub const fn from_bits(bits: oer_portable_mmio::Bits<3>) -> Self {
-        Self(bits.get())
-    }
-
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::extra_softap_rx_block_ack_control::INDEX_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Four-bit traffic identifier encoded by the reviewed receive BlockAck transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacRxBlockAckTid(u32);
+pub struct MacRxBlockAckTid(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::TID_WIDTH },
+    >,
+);
 
 impl MacRxBlockAckTid {
     pub const MIN: u32 = 0x00000000;
@@ -625,7 +683,10 @@ impl MacRxBlockAckTid {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -633,22 +694,35 @@ impl MacRxBlockAckTid {
 
     /// The value of a 4-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             { oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::TID_WIDTH },
         >,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::TID_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Twelve-bit starting sequence encoded by the reviewed receive BlockAck transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacRxBlockAckStartingSequence(u32);
+pub struct MacRxBlockAckStartingSequence(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH },
+    >,
+);
 
 impl MacRxBlockAckStartingSequence {
     pub const MIN: u32 = 0x00000000;
@@ -658,7 +732,10 @@ impl MacRxBlockAckStartingSequence {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -666,24 +743,37 @@ impl MacRxBlockAckStartingSequence {
 
     /// The value of a 12-bit field, which the range holds whole.
     pub const fn from_bits(
-        bits: oer_portable_mmio::Bits<
+        bits: oer_chips_esp32s31_pac::Bits<
             {
                 oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH
             },
         >,
     ) -> Self {
-        Self(bits.get())
+        Self(bits)
     }
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH },
+    > {
         self.0
     }
 }
 
 /// Non-zero seven-bit receive BlockAck window accepted by the reviewed transaction.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacRxBlockAckWindow(u32);
+pub struct MacRxBlockAckWindow(
+    oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH },
+    >,
+);
 
 impl MacRxBlockAckWindow {
     pub const MIN: u32 = 0x00000001;
@@ -693,7 +783,10 @@ impl MacRxBlockAckWindow {
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
         if value >= Self::MIN && value <= Self::MAX {
-            Some(Self(value))
+            match oer_chips_esp32s31_pac::Bits::new(value) {
+                Ok(field) => Some(Self(field)),
+                Err(_) => None,
+            }
         } else {
             None
         }
@@ -701,6 +794,15 @@ impl MacRxBlockAckWindow {
 
     /// Return the checked numeric value.
     pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The value as its register field.
+    pub const fn field(
+        self,
+    ) -> oer_chips_esp32s31_pac::Bits<
+        { oer_chips_esp32s31_pac::wifi_mac::rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH },
+    > {
         self.0
     }
 }
@@ -723,7 +825,7 @@ impl StationTbttTargetBits35To10 {
     }
 
     /// The value of a 26-bit field, which the range holds whole.
-    pub const fn from_bits(bits: oer_portable_mmio::Bits<26>) -> Self {
+    pub const fn from_bits(bits: oer_chips_esp32s31_pac::Bits<26>) -> Self {
         Self(bits.get())
     }
 
@@ -781,34 +883,22 @@ impl StationTsfHighWord {
     }
 }
 
-/// Zero-or-one control image accepted only by the reviewed hal_set_itwt_pti low-byte replacement helper.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct MacItwtControlMaskedInput(u32);
-
-impl MacItwtControlMaskedInput {
-    /// Wrap one register-specific opaque value.
-    pub const fn new(value: u32) -> Self {
-        Self(value)
-    }
-
-    /// Return the opaque numeric image.
-    pub const fn get(self) -> u32 {
-        self.0
-    }
+/// The first argument of the vendor's `hal_set_itwt_pti`, which writes the
+/// low byte of `ITWT_CONTROL` as `seqz(argument)`: one for a zero argument,
+/// zero for any other. The byte's meaning is not established; these are the
+/// two images the vendor writes.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MacItwtArgument {
+    Zero,
+    Nonzero,
 }
 
-/// Boolean state shared by the three separately ordered low-rate control edges.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum PhyLowRateState {
-    /// Disable the selected PHY low-rate control edge.
-    Disabled,
-    /// Enable the selected PHY low-rate control edge.
-    Enabled,
-}
-
-impl PhyLowRateState {
-    /// Numeric image for diagnostics.
-    pub const fn bits(self) -> u32 {
-        match self { Self::Disabled => oer_chips_esp32s31_pac::wifi_bb_brx::low_rate_primary_control::LowRateEnableFirst::Disabled.bits(), Self::Enabled => oer_chips_esp32s31_pac::wifi_bb_brx::low_rate_primary_control::LowRateEnableFirst::Enabled.bits() }
+impl MacItwtArgument {
+    /// The control byte the vendor writes for the argument.
+    pub(crate) const fn control_byte(self) -> u8 {
+        match self {
+            Self::Zero => 1,
+            Self::Nonzero => 0,
+        }
     }
 }

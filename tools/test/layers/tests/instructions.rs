@@ -1,6 +1,15 @@
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 //! Architectural instructions have one owner; entry/trap ABI assembly is separate.
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{TokenStream, TokenTree};
 
 // Only these crates/files may own assembly outside the instruction API.
@@ -12,13 +21,65 @@ const ABI_ASSEMBLY: &[(&str, &[&str])] = &[
     ),
 ];
 
-// These source inputs are compiled by the host analysis tests, not linked
-// into firmware. Assembly inside string literals needs no exception.
+// These source inputs are the text of the host analysis tests' committed
+// objects, assembled by hand with the pinned toolchain
+// (`tools/analysis/cli/tests/fixtures/README.md`), and of the stack
+// analysis' committed fixtures, which its toolchain test rebuilds
+// (`tools/image/stack/fixtures/README.md`), not linked into firmware.
+// Assembly inside string literals needs no exception.
 const HOST_COMPILER_FIXTURES: &[&str] = &[
     "tools/analysis/cli/tests/fixtures/argument_summaries.rs",
     "tools/analysis/cli/tests/fixtures/call_results.rs",
+    "tools/analysis/cli/tests/fixtures/collision_caller.rs",
+    "tools/analysis/cli/tests/fixtures/collision_other.rs",
+    "tools/analysis/cli/tests/fixtures/contract_conflicts.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_01.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_02.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_03.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_04.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_05.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_06.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_07.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_08.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_09.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_10.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_11.rs",
+    "tools/analysis/cli/tests/fixtures/finite_rmw.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_01.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_02.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_03.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_04.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_05.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_06.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_07.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_08.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_09.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_10.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_11.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_12.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_13.rs",
+    "tools/analysis/cli/tests/fixtures/linked_alias_caller.rs",
+    "tools/analysis/cli/tests/fixtures/linked_caller.rs",
+    "tools/analysis/cli/tests/fixtures/linked_rom.rs",
+    "tools/analysis/cli/tests/fixtures/named_callee_external.rs",
+    "tools/analysis/cli/tests/fixtures/preservation_witnesses.rs",
     "tools/analysis/cli/tests/fixtures/read_uses.rs",
+    "tools/analysis/cli/tests/fixtures/refused_audit_memory.rs",
+    "tools/analysis/cli/tests/fixtures/shared_port.rs",
+    "tools/analysis/cli/tests/fixtures/stored_provenance.rs",
+    "tools/analysis/cli/tests/fixtures/stored_scoped.rs",
     "tools/analysis/cli/tests/fixtures/unknown_stack.rs",
+    "tools/image/stack/fixtures/pcrel-another-use/main.rs",
+    "tools/image/stack/fixtures/pcrel-bypass-low/main.rs",
+    "tools/image/stack/fixtures/pcrel-bypass-store/main.rs",
+    "tools/image/stack/fixtures/pcrel-dead-value/main.rs",
+    "tools/image/stack/fixtures/pcrel-label-identity/main.rs",
+    "tools/image/stack/fixtures/pcrel-marker-8/main.rs",
+    "tools/image/stack/fixtures/pcrel-moved-base/main.rs",
+    "tools/image/stack/fixtures/pcrel-overwritten/main.rs",
+    "tools/image/stack/fixtures/pcrel-program/main.rs",
+    "tools/image/stack/fixtures/pcrel-store-low/main.rs",
+    "tools/image/stack/fixtures/pcrel-unknown-store/main.rs",
 ];
 
 fn allowed(package: &str, file: &str, instruction: &str) -> bool {
@@ -49,13 +110,22 @@ fn assembly(tokens: TokenStream, found: &mut Vec<String>) {
     }
 }
 
-fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(directory).expect("source tree is readable") {
-        let entry = entry.expect("source entry is readable");
-        let path = entry.path();
-        if path.is_dir() {
-            if !["target", ".git"].contains(&entry.file_name().to_string_lossy().as_ref()) {
-                sources(&path, files);
+/// What `path` names, through a symbolic link; `None` where nothing answers.
+fn kind(fs: &dyn FileSystem, path: &Path) -> Option<Kind> {
+    fs.metadata(path).ok().map(|metadata| metadata.kind)
+}
+
+fn read_to_string(fs: &dyn FileSystem, path: &Path) -> io::Result<String> {
+    String::from_utf8(fs.read(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
+    for name in fs.read_dir(directory).expect("source tree is readable") {
+        let path = directory.join(&name);
+        if kind(fs, &path) == Some(Kind::Directory) {
+            if !["target", ".git"].contains(&name.to_string_lossy().as_ref()) {
+                sources(fs, &path, files);
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
@@ -63,9 +133,10 @@ fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-fn violations(root: &Path) -> Vec<String> {
+/// The assembly outside its owners in the tree `fs` holds below `root`.
+fn violations(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
     let mut files = Vec::new();
-    sources(root, &mut files);
+    sources(fs, root, &mut files);
     let mut violations = Vec::new();
     for path in files {
         let relative = path.strip_prefix(root).expect("source is below root");
@@ -75,11 +146,11 @@ fn violations(root: &Path) -> Vec<String> {
         let owner = path
             .ancestors()
             .skip(1)
-            .find(|directory| directory.join("Cargo.toml").is_file())
+            .find(|directory| kind(fs, &directory.join("Cargo.toml")) == Some(Kind::File))
             .expect("each source has a package manifest");
         let package = owner.strip_prefix(root).expect("package is below root");
         let file = path.strip_prefix(owner).expect("source is below package");
-        let text = std::fs::read_to_string(&path).expect("source is readable");
+        let text = read_to_string(fs, &path).expect("source is readable");
         if !text.contains("asm") {
             continue;
         }
@@ -100,9 +171,9 @@ fn violations(root: &Path) -> Vec<String> {
     violations
 }
 
-fn assert_instruction_boundary(root: &Path) {
+fn assert_instruction_boundary(fs: &dyn FileSystem, root: &Path) {
     assert_eq!(
-        violations(root),
+        violations(fs, root),
         Vec::<String>::new(),
         "assembly instruction ownership"
     );
@@ -111,27 +182,36 @@ fn assert_instruction_boundary(root: &Path) {
 #[test]
 fn architectural_instructions_stay_in_oer_riscv() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    assert_instruction_boundary(&root);
+    assert_instruction_boundary(&Host, &root);
+}
+
+/// The synthetic tree's root.
+const TREE: &str = "/tree";
+
+/// A tree of `files`, each a path below [`TREE`] with its text.
+fn tree(files: &[(&str, &str)]) -> Memory {
+    let fs = Memory::new();
+    for (path, text) in files {
+        fs.put(&Path::new(TREE).join(path), text.as_bytes())
+            .expect("fixture file");
+    }
+    fs
 }
 
 #[test]
 #[should_panic(expected = "assembly instruction ownership")]
 fn a_new_crate_with_asm_is_rejected_even_below_the_unsafe_boundary() {
-    let root = tempfile::tempdir().expect("temporary source tree");
-    let package = root.path().join("hil/probes/unreviewed");
-    std::fs::create_dir_all(package.join("src")).expect("fixture directory");
-    std::fs::write(
-        package.join("Cargo.toml"),
-        "[package]\nname = 'unreviewed'\n",
-    )
-    .expect("fixture manifest");
-    let source = package.join("src/lib.rs");
-    std::fs::write(
-        &source,
-        "pub fn wait() { unsafe { core::arch::asm!(\"wfi\"); } }",
-    )
-    .expect("fixture source");
-    assert_instruction_boundary(root.path());
+    let fs = tree(&[
+        (
+            "hil/probes/unreviewed/Cargo.toml",
+            "[package]\nname = 'unreviewed'\n",
+        ),
+        (
+            "hil/probes/unreviewed/src/lib.rs",
+            "pub fn wait() { unsafe { core::arch::asm!(\"wfi\"); } }",
+        ),
+    ]);
+    assert_instruction_boundary(&fs, Path::new(TREE));
 }
 
 #[test]
@@ -141,49 +221,41 @@ fn inline_assembly_in_integration_tests_is_rejected() {
         "hil/probes/unreviewed",
         "tools/analysis/cli",
     ] {
-        let root = tempfile::tempdir().expect("temporary source tree");
-        let package = root.path().join(package);
-        std::fs::create_dir_all(package.join("tests")).expect("fixture directory");
-        std::fs::write(
-            package.join("Cargo.toml"),
-            "[package]\nname = 'unreviewed'\n",
-        )
-        .expect("fixture manifest");
-        let source = package.join("tests/instructions.rs");
-        std::fs::write(
-            &source,
-            "pub fn wait() { unsafe { core::arch::asm!(\"wfi\"); } }",
-        )
-        .expect("fixture source");
+        let source = format!("{package}/tests/instructions.rs");
+        let fs = tree(&[
+            (
+                &format!("{package}/Cargo.toml"),
+                "[package]\nname = 'unreviewed'\n",
+            ),
+            (
+                &source,
+                "pub fn wait() { unsafe { core::arch::asm!(\"wfi\"); } }",
+            ),
+        ]);
         assert_eq!(
-            violations(root.path()),
-            [format!("{}: asm!", source.display())]
+            violations(&fs, Path::new(TREE)),
+            [format!("{}: asm!", Path::new(TREE).join(source).display())]
         );
     }
 }
 
 #[test]
 fn only_listed_host_compiler_fixtures_are_skipped() {
-    let root = tempfile::tempdir().expect("temporary source tree");
-    let package = root.path().join("tools/analysis/cli");
-    std::fs::create_dir_all(package.join("tests/fixtures")).expect("fixture directory");
-    std::fs::write(
-        package.join("Cargo.toml"),
+    let fs = tree(&[(
+        "tools/analysis/cli/Cargo.toml",
         "[package]\nname = 'unreviewed'\n",
-    )
-    .expect("fixture manifest");
+    )]);
+    let root = Path::new(TREE);
     for fixture in HOST_COMPILER_FIXTURES {
-        std::fs::write(
-            root.path().join(fixture),
-            "core::arch::global_asm!(\"ret\");",
-        )
-        .expect("fixture source");
+        fs.put(&root.join(fixture), b"core::arch::global_asm!(\"ret\");")
+            .expect("fixture source");
     }
-    assert_instruction_boundary(root.path());
-    let source = package.join("tests/fixtures/unreviewed.rs");
-    std::fs::write(&source, "core::arch::global_asm!(\"ret\");").expect("fixture source");
+    assert_instruction_boundary(&fs, root);
+    let source = root.join("tools/analysis/cli/tests/fixtures/unreviewed.rs");
+    fs.put(&source, b"core::arch::global_asm!(\"ret\");")
+        .expect("fixture source");
     assert_eq!(
-        violations(root.path()),
+        violations(&fs, root),
         [format!("{}: global_asm!", source.display())]
     );
 }

@@ -1,0 +1,20 @@
+[package]
+name = "oer-tools-analysis-riscv-execute"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Concrete RV32 execution of a function, under the extensions its caller gives, over typed memory segments and a bus, ending in its return or a typed stop"
+
+[dependencies]
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
+
+[dev-dependencies]
+oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
+oer-tools-analysis-riscv-model = { path = "../riscv-model" }
+rv-asm = { workspace = true }
+
+[lints]
+workspace = true

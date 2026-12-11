@@ -291,9 +291,12 @@ reserved = { mask = 0x3fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "HP_ACTIVE_DIG_ICG_MODEM_CODE"
 bits = "31:30"
 class = "plain"
-description = "Active-state modem clock bitmap selector. The SDK selects bitmap position two; per-domain state maps and module gates determine delivered clocks."
-values = [{ name = "ACTIVE", value = 2, description = "SDK active-state bitmap position." }]
-write-values-only = true
+description = "Active-state modem clock bitmap selector. The SDK selects bitmap position two; per-domain state maps and module gates determine delivered clocks. The radio's last release writes back the code its first hold found, so the field stays open for writing."
+values = [
+    { name = "SLEEP", value = 0, description = "SDK HP_SLEEP bitmap position (`pmu_types.h` `PMU_HP_ICG_MODEM_CODE_SLEEP`)." },
+    { name = "MODEM", value = 1, description = "SDK HP_MODEM bitmap position (`PMU_HP_ICG_MODEM_CODE_MODEM`)." },
+    { name = "ACTIVE", value = 2, description = "SDK active-state bitmap position." },
+]
 
 [[registers]]
 name = "HP_ACTIVE_HP_SYS_CNTL"

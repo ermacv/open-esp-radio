@@ -1,9 +1,39 @@
+#![expect(
+    clippy::fn_params_excessive_bools,
+    clippy::struct_excessive_bools,
+    reason = "the rows no step rewrites"
+)]
+#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
+#![expect(clippy::cast_possible_wrap, reason = "the rows no step rewrites")]
+#![expect(clippy::cast_sign_loss, reason = "the rows no step rewrites")]
+#![expect(clippy::let_underscore_must_use, reason = "the rows no step rewrites")]
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![deny(clippy::unwrap_used, clippy::todo, clippy::unimplemented)]
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
 #![deny(clippy::mem_forget)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::panic_in_result_fn,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "the rows no step rewrites"
+)]
 
 //! ESP32-S31 register transactions and affine radio ownership.
 //!
@@ -25,20 +55,28 @@
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "riscv32"))))]
 extern crate std;
 
+#[cfg(any(test, feature = "test-support"))]
+extern crate alloc;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod regions;
+
 use core::future::Future;
 
 use crate::radio::ieee80211::registers::{
-    MacInterruptRegisters as PacMacInterruptRegisters,
+    MacInterruptEnableRegisters as PacMacInterruptEnableRegisters,
+    MacInterruptEventRegisters as PacMacInterruptEventRegisters,
     MacPowerInterruptRegisters as PacMacPowerInterruptRegisters,
 };
 use crate::radio::phy::RadioPhyRegisters;
 
 pub mod power;
 pub mod radio;
+pub mod set;
 pub mod system;
 pub mod types;
+pub mod wait;
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) use system::owner::phy_pac_mut;
 pub(crate) use system::owner::{phy_blocks, phy_blocks_mut, sealed};
 

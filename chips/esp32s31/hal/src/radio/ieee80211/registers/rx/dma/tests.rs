@@ -45,11 +45,7 @@ fn the_descriptor_base_takes_the_typed_reference_whole() {
     owners.rx_dma.write_mac_rx_descriptor_base(head);
     assert_eq!(
         owners.rx_dma.dma.read_rx_descriptor_base().address(),
-        head.bits()
-    );
-    assert_eq!(
-        owners.rx_dma.mac_rx_dma_snapshot().descriptor_base,
-        head.bits()
+        head.address().get()
     );
 }
 
@@ -62,7 +58,10 @@ fn the_doorbell_sets_only_its_request_and_reads_back_pending() {
     // Host memory does not clear the doorbell as the hardware does.
     assert!(owners.rx_dma.mac_rx_reload_pending());
     let control = owners.rx_dma.dma.read_rx_control();
-    assert!(!control.walker_enable());
+    assert_eq!(
+        control.walker_enable(),
+        oer_chips_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Disabled
+    );
     assert!(!control.timestamp_use_tsf());
     assert_eq!(control.beacon_memory_address_map(), 0);
     assert_eq!(control.bits_10_16_opaque().get(), 0);
@@ -76,23 +75,26 @@ fn the_walker_enable_edges_keep_every_other_control_bit() {
     let mut after = before.clone();
     {
         let mut owners = after.owners();
-        assert!(owners.rx_dma.try_enable_mac_rx_walker());
-        assert!(!owners.rx_dma.try_enable_mac_rx_walker(), "already enabled");
-        assert!(owners.rx_dma.mac_rx_dma_snapshot().walker_enabled);
+        owners.rx_dma.publish_mac_rx_walker_enable();
         owners.rx_dma.enable_mac_rx_hw_beacon_reload();
     }
     let control = after.owners().rx_dma.dma.read_rx_control();
-    assert!(control.walker_enable() && control.rxbuf_reload_use_hw_beacon_enable());
+    assert!(
+        (control.walker_enable()
+            == oer_chips_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled)
+            && control.rxbuf_reload_use_hw_beacon_enable()
+    );
     assert!(!control.append_descriptor_reload());
     assert_eq!(before.changes(&after).len(), 1);
 
     let mut owners = after.owners();
-    assert!(owners.rx_dma.try_disable_mac_rx_walker());
-    let control = owners.rx_dma.dma.read_rx_control();
-    assert!(!control.walker_enable() && control.rxbuf_reload_use_hw_beacon_enable());
-    owners.rx_dma.publish_mac_rx_walker_enable();
     owners.rx_dma.clear_mac_rx_walker_enable();
-    assert!(!owners.rx_dma.mac_rx_walker_enabled());
+    let control = owners.rx_dma.dma.read_rx_control();
+    assert!(
+        !(control.walker_enable()
+            == oer_chips_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled)
+            && control.rxbuf_reload_use_hw_beacon_enable()
+    );
 }
 
 #[test]
@@ -101,7 +103,6 @@ fn the_next_descriptor_observation_keeps_the_complete_word_zero_predicate() {
     let owners = words.owners();
     let next = owners.rx_dma.mac_rx_next_descriptor();
     assert!(next.is_zero() && !next.has_unknown_upper_state());
-    drop(owners);
 
     let mut words = HostWords::filled(u32::MAX);
     let owners = words.owners();

@@ -2,12 +2,9 @@
 //! SOURCE: ESP-IDF 4d59230d `esp_brownout_init`, `brownout_hal_config`.
 use crate::{
     Access,
-    wait::{BootDeadline, BootWait, WaitFailure},
+    wait::{BootDeadline, BootWait, BoundedWait},
 };
-use oer_chips_family_drivers_regi2c::{
-    AnalogField, AnalogRegisterBus, DriverError, FieldWrite, Step, ValueTooWide,
-};
-use oer_portable_time::Clock;
+use oer_portable_clock::Clock;
 
 /// The chip's detector cycles, actions and analog threshold.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,56 +24,74 @@ pub struct Mode0<W> {
     pub enabled: bool,
 }
 
-pub struct Profile<W> {
+/// The detector's settings, the threshold's value in its field (made in a
+/// const item, so it fits) and the threshold's wait.
+pub struct Profile<W, V> {
     pub settings: Settings<W>,
-    pub threshold: u8,
+    pub threshold: V,
     pub threshold_wait: BootWait,
 }
 
 /// A sourced fixed write series, one event write, or one word sample.
 pub trait Registers {
     type Wait: Copy + Eq;
-    type Address: Copy + Eq + core::fmt::Debug;
     fn configure_mode0(&mut self, access: Access<'_>, settings: Settings<Self::Wait>);
     fn enable(&mut self, access: Access<'_>);
     fn mode0(&self, access: Access<'_>) -> Mode0<Self::Wait>;
     fn mode1_software(&self, access: Access<'_>) -> bool;
     fn mode1_reset(&self, access: Access<'_>) -> bool;
-    fn threshold_field() -> AnalogField<Self::Address>;
+}
+
+/// The analog bus as the threshold takes it: one field written to its end,
+/// every wait of its commands a poll of `wait` under `deadline`.
+pub trait ThresholdBus {
+    /// A field's value in its place.
+    type Value: Copy;
+    /// A write that did not end, with the byte it stopped at.
+    type Fault;
+    /// Write `value` to its end: the byte read, the field replaced, the byte
+    /// written. Each of the write's waits is one use of `wait`
+    /// ([`BootDeadline::poll`]), its bound counted from its own start, under
+    /// the one deadline.
+    ///
+    /// # Errors
+    ///
+    /// A wait passed its bound or the deadline before the write ended.
+    fn write_field<C: Clock + ?Sized>(
+        &mut self,
+        value: Self::Value,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), Self::Fault>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BrownoutFailure {
-    Threshold(WaitFailure),
+pub enum BrownoutFailure<F> {
+    /// The threshold's write did not end.
+    Threshold(F),
     Readback,
-    Transition(DriverError),
-    /// A supplied profile threshold does not fit its chip field.
-    ThresholdValue(ValueTooWide),
 }
 
 /// Configure mode 0, finish the threshold, arm the event and verify policy.
 /// The threshold is not read back, matching the original application policy.
+///
+/// # Errors
+///
+/// The threshold's write did not end in its wait, or a word read back
+/// differs from the profile.
 pub fn apply<R, B, C>(
     registers: &mut R,
     bus: &mut B,
-    profile: Profile<R::Wait>,
+    profile: &Profile<R::Wait, B::Value>,
     deadline: &BootDeadline<'_, C>,
-) -> Result<(), BrownoutFailure>
+) -> Result<(), BrownoutFailure<B::Fault>>
 where
     R: Registers,
-    B: AnalogRegisterBus<Address = R::Address>,
+    B: ThresholdBus,
     C: Clock + ?Sized,
 {
     registers.configure_mode0(Access::new(), profile.settings);
-    let mut write = FieldWrite::new(bus, R::threshold_field(), profile.threshold)
-        .map_err(BrownoutFailure::ThresholdValue)?;
-    deadline
-        .poll(profile.threshold_wait, || match write.poll() {
-            Ok(Step::Ready(())) => Some(Ok(())),
-            Ok(Step::Pending) => None,
-            Err(error) => Some(Err(BrownoutFailure::Transition(error))),
-        })
-        .map_err(BrownoutFailure::Threshold)??;
+    bus.write_field(profile.threshold, deadline.bounded(profile.threshold_wait))
+        .map_err(BrownoutFailure::Threshold)?;
     registers.enable(Access::new());
     // Preserve the original sample and short-circuit read order.
     let mode0 = registers.mode0(Access::new());

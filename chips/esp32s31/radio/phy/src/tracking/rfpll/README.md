@@ -55,9 +55,11 @@ reads and the typed masked transaction remain retained under the exclusive
 analog owner. An `Instant` stamped after the last write measures the
 five-microsecond minimum: the next poll reads status immediately
 if it has elapsed, otherwise the short machine-cycle delay supplies only the
-remainder. Each complete memory entry (read and write), setup operation, final
-write and channel-index restoration also has a checkpoint under the same
-batch budget. These voluntary yields construct no timer. Grant protection and software frequency control remain
+remainder. Each setup operation and the final write also has a checkpoint
+under the same batch budget. The memory's correction is one atom
+([`analog::frequency::cap_memory`](../../analog/frequency/procedure.rs)): its
+85 entries, each read and written in place, then the channel index's
+restoration, with no wait between them. These voluntary yields construct no timer. Grant protection and software frequency control remain
 held across them; failure or cancellation cannot publish restoration.
 The Driver shares its outlined clock conversion with the command adapter.
 RFPLL uses its own command/settle timestamps; the generic deadline timestamp
@@ -66,12 +68,11 @@ are unchanged; the final poll timestamp includes dispatch, hardware, model and
 observer work.
 The finite edge limits do not establish a wall-clock bound.
 
-Cold/registration RFPLL I2C also enters the P2 driver and the same outlined
-start/sample atom. Its first and repeated completion observations retain the
-one-microsecond wait and the original attempt budget. Direct admitted callers
-use that atom with immediate status polling inside their named twenty-
-microsecond settle. The two wait policies do not change each other's bounds.
-There is no separate native asynchronous RFPLL I2C executor. The thermal
+The direct frequency of the registration and of the calibrations
+([`analog::rfpll::set_frequency`](../../analog/rfpll/procedure.rs)) is a
+plain function, not this engine: each of its analog-bus commands is one
+whole transaction in one 20 µs window, and its delays are spun named
+settles. The thermal
 entry/restoration envelope is synchronous around the single correction await;
 semantic commit remains after hardware restoration and grant release. The caller must
 already hold exclusive physical PHY access. This child does not acquire a
@@ -102,7 +103,7 @@ sequenceDiagram
         PHY-->>Owner: Correction outcome
     else Hardware failure
         PHY-->>Owner: Error, no restoration write
-        Note over Owner: Retain/quarantine physical owner
+        Note over Owner: The core, dropped with the error, takes the PHY down
     end
 ```
 

@@ -35,31 +35,24 @@ fn channel_gain_adds_independent_adjustment_with_signed_byte_wrapping() {
     }
 }
 
-fn temperature_completion(action: PhyTemperatureAction) -> PhyTemperatureCompletion {
-    match action {
-        PhyTemperatureAction::ReadMasked { field } => {
-            PhyTemperatureCompletion::MaskedRead { field, value: 15 }
-        }
-        PhyTemperatureAction::SampleCode => PhyTemperatureCompletion::CodeSampled { value: 128 },
-        PhyTemperatureAction::WriteMasked { field, value } => {
-            PhyTemperatureCompletion::MaskedWrite { field, value }
-        }
-        action => panic!("unexpected terminal temperature action: {action:?}"),
-    }
-}
+/// What the sensor at DAC 15 answers for code 128: 35 degrees, inside its
+/// range.
+const TEMPERATURE: crate::analog::temperature::PhyTemperatureOutcome =
+    crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 35,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    };
 
 fn direct_completion(action: PhyChipChannelAction, ready: bool) -> PhyChipChannelCompletion {
     match action {
         PhyChipChannelAction::SetAgc { enabled } => PhyChipChannelCompletion::AgcSet { enabled },
-        PhyChipChannelAction::ConfigureForceTxRx { enabled, phase } => {
-            PhyChipChannelCompletion::ForceTxRxConfigured { enabled, phase }
+        PhyChipChannelAction::ForceTxRx(force) => PhyChipChannelCompletion::TxRxForced(force),
+        PhyChipChannelAction::SetBbpllCalibration { calibration } => {
+            PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
         }
-        PhyChipChannelAction::SetBbpllCalibration { enabled } => {
-            PhyChipChannelCompletion::BbpllCalibrationSet { enabled }
-        }
-        PhyChipChannelAction::Temperature(action) => {
-            PhyChipChannelCompletion::Temperature(temperature_completion(action))
-        }
+        PhyChipChannelAction::Temperature => PhyChipChannelCompletion::Temperature(Ok(TEMPERATURE)),
         PhyChipChannelAction::StartFrequencySwitch {
             frequency_index,
             crystal_selector,
@@ -136,7 +129,8 @@ fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
     assert_eq!(frequency_to_channel(2_484), 14);
 }
 
-/// Force-TX/RX writes and the neighbouring AGC/BBPLL edges of one channel run.
+/// The forces of TX/RX and the neighbouring AGC/BBPLL edges of one channel
+/// run.
 fn force_edges(mut transition: PhyChipChannelTransition) -> std::vec::Vec<PhyChipChannelAction> {
     let mut edges = std::vec::Vec::new();
     loop {
@@ -145,12 +139,8 @@ fn force_edges(mut transition: PhyChipChannelTransition) -> std::vec::Vec<PhyChi
             PhyChipChannelAction::Complete(_) | PhyChipChannelAction::Failed(_) => return edges,
             PhyChipChannelAction::SetAgc { .. }
             | PhyChipChannelAction::SetBbpllCalibration { .. }
-            | PhyChipChannelAction::ConfigureForceTxRx { .. }
+            | PhyChipChannelAction::ForceTxRx(_)
             | PhyChipChannelAction::ClearDcMemory => edges.push(action),
-            PhyChipChannelAction::DelayMicros {
-                phase: PhyChipChannelDelay::ForceTxRx { .. },
-                ..
-            } => edges.push(action),
             _ => {}
         }
         transition.advance(direct_completion(action, true)).unwrap();
@@ -160,30 +150,23 @@ fn force_edges(mut transition: PhyChipChannelTransition) -> std::vec::Vec<PhyChi
 #[test]
 fn channel_force_pairs_follow_the_vendor_nesting_count() {
     let sequence = |enabled| {
-        (0..2).flat_map(move |phase| {
-            [
-                PhyChipChannelAction::ConfigureForceTxRx { enabled, phase },
-                PhyChipChannelAction::DelayMicros {
-                    phase: PhyChipChannelDelay::ForceTxRx {
-                        enabled,
-                        completed_phase: phase,
-                    },
-                    micros: 1,
-                },
-            ]
-        })
+        [PhyChipChannelAction::ForceTxRx(if enabled {
+            ForceTxRx::Hold
+        } else {
+            ForceTxRx::Release
+        })]
     };
     let agc = |enabled| PhyChipChannelAction::SetAgc { enabled };
-    let bbpll = |enabled| PhyChipChannelAction::SetBbpllCalibration { enabled };
+    let bbpll = |calibration| PhyChipChannelAction::SetBbpllCalibration { calibration };
     let depth_one = PhyForceTxRxDepth::OUTERMOST.nested();
     // Outermost: force, re-force when the nested TX-gain pair leaves the
     // count at one, release when the root leaves it at zero.
     let outermost: std::vec::Vec<_> = [agc(false)]
         .into_iter()
         .chain(sequence(true))
-        .chain([bbpll(true)])
+        .chain([bbpll(PhyBbpllCalibration::Enabled)])
         .chain(sequence(true))
-        .chain([bbpll(false)])
+        .chain([bbpll(PhyBbpllCalibration::Disabled)])
         .chain(sequence(false))
         .chain([PhyChipChannelAction::ClearDcMemory, agc(true)])
         .collect();
@@ -192,11 +175,15 @@ fn channel_force_pairs_follow_the_vendor_nesting_count() {
         outermost
     );
     // Depth one: only the root's release, which leaves the count at one.
-    let nested: std::vec::Vec<_> = [agc(false), bbpll(true), bbpll(false)]
-        .into_iter()
-        .chain(sequence(true))
-        .chain([PhyChipChannelAction::ClearDcMemory, agc(true)])
-        .collect();
+    let nested: std::vec::Vec<_> = [
+        agc(false),
+        bbpll(PhyBbpllCalibration::Enabled),
+        bbpll(PhyBbpllCalibration::Disabled),
+    ]
+    .into_iter()
+    .chain(sequence(true))
+    .chain([PhyChipChannelAction::ClearDcMemory, agc(true)])
+    .collect();
     assert_eq!(
         force_edges(PhyChipChannelTransition::at_depth(REQUEST, depth_one)),
         nested
@@ -209,8 +196,8 @@ fn channel_force_pairs_follow_the_vendor_nesting_count() {
         )),
         [
             agc(false),
-            bbpll(true),
-            bbpll(false),
+            bbpll(PhyBbpllCalibration::Enabled),
+            bbpll(PhyBbpllCalibration::Disabled),
             PhyChipChannelAction::ClearDcMemory,
             agc(true),
         ]
@@ -314,25 +301,22 @@ fn frequency_timeout_runs_full_radio_cleanup() {
 
     assert_eq!(
         transition.action(),
-        PhyChipChannelAction::SetBbpllCalibration { enabled: false }
+        PhyChipChannelAction::SetBbpllCalibration {
+            calibration: PhyBbpllCalibration::Disabled
+        }
     );
     transition
-        .advance(PhyChipChannelCompletion::BbpllCalibrationSet { enabled: false })
+        .advance(PhyChipChannelCompletion::BbpllCalibrationSet {
+            calibration: PhyBbpllCalibration::Disabled,
+        })
         .unwrap();
     // The failed channel still leaves its force-TX/RX level.
-    for phase in 0..2 {
-        assert_eq!(
-            transition.action(),
-            PhyChipChannelAction::ConfigureForceTxRx {
-                enabled: false,
-                phase
-            }
-        );
-        let completion = direct_completion(transition.action(), false);
-        transition.advance(completion).unwrap();
-        let completion = direct_completion(transition.action(), false);
-        transition.advance(completion).unwrap();
-    }
+    assert_eq!(
+        transition.action(),
+        PhyChipChannelAction::ForceTxRx(ForceTxRx::Release)
+    );
+    let completion = direct_completion(transition.action(), false);
+    transition.advance(completion).unwrap();
     assert_eq!(transition.action(), PhyChipChannelAction::ClearDcMemory);
     transition
         .advance(PhyChipChannelCompletion::DcMemoryCleared)
@@ -393,10 +377,8 @@ fn external_lowering_covers_each_channel_operation_class() {
         Ok(PhyChipChannelExternalBinding::Mmio(_))
     ));
     assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::Temperature(
-            PhyTemperatureTransition::new().action()
-        )),
-        Ok(PhyChipChannelExternalBinding::Temperature(_))
+        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::Temperature),
+        Ok(PhyChipChannelExternalBinding::Temperature)
     ));
     assert!(matches!(
         PhyChipChannelExternalBinding::lower(PhyChipChannelAction::DelayMicros {

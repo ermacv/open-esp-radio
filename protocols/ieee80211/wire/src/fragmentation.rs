@@ -6,6 +6,8 @@
 
 mod parsing;
 
+use crate::qos::Tid;
+use oer_protocols_ieee802_wire::Eui48;
 pub use parsing::{
     parse_ccmp_data_fragment, parse_ccmp_data_identity, parse_open_data_fragment,
     parse_open_data_identity,
@@ -27,11 +29,11 @@ pub enum DataFragmentProtection {
 pub struct OpenDataFragmentIdentity {
     role: DataInterfaceRole,
     protection: DataFragmentProtection,
-    receiver_address: [u8; 6],
-    transmitter_address: [u8; 6],
-    address3: [u8; 6],
+    receiver_address: Eui48,
+    transmitter_address: Eui48,
+    address3: Eui48,
     sequence_number: SequenceNumber,
-    qos_control: Option<u16>,
+    qos_control: Option<crate::frame::QosControl>,
 }
 
 impl OpenDataFragmentIdentity {
@@ -43,15 +45,15 @@ impl OpenDataFragmentIdentity {
         self.protection
     }
 
-    pub const fn receiver_address(self) -> [u8; 6] {
+    pub const fn receiver_address(self) -> Eui48 {
         self.receiver_address
     }
 
-    pub const fn transmitter_address(self) -> [u8; 6] {
+    pub const fn transmitter_address(self) -> Eui48 {
         self.transmitter_address
     }
 
-    pub const fn address3(self) -> [u8; 6] {
+    pub const fn address3(self) -> Eui48 {
         self.address3
     }
 
@@ -59,25 +61,21 @@ impl OpenDataFragmentIdentity {
         self.sequence_number
     }
 
-    pub const fn tid(self) -> Option<u8> {
+    pub const fn tid(self) -> Option<Tid> {
         match self.qos_control {
-            Some(control) => Some(
-                crate::frame::QosControl::from_bytes(control.to_le_bytes())
-                    .tid()
-                    .get(),
-            ),
+            Some(control) => Some(control.tid()),
             None => None,
         }
     }
 
-    pub const fn destination(self) -> [u8; 6] {
+    pub const fn destination(self) -> Eui48 {
         match self.role {
             DataInterfaceRole::Station => self.receiver_address,
             DataInterfaceRole::AccessPoint => self.address3,
         }
     }
 
-    pub const fn source(self) -> [u8; 6] {
+    pub const fn source(self) -> Eui48 {
         match self.role {
             DataInterfaceRole::Station => self.address3,
             DataInterfaceRole::AccessPoint => self.transmitter_address,
@@ -93,14 +91,13 @@ impl OpenDataFragmentIdentity {
     }
 }
 
-/// One strictly parsed Open-network data fragment.
+/// One strictly parsed Open-network data fragment: its Frame Control and
+/// Sequence Control fields, and what the parse checked of the rest.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OpenDataFragment<'frame> {
     identity: OpenDataFragmentIdentity,
-    sequence_control: u16,
-    fragment_number: u8,
-    more_fragments: bool,
-    retry: bool,
+    frame_control: crate::frame::FrameControlFields,
+    sequence_control: crate::sequence::SequenceControl,
     packet_number: Option<CcmpPacketNumber>,
     payload: &'frame [u8],
 }
@@ -110,20 +107,20 @@ impl<'frame> OpenDataFragment<'frame> {
         self.identity
     }
 
-    pub const fn sequence_control(self) -> u16 {
+    pub const fn sequence_control(self) -> crate::sequence::SequenceControl {
         self.sequence_control
     }
 
     pub const fn fragment_number(self) -> u8 {
-        self.fragment_number
+        self.sequence_control.fragment()
     }
 
     pub const fn more_fragments(self) -> bool {
-        self.more_fragments
+        self.frame_control.more_fragments()
     }
 
     pub const fn retry(self) -> bool {
-        self.retry
+        self.frame_control.retry()
     }
 
     pub const fn packet_number(self) -> Option<CcmpPacketNumber> {

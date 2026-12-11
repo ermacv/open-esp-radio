@@ -4,7 +4,7 @@
 use crate::Result;
 use oer_tools_analysis_elf::SymbolKind;
 use oer_tools_analysis_riscv_model::{AnalysisProfile, AnalysisResources};
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -59,7 +59,12 @@ pub(super) struct Corpus {
     pub without_definition: BTreeSet<String>,
 }
 
-pub(super) fn capture(ctx: &Checkout, chip: &str, output: &Path) -> Result<Corpus> {
+pub(super) fn capture(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    chip: &str,
+    output: &Path,
+) -> Result<Corpus> {
     let mut inputs = Vec::new();
     let mut names = BTreeSet::new();
     let mut defined = BTreeSet::new();
@@ -75,7 +80,10 @@ pub(super) fn capture(ctx: &Checkout, chip: &str, output: &Path) -> Result<Corpu
             role: pin.id,
             sha256: oer_tools_os_durable::sha256_bytes(&bytes),
         });
-        for (_, elf) in oer_tools_analysis_elf::objects(&bytes)? {
+        for object in oer_tools_analysis_elf::objects(&bytes)? {
+            let elf = object
+                .map_err(|not| format!("{}: {not}", pin.path.display()))?
+                .elf;
             let executable: BTreeMap<_, _> = elf
                 .sections()
                 .filter(|s| s.executable && !s.data.is_empty())
@@ -107,8 +115,12 @@ pub(super) fn capture(ctx: &Checkout, chip: &str, output: &Path) -> Result<Corpu
         return Err(format!("no pinned binary/function corpus for {chip}").into());
     }
     let names: Vec<_> = names.into_iter().collect();
-    let host =
-        oer_tools_os_toolchain::workspace::build(&ctx.root, "oer-tools-analysis-cli", "blobray")?;
+    let host = oer_tools_repository_toolchain::workspace::build(
+        parent,
+        &ctx.root,
+        "oer-tools-analysis-cli",
+        "blobray",
+    )?;
     let mut command = ctx.command(host);
     let limits = AnalysisProfile::SignatureCorpus.limits();
     command.args([
@@ -135,22 +147,25 @@ pub(super) fn capture(ctx: &Checkout, chip: &str, output: &Path) -> Result<Corpu
     for name in &names {
         command.arg("--symbol").arg(name);
     }
-    fs::create_dir_all(output)?;
-    let partial = output.join("calls.json.partial");
+    fs::create_dir_all(output).map_err(|error| format!("{}: {error}", output.display()))?;
+    // Blobray writes the capture plainly; a capture that fails or is cut
+    // short is written again by the next run.
+    let path = output.join("calls.json");
     eprintln!(
         "signatures: every named call of {} pinned {chip} binaries",
         inputs.len()
     );
-    if !command
-        .stdout(fs::File::create(&partial)?)
-        .status()?
+    command
+        .stdout(fs::File::create(&path).map_err(|error| format!("{}: {error}", path.display()))?);
+    if !oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
+        .wait()?
         .success()
     {
-        return Err(format!("Blobray call capture failed; see {}", partial.display()).into());
+        return Err(format!("Blobray call capture failed; see {}", path.display()).into());
     }
-    let path = output.join("calls.json");
-    fs::rename(partial, &path)?;
-    let document: Document = serde_json::from_slice(&fs::read(path)?)?;
+    let document: Document = serde_json::from_slice(
+        &fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?,
+    )?;
     finish(document, inputs, &names, &defined)
 }
 

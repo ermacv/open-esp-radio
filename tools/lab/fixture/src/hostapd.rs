@@ -5,7 +5,8 @@
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 use oer_tools_os_process as process;
-use std::{fs, path::Path, process::Command};
+use oer_tools_os_process::{Parent, Program};
+use std::{fs, path::Path};
 
 const URL: &str = "https://w1.fi/releases/hostapd-2.12.tar.gz";
 const SOURCE_SHA256: &str = "f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd";
@@ -17,13 +18,14 @@ fn verify_source(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn command(root: &Path, program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = oer_tools_os_process::command(program);
+fn command(root: &Path, program: impl AsRef<std::ffi::OsStr>) -> Program {
+    let mut command = Program::new(program);
     command.current_dir(root);
     command
 }
 
-pub fn build(root: &Path) -> Result<()> {
+/// Build hostapd; every program of the build starts under `parent`.
+pub fn build(parent: Parent, root: &Path) -> Result<()> {
     if !cfg!(target_os = "linux") {
         return Err("the hostapd fixture build requires Linux".into());
     }
@@ -40,13 +42,16 @@ pub fn build(root: &Path) -> Result<()> {
     let recipe = root.join("tools/lab/linux-net/hostapd");
     let patch = fs::read(recipe.join("300-noscan.patch"))?;
     let config = fs::read(recipe.join("build.config"))?;
-    let compiler = tool_version(command(root, "cc").arg("--version"))?;
-    let libraries = tool_version(command(root, "pkg-config").args([
-        "--modversion",
-        "libnl-3.0",
-        "libnl-genl-3.0",
-        "openssl",
-    ]))?;
+    let compiler = tool_version(parent, command(root, "cc").arg("--version"))?;
+    let libraries = tool_version(
+        parent,
+        command(root, "pkg-config").args([
+            "--modversion",
+            "libnl-3.0",
+            "libnl-genl-3.0",
+            "openssl",
+        ]),
+    )?;
     let inputs = serde_json::json!({"schema":1,"source":URL,"source_sha256":SOURCE_SHA256,
         "patch_sha256":oer_tools_os_durable::sha256_bytes(&patch),"config_sha256":oer_tools_os_durable::sha256_bytes(&config),"builder_sha256":oer_tools_os_durable::sha256_bytes(include_bytes!("lib.rs")),
         "compiler":compiler,"libraries":libraries});
@@ -60,10 +65,12 @@ pub fn build(root: &Path) -> Result<()> {
         eprintln!("hostapd build verified: {}", binary.display());
         return Ok(());
     }
+    // The archive is a cache, verified on use: one absent, or cut short by
+    // an earlier run, is downloaded again.
     let archive = output.join("hostapd-2.12.tar.gz");
-    if !archive.exists() {
-        let download = tempfile::NamedTempFile::new_in(&output)?;
+    if fs::read(&archive).map_or(true, |bytes| verify_source(&bytes).is_err()) {
         process::run(
+            parent,
             command(root, "curl")
                 .args([
                     "--fail",
@@ -74,15 +81,14 @@ pub fn build(root: &Path) -> Result<()> {
                     "120",
                     "--output",
                 ])
-                .arg(download.path())
+                .arg(&archive)
                 .arg(URL),
         )?;
-        verify_source(&fs::read(download.path())?)?;
-        download.persist(&archive)?;
+        verify_source(&fs::read(&archive)?)?;
     }
-    verify_source(&fs::read(&archive)?)?;
     let work = tempfile::tempdir_in(&output)?;
     process::run(
+        parent,
         command(root, "tar")
             .arg("-xzf")
             .arg(&archive)
@@ -91,6 +97,7 @@ pub fn build(root: &Path) -> Result<()> {
     )?;
     let source = work.path().join("hostapd-2.12");
     process::run(
+        parent,
         command(root, "patch")
             .current_dir(&source)
             .args(["--batch", "--fuzz=0", "-p1", "-i"])
@@ -98,6 +105,7 @@ pub fn build(root: &Path) -> Result<()> {
     )?;
     fs::write(source.join("hostapd/.config"), config)?;
     process::run(
+        parent,
         command(root, "make")
             .current_dir(source.join("hostapd"))
             .env_remove("MAKEFLAGS")
@@ -109,16 +117,13 @@ pub fn build(root: &Path) -> Result<()> {
             .args(["CC=cc", "hostapd"]),
     )?;
     let built = source.join("hostapd/hostapd");
-    verify_policy(root, &built, work.path())?;
-    let mut staged = tempfile::NamedTempFile::new_in(&output)?;
-    std::io::copy(&mut fs::File::open(&built)?, &mut staged)?;
-    fs::set_permissions(staged.path(), fs::metadata(&built)?.permissions())?;
-    let hash = oer_tools_os_durable::sha256_bytes(&fs::read(staged.path())?);
-    staged.persist(&binary)?;
+    verify_policy(parent, root, &built, work.path())?;
+    // Written plainly, the provenance last: a binary or a provenance cut
+    // short fails the check above, and the next run builds again.
+    fs::copy(&built, &binary)?;
+    let hash = oer_tools_os_durable::sha256_bytes(&fs::read(&binary)?);
     let record = serde_json::json!({"inputs":inputs,"binary_sha256":hash});
-    let mut staged = tempfile::NamedTempFile::new_in(&output)?;
-    serde_json::to_writer_pretty(&mut staged, &record)?;
-    staged.persist(provenance)?;
+    fs::write(&provenance, serde_json::to_vec_pretty(&record)?)?;
     eprintln!(
         "hostapd built and policy parser verified: {}",
         binary.display()
@@ -126,12 +131,13 @@ pub fn build(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify_policy(root: &Path, binary: &Path, directory: &Path) -> Result<()> {
-    use oer_tools_os_process::CommandExt as _;
+fn verify_policy(parent: Parent, root: &Path, binary: &Path, directory: &Path) -> Result<()> {
     let config = directory.join("parser.conf");
     // An intentional final syntax error prevents all driver initialization.
     fs::write(&config, "noscan=1\nht_coex=1\noer_parser_stop=1\n")?;
-    let output = command(root, binary).arg(&config).supervised_output()?;
+    let output = command(root, binary)
+        .arg(&config)
+        .supervised_output(parent)?;
     let diagnostic = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -146,8 +152,8 @@ fn verify_policy(root: &Path, binary: &Path, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn tool_version(command: &mut std::process::Command) -> Result<String> {
-    let output = process::output(command, Some(std::time::Duration::from_secs(10)))?;
+fn tool_version(parent: Parent, command: &mut Program) -> Result<String> {
+    let output = process::output(parent, command, std::time::Duration::from_secs(10))?;
     if !output.status.success() {
         return Err(format!(
             "hostapd build prerequisite failed: {}",

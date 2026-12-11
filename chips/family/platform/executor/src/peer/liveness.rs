@@ -26,7 +26,7 @@
 
 use core::{
     future::{Future, poll_fn},
-    pin::pin,
+    pin::{Pin, pin},
     task::Poll,
 };
 
@@ -34,8 +34,9 @@ use oer_chips_family_platform_interrupt_table::signal::{
     self, ForeignContext, IrqSignal, SignalExecutor,
 };
 use oer_chips_family_platform_runtime::panic::FaultReason;
-use oer_portable_memory::{InPlace, RequestSlot};
-use oer_portable_time::{Duration, Instant, TimeOverflow, Timer};
+use oer_portable_clock::{TimeOverflow, Timer};
+use oer_portable_memory::RequestSlot;
+use oer_portable_time::{Duration, Instant};
 
 use super::obligation::{Obligations, Scan, Watch};
 use super::{PeerClient, PeerError, PeerServer, PostError};
@@ -209,7 +210,7 @@ pub struct Responder<S: SignalExecutor, C: SignalExecutor> {
 /// `period` and the obligation table of executor `C`'s watched channels;
 /// `None` when the slot or the table was claimed before.
 pub fn pair<S: SignalExecutor, C: SignalExecutor, const N: usize>(
-    slot: &'static RequestSlot<Beat, (), InPlace>,
+    slot: &'static RequestSlot<Beat>,
     request: &'static IrqSignal<S>,
     reply: &'static IrqSignal<C>,
     period: Period,
@@ -265,7 +266,8 @@ impl<S: SignalExecutor, C: SignalExecutor, const N: usize> Supervisor<S, C, N> {
         }
         self.sequence = sequence;
         let obligations = self.obligations;
-        let beat = match watched(obligations, timer, self.client.answer(timer)).await? {
+        let answer = pin!(self.client.answer(timer));
+        let beat = match watched(obligations, timer, answer).await? {
             Ok(beat) => beat,
             Err(PeerError::Expired { deadline }) => {
                 return Err(LivenessError::Overdue(Overdue {
@@ -307,14 +309,15 @@ impl<S: SignalExecutor, C: SignalExecutor, const N: usize> Supervisor<S, C, N> {
             let Some(next) = round.posted.checked_add(self.period.period) else {
                 return LivenessError::Time(TimeOverflow);
             };
-            if let Err(error) = watched(self.obligations, timer, timer.wait_until(next)).await {
+            let wait = pin!(timer.wait_until(next));
+            if let Err(error) = watched(self.obligations, timer, wait).await {
                 return error;
             }
         }
     }
 }
 
-/// Drive `inner` to its end while watching `obligations`: a watched request
+/// Drive `inner`, pinned where its caller made it, to its end while watching `obligations`: a watched request
 /// whose deadline the clock reaches first ends the wait with
 /// [`LivenessError::RequestOverdue`]. The task wakes at the earliest
 /// watched deadline and at every write to a seat, so a newly posted request
@@ -322,9 +325,8 @@ impl<S: SignalExecutor, C: SignalExecutor, const N: usize> Supervisor<S, C, N> {
 async fn watched<C: SignalExecutor, T: Timer, F: Future, const N: usize>(
     obligations: &Obligations<C, N>,
     timer: &T,
-    inner: F,
+    mut inner: Pin<&mut F>,
 ) -> Result<F::Output, LivenessError> {
-    let mut inner = pin!(inner);
     loop {
         // Registered before the scan, so a write after it wakes the task;
         // only once one of `C`'s tasks is proven to poll.

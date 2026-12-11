@@ -287,14 +287,6 @@ pub fn reset_fault<P: oer_chips_family_platform_port::Platform>(
     })
 }
 
-#[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn reset_request<P: oer_chips_family_platform_port::Platform, T>(
-    error: impl Into<oer_portable_memory::RequestError>,
-) -> T {
-    let error = error.into();
-    reset_fault::<P>(FaultReason::RequestUnanswered, error.observations())
-}
-
 fn write_named_fault<E>(
     name: &str,
     observations: [u32; 4],
@@ -566,16 +558,17 @@ mod tests {
         let record = encode_panic(0, false, 0, &details).unwrap();
         let decoded = decode_panic(record.peek().unwrap().decode(Domain::Panic).unwrap()).unwrap();
         assert!(decoded.file().ends_with("/lib.rs"));
-        assert_eq!(decoded.message(), Some(&message[..MESSAGE_BYTES - 1]));
+        assert_eq!(decoded.message(), message.get(..MESSAGE_BYTES - 1));
     }
     #[test]
     fn every_numeric_fault_preserves_exact_words() {
-        for retired in [5, 10, 13, 30] {
-            assert_eq!(FaultReason::from_code(retired), None);
+        let retired = [5, 10, 13, 19, 22, 23, 25, 26, 30, 31, 32, 256, 259, 260];
+        for code in retired {
+            assert_eq!(FaultReason::from_code(code), None);
         }
         for code in (1..=40)
-            .filter(|code| ![5, 10, 13, 30].contains(code))
             .chain(256..=260)
+            .filter(|code| !retired.contains(code))
         {
             let reason = FaultReason::from_code(code).unwrap();
             let words = [u32::MAX, 0x80000000, 17, 42];

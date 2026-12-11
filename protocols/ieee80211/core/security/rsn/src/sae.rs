@@ -19,16 +19,16 @@
 
 use core::ops::{Mul, Neg};
 use hmac::Mac;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::sae::{
-    SAE_ANTI_CLOGGING_TOKEN_LEN, SAE_CONFIRM_LEN, SAE_ELEMENT_LEN, SAE_PRIME_LEN, SaeBodyError,
-    SaeCommitValues, SaeConfirm,
+    SAE_CONFIRM_LEN, SAE_ELEMENT_LEN, SAE_PRIME_LEN, SaeBodyError, SaeCommitValues, SaeConfirm,
 };
-use oer_protocols_ieee80211_wire::security::rsn::RSN_PMKID_LEN;
+use oer_protocols_ieee80211_wire::security::{Pmkid, rsn::RSN_PMKID_LEN};
 use p256::{
     AffinePoint, FieldBytes, FieldElement, ProjectivePoint, Scalar,
     elliptic_curve::{
         Field, PrimeField,
-        bigint::{Encoding, NonZero, U256, U384},
+        bigint::{NonZero, U256, U384},
         group::Group,
         ops::Reduce,
         point::{AffineCoordinates, DecompressPoint},
@@ -37,8 +37,8 @@ use p256::{
 };
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+use crate::Pmk;
 use crate::kdf::kdf_sha256;
-use oer_portable_time::{Duration, Instant};
 
 /// Octets of the KCK and of the PMK of group 19.
 pub const SAE_KEY_LEN: usize = 32;
@@ -173,9 +173,9 @@ fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
 }
 
 /// The larger address first, then the smaller.
-fn max_min(first: [u8; 6], second: [u8; 6]) -> [u8; 12] {
+fn max_min(first: Eui48, second: Eui48) -> [u8; 12] {
     const {
-        if 12 != 2 * core::mem::size_of::<[u8; 6]>() {
+        if 12 != 2 * Eui48::LEN {
             panic!("SAE address context geometry");
         }
     }
@@ -185,7 +185,10 @@ fn max_min(first: [u8; 6], second: [u8; 6]) -> [u8; 12] {
         (second, first)
     };
     let mut addresses = [0; 12];
-    for (target, source) in addresses.iter_mut().zip(high.iter().chain(&low)) {
+    for (target, source) in addresses
+        .iter_mut()
+        .zip(high.octets().iter().chain(low.as_octets()))
+    {
         *target = *source;
     }
     addresses
@@ -220,18 +223,23 @@ impl SaePasswordElement {
     /// iterations. The last bit of the successful seed selects y.
     pub fn hunting_and_pecking(
         password: &[u8],
-        local: [u8; 6],
-        peer: [u8; 6],
+        local: Eui48,
+        peer: Eui48,
     ) -> Result<Self, SaeError> {
         let key = max_min(local, peer);
-        let prime = P256_MODULUS.to_be_bytes();
+        let prime = crate::crypto::octets_of_u256(P256_MODULUS);
         let mut found = Choice::from(0);
         let mut x_bytes = [0_u8; SAE_PRIME_LEN];
         let mut seed_odd = Choice::from(0);
         for counter in 1..=MAXIMUM_PWE_ITERATIONS {
             let mut seed = hmac_sha256(&key, &[password, &[counter]]);
             let mut value = [0_u8; SAE_PRIME_LEN];
-            kdf_sha256(&seed, b"SAE Hunting and Pecking", &prime, &mut value);
+            kdf_sha256(
+                &seed,
+                b"SAE Hunting and Pecking",
+                &prime,
+                core::array::from_mut(&mut value),
+            );
             let candidate = FieldElement::from_bytes(&FieldBytes::from(value));
             let on_curve = candidate.is_some()
                 & candidate
@@ -269,7 +277,8 @@ impl SaePasswordElement {
 
 /// u = value mod p for a 48-octet H2E value.
 fn reduce_wide(value: &[u8; H2E_PWD_VALUE_LEN]) -> CtOption<FieldElement> {
-    let reduced = U384::from_be_bytes(*value).rem(&WIDE_MODULUS).to_be_bytes();
+    let reduced =
+        crate::crypto::octets_of_u384(crate::crypto::u384_of_octets(*value).rem(&WIDE_MODULUS));
     let mut low = [0; SAE_PRIME_LEN];
     for (target, source) in low.iter_mut().rev().zip(reduced.iter().rev()) {
         *target = *source;
@@ -346,10 +355,10 @@ impl SaePasswordToken {
 
     /// PWE = val * PT, val = H(0^32, MAX(addresses) || MIN(addresses))
     /// mod (r - 1) + 1.
-    pub fn password_element(&self, local: [u8; 6], peer: [u8; 6]) -> SaePasswordElement {
+    pub fn password_element(&self, local: Eui48, peer: Eui48) -> SaePasswordElement {
         let hash = hmac_sha256(&[0; 32], &[&max_min(local, peer)]);
 
-        let value = U256::from_be_bytes(hash)
+        let value = crate::crypto::u256_of_octets(hash)
             .rem(&ORDER_MINUS_ONE)
             .wrapping_add(&U256::ONE);
         SaePasswordElement(self.0.mul(<Scalar as Reduce<U256>>::reduce(value)))
@@ -415,142 +424,6 @@ fn element_bytes(element: &AffinePoint) -> Result<[u8; SAE_ELEMENT_LEN], SaeErro
     Option::<[u8; SAE_ELEMENT_LEN]>::from(coordinates).ok_or(SaeError::Crypto)
 }
 
-/// Whether a station's commit values are valid for an access point to
-/// process: a scalar with 1 < scalar < r and an element on the curve, as the
-/// vendor's `sae_parse_commit` requires.
-pub fn valid_peer_commit(values: &SaeCommitValues) -> bool {
-    let Some(scalar) = scalar_from(&values.scalar) else {
-        return false;
-    };
-    !bool::from(scalar.is_zero() | scalar.ct_eq(&Scalar::ONE))
-        && peer_element(&values.element).is_some()
-}
-
-/// Seconds an access point keeps one comeback-token key.
-const COMEBACK_KEY_LIFETIME: Duration = Duration::from_secs(60);
-
-/// The anti-clogging tokens an access point issues and checks.
-///
-/// A token is a big-endian index followed by the tail of
-/// HMAC-SHA256(key, station address || index); a table indexed by the first
-/// octet of HMAC-SHA256(key, station address) holds each station's pending
-/// index, and a checked token invalidates it. The key is redrawn when a token
-/// is issued more than 60 seconds after the last draw. The vendor passes its
-/// index counter by value, so its counter never advances and every newly
-/// pending index is 1.
-///
-/// SOURCE: ESP-IDF `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
-/// `components/wpa_supplicant/src/ap/comeback_token.c`
-/// (`auth_build_token_req`, `check_comeback_token`, `comeback_token_hash`).
-#[derive(Zeroize, ZeroizeOnDrop)]
-pub struct SaeComebackTokens {
-    key: [u8; 32],
-    #[zeroize(skip)]
-    key_drawn: Option<Instant>,
-    pending: [u16; 256],
-}
-
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
-impl SaeComebackTokens {
-    pub const fn new() -> Self {
-        Self {
-            key: [0; 32],
-            key_drawn: None,
-            pending: [0; 256],
-        }
-    }
-
-    /// The token requested from `station`, drawing a fresh key with
-    /// `draw_key` when the current one is missing or older than 60 seconds.
-    pub fn issue(
-        &mut self,
-        station: [u8; 6],
-        now: Instant,
-        draw_key: impl FnOnce() -> [u8; 32],
-    ) -> [u8; SAE_ANTI_CLOGGING_TOKEN_LEN] {
-        let expired = self
-            .key_drawn
-            .is_none_or(|drawn| now.saturating_duration_since(drawn) > COMEBACK_KEY_LIFETIME);
-        if expired {
-            self.key = draw_key();
-            self.key_drawn = Some(now);
-            self.pending = [0; 256];
-        }
-        let (slot, pending) = self.pending_index(station);
-        let pending = u16::conditional_select(&pending, &1, pending.ct_eq(&0));
-        self.set_pending(slot, pending);
-        let index = pending.to_be_bytes();
-        let mut token = hmac_sha256(&self.key, &[&station, &index]);
-        for (target, source) in token.iter_mut().zip(index) {
-            *target = source;
-        }
-        token
-    }
-
-    /// `station`'s pending index, in the slot of the first octet of
-    /// HMAC-SHA256(key, station address).
-    fn pending_index(&self, station: [u8; 6]) -> (u8, u16) {
-        let [first, ..] = hmac_sha256(&self.key, &[&station]);
-        let pending = self
-            .pending
-            .iter()
-            .zip(0_u8..=u8::MAX)
-            .fold(0, |value, (pending, slot)| {
-                u16::conditional_select(&value, pending, slot.ct_eq(&first))
-            });
-        (first, pending)
-    }
-
-    fn set_pending(&mut self, selected: u8, value: u16) {
-        for (pending, slot) in self.pending.iter_mut().zip(0_u8..=u8::MAX) {
-            pending.conditional_assign(&value, slot.ct_eq(&selected));
-        }
-    }
-
-    /// Whether `token` is the one pending for `station`; a valid token is
-    /// consumed.
-    pub fn check(&mut self, station: [u8; 6], token: &[u8]) -> bool {
-        let Some((index_bytes, tail)) = token.split_first_chunk::<2>() else {
-            return false;
-        };
-        if token.len() != SAE_ANTI_CLOGGING_TOKEN_LEN {
-            return false;
-        }
-        let mac = hmac_sha256(&self.key, &[&station, index_bytes]);
-        let [_, _, mac_tail @ ..] = &mac;
-        let (slot, pending) = self.pending_index(station);
-        if pending == 0 || pending.to_be_bytes() != *index_bytes {
-            return false;
-        }
-        if !bool::from(mac_tail.ct_eq(tail)) {
-            return false;
-        }
-        self.set_pending(slot, 0);
-        true
-    }
-}
-
-impl Default for SaeComebackTokens {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 fn peer_element(element: &[u8; SAE_ELEMENT_LEN]) -> Option<AffinePoint> {
     let (x, y) = oer_protocols_ieee80211_wire::sae::element_coordinates(element)?;
     let x = FieldElement::from_bytes(&FieldBytes::from(*x));
@@ -570,11 +443,33 @@ pub struct SaeCommit {
     own: SaeCommitValues,
 }
 
+/// One of the two random numbers of a commit, `rand` or `mask` (IEEE Std
+/// 802.11-2020, 12.4.5.3), owned until the commit takes it: erased on drop.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct SaeCommitSecret([u8; SAE_PRIME_LEN]);
+
+impl SaeCommitSecret {
+    /// A secret of the given octets, drawn by the caller.
+    pub const fn new(octets: [u8; SAE_PRIME_LEN]) -> Self {
+        Self(octets)
+    }
+
+    /// The octets, for a random source to draw into in place.
+    pub const fn octets_mut(&mut self) -> &mut [u8; SAE_PRIME_LEN] {
+        &mut self.0
+    }
+}
+
+/// The key confirmation key of SAE (IEEE Std 802.11-2020, 12.4.5.4): the
+/// key of the Confirm field alone.
+#[derive(Zeroize, ZeroizeOnDrop)]
+struct SaeKck([u8; SAE_KEY_LEN]);
+
 /// The keys an accepted commit exchange derives.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct SaeKeys {
-    kck: [u8; SAE_KEY_LEN],
-    pmk: [u8; SAE_KEY_LEN],
+    kck: SaeKck,
+    pmk: Pmk,
     pmkid: [u8; RSN_PMKID_LEN],
     #[zeroize(skip)]
     own: SaeCommitValues,
@@ -587,10 +482,10 @@ impl SaeCommit {
     /// by the caller; the scalar (rand + mask) mod r must exceed 1.
     pub fn new(
         pwe: &SaePasswordElement,
-        rand: [u8; SAE_PRIME_LEN],
-        mask: [u8; SAE_PRIME_LEN],
+        rand: &SaeCommitSecret,
+        mask: &SaeCommitSecret,
     ) -> Result<Self, SaeError> {
-        let (Some(rand_scalar), Some(mask_scalar)) = (scalar_from(&rand), scalar_from(&mask))
+        let (Some(rand_scalar), Some(mask_scalar)) = (scalar_from(&rand.0), scalar_from(&mask.0))
         else {
             return Err(SaeError::UnsuitableRandom);
         };
@@ -622,14 +517,6 @@ impl SaeCommit {
     /// Process the peer's commit and derive KCK, PMK and PMKID with the
     /// keyseed salt of hunting and pecking or H2E without rejected groups:
     /// zeros.
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     pub fn process(&self, peer: SaeCommitValues) -> Result<SaeKeys, SaeError> {
         let peer_scalar = scalar_from(&peer.scalar).ok_or(SaeError::InvalidScalar)?;
         if bool::from(peer_scalar.is_zero() | peer_scalar.ct_eq(&Scalar::ONE)) {
@@ -660,19 +547,17 @@ impl SaeCommit {
                 panic!("SAE derived key geometry");
             }
         }
-        let mut keys = [0_u8; 64];
+        let mut keys = [[0_u8; SAE_KEY_LEN]; 2];
         kdf_sha256(&keyseed, b"SAE KCK and PMK", &context, &mut keys);
         keyseed.zeroize();
+        let [kck, pmk] = &keys;
         let mut derived = SaeKeys {
-            kck: [0; SAE_KEY_LEN],
-            pmk: [0; SAE_KEY_LEN],
+            kck: SaeKck(*kck),
+            pmk: Pmk::copy_from(pmk),
             pmkid: [0; RSN_PMKID_LEN],
             own: self.own,
             peer,
         };
-        for (target, source) in derived.kck.iter_mut().chain(&mut derived.pmk).zip(&keys) {
-            *target = *source;
-        }
         for (target, source) in derived.pmkid.iter_mut().zip(&context) {
             *target = *source;
         }
@@ -682,14 +567,15 @@ impl SaeCommit {
 }
 
 impl SaeKeys {
-    pub const fn kck(&self) -> &[u8; SAE_KEY_LEN] {
-        &self.kck
+    #[cfg(test)]
+    pub(crate) const fn kck(&self) -> &[u8; SAE_KEY_LEN] {
+        &self.kck.0
     }
-    pub const fn pmk(&self) -> &[u8; SAE_KEY_LEN] {
+    pub const fn pmk(&self) -> &Pmk {
         &self.pmk
     }
-    pub const fn pmkid(&self) -> &[u8; RSN_PMKID_LEN] {
-        &self.pmkid
+    pub const fn pmkid(&self) -> Pmkid {
+        Pmkid::from_octets(self.pmkid)
     }
 
     fn confirm(
@@ -699,9 +585,9 @@ impl SaeKeys {
         second: &SaeCommitValues,
     ) -> [u8; 32] {
         hmac_sha256(
-            &self.kck,
+            &self.kck.0,
             &[
-                &send_confirm.to_le_bytes(),
+                &oer_protocols_ieee80211_wire::sae::SaeField::of(send_confirm).to_bytes(),
                 &first.scalar,
                 &first.element,
                 &second.scalar,
@@ -752,11 +638,5 @@ impl core::fmt::Debug for SaePasswordToken {
 impl core::fmt::Debug for SaeKeys {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.write_str("SaeKeys(<redacted>)")
-    }
-}
-
-impl core::fmt::Debug for SaeComebackTokens {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str("SaeComebackTokens(<redacted>)")
     }
 }

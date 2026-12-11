@@ -1,4 +1,15 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 //! One shared medium with several peers (see the crate's README).
 
@@ -9,13 +20,13 @@ use std::rc::Rc;
 use std::task::{Context, Waker};
 
 use oer_portable_time::Instant;
+use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_port::{EthernetFrameView, FramePort, FrameSource, Unpublished};
+use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
-use oer_protocols_network_wire::ethernet::{EtherType, EthernetHeader};
+use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::Ipv4Header;
 use oer_protocols_network_wire::transport::UdpHeader;
-
-const BROADCAST: [u8; 6] = [0xff; 6];
 
 /// An association: a peer's number and its generation.
 pub type PeerKey = (u8, u16);
@@ -38,8 +49,8 @@ pub type Ticket = usize;
 /// One peer's rate and addresses.
 #[derive(Clone, Copy, Debug)]
 pub struct PeerSpec {
-    pub hardware: [u8; 6],
-    pub address: [u8; 4],
+    pub hardware: Eui48,
+    pub address: Ipv4Address,
     /// The cost of any frame.
     pub overhead_micros: u32,
     /// The cost of each octet.
@@ -79,12 +90,18 @@ impl Spent {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoRoom;
 
+/// Whether the air reports what a peer's frame cost.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Cost {
+    Known,
+    Unknown,
+}
+
 #[derive(Debug)]
 struct Peer {
     spec: PeerSpec,
     generation: u16,
-    asleep: bool,
-    unknown_cost: bool,
+    cost: Cost,
     spent: Spent,
 }
 
@@ -99,8 +116,8 @@ struct Flight {
 
 #[derive(Debug)]
 struct State {
-    local: [u8; 6],
-    address: [u8; 4],
+    local: Eui48,
+    address: Ipv4Address,
     peers: Vec<Peer>,
     broadcast: Spent,
     flows: BTreeMap<u16, Spent>,
@@ -135,7 +152,7 @@ impl State {
         }
     }
 
-    fn peer_of(&self, hardware: [u8; 6]) -> Option<usize> {
+    fn peer_of(&self, hardware: Eui48) -> Option<usize> {
         self.peers
             .iter()
             .position(|peer| peer.spec.hardware == hardware)
@@ -149,8 +166,8 @@ impl State {
             .map(|peer| peer.spec)
             .max_by_key(|spec| spec.micros_per_octet);
         slowest.unwrap_or(PeerSpec {
-            hardware: BROADCAST,
-            address: [0; 4],
+            hardware: Eui48::BROADCAST,
+            address: Ipv4Address::UNSPECIFIED,
             overhead_micros: 1,
             micros_per_octet: 1,
             estimated_per_octet: 1,
@@ -232,7 +249,7 @@ impl State {
         let header = EthernetHeader::parse(frame).ok();
         let destination = header.as_ref().map(|(header, _)| header.destination);
         let peer = destination
-            .filter(|hardware| *hardware != BROADCAST)
+            .filter(|hardware| *hardware != Eui48::BROADCAST)
             .and_then(|hardware| self.peer_of(hardware));
         if let Some((header, payload)) = header
             && header.ether_type == EtherType::ARP
@@ -262,7 +279,7 @@ impl State {
         match flight.peer.and_then(|peer| self.peers.get_mut(peer)) {
             Some(peer) => {
                 peer.spent.add(flight.cost);
-                if peer.unknown_cost {
+                if peer.cost == Cost::Unknown {
                     charged = None;
                 }
             }
@@ -298,7 +315,7 @@ impl Medium {
     /// A medium for a station of `local` and `address`, with `depth` frames at
     /// the port at most.
     #[must_use]
-    pub fn new(local: [u8; 6], address: [u8; 4], depth: usize, peers: &[PeerSpec]) -> Self {
+    pub fn new(local: Eui48, address: Ipv4Address, depth: usize, peers: &[PeerSpec]) -> Self {
         Self(Rc::new(RefCell::new(State {
             local,
             address,
@@ -307,8 +324,7 @@ impl Medium {
                 .map(|spec| Peer {
                     spec: *spec,
                     generation: 0,
-                    asleep: false,
-                    unknown_cost: false,
+                    cost: Cost::Known,
                     spent: Spent::default(),
                 })
                 .collect(),
@@ -369,11 +385,12 @@ impl Medium {
         Some(Instant::from_micros(flight.ends_at))
     }
 
-    /// A peer falls asleep or wakes.
-    pub fn set_asleep(&self, peer: usize, asleep: bool) {
+    /// A peer fell asleep or woke: the medium's version moves, so a
+    /// registration hears it. The model's air does not depend on sleep.
+    pub fn peer_changed(&self, peer: usize) {
         let mut state = self.0.borrow_mut();
-        if let Some(peer) = state.peers.get_mut(peer) {
-            peer.asleep = asleep;
+        if state.peers.get(peer).is_none() {
+            return;
         }
         state.version = state.version.wrapping_add(1);
         state.changed = true;
@@ -402,7 +419,7 @@ impl Medium {
     /// From now on a peer's frames end with no known cost.
     pub fn set_unknown_cost(&self, peer: usize) {
         if let Some(peer) = self.0.borrow_mut().peers.get_mut(peer) {
-            peer.unknown_cost = true;
+            peer.cost = Cost::Unknown;
         }
     }
 
@@ -486,7 +503,7 @@ impl FrameSource for Medium {
                 EthernetFrameView {
                     destination: header.destination,
                     source: header.source,
-                    ether_type: header.ether_type.value(),
+                    ether_type: header.ether_type,
                     payload,
                 },
                 Holding::Copied(CopyReason::Format),
@@ -531,7 +548,12 @@ mod reviewer_ticket_width {
     #[test]
     fn distinct_valid_buffer_places_have_distinct_tickets() {
         let last = usize::from(u16::MAX);
-        let medium = Medium::new([2, 0, 0, 0, 0, 1], [192, 0, 2, 1], last + 2, &[]);
+        let medium = Medium::new(
+            Eui48::new([2, 0, 0, 0, 0, 1]),
+            Ipv4Address::new([192, 0, 2, 1]),
+            last + 2,
+            &[],
+        );
         let mut state = medium.0.borrow_mut();
         let frame = [0_u8; 14];
         let a = state.fly(last, &frame);

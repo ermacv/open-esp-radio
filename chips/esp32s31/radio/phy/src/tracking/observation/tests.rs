@@ -2,7 +2,8 @@ use super::*;
 
 #[test]
 fn poll_stamp_includes_the_completed_body_and_preserves_the_ready_endpoint() {
-    use oer_portable_time::{Clock, Duration};
+    use oer_portable_clock::Clock;
+    use oer_portable_time::Duration;
     let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
     let started = clock.now();
     clock.advance(Duration::from_micros(10)).expect("time fits");
@@ -51,29 +52,6 @@ fn coarse_rx_observation_contains_only_phase_boundaries() {
 }
 
 #[test]
-fn calibration_names_remain_correlated_with_the_poll_and_atom_they_measure() {
-    let mut execution = RxGainExecution::default();
-    let mut timing = EngineTiming::default();
-    for (action, poll, atom) in [(0x95, 48, 40), (24, 44, 41), (21, 48, 39)] {
-        let mut sample = EngineTiming::default();
-        sample.maximum_micros = poll;
-        sample.maximum_ready_micros = atom;
-        timing.merge(&sample);
-        execution.observe_engine(&timing, action);
-    }
-    assert_eq!(execution.maximum_engine_micros, [48, 41]);
-    assert_eq!(execution.maximum_engine_actions, [0x95, 24]);
-    assert_eq!(
-        calibration::name(false, execution.maximum_engine_actions[0]).as_str(),
-        "DcIq.Configure"
-    );
-    assert_eq!(
-        calibration::name(false, execution.maximum_engine_actions[1]).as_str(),
-        "DcIq.AwaitReadinessEdge"
-    );
-}
-
-#[test]
 fn action_statistics_merge_preserves_counters_and_marks_overflow() {
     let mut total = EngineTiming::default();
     let action = EngineTiming {
@@ -106,42 +84,12 @@ fn action_statistics_merge_preserves_counters_and_marks_overflow() {
 }
 
 #[test]
-fn rx_execution_summary_is_single_and_scoped_to_the_active_child() {
-    let execution = RxGainExecution {
-        maximum_parts_micros: [0; 3],
-        maximum_parts_actions: [0; 3],
-        maximum_engine_micros: [0; 2],
-        maximum_engine_actions: [0; 2],
-        i2c_poll_micros: [[0; 2]; 2],
-        i2c_samples: [0; 2],
-        quality: None,
-        minimum_searches: 121,
-        minimum_operations: 191,
-        outer_operations: 58,
-        settle_1us: 700,
-        settle_2us: 1,
-        settle_10us: 121,
-    };
-    let mut outside = Recorder::default();
-    outside.observe_rx_gain_execution(execution);
-    assert!(outside.report().invalid);
-
-    let mut recorder = Recorder::default();
-    recorder.observe(Operation::RxGain, Event::Started, 1);
-    recorder.observe_rx_gain_execution(execution);
-    recorder.observe(Operation::RxGain, Event::Completed, 2);
-    assert_eq!(recorder.report().rx_gain_execution, Some(execution));
-    assert!(!recorder.report().invalid);
-    recorder.observe_rx_gain_execution(execution);
-    assert!(recorder.report().invalid);
-}
-
-#[test]
 fn temperature_outcome_is_single_and_scoped_to_the_active_child() {
     let outcome = crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 61,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
     let mut outside = Recorder::default();
     outside.observe_temperature(outcome);
@@ -540,29 +488,10 @@ fn a_release_without_a_set_invalidates_the_report() {
 }
 
 #[test]
-fn preparation_trace_reports_truncation_without_losing_the_failure() {
-    use oer_portable_time::Clock;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
-    let mut trace = ReadinessTrace::default();
-    trace.command_started(clock.now());
-    for index in 0..21 {
-        clock
-            .advance(oer_portable_time::Duration::from_micros(1))
-            .expect("time fits");
-        trace.checked(clock.now(), index == 0, true, None);
-    }
-    trace.checked(clock.now(), false, false, Some((0, 19)));
-    assert_eq!(trace.not_ready_samples().len(), 16);
-    assert!(!trace.complete());
-    assert_eq!(trace.failure_busy, Some(0));
-    assert_eq!(trace.failure_elapsed_micros, 21);
-    assert_eq!(trace.failure_lateness_micros, 19);
-}
-
-#[test]
 fn rfpll_command_maxima_keep_the_breakdown_of_the_same_poll() {
     use super::{RfpllCommand, RfpllCommandSample, RfpllEngineTrace};
-    use oer_portable_time::{Clock, Duration};
+    use oer_portable_clock::Clock;
+    use oer_portable_time::Duration;
     use oer_portable_time_virtual::VirtualClock;
     let clock = VirtualClock::<1>::new();
     let mut trace = RfpllEngineTrace::default();

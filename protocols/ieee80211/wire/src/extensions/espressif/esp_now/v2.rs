@@ -44,29 +44,31 @@ const MIN_ACTION_LEN: usize = ESP_NOW_V2_ACTION_PREFIX_LEN + VENDOR_ELEMENT_ENCO
 
 /// Borrowed v2 payload validated against the public 1470-byte limit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(transparent)]
-pub struct EspNowV2Payload<'payload>(&'payload [u8]);
+pub struct EspNowV2Payload<'payload> {
+    bytes: &'payload [u8],
+    length: oer_portable_wire::PrefixLength<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
+}
 
 impl<'payload> EspNowV2Payload<'payload> {
     pub const fn new(bytes: &'payload [u8]) -> Result<Self, EspNowV2WireError> {
-        if bytes.len() > ESP_NOW_V2_MAX_PAYLOAD_LEN {
-            return Err(EspNowV2WireError::PayloadTooLong {
+        match oer_portable_wire::PrefixLength::new(bytes.len()) {
+            Some(length) => Ok(Self { bytes, length }),
+            None => Err(EspNowV2WireError::PayloadTooLong {
                 length: bytes.len(),
-            });
+            }),
         }
-        Ok(Self(bytes))
     }
 
     pub const fn bytes(self) -> &'payload [u8] {
-        self.0
+        self.bytes
     }
 
     pub const fn len(self) -> usize {
-        self.0.len()
+        self.length.get()
     }
 
     pub const fn is_empty(self) -> bool {
-        self.0.is_empty()
+        self.length.get() == 0
     }
 }
 
@@ -109,14 +111,6 @@ pub struct EspNowV2Elements<'payload> {
 impl<'payload> Iterator for EspNowV2Elements<'payload> {
     type Item = EspNowV2Element<'payload>;
 
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     fn next(&mut self) -> Option<Self::Item> {
         if self.remaining_elements == 0 {
             return None;
@@ -194,7 +188,7 @@ const _: () = {
 pub struct EspNowV2Action<'payload> {
     random_value: EspNowRandomValue,
     content: EspNowV2ActionContent<'payload>,
-    payload_length: usize,
+    payload_length: oer_portable_wire::PrefixLength<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
     element_count: usize,
     encoded_length: u16,
     frame_length: u16,
@@ -234,7 +228,7 @@ impl<'payload> EspNowV2Action<'payload> {
         Ok(Self {
             random_value,
             content: EspNowV2ActionContent::Contiguous(payload),
-            payload_length: payload.len(),
+            payload_length: payload.length,
             element_count,
             encoded_length: encoded_length as u16,
             frame_length: frame_length as u16,
@@ -246,11 +240,18 @@ impl<'payload> EspNowV2Action<'payload> {
     }
 
     pub const fn payload_len(self) -> usize {
+        self.payload_length.get()
+    }
+
+    /// The payload's length, admitted within the 1470-octet maximum.
+    pub const fn payload_length(
+        self,
+    ) -> oer_portable_wire::PrefixLength<ESP_NOW_V2_MAX_PAYLOAD_LEN> {
         self.payload_length
     }
 
     pub const fn is_empty(self) -> bool {
-        self.payload_length == 0
+        self.payload_length.get() == 0
     }
 
     pub const fn element_count(self) -> usize {
@@ -279,19 +280,13 @@ impl<'payload> EspNowV2Action<'payload> {
     /// Reassemble into caller storage after checking capacity up front.
     ///
     /// On a capacity failure `output` is left unchanged.
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     pub fn copy_payload(self, output: &mut [u8]) -> Result<usize, EspNowV2WireError> {
         let too_small = EspNowV2WireError::OutputTooSmall {
-            required: self.payload_length,
+            required: self.payload_length.get(),
         };
-        let mut rest = output.get_mut(..self.payload_length).ok_or(too_small)?;
+        let mut rest = output
+            .get_mut(..self.payload_length.get())
+            .ok_or(too_small)?;
         let mut copied = 0_usize;
         for element in self.elements() {
             let (target, tail) = core::mem::take(&mut rest)
@@ -358,14 +353,6 @@ impl<'payload> EspNowV2Action<'payload> {
 
     /// Parse one complete v2 Action body and validate every element before
     /// returning an iterator over any application bytes.
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     pub fn parse(input: &'payload [u8]) -> Result<Self, EspNowV2WireError> {
         if input.len() > ESP_NOW_V2_MAX_ACTION_LEN {
             return Err(EspNowV2WireError::ActionBodyTooLong {
@@ -394,7 +381,7 @@ impl<'payload> EspNowV2Action<'payload> {
 
         let mut rest = elements;
         let mut element_count = 0_usize;
-        let mut payload_length = 0_usize;
+        let mut payload_length = oer_portable_wire::PrefixLength::ZERO;
         while !rest.is_empty() {
             if element_count == ESP_NOW_V2_MAX_ELEMENT_COUNT {
                 return Err(EspNowV2WireError::TooManyElements {
@@ -478,14 +465,12 @@ impl<'payload> EspNowV2Action<'payload> {
                 });
             }
 
-            payload_length = payload_length
+            let total = payload_length
+                .get()
                 .checked_add(payload.len())
                 .ok_or(EspNowV2WireError::PayloadTooLong { length: usize::MAX })?;
-            if payload_length > ESP_NOW_V2_MAX_PAYLOAD_LEN {
-                return Err(EspNowV2WireError::PayloadTooLong {
-                    length: payload_length,
-                });
-            }
+            payload_length = oer_portable_wire::PrefixLength::new(total)
+                .ok_or(EspNowV2WireError::PayloadTooLong { length: total })?;
             element_count = element_count
                 .checked_add(1)
                 .ok_or(EspNowV2WireError::PayloadTooLong { length: usize::MAX })?;
@@ -500,13 +485,13 @@ impl<'payload> EspNowV2Action<'payload> {
             encoded_length: (ESP_NOW_V2_ACTION_PREFIX_LEN
                 .checked_add(elements.len())
                 .ok_or(EspNowV2WireError::PayloadTooLong {
-                    length: payload_length,
+                    length: payload_length.get(),
                 })?) as u16,
             frame_length: (ESP_NOW_V2_ACTION_PREFIX_LEN
                 .checked_add(elements.len())
                 .and_then(|length| ESP_NOW_MANAGEMENT_HEADER_LEN.checked_add(length))
                 .ok_or(EspNowV2WireError::PayloadTooLong {
-                    length: payload_length,
+                    length: payload_length.get(),
                 })?) as u16,
         })
     }
@@ -589,32 +574,22 @@ impl<'payload> EspNowV2Frame<'payload> {
             .split_first_chunk_mut::<ESP_NOW_MANAGEMENT_HEADER_LEN>()
             .ok_or(EspNowV2WireError::OutputTooSmall { required })?;
         header.fill(0);
-        let frame_control = FrameControlFields::from_raw(ACTION_FRAME_CONTROL)
-            .with_retry(self.retry)
-            .raw();
+        let frame_control = ACTION_FRAME_CONTROL.with_retry(self.retry);
         let mut writer = oer_portable_wire::Writer::new(header);
         let too_small = |_| EspNowV2WireError::OutputTooSmall { required };
-        writer.u16_le(frame_control).map_err(too_small)?;
+        writer.write(&frame_control.to_bytes()).map_err(too_small)?;
         writer.u16_le(0).map_err(too_small)?;
         writer.write(&self.destination.bytes()).map_err(too_small)?;
         writer.write(&self.source.bytes()).map_err(too_small)?;
         writer.write(&BROADCAST_ADDRESS).map_err(too_small)?;
         writer
-            .u16_le(self.sequence_number.sequence_control())
+            .write(&self.sequence_number.sequence_control().to_bytes())
             .map_err(too_small)?;
         self.action.encode(body)?;
         Ok(required)
     }
 
     /// Parse one complete unprotected, MAC-unfragmented v2 Action MPDU.
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     pub fn parse(input: &'payload [u8]) -> Result<Self, EspNowV2WireError> {
         let mut reader = oer_portable_wire::Reader::new(input);
         let header = reader
@@ -623,18 +598,17 @@ impl<'payload> EspNowV2Frame<'payload> {
                 minimum: ESP_NOW_MANAGEMENT_HEADER_LEN,
             })?;
         let action = reader.remaining();
-        let frame_control = u16::from_le_bytes([header[0], header[1]]);
-        if FrameControlFields::from_raw(frame_control).version() != 0
-            || FrameControlFields::from_raw(frame_control).type_and_subtype()
-                != FrameControlFields::from_raw(ACTION_FRAME_CONTROL).type_and_subtype()
-            || FrameControlFields::from_raw(frame_control).ds() != 0
-            || (FrameControlFields::from_raw(frame_control).power_management()
-                || FrameControlFields::from_raw(frame_control).more_data()
-                || FrameControlFields::from_raw(frame_control).order())
+        let frame_control = FrameControlFields::from_bytes([header[0], header[1]]);
+        if frame_control.version() != 0
+            || frame_control.type_and_subtype() != ACTION_FRAME_CONTROL.type_and_subtype()
+            || frame_control.ds() != 0
+            || (frame_control.power_management()
+                || frame_control.more_data()
+                || frame_control.order())
         {
             return Err(EspNowV2WireError::UnsupportedFrameControl(frame_control));
         }
-        if FrameControlFields::from_raw(frame_control).protected() {
+        if frame_control.protected() {
             return Err(EspNowV2WireError::ProtectedFrameUnsupported);
         }
 
@@ -649,15 +623,11 @@ impl<'payload> EspNowV2Frame<'payload> {
         if header[16..22] != BROADCAST_ADDRESS {
             return Err(EspNowV2WireError::InvalidBssid);
         }
-        let sequence_control = u16::from_le_bytes([header[22], header[23]]);
-        if FrameControlFields::from_raw(frame_control).more_fragments()
-            || crate::sequence::SequenceControl::from_bytes((sequence_control).to_le_bytes())
-                .fragment()
-                != 0
-        {
+        let sequence_control =
+            crate::sequence::SequenceControl::from_bytes([header[22], header[23]]);
+        if frame_control.more_fragments() || sequence_control.fragment() != 0 {
             return Err(EspNowV2WireError::FragmentedFrame(
-                crate::sequence::SequenceControl::from_bytes((sequence_control).to_le_bytes())
-                    .fragment(),
+                sequence_control.fragment(),
             ));
         }
         let action = EspNowV2Action::parse(action)?;
@@ -665,7 +635,7 @@ impl<'payload> EspNowV2Frame<'payload> {
             destination,
             source,
             sequence_number: SequenceNumber::from_sequence_control(sequence_control),
-            retry: FrameControlFields::from_raw(frame_control).retry(),
+            retry: frame_control.retry(),
             action,
         })
     }
@@ -694,7 +664,7 @@ pub enum EspNowV2WireError {
     InvalidDestination(EspNowAddressError),
     InvalidSource(EspNowAddressError),
     InvalidBssid,
-    UnsupportedFrameControl(u16),
+    UnsupportedFrameControl(FrameControlFields),
     ProtectedFrameUnsupported,
     FragmentedFrame(u8),
     UnsupportedActionCategory(u8),
@@ -771,7 +741,8 @@ impl fmt::Display for EspNowV2WireError {
             Self::InvalidBssid => formatter.write_str("ESP-NOW v2 BSSID is not broadcast"),
             Self::UnsupportedFrameControl(frame_control) => write!(
                 formatter,
-                "unsupported ESP-NOW v2 frame-control value {frame_control:#06x}"
+                "unsupported ESP-NOW v2 frame-control value {:02x?}",
+                frame_control.to_bytes()
             ),
             Self::ProtectedFrameUnsupported => {
                 formatter.write_str("protected ESP-NOW frames are outside the v2 plaintext profile")

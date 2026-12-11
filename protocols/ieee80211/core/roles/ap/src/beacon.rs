@@ -14,16 +14,15 @@
 //! due at the next TBTT; the access point's owner moves the port and the
 //! template is written again for the new channel ([`ApBeacon::rewrite`]).
 
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::beacon::{
     BeaconTemplateError, dtim, insert_after_tim, remove_elements, write_channel_switch_count,
 };
-use oer_protocols_ieee80211_wire::channel_switch::{
-    CHANNEL_SWITCH_ELEMENT_ID, ChannelSwitch, EXTENDED_CHANNEL_SWITCH_ELEMENT_ID,
-    SECONDARY_CHANNEL_OFFSET_ELEMENT_ID,
-};
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitch;
+use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::frame::write_sequence_control;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_ieee80211_wire::tsf::time_units_micros;
+use oer_protocols_ieee80211_wire::tsf::{TimeUnits, TsfInstant};
 
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::{
@@ -131,7 +130,7 @@ impl<'storage> ApBeacon<'storage> {
         access_point: [u8; 6],
         ssid: &Ssid,
         channel: Channel,
-        beacon_interval_tu: u16,
+        beacon_interval: TimeUnits,
         dtim_period: u8,
         management_sequence: SequenceNumber,
         security: ApSecurityPolicy,
@@ -139,10 +138,10 @@ impl<'storage> ApBeacon<'storage> {
         let written = write_ht_beacon(
             advertisement,
             storage,
-            access_point,
+            Eui48::new(access_point),
             ssid,
             channel,
-            beacon_interval_tu,
+            beacon_interval,
             dtim_period,
             management_sequence,
             security.advertisement(),
@@ -155,7 +154,7 @@ impl<'storage> ApBeacon<'storage> {
         Ok(Self {
             storage,
             len,
-            interval: Duration::from_micros(time_units_micros(beacon_interval_tu)),
+            interval: beacon_interval.span::<oer_portable_time::Monotonic>(),
             next_publication: None,
             channel_switch: None,
         })
@@ -174,7 +173,7 @@ impl<'storage> ApBeacon<'storage> {
         access_point: [u8; 6],
         ssid: &Ssid,
         channel: Channel,
-        beacon_interval_tu: u16,
+        beacon_interval: TimeUnits,
         dtim_period: u8,
         management_sequence: SequenceNumber,
         security: ApSecurityPolicy,
@@ -182,16 +181,16 @@ impl<'storage> ApBeacon<'storage> {
         self.len = write_ht_beacon(
             advertisement,
             self.storage,
-            access_point,
+            Eui48::new(access_point),
             ssid,
             channel,
-            beacon_interval_tu,
+            beacon_interval,
             dtim_period,
             management_sequence,
             security.advertisement(),
             ApBssProtection::default(),
         )?;
-        self.interval = Duration::from_micros(time_units_micros(beacon_interval_tu));
+        self.interval = beacon_interval.span::<oer_portable_time::Monotonic>();
         self.channel_switch = None;
         Ok(())
     }
@@ -235,9 +234,9 @@ impl<'storage> ApBeacon<'storage> {
             self.storage,
             self.len,
             &[
-                CHANNEL_SWITCH_ELEMENT_ID,
-                EXTENDED_CHANNEL_SWITCH_ELEMENT_ID,
-                SECONDARY_CHANNEL_OFFSET_ELEMENT_ID,
+                ElementId::CHANNEL_SWITCH_ANNOUNCEMENT,
+                ElementId::EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT,
+                ElementId::SECONDARY_CHANNEL_OFFSET,
             ],
         )
         .map_err(template_error)?;
@@ -253,7 +252,7 @@ impl<'storage> ApBeacon<'storage> {
     pub const fn from_initialized(
         storage: &'storage mut [u8; AP_BEACON_CAPACITY],
         len: usize,
-        beacon_interval_tu: u16,
+        beacon_interval: TimeUnits,
     ) -> Result<Self, ApBeaconLengthError> {
         if len > AP_BEACON_CAPACITY {
             return Err(ApBeaconLengthError {
@@ -264,7 +263,7 @@ impl<'storage> ApBeacon<'storage> {
         Ok(Self {
             storage,
             len,
-            interval: Duration::from_micros(time_units_micros(beacon_interval_tu)),
+            interval: beacon_interval.span::<oer_portable_time::Monotonic>(),
             next_publication: None,
             channel_switch: None,
         })
@@ -294,8 +293,14 @@ impl<'storage> ApBeacon<'storage> {
         }
         stamp(
             self.storage.get_mut(..self.len)?,
-            now.as_micros(),
-            buffered_group_frames != 0,
+            // The access point's TSF counts its epoch's microseconds on the
+            // image's monotonic clock: the same microseconds.
+            TsfInstant::from_micros(now.as_micros()),
+            if buffered_group_frames == 0 {
+                oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic::Clear
+            } else {
+                oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic::Buffered
+            },
         )?;
         write_sequence_control(self.storage, management_sequence.sequence_control())?;
         self.len = write_tim_partial_virtual_bitmap(self.storage, self.len, unicast_tim_bitmap)?;

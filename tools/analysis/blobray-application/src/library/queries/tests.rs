@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 use super::*;
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
@@ -25,7 +24,12 @@ fn object(instruction: u32, size: u64) -> Executable {
 #[test]
 fn operation_work_failure_returns_no_resource_marked_report() {
     let memory = WorkingMemory::new(64 << 20).expect("working memory");
-    let mut control = crate::in_process::Limits::new(0, std::time::Duration::from_secs(60));
+    // Virtual time stands still: its deadline never passes.
+    let mut control = crate::in_process::Limits::new(
+        0,
+        oer_portable_time_virtual::VirtualClock::<1>::new(),
+        oer_portable_time_virtual::START,
+    );
     let mut emitted = 0;
     let error = register_accesses(
         &[object(0x0000_8067, 4)],
@@ -62,26 +66,69 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
         };
         let mut blocks = [0; 3];
         let field = field_accesses(
-            &inputs, assumptions, 148, Some(1), &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory, &mut || Ok(()), &mut |result, _| {
-                if matches!(result, FunctionResult::Blocked { error, .. } if error.code == ErrorCode::NeedsExtent) { blocks[0] += 1; }
+            &inputs,
+            assumptions,
+            148,
+            Some(1),
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+            &mut |result, _| {
+                if matches!(
+                    result,
+                    FunctionResult::Blocked {
+                        reason: FunctionBlock::UnknownExtent,
+                        ..
+                    }
+                ) {
+                    blocks[0] += 1;
+                }
                 Ok(())
             },
-        ).unwrap();
+        )
+        .unwrap();
         let arguments = call_arguments(
-            &inputs, assumptions, &symbols, &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory, &mut || Ok(()), &mut |result, _| {
-                if matches!(result, FunctionResult::Blocked { error, .. } if error.code == ErrorCode::NeedsExtent) { blocks[1] += 1; }
+            &inputs,
+            assumptions,
+            &symbols,
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+            &mut |result, _| {
+                if matches!(
+                    result,
+                    FunctionResult::Blocked {
+                        reason: FunctionBlock::UnknownExtent,
+                        ..
+                    }
+                ) {
+                    blocks[1] += 1;
+                }
                 Ok(())
             },
-        ).unwrap();
+        )
+        .unwrap();
         let references = callers(
-            &inputs, assumptions, &symbols, &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory, &mut || Ok(()), &mut |result, _| {
-                if matches!(result, CallerResult::Function(FunctionResult::Blocked { error, .. }) if error.code == ErrorCode::NeedsExtent) { blocks[2] += 1; }
+            &inputs,
+            assumptions,
+            &symbols,
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+            &mut |result, _| {
+                if matches!(
+                    result,
+                    CallerResult::Function(FunctionResult::Blocked {
+                        reason: FunctionBlock::UnknownExtent,
+                        ..
+                    })
+                ) {
+                    blocks[2] += 1;
+                }
                 Ok(())
             },
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(field.analysis, arguments);
         assert_eq!(arguments, references.analysis);
         assert_eq!(

@@ -2,13 +2,14 @@
 
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::ccmp::CCMP_PACKET_NUMBER_MAX;
+use oer_protocols_ieee80211_wire::qos::Tid;
 
 use core::num::NonZeroU8;
 
 use crate::packet_number::{PacketNumberCandidate, PacketNumberFrontier, advance};
 
 use oer_protocols_ieee80211_wire::ccmp::{
-    CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId,
+    CcmpHeader, CcmpKeyId, CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId,
 };
 
 mod replay;
@@ -65,35 +66,34 @@ impl<K> InstalledCcmpTxKey<K> {
     pub const fn key(&self) -> &K {
         &self.key
     }
+    /// The key's packet numbers, to read: the last handed out, the step,
+    /// whether one more is available.
     pub const fn packet_numbers(&self) -> &CcmpTxPacketNumber {
         &self.packet_numbers
+    }
+
+    /// Hand out the packet number of the next MPDU this key protects: the
+    /// one door that spends a number.
+    ///
+    /// # Errors
+    ///
+    /// The key's numbers are spent; nothing was handed out.
+    pub fn allocate(&mut self) -> Result<CcmpPacketNumber, CcmpTxPacketNumberError> {
+        self.packet_numbers.allocate()
     }
     pub fn into_key(self) -> K {
         self.key
     }
 
-    /// Whether [`Self::number`] numbers one more MPDU: nothing is drawn.
+    /// Whether one more MPDU can be numbered: nothing is drawn.
     pub fn can_number(&self) -> bool {
         self.packet_numbers.available()
-    }
-
-    /// Number one protected MPDU: the key and its next CCMP packet number,
-    /// or `None` once its packet numbers are exhausted. A retransmission
-    /// keeps the number of its first transmission and does not call this.
-    pub fn number(&self) -> Option<oer_protocols_ieee80211_contracts_port::NumberedKey<&K>> {
-        let packet_number = self.packet_numbers.allocate().ok()?;
-        Some(oer_protocols_ieee80211_contracts_port::NumberedKey {
-            key: &self.key,
-            packet_number,
-        })
     }
 }
 
 /// Key material whose only owner is software: installing it means moving it
 /// into that owner, as the ESP-NOW peer table owns its peers' local master
-/// keys. A lower-MAC port key is not one; it pairs with its packet numbers
-/// only through the [`PendingCcmpTxKey`] its installation command was
-/// issued with ([`PendingCcmpTxKey::issued`]).
+/// keys.
 pub trait SoftwareCcmpKey {}
 
 impl<K: SoftwareCcmpKey> InstalledCcmpTxKey<K> {
@@ -113,105 +113,6 @@ impl<K: SoftwareCcmpKey> InstalledCcmpTxKey<K> {
     }
 }
 
-/// A pairwise installation the port accepted, until its terminal returns
-/// the installed key: the step of its numbering and the identity `I` of
-/// the installation, which only that installation's key carries.
-#[derive(Debug, Eq, PartialEq)]
-#[must_use = "only the accepted installation's token numbers its key"]
-pub struct PendingCcmpTxKey<I> {
-    step: CcmpPacketNumberStep,
-    installation: I,
-}
-
-/// A key that is not the installation's: the token and the key, both
-/// returned unchanged.
-#[derive(Debug, Eq, PartialEq)]
-pub struct ForeignCcmpTxKey<I, K> {
-    pub pending: PendingCcmpTxKey<I>,
-    pub key: K,
-}
-
-impl<I> PendingCcmpTxKey<I> {
-    /// The pending key of the installation `installation` that the port's
-    /// command issuer
-    /// ([`PortCommands::install_pairwise`](oer_protocols_ieee80211_contracts_port::PortCommands::install_pairwise))
-    /// minted with its command, numbering its MPDUs by `step`.
-    pub const fn issued(installation: I, step: CcmpPacketNumberStep) -> Self {
-        Self { step, installation }
-    }
-}
-
-impl<I: PartialEq> PendingCcmpTxKey<I> {
-    /// Whether `key` is this installation's pairwise key, as
-    /// [`Self::installed`] checks it, read by borrow: nothing is spent.
-    pub fn names_pairwise<
-        'id,
-        Keys: oer_protocols_ieee80211_contracts_port::KeyTypes<'id, Identity = I>,
-    >(
-        &self,
-        key: &Keys::PairwiseKey,
-    ) -> bool {
-        Keys::pairwise_identity(key) == self.installation
-    }
-
-    /// Whether `key` is the group key of this installation's slot, as
-    /// [`Self::installed_group`] checks it, read by borrow: nothing is
-    /// spent.
-    pub fn names_group<
-        'id,
-        Keys: oer_protocols_ieee80211_contracts_port::KeyTypes<'id, GroupSlotIdentity = I>,
-    >(
-        &self,
-        key: &Keys::GroupKey,
-    ) -> bool {
-        Keys::group_slot_identity(key) == self.installation
-    }
-
-    /// Pair the key the installation terminal returned with its new PN
-    /// allocator; the token is spent. A key of another installation, which
-    /// may already own a numbering, is refused with both owners.
-    pub fn installed<
-        'id,
-        Keys: oer_protocols_ieee80211_contracts_port::KeyTypes<'id, Identity = I>,
-    >(
-        self,
-        key: Keys::PairwiseKey,
-    ) -> Result<InstalledCcmpTxKey<Keys::PairwiseKey>, ForeignCcmpTxKey<I, Keys::PairwiseKey>> {
-        if Keys::pairwise_identity(&key) != self.installation {
-            return Err(ForeignCcmpTxKey { pending: self, key });
-        }
-        Ok(InstalledCcmpTxKey {
-            key,
-            packet_numbers: CcmpTxPacketNumber::new(self.step),
-        })
-    }
-}
-
-impl<I: PartialEq> PendingCcmpTxKey<I> {
-    /// Pair the group key an installation terminal returned with its new PN
-    /// allocator, under the owner `wrap` makes of it; the token is spent.
-    /// The token names the vacant group slot the installation took
-    /// ([`KeyTypes::vacant_group_slot_identity`](oer_protocols_ieee80211_contracts_port::KeyTypes::vacant_group_slot_identity)):
-    /// a key of another slot is refused with both owners.
-    pub fn installed_group<
-        'id,
-        Keys: oer_protocols_ieee80211_contracts_port::KeyTypes<'id, GroupSlotIdentity = I>,
-        K,
-    >(
-        self,
-        key: Keys::GroupKey,
-        wrap: impl FnOnce(Keys::GroupKey) -> K,
-    ) -> Result<InstalledCcmpTxKey<K>, ForeignCcmpTxKey<I, Keys::GroupKey>> {
-        if Keys::group_slot_identity(&key) != self.installation {
-            return Err(ForeignCcmpTxKey { pending: self, key });
-        }
-        Ok(InstalledCcmpTxKey {
-            key: wrap(key),
-            packet_numbers: CcmpTxPacketNumber::new(self.step),
-        })
-    }
-}
-
 /// The unique allocator of one installed key's transmit packet numbers.
 ///
 /// A new key has emitted no PN; its first MPDU carries `step`. Each call
@@ -221,14 +122,14 @@ impl<I: PartialEq> PendingCcmpTxKey<I> {
 /// without wrapping or changing state.
 #[derive(Debug, Eq, PartialEq)]
 pub struct CcmpTxPacketNumber {
-    last: core::cell::Cell<CcmpPacketNumber>,
+    last: CcmpPacketNumber,
     step: CcmpPacketNumberStep,
 }
 
 impl CcmpTxPacketNumber {
     const fn new(step: CcmpPacketNumberStep) -> Self {
         Self {
-            last: core::cell::Cell::new(CcmpPacketNumber::ZERO),
+            last: CcmpPacketNumber::ZERO,
             step,
         }
     }
@@ -238,15 +139,12 @@ impl CcmpTxPacketNumber {
     /// change continues from its last PN this way.
     #[cfg(test)]
     const fn continuing_after(step: CcmpPacketNumberStep, last: CcmpPacketNumber) -> Self {
-        Self {
-            last: core::cell::Cell::new(last),
-            step,
-        }
+        Self { last, step }
     }
 
     /// The last PN handed out; zero before the first.
-    pub fn last(&self) -> CcmpPacketNumber {
-        self.last.get()
+    pub const fn last(&self) -> CcmpPacketNumber {
+        self.last
     }
 
     pub const fn step(&self) -> CcmpPacketNumberStep {
@@ -257,75 +155,40 @@ impl CcmpTxPacketNumber {
     /// drawn, so a caller checks it before it changes anything else of the
     /// MPDU it numbers.
     pub fn available(&self) -> bool {
-        advance(self.last.get(), u64::from(self.step.get())).is_ok()
+        advance(self.last, u64::from(self.step.get())).is_ok()
     }
 
     /// Allocate the PN of the next MPDU.
-    pub fn allocate(&self) -> Result<CcmpPacketNumber, CcmpTxPacketNumberError> {
-        let next = advance(self.last.get(), u64::from(self.step.get()))
+    fn allocate(&mut self) -> Result<CcmpPacketNumber, CcmpTxPacketNumberError> {
+        let next = advance(self.last, u64::from(self.step.get()))
             .map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
-        self.last.set(next);
+        self.last = next;
         Ok(next)
-    }
-
-    /// Reserve all fresh MPDU numbers of a batch before handing it to a backend.
-    /// On exhaustion no number is consumed, including when only a prefix fits.
-    pub fn allocate_batch<const N: usize>(
-        &self,
-    ) -> Result<[CcmpPacketNumber; N], CcmpTxPacketNumberError> {
-        let count = u64::try_from(N).map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
-        let distance = count
-            .checked_mul(u64::from(self.step.get()))
-            .ok_or(CcmpTxPacketNumberError::Exhausted)?;
-        let final_number =
-            advance(self.last.get(), distance).map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
-        let mut numbers = [CcmpPacketNumber::ZERO; N];
-        let mut current = self.last.get();
-        for number in &mut numbers {
-            current = advance(current, u64::from(self.step.get()))
-                .map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
-            *number = current;
-        }
-        self.last.set(final_number);
-        Ok(numbers)
-    }
-
-    /// Allocate the PN of the next MPDU and encode its CCMP header.
-    pub fn next_header(
-        &self,
-        key_id: CcmpKeyId,
-    ) -> Result<[u8; CCMP_HEADER_LEN], CcmpTxPacketNumberError> {
-        let packet_number = self.allocate()?;
-        Ok(CcmpHeader::new(packet_number, key_id).encode())
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CcmpReplayLane {
     NonQos,
-    Tid(u8),
+    Tid(Tid),
 }
 
 impl CcmpReplayLane {
-    /// This lane's entry among the non-QoS lane and the 16 TID lanes; `None`
-    /// for a TID above 15.
-    const fn select<T>(self, lanes: &[T; CCMP_REPLAY_LANE_COUNT]) -> Option<&T> {
+    /// This lane's entry among the non-QoS lane and the 16 TID lanes.
+    const fn select<T>(self, lanes: &[T; CCMP_REPLAY_LANE_COUNT]) -> &T {
         let [non_qos, tids @ ..] = lanes;
         match self {
-            Self::NonQos => Some(non_qos),
-            Self::Tid(tid) => match tids.split_at_checked(tid as usize) {
-                Some((_, [lane, ..])) => Some(lane),
-                _ => None,
-            },
+            Self::NonQos => non_qos,
+            Self::Tid(tid) => tid.select(tids),
         }
     }
 
     /// The mutable entry of [`Self::select`].
-    fn select_mut<T>(self, lanes: &mut [T; CCMP_REPLAY_LANE_COUNT]) -> Option<&mut T> {
+    const fn select_mut<T>(self, lanes: &mut [T; CCMP_REPLAY_LANE_COUNT]) -> &mut T {
         let [non_qos, tids @ ..] = lanes;
         match self {
-            Self::NonQos => Some(non_qos),
-            Self::Tid(tid) => tids.get_mut(usize::from(tid)),
+            Self::NonQos => non_qos,
+            Self::Tid(tid) => tid.select_mut(tids),
         }
     }
 }
@@ -490,10 +353,7 @@ impl CcmpRxReplayState {
         lane: CcmpReplayLane,
         packet_number: CcmpPacketNumber,
     ) -> Result<CcmpRxReplayCandidate<'_>, CcmpReplayError> {
-        let candidate = lane
-            .select_mut(&mut self.lanes)
-            .ok_or(CcmpReplayError::InvalidTid)?
-            .prepare(packet_number)?;
+        let candidate = lane.select_mut(&mut self.lanes).prepare(packet_number)?;
         Ok(CcmpRxReplayCandidate { candidate, lane })
     }
 
@@ -509,11 +369,8 @@ impl CcmpRxReplayState {
         Ok(())
     }
 
-    pub const fn highest(&self, lane: CcmpReplayLane) -> Option<CcmpPacketNumber> {
-        match lane.select(&self.lanes) {
-            Some(frontier) => Some(frontier.highest()),
-            None => None,
-        }
+    pub const fn highest(&self, lane: CcmpReplayLane) -> CcmpPacketNumber {
+        lane.select(&self.lanes).highest()
     }
 }
 
@@ -525,7 +382,6 @@ impl Default for CcmpRxReplayState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CcmpReplayError {
-    InvalidTid,
     Replayed {
         packet_number: CcmpPacketNumber,
         highest: CcmpPacketNumber,

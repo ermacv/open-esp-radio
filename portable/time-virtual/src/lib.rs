@@ -1,35 +1,37 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 #![cfg_attr(
     test,
     allow(
-        clippy::disallowed_macros,
         clippy::disallowed_methods,
-        clippy::arithmetic_side_effects
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
 //! Deterministic virtual time for tests and simulations.
 //!
-//! [`VirtualClock`] implements [`oer_portable_time::Clock`] and [`oer_portable_time::Timer`]
+//! [`VirtualClock`] implements [`oer_portable_clock::Clock`] and [`oer_portable_clock::Timer`]
 //! for one instance: time stands still until its owner advances it, so a
 //! test or a simulation decides exactly when every wait ends, and several
 //! clocks in one process keep independent times. Advancing wakes every
 //! pending wait; a wait whose deadline is still ahead registers again when
 //! it is polled. There is no global time driver: code that needs time takes
 //! a clock.
+//!
+//! [`VirtualCounter`] is a settle's counter
+//! ([`oer_portable_settle::SettleCounter`]) for host tests: it counts
+//! one cycle a microsecond, and every sample advances it by its step, so a
+//! settle over it ends after a known number of samples.
 //!
 //! [`SkipClock`] serves code under test that runs on one task and waits only
 //! for its own deadlines: a wait's first poll moves time to its deadline
@@ -42,7 +44,50 @@ use core::{
     task::{Poll, Waker},
 };
 
-use oer_portable_time::{CLOCK_EPOCH_OFFSET, Clock, Duration, Instant, TimeOverflow, Timer};
+use oer_portable_clock::{CLOCK_EPOCH_OFFSET, Clock, TimeOverflow, Timer};
+use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_time::{Duration, Instant};
+
+/// A settle's counter on the host: one cycle a microsecond, each sample
+/// advancing it by `step` cycles; [`Self::advance`] moves it as an
+/// interrupt or the hardware's own time would.
+#[derive(Debug, Default)]
+pub struct VirtualCounter {
+    now: Cell<u32>,
+    step: u32,
+}
+
+impl VirtualCounter {
+    /// A counter at `start` whose every sample advances it by `step`.
+    pub const fn new(start: u32, step: u32) -> Self {
+        Self {
+            now: Cell::new(start),
+            step,
+        }
+    }
+
+    /// Move the counter on by `cycles`, wrapping.
+    pub fn advance(&self, cycles: u32) {
+        self.now.set(self.now.get().wrapping_add(cycles));
+    }
+
+    /// The counter's value, without a sample's step.
+    pub fn now(&self) -> u32 {
+        self.now.get()
+    }
+}
+
+impl SettleCounter for VirtualCounter {
+    fn cycles(&self, limit: SettleLimit) -> u32 {
+        limit.micros()
+    }
+
+    fn sample(&self) -> u32 {
+        let now = self.now.get();
+        self.now.set(now.wrapping_add(self.step));
+        now
+    }
+}
 
 /// Where [`VirtualClock::new`] and [`SkipClock::new`] start:
 /// [`CLOCK_EPOCH_OFFSET`] past [`Instant::EPOCH`], as the image's clock

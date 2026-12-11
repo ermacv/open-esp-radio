@@ -2,7 +2,7 @@
 //! No old-layout decoder is provided. Integrity detects damaged bytes; it does
 //! not guarantee retention or an atomic commit across a loss of power.
 
-/// Largest existing observation: the 280-byte HIL postmortem payload.
+/// The octets of observation one record holds.
 pub const PAYLOAD_BYTES: usize = 280;
 pub const VERSION: u32 = 1;
 /// No hart sample was supplied by a pure payload encoder. InvalidHart records
@@ -51,9 +51,6 @@ pub enum Domain {
     InvalidHart = 3,
     Phy = 4,
     Wifi = 5,
-    BluetoothGate = 6,
-    BluetoothRelease = 7,
-    Ieee802154 = 8,
     Hil = 9,
     RxChain = 10,
     Postmortem = 11,
@@ -289,7 +286,7 @@ mod tests {
     fn reboot_peek_output_refusal_and_success() {
         let first = Record::new(
             Class::UnexpectedHardware,
-            Domain::BluetoothGate,
+            Domain::Phy,
             11,
             u32::MAX,
             3,

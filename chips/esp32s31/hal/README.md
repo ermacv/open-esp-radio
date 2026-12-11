@@ -5,7 +5,14 @@ Owners and hardware atoms over the thin PAC (docs/architecture.md,
 fixed sourced vendor write series, interrupt routing, implementations of the
 family drivers' register ports and of the platform contracts, and the DMA
 memory core. A sequence that waits, polls, retries or decides on a read value
-is driver code.
+is driver code, with one exception: the analog bus's whole transactions
+(`peripherals::analog_bus`). Each is a plain function lent the master by
+`&mut` and given its caller's wait by value; each of its waits (an idle
+host before a command's start, the command's completion) is a copy of it,
+counted from its own start, so a byte takes two and a field write four. The
+wait's kind and bound stay the caller's (the PHY's 20 µs observation
+settle, the boot's `bod-threshold` poll under the boot deadline). An address reaches a transaction routed
+by construction, a `Request` made in a const item.
 
 `root` claims the chip and splits its partitions. `platform` holds the chip
 bindings: the hart geometry, core control, each hart's interrupt grant and
@@ -21,30 +28,53 @@ nothing until `into_controller` runs on its own hart (a `ForeignHart`
 refusal otherwise); the controller (`InterruptController`, hart 1's
 `Hart1Controller`) is `!Send`. The staged runtime calls it in each hart's
 handoff. Hart 0's level bits are set when the root splits the partition on
-the boot hart, hart 1's when hart 1 makes its controller. `fatal_view`
+the boot hart, hart 1's when hart 1 makes its controller. Each hart's
+pending bytes lie in one static place that its grant holds for its
+controller; the image reaches them only as the hart's `PendLines` (hart
+0's in `Hardware`, hart 1's from its `LaunchPermit`), which gives the pend
+handle of a line fixed at build (`LinePend`) and nothing else: no clear,
+no index made at run time, no access to the part. `fatal_view`
 observes hart 0's routes and lines in hart 0's fatal path only: hart 1's
 routes have no claimed observer and its lines are reachable only from it. Ordinary blocks are `peripherals::<block>`:
-`aes`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
+`aes`, `analog_bus`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
 `system_timer`, `timg0_alarm`, `timg1_alarm`, `usb_serial_jtag` and `watchdog`. `system`
 holds what lies below every block: the reset root (`root`), ownership
 (`owner`), the harts (`cores`), the platform port (`platform`), the DMA memory
 core (`memory`: `dma_address`, `dma_static`; the `dma_static!` macro is exported
 at the crate root) and the bootstrap's owners (`boot`). `power` holds the
-platform clocks, common radio power and the PMU sleep (`sleep`). `radio` holds the shared domain
+modem clock accounting (`clock`), the platform clocks it holds (`platform`),
+the radio's clients (`radio`) and the PMU sleep (`sleep`). `radio` holds the shared domain
 (`domain`), the modem (`modem`), coexistence (`coex`), the PHY's registers
-(`phy`) and each protocol's hardware (`ieee80211`, `bluetooth`, `ieee802154`).
+(`phy`) and Wi-Fi's hardware (`ieee80211`). The root drops the PAC's owners of their
+blocks at its claim, as it drops the PMU wake observer, and the shared radio
+drops the Bluetooth and IEEE 802.15.4 baseband words; the domain keeps no
+BTBB membership and no Bluetooth low-power timer clock.
 
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
-([layer tests](../../../tools/test/layers/README.md)): the Bluetooth
-controller engine, scheduler and modem timer, the boot policy and waits in
+([layer tests](../../../tools/test/layers/README.md)): the boot policy and waits in
 `system::boot`, the Wi-Fi cold start in `radio::ieee80211`, and the entropy read gap in
 `peripherals/entropy.rs`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
-Shared radio membership, epoch policy, common power, semantic verification,
-cold-baseline restore and clock refcounts live in `oer-chips-family-radio-power`;
-HAL supplies owned atom ports and affine proofs.
+The Wi-Fi MAC's block reset, `RadioDomain::reset_wifi_mac_block`, is the
+radio domain's owner's: it pulses `RST_WIFIMAC` in the shared reset word and
+writes back the PHY's and the shared radio's words inside the block. Its
+proof, `MacBlockReset`, is taken by the cold preparation
+(`radio::ieee80211::init::initialize_wifi_mac`), which is the Wi-Fi owner's
+and runs on the Wi-Fi partition alone.
+
+No owner of common power exists. Wi-Fi's power-up is its own three things:
+its power gate, its low-power clock (read before it is written, written back
+at its power-down) and its baseband-and-MAC reset, at every power-up. Every
+field the radio's modules share is written only by the modem clock
+accounting, at its first hold and its last release: the modem's register bus
+clock, the active ICG code and the ICG maps are its edge of "any holder"; the
+analog-I2C master's source select goes with that master's gate; every gate of
+`CLK_CONF1` and `MODEM_CONF` is its device's. A platform gate's first hold
+reads it and its last release writes that back, so a gate the boot left open
+stays open. The registration's epoch and Wi-Fi's low-power clock choice live in
+`oer-chips-family-radio-power`.
 `oer-chips-family-radio-phy` owns analog-I2C power/reset readback decisions, retained-wake
 parallel-host waits, serial-byte routing decisions and publication/completion
 order, PBus mode/completion order and short settles. The generated S31 routing
@@ -53,34 +83,12 @@ caller or substituted with a fake port’s address. PHY calibration
 configuration/restore machines and other cross-block calibration operations
 remain here; the no-wait scan does not classify them as atoms.
 
-For BLE, `oer-chips-family-radio-bluetooth-ports` supplies the task/interrupt register
-contracts, controller-time contracts, modify/stop progress values and
-non-repeating installation identity. The existing HAL owners implement these
-ports without transferring a P3 writer to P2. HAL retains affine publication
-and release receipts, generative pool/epoch brands, arena projection and DMA
-custody. The execution-lock/modify/stop machines, diagnostic settling,
-request/reply exchange, terminal output release and role workers remain here.
-
-For IEEE 802.15.4, `ieee802154::polled` retains task/IRQ owners with `Silent`
-while exposing finite semantic transactions. `ieee802154::frames` owns the
-permanent DMA static and projects each frame into the typed DMA window.
-`oer-chips-esp32s31-radio-ieee802154-backend` implements the family engine's LL contract
-and owns its service/placement wrapper above HAL. HAL has no normal or test
-engine dependency.
-The family engine owns reset/foundation validation, static policy and
-startup/teardown order. HAL supplies register atoms, reset loans and consuming
-startup/teardown phase ports. Intermediate startup phases expose no parts;
-only the final discard fence releases a bindable IRQ owner. Runtime teardown
-keeps the saved affine sample through all three masks before acknowledgement.
-
-`coex::CoexDomainPorts` binds the family coexistence policy
-([`oer-chips-family-radio-coex`](../../family/radio/coex/README.md)) to one radio domain:
-it lends the timer bank, the event priorities and the clock to `CoexCore` as
-its `CoexTimerHardware` and `CoexClockHardware` ports. The domain lends only
-timers 0 through 4; timer 5 carries the PHY grant-protect request. The clock
-port decodes the coexistence low-power clock observation with the 40 MHz
-crystal of every supported board profile. The binding does not implement RF
-grant notification.
+The radio domain answers each coexistence event's priority from the family's
+vendor table ([`oer-chips-family-radio-coex`](../../family/radio/coex/README.md)),
+which no code changes; Wi-Fi's cold initialisation publishes those
+priorities to its MAC. Coexistence timer 5 carries the PHY grant-protect
+request (`coex::PhyGrantProtect`), with the priority of event 48; no other
+coexistence timer is programmed.
 
 `Root::into_bootstrap` returns unstarted owners without installing the console,
 opening the timer clock or checking its latch. The family cold-start runner
@@ -157,30 +165,29 @@ SOURCE: `HW23_S31_TIMG0_RELOAD_20261027`,
 `HW23_S31_TIMG0_COMPARATOR_20261027` and `HW7_S31_TIMG0_20261026` in
 `registers/evidence/`: LOAD strobes reset both counter halves; rearm retains
 pending. These facts do not establish exact comparator or IRQ latency.
-The SAR/PWDET composition uses a permanent P2 `Exempt(ExecutorLevel)`
-handler on line 16 below FROM_CPU2 line 17. Startup masks and clears stale
-RAW; the actor arms before transferring the bundle and the handler acknowledges
-before each step. Completion stops/masks before returning custody.
-SOURCE: `HW23_S31_P2_ARBITRATION_20261027` qualifies only hart0 P2
-line17-before16 pair; other pairs, levels and sustained fairness are unqualified.
+No image binds the alarm's interrupt today.
 
 ## Platform clocks
 
 The bootstrap's `boot::LpFastClock` implements the family's LP-fast selector
 port. `oer-chips-esp32s31-platform-bootstrap` generates the selection from `lp-fast-source` in
 tracked chip/profile facts (currently XTAL) and supplies its sourced 3 µs
-settle. `oer-chips-family-boot::drivers::clock` writes the selector, holds under
-the common boot deadline and rejects readback disagreement as
-`ClockFailure::LpFastReadback` with both codes in the terminal boot report.
+settle. `oer-chips-family-boot::drivers::clock` writes the selector and holds
+the settle under the common boot deadline, as the vendor's
+`rtc_clk_fast_src_set` writes and waits; it does not read the selector back.
 Every neighboring field of `ROOT_CLK_CONF` is preserved. The existing
 `LpAonRadioClock` part moves into this bootstrap owner; runtime PHY receives
 its part through the separate runtime root. RC_FAST has no startup profile.
 
 `boot::BrownoutRegisters` implements the family's brownout port: a fixed
 vendor write series, event enable, and individual word samples. Its owner
-lends that port and its analog bus together. Threshold transaction, timeout
-and readback policy live in `oer-chips-family-boot::drivers::brownout`; the
-chip's waits, thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.
+lends that port and the analog bus's master together. `system::boot::brownout`
+joins the family's driver to the bus: the master implements the threshold
+port (`ThresholdBus`) by the bus's field write, each of its waits a poll of
+the boot's threshold wait under the deadline; the bus itself names nothing of the boot. The threshold's level is the bootstrap profile's const,
+placed on `boot::BROWNOUT_THRESHOLD`. Order, timeout and readback policy
+live in `oer-chips-family-boot::drivers::brownout`; the chip's waits,
+thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.
 
 `boot::Soc` owns the core-control, access-filter and TRNG parts and implements
 `drivers::{cores,access_control,entropy}` ports. The family SoC-init driver
@@ -205,114 +212,56 @@ names the initial bounded check, before a `BootDeadline` exists. The reset
 bootstrap binding calls it after opening the timer clock; the runner starts its common
 deadline over the returned monotonic clock.
 
-`power::ChipClocks` is the one owner of the platform clock words the radio
-shares with the SoC (`MODEM_LPCON.CLK_CONF`, `HP_SYS_CLKRST.REF_160M_CTRL0`):
-the family adoption driver installs it through the HAL adapter. Its
-`oer-chips-family-radio-power::clocks::ClockCounts` counts the references of every user;
-the HAL retains the word claim and permanent `PsramMpll`. A refused acquire or
-release is the caller's typed error.
+The platform clock words the radio needs (`HP_SYS_CLKRST.REF_160M_CTRL0`
+and `MODEM_LPCON.CLK_CONF`) are the radio owner's alone at run time: the
+build's only writers of them are `power::platform`'s, on the radio's level
+(`research/449-report-2026-11-28.md`, §2, found by the compiler). The root
+gives their parts to the radio's shared registers; the split and the reunion
+write no register. Each platform clock is taken by the edges of one modem
+clock dependency, which come once on and once off, so a clock is held or
+free, and nothing counts or is kept. A release writes a known value: the
+analog-I2C master's and coexistence's gates closed, the master's source
+select at its reset value. The 160 MHz reference's gate is not the radio's
+(the console's PLL chain hangs on it, below): its hold opens it and its
+release writes nothing. Wi-Fi's power gate is opened first by
+Wi-Fi's power-up and closed last by its power-down.
 
-Installation consumes the unique `ChipClockPeripherals` from the root by
-value. These fixed-placement PAC owners cannot be cloned or recovered after
-installation, so a second installation cannot be expressed. The paired UI
-case `chip_clocks_installed_once` checks that consuming `Root` produces the
-clock owner and prevents installing it again with that root.
+### The PLL chain's users
 
-- MPLL: the PSRAM mapping holds it for the whole image (`PsramMpll`), so a
-  radio reference is a count and no path powers MPLL down (ESP-IDF 4d80c1b2
-  `esp_clk_tree.c` `esp_clk_tree_mpll_acquire`; esp-hal 1f646c5
-  `soc/esp32s31/clocks.rs:265-321`, PSRAM's never-released reference).
+The bootstrap sets up the PLL chain (the PLLs, the CPU's clock, the cache's
+and PSRAM's clocks); nothing takes it down today. Its users and what each
+holds:
+
+| User | Holds | What dies without it | After a chip reset | `SOURCE:` |
+|---|---|---|---|---|
+| The USB Serial/JTAG console | the 48 MHz from the BBPLL (`CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, analog `0x66/05` `I2C_BBPLL_EN_USB`), and the 160 MHz reference's gate being open | the console: in a power turn that closed `REF_160M_CTRL0.REG_REF_160M_CLK_EN` among its writes, the console went down and the gate's opening did not bring it back; which write took it down is not established. A closure of about 1 ms alone, with the radio down, kept it (`HW_S31_REF160M_SHORT_CLOSURE_CONSOLE_20261129`) | back: a reset over RTS (`CHIP_USB_UART_RESET`) brings the console back; a reset of the core alone was not tried | `HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128` (`registers/evidence/hw-radio-rest.toml`); the gates from `research/s31-clock-irq-block-linkage.md` and `research/analog-i2c-model.md` |
+| PSRAM | the MPLL, for the image's whole life: the bootstrap maps PSRAM over it and never unmaps it, and nothing writes its power fields at run time: `PMU.HP_ACTIVE_HP_CK_POWER` is a part of its own, whose owner (`power::active_power::ActivePower`) gives the bootstrap's stage the PLLs' power and the radio's stage the front end's alone | stage two's code and stacks, which run from PSRAM | set up again by the bootstrap | ESP-IDF 4d80c1b2 `esp_clk_tree.c` `esp_clk_tree_mpll_acquire`; esp-hal 1f646c5 `soc/esp32s31/clocks.rs:265-321`; the writers of `research/449-report-2026-11-28.md`, §2 |
+| The radio | the 160 MHz reference's gate (opened at its hold, never closed by it) and the analog-I2C master's clock (opened at its hold, closed at its release); both were open at boot (cold snapshot `0x102` and `0x5`) | the modem PLL source and the PHY's analog I2C | — | `power::platform`; the cold snapshot of `tasks/450` |
+
+The modem's code during sleep (`PMU.HP_SLEEP_ICG_MODEM`) is the one word a
+light sleep with the radio up asks of the radio's owner; it is the sleep
+owner's word today and no sleep runs with the radio up.
+
 - BBPLL, the 160 MHz output's parent, stays powered for the whole image
   (the flash clock and the USB Serial/JTAG console run on it; ESP-IDF
-  4d80c1b2 `esp_clk_tree.c:404-408`), so the 160 MHz edge is its gate only.
+  4d80c1b2 `esp_clk_tree.c:404-408`).
 - The analog-I2C master's reset is not pulsed: no ESP32-S31 ESP-IDF path
   calls `regi2c_ctrl_ll_master_reset` (ESP-IDF 4d80c1b2
   `esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h:43-53`).
-- The Wi-Fi power gate opens once, at installation, and nothing closes it
-  (esp-hal 1f646c5 `rtc_cntl/rtc/esp32s31.rs:670`, `enable_wifi_power_clock`).
 
 ## TSENS and peripheral SAR-I2C
 
-The route-owned temperature resource tracks idle, acquired/restore-pending and
-poisoned states. First acquire asserts SAR-I2C reset, completes its named 1 µs
-settle, powers the bus, releases reset, then clocks/resets/enables TSENS.
-Last release after RF close disables TSENS, its clock and peripheral power.
-Pending calibration restoration prevents release; incomplete reset settling
-poisons the owner and prevents neutral-root return. The sequence assigns no
+The route-owned temperature resource tracks idle and acquired/restore-pending
+states. First acquire asserts SAR-I2C reset, completes its named 1 µs settle
+(`SAR_I2C_RESET_SETTLE`, a settle that cannot refuse), powers the bus, releases
+reset, then clocks/resets/enables TSENS. Last release after RF close disables
+TSENS, its clock and peripheral power. Pending calibration restoration prevents
+release. The sequence assigns no
 literal zero to analog69.04. SOURCE: `phy/temperature.rs`, pinned ESP-IDF
 `phy_override.c::phy_set_tsens_power`, `sar_tsens_ctrl.c`,
 `sar_periph_ctrl_common.c` and S31 `regi2c_ctrl_ll.h`.
 
-## Bluetooth register transactions
-
-The interrupt bank clears and enables baseline images `0x8000` / `0x1302`,
-including `CONTROLLER_TIME_OVERFLOW` in bank one. A primary status snapshot
-carries this normal event separately from fault and dynamic scheduler sources.
-CONTROL0 starts BTLC. CONTROL1/2 do not lower an enabled pending cause, so
-terminal release masks the baseline, dynamic and sourced ISO/coex/CIG/CC
-feature enable lanes in its handler mask step. The task's RUN-disable
-step masks all task enables, including opaque task17, and strobes the sourced
-all-lane task WT acknowledgement. Before the last visible fault check preceding
-masking and before final release confirmation, the handler performs the same
-affine NRT sample/sample/admit/acknowledge/acknowledge transaction as runtime.
-Admission excludes shared primary fault and overflow clear lanes; a refused
-pair stays unacknowledged and returns `ReleaseNotQuiet` with both exact snapshots
-and the primary/task observations. Other sampled NRT lanes are acknowledged even
-when outside the fixed cleanup images. Visible primary fault/unsupported causes
-also return their complete observation for quarantine.
-After RUN-disable, it writes fixed non-fault W1C images `0x18212103` / `0x207a`
-under the mask, issues CONTROL1/2 and fences, then performs the admitted sampled
-NRT acknowledgement before verifying zero primary/task enables.
-Nonzero enables or residual visible status are `ReleaseNotQuiet`.
-The fixed images exclude bank0[15] and bank1[8/9/12]. A fault arriving after
-the last visible check is hidden and retained through release, so release
-can succeed without reporting it. The next open's baseline W1C images
-`0x8000` / `0x1302` silently discard that retained fault before enabling
-its lane. This is a known limitation of the release/open transaction; there
-is no workaround in this policy.
-No enable is reopened and no matrix route is transferred. Masked pending is
-not observable, so this proves neither zero pending nor producer shutdown.
-
-SOURCE: `POLICY_S31_BLE_TERMINAL_NONFAULT_ACK_20261027`,
-`BLOB_LIBBTDM_CONTROLLER_IRQ`, `BLOB_S31_BLE_IRQ_RELEASE_SCOPE_20261027`,
-`BLOB_LIBBLE_ISO_COEX_REGISTERS`, `BLOB_S31_BLE_NRT_DISPOSITION_20261027`,
-`HW32_S31_BT_MASKED_FIXED_W1C_20261027` and
-`HW32_S31_BT_OUTPUT_OBSERVER_20261027` (PR #757).
-Masked W1C is hardware-confirmed only for bank1 CC0/CC1/overflow.
-Bank0/NRT and other feature lanes retain vendor coverage. Masked status cannot
-prove zero pending; no positive fault-lane stimulus qualifies that conclusion.
-
-The measured overflow is visible in primary status/source124 while the NRT
-snapshots/source133 remain zero. Before either NRT acknowledgement in runtime
-or release, the exact affine sample is checked against all primary-owned fault and
-overflow clear lanes. `BluetoothNrtInterruptFault` retains both words and
-refuses both writes when any such lane is present. An arrival absent from
-the sample is absent from its clear image. This does not identify an NRT
-producer or establish simultaneous set/clear priority.
-
-The modem LP timer samples the low bytes of its pending and rollover words,
-acknowledges each nonzero byte with a reviewed whole-word zero, and publishes
-software pending with a whole-word one. These stores include the unmodeled
-upper bytes. SOURCE: `BLOB_LIBBTDM_LP_PENDING_WORDS_CURRENT` (L4/L6/L7).
-LP command lanes and mode controls retain their measured scope; compare disable
-does not prove all-cause quiescence.
-
-Source 127 must be serviced within one low-counter wrap (2^24 LP ticks).
-`MODEM_LP_TIMER_SOURCE127_SERVICE_BOUND_XTAL_CYCLES` derives the interval
-from the generated counter width and selected divider 399: 167.77216 s at
-40 MHz XTAL / 100 kHz LP. Two natural wraps coalesce into one visible pending
-indication; a zero-store after the second leaves no second visible credit.
-Any future sleep path must wake on 127 before one wrap elapses. This is the
-service contract; the constant adds no timer, wake programming or latency
-measurement. SOURCE: `HW22_S31_LP_TWO_WRAPS_20261027`,
-`ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK`.
-
-Compare publication uses the typed 24-bit `COMPARE_TARGET` field, preserving
-the opaque upper byte. Deadline projection and half-range checkpoints wrap
-explicitly in that 24-bit domain. SOURCE: `HW22_S31_LP_COMPARE_WIDTH_20261027` and
-`HW22_S31_LP_CONDITIONAL_ACK_20261027` qualify XTAL/divider1 observations
-only. Production clears CONTROL0/4 and selects divider399; those observations
-do not establish production timing or its latch witness.
+## Modem PLL and transmit queue facts
 
 Modem PLL source gating uses the pinned ESP-IDF 4d80c1b2 whole-word sequence:
 open `0x15 → 0x1d`, close `0x2d → 0x25`. Platform source-clock readback
@@ -325,10 +274,35 @@ the generated ordinary-queue geometry. Raw input is admitted with `new`;
 fixed identities use `constant`, checked during monomorphization. Bank selection
 and event acknowledgement match that domain exhaustively.
 The reserved-TXOP-slot adjustment is a known vendor difference, documented in
-[the driver](../radio/ieee80211/backend/README.md#tx-control-bit-22)
+the old driver (`chips/esp32s31/radio/ieee80211/backend/README.md`, "TX control bit 22", at the tag `legacy-wifi-2026-11-20`)
 (`VENDOR_WIFI_TXOP_DESCRIPTOR_CLASS`).
 FE `+0x8d0[21:20]` remains opaque: its nonzero sample contributes diagnostic
 and RX-saturation observations, while estimator completion uses READY.
+
+## Wi-Fi MAC interface contexts
+
+The S31's MAC by what it has once and what it has an interface context, as
+the port contract's model of interfaces reads it
+([the contract's interfaces](../../../protocols/ieee80211/contracts/port/README.md#interfaces)).
+Each row is the HAL atom's, with its `SOURCE:`.
+
+| Thing | How many | Per what | Atom and `SOURCE:` |
+| --- | --- | --- | --- |
+| Interface contexts | three: Station, AccessPoint, Context2 | the selector (`MacInterface`) | `registers/rx/policy.rs`: SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_init` and `hal_mac_rx_set_policy` |
+| Receive policies (queues) | four | queues zero to two are also interface contexts; queue three has none (`COLD_RECEIVE_QUEUE_INTERFACES`) | `registers/rx/policy.rs`: as above |
+| An address pair with its receive-policy enable | one a context | context | `registers/interface_address.rs`: SOURCE(esp32s31,esp32c5): complete pinned `libpp.a[hal_mac.o]::hal_mac_set_addr` |
+| A crypto control word (the SPP mode, the profile) | three | context; selector three has none (`MacCryptoInterface`) | `registers/crypto.rs`: SOURCE: complete `libpp[hal_crypto.o]::hal_crypto_enable`; `BLOB_MAC_CRYPTO_INTERFACE_PROFILES_20261104` |
+| Key entries | a table | each records its context | `registers/crypto.rs`: SOURCE: complete `wDev_Insert_KeyEntry` (interface one for the access point's keys) |
+| Receive Block Ack entries | a table, with extra ones for the access point | each records its context | `registers/block_ack.rs`: SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_add_rx_ba` and `hal_agreement_add_extra_softap_rx_ba` |
+| The transmit descriptor | one a frame | carries the selector (`MacInterface`) | `registers/tx.rs`: SOURCE: complete `libpp[hal_mac_tx.o]::mac_tx_set_plcp0` |
+| Promiscuous reception | receive policy three | the radio | `registers/sniffer.rs`: SOURCE: `OPEN_DRIVER_PROMISCUOUS_RX_FRONTIER`, complete `BLOB_LIBPP_HAL_SNIFFER_ENABLE` |
+| TSF | the station's; the access point's | contexts zero and one | `registers/tsf.rs`: SOURCE: complete `libpp.a[hal_tsf.o]` (`hal_set_sta_tsf`, `hal_enable_sta_tsf`); `registers/softap_tsf.rs`: SOURCE: complete `libpp.a[hal_mac.o]::hal_mac_tsf_reset` |
+| Transmit queues, the DMA arenas, the channel | once | the radio | the port's design: `radio/ieee80211/dma/README.md` |
+
+Not established: whether context two has a TSF of its own, and what the
+vendor programs for it beyond its key profile; the note that the vendor's
+NAN key profile uses context two rests on
+`BLOB_MAC_CRYPTO_INTERFACE_PROFILES_20261104` alone.
 
 ## Wi-Fi watchdog and interrupt evidence
 
@@ -347,68 +321,26 @@ local timer0 pending. These stand facts do not qualify TBTT, beacon or opaque
 lanes, nor simultaneous set/clear priority.
 SOURCE: `HW8_S31_WIFI_TSF_MASK_20261026`.
 
-`RadioHardware::split` consumes a permanently claimed `PhyIdentity` beside
-its attachment. `RadioDomain::detach(operation)` returns an owned `RadioTransaction`:
-the movable PHY half owns its register partition, restore state, registration
-and grant-protect words; the inert return half retains common-power/clock
-obligations and the attachment. A paired transaction reunites infallibly;
-reuniting split halves checks their exact identity and returns both unchanged
-on foreign input. Affine successful reunion leaves no stale return token.
-Both payloads use `ManuallyDrop` until explicit reunion. Cancellation retains
-them and reports `Cancelled(operation)` from either half. The HAL's
-`phy_fault_reporter!` macro binds the image's direct link-time reporter.
-Staged firmware retains operation/epoch and source observations in the common fault envelope and resets; hermetic host cancellation tests catch their own reporter.
-
-`WifiClocked` and `RadioAccess` consume PHY custody into a
-`ChannelTransaction`, which borrows their MAC and platform. Channel and retune
-futures own that custody and return the domain with their typed result.
-
-
-Bluetooth task and interrupt owners expose `interrupt_observation(&self)`
-for value-only diagnostic reads. The interrupt owners return
-all modeled primary enable/status and NRT words; the task owner returns its
-complete enable word and the complete opaque +0x4bc word through a sourced
-whole-word read; its unmodeled bits retain no event meaning. Dynamic
-enables are subsets of the primary words. These sequential reads grant no
-acknowledgement or release proof and do not establish a task cause/output
-mapping. Comparison code may borrow the existing owner for these reads;
-production uses `interrupt_enable_image` for task enables and never reads
-+0x4bc. The primary observation remains a sequential, masked status view.
-Before the first production enable write, `admit_interrupts` requires every
-lane outside the typed production set to be zero: bank0 baseline15 and dynamic
-21/27/28, bank1 baseline1/8/9/12 and dynamic3, and task14's scheduler lifecycle.
-Task14 is acknowledged before RUN and at terminal stop; this policy supplies
-no vendor scan-truncation runtime consumer. A foreign enable, including opaque
-bank1[0,2] or task17, is `ForeignEnable` with seven source words
-(primary ENA/status/NRT and task ENA).
-Read side effects of the opaque +0x4bc view remain unestablished.
-Its cited sources establish use, not general read safety.
-`HW32_S31_BT_04BC_READ_SCOPE_20261027` covers the tested timer indications
-without a positive task cause; general read safety remains unqualified.
-
-Admission and terminal readback faults retain their owners and reach the
-image's terminal policy. The returned fault retains the seven observation words.
-Readback is sequential, not an atomic cross-bank sample or proof that every
-producer is stopped. The stop sequence keeps its handler/task order.
-SOURCE: `BLOB_S31_BLE_IRQ_RELEASE_SCOPE_20261027`,
-`BLOB_S31_BLE_TASK_IRQ_INHERITANCE_20261027`,
-`BLOB_S31_BT_TASK17_SELECTION_SCOPE_20261027`,
-`HW25_S31_BLE_INHERITED_20261027`, `HW25_S31_BLE_RELEASE_20261027`.
-
-The CTE interrupt bank at +0x4c4/+0x4c8/+0x4cc is outside this admission and
-release policy. Production has no enabled CTE interrupt consumer; its
-controller-global CTE publication is disabled. The adjacent bank is not a
-primary ENA/status bank or the task +0x4b4/+0x4b8 bank. No all-bank cleanup or
-pending-zero claim covers it (SOURCE: `BLOB_LIBBLE_PHY_INIT_REGISTERS` and
-`BLOB_LIBBLE_HW_CTE_RING_CONTROL`).
-
-Shared radio membership and registration epoch policy execute in
-`oer-chips-family-radio-power` over the S31 binding. The HAL retains affine power,
-coexistence and registration proofs, platform clock guards, register owners,
-restore storage, transaction seat/reunion checks and both quarantine guards.
-BTBB and module membership, first/last common-power ordering and low-power /
-external coexistence sequencing belong to the family driver. S31 modem settings
-remain in `knowledge::modem_clock`.
+`RadioHardware::split` builds the radio domain in the place its owner gives
+and returns its handle (`Occupied<RadioDomain<B>>`) with the protocol
+partitions and the PHY's state right, `PhyStateRight<ChipPhy>`; the reunion
+takes the handle and every partition, empties the place and cannot refuse.
+The radio domain carries no state of an upper layer: the PHY's state has its
+own owner. The PHY's registers are lent from the domain for one operation,
+to the holder of the PHY's right: `RadioDomain::phy_hardware` gives
+`PhyHardware` (the register partition and its route state) and `phy_loan`
+gives `PhyLoan` (the same with the grant-protect request). The PHY's
+take-down ends what such loans left: `end_phy_obligations` withdraws the
+grant-protect request and answers what the restore slot owed (`Owed`, with
+the saved fields), holding none after it; the take-down writes it back
+through the HAL's atoms (`baseband::write_back_*`, the Bluetooth control's
+analog registers). The RX-DCO control field is not in the slot: a
+calibration clears it and leaves it at the value a stand run found it to
+hold (`rx_dco::clear_control`, `rx_dco::leave_control`).
+TSENS's release is total: held, released; not held, nothing. The right
+comes back for the reunion only through that take-down. A channel operation takes the client's
+`channel_hal`, a borrow of the domain and the MAC. Letting a loan go gives
+nothing back, because nothing left the domain.
 
 ## Typical AES
 

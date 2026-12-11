@@ -139,9 +139,9 @@ sources = ["IDF_TIMG_REG_H"]
 ```
 
 Hardware pointer and complete value-domain facts belong to the field in its
-block type. Ownership policy names these facts; it carries no second encoding
-or value list. A domain narrower than an entire field's representable range
-remains in policy/HAL.
+block type; the ownership policy carries no second encoding, value list or
+domain. A domain narrower than an entire field's representable range
+remains in the HAL.
 
 ```toml
 [[registers.fields]]
@@ -199,6 +199,70 @@ names are associated constants of the same value type. They do not create
 ambiguous read variants. `bits()` returns the field image; `register_bits()`
 positions that image in its register.
 
+Fields of one meaning share one value list: a type's top-level
+`[[dictionaries]]` entry has a `name`, a `description`, a `width`, its
+`values` and the `sources` that give its fields that one meaning, and a field
+refers to it with `values = { dictionary = "NAME" }` in place of its own
+list. Membership is the sources' statement, never equal names or numbers. A
+field has its dictionary's width; `values` is either a list or a dictionary,
+never both. The dictionary's enum has no `register_bits()`: its fields lie at
+several positions.
+
+A definition lives in the narrowest place that holds all its fields. One
+type's fields name a dictionary of that type, and its enum lives in the type
+module's `dictionaries`. Fields of several types name a definition of the
+chip: the root's `definitions` names one file (schema 1) of `[[dictionaries]]`
+and `[[flags]]`, rendered once in the PAC root's `dictionaries`. A field looks
+in its type, then in the chip. A name is defined once: in a type or in the
+chip, never both, and a flag set's name and flag name are distinct from every
+other name.
+
+A field whose value is any union of named bits holds a flag set: `flags =
+"NAME"` names a `[[flags]]` entry of the chip, which has a `name` for the set,
+a `flag` for one member, a `description`, a `width`, its `bits` (each a
+`name`, a `bit` below the width and `sources`) and its `sources`. No two flags
+share a bit. The field is `plain`, of the set's width, with no values and no
+write constraint. Its getter returns the set with every bit as read, including
+those no flag names, so a read-modify-write keeps them. The set has `EMPTY`,
+`with(flag)`, `union(set)` and `contains(flag)`, and no single-value reader.
+Its setter takes the set.
+
+```toml
+[[dictionaries]]
+name = "RESET"
+description = "A modem block reset: the selected block's reset is released or asserted."
+width = 1
+values = [{ name = "RELEASED", value = 0, sources = ["SRC"] }, { name = "ASSERTED", value = 1, sources = ["SRC"] }]
+sources = ["SRC"]
+
+[[registers.fields]]
+name = "RST_WIFIMAC"
+bits = "9"
+class = "plain"
+values = { dictionary = "RESET" }
+write-values-only = true
+```
+
+```toml
+# dictionaries.toml, named by the root's `definitions`
+schema = 1
+
+[[flags]]
+name = "ICG_STATE_MAP"
+flag = "ICG_STATE"
+description = "The power states in which a clock domain stays ungated."
+width = 4
+bits = [{ name = "NOGATING_SLEEP", bit = 0, sources = ["SRC"] }, { name = "NOGATING_MODEM", bit = 1, sources = ["SRC"] }]
+sources = ["SRC"]
+
+# A type's field:
+[[registers.fields]]
+name = "CLK_FE_ST_MAP"
+bits = "15:12"
+class = "plain"
+flags = "ICG_STATE_MAP"
+```
+
 Each register module exposes `<FIELD>_WIDTH`, `<FIELD>_MAX` and
 `<FIELD>_MASK`, as well as `COUNT` for repeated registers. Block geometry
 outside register fields is sourced explicitly in the type file:
@@ -236,6 +300,48 @@ A pointer's `high-field` takes the fixed high bits of its placement
 (`base >> width`) and nothing else: it has no `values`, `value-range`,
 `write-range` or `write-values-only`, and every pointer naming it agrees on
 the prefix. The PAC sets it only to that prefix.
+
+A field whose bits hold the word of a byte layout's range names the range
+in `carries`:
+
+```toml
+[[registers.fields]]
+name = "DATA"
+bits = "23:0"
+class = "write-only"
+carries = ["PHY_FREQUENCY_MEMORY_RECORD.CAP_AND_SDM", "PHY_FREQUENCY_I2C_COMMAND.COMMAND"]
+```
+
+Each entry is `LAYOUT.RANGE`, a range of a root-included layout. The
+range's value lies in the field with its bit 0 at the field's lowest bit.
+Loading refuses an entry that names no range, one named twice, a range
+with a field at or above the field's width, and a key on a field that is
+not `plain`, `write-only` or `read-only`, or is a pointer or an indexed
+field. The key states what the field holds; it does not narrow the field's
+own setter or getter.
+
+A field that is a window of a wider quantity, whose other bits the
+hardware does not take (a comparison over bits 35:10 of a TSF, the high
+word of a 52-bit counter), says so in `window`, as its encoding: the
+quantity's unsigned integer type (`quantity`: `u16`, `u32` or `u64`), the
+bit of it at the field's bit 0 (`from`, 0 by default) and the sources that
+state the hardware's width.
+
+```toml
+[[registers.fields]]
+name = "TSF_BITS_35_10"
+bits = "25:0"
+class = "plain"
+window = { quantity = "u64", from = 10, sources = ["SRC"] }
+```
+
+The field gets `set_<field>_window(quantity)`, which takes the quantity
+whole and writes its bits `from..from + width`: no site shifts, casts or
+drops bytes on the way. Loading refuses a window that is the whole
+quantity, reaches past it or is signed, and a window on a field with
+values, a range, a pointer, a family or flags, or that is not written. A
+cut the vendor's code makes and the hardware does not ask for is not a
+window: it is the policy's (`vendor-narrowings`).
 
 Every field has one `class` from a closed set. The class fixes the admitted access and replay behavior; there is no
 separate access key. `read-observed` records a limited CPU access contract,
@@ -606,12 +712,12 @@ and numeric mux inputs. `gate_groups()` returns resolved fields and sources;
 `shared_controls()`, `clock_sources()`, `interrupt_sources()` and
 `unbound_interrupts()` retain their checked root facts.
 
-### Ownership policy (`schema = 6`)
+### Ownership policy (`schema = 7`)
 
 `chip_policy::ChipPolicy::load(path, model, evidence)` reads the ownership
 policy over a loaded `ChipModel`.
 
-The policy holds ownership and transactions only. A **part** is the words
+The policy holds ownership and the transactions the PAC renders only. A **part** is the words
 of one MMIO instance one owner holds; a **partition** is one owner, a
 generated owner type holding parts of any number of instances, with no
 limit on the parts of one instance. Every word (an expanded element: a
@@ -621,7 +727,7 @@ rest" of an instance or of the chip. Analog-I2C instances are reached
 through their I2C master's words and are not partitioned.
 
 ```toml
-schema = 6
+schema = 7
 chip = "esp32s31"                 # the root's chip
 
 [[partitions]]
@@ -679,13 +785,8 @@ reason = "Event channel three is unused."
 name = "enable_ieee802154_etm_channel0"
 register = "MODEM_ETM.CHANNEL_ENABLE_SET"
 value = 0x00000001
+whole-word = true
 sources = ["IDF_IEEE802154_ETM"]
-
-[[field-replace-modifies]]
-name = "set_ieee802154_channel"
-fields = [{ field = "IEEE802154.CONFIG.CHANNEL", source-bit-offset = 0 }]
-domain = "Channel"
-sources = ["IDF_IEEE802154_LL"]
 ```
 
 Each rendered fixed-register image also exposes `<NAME>_IMAGE: u32` in
@@ -719,38 +820,73 @@ A part with any flag, `observes` or `triggers` has a `description` and
 `sources`. Partitions have unique names and members, a description and at
 least one part; a part selects at least one word.
 
-Policy domains (`flag-domains`, `enum-domains`, `bounded-domains`,
-`opaque-domains`, `bitwise-composed-domains`) retain operation-specific inputs.
-A `[[field-domains]]` entry names `name` (the policy's UpperCamelCase name)
-and `field` (`INSTANCE.REGISTER.FIELD`, including templates), with an optional
-policy `description`: it refers to the type's `value-range` or `values`
-without copying them. `positioned = true` places an enum reference's
-values at the field's own bits, for a masked register modify whose input is
-exactly that field's lane (for example, the TSENS clock-enable bit at
-position 30); the shift is the field's, never a copy. Bounded references
-are unpositioned. All transaction validation uses the referenced domain.
-An opaque or bitwise-composed domain names its `register` and is used on
-it alone. Transactions name `INSTANCE.REGISTER` and
-`INSTANCE.REGISTER.FIELD` of the root, a template key for every element
-(`MODEM_ETM.CH%s_EVENT.ID`), and take no `peripheral` or `exposure`. The
-kinds are `interrupt-snapshots` (`status`, optional `events`), `field-reads`,
-`full-register-reads`, `register-image-reads`, `partition-image-reads`,
-`full-register-writes`, `pointer-fields`, `zero-based-field-writes` (`fields`),
-`sampled-bit-zero-writes`, `zero-register-writes`,
-`fixed-register-images`, `fixed-register-sequences` (each step one
-element, or an element range), `masked-register-modifies`,
-`field-or-modifies`, `field-clear-modifies`, `field-replace-modifies` and
-`indexed-bit-set-modifies`. Names are unique `lower_snake_case` across
-all transactions; the fields of one transaction lie in one register.
+Transactions name `INSTANCE.REGISTER` and `INSTANCE.REGISTER.FIELD` of the
+root, a template key for every element (`MODEM_ETM.CH%s_EVENT.ID`), and take
+no `peripheral` or `exposure`. Each renders a method no field accessor
+expresses ("The thin PAC", "Owners, names and policy items"); every other
+write is a sequence of field accessors and belongs to the HAL, which keeps no
+record of it. The kinds:
+
+| Kind | What it renders |
+| --- | --- |
+| `interrupt-snapshots` (`status`, optional `events`) | a sample of the status word into an affine token and its acknowledgement |
+| `partition-image-reads` | each part's readable, side-effect-free words, raw |
+| `zero-based-field-writes` (`fields`, `whole-word-bits`) | a write from zero of the fields beside the vendor's fixed ones |
+| `zero-register-writes` (`register`) | a sourced zero publication to a `read-observed` word |
+| `fixed-register-images` | a `whole-word` image, an acknowledgement with its proof (`masks` or `consumed-event`), or a configuration of a readable hardware-updated word without a modify accessor |
+| `fixed-register-sequences` | each step's whole-word image, one method a step; the HAL orders them |
+| `field-or-modifies` (`field`) | the vendor's OR of a typed reference's image into a fresh read of one pointer field |
+| `vendor-narrowings` (`field`, `value`, `from`, `arithmetic`, `description`) | the vendor's fitting of a number of its own into one field: a setter `name` on the field's register writer |
+
+A record that would render nothing is refused, so none enters the file: a
+`zero-register-write` of a word that is not `read-observed` and a
+`field-or-modify` of a field that is not a hardware pointer fail to
+load; a write from zero without `whole-word-bits` and a sequence
+step that is not a whole-word image cannot be written; a fixed image of
+none of the forms above fails to render, which `cargo registers validate`
+runs. Names are unique `lower_snake_case` across all transactions; the
+fields of one transaction lie in one register.
+
+A vendor narrowing is how the vendor's code fits a number of its own into
+a field the hardware does not ask it to fit: a table's byte masked, an
+index taken modulo, overlapping fields, a bit dropped, a signed
+coefficient clamped. Its entries are the places the vendor guards no
+overflow, the candidates for a refusal in the steps that own those
+values.
+
+```toml
+[[vendor-narrowings]]
+name = "set_power_0_of_table_byte"
+field = "WIFI_MAC.TB_POWER%s.POWER_0"
+value = "u8"
+arithmetic = "low-bits"
+description = "hal_init_tb_power stores the low six bits of the table byte."
+sources = ["SRC"]
+```
+
+`field` is `INSTANCE.TEMPLATE.FIELD`. `value` is the vendor's integer type
+(`u8` … `u64`, `i8`, `i16`, `i32`). `arithmetic` is one of:
+- `low-bits`: the number's bits `from..from + width`; the field lies inside
+  the number and is not all of it;
+- `symmetric-saturation`: a signed number, `from` 0, clamped to
+  `±(2^(width − 1) − 1)`, then its two's complement; the field is 2 bits
+  up to the number's width.
+
+The setter `name(value)` is rendered for that entry alone, on the writer `W`
+of the field's register, and is called inside the part's `modify_`. Several
+fields of one vendor store keep one read-modify-write. Loading refuses an
+entry whose arithmetic does not fit its field, a field that its part does
+not read, modify and write back or that admits fewer values than its width,
+a field without a native setter, a name used twice, and an entry without a
+description or sources.
 
 A fixed-sequence step that names a template with `first` and `count`
-(`{ register = "WIFI_MAC.HE_SCRATCH%s", first = 0, count = 120, value = 0,
-whole-word = true }`, the spelling of a part's `elements`) is an element
+(`{ register = "WIFI_MAC.HE_SCRATCH%s", first = 0, count = 120, value = 0 }`,
+the spelling of a part's `elements`) is an element
 range: it writes its image to `count` elements from `first`, in ascending
 order. `count` may cover the whole array; a range outside the array, an
 empty one, one over a single element or `first` without `count` is a load
-error. An element range is a `whole-word` step and its sequence's only
-step. Every element takes the rules of a sequence step below and one owner
+error. An element range is its sequence's only step. Every element takes the rules of a sequence step below and one owner
 holds them all.
 
 A word containing a `read-observed` field admits only observation and a
@@ -764,90 +900,61 @@ What a transaction may reach follows the field class and the word:
 
 | Transaction | Fields it may write or read | Its word |
 | --- | --- | --- |
-| read | not `write-only`, `write-trigger` or `read-clears` | reads without a side effect: no FIFO, read side effect or `read-clears` field |
-| write from zero (full, zero-based, sampled bit, pointer, zero register) | `plain`, `write-only`, `write-trigger`; a data port's `hardware-written` field by a full-register write (a pointer: `plain` or `write-only`; a sampled bit: one `plain` bit); a zero-based write's `whole-word-bits` also `read-only` fields and undeclared bits | no FIFO or command register, no `self-clearing`, `set-only` or `write-one-to-clear` field, no `hardware-written` field outside a data port; a data port only by a full-register write; at least one field a write gives a value |
-| read-modify-write | `plain` | reads without a side effect; no command register, data port, `write-only`, `write-one-to-clear`, `self-clearing`, `set-only` or `hardware-written` field |
-| fixed image or sequence step | sets bits of `plain`, `write-only`, `write-trigger`, `set-only`, `self-clearing`, `hardware-written`; with `whole-word` also undeclared bits and `read-only` fields | no FIFO or command register; at least one writable field even for zero or `whole-word`; W1C only by a paired image with a proof, never a sequence step |
+| write from zero (zero-based, zero register) | `plain`, `write-only`, `write-trigger`; its `whole-word-bits` also `read-only` fields and undeclared bits | no FIFO, data port or command register, no `self-clearing`, `set-only`, `write-one-to-clear` or `hardware-written` field; at least one field a write gives a value |
+| pointer OR (read-modify-write) | one `plain` pointer field | reads without a side effect; no command register, data port, `write-only`, `write-one-to-clear`, `self-clearing`, `set-only` or `hardware-written` field |
+| fixed image or sequence step | sets bits of `plain`, `write-only`, `write-trigger`, `set-only`, `self-clearing`, `hardware-written`; with `whole-word` (every sequence step) also undeclared bits and `read-only` fields | no FIFO or command register; at least one writable field even for zero or `whole-word`; W1C only by a paired image with a proof, never a sequence step |
 
 A non-whole-word fixed image of a readable hardware-updated register without a
 generic modify accessor renders a named configuration operation. It replaces
 the declared writable lanes and preserves undeclared and read-only bits. It
 does not grant arbitrary writes to hardware-updated fields.
 
-`register-image-reads` names one 32-bit `register` element, a transaction
-`name` and `sources`. It renders an infallible `&self -> u32` read on that
-word's existing owner, including a read-only owner. The word must read
-without a side effect, and every declared field must have a defined
+`record-words` is not a transaction: it names a register whose observation
+a diagnostic record keeps as the hardware has it. Each entry names one
+`register` (`INSTANCE.REGISTER`, an element or a register array's template,
+whose elements share it), its `reason` (which record keeps the word, and why
+its fields do not suffice) and `sources`. The register's read value `R` then
+has `record_word(self) -> u32`: the whole word, with undeclared and reserved
+bits, undecoded. The method reads nothing more, since the owner's ordinary
+read gave `R`, and it grants no write, acknowledgement or other word. A
+register not named has no such method. The word decides nothing: its fields
+are decided on by their readers, and the layer tests hold the method to the
+files that build records. The word must read without a side effect, some
+owner must read it, and every declared field must have a defined
 observational class: `plain`, `read-only`, `read-observed`, `set-only`,
 `self-clearing`, `hardware-written` or `debug-only`. A `write-only`,
 `write-trigger`, `write-one-to-clear`, `read-clears` or `unknown` field
-rejects the whole word, including when other fields are readable. FIFO and
-other read side effects also reject it. Undeclared and reserved bits remain
-in the returned image, without assigning them a meaning; an explicitly
-`unknown` field does not grant observation. The read grants no write,
-acknowledgement or access to other words or owners. For example:
+rejects the register, including when other fields are readable. FIFO and
+other read side effects also reject it. For example:
 
 ```toml
-[[register-image-reads]]
-name = "read_timer_status_image"
+[[record-words]]
 register = "TIMER.STATUS"
+reason = "The timer's fault record keeps the status word beside its cause."
 sources = ["SRC_TIMER_STATUS_CONSUMER"]
 ```
 
-The shapes and inputs:
+A `zero-based-field-write` stores fixed ones outside its fields,
+`whole-word-bits = { value, sources }` (a vendor's store of a whole word):
+nonzero, disjoint from its fields, only bits of `read-only` fields or of no
+field, each field's value one its constraint admits, with their own
+sources. The bits grant no setter and no read-modify-write; no other kind
+takes them.
 
-- a `full-register-write` names its word's one 32-bit field and takes a
-  `domain` or `pointer = true` referring to that field's type-level pointer
-  fact; a
-  `full-register-read` names one element's one 32-bit field and an opaque
-  domain or a bounded one of every `u32`; a signed `field-read` reads an
-  8-, 16- or 32-bit field;
-- a `masked-register-modify`'s preserve, input and set masks are disjoint
-  and cover all 32 bits; its domain's values fit the input mask, except an
-  opaque domain's, a raw word the mask selects from;
-- `field-or-modifies` and `field-clear-modifies` take a bounded domain
-  from zero, an enum domain or a fixed `value`; `field-replace-modifies`
-  also a bitwise-composed domain, and an `input-transform` (on a domain,
-  with a nonzero `retain-mask`, adding or subtracting) truncates to its
-  retain mask. The bits the input may set (a fixed value, a bounded
-  domain's bits up to its maximum, an enum's values, a composed output
-  mask, a transform's retain mask) lie in the input bits the projections
-  take;
-- `indexed-bit-set-modifies` take a bounded domain from zero or an enum
-  domain whose every index lies below the field's width;
-- a `zero-based-field-write` may store fixed ones outside its fields,
-  `whole-word-bits = { value, sources }` (a vendor's store of a whole
-  word): nonzero, disjoint from its fields, only bits of `read-only`
-  fields or of no field, each field's value one its constraint admits,
-  with their own sources. The bits grant no setter and no
-  read-modify-write; no other kind takes them.
-
-A policy `pointer-fields` entry contains only `name`, `field` and `sources`:
-a typed pointer-image operation referencing the field's hardware fact. It
-names a plain or write-only pointer. Neither this entry nor a full-register
-write may redeclare `points-to`, `placement`, `encoding` or `member-offset`.
-
-Every hardware pointer field is protected, including those with no pointer
-operation in policy. It is set only from a typed reference image, by a
-`field-or-modifies` or `field-replace-modifies` of one field from input bit
-zero with neither `domain` nor `value`, a `zero-based-field-write` of its
-image, or to zero. A field exposed by a full-register pointer write is set
-only by that write or to zero by a write from zero. No fixed image, masked
-modify, indexed bit set, sampled bit or integer full write may forge either
-kind of address. Template and element spellings denote the same lanes.
+Every hardware pointer field (its type's pointer fact) is protected: it is
+set only from a typed reference's image, by a `field-or-modify` of the one
+field, a `zero-based-field-write` of its image, or to zero. No fixed image
+or sequence step may forge it. Template and element spellings denote the
+same lanes.
 
 A field's `write-range` or `write-values-only` bounds every transaction:
 every lane of a fixed image or step, and the zero a write from zero
 leaves in its other fields, is a value its field takes. A snapshot's
 acknowledgement may write any subset of its sampled mask and consumed
-fields, including zero for retained events and lanes outside them; these possible clear-field
-values must all satisfy the field's constraints. A
-`full-register-write` takes a bounded domain inside the range or an enum
-of taken values, and a `field-replace-modify` a fixed value or, from input
-bit zero of its one projection and untransformed, such a domain; a
-`zero-based-field-write` takes a field with named values only,
-not a narrower range. Every other transaction on a constrained field
-fails.
+fields, including zero for retained events and lanes outside them; these
+possible clear-field values must all satisfy the field's constraints. A
+`zero-based-field-write` takes a field with named values only, not a
+narrower range; a pointer OR replaces no constrained field.
 
 A `write-one-to-clear` field is written only by its snapshot's
 acknowledgement. A snapshot names its `status` element; its clear element
@@ -919,12 +1026,20 @@ the only others are the generated controls of the root's links (below).
 | `set_<instance>_<role>_clock(&mut self, on: bool)`, `set_<instance>_<role>_reset(&mut self, asserted: bool)` | each clock or reset link of the root (a fact: which field gates or resets which instance) whose one-bit `plain` field, set as a `bool`, lies in a word the part holds with a `modify_<register>` that needs no index; a field in `[[shared-controls]]` takes one `set_<shared control>_clock` or `_reset` instead of one per user; muxes and other links have none |
 
 Names are the model's in snake case (`r#` before a keyword). A repeated
-register takes `index: oer_portable_mmio::Index<COUNT>` first. A field value is
+register takes `index: oer_portable_bounded::Index<COUNT>` first. A field value is
 `bool` for one bit, the native integer for 8, 16 and 32 bits,
-`oer_portable_mmio::Bits<WIDTH>` otherwise. A field limited to its `values` by
+the PAC's `Bits<WIDTH>` otherwise. A field limited to its `values` by
 `write-values-only`, or one whose `values` cover its width, takes its enum
 unless a narrower `write-range` bounds it: then it takes a bounded
-`<Field>Range`. A field with `values` has a `<field>_variant()` getter. A
+`<Field>Range`. A field whose `values` cover its width reads as its enum:
+its getter returns the name, and no getter returns its number. A field with a
+few named values reads as its number, and its `<field>_variant()` getter
+returns `Option` of the name. A reader that wants one fact writes
+`matches!`; no predicate getter is generated. A field with named values that stays open
+for writing (its setter takes the number, or a write range that holds every
+name) has `From` of its enum into the setter's type, so a writer passes a
+name without converting it to a number; a name outside the write range has
+no conversion. A
 field with a `pointer` fact takes `oer_portable_memory::DmaRef<Layout>` of its target
 layout, or the window's `DmaWindowAddress` for a raw buffer, and stores its
 encoding (`member-offset` added, shifted, its width kept), and
@@ -932,6 +1047,11 @@ encoding (`member-offset` added, shifted, its width kept), and
 `set_<field>_prefix()` alone and a write from zero starts from its prefix. A
 register a read changes has no accessor, and a field whose class gives no
 setter has none.
+A field that `carries` a range has, beside its own accessors,
+`set_<field>_<range>(value: Range)` on a writer and `<field>_<range>()`
+returning `Range` on a reader, so the range's word reaches the field
+without passing through a number. A layout range has `ZERO`, the value a
+word is built from.
 
 What a write does with the lanes it does not set:
 
@@ -985,8 +1105,30 @@ What a write does with the lanes it does not set:
   naming one `interrupt` implements `InterruptSource` with that source; a
   part naming several implements only `InterruptSources` with them, so it
   never stands where one source is expected. A
-  part that reaches an 8- or 16-bit word is refused: owners reach 32-bit
-  words only.
+  byte register (`width = 8`, a register of its own inside a word, such as
+  a CLIC line's pending, enable, attribute and control bytes) is reached
+  by its own byte access (`oer_portable_mmio`'s `read_byte`,
+  `write_byte`): its owner lists it in `BYTES` (`OWNED_BYTES`,
+  `OBSERVED_BYTES`) apart from its words, and no byte lies in a word a
+  block lists. A byte's record word is the byte, zero-extended. A part
+  that reaches a 16-bit register, or splits a byte by field, is refused:
+  nothing uses one.
+- **Observing a shared part's bytes.** A `shared` part's register is
+  reached from every context, so a part of the same instance that only
+  reads it needs no division with it: it lists such a byte in
+  `OBSERVED_SHARED_BYTES` (its block too, which claims it not), reads it
+  without a side effect and never writes it. The policy admits an
+  observation only of a register that reads freely (`observes`), of the
+  part's own instance; only a shared part's byte registers are observed
+  so, and an observation of its 32-bit word is refused. On a hart-local
+  instance an observation reads the accessing hart's register, as an
+  observer of any word does, while a store through the shared part takes
+  the hart's proof (below).
+- **Claims by bytes.** The claims' check takes each claimed block's base,
+  words and bytes, and refuses one place claimed twice: a word two blocks
+  list, a byte two blocks list, or a word one lists that holds a byte
+  another lists. Two blocks share one word only as disjoint bytes of it.
+  An observed shared byte is no claim: its shared part's block lists it.
 - **Hart-local claims.** A part or division on a `hart-local` instance is
   claimed once per hart: its partition member is
   `[Owner; super::HARTS]`, element `h` hart `h`'s own copy, accessed only
@@ -994,9 +1136,19 @@ What a write does with the lanes it does not set:
   ownership module then has one `disjoint_blocks` check per hart context,
   over every other block and that hart's hart-local blocks, so two harts'
   copies at one address are never compared. A `shared` part on a
-  hart-local instance is refused.
-- **Policy items.** Only the items field accessors cannot express render:
-  `whole-word` fixed images, each `whole-word` step of a fixed sequence
+  hart-local instance names the proof of a hart its stores take
+  (`hart-proof`, a type path generic over the hart, such as
+  `oer_portable_riscv::OnHart`), and is refused without one; a proof on any
+  other part is refused. Its owner is one type a hart (`Owner<H>`), its
+  partition member a tuple of each hart's copy, `(Owner<0>, Owner<1>,)`.
+  It reads nothing and has no generic store: its only stores are its
+  `whole-word` fixed images of a byte array it holds whole, one method an
+  image, `name(&self, index, &Proof<H>)`, each storing the whole byte
+  through `&self` (the CLIC's pending bytes, `pend_line` and
+  `clear_line`).
+- **Policy items.** The policy holds only items field accessors cannot
+  express, and each renders: `whole-word` fixed images, each step of a
+  fixed sequence
   (one method per image, `<sequence>_<element>`; the HAL orders the
   steps), an element range (one method named after its sequence that
   stores every element of the range in ascending order through an indexed
@@ -1005,13 +1157,15 @@ What a write does with the lanes it does not set:
   array), fixed images with a `masks` (masked first, whole-word or not) or
   `consumed-event` proof, interrupt snapshots (with the consumed field as
   an `Option` argument; the token reads back its sampled `bits()` and has
-  no constructor), zero-based writes with `whole-word-bits` and
-  field-or-modifies of a pointer field (a typed reference's image ORed
+  no constructor), configurations of a readable hardware-updated word
+  without a modify accessor, zero publications to a `read-observed` word,
+  zero-based writes with `whole-word-bits`, field-or-modifies of a
+  pointer field (a typed reference's image ORed
   into a fresh read) and partition image reads (on each part of the
   partition, `<name>(index)` reads the part's readable side-effect-free
   words whole, at `<NAME>_OFFSETS`, a diagnostic without field decoding).
   Each becomes a method of the part that owns it; every
-  other transaction is HAL code over the accessors.
+  other write is HAL code over the accessors, with no policy record.
 
 ### Linker fragment
 
@@ -1035,10 +1189,12 @@ The PAC's `analog_i2c` module is the dictionary of these facts and performs
 no access: `blocks` (each code), `Profile`, `route(profile, code)`,
 `Request` (an original request code kept apart from the byte it reaches),
 a module per instance with a module per register holding its `ADDRESS` and
-a `Field` per field and view, `REGISTERS` (each byte's described, opaque
-and reserved bits and known reset), `READ_SAFE` (the bytes a finite
-reviewed epoch admits to a read) and `CAPTURE` (those with an explicit
-comparison mask). The value types are `chips/family/drivers/regi2c::model`'s.
+a `Field` per field and view, `READ_SAFE` (the bytes a finite reviewed
+epoch admits to a read) and `CAPTURE` (those with an explicit comparison
+mask), and `Placed`, a value placed in one field: it names its field and
+so the byte register it is written to. The value types are the analog
+register space's vocabulary,
+`chips/family/registers/analog-i2c`, a crate below the PAC.
 `AnalogAddress { block, index }` is a transport identity, never a CPU
 address.
 
@@ -1158,3 +1314,13 @@ signed stride is in bits. Every lane must fit its register and remain
 disjoint. Readers and writers take one `Index<count>` and preserve every
 other lane and unassigned bit. The bus operation remains a whole-word access.
 Constrained fields, pointers and action fields do not admit field `dim`.
+
+## Tests
+
+The renderer's tests run on a synthetic chip (`src/chip_render/fixture/`),
+held in memory and edited per case by `synthetic`, which the `test-support`
+feature exposes. The model's own tests check what renders and what is
+refused. `oer-tools-registers-model-rendered` renders each variant its tests
+need in its build script, then compiles and runs the programs over it as
+tests on host memory. Its `tests/refused.rs` hands the programs no owner
+may build to the pinned rustc, on its standard input.

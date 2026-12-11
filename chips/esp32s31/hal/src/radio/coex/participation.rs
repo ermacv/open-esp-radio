@@ -3,144 +3,91 @@
 //! Splitting the radio issues each client its [`CoexAbsent`]. Entering
 //! coexistence turns it into a [`Coexisting`] and leaving turns it back, so
 //! a client takes part at most once and `coex_enable` and `coex_disable`
-//! cannot be unbalanced. A client leaves common power only while it shows
-//! its [`CoexAbsent`]: it cannot leave power while it takes part. External
-//! coexistence takes part with its own [`ExternalCoexistence`]. The
-//! domain's participant set follows these states; the coexistence policy
-//! acts on it in the shared radio's owner (the `oer-chips-family-radio-coex` README
-//! records the participant policy).
+//! cannot be unbalanced. Wi-Fi powers down only while it shows its
+//! [`CoexAbsent`]: it cannot power down while it takes part.
 //!
-//! Coexistence does not depend on the client's common power: Wi-Fi enables
-//! it before entering power, Bluetooth after its PHY engine and IEEE 802.15.4
-//! on request.
+//! Coexistence does not depend on Wi-Fi's power: Wi-Fi enables it before
+//! its power-up.
 
 use core::marker::PhantomData;
 
-use crate::power::radio::{RadioClient, RadioClientKind};
+use crate::power::radio::RadioMember;
 
 /// Client `K` takes no part in coexistence.
 ///
-/// A client leaves common power only while it shows this state:
+/// Wi-Fi powers down only while it shows this state:
 ///
 /// ```
-/// use oer_chips_esp32s31_hal::{
-///     radio::ieee802154::Ieee802154Powered,
-///     radio::domain::{CoexAbsent, CommonPower, Ieee802154Client, RadioDomain},
-/// };
+/// use oer_chips_esp32s31_hal::radio::domain::{CoexAbsent, RadioDomain, WifiMember};
+/// use oer_chips_esp32s31_hal::radio::ieee80211::client::{WifiCold, WifiPowered};
 ///
-/// fn leave<B: oer_chips_esp32s31_hal::power::PlatformClockBackend>(
-///     radio: &mut RadioDomain<B>,
-///     powered: Ieee802154Powered,
-///     power: CommonPower<Ieee802154Client>,
-///     coex: &CoexAbsent<Ieee802154Client>,
-/// ) {
-///     let _ = powered.power_down(radio, power, coex);
+/// fn leave(
+///     radio: &mut RadioDomain,
+///     powered: WifiPowered,
+///     coex: &CoexAbsent<WifiMember>,
+/// ) -> WifiCold {
+///     powered.power_down(radio, coex)
 /// }
 /// ```
 ///
 /// Not while it takes part:
 ///
 /// ```compile_fail,E0308
-/// use oer_chips_esp32s31_hal::{
-///     radio::ieee802154::Ieee802154Powered,
-///     radio::domain::{CommonPower, Coexisting, Ieee802154Client, RadioDomain},
-/// };
+/// use oer_chips_esp32s31_hal::radio::domain::{Coexisting, RadioDomain, WifiMember};
+/// use oer_chips_esp32s31_hal::radio::ieee80211::client::{WifiCold, WifiPowered};
 ///
-/// fn leave<B: oer_chips_esp32s31_hal::power::PlatformClockBackend>(
-///     radio: &mut RadioDomain<B>,
-///     powered: Ieee802154Powered,
-///     power: CommonPower<Ieee802154Client>,
-///     coex: &Coexisting<Ieee802154Client>,
-/// ) {
-///     let _ = powered.power_down(radio, power, coex);
+/// fn leave(
+///     radio: &mut RadioDomain,
+///     powered: WifiPowered,
+///     coex: &Coexisting<WifiMember>,
+/// ) -> WifiCold {
+///     powered.power_down(radio, coex)
 /// }
 /// ```
 ///
 /// And the state cannot be made outside the radio split:
 ///
 /// ```compile_fail,E0451
-/// use oer_chips_esp32s31_hal::radio::domain::{CoexAbsent, WifiClient};
+/// use oer_chips_esp32s31_hal::radio::domain::{CoexAbsent, WifiMember};
 ///
-/// let _coex: CoexAbsent<WifiClient> = CoexAbsent { _client: core::marker::PhantomData };
+/// let _coex: CoexAbsent<WifiMember> = CoexAbsent { _client: core::marker::PhantomData };
 /// ```
 #[must_use = "a client's coexistence state returns to the radio when it reunites"]
 #[derive(Debug)]
-pub struct CoexAbsent<K: RadioClientKind> {
+pub struct CoexAbsent<K: RadioMember> {
     _client: PhantomData<fn() -> K>,
 }
 
-impl<K: RadioClientKind> CoexAbsent<K> {
+impl<K: RadioMember> CoexAbsent<K> {
     pub(crate) const fn issued() -> Self {
         Self {
             _client: PhantomData,
         }
-    }
-
-    /// A state outside a radio split, for host tests of the later stages.
-    #[cfg(test)]
-    pub const fn for_host_test() -> Self {
-        Self::issued()
     }
 }
 
 /// Client `K` takes part in coexistence.
 #[must_use = "coexistence is left through the shared radio's owner"]
 #[derive(Debug)]
-pub struct Coexisting<K: RadioClientKind> {
+pub struct Coexisting<K: RadioMember> {
     _client: PhantomData<fn() -> K>,
 }
 
-impl<K: RadioClientKind> Coexisting<K> {
-    /// The client that takes part.
-    pub const fn client(&self) -> RadioClient {
-        K::CLIENT
+impl<K: RadioMember> Coexisting<K> {}
+
+impl<K: RadioMember> CoexAbsent<K> {
+    /// Enter coexistence.
+    pub(crate) const fn enter(self) -> Coexisting<K> {
+        let Self { _client } = self;
+        Coexisting { _client }
     }
 }
 
-/// External coexistence takes part in coexistence.
-#[must_use = "external coexistence is stopped through the shared radio's owner"]
-#[derive(Debug)]
-pub struct ExternalCoexistence {
-    _private: (),
-}
-
-/// The radios that enabled coexistence (`coex_core_enable`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct CoexParticipants(oer_chips_family_radio_power::membership::Participants);
-
-impl CoexParticipants {
-    pub(crate) const fn count(self) -> u32 {
-        self.0.count()
-    }
-
-    /// Enter client `K`; returns how many take part.
-    pub(crate) fn enter_client<K: RadioClientKind>(
-        &mut self,
-        absent: CoexAbsent<K>,
-    ) -> (Coexisting<K>, u32) {
-        let CoexAbsent { _client } = absent;
-        let count = self.0.enter(K::CLIENT);
-        (Coexisting { _client }, count)
-    }
-
-    /// Leave client `K`; returns how many still take part.
-    pub(crate) fn leave_client<K: RadioClientKind>(
-        &mut self,
-        coexisting: Coexisting<K>,
-    ) -> (CoexAbsent<K>, u32) {
-        let Coexisting { _client } = coexisting;
-        let count = self.0.leave(K::CLIENT);
-        (CoexAbsent { _client }, count)
-    }
-
-    pub(crate) fn enter_external(&mut self) -> (ExternalCoexistence, u32) {
-        let count = self.0.enter_external();
-        (ExternalCoexistence { _private: () }, count)
-    }
-
-    pub(crate) fn leave_external(&mut self, external: ExternalCoexistence) -> u32 {
-        let ExternalCoexistence { _private: () } = external;
-        self.0.leave_external()
+impl<K: RadioMember> Coexisting<K> {
+    /// Leave coexistence.
+    pub(crate) const fn leave(self) -> CoexAbsent<K> {
+        let Self { _client } = self;
+        CoexAbsent { _client }
     }
 }
 

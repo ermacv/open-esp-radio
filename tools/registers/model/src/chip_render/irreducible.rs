@@ -2,7 +2,7 @@
 //! of the part the policy gives them to:
 //!
 //! - a fixed image marked `whole-word` (the vendor's store of a whole word,
-//!   undeclared and read-only bits included), and each such step of a fixed
+//!   undeclared and read-only bits included), and each step of a fixed
 //!   sequence, one method per image; the HAL orders the steps;
 //! - a fixed image acknowledging write-one-to-clear events with its proof:
 //!   the enable word it masks first (`masks`) or the event the caller
@@ -14,13 +14,14 @@
 //! - a write from zero storing sourced `whole-word-bits` beside its fields;
 //! - a field-or-modify of a pointer field: the vendor's OR of a typed
 //!   reference's image into a fresh read;
-//! - a register image read: one side-effect-free word, whole and undecoded;
 //! - a partition image read: on each part of the partition, a read-only
 //!   diagnostic image of the part's readable, side-effect-free words, raw.
 //! - a sourced zero publication to a read-observed word, without a load.
 //!
-//! Every other transaction of the policy is a sequence of field accessors
-//! and belongs to the HAL.
+//! Every other write is a sequence of field accessors and belongs to the
+//! HAL: the policy keeps no record of it. A fixed image of none of the forms
+//! above renders nothing and is refused; the loader refuses the other
+//! kinds' such records, or their types cannot write them.
 
 use std::fmt::Write as _;
 
@@ -117,6 +118,102 @@ fn doc(body: &mut String, summary: &str, register: &str, sources: &[String]) {
     );
 }
 
+/// The stores of a shared part with a hart's proof: its fixed images, the
+/// only stores it has, each of a whole byte of an array it holds, through
+/// `&self`, taking the proof of the hart whose copy of the words the owner
+/// is (`proof<H>`). The part has no read and no other store.
+fn render_proven_images(
+    body: &mut String,
+    output: &mut String,
+    plan: &TypePlan<'_>,
+    owner: &Owner<'_>,
+    policy: &ChipPolicy,
+    proof: &str,
+) -> Result<(), Error> {
+    let file = policy.file();
+    let entity = format!("{}.{}", owner.partition, owner.name());
+    let mut rendered = 0;
+    for image in file
+        .fixed_register_images
+        .iter()
+        .filter(|image| policy.owner(&image.name) == Some(owner.id))
+    {
+        let name = image.name.as_str();
+        let key = image
+            .register
+            .split_once('.')
+            .map_or(image.register.as_str(), |(_, key)| key);
+        let template = plan
+            .templates
+            .iter()
+            .find(|template| template.key == key)
+            .ok_or_else(|| {
+                Error::new(
+                    name,
+                    format!("{} is no register of the part's type", image.register),
+                )
+            })?;
+        let (Some((offset, stride, count)), 8) = (template.array, template.width) else {
+            return Err(Error::new(
+                name,
+                "a shared part with a hart's proof stores whole bytes of an array it holds",
+            ));
+        };
+        if !template
+            .elements
+            .iter()
+            .all(|element| owner.words.owned.contains(&element.offset))
+        {
+            return Err(Error::new(
+                name,
+                format!(
+                    "{} holds only some elements of {}",
+                    owner.name(),
+                    image.register
+                ),
+            ));
+        }
+        if image.value > 0xff {
+            return Err(Error::new(name, "a byte's image is a byte"));
+        }
+        let constant = format!("{}_IMAGE", names::snake(name).to_ascii_uppercase());
+        doc(
+            output,
+            "The stored byte image",
+            &image.register,
+            &image.sources,
+        );
+        let _ = writeln!(
+            output,
+            "pub const {constant}: u32 = 0x{:02x};\n",
+            image.value
+        );
+        doc(
+            body,
+            &format!(
+                "Store the whole byte `0x{:02x}`, undeclared bits included, in element `index`, on hart `H`'s copy",
+                image.value
+            ),
+            &image.register,
+            &image.sources,
+        );
+        let _ = writeln!(
+            body,
+            "#[inline(always)]\npub fn {}(&self, index: oer_portable_bounded::Index<{count}>, _hart: &{proof}<H>) {{\n\
+             self.0.write_byte_shared_indexed::<0x{offset:x}, 0x{stride:x}, {count}>(index, {constant});\n}}\n",
+            names::ident(name)
+        );
+        rendered += 1;
+    }
+    if rendered == 0 {
+        return Err(Error::new(
+            &entity,
+            "a shared part with a hart's proof stores through its fixed images and has none",
+        ));
+    }
+    Ok(())
+}
+
 /// One accessor named after `sequence` that writes `step`'s whole-word
 /// image to elements `first..first + count` of its template, in ascending
 /// order, through an indexed word array of exactly those elements.
@@ -188,7 +285,7 @@ fn render_element_range(
     );
     let _ = writeln!(
         body,
-        "#[inline]\npub fn {}(&mut self) {{\nfor element in 0..{count} {{\nif let Ok(index) = oer_portable_mmio::Index::<{count}>::new(element) {{\nself.0.write_indexed::<0x{base:x}, 0x{stride:x}, {count}>(index, 0x{:08x});\n}}\n}}\n}}\n",
+        "#[inline]\npub fn {}(&mut self) {{\nfor element in 0..{count} {{\nif let Ok(index) = oer_portable_bounded::Index::<{count}>::new(element) {{\nself.0.write_indexed::<0x{base:x}, 0x{stride:x}, {count}>(index, 0x{:08x});\n}}\n}}\n}}\n",
         names::ident(entity),
         step.value
     );
@@ -205,20 +302,15 @@ pub(super) fn render(
 ) -> Result<(), Error> {
     let file = policy.file();
     let mine = |name: &str| policy.owner(name) == Some(owner.id);
+    if let Some(proof) = &owner.part.hart_proof {
+        return render_proven_images(body, output, plan, owner, policy, proof);
+    }
     for zero in file
         .zero_register_writes
         .iter()
         .filter(|zero| mine(&zero.name))
     {
         let entity = zero.name.as_str();
-        if !model.register(&zero.register).is_some_and(|register| {
-            register
-                .fields
-                .iter()
-                .any(|field| field.class == FieldClass::ReadObserved)
-        }) {
-            continue;
-        }
         let target = element(entity, plan, owner, model, &zero.register)?;
         doc(
             body,
@@ -251,12 +343,18 @@ pub(super) fn render(
                     FieldClass::HardwareWritten | FieldClass::SelfClearing
                 )
             });
+        // Any other image is a write of the word's fields, which the
+        // generic accessors express: the policy keeps no record that
+        // renders nothing.
         if !(configuration
             || image.whole_word
             || image.masks.is_some()
             || image.consumed_event.is_some())
         {
-            continue;
+            return Err(Error::new(
+                entity,
+                "a fixed image of fields the word's accessors write renders nothing",
+            ));
         }
         if target
             .template
@@ -373,7 +471,7 @@ pub(super) fn render(
     for modify in file
         .field_or_modifies
         .iter()
-        .filter(|modify| modify.domain.is_none() && modify.value.is_none() && mine(&modify.name))
+        .filter(|modify| mine(&modify.name))
     {
         render_pointer_or(body, plan, owner, model, modify)?;
     }
@@ -382,7 +480,7 @@ pub(super) fn render(
         .iter()
         .filter(|sequence| mine(&sequence.name))
     {
-        for step in sequence.steps.iter().filter(|step| step.whole_word) {
+        for step in &sequence.steps {
             let entity = sequence.name.as_str();
             if step.first.is_some() || step.count.is_some() {
                 render_element_range(body, plan, owner, model, sequence, step)?;
@@ -424,25 +522,6 @@ pub(super) fn render(
         render_snapshot(body, output, plan, owner, model, snapshot)?;
     }
     for read in file
-        .register_image_reads
-        .iter()
-        .filter(|read| mine(&read.name))
-    {
-        let target = element(&read.name, plan, owner, model, &read.register)?;
-        let call = target.read(&read.name, owner)?;
-        doc(
-            body,
-            "Read the complete word without decoding or acknowledging it, including undeclared and reserved bits",
-            &read.register,
-            &read.sources,
-        );
-        let _ = writeln!(
-            body,
-            "#[inline]\npub fn {}(&self) -> u32 {{\n{call}\n}}\n",
-            names::ident(&read.name)
-        );
-    }
-    for read in file
         .partition_image_reads
         .iter()
         .filter(|read| read.partition == owner.partition)
@@ -452,12 +531,10 @@ pub(super) fn render(
     for write in file
         .zero_based_field_writes
         .iter()
-        .filter(|write| write.whole_word_bits.is_some() && mine(&write.name))
+        .filter(|write| mine(&write.name))
     {
         let entity = write.name.as_str();
-        let Some(bits) = &write.whole_word_bits else {
-            continue;
-        };
+        let bits = &write.whole_word_bits;
         let Some((register, _)) = write
             .fields
             .first()
@@ -541,6 +618,12 @@ fn render_partition_image(
         .enumerate()
         .map(|(index, offset)| format!("{index} => Some(self.0.read::<0x{offset:x}>()),\n"))
         .collect::<String>();
+    // A part with no readable word answers `None` for every index.
+    let (index, lookup) = if offsets.is_empty() {
+        ("_index", "None".to_owned())
+    } else {
+        ("index", format!("match index {{\n{arms}_ => None,\n}}"))
+    };
     let sources = read.sources.join(", ");
     let _ = writeln!(
         body,
@@ -551,8 +634,7 @@ fn render_partition_image(
          /// readable words without a read side effect, at\n\
          /// [`Self::{constant}_OFFSETS`], whole and undecoded; `None` past\n\
          /// its end.\n///\n/// SOURCE: {sources}.\n\
-         pub fn {method}(&self, index: usize) -> Option<u32> {{\n\
-         match index {{\n{arms}_ => None,\n}}\n}}\n",
+         pub fn {method}(&self, {index}: usize) -> Option<u32> {{\n{lookup}\n}}\n",
         name = read.name,
         len = offsets.len(),
         method = names::ident(&read.name),
@@ -568,16 +650,10 @@ fn render_pointer_or(
     plan: &TypePlan<'_>,
     owner: &Owner<'_>,
     model: &ChipModel,
-    modify: &crate::chip_policy::FieldBitModify,
+    modify: &crate::chip_policy::FieldOrModify,
 ) -> Result<(), Error> {
     let entity = modify.name.as_str();
-    let [projection] = modify.fields.as_slice() else {
-        return Err(Error::new(
-            entity,
-            "it ORs an address into more than one field",
-        ));
-    };
-    let Some((register, name)) = projection.field.rsplit_once('.') else {
+    let Some((register, name)) = modify.field.rsplit_once('.') else {
         return Err(Error::new(entity, "it names no field"));
     };
     let target = element(entity, plan, owner, model, register)?;
@@ -590,7 +666,7 @@ fn render_pointer_or(
         .ok_or_else(|| {
             Error::new(
                 entity,
-                format!("{} is no pointer field a write sets", projection.field),
+                format!("{} is no pointer field a write sets", modify.field),
             )
         })?;
     if !target.template.modifiable() {

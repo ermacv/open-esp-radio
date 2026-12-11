@@ -16,15 +16,17 @@
 //! installation, and an old loan pays only what is owed for it. Another network's
 //! loan does not compile here:
 //!
-//! ```compile_fail,E0308
-//! # use oer_protocols_network_core::claim;
-//! struct First;
-//! struct Second;
-//! # fn f(a: &mut [[u8; 64]; 1], b: &mut [[u8; 64]; 1]) {
-//! let (mut first, _) = claim::<First, 64, 1>(a).unwrap();
-//! let (mut second, _) = claim::<Second, 64, 1>(b).unwrap();
-//! let loan = second.loans().lend(0).unwrap();
-//! first.loans().give_back(loan);
+//! ```compile_fail,E0521
+//! # use oer_protocols_network_core::{BlockPlace, claim, with_local_network};
+//! # fn f<'m>(a: &'m mut [BlockPlace<'m, 64>; 1], b: &'m mut [BlockPlace<'m, 64>; 1]) {
+//! with_local_network(|first| {
+//!     with_local_network(|second| {
+//!         let (mut first, _) = claim(first, a);
+//!         let (mut second, _) = claim(second, b);
+//!         let loan = second.loans().lend(0).unwrap();
+//!         first.loans().give_back(loan);
+//!     });
+//! });
 //! # }
 //! ```
 
@@ -183,6 +185,8 @@ impl<B, const SOCKETS: usize> Loans<B, SOCKETS> {
             self.old = self.old.saturating_sub(1);
         } else if let Some(held) = self.held.get_mut(loan.socket) {
             *held = held.saturating_sub(1);
+        } else {
+            // A socket the table has no slot for holds no loan: nothing is counted.
         }
     }
 

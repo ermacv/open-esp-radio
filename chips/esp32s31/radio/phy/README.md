@@ -3,8 +3,8 @@
 This crate owns S31 RF algorithms, calibration state and finite hardware
 transitions. It consumes typed HAL operations; it does not link the vendor PHY
 library. Protocol runtimes own their MAC, descriptors, interrupt routes and
-connection state. The radio system owns the shared radio domain and serializes
-PHY lifecycle, retune and tracking calls through exclusive ownership.
+connection state. In the built tree a probe holds the shared radio domain
+and calls the PHY's lifecycle, retune and tracking itself.
 
 The [chip overview](../../README.md) links protocol and coexistence scopes.
 The [tracking contract](src/tracking/README.md) is the
@@ -64,22 +64,16 @@ reset or retained-sleep wakeup replay.
 | --- | --- | --- |
 | [Calibration](src/calibration/registration.rs), [analog](src/analog.rs), [RX](src/rx.rs), [TX](src/tx.rs) | Finite measurements, searches, ordered hardware actions and their results | No network sockets or protocol scheduling policy |
 | [PHY state](src/state.rs) | Configuration, calibration results, temperature references and cache values | Values do not grant register access |
-| [Client state](src/state/client.rs) and [tracking schedule](src/tracking/schedule.rs) | Active clients, source intervals and read-only demand | Wi-Fi and BT/154 are scheduling classes; BT and 154 remain distinct clients |
-| [Registered domain](src/domain.rs) | One `PhyDomain` per registration: calibration state and the shared client set | A domain cannot be cloned, rebuilt or paired with another epoch; operations check the registration epoch before hardware access |
-| [Concurrent domain](src/concurrent.rs) and its [target port](src/target_port/concurrent.rs) | The shared domain in the HAL radio domain; Wi-Fi, Bluetooth and IEEE 802.15.4 join it as clients | Lifecycle and tracking consume the radio domain and return it with their typed result |
+| [The one owner](src/owner.rs) and its [target operations](src/target_port/owner.rs) | The state's place, the registered handle, the proofs of RF open and closed, and when a tracking pass is due | The registered state has its own type; RF open and closed are proofs the operations take and give |
 | [Tracking graphs](src/tracking.rs) and [executor](src/executor.rs) | Execute selected children and validate their completions | No independent RF arbitration |
 | [Target port](src/target_port.rs), [family PHY](../../../family/radio/phy/README.md) and [HAL PHY](../../hal/src/radio/phy.rs) | Driver sequences over owned HAL register atoms | Hardware access is borrowed from the admitted owner |
-| [Analog register bus](../../../family/drivers/regi2c/README.md) | Field, configuration and parallel transitions of the vendor analog-I2C leaves | The transitions touch no bus; the target port and HAL drive them |
-| [Radio system](../system/README.md) | The radio domain, platform resources, first-join registration and deadline-driven periodic tracking | The P2 actor transfers an owned PHY transaction for tracking with grant-protect brackets; it pauses no protocol |
-| [HAL stopped-MAC check](../../hal/src/system/owner/maintenance.rs) | The stopped Wi-Fi MAC check at the final-client boundary | A CPU mutex does not stop MAC or DMA |
 | [Hardware coex control](../../../family/radio/coex/README.md) | Recovered timer requests, PTI, clock conversion and withdrawal accounting | Programmed timer identity is not an RF grant |
 
 ```mermaid
 flowchart TD
-    W[Wi-Fi client] --> L[Radio domain, owned by the radio system]
-    Z[IEEE 802.15.4 client] --> L
-    T[Tracking timer of the shared radio's owner] --> L
-    P[PHY demand and calibration state] --> T
+    W[Its owner: the PHY's place and the radio domain] --> L[Radio domain]
+    T[The owner's tracking timer] --> L
+    P[tracking_due over the PHY state] --> T
     L --> E[PHY finite executor]
     E --> H[HAL / semantic PAC]
     H --> RF[Shared RF / PLL / analog buses / baseband]
@@ -87,188 +81,172 @@ flowchart TD
     G --> C[Hardware coex timer bank]
 ```
 
-PHY supplies the algorithms, demand and the concurrent domain. The radio
-system owns that domain and runs registration and tracking in its P2 actor;
-coex supplies the hardware arbitration mechanism. Exclusive ownership of the
-PHY transaction serializes its register access. Tracking brackets RF-sensitive regions with a
-grant-protect request instead of pausing protocols. `admit_maintenance` checks
-pending tracking state, without a hard-window calendar or grant acknowledgement.
-A coex timer reply, client bit or PTI is never an ownership proof for the shared
-PHY, and the request bracket does not prove exclusive RF access.
+PHY supplies the algorithms and the state; its one owner runs registration,
+close, wake, the channel and tracking; coex supplies the hardware arbitration
+mechanism. The domain lent to an operation by `&mut` serializes the PHY's
+register access. Tracking brackets RF-sensitive regions with a grant-protect request
+instead of pausing protocols. A coex timer reply or PTI is never an ownership
+proof for the shared PHY, and the request bracket does not prove exclusive RF
+access.
 
 The Wi-Fi airtime scheduler selects packet service within a MAC epoch. It does
 not own the shared RF resource and cannot independently admit PHY maintenance.
 
 ## Power lifecycle boundary
 
-Client bookkeeping and physical RF power are separate state transitions. The
-last client leaving keeps RF, analog state and shared clocks physically
-powered until the radio system closes RF; a closed domain admits no client
-until it is woken.
+RF's power follows the owner's guards: `RfOpen` while RF is open, `RfClosed`
+while it is closed and the registration stays. Both hold one core whose
+destructor is the PHY's take-down.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Registered: register_concurrent_phy (first client)
-    Registered --> Registered: clients join and leave
-    Registered --> RfClosed: close_concurrent_rf (no client)
-    RfClosed --> Registered: wake_concurrent_rf
-    Registered --> Poisoned: started failure
-    RfClosed --> Poisoned: started wake failure
-    Poisoned --> [*]: reset required
+    [*] --> Open: register (the core made before its first write)
+    Open --> Closed: close (RfOpen taken, RfClosed given)
+    Closed --> Open: wake (RfClosed taken, RfOpen given)
+    Open --> [*]: the guard dropped, a transition's failure or its future let go
+    Closed --> [*]: the guard dropped
 ```
+
+The take-down holds the PHY's module (a no-op where it is held), ends the
+calibrations' obligations, makes the close's edges, releases TSENS, writes
+the PHY's own power, enable and reset fields off and releases the PHY's and
+calibration's modules, so the next registration holds them once.
 
 RF close runs the current-vendor pre-close temperature observation and the
 complete finite `phy_close_rf` graph: it disables hardware frequency control
 and AGC, closes the RF and frontend/baseband domains
-and publishes both retained analog close images. A preparation failure keeps
-RF open; failure after close begins poisons the domain.
+and publishes both retained analog close images. Any failure, the
+temperature observation's among them, gives no view.
 
 Retained wake executes the complete current-vendor wake parent in recovered
 order without retiring the registration epoch: frontend/baseband and
 analog-I2C power, retained frequency publication, channel and TX-cap state,
 PBUS boundaries, PHY and AGC register updates, CKGEN reset, then restoration
 of hardware frequency control, BBPLL, force-TX/RX and baseband mode. Every
-started failure poisons the domain.
+started failure consumes the view.
 
 
-### Concurrent clients
+### The one owner
 
-For concurrently running protocols the registered domain lives beside the
-shared registers in `RadioDomain<B, ConcurrentPhy>`. Registration, tracking,
-RF close and retained wake consume that domain and return `(domain, result)`.
-`RadioDomain::detach(operation)` produces one owned `RadioTransaction`; its explicit
-reunion preserves registration epochs and pending restore obligations. The
-transaction can split into an inert return owner and a movable
-`PhyTransaction` carrying the hardware and grant-protect state. A split
-reunion rejects another domain's transaction without consuming either
-payload. The domain identity is affine and permanently claimed: equal
-registration epochs do not authorize a foreign return. Successful reunion
-consumes both halves, so a stale return token cannot remain live.
+The PHY is a guard (the rule *A level is a guard*). Its parts rest in the
+owner's frame: the one right the radio's split hands out
+(`PhyStateRight<P>`, which the reunion takes back) and the memory of its
+state. `register` borrows them with the radio's domain and the timer for
+the life of RF's guards; it makes the core (`owner::Core`, over the
+target's `PhyParts`) right after its first write, the hold of `PHY`. In the
+same piece it takes the PHY: it makes the HAL's state of the PHY idle with
+its hardware, whatever it finds (the grant-protect request withdrawn, what
+the restore slot owed written back, TSENS released, by the take-down's own
+atoms; each finds nothing after a cold start or a take-down), and writes a
+new state into the memory. It captures nothing as found: what the
+registration writes it writes whole. The core's destructor is the take-down. So every way out of the
+PHY's life takes it down once, in the reverse of its set-up: a failure of
+the registration or of a transition, an operation's future let go, or the
+guard let go at the owner's end. No path of failure is written, and no
+fact is stored of how far a set-up came.
 
-Registration, RF wake and RF close construct their async state directly in
-their enclosing place and use the same `executor::boundary::Boundary` as
-the radio actor. Registration transfers typed `Placed` custody between retained fields;
-its constructor detaches the owned transaction before the first poll.
-Owned lifecycle futures pin their borrowed PHY children in their retained
-state and await pinned references. The radio backend pins the owned
-operations in the same way. Completed child results remain in placed fields
-of that retained state; only their exclusive `Placed` loans cross the poll
-boundary. Reunion and backend return handling consume those loans in separate
-non-inlined functions, keeping whole result temporaries out of poll frames.
+The radio domain, `RadioDomain`, holds the shared registers, the power and
+the modem clocks' accounting; while the PHY is registered it is reached
+through the guard (`radio()`), and the PHY's registers through it too
+(`hardware()`). So nothing else holds the domain while a guard lives, and
+the reunion, which takes the domain's handle and the right by value, does
+not compile then. The accounting keeps which modules are held, so a hold
+of the PHY's module held already and a release of one not held change
+nothing. Wi-Fi's modules (`WifiClocksOn`) are its partition's.
 
-Dropping either half, or a pending lifecycle/tracking future even before
-its first poll, quarantines all payloads without dropping their owners or
-restoring registers. Its named fault retains the cancelled operation
-and registration observation. Both halves report the same operation,
-independently of drop order. Firmware binds the fault directly at link
-time through the HAL's `phy_fault_reporter!` macro to the chip composition's
-`phy_fault::reset` (`oer-chips-esp32s31-platform-runtime`), which calls `fatal::reset_recording`;
-a 16-byte record naming the operation and epoch is printed on the next
-boot and cleared only after successful output. Host tests use an independent
-seat and catch their own never-returning reporter. There is no lock, unsafe
-borrow extension or automatic rollback.
+The operations (`target_port::owner`):
 
-Client membership uses short exclusive borrows. Channel capabilities borrow
-from an owned transaction: selection and retune retain its cancellation guard
-across every await.
+- `register` gives `RfOpen`. As ESP-IDF's calibrating first
+  `esp_phy_enable`, it holds the `PHY` and `PHY_CALIBRATION` modules, runs
+  over the state and releases `PHY_CALIBRATION` after calibration,
+  whatever its outcome. The call is its acceptance point;
+- `close` takes `RfOpen` and gives `RfClosed`: the temperature
+  observation and `phy_close_rf` run, the temperature sensor powers down
+  and `PHY` is released, as the last `esp_phy_disable` does. The
+  registration stays;
+- `wake` takes `RfClosed` and gives `RfOpen`: `PHY` and `PHY_CALIBRATION`
+  are held again, `phy_wakeup_init` restores the retained registration
+  without calibration and `PHY_CALIBRATION` is released, whatever its
+  outcome;
+- `select_channel` and `switch_channel` take `RfOpen` and give it back; they
+  are lent Wi-Fi's clocked client, and build the channel's registers from the guard's
+  domain and the client's MAC; the switch stops and restarts the Wi-Fi MAC
+  around the retune;
+- `track` takes `RfOpen` and gives it back with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's
+  only. As the vendor's periodic timer, it runs under the PHY lock alone
+  (the guard's domain) and brackets its RF-sensitive regions with the
+  grant-protect request. The pass's instant is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
+  to 511 is not written, and the pass's RFPLL outcome counts it
+  (`entries_out_of_range`): that entry keeps the tuning it had;
+- `enable_wifi_rx` and `disable_wifi_rx` are lent `&mut RfOpen`.
 
-The production operations are:
+Every operation that can fail takes the guard by value (the receive path's
+switch, which cannot, is lent it):
+its failure gives its leaf cause, and the core it took was dropped inside
+it, so the PHY is down and the place that saw the failure is gone, by
+types.
+A guard reads the registered state (`state`, `calibration_cache`) and sets
+the tracking's threshold.
 
-- `register_concurrent_phy` registers the domain once through the domain's
-  owned PHY transaction. As ESP-IDF's calibrating first `esp_phy_enable`, it
-  enables the `PHY` and `PHY_CALIBRATION` modem clock modules through the
-  domain and releases `PHY_CALIBRATION` after calibration;
-- `close_concurrent_rf` runs `phy_close_rf` after the last client left and
-  releases `PHY`, as the last `esp_phy_disable` does. `wake_concurrent_rf`
-  takes `PHY` and `PHY_CALIBRATION` again, restores the retained
-  registration by `phy_wakeup_init` without calibration and releases
-  `PHY_CALIBRATION`. A closed domain admits no client;
-- `acquire_client` and `release_client` enter and leave Wi-Fi, Bluetooth and
-  IEEE 802.15.4 as clients of the one client set;
-  `wifi_client::join_wifi` and `leave_wifi` do this for Wi-Fi on the HAL's
-  clocked Wi-Fi owner (`esp_phy_enable`/`esp_phy_disable(PHY_MODEM_WIFI)`),
-  as `ieee802154_client` does for IEEE 802.15.4 and `bluetooth_client` for the
-  Bluetooth Controller's task owner, each with its BTBB reference;
-- `select_concurrent_wifi_channel` and `switch_concurrent_wifi_channel` tune
-  the shared domain for Wi-Fi through the HAL Wi-Fi client's channel HAL,
-  which it lends together with the domain's attachment; the switch stops and
-  restarts the Wi-Fi MAC around the retune;
-- `evaluate_periodic_tracking` and an acquisition that needs initial tracking
-  leave the domain pending, and no client operation proceeds until it settles;
-- `admit_maintenance` checks, without register access, that tracking is
-  pending, and `maintain_concurrent_phy` then runs the tracking transaction;
-  a started failure poisons the domain. The one admission follows ESP-IDF's
-  `phy_common.c`: the periodic timer runs `phy_param_track_tot` under the PHY
-  lock alone, without pausing any protocol. The owned PHY transaction is that lock,
-  and the tracking graph brackets its RF-sensitive regions with the
-  grant-protect request. A protocol operation that loses RF to it ends with
-  its ordinary outcome.
-- `track_concurrent_phy` is one tick of the vendor `phy_track_pll`: it
-  evaluates the clients' tracking period and runs due tracking at once. The
-  radio-system actor calls it when its deadline timer wins against its
-  request doorbell, while tracked membership exists.
+The take-down, the core's destructor, has no wait but the bounded settles
+of its analog writes and no refusal. In the reverse of the set-up's order
+it holds `PHY` (so the registers are clocked), withdraws the grant-protect
+request and asks the restore slot what it owed
+(`RadioDomain::end_phy_obligations`), writes that back through the HAL's
+atoms in one `match` (the newest RX-DCO capture first, the Bluetooth
+TX-power control's four analog registers by bounded direct writes), makes
+each edge of `phy_close_rf`, releases TSENS where it is held, writes the
+PHY's own fields that hold power, an enable or a reset to their named off
+values (`hal::radio::phy::own_fields`: the analog-I2C peripheral's reset
+and power, `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
+the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
+`RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
+update mode, the 40 MHz state, the tick's target) to the next take, and
+releases `PHY_CALIBRATION` and `PHY`. What its bounded writes did is the
+domain's diagnostic record of the last take-down
+(`RadioDomain::last_phy_take_down`), which a probe reads.
 
-### First and last PHY client
+`owner::tracking_due(&PhyState, now)` answers whether a pass is due: at once
+after a registration, and otherwise once more than `TRACKING_PERIOD`
+(1 s, ESP-IDF's `PHY_TRACK_PLL_PERIOD_IN_US`) has passed since the last
+pass. The owner asks after every registration and every wake, as the vendor
+asks at every enable, and keeps its own timer for the next instant.
 
-The owner of the shared radio chooses the PHY transition for a joining
-client as the vendor `esp_phy_enable` does, on the radio domain:
+An operation is a plain `async fn`. Letting its future go, even before its
+first poll, drops what it holds: an operation's future holds the core, so
+the PHY is taken down. No product path lets an operation on hardware go; a
+stand run checks the take-down after one. A guard is never forgotten
+(`mem::forget`). No function of the PHY's path fails to return. The chip UI
+cases (`tests/chip-ui`) show that an operation keeps the guard for its
+length, that no second registration runs while a guard lives, that a
+guard a close took or a failed pass dropped serves no operation, that the
+channel's registers need the PHY's right, that the reunion does not
+compile while a guard lives, and that no guard is forged.
 
-- RF closed: `wake_concurrent_rf` (the retained registration is restored
-  without calibration);
-- a client set already exists: nothing, the domain is already open;
-- otherwise: `register_concurrent_phy` with the retained calibration cache
-  when one was handed over (`PhyRegisterConfig::with_calibration_cache`), else
-  a calibrating registration; a registration refused as
-  `ConcurrentPhyError::AlreadyRegistered` counts as already open.
+#### The invariants of the PHY's guard
 
-A client then proves the domain ready (`phy_ready`) on the radio domain it joins
-with. Wi-Fi prepares the domain before it enters power, which a cold RF
-restart requires. The last client's half of `esp_phy_disable` closes
-RF (`close_concurrent_rf`) only when the domain is open and its client set is
-empty; a `ConcurrentRfError::Recoverable` failure keeps RF open, any other
-started failure requires reset.
+| # | Invariant | Rests on | After a core is forgotten (`mem::forget`) |
+|---|---|---|---|
+| 1 | no memory is read or written by hardware or a handler through the PHY's state | no `unsafe` in the crate; no address of the state taken; no DMA into it | holds |
+| 2 | the parts are never lost | they rest in the owner's frame; the core only borrows | holds |
+| 3 | the PHY's hardware is up exactly while a guard exists | the core is made in one piece with the first write; its destructor | **does not hold:** up, with no guard |
+| 4 | one registration at a time | the borrow of the right and the domain | **does not hold:** a second one builds over hardware that is up |
+| 5 | the reunion only with the PHY down | the borrow | **does not hold** |
+| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the HAL's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten core left and makes it idle. A warm reset that kept hardware up is the same case |
+| 7 | the order of operations | every operation moves the guard | holds for what exists |
+| 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it from RF open, from RF closed and from inside a registration let go. With the analog bus dead it rests on reasoning alone: the close's three analog-I2C writes, each two bounded polls, so no more than six settles of 20 µs; no stand means made that bus fail |
 
-IEEE 802.15.4 composes these steps in [its client module](src/ieee802154_client.rs).
-`join_ieee802154` runs on the HAL `Ieee802154Clocked` owner and consumes a
-`PhyReady` proof (`phy_ready`: the domain registered, RF open and settled,
-its registration describing the domain, which the proof borrows until the
-join gives it back); every client's entry into the client set consumes one,
-so no client enters a domain that is not ready. The 802.15.4 and Bluetooth
-joins prepare the client clock evaluation without changing its bits, timer
-obligation or timestamps. They publish the retained registration's gain and take
-BTBB before infallibly committing that evaluation. A refusal returns the prior
-client owner; no fallible rollback from Pending is needed. A due commit returns
-`TrackingDue` together with the affine membership and BTBB reference, and the
-caller runs `maintain_concurrent_phy` before using RF. Wi-Fi uses the same
-prepared pure client acquisition without BTBB. IEEE 802.15.4 issues an affine
-`Ieee802154PhyMembership`.
-`RegisteredIeee802154Operational` in the IEEE 802.15.4 driver keeps the
-membership beside the operational MAC owners; they return through a foundation
-readback, not a policy readback, because the operational MAC rewrote the PIB.
-`leave_ieee802154` releases the
-client and the BTBB reference, neither with register access.
-
-IEEE 802.15.4 stays a PHY client while it sleeps. On the ESP32-S31 the
-vendor `ieee802154_rf_disable` closes RF only together with the REGDMA PHY
-retention (`esp_hw_support/lowpower/port/esp32s31/sleep_phy.c`), whose I2C
-burst the pinned `libphy.a` does not provide
-(`phy_ana_i2c_master_burst_rf_onoff`); without it the vendor keeps RF open
-for the client's lifetime. RF closes only when the last client leaves.
-
-Protocol runtimes must first return their real TX, RX DMA, IRQ, MAC/LL and
-per-protocol receive-enable owners to the radio system. Consequently neither
-`PhyClientState::release`, a zero client mask nor a coex request can call the
-physical close transaction on its own. Failure after close begins poisons
-the domain; the radio then requires reset.
+`mem::forget` of a guard breaks 3 to 5 and nothing of memory. Nothing in
+the tree forgets a guard, and the rule says none does.
 
 ## Conditions and cadence
 
-[Registered-policy inspection](src/tracking/inspection/README.md) reports
-scheduling demand separately from the current RFPLL, power, analog-I2C and
-common/class calibration conditions. It makes no MMIO calls. Runtime sensor acquisitions have monotonic
-start/end provenance; undated replacements invalidate that provenance. A due evaluation is not an instruction
-to perform all heavy calibration. No hourly/daily calibration schedule or
-qualified maximum thermal deferral is implemented.
+The tracking pass reports what it committed (`PhyParamTrackingOutcome`).
+Runtime sensor acquisitions have monotonic start/end provenance; undated
+replacements invalidate that provenance. A due pass is not an instruction to
+perform all heavy calibration: each child decides from its own references.
+No hourly/daily calibration schedule or qualified maximum thermal deferral
+is implemented.
 
 ## Runtime sequence and timing
 
@@ -281,139 +259,182 @@ their last correction. These vendor-compatible outcomes complete the transaction
 but do not mean every search converged. Completion flags describe lifecycle;
 quality remains a separate result. A skipped DC branch has no new quality.
 
-The source-derived tracking graph contains optional RFPLL work, BT/154 power
-and class calibration, Wi-Fi analog-I2C/power and class calibration, followed
-by temperature sampling. Decisions in this graph use retained temperature;
+The source-derived tracking graph contains optional RFPLL work, Wi-Fi's
+analog-I2C, power and calibration, followed by temperature sampling. Decisions in this graph use retained temperature;
 the final sample must not be interpreted as the input to every preceding
 decision. Temperature sampling can itself adjust the sensor's analog range.
 
-Read-only demand neither advances timestamps nor refreshes calibration results.
-`Schedule::At` supports an absolute timer; `Schedule::Inactive` requires none.
-Deferral retains the outstanding due instant. The execution path re-observes
-the active clients, and only matching child completion commits branch results.
-The source interval is not a measured maximum thermally safe deferral.
+`tracking_due` changes nothing while it answers. A pass records its instant
+in the state when it ends; a pass that does not end records none, so the
+next answer is still due. The period is the vendor's source interval, not a
+measured maximum thermally safe deferral.
 
-Constructing the [radio-system actor](../system/src/lib.rs) does not
-calibrate. Its first client `join` calls [backend `prepare`](../system/src/esp32s31.rs)
-→ `register_concurrent_phy` → `PhyDomain::register` →
-[`run_phy_register`](src/executor/run.rs) after the P2 executor starts.
-Registration runs the cold graph or its admitted cache path. A later join
-after RF close restores the retained registration through `wake_concurrent_rf`. Initial client `track`
-settles pending maintenance before operational use.
-
-Periodic tracking runs in that same actor: after draining client requests,
-it waits on the request doorbell versus `tracking_deadline` while a tracked
-member exists. A timer win calls `track_concurrent_phy`, evaluates demand and
-runs due work. The [client scheduler](src/state/client.rs) defaults to
-1,000,000 µs; the strict due predicate selects `previous + period + 1 µs`.
-Requests can postpone the tick; no one-period maximum deferral or shift counter
-is enforced. The actor serializes
-its own retunes but checks no granted hard-window calendar. `EmbassyClock`
-uses the executor's SYSTIMER timer service: Alarm0 at P3 acknowledges and pends
-P2, which dispatches timers and polls tasks. The direct maintenance
-TXDC/PWDET path has a separate SAR/PWDET timer handler at P2. Wi-Fi images declare an actor task; the PHY diagnostic image drives concurrent PHY calls
-directly from P2.
+Nothing calibrates before the owner's `register`, which runs
+[`run_phy_register`](src/executor/run.rs) over the state it lent: the cold
+graph or its admitted cache path. A wake after RF close restores the
+retained registration without calibration. `EmbassyClock` uses the
+executor's SYSTIMER timer service: Alarm0 at P3 acknowledges and pends P2,
+which dispatches timers and polls tasks. The power detector's conversions
+run in the same task, on the same timer.
 
 The parameter-tracking graph selects individual operations internally; no
-protocol selects them as independent maintenance transactions. Joint
-Wi-Fi/Bluetooth/154 maintenance and active-traffic publication of individual
-compensation classes are not qualified execution modes.
+protocol selects them as independent maintenance transactions. Active-traffic
+publication of individual compensation classes is not a qualified execution
+mode.
 
-The RX-gain path retains one [`RxProgram`](src/rx/program.rs) in both cold
-registration and common tracking. Borrowed typed step tokens carry each
-hardware command directly to one poll loop; consuming a completion updates
-that same cursor and coefficient bank. Short ready leaves share a bounded
-poll, while an incomplete DC/IQ observation waits on the caller's timer.
-Other required 1–20 us hardware settles count machine cycles through `oer-portable-riscv`,
-using the stable frequency adopted by the HAL clock owner at runtime handover.
-PBus/I2C leaves retain their bounded direct observation policy.
-TXDC/PWDET retains its direct search/root interpreter inside the owned PHY
-transaction, without CPU-admission queries between its direct operations. Each runtime SAR/PWDET conversion uses the explicit [step machine](src/tx/sar.rs)
-and [affine timer service](src/sar_pilot.rs), with no future polled for its
-hardware progress. The actor submits `PhyTransaction`, TIMG0's program owner,
-the binding proof and machine through a one-slot queue. `DetachedRadioDomain`
-stays in the waiting future, retaining cancellation and clock obligations;
-calibration state is outside the transferred hardware half. Between events
-the handler retains the active bundle in its own cell. Completion stops the
-alarm and creates a distinct `CompletedBundle` with a mandatory result, returning it
-through a one-slot queue and a same-level `IrqSignal<InterruptExecutor<Esp32s31, 2>>`
-declared with `FromExecutorLevel`. The leaf still suspends asynchronously at
-its submission boundary: `Client::sample` has one `poll_fn` to validate/register
-the executor context and one to wait for the reply. The async leaf-step count
-is unchanged: the reply wait replaces the readiness-timer wait.
-The table permanently binds TIMG0's interrupt owner as `Exempt(ExecutorLevel)`.
-Startup masks and CLR-clears old RAW; the handler acknowledges each event
-before rearming. Rearm does not acknowledge old pending. The measured S31 P2
-pair assigns FROM_CPU2 line 17 ahead of TIMG0 line 16; other pairs/levels are
-unqualified by that measurement. P1 entries use 40–42, retaining their order.
-Each event performs one bounded I/O atom. The vendor's tone/trigger minima
-are 1/2 µs. The machine returns those fixed relative intervals after tone arm
-and SAR trigger; the handler reloads them after the edge without subtracting a
-second clock reading. Crossing a microsecond boundary between the edge and
-rearm cannot shorten either interval. Handler lateness and programming overhead
-lengthen the wait; no upper latency bound is claimed.
-An acknowledged event without a request or active bundle returns
-`Err(SarAlarmWithoutBundle)` with the sampled RAW/ST and both queue lengths.
-All owners remain held; the image immediately retains the reason and resets
-through its existing direct call, without further service. Cancelling
-the waiting lifecycle future records its admitted operation; an in-flight
-alarm remains quarantined until reset, while completion already stopped/masked
-it before publishing the reply.
-Readiness retries rearm TIMG0 for 1 µs under our 40 µs engineering limit;
-the ROM reference supplies no readiness deadline. Other PHY children,
-including cold registration's existing graph bindings, remain async. The
-handler does not call cooperative admission or a task waker. The current P2
-executor round and P3 work can delay it; continuous higher-line P2 work can
-starve it. RF quality, SRAM/stack cost and service latency for this pilot are
-unqualified; the virtual-time tests establish ordering and minimum waits. A sample that reads ready
-succeeds at any time, even after a late wake-up; the deadline bounds only the
-not-ready case.
+The RX gain is one plain procedure, [`rx::gain::rx_gain`](src/rx/gain.rs),
+called whole by cold registration and by common tracking. It runs in the
+caller's poll without yielding: every wait is a bounded settle or poll on the
+settle counter, and it writes the coefficient tables into the place its caller
+lends. Tracking lends a copy and publishes it to the state by one assignment
+only after an outcome with its DC tables; a fault leaves the state's tables as
+they were. Its levels (the shared field, a bank's RX-on, the PBUS debug mode)
+are run by one scope, [`scope::within`](src/scope.rs), as are the other
+receive leaves' (the crystal duty's set-up, the RX DCO control's clearing,
+the saturation check's debug mode). A level is its set-up and its take-down;
+the scope makes the guard before the set-up's first write, its destructor
+runs the take-down once on every way out, a set-up that failed in its middle
+included, and the scope answers the set-up's fault, else the body's, else
+the take-down's, else the body's answer. No procedure holds a level's
+guard.
+Other required 1–20 us hardware settles are `oer_portable_settle` holds on
+the settle counter the caller gives beside its timer (`executor::wait::PhyTimer`):
+on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
+A timer made with `PhyTimer::counted` tells its tally (`executor::wait::WaitTally`)
+of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
+completion or bus-busy wait, a step engine's retry, a cooperative yield),
+with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
+and reads no clock for it.
+The transmit leaves are plain procedures in the same form, called whole by
+cold registration, the Bluetooth TX gain and the transmit tracking branch:
+the TX calibration environment and the power attenuation
+([`tx::calibration`](src/tx/calibration.rs)), the TX capacitance's search
+and its root, the power control point and the TX power
+([`tx::power`](src/tx/power.rs)), the power detector's reference codes
+([`tx::power_detector`](src/tx/power_detector.rs)), the TX DC offset
+([`tx::dc_offset`](src/tx/dc_offset.rs)) and the TX DC through the power
+detector ([`tx::dc_power_detector`](src/tx/dc_power_detector.rs)). Their
+levels (the calibration environment, the PBUS debug mode, the TX DC entry,
+the detector's path) are run by [`scope::within`](src/scope.rs), and each
+declares its longest run, held by a test against a journal run that spins
+long. Each power-detector conversion is [`tx::sar::convert`](src/tx/sar.rs),
+lent the registers and the settle counter: the tone armed, a settle of
+1 µs, the SAR triggered, a settle of 2 µs, then readiness read; a tone
+conversion reads up to 40 times with a 1 µs settle after each read that is
+not ready, a reference conversion reads within one observation settle. The
+ROM reference (`phy_pwdet_tone_start`) supplies the 1/2 µs minima and no
+readiness deadline; the 40 µs bound is ours, from the stand's measurement.
+A read precedes the bound's end, so a sample that reads ready succeeds,
+and the bound ends only the not-ready case, `PhyFault::SarReady`, with no
+result read. Nothing of a conversion yields; the stand's pair reports each
+tracked pass's conversions (`hil/scenarios/radio-pair`, R6).
+The IQ calibrations are plain procedures in the same form, called whole by
+the baseband initialization of cold registration: the TX IQ's linear and
+mismatch powers, its cover, its loopback, its calibration in both forms and
+its root ([`tx::iq`](src/tx/iq/procedure.rs)), and the RX IQ's estimates, its
+cover, its RF calibration, its data, its gain
+search and its root ([`rx::iq`](src/rx/iq/procedure.rs)). Their levels are
+run by [`scope::within`](src/scope.rs): the TX IQ's correction mode and,
+inside it, in the Initial form the first tone path's control word and the TX
+calibration's environment, in the Loopback form one level that holds the word
+and sets up PBUS's debug mode, the loopback and its seven gain forces in the
+vendor's order, and takes down the calibration's exit, the word and the
+loopback in the vendor's order; the RX IQ's one level of the root's status,
+the receive path and the loopback, the correction mode inside it, and two
+calibration tones, each its vendor's start with the stop that belongs to it:
+the gain search's the library's `phy_start_tx_tone_step_new(1)` and
+`phy_stop_tx_tone_new`, the RF calibration's the ROM's
+`phy_start_tx_tone_step(1)` and `phy_stop_tx_tone(1)`. Neither stop restores
+the TX gain compensation its start cleared; as the vendor's, its next writer
+is the registration's `ConfigureI2cTxRate`. The gain search writes the
+loopback TX-IQ word (the vendor's `LB_TXIQ`) as TX IQ stored it and reads no
+D-code. A level whose set-up fails in its middle is taken down
+whole, so no fault leaves a level up. Both forms read the tone word where
+their level is made and write it back at its take-down, so no calibration
+leaves the word owed to the PHY's take-down. That value read for its
+take-down is debt: what removes it is the table of the word's fields'
+readers after the write-back and a stand reading of the word in the
+calibration's region. Each procedure declares its longest run, held by a
+test against a journal run that spins long; where each fault leaves PBUS's
+mode, the loopback, the tone and the correction modes is held by a test of
+each fault point.
 Interrupts remain enabled and the physical owner remains held until terminal
 restoration. Longer registration, tracking and lifecycle operations wait on
-the caller's `oer_portable_time::Timer` through `executor::wait::delay` and its
+the caller's `oer_portable_clock::Timer` through `executor::wait::delay` and its
 `executor::wait::Kind`.
 
 Direct PBus, analog-I2C and TX-DC/PWDET status observations use a named
-20 µs elapsed-time budget on the caller's clock, including a final observation
+20 µs observation settle on the settle counter, including a final observation
 after the limit is seen. This is a readiness policy, not a minimum delay or a
 20 µs bound on a whole transaction. Timeout remains a typed failure.
 The retained-wake frequency-ready edge already belongs to an asynchronous
 transaction and retries through the timer in 10 µs steps.
 
-The final temperature child of parameter tracking uses the private
-[`executor::step`](src/executor/step.rs) transport driver. Its read, masked
-read/modify/write and sensor-code atoms share the driver's cooperative batching.
-The first bus completion sample follows a 1 µs timer backoff; not-ready retries
-use the caller's timer. This retry cadence is separate from a vendor minimum
-settle. T7's named answer window is our 100 µs budget from completed command
-publication. The bus is sampled before judging the deadline: a completed
-answer is accepted even after a late resume; only a still-busy bus times out.
-The existing temperature graph owns conversion, range writes and dated commit.
-Cancellation leaves the admitted PHY poisoned until reset.
-At `Runnable`, the driver continues while CPU admission allows; otherwise it
+The temperature read ([`analog::temperature`](src/analog/temperature/procedure.rs))
+is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read, the
+reset DAC primed to the first range's, the code sampled, the temperature
+computed in its range and the range's DAC written when the temperature lies
+outside it. Each bus call is one analog-bus transaction, each wait one 20 µs
+observation settle. A DAC written is a const-built field value; a DAC read
+from the bus outside the sensor's table is `PhyFault::TemperatureDac`, its
+code in the record, and nothing is sampled or written. The final temperature child of parameter tracking, the
+close's observation and the registration's reads call it.
+
+The [`executor::step`](src/executor/step.rs) transport driver runs the
+remaining tracking atoms with cooperative batching. At `Runnable`, the driver continues while CPU admission allows; otherwise it
 self-wakes and returns `Pending` without a timer. A future `WaitAt` constructs
 and polls the timer; an already reached `WaitAt` still yields once before
 another hardware step. The gap between RMW commands has no command in
 flight; its first busy-at-start attempt establishes that phase's bound.
 
-Wi-Fi temperature-band tracking (T3) uses the same P2 driver and counted I2C
-cursor as cold RFPLL. The two masked writes retain their order, sampled bytes
-and exclusive analog owner across `Pending`; only completion of both writes
-allows the retained band to commit. These counted commands keep their original
-`HARDWARE_EDGE_LIMIT` and first/repeated 1 µs observations. Their scheduler
-pauses are not charged against a direct-path elapsed settle. The diagnostic
-hold reports T3's engine polls as family 3 after the tracking root returns.
+Wi-Fi temperature-band tracking (T3) is a plain function: its two field
+writes run in order, each one whole analog-bus transaction
+([`analog::i2c::write_field`](src/analog/i2c.rs)) of two commands, each
+command two waits (an idle host before its start, then its completion), each
+wait a 20 µs observation settle counted from its own start, the settle's one
+measured wait; only both writes done allow the retained band to commit. A field
+write's value is a const item, placed in its field at compile time
+(`routed!`). The same procedure serves the RX gain, the TX
+calibration and the TX IQ loopback. A write that runs out is written to the
+PHY's diagnostic record.
+
+The PHY's diagnostic record ([`record`](src/record.rs)) keeps the last wait
+of its hardware that ran out (a PBUS force test or an analog-bus
+transaction, with its site) and a saturating count since the registration
+began; a guard reads it as `state().record()`. A fault names only the
+hardware's cause ([`fault::PhyFault`](src/fault.rs)).
+
+The PBUS procedures ([`analog::pbus`](src/analog/pbus.rs)) are whole: a force
+test (one command, then its observations in one 20 µs wait begun after the
+publication, the first observation the wait's first attempt), the clear (twelve force tests
+between the debug and work modes) and the force-TX/RX pair (`ForceTxRx`:
+two phases of one word, each followed by a 1 µs settle, no observation).
+
+The RFPLL and frequency procedures are whole too. The direct frequency
+([`analog::rfpll::set_frequency`](src/analog/rfpll/procedure.rs)) programs
+the SDM, polls the lock at most 100 times 20 µs apart (a lock not seen goes
+on, written to the record as `RfpllLock`, and the outcome says so) and runs
+the capacitor search; the table frequency (`set_table_frequency`) switches
+to a built table's frequency and polls its ready flag at most 10 000 times
+a microsecond apart, `PhyFault::FrequencyReady` when it never comes. The
+D-code and the clock generator's reset are [`analog::dcode`](src/analog/dcode.rs)'s;
+the table, the capacitor correction of all 85 entries, the frequency's
+publication and the channel frequency's initialization are
+[`analog::frequency`](src/analog/frequency/procedure.rs)'s. Each is lent the
+registers, the settle counter and the record, and ends in its outcome or in
+one `PhyFault`; a parent's failure carries that fault, and the record keeps
+the site.
 
 Diagnostics retain bounded timing and command observations and report only
 after the root returns. Overflow or incomplete event pairing invalidates the
 report; observer time and interrupts remain included.
 
 CPU admission is checked only in the [shared transport](src/executor/step.rs)
-and [RX-gain](src/executor/rx.rs) drivers, between complete atoms. The
+driver, between complete atoms. The
 [executor's `should_yield`](../../../family/platform/executor/src/executor.rs) accounts
 for ready tasks, the executor's pending software interrupt, the radio doorbell,
-unserviced typed signals and the current task poll's elapsed time. The drivers also stop admitting atoms
-when their local batch reaches 900 µs. Per-command RFPLL tracing yields at each
+unserviced typed signals and the current task poll's elapsed time. The driver also stops admitting atoms
+when its local batch reaches 900 µs. Per-command RFPLL tracing yields at each
 checkpoint. The 50 µs atom and 1 ms poll limits are cooperative contracts:
 there is no timer that interrupts an overlong atom or enforces them throughout
 every parent future. Direct TXDC/PWDET and the cold registration parent have
@@ -424,8 +445,8 @@ The timing mechanisms have different scopes:
 
 | Mechanism | Meaning | Enforcement / limitation |
 | --- | --- | --- |
-| Vendor minimum settle | Wait at least the required time after a hardware action | Named 1–20 µs settles use `mcycle`; longer settles use the caller's timer. Preemption can lengthen them. |
-| Readiness deadline | Our bound for observing completion or giving up on busy hardware | Direct observations use 20 µs; T7 accepts a completed answer after its 100 µs busy window; SAR gives up after 40 µs without a ready sample and accepts any ready sample. These are not vendor maximum delays. |
+| Vendor minimum settle | Wait at least the required time after a hardware action | Named 1–20 µs settles count cycles on the counter beside the caller's timer; longer settles use the timer. Preemption can lengthen them. |
+| Readiness deadline | Our bound for observing completion or giving up on busy hardware | Direct observations use 20 µs; SAR gives up after 40 µs without a ready sample and accepts any ready sample. These are not vendor maximum delays. |
 | CPU admission | Decide whether another complete atom may run | Stop at a ready peer or 900 µs admission threshold, reserving 100 µs toward the 1 ms contract. No universal atom/poll elapsed-time cutoff. |
 | RF admission | Decide whether the shared RF transaction may start | Pending tracking state and the owned PHY transaction; grant-protect brackets request hardware arbitration. No hard-window calendar, grant proof or one-period deferral bound. |
 
@@ -497,9 +518,9 @@ baseband writes inside calibration cannot manufacture a resumable protocol
 epoch. Release checks and the exact RX/IRQ handoff establish that boundary.
 
 A pending demand wait is cancellable without starting hardware work. An
-abandoned consuming execution quarantines its owners and records a named
-fault before reset. A failed execution returns its poisoned domain and
-typed failure, without automatic rollback. Restoration failure also requires reset. Holding
+abandoned execution ends its borrows and loses the proof it took; the owner
+has nothing to call. A failed execution returns its
+typed failure and has consumed its proof, without automatic rollback. Holding
 a CPU critical section across async waits is not the exclusion model.
 
 Calibration completion, restoration completion and measured RF quality are

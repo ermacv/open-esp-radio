@@ -203,8 +203,8 @@ fn line_frames_remain_byte_identical_to_the_saved_stand_records() {
     for fixture in [
         include_str!("fixtures/boot-smoke-static.txt"),
         include_str!("fixtures/boot-smoke-formatted-irq.txt"),
-        include_str!("fixtures/radio-root-static.txt"),
-        include_str!("fixtures/radio-root-formatted-irq.txt"),
+        include_str!("fixtures/platform-event-static.txt"),
+        include_str!("fixtures/platform-event-formatted-irq.txt"),
     ] {
         let mut bytes = Vec::new();
         let mut console = Console::new(|part: &[u8]| {
@@ -269,14 +269,14 @@ fn failed_header_does_not_encode_or_sample_the_event() {
 
 #[test]
 fn the_longest_note_fits_the_line_bound() {
-    let mut path = crate::DiagPath::new();
-    for name in ["abcdefghijklmnop"; 6] {
-        path.name(name);
-    }
-    for word in 0..4 {
-        path.word(word);
-    }
-    let note = crate::Note::registration(true, &path);
+    // Every word and every name byte a note may carry: an application's
+    // line at its budgets.
+    let mut note = crate::Note::new(crate::note::Topic::Line);
+    note.words = [u32::MAX; crate::note::MAX_WORDS];
+    note.count = crate::note::MAX_WORDS as u8;
+    note.names = ["abcdefghijklmnop"; crate::note::MAX_NAMES];
+    note.name_count = crate::note::MAX_NAMES as u8;
+    note.name_bytes = crate::note::MAX_NAME_BYTES as u8;
     let mut line = Vec::new();
     Console::new(|bytes: &[u8]| {
         line.extend_from_slice(bytes);
@@ -360,12 +360,12 @@ fn shared_consoles_and_notes_take_increasing_numbers_of_one_sequence() {
             + PREFIX.len();
         let hex = core::str::from_utf8(&line[start..start + 8]).unwrap();
         let bytes: Vec<u8> = (0..4)
-            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2).unwrap(), 16).unwrap())
             .collect();
         u32::from_le_bytes(bytes.try_into().unwrap())
     }
     let mut note = Vec::new();
-    crate::emit_note(&Note::placement_pass(), |bytes: &[u8]| {
+    crate::emit_note(&Note::fatal_terminal(1, 42), |bytes: &[u8]| {
         note.extend_from_slice(bytes);
         Ok::<(), ()>(())
     })

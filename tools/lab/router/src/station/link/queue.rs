@@ -1,6 +1,6 @@
-//! The parse of the AP's two `aqm` debugfs files into the client
-//! protocol's queue record (`oer_tools_lab_client::protocol::station_link::
-//! queue`, where each value's meaning and SOURCE are named).
+//! The parse of the AP's two `aqm` debugfs files into the queue record
+//! (`oer_tools_lab_records::station_link::queue`, where each value's
+//! meaning and SOURCE are named).
 //!
 //! Every field is found by the name the file's own header line gives it,
 //! never by its position. A column or name this parser does not know stays
@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_tools_lab_client::protocol::station_link::queue::{
+use oer_tools_lab_records::station_link::queue::{
     Counts, Observed, RadioEntry, RadioQueues, Raw, Scope, StationQueues, TidQueue,
 };
 

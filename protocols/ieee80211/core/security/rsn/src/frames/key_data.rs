@@ -1,52 +1,89 @@
 //! Zeroizing group-key owners, key-data construction and parsing.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
-use super::*;
+use super::{
+    KdeDataType, RSN_GTK_LEN, RSN_IGTK_LEN, RSN_IPN_LEN, RSN_PLAIN_KEY_DATA_CAPACITY,
+    RsnFrameError, Zeroize, ZeroizeOnDrop,
+};
+use oer_portable_crypto::Aes128Key;
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::eapol::{
-    GTK_KDE_LEN, GtkKde, GtkKdeInfo, IGTK_KDE_LEN, IgtkKde, Kde, KeyDataElements, key_data_padding,
-    write_key_data_padding,
+    GTK_KDE_LEN, GtkKde, GtkKdeInfo, GtkTx, IGTK_KDE_LEN, IgtkKde, Kde, KeyDataElements,
+    key_data_padding, write_key_data_padding,
 };
+use oer_protocols_ieee80211_wire::element::ElementId;
+use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct RsnGtk {
     #[zeroize(skip)]
     key_id: GroupKeyId,
-    transmit: bool,
-    key: [u8; RSN_GTK_LEN],
+    #[zeroize(skip)]
+    tx: GtkTx,
+    key: Ccmp128Key,
 }
 
 impl RsnGtk {
     /// Copy borrowed key data straight into its zeroizing protocol owner.
-    pub fn new(key_id: GroupKeyId, transmit: bool, key: &[u8; RSN_GTK_LEN]) -> Self {
-        let mut gtk = Self {
+    pub const fn new(key_id: GroupKeyId, tx: GtkTx, key: &[u8; RSN_GTK_LEN]) -> Self {
+        Self {
             key_id,
-            transmit,
-            key: [0; RSN_GTK_LEN],
-        };
-        gtk.key = *key;
-        gtk
+            tx,
+            key: Ccmp128Key::new(key),
+        }
     }
 
     pub const fn key_id(&self) -> GroupKeyId {
         self.key_id
     }
 
-    pub const fn transmit(&self) -> bool {
-        self.transmit
+    /// The GTK KDE's Tx bit.
+    pub const fn tx(&self) -> GtkTx {
+        self.tx
     }
 
-    pub const fn key(&self) -> &[u8; RSN_GTK_LEN] {
+    /// The GTK, a CCMP-128 temporal key, lent.
+    pub const fn key(&self) -> &Ccmp128Key {
         &self.key
+    }
+
+    /// A second owner of the GTK, for its installation.
+    pub const fn install_key(&self) -> Ccmp128Key {
+        Ccmp128Key::new(self.key.as_bytes())
+    }
+}
+
+/// The integrity group temporal key (IGTK, IEEE Std 802.11-2020, 12.7.1.5):
+/// the BIP-CMAC-128 key of group-addressed management frames alone.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Igtk(Aes128Key);
+
+impl Igtk {
+    const fn copy_from(bytes: &[u8; RSN_IGTK_LEN]) -> Self {
+        Self(Aes128Key::copy_from(bytes))
+    }
+
+    /// Lend the key's octets, for its IGTK KDE.
+    pub const fn as_bytes(&self) -> &[u8; RSN_IGTK_LEN] {
+        self.0.as_bytes()
+    }
+
+    /// Lend the key to an AES-128 engine.
+    pub const fn aes_key(&self) -> &Aes128Key {
+        &self.0
+    }
+
+    /// A second zeroizing owner of the same key, for a BIP owner.
+    pub(crate) const fn second_owner(&self) -> Self {
+        Self::copy_from(self.0.as_bytes())
+    }
+
+    /// Whether `other` holds the same key.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        self.as_bytes() == other.as_bytes()
     }
 }
 
@@ -55,30 +92,41 @@ impl RsnGtk {
 /// BIP frame must exceed, and the BIP-CMAC-128 key.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct RsnIgtk {
-    key_id: u8,
+    /// Public: only the key material needs erasure.
+    #[zeroize(skip)]
+    key_id: IgtkKeyId,
     packet_number: [u8; RSN_IPN_LEN],
-    key: [u8; RSN_IGTK_LEN],
+    key: Igtk,
 }
 
 impl RsnIgtk {
-    pub fn new(
-        key_id: u8,
+    pub const fn new(
+        key_id: IgtkKeyId,
         packet_number: [u8; RSN_IPN_LEN],
         key: &[u8; RSN_IGTK_LEN],
-    ) -> Result<Self, RsnFrameError> {
-        if !(4..=5).contains(&key_id) {
-            return Err(RsnFrameError::InvalidKeyId);
-        }
-        let mut igtk = Self {
+    ) -> Self {
+        Self {
             key_id,
             packet_number,
-            key: [0; RSN_IGTK_LEN],
-        };
-        igtk.key = *key;
-        Ok(igtk)
+            key: Igtk::copy_from(key),
+        }
     }
 
-    pub const fn key_id(&self) -> u8 {
+    /// The same IGTK announced with another IPN: a second owner of its key.
+    pub const fn with_packet_number(&self, packet_number: [u8; RSN_IPN_LEN]) -> Self {
+        Self {
+            key_id: self.key_id,
+            packet_number,
+            key: self.key.second_owner(),
+        }
+    }
+
+    /// Announce this IGTK with another IPN from now on.
+    pub const fn set_packet_number(&mut self, packet_number: [u8; RSN_IPN_LEN]) {
+        self.packet_number = packet_number;
+    }
+
+    pub const fn key_id(&self) -> IgtkKeyId {
         self.key_id
     }
 
@@ -87,7 +135,7 @@ impl RsnIgtk {
         self.packet_number
     }
 
-    pub const fn key(&self) -> &[u8; RSN_IGTK_LEN] {
+    pub const fn key(&self) -> &Igtk {
         &self.key
     }
 }
@@ -139,8 +187,8 @@ impl<const N: usize> RsnPlainKeyData<N> {
             .split_first_chunk_mut::<GTK_KDE_LEN>()
             .ok_or(RsnFrameError::CapacityExceeded)?;
         *gtk_kde = GtkKde {
-            info: GtkKdeInfo::new(gtk.key_id, gtk.transmit),
-            key: gtk.key(),
+            info: GtkKdeInfo::new(gtk.key_id).with_tx(gtk.tx),
+            key: gtk.key().as_bytes(),
         }
         .encode();
         let padding_bytes = match igtk {
@@ -149,9 +197,9 @@ impl<const N: usize> RsnPlainKeyData<N> {
                     .split_first_chunk_mut::<IGTK_KDE_LEN>()
                     .ok_or(RsnFrameError::CapacityExceeded)?;
                 *igtk_kde = IgtkKde {
-                    key_id: u16::from(igtk.key_id()),
+                    key_id: igtk.key_id().field(),
                     packet_number: igtk.packet_number(),
-                    key: igtk.key(),
+                    key: igtk.key().as_bytes(),
                 }
                 .encode();
                 rest
@@ -178,13 +226,14 @@ enum KeyDataContext<'a> {
     GroupMessage1,
 }
 
-/// Parse the decrypted key-data body of pairwise Message 3. With
-/// `management_protection`, the IGTK KDE is required; without it, refused.
+/// Parse the decrypted key-data body of pairwise Message 3. With a
+/// negotiated `group_management` cipher, the IGTK KDE is required; without
+/// one, refused.
 pub fn parse_gtk_key_data(
     bytes: &[u8],
     expected_rsn_ie: &[u8],
     expected_rsnxe: &[u8],
-    management_protection: bool,
+    group_management: Option<GroupManagementCipher>,
 ) -> Result<RsnGroupKeys, RsnFrameError> {
     parse_key_data(
         bytes,
@@ -192,7 +241,7 @@ pub fn parse_gtk_key_data(
             expected_rsn_ie,
             expected_rsnxe,
         },
-        management_protection,
+        group_management,
     )
 }
 
@@ -203,15 +252,15 @@ pub fn parse_gtk_key_data(
 /// padding are accepted; unrelated elements fail closed.
 pub fn parse_group_gtk_key_data(
     bytes: &[u8],
-    management_protection: bool,
+    group_management: Option<GroupManagementCipher>,
 ) -> Result<RsnGroupKeys, RsnFrameError> {
-    parse_key_data(bytes, KeyDataContext::GroupMessage1, management_protection)
+    parse_key_data(bytes, KeyDataContext::GroupMessage1, group_management)
 }
 
 fn parse_key_data(
     bytes: &[u8],
     context: KeyDataContext<'_>,
-    management_protection: bool,
+    group_management: Option<GroupManagementCipher>,
 ) -> Result<RsnGroupKeys, RsnFrameError> {
     let mut saw_rsn = false;
     let mut saw_rsnxe = false;
@@ -223,9 +272,9 @@ fn parse_key_data(
         let Some(&first) = element.first() else {
             return Err(RsnFrameError::MalformedKeyData);
         };
-        match (first, &context) {
+        match (ElementId::new(first), &context) {
             (
-                RSN_ELEMENT_ID,
+                ElementId::RSN,
                 KeyDataContext::Message3 {
                     expected_rsn_ie, ..
                 },
@@ -238,7 +287,7 @@ fn parse_key_data(
                 }
                 saw_rsn = true;
             }
-            (RSNXE_ELEMENT_ID, KeyDataContext::Message3 { expected_rsnxe, .. }) => {
+            (ElementId::RSNX, KeyDataContext::Message3 { expected_rsnxe, .. }) => {
                 if saw_rsnxe {
                     return Err(RsnFrameError::DuplicateRsnxe);
                 }
@@ -250,7 +299,7 @@ fn parse_key_data(
                 }
                 saw_rsnxe = true;
             }
-            (KDE_ELEMENT_ID, _) => {
+            (ElementId::VENDOR_SPECIFIC, _) => {
                 let Some(Kde {
                     data_type,
                     data: body,
@@ -259,17 +308,17 @@ fn parse_key_data(
                     return Err(RsnFrameError::UnsupportedKeyData);
                 };
                 match data_type {
-                    GTK_KDE_TYPE => {
+                    KdeDataType::GTK => {
                         let GtkKde { info, key } =
                             GtkKde::parse(body).ok_or(RsnFrameError::UnsupportedKeyData)?;
                         if gtk.is_some() {
                             return Err(RsnFrameError::DuplicateGtk);
                         }
                         let key_id = info.group_key_id().ok_or(RsnFrameError::InvalidKeyId)?;
-                        gtk = Some(RsnGtk::new(key_id, info.transmit(), key));
+                        gtk = Some(RsnGtk::new(key_id, info.tx(), key));
                     }
-                    IGTK_KDE_TYPE => {
-                        if !management_protection {
+                    KdeDataType::IGTK => {
+                        if group_management.is_none() {
                             return Err(RsnFrameError::UnexpectedIgtk);
                         }
                         let IgtkKde {
@@ -281,8 +330,8 @@ fn parse_key_data(
                             return Err(RsnFrameError::DuplicateIgtk);
                         }
                         let key_id =
-                            u8::try_from(key_id).map_err(|_| RsnFrameError::InvalidKeyId)?;
-                        igtk = Some(RsnIgtk::new(key_id, packet_number, key)?);
+                            IgtkKeyId::from_field(key_id).ok_or(RsnFrameError::InvalidKeyId)?;
+                        igtk = Some(RsnIgtk::new(key_id, packet_number, key));
                     }
                     _ => return Err(RsnFrameError::UnsupportedKeyData),
                 }
@@ -300,7 +349,7 @@ fn parse_key_data(
         }
     }
     let gtk = gtk.ok_or(RsnFrameError::MissingGtk)?;
-    if management_protection && igtk.is_none() {
+    if group_management.is_some() && igtk.is_none() {
         return Err(RsnFrameError::MissingIgtk);
     }
     Ok(RsnGroupKeys { gtk, igtk })

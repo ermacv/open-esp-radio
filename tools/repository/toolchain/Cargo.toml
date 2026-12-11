@@ -1,0 +1,17 @@
+[package]
+name = "oer-tools-repository-toolchain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host tools repository builds run: their lookup"
+
+[dependencies]
+oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../checkout" }
+
+[lints]
+workspace = true
+

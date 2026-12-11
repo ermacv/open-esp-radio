@@ -1,11 +1,11 @@
 use super::*;
+use crate::executor::test_clock::VirtualClock;
 use crate::serial::PhyI2cError;
 use crate::{
     analog::i2c::analog_i2c,
     calibration::cold::{PhyColdI2cRequest, PhyColdI2cTransaction},
 };
 use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualClock;
 
 #[test]
 fn final_read_or_write_edge_succeeds_at_the_settle_boundary() {
@@ -14,8 +14,9 @@ fn final_read_or_write_edge_succeeds_at_the_settle_boundary() {
         PhyColdI2cRequest::read_byte(address),
         PhyColdI2cRequest::write_byte(address, 13),
         PhyColdI2cRequest::write_field(
-            analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE,
-            1,
+            analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE
+                .place(1)
+                .unwrap(),
         ),
     ] {
         let clock: VirtualClock = VirtualClock::default();
@@ -62,8 +63,9 @@ fn final_read_or_write_edge_succeeds_at_the_settle_boundary() {
 fn a_masked_read_at_the_boundary_gets_one_final_write_attempt_and_claims_no_busy_write() {
     let clock: VirtualClock = VirtualClock::default();
     let mut state = PhyColdI2cTransaction::new(PhyColdI2cRequest::write_field(
-        analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE,
-        1,
+        analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE
+            .place(1)
+            .unwrap(),
     ));
     state.read_started().unwrap();
     let completed = complete(

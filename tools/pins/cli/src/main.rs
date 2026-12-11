@@ -3,7 +3,25 @@
 //! every checkout's `target/vendor` links to. This program parses the command
 //! line and calls `oer-tools-pins-artifacts`.
 
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 use std::{
     path::{Path, PathBuf},
@@ -31,10 +49,6 @@ enum Command {
         /// Artifact ids; all of the chip's when none is named.
         ids: Vec<String>,
     },
-    /// Fetch the inputs of Blobray's RISC-V conformance test (the
-    /// riscv-arch-test checkout and Sail) at their pins and print where
-    /// they lie.
-    Conformance,
     /// Link `ROOT/target/vendor` to the host-wide vendor artifact store (a
     /// new worktree finds the fetched artifacts).
     LinkStore { root: PathBuf },
@@ -46,24 +60,32 @@ fn root() -> artifacts::Result<PathBuf> {
     Ok(std::fs::canonicalize(manifest.join("../../.."))?)
 }
 
-fn main() -> ExitCode {
-    if oer_tools_os_command_tree::requested() {
-        let tree =
-            oer_tools_os_command_tree::command_tree(&Cli::command(), &[String::from("pins")]);
-        println!("{}", oer_tools_os_command_tree::json(&tree));
-        return ExitCode::SUCCESS;
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(tool)
+}
+
+fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
+    if oer_tools_repository_command_tree::requested() {
+        let tree = oer_tools_repository_command_tree::command_tree(
+            &Cli::command(),
+            &[String::from("pins")],
+        );
+        return match oer_tools_repository_command_tree::json(&tree) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("pins: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let cli = Cli::parse();
     let result = (|| -> artifacts::Result<()> {
         let root = root()?;
         match cli.command {
-            Command::Fetch { chip, ids } => artifacts::run(&root, &chip, &ids),
-            Command::Conformance => {
-                let inputs = artifacts::conformance::fetch(&root)?;
-                println!("riscv-arch-test  {}", inputs.arch_test.display());
-                println!("sail             {}", inputs.sail.display());
-                Ok(())
-            }
+            Command::Fetch { chip, ids } => artifacts::run(parent, &root, &chip, &ids),
             Command::LinkStore { root } => artifacts::link_store(&root, &artifacts::store()?),
         }
     })();

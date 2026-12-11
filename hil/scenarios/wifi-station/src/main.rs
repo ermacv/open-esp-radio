@@ -78,7 +78,7 @@ const INJECTED_CAUSE: &str = "wifi-restarted Port/Unpublished/Key";
 const RESTART_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &CASES)
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 
 /// The network the run generates: its SSID and passphrase.

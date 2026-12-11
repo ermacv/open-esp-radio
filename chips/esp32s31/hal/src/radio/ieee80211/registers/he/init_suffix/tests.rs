@@ -1,34 +1,23 @@
 //! The HE init suffix and its sibling leaves over host memory.
 
-use std::vec;
-
-use oer_chips_esp32s31_pac::{instances, wifi_mac::PhyFrequencyChannelOracleWifiMac};
-
 use super::MacHeTxMpduLengthLink;
 use crate::radio::ieee80211::registers::{HostWords, element};
 
 /// Run the suffix over memory filled with `fill`; return the Wi-Fi memory
-/// after it and the channel word's memory after it.
-fn run(fill: u32) -> (HostWords, std::vec::Vec<u32>) {
+/// after it. The PHY's channel TX-offset word is the radio system's MAC
+/// reset's, not the suffix's.
+fn run(fill: u32) -> HostWords {
     let mut words = HostWords::filled(fill);
-    let mut channel = vec![fill; instances::wifi_mac::SIZE.div_ceil(4)];
     {
-        let mut part =
-            PhyFrequencyChannelOracleWifiMac::host(&mut channel).expect("the part's host words");
         let mut owners = words.owners();
-        owners.registers.initialize_mac_he_suffix(&mut part);
+        owners.registers.initialize_mac_he_suffix();
     }
-    (words, channel)
+    words
 }
 
 #[test]
 fn the_suffix_from_zero_publishes_the_vendor_baseline() {
-    let (mut words, mut channel) = run(0);
-    let part = PhyFrequencyChannelOracleWifiMac::host(&mut channel).expect("the part's host words");
-    let offsets = part.read_channel_tx_offset_control();
-    assert_eq!(offsets.minimum_power_low().get(), 5);
-    assert_eq!(offsets.minimum_power_high().get(), 3);
-    assert!(offsets.bit_17_opaque());
+    let mut words = run(0);
 
     let owners = words.owners();
     let suffix = &owners.registers.mac.wifi_mac_he_init_suffix;
@@ -38,7 +27,10 @@ fn the_suffix_from_zero_publishes_the_vendor_baseline() {
         [0x80; 4]
     );
     let control = suffix.read_ersu_and_vht_control();
-    assert!(control.auto_ack_allow_ersu() && !control.vht_bw_signaling_rts());
+    assert!(
+        (control.auto_ack_allow_ersu() == crate::types::MacHeAutoAckErsu::Allowed)
+            && !control.vht_bw_signaling_rts()
+    );
     assert_eq!(
         suffix.read_he_default_control().mpdu_length_offset().get(),
         0x17c
@@ -81,7 +73,7 @@ fn the_suffix_from_zero_publishes_the_vendor_baseline() {
 
 #[test]
 fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
-    let (mut words, _) = run(u32::MAX);
+    let mut words = run(u32::MAX);
     let owners = words.owners();
     let registers = &owners.registers;
     for index in 0..oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT {
@@ -100,7 +92,14 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
             .mac
             .wifi_mac_tx_queue_control
             .read_protection(element(physical));
-        assert!(!protection.software_cts() && protection.software_rts());
+        assert_eq!(
+            protection.software_cts(),
+            oer_chips_esp32s31_pac::wifi_mac::protection::SoftwareCts::None
+        );
+        assert_eq!(
+            protection.software_rts(),
+            oer_chips_esp32s31_pac::wifi_mac::protection::SoftwareRts::Requested
+        );
     }
     let suffix = &registers.mac.wifi_mac_he_init_suffix;
     for physical in 0..8 {
@@ -110,7 +109,10 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
     let multi = suffix.read_multi_bssid_control();
     assert!(!multi.multi_bssid_enable() && !multi.co_hosted_enable());
     assert_eq!(multi.bssid_byte_5(), 0);
-    assert!(multi.bss_color_enable(), "the clear leaves keep the color");
+    assert!(
+        (multi.bss_color_enable() == crate::types::MacHeBssColorEnable::Enabled),
+        "the clear leaves keep the color"
+    );
     let high = suffix.read_multi_bssid_high();
     assert_eq!((high.bssid_index(), high.bits_24_31_opaque()), (0, 0xff));
     assert!(!suffix.read_dump_complete_hesigb().enable());
@@ -126,7 +128,7 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
 fn every_link_word_is_stored_whole() {
     // From all ones, each link word reads zero in every bit, not only in
     // its two link fields: the init stores the whole word.
-    let (words, _) = run(u32::MAX);
+    let words = run(u32::MAX);
     let zero_words = words
         .wifi_mac_he_init_suffix
         .iter()
@@ -172,12 +174,12 @@ fn the_buffer_status_report_init_sets_its_eight_edges() {
 }
 
 #[test]
-fn the_extended_range_disable_bit_is_inverted_into_the_ack_allowance() {
+fn the_extended_range_allowance_is_written_as_given() {
     let mut words = HostWords::filled(0);
     let mut owners = words.owners();
     owners
         .registers
-        .set_he_extended_range_single_user_disabled(false);
+        .set_he_extended_range_single_user(crate::types::MacHeAutoAckErsu::Allowed);
     let read = |owners: &crate::radio::ieee80211::registers::HostOwners<'_>| {
         owners
             .registers
@@ -186,9 +188,9 @@ fn the_extended_range_disable_bit_is_inverted_into_the_ack_allowance() {
             .read_ersu_and_vht_control()
             .auto_ack_allow_ersu()
     };
-    assert!(read(&owners));
+    assert_eq!(read(&owners), crate::types::MacHeAutoAckErsu::Allowed);
     owners
         .registers
-        .set_he_extended_range_single_user_disabled(true);
-    assert!(!read(&owners));
+        .set_he_extended_range_single_user(crate::types::MacHeAutoAckErsu::Disallowed);
+    assert_eq!(read(&owners), crate::types::MacHeAutoAckErsu::Disallowed);
 }

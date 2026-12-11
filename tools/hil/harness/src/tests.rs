@@ -19,7 +19,12 @@ use oer_protocols_hil_protocol::{
 use oer_tools_hil_link::test_support::{Device, HELLO};
 use serde::{Deserialize, Serialize};
 
+use crate::dut::RECONNECT;
 use crate::{Case, Cleanup, Cx, Failure, Outcome, Scenario, Verdict, check, run};
+
+/// The timeout of a case's request: virtual, the link's clock moves only
+/// when its device lets a request go unanswered.
+const TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Ask(u8);
@@ -43,8 +48,14 @@ const SCENARIO: Scenario = Scenario::new("test", "test-image", &[SERVICE]);
 /// Run `cases` on the device behind `link`.
 fn run_cases(link: oer_tools_hil_link::Link, cases: &[&Case]) -> Vec<Outcome> {
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let mut dut = crate::dut::Dut::new(Some(link), &board, IMAGE, defaults());
-    run::cases(&mut dut, &SCENARIO, cases, &mut Vec::new()).outcomes
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
+    run::cases(&mut dut, &SCENARIO, cases, &mut Vec::new(), &mut Vec::new()).outcomes
 }
 
 /// The identity of the image the tests built.
@@ -59,14 +70,22 @@ fn hello() -> Hello {
         keys: SERVED.len() as u16,
         keys_digest: digest(&SERVED),
         image_crc32: IMAGE,
-        ..HELLO
     }
 }
 
-/// Serve the image's key pages, then answer `Ask(n)` with `Told(n + 1)`,
-/// refuse `Ask(0)`, leave `Ask(1)` unanswered and reboot on `Ask(2)`.
+/// Say Hello and [`answer`].
 fn serve(mut device: Device) {
     device.send(0, hello());
+    answer(device);
+}
+
+/// Serve the image's key pages, then answer `Ask(n)` with `Told(n + 1)`,
+/// refuse `Ask(0)`, leave `Ask(1)` and any other request unanswered and
+/// reboot on `Ask(2)`. Before
+/// its answer, `Ask(UNASKED)` sends a message nobody asked for, `Ask(GAP)`
+/// skips two numbers of its sequence, `Ask(TORN)` writes a torn frame and
+/// `Ask(NOTE)` a line of text.
+fn answer(mut device: Device) {
     while let Some(request) = device.request() {
         if let Some(GetImageKeys { first }) = request.decode() {
             let keys = SERVED
@@ -96,17 +115,34 @@ fn serve(mut device: Device) {
         } else if let Some(Ask(value)) = request.decode() {
             match value {
                 0 => device.send(request.request_id, Rejected(RejectReason::Busy)),
-                1 => {}
+                1 => device.unanswered(),
                 2 => device.reboot(device.boot_id + 1, hello()),
-                _ => device.send(request.request_id, Told(value + 1)),
+                _ => {
+                    match value {
+                        UNASKED => device.send(0, Told(0)),
+                        GAP => device.sequence += 2,
+                        TORN => device.write(&[0, 0x05, 1, 2, 0]),
+                        NOTE => device.write(b"\nwritten before the reset\n"),
+                        _ => {}
+                    }
+                    device.send(request.request_id, Told(value + 1));
+                }
             }
+        } else {
+            device.unanswered();
         }
     }
 }
 
+/// The requests whose answer follows a fault of the line ([`serve`]).
+const UNASKED: u8 = 100;
+const GAP: u8 = 101;
+const TORN: u8 = 102;
+const NOTE: u8 = 103;
+
 fn ask(value: u8) -> impl Fn(&mut Cx<'_>) -> Result<(), Failure> {
     move |cx| {
-        let Told(answer) = cx.call(Ask(value), Duration::from_millis(300))?;
+        let Told(answer) = cx.call(Ask(value), TIMEOUT)?;
         check(answer == value + 1, "the answer is one more")
     }
 }
@@ -138,7 +174,7 @@ fn cases_pass_fail_and_a_reboot_fails_its_case_but_not_the_next() {
         Case {
             name: "after-reboot",
             run: |cx| {
-                check(cx.boot().boot_id == 11, "the case runs on the new boot")?;
+                check(cx.boot()?.boot_id == 11, "the case runs on the new boot")?;
                 ask(9)(cx)
             },
         },
@@ -168,9 +204,15 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     }];
     let selected = cases.iter().collect::<Vec<_>>();
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let mut dut = crate::dut::Dut::new(Some(link), &board, IMAGE, defaults());
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
     let mut out = Vec::new();
-    run::cases(&mut dut, &SCENARIO, &selected, &mut out);
+    run::cases(&mut dut, &SCENARIO, &selected, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), post-mortem None"),
@@ -211,9 +253,9 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
     use oer_protocols_hil_protocol::base::{GetLinkHealth, LinkHealth};
 
     let probe = |link: &oer_tools_hil_link::Link| {
-        let boot = link.boot(Duration::from_secs(5)).unwrap();
+        let boot = link.boot(TIMEOUT).unwrap();
         let mut out = Vec::new();
-        print_link_probe(link, &boot, 25, Duration::from_millis(100), &mut out);
+        print_link_probe(link, &boot, 25, TIMEOUT, &mut out);
         String::from_utf8(out).unwrap()
     };
 
@@ -242,6 +284,8 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
                         notes_dropped: 0,
                     },
                 );
+            } else {
+                answering.unanswered();
             }
         }
     });
@@ -265,7 +309,9 @@ fn another_image_than_the_built_one_runs_no_case() {
                 ..hello()
             },
         );
-        while device.request().is_some() {}
+        while device.request().is_some() {
+            device.unanswered();
+        }
     });
     let cases = [Case {
         name: "answers",
@@ -301,7 +347,9 @@ fn an_image_without_the_scenarios_service_runs_no_case() {
                 ..HELLO
             },
         );
-        while device.request().is_some() {}
+        while device.request().is_some() {
+            device.unanswered();
+        }
     });
     let cases = [Case {
         name: "answers",
@@ -364,11 +412,13 @@ fn key_pages_other_than_the_announced_set_run_no_case() {
             let mut asked = false;
             while let Some(request) = device.request() {
                 if request.decode::<GetImageKeys>().is_some() {
-                    if let Some(page) = pages.next() {
-                        device.send(request.request_id, page);
+                    match pages.next() {
+                        Some(page) => device.send(request.request_id, page),
+                        None => device.unanswered(),
                     }
                 } else {
                     asked = true;
+                    device.unanswered();
                 }
             }
             asked
@@ -422,7 +472,7 @@ fn a_failure_outranks_an_incomplete_case_and_no_case_is_no_pass() {
 
 #[test]
 fn a_case_filter_keeps_the_scenarios_order_and_refuses_an_unknown_name() {
-    let cases = [
+    const CASES: &[Case] = &[
         Case {
             name: "a",
             run: |_| Ok(()),
@@ -432,46 +482,53 @@ fn a_case_filter_keeps_the_scenarios_order_and_refuses_an_unknown_name() {
             run: |_| Ok(()),
         },
     ];
+    let groups = [crate::Group::any(CASES)];
+    let built = crate::build::RoleFeatures::default();
+    let select = |names: &[String]| crate::build::select(&SCENARIO, &groups, &built, names);
     let names = |selected: Vec<&Case>| selected.iter().map(|case| case.name).collect::<Vec<_>>();
-    assert_eq!(names(run::select(&cases, &[]).unwrap()), ["a", "b"]);
+    assert_eq!(names(select(&[]).unwrap()), ["a", "b"]);
     assert_eq!(
-        names(run::select(&cases, &["b".into(), "a".into()]).unwrap()),
+        names(select(&["b".into(), "a".into()]).unwrap()),
         ["a", "b"]
     );
-    assert!(run::select(&cases, &["c".into()]).is_err());
+    assert!(select(&["c".into()]).is_err());
 }
 
 #[test]
-fn a_case_runs_router_operations_and_an_unanswered_router_leaves_it_incomplete() {
-    use oer_tools_lab_client::protocol::RouterOperation;
-    fn probe(cx: &mut Cx<'_>) -> Result<(), Failure> {
-        let answer = cx.router(RouterOperation::VerifyRuntime)?;
-        check(answer == serde_json::json!(null), format!("{answer}"))?;
-        cx.router(RouterOperation::GroupRekeySeconds).map(drop)
-    }
+fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
+    const PLAIN: &[Case] = &[Case {
+        name: "plain",
+        run: |_| Ok(()),
+    }];
+    const SMALL: &[Case] = &[Case {
+        name: "small",
+        run: |_| Ok(()),
+    }];
+    let groups = [
+        crate::Group::for_role("dut", &[], PLAIN),
+        crate::Group::for_role("dut", &["small-ring"], SMALL),
+    ];
+    let built = crate::build::RoleFeatures::parse(&SCENARIO, &["small-ring".to_owned()]).unwrap();
+    let selected = crate::build::select(&SCENARIO, &groups, &built, &[]).unwrap();
     let (device, link) = Device::new(7);
     thread::spawn(move || serve(device));
-    let mut board = crate::fakes::FakeBoard::new(Vec::new());
-    board.router = |request| match request {
-        RouterOperation::VerifyRuntime => Ok(serde_json::Value::Null),
-        _ => Err("ssh refused".to_owned()),
+    let outcomes = run_cases(link, &selected);
+    let source = crate::source::Source {
+        tree: "0123abcd".to_owned(),
+        dirty: Vec::new(),
     };
-    let mut dut = crate::dut::Dut::new(Some(link), &board, IMAGE, defaults());
-    let case = Case {
-        name: "router",
-        run: probe,
-    };
-    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut Vec::new()).outcomes;
-    assert!(
-        matches!(&outcomes[..], [Outcome { verdict: Verdict::Incomplete(why), .. }] if why.contains("ssh refused")),
-        "{outcomes:?}"
+    let file = run::results(
+        &source,
+        &SCENARIO,
+        &[("s31-a".to_owned(), defaults())],
+        &outcomes,
+        &[],
     );
-    assert_eq!(
-        *board.routed.borrow(),
-        [
-            RouterOperation::VerifyRuntime,
-            RouterOperation::GroupRekeySeconds
-        ]
+    let text = serde_json::to_string(&file).expect("the file renders");
+    assert!(text.contains("\"small\""), "{text}");
+    assert!(
+        !text.contains("\"plain\""),
+        "the left-out case is not named: {text}"
     );
 }
 
@@ -489,12 +546,24 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         default_features: false,
         instrumentation: Vec::new(),
     };
-    let mut dut = crate::dut::Dut::new(Some(link), &board, IMAGE, built.clone());
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        built.clone(),
+        RECONNECT,
+    )];
     let case = Case {
         name: "load",
         run: measured,
     };
-    let ran = run::cases(&mut dut, &SCENARIO, &[&case], &mut Vec::new());
+    let ran = run::cases(
+        &mut dut,
+        &SCENARIO,
+        &[&case],
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
     assert_eq!(
         ran.measurements,
         [run::Measurement {
@@ -503,11 +572,35 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
             value: serde_json::json!({ "mbps": 42.5 }),
         }]
     );
-    let results = run::results(&SCENARIO, "s31-a", &ran.outcomes, &ran.measurements, &built);
-    assert_eq!(results["board"], "s31-a");
+    let source = crate::source::Source {
+        tree: "0123abcd".to_owned(),
+        dirty: vec!["chips/x.rs".to_owned()],
+    };
+    let file = run::results(
+        &source,
+        &SCENARIO,
+        &[("s31-a".to_owned(), built)],
+        &ran.outcomes,
+        &ran.measurements,
+    );
+    // The file opens with the source the images were built from.
+    let text = serde_json::to_string_pretty(&file).expect("the file renders");
+    assert!(
+        text.starts_with(
+            "{\n  \"tree\": \"0123abcd\",\n  \"dirty\": [\n    \"chips/x.rs\"\n  ],\n"
+        ),
+        "{text}"
+    );
+    let results: serde_json::Value = serde_json::from_str(&text).expect("the file parses");
+    assert_eq!(results["devices"][0]["role"], "dut");
+    assert_eq!(results["devices"][0]["image"], "test-image");
+    assert_eq!(results["devices"][0]["board"], "s31-a");
     // What the image was built with: the measuring build, no instrumentation.
-    assert_eq!(results["build"]["default_features"], false);
-    assert_eq!(results["build"]["instrumentation"], serde_json::json!([]));
+    assert_eq!(results["devices"][0]["build"]["default_features"], false);
+    assert_eq!(
+        results["devices"][0]["build"]["instrumentation"],
+        serde_json::json!([])
+    );
     assert_eq!(results["outcomes"][0]["verdict"], "fail");
     assert_eq!(results["measurements"][0]["case"], "load");
     assert_eq!(results["measurements"][0]["value"]["mbps"], 42.5);
@@ -524,4 +617,295 @@ fn a_scenario_s_image_is_a_package_build_and_a_catalog_build_is_refused() {
         error.to_string().contains("ESP-IDF catalog build"),
         "{error}"
     );
+}
+
+#[test]
+fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incomplete() {
+    const ROLES: &[crate::Role] = &[
+        crate::Role::new("receiver", "test-image", &[SERVICE]),
+        crate::Role::new("sender", "test-image", &[SERVICE]),
+    ];
+    const PAIR: Scenario = Scenario::with_roles("pair", ROLES);
+    fn both(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let Told(receiver) = cx.device("receiver")?.call(Ask(4), TIMEOUT)?;
+        let Told(sender) = cx.device("sender")?.call(Ask(6), TIMEOUT)?;
+        check((receiver, sender) == (5, 7), "each device answers its own")?;
+        let boots = (
+            cx.device("receiver")?.boot().boot_id,
+            cx.device("sender")?.boot().boot_id,
+        );
+        check(boots == (20, 30), "each role its own boot")
+    }
+    fn unknown(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        cx.device("observer").map(drop)
+    }
+    fn unnamed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        match cx.call(Ask(1), TIMEOUT) {
+            Err(Failure::Incomplete(reason)) if reason.contains("Cx::device") => {
+                cx.boot().map(drop)
+            }
+            other => Err(Failure::Fail(format!("an unnamed call answered {other:?}"))),
+        }
+    }
+    let (receiver, receiver_link) = Device::new(20);
+    let (sender, sender_link) = Device::new(30);
+    thread::spawn(move || serve(receiver));
+    thread::spawn(move || serve(sender));
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let mut duts = [
+        crate::dut::Dut::new(Some(receiver_link), &board, IMAGE, defaults(), RECONNECT),
+        crate::dut::Dut::new(Some(sender_link), &board, IMAGE, defaults(), RECONNECT),
+    ];
+    let cases = [
+        Case {
+            name: "both",
+            run: both,
+        },
+        Case {
+            name: "unknown",
+            run: unknown,
+        },
+        Case {
+            name: "unnamed",
+            run: unnamed,
+        },
+    ];
+    let selected = cases.iter().collect::<Vec<_>>();
+    let ran = run::cases(
+        &mut duts,
+        &PAIR,
+        &selected,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        verdicts(&ran.outcomes),
+        [
+            (Some("both"), 0),
+            (Some("unknown"), 2),
+            (Some("unnamed"), 2)
+        ],
+        "a call or a boot without a role is incomplete in a pair"
+    );
+    assert_eq!(ran.endings.len(), 2);
+}
+
+#[test]
+fn a_stand_that_gives_another_count_of_devices_runs_no_case() {
+    const ROLES: &[crate::Role] = &[
+        crate::Role::new("receiver", "test-image", &[SERVICE]),
+        crate::Role::new("sender", "test-image", &[SERVICE]),
+    ];
+    const PAIR: Scenario = Scenario::with_roles("pair", ROLES);
+    let (device, link) = Device::new(40);
+    thread::spawn(move || serve(device));
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let mut duts = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
+    let case = Case {
+        name: "never",
+        run: |cx| ask(4)(cx),
+    };
+    let ran = run::cases(&mut duts, &PAIR, &[&case], &mut Vec::new(), &mut Vec::new());
+    assert_eq!(verdicts(&ran.outcomes), [(None, 2)]);
+}
+
+/// Run the one case `ask(value)` on a fresh device of boot `boot_id`: its
+/// verdict and what the run printed.
+fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String) {
+    let (device, link) = Device::new(boot_id);
+    let server = thread::spawn(move || serve(device));
+    let case = Case {
+        name: "asks",
+        run: match value {
+            UNASKED => |cx| ask(UNASKED)(cx),
+            GAP => |cx| ask(GAP)(cx),
+            TORN => |cx| ask(TORN)(cx),
+            _ => |cx| ask(7)(cx),
+        },
+    };
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
+    let mut out = Vec::new();
+    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut Vec::new()).outcomes;
+    drop(dut);
+    server.join().unwrap();
+    (verdicts(&outcomes), String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn a_clean_run_prints_no_link_counters() {
+    let (verdicts, out) = run_one(30, 7);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(out, "case asks: pass\n");
+}
+
+#[test]
+fn an_unasked_message_is_printed_at_the_end_and_decides_nothing() {
+    let (verdicts, out) = run_one(31, UNASKED);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: boot 000000000000001f: 0 messages missing, 1 unawaited\n"
+    );
+}
+
+#[test]
+fn a_gap_in_the_sequence_is_printed_at_the_end_and_decides_nothing() {
+    let (verdicts, out) = run_one(32, GAP);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: boot 0000000000000020: 2 messages missing, 0 unawaited\n"
+    );
+}
+
+#[test]
+fn a_torn_frame_is_printed_as_the_decoder_s_loss_and_decides_nothing() {
+    let (verdicts, out) = run_one(33, TORN);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: frames the decoder discarded: cobs_errors 1\n"
+    );
+}
+
+#[test]
+fn the_counts_name_every_boot_with_a_loss_once_and_only_the_decoder_s_losses() {
+    use oer_tools_hil_link::{BootStats, Health};
+    let stats = |boot_id, missing, unawaited| BootStats {
+        boot_id,
+        missing,
+        unawaited,
+    };
+    let quiet = Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            frames: 40,
+            framing_version_errors: 1,
+            ..Default::default()
+        },
+        boots: 3,
+        running: Some(stats(3, 0, 0)),
+        past: vec![stats(1, 0, 0)],
+        notes_lost: 9,
+    };
+    let mut counts = run::Counts::default();
+    counts.add(&quiet);
+    assert_eq!(counts.lines(), Vec::<String>::new());
+    counts.add(&Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            checksum_errors: 2,
+            overflows: 1,
+            ..quiet.counters
+        },
+        running: Some(stats(3, 0, 4)),
+        past: vec![stats(1, 5, 0), stats(2, 0, 0)],
+        ..quiet.clone()
+    });
+    // A console reopened on boot 3 counts it again.
+    counts.add(&Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            checksum_errors: 1,
+            ..Default::default()
+        },
+        running: Some(stats(3, 2, 1)),
+        past: Vec::new(),
+        ..quiet
+    });
+    assert_eq!(
+        counts.lines(),
+        [
+            "boot 0000000000000001: 5 messages missing, 0 unawaited",
+            "boot 0000000000000003: 2 messages missing, 5 unawaited",
+            "frames the decoder discarded: checksum_errors 3, overflows 1",
+        ]
+    );
+}
+
+/// Run `case` on the fake board's device, which runs the test image on
+/// boot 50 and whose reset restarts it into boot 101: the verdicts, what the
+/// run printed and the device's diagnostic lines it printed.
+fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String) {
+    let (device, link) = Device::new(50);
+    let server = thread::spawn(move || serve(device));
+    let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(true, true)]);
+    board.image_up.set(true);
+    board.hello = hello;
+    board.serve = answer;
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
+    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut notes).outcomes;
+    drop(dut);
+    server.join().unwrap();
+    (
+        verdicts(&outcomes),
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(notes).unwrap(),
+    )
+}
+
+#[test]
+fn what_a_link_counted_before_a_reset_is_printed_beside_the_last_link_s() {
+    let (verdicts, out, notes) = run_resetting(Case {
+        name: "resets",
+        run: |cx| {
+            ask(UNASKED)(cx)?;
+            check(cx.reset()?.boot_id == 101, "the reset's boot")?;
+            ask(UNASKED)(cx)
+        },
+    });
+    assert_eq!(verdicts, [(Some("resets"), 0)]);
+    assert_eq!(
+        out,
+        "case resets: pass\n\
+         device: boot 0000000000000032: 0 messages missing, 1 unawaited\n\
+         device: boot 0000000000000065: 0 messages missing, 1 unawaited\n"
+    );
+    assert_eq!(notes, "");
+}
+
+#[test]
+fn a_diagnostic_line_written_before_a_reset_is_printed() {
+    let (verdicts, out, notes) = run_resetting(Case {
+        name: "resets",
+        run: |cx| {
+            ask(NOTE)(cx)?;
+            cx.reset().map(drop)
+        },
+    });
+    assert_eq!(verdicts, [(Some("resets"), 0)]);
+    assert_eq!(out, "case resets: pass\n");
+    assert_eq!(notes, "device: text: written before the reset\n");
+}
+
+#[test]
+fn a_clean_run_with_a_reset_prints_no_counters_and_no_notes() {
+    let (verdicts, out, notes) = run_resetting(Case {
+        name: "resets",
+        run: |cx| {
+            ask(7)(cx)?;
+            cx.reset()?;
+            ask(7)(cx)
+        },
+    });
+    assert_eq!(verdicts, [(Some("resets"), 0)]);
+    assert_eq!(out, "case resets: pass\n");
+    assert_eq!(notes, "");
 }

@@ -3,16 +3,15 @@
 //! The one-step control flow is recovered from archive
 //! `phy_pbus_rx_dco_cal_1step_new`; its measurement children are rev0 ROM
 //! `phy_rxdc_est_min` and `phy_dc_iq_est`.
-//! Pure search arithmetic and result vocabulary. The retained RX program
-//! owns hardware command ordering, settles, readiness and coefficient handoff.
+//! Pure search arithmetic and result vocabulary. The RX gain's procedure
+//! (`super::gain`) owns hardware command ordering, settles, readiness and
+//! coefficient handoff.
 
 mod quality;
 pub use quality::PhyRxGainDcQuality;
 
-use crate::{
-    analog::{pbus::PhyPbusForceTest, rfpll::RfpllFrequencyFailure},
-    rx::dc_offset::PhyRxDcMinimumFailure,
-};
+use crate::analog::pbus::ForceTest;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcCalibrationStage {
@@ -38,12 +37,6 @@ pub struct PhyRxDcCalibrationOutcome {
     pub iterations: u8,
     pub converged: bool,
     pub readiness_activity_edges: u16,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcCalibrationFailure {
-    PbusForceTimedOut(PhyPbusForceTest),
-    Minimum(PhyRxDcMinimumFailure),
 }
 
 const fn saturate_9bit(value: i32) -> u16 {
@@ -218,10 +211,10 @@ pub(super) const fn calibration_threshold(
     }
 }
 
-pub(super) const fn calibration_path(stage: PhyRxDcCalibrationStage) -> u8 {
+pub(super) const fn calibration_path(stage: PhyRxDcCalibrationStage) -> PbusPath {
     match stage {
-        PhyRxDcCalibrationStage::Radio => 2,
-        PhyRxDcCalibrationStage::Baseband => 1,
+        PhyRxDcCalibrationStage::Radio => PbusPath::Second,
+        PhyRxDcCalibrationStage::Baseband => PbusPath::First,
     }
 }
 
@@ -240,8 +233,6 @@ pub(crate) const WIFI_CALIBRATION_GAIN: [u16; 8] = [0x40, 0x41, 0x43, 0x6e, 0x78
 pub(crate) const SHARED_CALIBRATION_GAIN: [u16; 11] = [
     0x40, 0x41, 0x42, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x027f, 0x017f, 0x007f,
 ];
-const RX_ON_COUNT: u8 = 7;
-const RX_OFF_COUNT: u8 = 3;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxGainDcBank {
     Wifi,
@@ -255,10 +246,10 @@ pub struct PhyRxGainDcParameters {
     pub rx_saturation_detected: bool,
 }
 
+/// The RX gain calibration's three DC tables, 96 bytes: what the
+/// calibration measures and the gain memory's publication reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxGainDcOutcome {
-    /// Per-search convergence, distinct from successful transaction completion.
-    pub quality: PhyRxGainDcQuality,
+pub struct PhyRxGainTables {
     pub wifi_index_dc: [[u16; 2]; 8],
     /// Five `phy_rxdc_fine_cal` radio DC pairs beginning at
     /// `phy_param[0x16e]`, one per [`fine_code`]. The first is the radio DC
@@ -268,34 +259,35 @@ pub struct PhyRxGainDcOutcome {
     pub shared_index_dc: [[u16; 2]; 11],
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxGainDcFailure {
-    Rfpll(RfpllFrequencyFailure),
-    Pbus {
-        bank: PhyRxGainDcBank,
-        transaction: PhyPbusForceTest,
-    },
-    Calibration(PhyRxDcCalibrationFailure),
-    Minimum(PhyRxDcMinimumFailure),
+impl PhyRxGainTables {
+    /// Every pair zero: a calibration's start, and the state's before one.
+    pub const CLEARED: Self = Self {
+        wifi_index_dc: [[0; 2]; 8],
+        wifi_fine_dc: [[0; 2]; FINE_CODES],
+        shared_index_dc: [[0; 2]; 11],
+    };
 }
 
-pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> PhyPbusForceTest {
+pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x40),
-        4 => PhyPbusForceTest::new(0, 2, pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
-pub(crate) const fn rx_off(index: u8) -> PhyPbusForceTest {
+pub(crate) const fn rx_off(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0),
-        1 => PhyPbusForceTest::new(1, 1, 0),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
@@ -310,22 +302,6 @@ pub(crate) const fn fine_code(index: FinePosition) -> u16 {
     index.at(&FINE_CODE_TABLE)
 }
 
-pub(super) const fn bank_count(bank: PhyRxGainDcBank) -> u8 {
-    match bank {
-        PhyRxGainDcBank::Wifi => WIFI_CALIBRATION_GAIN.len() as u8,
-        PhyRxGainDcBank::Shared => SHARED_CALIBRATION_GAIN.len() as u8,
-    }
-}
-
-/// The bank's calibration gain at `index`, when it has one.
-pub(super) fn gain(bank: PhyRxGainDcBank, index: u8) -> Option<u16> {
-    let gains = match bank {
-        PhyRxGainDcBank::Wifi => WIFI_CALIBRATION_GAIN.get(usize::from(index)),
-        PhyRxGainDcBank::Shared => SHARED_CALIBRATION_GAIN.get(usize::from(index)),
-    };
-    gains.copied()
-}
-
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three
 /// independently completed PBus commands. The final command's vendor
 /// `phy_param[0x002]` dependency is an explicit Rust-owned input.
@@ -333,19 +309,20 @@ pub(crate) const fn set_rx_gain_transaction(
     encoded_gain: u32,
     pbus_rx_path_value: u8,
     transaction: u8,
-) -> PhyPbusForceTest {
+) -> ForceTest {
     match transaction {
-        0 => PhyPbusForceTest::new(
-            1,
-            2,
+        0 => ForceTest::new(
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
             (((encoded_gain << 6) & 0x1c0) | ((encoded_gain >> 4) & 0x3f)) as u16,
         ),
-        1 => PhyPbusForceTest::new(
-            0,
-            1,
+        1 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::First),
             (((encoded_gain >> 12) & 0x38) | ((encoded_gain >> 12) & 7) | 0x40) as u16,
         ),
-        _ => PhyPbusForceTest::new(0, 2, pbus_rx_path_value as u16),
+        _ => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            pbus_rx_path_value as u16,
+        ),
     }
 }
 
@@ -363,13 +340,12 @@ const fn shared_mixer_dgain(index: u8) -> u8 {
     }
 }
 
-pub(crate) const fn shared_mixer_dgain_transaction(
-    index: u8,
-    pbus_rx_path_value: u8,
-) -> PhyPbusForceTest {
-    PhyPbusForceTest::new(
-        0,
-        2,
+pub(crate) const fn shared_mixer_dgain_transaction(index: u8, pbus_rx_path_value: u8) -> ForceTest {
+    ForceTest::new(
+        PbusPoint::new(Selector::Rfrx, PbusPath::Second),
         ((pbus_rx_path_value & 0xf8) | shared_mixer_dgain(index)) as u16,
     )
 }
+
+#[cfg(test)]
+mod tests;

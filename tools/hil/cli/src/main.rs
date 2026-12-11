@@ -4,24 +4,37 @@
 //! builds and runs that scenario's program with the arguments that follow.
 //! The tool knows no scenario, image or result: the program's own exit code
 //! is its verdict (0 pass, 1 fail, 2 incomplete). The program runs in a
-//! process group the tool owns: a signal to the tool stops the group after
-//! [`SCENARIO_SHUTDOWN`], and the group dies with the tool however it ends.
+//! process group the tool owns: a signal to the tool stops the group, with
+//! the grace of a tool that ends a stand session
+//! ([`oer_tools_os_process::grace::ENDS_A_STAND_SESSION`]), and the group
+//! dies with the tool however it ends ([`oer_tools_hil_cli::owned`]).
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
-use std::{
-    process::{Command as Process, ExitCode},
-    time::Duration,
-};
+use std::process::ExitCode;
+
+use oer_tools_os_process::{Parent, Program};
 
 use clap::{Parser, Subcommand};
 
 mod scenarios;
-#[cfg(test)]
-mod tests;
-
-/// How long a stopped scenario may take to finish its session: end its
-/// operations, bring the board back and release its lease.
-const SCENARIO_SHUTDOWN: Duration = Duration::from_secs(60);
 
 #[derive(Parser)]
 #[command(name = "cargo hil", about = "List and run the HIL scenarios")]
@@ -43,8 +56,12 @@ enum Command {
     },
 }
 
-fn main() -> ExitCode {
-    match run(Cli::parse()) {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(hil)
+}
+
+fn hil(parent: Parent) -> ExitCode {
+    match run(parent, Cli::parse()) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("error: {error}");
@@ -53,10 +70,10 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> scenarios::Result<ExitCode> {
+fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
-    let root = oer_tools_os_process::Checkout::discover("cargo hil")?.root;
-    let found = scenarios::discover(&scenarios::metadata(&root)?)?;
+    let root = oer_tools_repository_checkout::Checkout::discover("cargo hil")?.root;
+    let found = scenarios::discover(&scenarios::metadata(parent, &root)?)?;
     match cli.command {
         Command::List => {
             for scenario in &found {
@@ -70,7 +87,7 @@ fn run(cli: Cli) -> scenarios::Result<ExitCode> {
         } => {
             let scenario = scenarios::find(&found, &scenario)?;
             let mut command =
-                Process::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+                Program::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
             command
                 .current_dir(&root)
                 .args([
@@ -83,17 +100,17 @@ fn run(cli: Cli) -> scenarios::Result<ExitCode> {
                     "--",
                 ])
                 .args(arguments);
-            owned(&mut command, SCENARIO_SHUTDOWN)
+            // A stopped scenario finishes its session: it ends its
+            // operations, brings the board back and releases its lease.
+            let ran = oer_tools_hil_cli::owned(
+                parent,
+                &mut command,
+                oer_tools_os_process::grace::ENDS_A_STAND_SESSION,
+            )?;
+            if let Some(note) = &ran.note {
+                eprintln!("{note}");
+            }
+            Ok(ran.code)
         }
     }
-}
-
-/// Run `command` in an owned process group; its exit code. A cancelled
-/// tool gives the group `shutdown` before it kills it.
-fn owned(command: &mut Process, shutdown: Duration) -> scenarios::Result<ExitCode> {
-    let mut child =
-        oer_tools_os_process::owned::Child::spawn_with_shutdown_grace(command, shutdown)?;
-    Ok(oer_tools_os_process::exit_code(
-        child.wait_forwarding_cancellation()?,
-    ))
 }

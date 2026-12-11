@@ -6,21 +6,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The Linux fixture contract of the HIL stand: versioned provisioning and the requests and reports of the finite helpers"
+description = "The Linux fixture contract of the HIL stand: where the network helper and its state are, its pinned builds, and the requests and reports of the finite helpers"
 
 [dependencies]
 oer-tools-os-durable = { path = "../../os/durable" }
-clap = { version = "4.5", features = ["derive"] }
-libc = "0.2"
-rustix = { version = "1.1.4", features = ["fs", "process", "event", "time"] }
 oer-tools-os-process = { path = "../../os/process" }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-tempfile = "3"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
+oer-portable-clock = { path = "../../../portable/clock" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 

@@ -1,7 +1,13 @@
 #![allow(
     clippy::disallowed_methods,
+    reason = "known-answer test: a malformed vector or a wrong answer fails it"
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
     clippy::disallowed_macros,
-    clippy::arithmetic_side_effects
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "test code: a test may panic"
 )]
 //! Independent CCMP known-answer tests; only vector facts are incorporated.
 //!
@@ -18,11 +24,9 @@
 //! sets A-MSDU-present, masked in ordinary CCMP. These are generated peer
 //! vectors, not additional published Annex J vectors. No C code is ported.
 
+use oer_portable_aes_software::SoftwareAes128;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_security_cipher::{
-    aes::SoftwareAes128,
-    ccmp_mpdu::{CcmpAssociation, CcmpMpduError},
-};
+use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::{CcmpAssociation, CcmpMpduError};
 use oer_protocols_ieee80211_wire::security::Spp;
 
 struct Vector {

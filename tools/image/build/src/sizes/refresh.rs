@@ -3,17 +3,25 @@ use super::{FILE, Provenance, SCHEMA, Summary};
 use crate::Result;
 use oer_tools_image_bundle::files;
 use oer_tools_image_checks::sizes::{Measurements, TYPE_MIN_BYTES};
+use oer_tools_os_durable::Kind;
 use std::{collections::BTreeMap, path::Path};
 
 /// Regenerate summaries in a separate output tree, retaining original build
 /// provenance. `root` supplies the original image configuration, not binaries.
-pub fn refresh(input: &Path, output: &Path, root: &Path) -> Result<usize> {
-    let input = input.canonicalize()?;
-    let output = prospective_path(output)?;
+/// Every tree is in `fs`.
+pub fn refresh(
+    parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    input: &Path,
+    output: &Path,
+    root: &Path,
+) -> Result<usize> {
+    let input = fs.canonicalize(input)?;
+    let output = prospective_path(fs, output)?;
     if output.starts_with(&input) || input.starts_with(&output) {
         return Err("sizes-refresh: input and output trees must be separate".into());
     }
-    let count = visit(&input, &output, root)?;
+    let count = visit(parent, fs, &input, &output, root)?;
     if count == 0 {
         return Err(format!("no sizes.json in {}", input.display()).into());
     }
@@ -24,10 +32,14 @@ pub fn refresh(input: &Path, output: &Path, root: &Path) -> Result<usize> {
 /// schema 1 or 2, which did not record them) describes: what `root`'s
 /// manifest declares for its package and features, `root` being the
 /// original configuration the refresh is given.
-fn recorded_classes(provenance: &serde_json::Value, root: &Path) -> Result<Vec<String>> {
+fn recorded_classes(
+    parent: oer_tools_os_process::Parent,
+    provenance: &serde_json::Value,
+    root: &Path,
+) -> Result<Vec<String>> {
     let application = recorded_application(provenance)?;
     Ok(
-        crate::instrumentation::Instrumentation::declared(root, &application)?
+        crate::instrumentation::Instrumentation::declared(parent, root, &application)?
             .classes()
             .map(|class| class.name().to_owned())
             .collect(),
@@ -64,6 +76,138 @@ fn recorded_application(provenance: &serde_json::Value) -> Result<crate::Applica
     })
 }
 
+fn prospective_path(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+) -> Result<std::path::PathBuf> {
+    if fs.kind(path)?.is_some() {
+        return Ok(fs.canonicalize(path)?);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok(prospective_path(fs, parent)?.join(
+        path.file_name()
+            .ok_or("sizes-refresh: output has no name")?,
+    ))
+}
+
+fn visit(
+    parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    input: &Path,
+    output: &Path,
+    root: &Path,
+) -> Result<usize> {
+    let is_file = |path: &Path| -> Result<bool> { Ok(fs.kind(path)? == Some(Kind::File)) };
+    if is_file(&input.join(FILE))? {
+        one(parent, fs, input, output, root)?;
+        return Ok(1);
+    }
+    if is_file(&input.join(oer_tools_image_bundle::MANIFEST))? {
+        return Err(format!(
+            "sizes-refresh: missing build provenance in {}",
+            input.display()
+        )
+        .into());
+    }
+    let mut names = fs.read_dir(input)?;
+    names.sort();
+    let mut count = 0;
+    for name in names {
+        let path = input.join(&name);
+        if fs.symlink_metadata(&path)?.kind == Kind::Directory
+            && !name.to_string_lossy().starts_with('.')
+        {
+            count += visit(parent, fs, &path, &output.join(&name), root)?;
+        }
+    }
+    Ok(count)
+}
+
+fn one(
+    parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    input: &Path,
+    output: &Path,
+    root: &Path,
+) -> Result<()> {
+    let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(FILE))?)?;
+    let schema = old["schema"].as_u64();
+    if !matches!(schema, Some(1..=3)) || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES) {
+        return Err("sizes-refresh: unsupported source schema or type threshold".into());
+    }
+    let mut provenance = old["provenance"].clone();
+    if schema != Some(SCHEMA.into()) {
+        provenance["instrumentation"] = recorded_classes(parent, &provenance, root)?.into();
+    }
+    let provenance: Provenance = serde_json::from_value(provenance)?;
+    for (name, hash) in &provenance.stack_policy_sources {
+        if oer_tools_os_durable::sha256_file(fs, &root.join(name))? != *hash {
+            return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
+        }
+    }
+    let policy = oer_tools_chip_profile::policy::StackPolicy::load(
+        fs,
+        &root.join(&provenance.stack_policy),
+    )?;
+    let profile = oer_tools_chip_profile::Profile::load(fs, root, &provenance.chip)?;
+    if profile.facts.rust_target != provenance.target {
+        return Err("sizes-refresh: configuration target differs from original build".into());
+    }
+    let mut elfs = BTreeMap::new();
+    for name in old["elfs"]
+        .as_object()
+        .ok_or("sizes-refresh: missing ELF inventory")?
+        .keys()
+    {
+        let (file, bootstrap) = match name.as_str() {
+            "runtime" => (files::RUNTIME_ELF, false),
+            "bootstrap" => (files::BOOTSTRAP_ELF, true),
+            _ => return Err(format!("sizes-refresh: unsupported ELF {name}").into()),
+        };
+        elfs.insert(
+            name.clone(),
+            Measurements::remeasure(
+                parent,
+                oer_tools_image_checks::stack::Environment {
+                    clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
+                        as std::rc::Rc<dyn oer_portable_clock::Clock>),
+                    fs,
+                },
+                root,
+                &profile,
+                &policy,
+                &input.join(file),
+                bootstrap,
+            )?,
+        );
+    }
+    if elfs.is_empty() {
+        return Err("sizes-refresh: no ELF measurements".into());
+    }
+    let mut summary = Summary {
+        schema: SCHEMA,
+        type_min_bytes: TYPE_MIN_BYTES,
+        provenance,
+        elfs,
+        image_files: BTreeMap::new(),
+        embedded_payloads: Vec::new(),
+    };
+    summary.contents(fs, input)?;
+    oer_tools_os_durable::create_directories(
+        fs,
+        output,
+        oer_tools_os_durable::jsonl::Durability::Cached,
+    )?;
+    let mut bytes = serde_json::to_vec_pretty(&summary)?;
+    bytes.push(b'\n');
+    crate::write_over(fs, &output.join(FILE), &bytes)?;
+    eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::recorded_application;
@@ -88,97 +232,4 @@ mod tests {
         let error = recorded_application(&provenance).unwrap_err().to_string();
         assert!(error.contains("no default_features"), "{error}");
     }
-}
-
-fn prospective_path(path: &Path) -> Result<std::path::PathBuf> {
-    if path.exists() {
-        return Ok(path.canonicalize()?);
-    }
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    Ok(prospective_path(parent)?.join(
-        path.file_name()
-            .ok_or("sizes-refresh: output has no name")?,
-    ))
-}
-
-fn visit(input: &Path, output: &Path, root: &Path) -> Result<usize> {
-    if input.join(FILE).is_file() {
-        one(input, output, root)?;
-        return Ok(1);
-    }
-    if input.join(oer_tools_image_bundle::MANIFEST).is_file() {
-        return Err(format!(
-            "sizes-refresh: missing build provenance in {}",
-            input.display()
-        )
-        .into());
-    }
-    let mut entries = std::fs::read_dir(input)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|e| e.file_name());
-    let mut count = 0;
-    for entry in entries {
-        if entry.file_type()?.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
-            count += visit(&entry.path(), &output.join(entry.file_name()), root)?;
-        }
-    }
-    Ok(count)
-}
-
-fn one(input: &Path, output: &Path, root: &Path) -> Result<()> {
-    let old: serde_json::Value = serde_json::from_slice(&std::fs::read(input.join(FILE))?)?;
-    let schema = old["schema"].as_u64();
-    if !matches!(schema, Some(1..=3)) || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES) {
-        return Err("sizes-refresh: unsupported source schema or type threshold".into());
-    }
-    let mut provenance = old["provenance"].clone();
-    if schema != Some(SCHEMA.into()) {
-        provenance["instrumentation"] = recorded_classes(&provenance, root)?.into();
-    }
-    let provenance: Provenance = serde_json::from_value(provenance)?;
-    for (name, hash) in &provenance.stack_policy_sources {
-        if oer_tools_os_durable::sha256_file(&root.join(name))? != *hash {
-            return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
-        }
-    }
-    let policy =
-        oer_tools_chip_profile::policy::StackPolicy::load(&root.join(&provenance.stack_policy))?;
-    let profile = oer_tools_chip_profile::Profile::load(root, &provenance.chip)?;
-    if profile.facts.rust_target != provenance.target {
-        return Err("sizes-refresh: configuration target differs from original build".into());
-    }
-    let mut elfs = BTreeMap::new();
-    for name in old["elfs"]
-        .as_object()
-        .ok_or("sizes-refresh: missing ELF inventory")?
-        .keys()
-    {
-        let (file, bootstrap) = match name.as_str() {
-            "runtime" => (files::RUNTIME_ELF, false),
-            "bootstrap" => (files::BOOTSTRAP_ELF, true),
-            _ => return Err(format!("sizes-refresh: unsupported ELF {name}").into()),
-        };
-        elfs.insert(
-            name.clone(),
-            Measurements::remeasure(root, &profile, &policy, &input.join(file), bootstrap)?,
-        );
-    }
-    if elfs.is_empty() {
-        return Err("sizes-refresh: no ELF measurements".into());
-    }
-    let mut summary = Summary {
-        schema: SCHEMA,
-        type_min_bytes: TYPE_MIN_BYTES,
-        provenance,
-        elfs,
-        image_files: BTreeMap::new(),
-        embedded_payloads: Vec::new(),
-    };
-    summary.contents(input)?;
-    std::fs::create_dir_all(output)?;
-    oer_tools_os_durable::atomic_json(&output.join(FILE), &summary)?;
-    eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
-    Ok(())
 }

@@ -9,12 +9,13 @@
 //! agreement before any TWT Setup frame is published.
 
 use oer_portable_time::{Duration, Instant};
-use oer_protocols_ieee80211_contracts_port::tsf::{TsfDuration, TsfInstant};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
+use oer_protocols_ieee80211_wire::management::DialogToken;
+use oer_protocols_ieee80211_wire::tsf::{TsfDuration, TsfInstant};
 use oer_protocols_ieee80211_wire::twt::{
     INDIVIDUAL_TWT_FLOW_CAPACITY, INDIVIDUAL_TWT_SETUP_BODY_LEN, INDIVIDUAL_TWT_TEARDOWN_BODY_LEN,
-    IndividualTwtAction, IndividualTwtControl, IndividualTwtFlowId, IndividualTwtParameterSet,
-    IndividualTwtSetup, IndividualTwtSetupCommand, IndividualTwtTeardown, TwtWakeDurationUnit,
-    TwtWireError,
+    IndividualTwtAction, IndividualTwtFlowId, IndividualTwtParameterSet, IndividualTwtSetup,
+    IndividualTwtSetupCommand, IndividualTwtTeardown, TwtControlFields, TwtWireError,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,20 +86,22 @@ impl IndividualTwtRequesterConfig {
 /// Request parameters supplied before a Dialog Token is allocated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtProposal {
-    pub control: IndividualTwtControl,
+    pub control: TwtControlFields,
     pub parameters: IndividualTwtParameterSet,
 }
 
 impl IndividualTwtProposal {
     pub fn validate(self) -> Result<Self, IndividualTwtRequesterError> {
-        if !self.parameters.requesting_sta {
+        if !self.parameters.requesting_sta() {
             return Err(TwtWireError::RequestCommandFromResponder.into());
         }
-        if !self.parameters.setup_command.is_requester_command() {
+        if !self.parameters.setup_command().is_requester_command() {
             return Err(TwtWireError::ResponseCommandFromRequester.into());
         }
         self.parameters.validate(self.control)?;
-        if !self.parameters.implicit {
+        if self.parameters.implicit()
+            == oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit::Explicit
+        {
             return Err(
                 IndividualTwtRequesterError::ExplicitTwtInformationUnsupported(
                     IndividualTwtInformationFrontier::from_fields(self.control, self.parameters),
@@ -124,14 +127,11 @@ pub struct IndividualTwtInformationFrontier {
 }
 
 impl IndividualTwtInformationFrontier {
-    const fn from_fields(
-        control: IndividualTwtControl,
-        parameters: IndividualTwtParameterSet,
-    ) -> Self {
+    const fn from_fields(control: TwtControlFields, parameters: IndividualTwtParameterSet) -> Self {
         Self {
-            flow_id: parameters.flow_id,
-            initial_target_wake_time: TsfInstant::from_micros(parameters.target_wake_time_tsf),
-            information_frames_disabled: control.information_frames_disabled,
+            flow_id: parameters.flow_id(),
+            initial_target_wake_time: parameters.target_wake_time,
+            information_frames_disabled: control.information_disabled(),
         }
     }
 }
@@ -140,11 +140,11 @@ impl IndividualTwtInformationFrontier {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtAgreement {
     pub flow_id: IndividualTwtFlowId,
-    pub control: IndividualTwtControl,
-    pub trigger: bool,
-    pub implicit: bool,
+    pub control: TwtControlFields,
+    pub trigger: oer_protocols_ieee80211_wire::twt::IndividualTwtTrigger,
+    pub implicit: oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit,
     pub flow_type: oer_protocols_ieee80211_wire::twt::IndividualTwtFlowType,
-    pub protection: bool,
+    pub protection: oer_protocols_ieee80211_wire::twt::IndividualTwtProtection,
     pub target_wake_time: TsfInstant,
     pub wake_interval: TsfDuration,
     pub wake_duration: TsfDuration,
@@ -154,30 +154,29 @@ impl IndividualTwtAgreement {
     fn from_response(response: IndividualTwtSetup) -> Result<Self, TwtWireError> {
         let parameters = response.parameters.validate(response.control)?;
         Ok(Self {
-            flow_id: parameters.flow_id,
+            flow_id: parameters.flow_id(),
             control: response.control,
-            trigger: parameters.trigger,
-            implicit: parameters.implicit,
-            flow_type: parameters.flow_type,
-            protection: parameters.protection,
-            target_wake_time: TsfInstant::from_micros(parameters.target_wake_time_tsf),
-            wake_interval: TsfDuration::from_micros(parameters.wake_interval_micros()?),
-            wake_duration: TsfDuration::from_micros(u64::from(
-                parameters.wake_duration_micros(response.control)?,
-            )),
+            trigger: parameters.trigger(),
+            implicit: parameters.implicit(),
+            flow_type: parameters.flow_type(),
+            protection: parameters.protection(),
+            target_wake_time: parameters.target_wake_time,
+            wake_interval: parameters.wake_interval()?,
+            wake_duration: parameters.wake_duration(response.control)?,
         })
     }
 
     /// Return the explicit-information frontier for a non-periodic agreement.
     pub const fn information_frontier(self) -> Option<IndividualTwtInformationFrontier> {
-        if self.implicit {
-            None
-        } else {
-            Some(IndividualTwtInformationFrontier {
-                flow_id: self.flow_id,
-                initial_target_wake_time: self.target_wake_time,
-                information_frames_disabled: self.control.information_frames_disabled,
-            })
+        match self.implicit {
+            oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit::Implicit => None,
+            oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit::Explicit => {
+                Some(IndividualTwtInformationFrontier {
+                    flow_id: self.flow_id,
+                    initial_target_wake_time: self.target_wake_time,
+                    information_frames_disabled: self.control.information_disabled(),
+                })
+            }
         }
     }
 }
@@ -323,13 +322,13 @@ enum FlowPhase {
     },
     SetupTransmitting {
         proposal: IndividualTwtProposal,
-        dialog_token: u8,
+        dialog_token: DialogToken,
         generation: u32,
         attempts_remaining: u8,
     },
     AwaitingResponse {
         proposal: IndividualTwtProposal,
-        dialog_token: u8,
+        dialog_token: DialogToken,
         generation: u32,
         attempts_remaining: u8,
         deadline: Instant,
@@ -372,7 +371,7 @@ impl FlowPhase {
 pub struct IndividualTwtRequester {
     config: IndividualTwtRequesterConfig,
     flows: [FlowPhase; INDIVIDUAL_TWT_FLOW_CAPACITY],
-    next_dialog_token: u8,
+    next_dialog_token: DialogToken,
     generation: u32,
     // One bounded flow loan selects this index; its exclusive borrow keeps
     // it stable through mutation. The byte occupies existing tail padding.
@@ -423,10 +422,10 @@ impl IndividualTwtIdleFlow<'_> {
     ) -> Result<(), IndividualTwtRequesterError> {
         let proposal = proposal.validate()?;
         let flow_id = self.owner.selected_flow;
-        if proposal.parameters.flow_id != flow_id {
+        if proposal.parameters.flow_id() != flow_id {
             return Err(IndividualTwtRequesterError::ProposalFlowMismatch {
                 selected: flow_id,
-                proposed: proposal.parameters.flow_id,
+                proposed: proposal.parameters.flow_id(),
             });
         }
         *flow_id.select_mut(&mut self.owner.flows) = FlowPhase::SetupQueued {
@@ -457,7 +456,7 @@ impl IndividualTwtRequester {
         Self {
             config,
             flows: [FlowPhase::IDLE; INDIVIDUAL_TWT_FLOW_CAPACITY],
-            next_dialog_token: 1,
+            next_dialog_token: DialogToken::new(1),
             generation: 0,
             selected_flow: first,
         }
@@ -613,7 +612,7 @@ impl IndividualTwtRequester {
     pub fn complete_transmission(
         &mut self,
         transmission: IndividualTwtTransmission,
-        acknowledged: bool,
+        outcome: MpduOutcome,
         now: Instant,
     ) -> Result<IndividualTwtRequesterEvent, IndividualTwtRequesterError> {
         let flow_id = transmission.flow_id;
@@ -627,7 +626,7 @@ impl IndividualTwtRequester {
                 },
                 IndividualTwtTxKind::Setup,
             ) if generation == transmission.generation => {
-                if acknowledged {
+                if outcome == MpduOutcome::Acknowledged {
                     let deadline = now
                         .checked_add(self.config.response_timeout)
                         .ok_or(IndividualTwtRequesterError::DeadlineOverflow)?;
@@ -648,7 +647,6 @@ impl IndividualTwtRequester {
                         proposal,
                         attempts_remaining,
                         now,
-                        false,
                     )
                 }
             }
@@ -659,7 +657,7 @@ impl IndividualTwtRequester {
                 },
                 IndividualTwtTxKind::Teardown,
             ) if generation == transmission.generation => {
-                if acknowledged {
+                if outcome == MpduOutcome::Acknowledged {
                     *flow_id.select_mut(&mut self.flows) = FlowPhase::Idle;
                     Ok(IndividualTwtRequesterEvent::TeardownComplete {
                         flow_id: transmission.flow_id,
@@ -723,7 +721,7 @@ impl IndividualTwtRequester {
         response: IndividualTwtSetup,
     ) -> Result<IndividualTwtSetupDisposition, IndividualTwtRequesterError> {
         response.validate()?;
-        let flow_id = response.parameters.flow_id;
+        let flow_id = response.parameters.flow_id();
 
         let FlowPhase::AwaitingResponse {
             proposal,
@@ -734,12 +732,13 @@ impl IndividualTwtRequester {
         else {
             return Ok(IndividualTwtSetupDisposition::Stale);
         };
-        if response.dialog_token != dialog_token || response.parameters.requesting_sta {
+        if response.dialog_token != dialog_token || response.parameters.requesting_sta() {
             return Ok(IndividualTwtSetupDisposition::Stale);
         }
 
-        if response.parameters.setup_command == IndividualTwtSetupCommand::Accept
-            && !response.parameters.implicit
+        if response.parameters.setup_command() == IndividualTwtSetupCommand::Accept
+            && response.parameters.implicit()
+                == oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit::Explicit
         {
             let frontier = IndividualTwtInformationFrontier::from_fields(
                 response.control,
@@ -757,7 +756,7 @@ impl IndividualTwtRequester {
             );
         }
 
-        match response.parameters.setup_command {
+        match response.parameters.setup_command() {
             IndividualTwtSetupCommand::Reject => {
                 *flow_id.select_mut(&mut self.flows) = FlowPhase::Idle;
                 Ok(IndividualTwtSetupDisposition::Rejected { flow_id })
@@ -773,7 +772,7 @@ impl IndividualTwtRequester {
                 })
             }
             IndividualTwtSetupCommand::Accept => {
-                if proposal.parameters.setup_command == IndividualTwtSetupCommand::Demand
+                if proposal.parameters.setup_command() == IndividualTwtSetupCommand::Demand
                     && !demand_response_matches(proposal, response)
                 {
                     *flow_id.select_mut(&mut self.flows) = FlowPhase::Idle;
@@ -856,6 +855,8 @@ impl IndividualTwtRequester {
             }
         } else if let FlowPhase::Active(agreement) = *teardown.flow_id.select(&self.flows) {
             *teardown.flow_id.select_mut(&mut installed) = Some(agreement);
+        } else {
+            // The flow is not active: nothing of it is installed.
         }
         installed
     }
@@ -912,7 +913,7 @@ impl IndividualTwtRequester {
             }
             *phase = FlowPhase::Idle;
         }
-        self.next_dialog_token = 1;
+        self.next_dialog_token = DialogToken::new(1);
         // Never wrap an affine identity. Saturation permanently prevents a
         // stale generation from being reissued after enough reconnects.
         self.generation = self.generation.saturating_add(1);
@@ -959,15 +960,10 @@ impl IndividualTwtRequester {
         proposal: IndividualTwtProposal,
         attempts_remaining: u8,
         now: Instant,
-        timed_out: bool,
     ) -> Result<IndividualTwtRequesterEvent, IndividualTwtRequesterError> {
         if attempts_remaining == 0 {
             *flow_id.select_mut(&mut self.flows) = FlowPhase::Idle;
-            return Ok(if timed_out {
-                IndividualTwtRequesterEvent::SetupTimedOut { flow_id }
-            } else {
-                IndividualTwtRequesterEvent::SetupTxFailed { flow_id }
-            });
+            return Ok(IndividualTwtRequesterEvent::SetupTxFailed { flow_id });
         }
         let retry_at = now
             .checked_add(self.config.retry_interval)
@@ -980,9 +976,9 @@ impl IndividualTwtRequester {
         Ok(IndividualTwtRequesterEvent::SetupRetryScheduled { flow_id, retry_at })
     }
 
-    fn take_dialog_token(&mut self) -> u8 {
+    fn take_dialog_token(&mut self) -> DialogToken {
         let token = self.next_dialog_token;
-        self.next_dialog_token = next_dialog_token(token);
+        self.next_dialog_token = token.next_nonzero();
         token
     }
 
@@ -998,15 +994,15 @@ impl IndividualTwtRequester {
 fn demand_response_matches(proposal: IndividualTwtProposal, response: IndividualTwtSetup) -> bool {
     let requested = proposal.parameters;
     let accepted = response.parameters;
-    proposal.control.wake_duration_unit == response.control.wake_duration_unit
-        && requested.trigger == accepted.trigger
-        && requested.implicit == accepted.implicit
-        && requested.flow_type == accepted.flow_type
-        && requested.protection == accepted.protection
-        && requested.target_wake_time_tsf == accepted.target_wake_time_tsf
+    proposal.control.wake_duration_unit() == response.control.wake_duration_unit()
+        && requested.trigger() == accepted.trigger()
+        && requested.implicit() == accepted.implicit()
+        && requested.flow_type() == accepted.flow_type()
+        && requested.protection() == accepted.protection()
+        && requested.target_wake_time == accepted.target_wake_time
         && requested.nominal_minimum_wake_duration == accepted.nominal_minimum_wake_duration
         && requested.wake_interval_mantissa == accepted.wake_interval_mantissa
-        && requested.wake_interval_exponent == accepted.wake_interval_exponent
+        && requested.request.wake_interval_exponent() == accepted.request.wake_interval_exponent()
         && requested.twt_channel == accepted.twt_channel
 }
 
@@ -1122,11 +1118,6 @@ fn plan_agreement_wake(
     })
 }
 
-const fn next_dialog_token(current: u8) -> u8 {
-    let next = current.wrapping_add(1);
-    if next == 0 { 1 } else { next }
-}
-
 /// Public default stays disabled. It is a named value for compositions that
 /// must explicitly prove hardware admission before enabling requester work.
 pub const INDIVIDUAL_TWT_REQUESTER_DISABLED: Option<IndividualTwtRequesterConfig> = None;
@@ -1139,19 +1130,6 @@ pub const fn conservative_individual_twt_requester_config() -> IndividualTwtRequ
         retry_interval: Duration::from_millis(250),
         setup_attempt_limit: 3,
         teardown_attempt_limit: 3,
-    }
-}
-
-/// Helper for constructing a control field without importing the wire crate.
-pub const fn individual_twt_control(
-    responder_power_save: bool,
-    information_frames_disabled: bool,
-    wake_duration_unit: TwtWakeDurationUnit,
-) -> IndividualTwtControl {
-    IndividualTwtControl {
-        responder_power_save,
-        information_frames_disabled,
-        wake_duration_unit,
     }
 }
 

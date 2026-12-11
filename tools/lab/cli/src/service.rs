@@ -1,15 +1,21 @@
 //! The LAB service as the stand's commands use it: every lease and every
 //! hardware operation goes through it.
 
-use std::sync::mpsc;
-
-use oer_tools_lab_arbiter::claims::Claim;
 use oer_tools_lab_client::{
     client::{Client, Running},
     protocol::{LeaseRequest, Operation},
 };
+use oer_tools_lab_records::claims::Claim;
+
+use oer_tools_os_process::{
+    ending::{EndFailed, Ending},
+    grace::Grace,
+};
 
 use crate::Result;
+
+#[cfg(test)]
+mod tests;
 
 /// This command's connection to the service.
 pub(crate) fn client() -> Result<Client> {
@@ -53,10 +59,11 @@ pub(crate) enum Ended {
 /// this command is cancelled. On a terminal it is the terminal's foreground
 /// job with this command: it reads the terminal and Ctrl-C is its own
 /// (`oer_tools_os_process::foreground`). Otherwise it owns a process group, and
-/// stopping it stops what it started.
+/// stopping it stops what it started; the owned child starts under `parent`.
 pub(crate) fn command(
+    parent: oer_tools_os_process::Parent,
     client: &Client,
-    ctx: &oer_tools_os_process::Checkout,
+    ctx: &oer_tools_repository_checkout::Checkout,
     argv: &[std::ffi::OsString],
     owner: &str,
 ) -> Result<Ended> {
@@ -65,7 +72,7 @@ pub(crate) fn command(
     let mut command = ctx.command(program);
     command
         .args(arguments)
-        .env(oer_tools_lab_arbiter::owner::OWNER_ENV, owner)
+        .env(oer_tools_lab_client::owner::OWNER_ENV, owner)
         .env(
             oer_tools_lab_client::protocol::LEASE_ENV,
             client.token().ok_or("the lease has no token")?,
@@ -73,34 +80,91 @@ pub(crate) fn command(
     let mut child = if std::io::stdin().is_terminal() {
         Child::Foreground(oer_tools_os_process::foreground::Child::spawn(
             &mut command,
+            GRACE,
         )?)
     } else {
-        Child::Owned(
-            oer_tools_os_process::owned::Child::spawn_with_shutdown_grace(&mut command, GRACE)?,
-        )
+        Child::Owned(oer_tools_os_process::owned::Child::spawn_with_grace(
+            parent,
+            &mut command,
+            GRACE,
+        )?)
     };
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Ended::Exited(
-                oer_tools_os_process::exit_code(status),
-                status.success(),
-            ));
-        }
-        let ended = match client.revoked() {
-            Some(reason) => Ended::Revoked(reason),
-            None if oer_tools_os_process::cancellation_requested() => Ended::Cancelled,
-            None => {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                continue;
-            }
-        };
-        child.stop()?;
-        return Ok(ended);
-    }
+    supervise(&mut child, || client.revoked())
 }
 
-/// How long a stopped command has to end before it is killed.
-const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a stopped command has to end before it is killed: it may be a
+/// tool that ends a session on the stand.
+const GRACE: Grace = oer_tools_os_process::grace::RUNS_A_SESSION_ENDER;
+
+/// Why a leased command is ended.
+enum Why {
+    /// It exited by itself.
+    Exited,
+    Revoked(String),
+    Cancelled,
+    /// Its state could not be read.
+    Unknown(std::io::Error),
+}
+
+/// Wait for `child` until it exits, `revoked` names a reason or this command
+/// is cancelled; then end it by its stop, on every path, and answer how.
+fn supervise(child: &mut Child, mut revoked: impl FnMut() -> Option<String>) -> Result<Ended> {
+    let why = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break Why::Exited,
+            Ok(None) => {}
+            Err(error) => break Why::Unknown(error),
+        }
+        match revoked() {
+            Some(reason) => break Why::Revoked(reason),
+            None if oer_tools_os_process::cancellation_requested() => break Why::Cancelled,
+            None => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    };
+    let ending = child.stop();
+    match ending {
+        Ok(Ending::Killed { grace, .. }) => eprintln!(
+            "stand: the command did not end within its grace of {} s and was killed",
+            grace.duration().as_secs()
+        ),
+        Ok(Ending::Unseen {
+            grace, unlisted, ..
+        }) => eprintln!(
+            "stand: the command's group could not be listed ({}) and was killed at the end \
+             of its grace of {} s",
+            unlisted.error(),
+            grace.duration().as_secs()
+        ),
+        Ok(Ending::ExitedBefore(_) | Ending::WithinGrace(_)) | Err(_) => {}
+    }
+    answer(why, ending)
+}
+
+/// How a leased command ended, from why it was ended and its stop's
+/// answer. A revocation or an unreadable state whose stop failed too keeps
+/// both; an exited or cancelled command whose stop failed is that failure.
+fn answer<E>(why: Why, ending: std::result::Result<Ending, E>) -> Result<Ended>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    match (why, ending) {
+        (Why::Unknown(error), Ok(_)) => Err(error.into()),
+        (Why::Unknown(error), Err(end)) => {
+            Err(format!("{error}; and the command could not be ended: {end}").into())
+        }
+        (Why::Revoked(reason), Err(end)) => Err(format!(
+            "the lease ended: {reason}; and the command could not be ended: {end}"
+        )
+        .into()),
+        (Why::Exited | Why::Cancelled, Err(end)) => Err(end.into()),
+        (Why::Exited, Ok(ending)) => Ok(Ended::Exited(
+            oer_tools_os_process::exit_code(ending.status()),
+            ending.status().success(),
+        )),
+        (Why::Revoked(reason), Ok(_)) => Ok(Ended::Revoked(reason)),
+        (Why::Cancelled, Ok(_)) => Ok(Ended::Cancelled),
+    }
+}
 
 /// A command run under a lease.
 enum Child {
@@ -116,14 +180,12 @@ impl Child {
         }
     }
 
-    fn stop(&mut self) -> Result<()> {
+    /// End the command with the grace of its spawn.
+    fn stop(&mut self) -> std::result::Result<Ending, EndFailed> {
         match self {
-            Self::Foreground(child) => {
-                child.terminate(GRACE)?;
-            }
-            Self::Owned(child) => child.kill()?,
+            Self::Foreground(child) => child.terminate(),
+            Self::Owned(child) => child.stop(),
         }
-        Ok(())
     }
 }
 
@@ -132,20 +194,21 @@ pub(crate) fn run(client: &mut Client, operation: Operation) -> Result<serde_jso
     Ok(client.run(operation, &mut std::io::sink(), None)?)
 }
 
-/// The lines of a console stream, each without its line ending; the channel
-/// ends with the stream.
-pub(crate) fn lines(console: Running) -> mpsc::Receiver<Vec<u8>> {
-    let (send, lines) = mpsc::channel();
+/// The lines of a console stream, each without its line ending; the mailbox
+/// closes with the stream, after the error that ended a read, if one did.
+pub(crate) fn lines(console: Running) -> oer_tools_os_clock::Mailbox<std::io::Result<Vec<u8>>> {
+    let (send, lines) = oer_tools_os_clock::mailbox();
     std::thread::spawn(move || {
         use std::io::BufRead as _;
         for line in std::io::BufReader::new(console).split(b'\n') {
-            let Ok(mut line) = line else {
-                break;
-            };
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            if send.send(line).is_err() {
+            let ended = line.is_err();
+            let line = line.map(|mut line| {
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                line
+            });
+            if send.send(line).is_err() || ended {
                 break;
             }
         }

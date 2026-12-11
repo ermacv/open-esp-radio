@@ -9,14 +9,16 @@
 //! the protocol's absent-token value and cannot be inserted into that set.
 
 use core::num::NonZeroU8;
+use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
+use oer_protocols_ieee80211_wire::management::DialogToken;
 
 use heapless::Vec;
 use oer_portable_time::{Duration, Instant};
-use oer_protocols_ieee80211_wire::address::IndividualAddress;
 use oer_protocols_ieee80211_wire::ftm::{
-    FTM_INITIAL_REQUEST_BODY_LEN, FTM_TIMESTAMP_MASK, FtmBurstDuration, FtmFormatAndBandwidth,
-    FtmMeasurement, FtmRequestParameters, FtmResponseParameters, FtmResponseStatus, FtmTimestampPs,
-    FtmToaError, FtmTodError, encode_initial_request,
+    FTM_INITIAL_REQUEST_BODY_LEN, FTM_TIMESTAMP_MASK, FtmAsap, FtmAsapCapability, FtmBurstDuration,
+    FtmFormatAndBandwidth, FtmMeasurement, FtmRequestParameters, FtmResponseParameters,
+    FtmResponseStatus, FtmTimestampPs, FtmToaError, FtmTodError, encode_initial_request,
 };
 
 /// Half the timestamp space: the horizon of modular timestamp differences.
@@ -31,8 +33,8 @@ struct TokenSet([u32; 8]);
 impl TokenSet {
     const EMPTY: Self = Self([0; 8]);
 
-    fn contains(&self, token: u8) -> bool {
-        NonZeroU8::new(token)
+    fn contains(&self, token: DialogToken) -> bool {
+        NonZeroU8::new(token.value())
             .is_some_and(|token| *Self::word(token, self.0.each_ref()) & Self::bit(token) != 0)
     }
 
@@ -114,7 +116,10 @@ impl FtmRequesterConfig {
         if parameters.number_of_bursts_exponent() != 0 {
             return Err(FtmRequesterConfigError::MultipleBurstsUnsupported);
         }
-        if !parameters.asap() {
+        if !matches!(
+            parameters.asap(),
+            oer_protocols_ieee80211_wire::ftm::FtmAsap::AsSoonAsPossible
+        ) {
             return Err(FtmRequesterConfigError::ScheduledBurstUnsupported);
         }
         if parameters.partial_tsf_timer().is_some() {
@@ -197,6 +202,11 @@ impl FtmLocalExchangeTiming {
             ack_departure_t3_ps,
         })
     }
+
+    /// The token of the exchange's frame.
+    const fn token(self) -> DialogToken {
+        DialogToken::new(self.dialog_token.get())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -221,7 +231,7 @@ pub struct FtmRawIntervalDifferencePs {
 /// One owned four-timestamp exchange.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FtmRawExchange {
-    pub dialog_token: u8,
+    pub dialog_token: DialogToken,
     pub responder_departure_t1_ps: FtmTimestampPs,
     pub initiator_arrival_t2_ps: FtmTimestampPs,
     pub initiator_ack_departure_t3_ps: FtmTimestampPs,
@@ -299,7 +309,9 @@ pub enum FtmSessionFailure {
     InitialResponseTimedOut,
     SessionTimedOut,
     PeerIncapable,
-    PeerFailed { retry_after_seconds: u8 },
+    PeerFailed {
+        retry_after: oer_protocols_ieee80211_wire::ftm::RetryAfter,
+    },
     HardwareAdmissionRejected,
     ProtocolViolation,
 }
@@ -341,8 +353,8 @@ pub enum FtmRequesterError {
     TooManyMeasurements,
     DialogTokenReused,
     DialogTokenOutOfSequence {
-        expected: u8,
-        actual: u8,
+        expected: DialogToken,
+        actual: DialogToken,
     },
     ConflictingDuplicate,
 }
@@ -424,17 +436,17 @@ impl<const N: usize> FtmRequestTransmission<N> {
 
     /// Finish this exact transmission. A clock-range refusal returns the
     /// whole handle unchanged, so it can be cancelled or answered explicitly.
-    #[allow(
+    #[expect(
         clippy::result_large_err,
         reason = "refusal returns the complete affine session without allocation"
     )]
     pub fn complete(
         self,
-        acknowledged: bool,
+        outcome: MpduOutcome,
         now: Instant,
     ) -> Result<(FtmSession<N>, FtmRequesterEvent), FtmRefusal<Self>> {
         let config = self.owner.requester.config;
-        let (phase, event) = if acknowledged {
+        let (phase, event) = if outcome == MpduOutcome::Acknowledged {
             let (Some(response_deadline), Some(session_deadline)) = (
                 now.checked_add(config.response_timeout),
                 now.checked_add(config.session_timeout),
@@ -583,20 +595,20 @@ pub enum FtmMeasurementDisposition {
     Stale,
     Duplicate,
     InitialAccepted {
-        dialog_token: u8,
+        dialog_token: DialogToken,
         allocated_ftms_per_burst: u8,
         maximum_samples: u8,
     },
     InitialRetransmissionAccepted {
-        abandoned_dialog_token: u8,
-        dialog_token: u8,
+        abandoned_dialog_token: DialogToken,
+        dialog_token: DialogToken,
     },
     SampleAccepted {
-        dialog_token: u8,
+        dialog_token: DialogToken,
         sample_index: usize,
     },
     DuplicateSample {
-        dialog_token: u8,
+        dialog_token: DialogToken,
     },
     Complete {
         samples: usize,
@@ -723,10 +735,6 @@ impl<const N: usize> FtmRequester<N> {
         self.config
     }
 
-    #[allow(
-        clippy::result_large_err,
-        reason = "validation returns the original requester"
-    )]
     pub fn start(
         mut self,
         peer: IndividualAddress,
@@ -802,7 +810,7 @@ impl<const N: usize> FtmSession<N> {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::result_large_err,
         reason = "scheduling refusal retains the complete session"
     )]
@@ -972,7 +980,7 @@ impl<const N: usize> FtmSession<N> {
         local_timing: Option<FtmLocalExchangeTiming>,
         session_deadline: Instant,
     ) -> Result<FtmMeasurementDisposition, FtmRequesterError> {
-        if measurement.fields.follow_up_dialog_token != 0 {
+        if measurement.fields.follow_up_dialog_token != DialogToken::ZERO {
             return Ok(FtmMeasurementDisposition::Stale);
         }
         let Some(negotiated) = measurement.parameters else {
@@ -986,12 +994,8 @@ impl<const N: usize> FtmSession<N> {
                     FtmSessionFailure::PeerIncapable,
                 ));
             }
-            FtmResponseStatus::Failed {
-                retry_after_seconds,
-            } => {
-                let failure = FtmSessionFailure::PeerFailed {
-                    retry_after_seconds,
-                };
+            FtmResponseStatus::Failed { retry_after } => {
+                let failure = FtmSessionFailure::PeerFailed { retry_after };
                 self.phase = FtmRequesterPhase::Failed(failure);
                 return Ok(FtmMeasurementDisposition::Failed(failure));
             }
@@ -1000,7 +1004,7 @@ impl<const N: usize> FtmSession<N> {
         self.validate_negotiation(negotiated)?;
         let information_elements =
             self.own_information_elements(measurement.information_elements)?;
-        if measurement.fields.dialog_token == 0 {
+        if measurement.fields.dialog_token == DialogToken::ZERO {
             if local_timing.is_some() {
                 return self.protocol_error(FtmRequesterError::UnexpectedLocalTiming);
             }
@@ -1054,7 +1058,9 @@ impl<const N: usize> FtmSession<N> {
             return self.protocol_error(FtmRequesterError::MissingLocalTiming);
         };
 
-        if measurement.fields.dialog_token == 0 && measurement.fields.follow_up_dialog_token == 0 {
+        if measurement.fields.dialog_token == DialogToken::ZERO
+            && measurement.fields.follow_up_dialog_token == DialogToken::ZERO
+        {
             if local_timing.is_some() {
                 return self.protocol_error(FtmRequesterError::UnexpectedLocalTiming);
             }
@@ -1066,9 +1072,9 @@ impl<const N: usize> FtmSession<N> {
             });
         }
 
-        let sample = if measurement.fields.follow_up_dialog_token == pending.dialog_token.get() {
+        let sample = if measurement.fields.follow_up_dialog_token == pending.token() {
             Some(FtmRawExchange {
-                dialog_token: pending.dialog_token.get(),
+                dialog_token: pending.token(),
                 responder_departure_t1_ps: measurement.fields.tod,
                 initiator_arrival_t2_ps: pending.arrival_t2_ps,
                 initiator_ack_departure_t3_ps: pending.ack_departure_t3_ps,
@@ -1082,7 +1088,7 @@ impl<const N: usize> FtmSession<N> {
             return Ok(FtmMeasurementDisposition::Stale);
         };
 
-        if measurement.fields.dialog_token == 0 {
+        if measurement.fields.dialog_token == DialogToken::ZERO {
             if local_timing.is_some() {
                 return self.protocol_error(FtmRequesterError::UnexpectedLocalTiming);
             }
@@ -1102,10 +1108,7 @@ impl<const N: usize> FtmSession<N> {
             });
         }
 
-        self.validate_next_dialog_token(
-            pending.dialog_token.get(),
-            measurement.fields.dialog_token,
-        )?;
+        self.validate_next_dialog_token(pending.token(), measurement.fields.dialog_token)?;
         let local_timing = self.validate_new_local_timing(measurement, local_timing)?;
         let maximum_samples = usize::from(negotiated.ftms_per_burst.saturating_sub(1));
         let disposition = if let Some(sample) = sample {
@@ -1114,7 +1117,7 @@ impl<const N: usize> FtmSession<N> {
             }
             let sample_index = self.push_sample(sample)?;
             FtmMeasurementDisposition::SampleAccepted {
-                dialog_token: pending.dialog_token.get(),
+                dialog_token: pending.token(),
                 sample_index,
             }
         } else {
@@ -1147,21 +1150,18 @@ impl<const N: usize> FtmSession<N> {
         let Some(last) = self.owner.last_measurement else {
             return self.protocol_error(FtmRequesterError::InitialRetransmissionMismatch);
         };
-        if measurement.fields.dialog_token == 0
-            || measurement.fields.follow_up_dialog_token != 0
+        if measurement.fields.dialog_token == DialogToken::ZERO
+            || measurement.fields.follow_up_dialog_token != DialogToken::ZERO
             || measurement.parameters != Some(negotiated)
             || last.parameters != Some(negotiated)
-            || last.fields.follow_up_dialog_token != 0
+            || last.fields.follow_up_dialog_token != DialogToken::ZERO
             || !last
                 .information_elements
                 .matches(measurement.information_elements)
         {
             return self.protocol_error(FtmRequesterError::InitialRetransmissionMismatch);
         }
-        self.validate_next_dialog_token(
-            pending.dialog_token.get(),
-            measurement.fields.dialog_token,
-        )?;
+        self.validate_next_dialog_token(pending.token(), measurement.fields.dialog_token)?;
         let local_timing = self.validate_new_local_timing(measurement, local_timing)?;
         let information_elements =
             self.own_information_elements(measurement.information_elements)?;
@@ -1173,7 +1173,7 @@ impl<const N: usize> FtmSession<N> {
             information_elements,
         });
         Ok(FtmMeasurementDisposition::InitialRetransmissionAccepted {
-            abandoned_dialog_token: pending.dialog_token.get(),
+            abandoned_dialog_token: pending.token(),
             dialog_token: measurement.fields.dialog_token,
         })
     }
@@ -1214,15 +1214,15 @@ impl<const N: usize> FtmSession<N> {
         ) && (request_format == FtmFormatAndBandwidth::NoPreference
             || request_format == negotiated.format_and_bandwidth);
         if negotiated.number_of_bursts_exponent != 0
-            || !negotiated.asap
-            || !negotiated.asap_capable
+            || negotiated.asap != FtmAsap::AsSoonAsPossible
+            || negotiated.asap_capable != FtmAsapCapability::Capable
             || negotiated.ftms_per_burst == 0
             || negotiated.ftms_per_burst > requested.ftms_per_burst()
             || usize::from(negotiated.ftms_per_burst.saturating_sub(1)) > N
-            || negotiated.min_delta_ftm_100us < requested.min_delta_ftm_100us()
+            || negotiated.min_delta_ftm < requested.min_delta_ftm()
             || negotiated.burst_duration == FtmBurstDuration::NoPreference
             || negotiated.burst_duration.wire() > requested.burst_duration().wire()
-            || negotiated.burst_period_100ms != 0
+            || negotiated.burst_period != oer_protocols_ieee80211_wire::ftm::BurstPeriod::NONE
             || !format_allowed
         {
             self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
@@ -1233,17 +1233,13 @@ impl<const N: usize> FtmSession<N> {
 
     fn validate_next_dialog_token(
         &mut self,
-        previous: u8,
-        actual: u8,
+        previous: DialogToken,
+        actual: DialogToken,
     ) -> Result<(), FtmRequesterError> {
         if self.owner.dialog_tokens.contains(actual) {
             return self.protocol_error(FtmRequesterError::DialogTokenReused);
         }
-        let expected = if previous == u8::MAX {
-            1
-        } else {
-            previous.saturating_add(1)
-        };
+        let expected = previous.next_nonzero();
         if actual != expected {
             return self
                 .protocol_error(FtmRequesterError::DialogTokenOutOfSequence { expected, actual });
@@ -1271,7 +1267,7 @@ impl<const N: usize> FtmSession<N> {
         measurement: FtmMeasurement<'_>,
         local_timing: Option<FtmLocalExchangeTiming>,
     ) -> Result<FtmLocalExchangeTiming, FtmRequesterError> {
-        if measurement.fields.dialog_token == 0 {
+        if measurement.fields.dialog_token == DialogToken::ZERO {
             self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
             return Err(FtmRequesterError::ZeroLocalDialogToken);
         }
@@ -1279,7 +1275,7 @@ impl<const N: usize> FtmSession<N> {
             self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
             return Err(FtmRequesterError::MissingLocalTiming);
         };
-        if local_timing.dialog_token.get() != measurement.fields.dialog_token {
+        if local_timing.token() != measurement.fields.dialog_token {
             self.phase = FtmRequesterPhase::Failed(FtmSessionFailure::ProtocolViolation);
             return Err(FtmRequesterError::LocalDialogTokenMismatch);
         }

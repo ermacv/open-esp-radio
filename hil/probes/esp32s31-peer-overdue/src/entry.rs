@@ -21,8 +21,8 @@ use oer_chips_family_platform_executor::{Executor, InterruptExecutor};
 use oer_chips_family_platform_interrupt_table::signal::{FromPeerHart, IrqSignal};
 use oer_chips_family_platform_runtime::panic::{self, FaultReason, PreviousFault};
 use oer_chips_family_platform_runtime::SecondaryHandoff;
-use oer_portable_memory::{InPlace, RequestSlot};
-use oer_portable_time::{Clock as _, Timer as _};
+use oer_portable_memory::RequestSlot;
+use oer_portable_clock::{Clock as _, Timer as _};
 
 oer_chips_family_platform_runtime::interrupt_table! {
     contexts { app_wake: 1; hart1_executor: 2; }
@@ -102,13 +102,13 @@ oer_chips_family_platform_runtime::placed_static! {
     /// The request was answered: raised by hart 1's task.
     static ANSWERED: IrqSignal<Hart0Executor> = IrqSignal::new::<FromPeerHart<Hart1Executor, Hart1Token>, WakeToken>(), in critical_data "hart_exchange";
     /// The watched channel.
-    static SLOT: RequestSlot<Ask, (), InPlace> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
+    static SLOT: RequestSlot<Ask> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
     /// A liveness beat was posted for hart 1.
     static BEAT_POSTED: IrqSignal<Hart1Executor> = IrqSignal::new::<FromPeerHart<Hart0Executor, WakeToken>, Hart1Token>(), in critical_data "hart_exchange";
     /// Hart 1 echoed the beat.
     static BEAT_ANSWERED: IrqSignal<Hart0Executor> = IrqSignal::new::<FromPeerHart<Hart1Executor, Hart1Token>, WakeToken>(), in critical_data "hart_exchange";
     /// The liveness supervision's durable seat, claimed once.
-    static BEAT_SEAT: RequestSlot<Beat, (), InPlace> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
+    static BEAT_SEAT: RequestSlot<Beat> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
     /// The requests hart 1 served: written by hart 1, read by the boot hart.
     static SERVED: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
 }
@@ -178,7 +178,7 @@ fn armed() -> bool {
     PROBE
         .try_lock()
         .is_some_and(|words| {
-            let [state, ..] = oer_portable_memory::read_volatile(&*words);
+            let [state, ..] = oer_portable_mmio::read_volatile(&*words);
             state == ARMED
         })
 }
@@ -210,12 +210,11 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         fail(oer_portable_diagnostics::name!("root-taken"; 32));
     };
     let ((runtime_system_timer, runtime_software_interrupts, runtime_watchdogs, reset_causes, hart1), _psram, mut adopted) =
-        match oer_chips_family_platform_runtime::adoption::run::<oer_chips_esp32s31_platform_runtime::Esp32s31, _, _>(
+        match oer_chips_family_platform_runtime::adoption::run::<oer_chips_esp32s31_platform_runtime::Esp32s31, _, _, _>(
             handoff,
             root.into_runtime(),
-            INTERRUPT_TABLE,
+            InterruptTable,
             board::BootstrapPsram,
-            oer_chips_esp32s31_platform_runtime::phy_fault::report_previous,
             |hardware| {
                 let reset_causes = oer_chips_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
                 (
@@ -259,7 +258,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         fail(oer_portable_diagnostics::name!("channel-claimed"; 32));
     };
     let timer = runtime_system_timer;
-    let timers = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _>(
+    let timers = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
         oer_chips_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
             counter: timer.counter,
@@ -367,13 +366,13 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         server,
         liveness,
     } = parts;
-    let mut adopted = match handoff.adopt(INTERRUPT_TABLE) {
+    let mut adopted = match handoff.adopt(InterruptTable) {
         Ok(adopted) => adopted,
         Err(error) => fail(error.name()),
     };
     let (hart, router) = adopted.parts();
     let spawner = executor
-        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq, ())
+        .start::<Hart1Tasks, _, _, 1, _, _>(hart, router, token, irq, ())
         .unwrap_or_else(|failure| failure.reset());
     if Hart1Tasks::respond(&spawner, server).is_err() || Hart1Tasks::beat(&spawner, liveness).is_err()
     {

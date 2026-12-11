@@ -7,6 +7,10 @@
 //! here is not evidence that a backend has admitted or authenticated its
 //! sender. Fixed headers are borrowed arrays after a single length check;
 //! variable Action data and ciphertext remain borrowed slices.
+//!
+//! This file is outside the build: no `mod` names it
+//! (`docs/repository-layout.md`). It returns with its one reader, the
+//! package `core/extensions/esp-now`.
 
 use crate::frame::FrameControlFields;
 
@@ -78,28 +82,48 @@ pub enum EspNowVersionError {
 pub fn esp_now_wire_version(body: &[u8]) -> Result<EspNowWireVersion, EspNowVersionError> {
     const MINIMUM: usize = ESP_NOW_V1_ACTION_OVERHEAD;
     let mut reader = oer_portable_wire::Reader::new(body);
-    let body = reader
+    // Category, OUI, the random value, then the vendor element's ID,
+    // Length, OUI, Type and Version.
+    let &[
+        category,
+        action_oui0,
+        action_oui1,
+        action_oui2,
+        _,
+        _,
+        _,
+        _,
+        element_id,
+        element_length,
+        element_oui0,
+        element_oui1,
+        element_oui2,
+        element_type,
+        version,
+    ] = reader
         .array::<MINIMUM>()
         .map_err(|_| EspNowVersionError::ActionTooShort { minimum: MINIMUM })?;
-    if body[0] != ESP_NOW_ACTION_CATEGORY {
-        return Err(EspNowVersionError::UnsupportedActionCategory(body[0]));
+    if category != ESP_NOW_ACTION_CATEGORY {
+        return Err(EspNowVersionError::UnsupportedActionCategory(category));
     }
-    if body[1..4] != ESP_NOW_ORGANIZATION_IDENTIFIER {
+    if [action_oui0, action_oui1, action_oui2] != ESP_NOW_ORGANIZATION_IDENTIFIER {
         return Err(EspNowVersionError::InvalidActionOrganizationIdentifier);
     }
-    if body[8] != ESP_NOW_VENDOR_ELEMENT_ID {
-        return Err(EspNowVersionError::UnsupportedElementId(body[8]));
+    if element_id != ESP_NOW_VENDOR_ELEMENT_ID {
+        return Err(EspNowVersionError::UnsupportedElementId(element_id));
     }
-    if body[9] < VENDOR_ELEMENT_FIXED_BODY_LEN as u8 {
-        return Err(EspNowVersionError::ElementBodyTooShort { declared: body[9] });
+    if element_length < VENDOR_ELEMENT_FIXED_BODY_LEN as u8 {
+        return Err(EspNowVersionError::ElementBodyTooShort {
+            declared: element_length,
+        });
     }
-    if body[10..13] != ESP_NOW_ORGANIZATION_IDENTIFIER {
+    if [element_oui0, element_oui1, element_oui2] != ESP_NOW_ORGANIZATION_IDENTIFIER {
         return Err(EspNowVersionError::InvalidElementOrganizationIdentifier);
     }
-    if body[13] != ESP_NOW_VENDOR_ELEMENT_TYPE {
-        return Err(EspNowVersionError::UnsupportedElementType(body[13]));
+    if element_type != ESP_NOW_VENDOR_ELEMENT_TYPE {
+        return Err(EspNowVersionError::UnsupportedElementType(element_type));
     }
-    match EspNowVersion::from_bytes([body[14]]).version() {
+    match EspNowVersion::from_bytes([version]).version() {
         ESP_NOW_V1_VERSION => Ok(EspNowWireVersion::V1),
         ESP_NOW_V2_VERSION => Ok(EspNowWireVersion::V2),
         version => Err(EspNowVersionError::UnsupportedVersion(version)),
@@ -141,10 +165,9 @@ impl fmt::Display for EspNowVersionError {
 
 impl core::error::Error for EspNowVersionError {}
 
-const ACTION_FRAME_CONTROL: u16 = 0x00d0;
+const ACTION_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0xd0, 0x00]);
 const BROADCAST_ADDRESS: [u8; 6] = [0xff; 6];
 const VENDOR_ELEMENT_FIXED_BODY_LEN: usize = 5;
-const CCMP_PACKET_NUMBER_MAX: u64 = (1_u64 << 48) - 1;
 
 /// Valid individual address used as the source of an ESP-NOW frame.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -153,16 +176,11 @@ pub struct EspNowUnicastAddress([u8; 6]);
 
 impl EspNowUnicastAddress {
     pub const fn new(bytes: [u8; 6]) -> Result<Self, EspNowAddressError> {
-        if bytes[0] == 0
-            && bytes[1] == 0
-            && bytes[2] == 0
-            && bytes[3] == 0
-            && bytes[4] == 0
-            && bytes[5] == 0
-        {
+        let [first, ..] = bytes;
+        if matches!(bytes, [0, 0, 0, 0, 0, 0]) {
             return Err(EspNowAddressError::Unspecified);
         }
-        if crate::address::AddressFlags::from_bytes([bytes[0]]).group() {
+        if crate::address::AddressFlags::from_bytes([first]).group() {
             return Err(EspNowAddressError::Multicast);
         }
         Ok(Self(bytes))
@@ -185,13 +203,7 @@ pub enum EspNowDestination {
 
 impl EspNowDestination {
     pub const fn new(bytes: [u8; 6]) -> Result<Self, EspNowAddressError> {
-        if bytes[0] == 0xff
-            && bytes[1] == 0xff
-            && bytes[2] == 0xff
-            && bytes[3] == 0xff
-            && bytes[4] == 0xff
-            && bytes[5] == 0xff
-        {
+        if matches!(bytes, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) {
             return Ok(Self::Broadcast);
         }
         match EspNowUnicastAddress::new(bytes) {
@@ -253,26 +265,32 @@ impl EspNowRandomValue {
 /// was checked or that the frame is fresh.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
-pub struct EspNowCcmpPacketNumber(u64);
+pub struct EspNowCcmpPacketNumber(oer_portable_wire::U64<48>);
 
 impl EspNowCcmpPacketNumber {
     pub const fn new(value: u64) -> Result<Self, EspNowCcmpPacketNumberError> {
         if value == 0 {
             return Err(EspNowCcmpPacketNumberError::Zero);
         }
-        if value > CCMP_PACKET_NUMBER_MAX {
-            return Err(EspNowCcmpPacketNumberError::Exceeds48Bits(value));
+        match oer_portable_wire::U64::new(value) {
+            Some(value) => Ok(Self(value)),
+            None => Err(EspNowCcmpPacketNumberError::Exceeds48Bits(value)),
         }
-        Ok(Self(value))
     }
 
     pub const fn value(self) -> u64 {
+        self.0.get()
+    }
+
+    /// The PN as its 48-bit field holds it.
+    pub const fn wire(self) -> oer_portable_wire::U64<48> {
         self.0
     }
 
     pub const fn bytes(self) -> [u8; 6] {
-        let bytes = self.0.to_le_bytes();
-        [bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]]
+        crate::ccmp::PacketNumberField::from_bytes([0; 6])
+            .with_value(self.0)
+            .to_bytes()
     }
 }
 
@@ -297,29 +315,36 @@ impl core::error::Error for EspNowCcmpPacketNumberError {}
 
 /// Borrowed v1 payload whose size fits the one-byte vendor-element length.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(transparent)]
-pub struct EspNowV1Payload<'payload>(&'payload [u8]);
+pub struct EspNowV1Payload<'payload> {
+    bytes: &'payload [u8],
+    length: oer_portable_wire::PrefixLength<ESP_NOW_V1_MAX_PAYLOAD_LEN>,
+}
 
 impl<'payload> EspNowV1Payload<'payload> {
     pub const fn new(bytes: &'payload [u8]) -> Result<Self, EspNowV1WireError> {
-        if bytes.len() > ESP_NOW_V1_MAX_PAYLOAD_LEN {
-            return Err(EspNowV1WireError::PayloadTooLong {
+        match oer_portable_wire::PrefixLength::new(bytes.len()) {
+            Some(length) => Ok(Self { bytes, length }),
+            None => Err(EspNowV1WireError::PayloadTooLong {
                 length: bytes.len(),
-            });
+            }),
         }
-        Ok(Self(bytes))
     }
 
     pub const fn bytes(self) -> &'payload [u8] {
-        self.0
+        self.bytes
     }
 
     pub const fn len(self) -> usize {
-        self.0.len()
+        self.length.get()
+    }
+
+    /// The payload's length, admitted within the 250-octet maximum.
+    pub const fn length(self) -> oer_portable_wire::PrefixLength<ESP_NOW_V1_MAX_PAYLOAD_LEN> {
+        self.length
     }
 
     pub const fn is_empty(self) -> bool {
-        self.0.is_empty()
+        self.length.get() == 0
     }
 }
 
@@ -413,14 +438,6 @@ impl<'payload> EspNowV1Action<'payload> {
     }
 
     /// Parse one complete v1 Action body and reject trailing or partial IEs.
-    #[deny(
-        clippy::indexing_slicing,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
-    )]
     pub fn parse(input: &'payload [u8]) -> Result<Self, EspNowV1WireError> {
         let mut reader = oer_portable_wire::Reader::new(input);
         let Ok(
@@ -557,18 +574,16 @@ impl<'payload> EspNowV1Frame<'payload> {
             .split_first_chunk_mut::<ESP_NOW_MANAGEMENT_HEADER_LEN>()
             .ok_or(EspNowV1WireError::OutputTooSmall { required })?;
         header.fill(0);
-        let frame_control = FrameControlFields::from_raw(ACTION_FRAME_CONTROL)
-            .with_retry(self.retry)
-            .raw();
+        let frame_control = ACTION_FRAME_CONTROL.with_retry(self.retry);
         let mut writer = oer_portable_wire::Writer::new(header);
         let too_small = |_| EspNowV1WireError::OutputTooSmall { required };
-        writer.u16_le(frame_control).map_err(too_small)?;
+        writer.write(&frame_control.to_bytes()).map_err(too_small)?;
         writer.u16_le(0).map_err(too_small)?;
         writer.write(&self.destination.bytes()).map_err(too_small)?;
         writer.write(&self.source.bytes()).map_err(too_small)?;
         writer.write(&BROADCAST_ADDRESS).map_err(too_small)?;
         writer
-            .u16_le(self.sequence_number.sequence_control())
+            .write(&self.sequence_number.sequence_control().to_bytes())
             .map_err(too_small)?;
         self.action.encode(body)?;
         Ok(required)
@@ -583,18 +598,17 @@ impl<'payload> EspNowV1Frame<'payload> {
                 minimum: ESP_NOW_MANAGEMENT_HEADER_LEN,
             })?;
         let action = reader.remaining();
-        let frame_control = u16::from_le_bytes([header[0], header[1]]);
-        if FrameControlFields::from_raw(frame_control).version() != 0
-            || FrameControlFields::from_raw(frame_control).type_and_subtype()
-                != FrameControlFields::from_raw(ACTION_FRAME_CONTROL).type_and_subtype()
-            || FrameControlFields::from_raw(frame_control).ds() != 0
-            || (FrameControlFields::from_raw(frame_control).power_management()
-                || FrameControlFields::from_raw(frame_control).more_data()
-                || FrameControlFields::from_raw(frame_control).order())
+        let frame_control = FrameControlFields::from_bytes([header[0], header[1]]);
+        if frame_control.version() != 0
+            || frame_control.type_and_subtype() != ACTION_FRAME_CONTROL.type_and_subtype()
+            || frame_control.ds() != 0
+            || (frame_control.power_management()
+                || frame_control.more_data()
+                || frame_control.order())
         {
             return Err(EspNowV1WireError::UnsupportedFrameControl(frame_control));
         }
-        if FrameControlFields::from_raw(frame_control).protected() {
+        if frame_control.protected() {
             return Err(EspNowV1WireError::ProtectedFrameUnsupported);
         }
 
@@ -609,15 +623,11 @@ impl<'payload> EspNowV1Frame<'payload> {
         if header[16..22] != BROADCAST_ADDRESS {
             return Err(EspNowV1WireError::InvalidBssid);
         }
-        let sequence_control = u16::from_le_bytes([header[22], header[23]]);
-        if FrameControlFields::from_raw(frame_control).more_fragments()
-            || crate::sequence::SequenceControl::from_bytes((sequence_control).to_le_bytes())
-                .fragment()
-                != 0
-        {
+        let sequence_control =
+            crate::sequence::SequenceControl::from_bytes([header[22], header[23]]);
+        if frame_control.more_fragments() || sequence_control.fragment() != 0 {
             return Err(EspNowV1WireError::FragmentedFrame(
-                crate::sequence::SequenceControl::from_bytes((sequence_control).to_le_bytes())
-                    .fragment(),
+                sequence_control.fragment(),
             ));
         }
         let action = EspNowV1Action::parse(action)?;
@@ -625,7 +635,7 @@ impl<'payload> EspNowV1Frame<'payload> {
             destination,
             source,
             sequence_number: SequenceNumber::from_sequence_control(sequence_control),
-            retry: FrameControlFields::from_raw(frame_control).retry(),
+            retry: frame_control.retry(),
             action,
         })
     }
@@ -680,20 +690,20 @@ impl<'frame> EspNowProtectedV1Envelope<'frame> {
             });
         }
 
-        let frame_control = u16::from_le_bytes([management_header[0], management_header[1]]);
-        if FrameControlFields::from_raw(frame_control).version() != 0
-            || FrameControlFields::from_raw(frame_control).type_and_subtype()
-                != FrameControlFields::from_raw(ACTION_FRAME_CONTROL).type_and_subtype()
-            || FrameControlFields::from_raw(frame_control).ds() != 0
-            || (FrameControlFields::from_raw(frame_control).power_management()
-                || FrameControlFields::from_raw(frame_control).more_data()
-                || FrameControlFields::from_raw(frame_control).order())
+        let frame_control =
+            FrameControlFields::from_bytes([management_header[0], management_header[1]]);
+        if frame_control.version() != 0
+            || frame_control.type_and_subtype() != ACTION_FRAME_CONTROL.type_and_subtype()
+            || frame_control.ds() != 0
+            || (frame_control.power_management()
+                || frame_control.more_data()
+                || frame_control.order())
         {
             return Err(EspNowProtectedV1WireError::UnsupportedFrameControl(
                 frame_control,
             ));
         }
-        if !FrameControlFields::from_raw(frame_control).protected() {
+        if !frame_control.protected() {
             return Err(EspNowProtectedV1WireError::ProtectionRequired);
         }
 
@@ -723,15 +733,13 @@ impl<'frame> EspNowProtectedV1Envelope<'frame> {
             return Err(EspNowProtectedV1WireError::InvalidBssid);
         }
 
-        let sequence_control = u16::from_le_bytes([management_header[22], management_header[23]]);
-        if FrameControlFields::from_raw(frame_control).more_fragments()
-            || crate::sequence::SequenceControl::from_bytes((sequence_control).to_le_bytes())
-                .fragment()
-                != 0
-        {
+        let sequence_control = crate::sequence::SequenceControl::from_bytes([
+            management_header[22],
+            management_header[23],
+        ]);
+        if frame_control.more_fragments() || sequence_control.fragment() != 0 {
             return Err(EspNowProtectedV1WireError::FragmentedFrame(
-                crate::sequence::SequenceControl::from_bytes((sequence_control).to_le_bytes())
-                    .fragment(),
+                sequence_control.fragment(),
             ));
         }
 
@@ -755,7 +763,7 @@ impl<'frame> EspNowProtectedV1Envelope<'frame> {
             destination,
             source,
             sequence_number: SequenceNumber::from_sequence_control(sequence_control),
-            retry: FrameControlFields::from_raw(frame_control).retry(),
+            retry: frame_control.retry(),
             key_id: crate::ccmp::CcmpKeyControl::from_bytes([ccmp_header[3]])
                 .key_id()
                 .get(),
@@ -813,7 +821,7 @@ impl<'frame> EspNowProtectedV1Envelope<'frame> {
 pub enum EspNowProtectedV1WireError {
     FrameTooShort { minimum: usize },
     FrameTooLong { maximum: usize, actual: usize },
-    UnsupportedFrameControl(u16),
+    UnsupportedFrameControl(FrameControlFields),
     ProtectionRequired,
     EncryptedBroadcastUnsupported,
     InvalidDestination(EspNowAddressError),
@@ -840,7 +848,8 @@ impl fmt::Display for EspNowProtectedV1WireError {
             ),
             Self::UnsupportedFrameControl(frame_control) => write!(
                 formatter,
-                "unsupported protected ESP-NOW frame-control value {frame_control:#06x}"
+                "unsupported protected ESP-NOW frame-control value {:02x?}",
+                frame_control.to_bytes()
             ),
             Self::ProtectionRequired => {
                 formatter.write_str("protected ESP-NOW envelope requires the Protected flag")
@@ -906,7 +915,7 @@ pub enum EspNowV1WireError {
     InvalidDestination(EspNowAddressError),
     InvalidSource(EspNowAddressError),
     InvalidBssid,
-    UnsupportedFrameControl(u16),
+    UnsupportedFrameControl(FrameControlFields),
     ProtectedFrameUnsupported,
     FragmentedFrame(u8),
     UnsupportedActionCategory(u8),
@@ -938,7 +947,8 @@ impl fmt::Display for EspNowV1WireError {
             Self::InvalidBssid => formatter.write_str("ESP-NOW v1 BSSID is not broadcast"),
             Self::UnsupportedFrameControl(frame_control) => write!(
                 formatter,
-                "unsupported ESP-NOW frame-control value {frame_control:#06x}"
+                "unsupported ESP-NOW frame-control value {:02x?}",
+                frame_control.to_bytes()
             ),
             Self::ProtectedFrameUnsupported => {
                 formatter.write_str("protected ESP-NOW frames are outside the v1 plaintext profile")
@@ -998,9 +1008,38 @@ oer_portable_wire::bitfield! {
     }
 }
 
+// From `crate::ccmp`, whose private field it names; it returns there.
+/// An ESP-NOW packet number is a nonzero CCMP packet number.
+impl From<crate::extensions::espressif::esp_now::EspNowCcmpPacketNumber> for CcmpPacketNumber {
+    fn from(packet_number: crate::extensions::espressif::esp_now::EspNowCcmpPacketNumber) -> Self {
+        Self(packet_number.wire())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The highest 48-bit PN is held whole; one beyond it and zero are
+    /// refused where the number enters.
+    #[test]
+    fn a_packet_number_holds_48_bits() {
+        let highest = EspNowCcmpPacketNumber::new((1 << 48) - 1).unwrap();
+        assert_eq!(highest.bytes(), [0xff; 6]);
+        assert_eq!(highest.value(), (1 << 48) - 1);
+        assert_eq!(
+            crate::ccmp::CcmpPacketNumber::from(highest).value(),
+            (1 << 48) - 1
+        );
+        assert_eq!(
+            EspNowCcmpPacketNumber::new(1 << 48),
+            Err(EspNowCcmpPacketNumberError::Exceeds48Bits(1 << 48))
+        );
+        assert_eq!(
+            EspNowCcmpPacketNumber::new(0),
+            Err(EspNowCcmpPacketNumberError::Zero)
+        );
+    }
 
     #[test]
     fn v2_element_boundaries_preserve_every_admitted_payload_length() {
@@ -1041,7 +1080,7 @@ mod tests {
         let frame = EspNowV1Frame::new(
             EspNowDestination::Broadcast,
             source(),
-            SequenceNumber::from_sequence_control(0),
+            SequenceNumber::ZERO,
             EspNowRandomValue::new([1, 2, 3, 4]),
             &[7; 9],
         )
@@ -1061,7 +1100,7 @@ mod tests {
         let frame = EspNowV2Frame::new(
             EspNowDestination::Broadcast,
             source(),
-            SequenceNumber::from_sequence_control(0),
+            SequenceNumber::ZERO,
             EspNowRandomValue::new([1, 2, 3, 4]),
             &payload,
         )
@@ -1078,5 +1117,203 @@ mod tests {
         assert_eq!(copied, payload);
         let mut small = [0_u8; 299];
         assert!(parsed.action().copy_payload(&mut small).is_err());
+    }
+
+    /// Frame Control octet and bit pairs an ESP-NOW frame refuses: version,
+    /// another subtype, To DS, From DS, More Fragments, Power Management,
+    /// More Data, Order; and a fragment number in Sequence Control.
+    const REFUSED: [(usize, u8); 9] = [
+        (0, 0x01),
+        (0, 0x10),
+        (1, 0x01),
+        (1, 0x02),
+        (1, 0x04),
+        (1, 0x10),
+        (1, 0x20),
+        (1, 0x80),
+        (22, 0x01),
+    ];
+
+    #[test]
+    fn each_refused_frame_control_bit_refuses_an_unprotected_frame() {
+        let mut bytes = [0_u8; 64];
+        let len = EspNowV1Frame::new(
+            EspNowDestination::Broadcast,
+            source(),
+            SequenceNumber::ZERO,
+            EspNowRandomValue::new([1, 2, 3, 4]),
+            &[7; 9],
+        )
+        .unwrap()
+        .encode(&mut bytes)
+        .unwrap();
+        assert!(EspNowV1Frame::parse(&bytes[..len]).is_ok());
+        for (octet, bit) in REFUSED {
+            let mut refused = bytes;
+            refused[octet] ^= bit;
+            assert!(
+                EspNowV1Frame::parse(&refused[..len]).is_err(),
+                "v1, octet {octet} bit {bit:#04x}"
+            );
+        }
+        let mut protected = bytes;
+        protected[1] |= 0x40;
+        assert_eq!(
+            EspNowV1Frame::parse(&protected[..len]).err(),
+            Some(EspNowV1WireError::ProtectedFrameUnsupported)
+        );
+
+        let mut bytes = [0_u8; 64];
+        let len = EspNowV2Frame::new(
+            EspNowDestination::Broadcast,
+            source(),
+            SequenceNumber::ZERO,
+            EspNowRandomValue::new([1, 2, 3, 4]),
+            &[7; 9],
+        )
+        .unwrap()
+        .encode(&mut bytes)
+        .unwrap();
+        assert!(EspNowV2Frame::parse(&bytes[..len]).is_ok());
+        for (octet, bit) in REFUSED {
+            let mut refused = bytes;
+            refused[octet] ^= bit;
+            assert!(
+                EspNowV2Frame::parse(&refused[..len]).is_err(),
+                "v2, octet {octet} bit {bit:#04x}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_refused_frame_control_bit_refuses_a_protected_envelope() {
+        let mut frame = std::vec![0_u8; ESP_NOW_MANAGEMENT_HEADER_LEN];
+        frame[..2].copy_from_slice(&[0xd0, 0x40]);
+        frame[4..10].copy_from_slice(&[2, 0, 0, 0, 0, 2]);
+        frame[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+        frame[16..22].copy_from_slice(&BROADCAST_ADDRESS);
+        // CCMP header: PN 1, Extended IV, key 0.
+        frame.extend_from_slice(&[1, 0, 0, 0x20, 0, 0, 0, 0]);
+        frame.extend_from_slice(&[0; ESP_NOW_V1_ACTION_OVERHEAD]);
+        frame.extend_from_slice(&[0; ESP_NOW_CCMP_MIC_LEN]);
+        assert!(EspNowProtectedV1Envelope::parse(&frame).is_ok());
+        for (octet, bit) in REFUSED {
+            let mut refused = frame.clone();
+            refused[octet] ^= bit;
+            assert!(
+                EspNowProtectedV1Envelope::parse(&refused).is_err(),
+                "octet {octet} bit {bit:#04x}"
+            );
+        }
+        let mut open = frame.clone();
+        open[1] &= !0x40;
+        assert_eq!(
+            EspNowProtectedV1Envelope::parse(&open).err(),
+            Some(EspNowProtectedV1WireError::ProtectionRequired)
+        );
+    }
+
+    /// The common prefix classifies a body by its version, and each of its
+    /// fields refuses it alone.
+    #[test]
+    fn each_prefix_field_classifies_or_refuses_alone() {
+        let frame = EspNowV1Frame::new(
+            EspNowDestination::Broadcast,
+            source(),
+            SequenceNumber::ZERO,
+            EspNowRandomValue::new([1, 2, 3, 4]),
+            &[7; 9],
+        )
+        .unwrap();
+        let mut bytes = [0_u8; 64];
+        let len = frame.encode(&mut bytes).unwrap();
+        let mut body = [0_u8; 64];
+        let body_len = len - ESP_NOW_MANAGEMENT_HEADER_LEN;
+        body[..body_len].copy_from_slice(&bytes[ESP_NOW_MANAGEMENT_HEADER_LEN..len]);
+        let body = &mut body[..body_len];
+        assert_eq!(esp_now_wire_version(body), Ok(EspNowWireVersion::V1));
+        let refused = |at: usize, value: u8| {
+            let mut changed = [0_u8; 64];
+            changed[..body.len()].copy_from_slice(body);
+            changed[at] = value;
+            esp_now_wire_version(&changed[..body.len()])
+        };
+        assert_eq!(
+            refused(0, 4),
+            Err(EspNowVersionError::UnsupportedActionCategory(4))
+        );
+        for at in 1..4 {
+            assert_eq!(
+                refused(at, 0xee),
+                Err(EspNowVersionError::InvalidActionOrganizationIdentifier),
+                "{at}"
+            );
+        }
+        assert_eq!(
+            refused(8, 0xde),
+            Err(EspNowVersionError::UnsupportedElementId(0xde))
+        );
+        assert_eq!(
+            refused(9, 4),
+            Err(EspNowVersionError::ElementBodyTooShort { declared: 4 })
+        );
+        assert_eq!(refused(9, 5), Ok(EspNowWireVersion::V1));
+        for at in 10..13 {
+            assert_eq!(
+                refused(at, 0xee),
+                Err(EspNowVersionError::InvalidElementOrganizationIdentifier),
+                "{at}"
+            );
+        }
+        assert_eq!(
+            refused(13, 9),
+            Err(EspNowVersionError::UnsupportedElementType(9))
+        );
+        assert_eq!(
+            esp_now_wire_version(&body[..ESP_NOW_V1_ACTION_OVERHEAD - 1]),
+            Err(EspNowVersionError::ActionTooShort {
+                minimum: ESP_NOW_V1_ACTION_OVERHEAD
+            })
+        );
+    }
+
+    /// A payload's length is its own, the empty one's zero.
+    #[test]
+    fn a_payload_reports_its_length() {
+        let empty = EspNowV1Payload::new(&[]).unwrap();
+        assert_eq!((empty.len(), empty.is_empty()), (0, true));
+        let three = EspNowV1Payload::new(&[1, 2, 3]).unwrap();
+        assert_eq!((three.len(), three.is_empty()), (3, false));
+        assert_eq!(three.length().get(), 3);
+        let empty = v2::EspNowV2Payload::new(&[]).unwrap();
+        assert_eq!((empty.len(), empty.is_empty()), (0, true));
+        let three = v2::EspNowV2Payload::new(&[1, 2, 3]).unwrap();
+        assert_eq!((three.len(), three.is_empty()), (3, false));
+        let random = EspNowRandomValue::new([1, 2, 3, 4]);
+        let empty = v2::EspNowV2Action::new(random, &[]).unwrap();
+        assert_eq!((empty.payload_len(), empty.is_empty()), (0, true));
+        let three = v2::EspNowV2Action::new(random, &[1, 2, 3]).unwrap();
+        assert_eq!((three.payload_len(), three.is_empty()), (3, false));
+        assert_eq!(three.payload_length().get(), 3);
+    }
+
+    /// Every wire error names itself: its text is never empty.
+    #[test]
+    fn a_wire_error_s_text_names_it() {
+        let control = crate::frame::FrameControlFields::from_bytes([0xd1, 0x00]);
+        let texts = [
+            std::format!("{}", EspNowV1WireError::UnsupportedFrameControl(control)),
+            std::format!(
+                "{}",
+                EspNowProtectedV1WireError::UnsupportedFrameControl(control)
+            ),
+            std::format!(
+                "{}",
+                v2::EspNowV2WireError::UnsupportedFrameControl(control)
+            ),
+        ];
+        for text in texts {
+            assert!(text.contains("d1"), "{text}");
+        }
     }
 }

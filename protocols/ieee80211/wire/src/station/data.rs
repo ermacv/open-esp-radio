@@ -1,8 +1,14 @@
 //! Station data encapsulation into caller-owned output.
 
-use super::*;
+use super::{
+    CCMP_HEADER_LEN, DataHeControl, DataInterfaceRole, HT_AMSDU_BASELINE_MAX_LEN, LinkProtection,
+    SequenceNumber, StationFrameError, WmmUserPriority, plan_data_encapsulation,
+    plan_data_encapsulation_with_he_control,
+};
 use crate::address::{Bssid, OwnAddress};
-use crate::data::MsduHeader;
+use crate::data::{MsduHeader, PeerQos};
+use crate::frame::QosAckPolicy;
+use oer_protocols_ieee802_wire::{EtherType, Eui48};
 
 mod amsdu;
 pub use amsdu::{StaProtectedAmsduFrame, sta_protected_amsdu_frame_length};
@@ -17,9 +23,9 @@ pub use template::{StaDataHeaderFields, StaDataHeaderTemplate};
 pub struct StaDataFrame<'a> {
     pub source: OwnAddress,
     pub bssid: Bssid,
-    pub destination: [u8; 6],
+    pub destination: Eui48,
     pub sequence_number: SequenceNumber,
-    pub ether_type: u16,
+    pub ether_type: EtherType,
     pub payload: &'a [u8],
 }
 
@@ -31,7 +37,7 @@ impl StaDataFrame<'_> {
             destination: self.destination,
             sequence_number: self.sequence_number,
             priority: WmmUserPriority::UP7,
-            peer_qos: false,
+            peer_qos: PeerQos::NonQos,
             ether_type: self.ether_type,
             payload: self.payload,
         }
@@ -49,19 +55,18 @@ impl StaDataFrame<'_> {
 pub struct StaOpenDataFrame<'a> {
     pub source: OwnAddress,
     pub bssid: Bssid,
-    pub destination: [u8; 6],
+    pub destination: Eui48,
     pub sequence_number: SequenceNumber,
     /// The TID of a QoS data MPDU; unused without QoS.
     pub priority: WmmUserPriority,
-    pub peer_qos: bool,
-    pub ether_type: u16,
+    pub peer_qos: PeerQos,
+    pub ether_type: EtherType,
     pub payload: &'a [u8],
 }
 
 impl StaOpenDataFrame<'_> {
     /// Write the MPDU without FCS; returns its length.
     pub fn encode(self, output: &mut [u8]) -> Result<usize, StationFrameError> {
-        validate_peer(self.bssid.get())?;
         let plan = plan_data_encapsulation(
             DataInterfaceRole::Station,
             self.bssid.get(),
@@ -73,12 +78,12 @@ impl StaOpenDataFrame<'_> {
             },
             self.priority,
             self.peer_qos,
-            false,
+            QosAckPolicy::Normal,
         );
         let mut header = plan.header;
         crate::encoding::write_array::<22, _, _>(
             &mut header,
-            &self.sequence_number.sequence_control().to_le_bytes(),
+            &self.sequence_number.sequence_control().to_bytes(),
         );
         let mut reader = oer_portable_wire::Reader::new(&header);
         let header = reader.take(usize::from(plan.header_len)).map_err(|_| {
@@ -104,12 +109,12 @@ impl StaOpenDataFrame<'_> {
 pub struct StaProtectedDataFrame<'a> {
     pub source: OwnAddress,
     pub bssid: Bssid,
-    pub destination: [u8; 6],
+    pub destination: Eui48,
     pub sequence_number: SequenceNumber,
-    pub user_priority: u8,
-    pub peer_qos: bool,
+    pub user_priority: WmmUserPriority,
+    pub peer_qos: PeerQos,
     pub ccmp_header: [u8; CCMP_HEADER_LEN],
-    pub ether_type: u16,
+    pub ether_type: EtherType,
     pub payload: &'a [u8],
 }
 
@@ -128,10 +133,8 @@ impl StaProtectedDataFrame<'_> {
         he_control: DataHeControl,
         output: &mut [u8],
     ) -> Result<usize, StationFrameError> {
-        validate_peer(self.bssid.get())?;
-        let priority = WmmUserPriority::new(self.user_priority)
-            .ok_or(StationFrameError::UserPriorityOutOfRange)?;
-        if !self.peer_qos
+        let priority = self.user_priority;
+        if self.peer_qos == PeerQos::NonQos
             && matches!(
                 he_control,
                 DataHeControl::HardwareGeneratedBufferStatusReport
@@ -150,17 +153,17 @@ impl StaProtectedDataFrame<'_> {
             },
             priority,
             self.peer_qos,
-            false,
+            QosAckPolicy::Normal,
             he_control,
         )
         .map_err(|_| StationFrameError::HeControlRequiresQos)?;
         // Exact `net80211_tx::encapsulate_ordinary` mutation after successful
         // CCMP key selection.
-        plan.set_protected(true);
+        plan.set_protected();
         let mut header = plan.header;
         crate::encoding::write_array::<22, _, _>(
             &mut header,
-            &self.sequence_number.sequence_control().to_le_bytes(),
+            &self.sequence_number.sequence_control().to_bytes(),
         );
         let mut reader = oer_portable_wire::Reader::new(&header);
         let header = reader.take(usize::from(plan.header_len)).map_err(|_| {

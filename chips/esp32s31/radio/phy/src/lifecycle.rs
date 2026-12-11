@@ -5,7 +5,8 @@
 //! protocol hardware engine has crossed its stopped boundary.
 
 use crate::analog::i2c::{Address, analog_i2c};
-use oer_chips_esp32s31_hal::radio::phy::frequency::BasebandMode;
+use oer_chips_esp32s31_hal::types::BasebandMode;
+use oer_chips_esp32s31_hal::types::{PhyBbpllCalibration, PhyFrequencyControl};
 
 /// One complete child call or finite hardware edge in current-vendor
 /// `phy_wakeup_init`.
@@ -18,10 +19,10 @@ use oer_chips_esp32s31_hal::radio::phy::frequency::BasebandMode;
 pub enum PhyRfWakeOperation {
     SetBasebandMode { mode: BasebandMode },
     ForceTxRxOff { enabled: bool },
-    SetHardwareFrequencyControl { enabled: bool },
+    SetHardwareFrequencyControl { control: PhyFrequencyControl },
     ResetI2cMaster,
     OpenFrontendBasebandClocks,
-    SetBbpllCalibration { enabled: bool },
+    SetBbpllCalibration { calibration: PhyBbpllCalibration },
     ConfigureBiasRegisters,
     PowerTemperatureSensor,
     ReadXtalFrequency,
@@ -62,10 +63,14 @@ pub const PHY_RF_WAKE_OPERATIONS: [PhyRfWakeOperation; 36] = [
         mode: BasebandMode::Calibration,
     },
     PhyRfWakeOperation::ForceTxRxOff { enabled: true },
-    PhyRfWakeOperation::SetHardwareFrequencyControl { enabled: false },
+    PhyRfWakeOperation::SetHardwareFrequencyControl {
+        control: PhyFrequencyControl::Software,
+    },
     PhyRfWakeOperation::ResetI2cMaster,
     PhyRfWakeOperation::OpenFrontendBasebandClocks,
-    PhyRfWakeOperation::SetBbpllCalibration { enabled: true },
+    PhyRfWakeOperation::SetBbpllCalibration {
+        calibration: PhyBbpllCalibration::Enabled,
+    },
     PhyRfWakeOperation::ConfigureBiasRegisters,
     PhyRfWakeOperation::PowerTemperatureSensor,
     PhyRfWakeOperation::ReadXtalFrequency,
@@ -92,8 +97,12 @@ pub const PHY_RF_WAKE_OPERATIONS: [PhyRfWakeOperation; 36] = [
     PhyRfWakeOperation::EnableAgc,
     PhyRfWakeOperation::WaitFrequencyReady,
     PhyRfWakeOperation::ResetClockGenerator,
-    PhyRfWakeOperation::SetHardwareFrequencyControl { enabled: true },
-    PhyRfWakeOperation::SetBbpllCalibration { enabled: false },
+    PhyRfWakeOperation::SetHardwareFrequencyControl {
+        control: PhyFrequencyControl::Hardware,
+    },
+    PhyRfWakeOperation::SetBbpllCalibration {
+        calibration: PhyBbpllCalibration::Disabled,
+    },
     PhyRfWakeOperation::ForceTxRxOff { enabled: false },
     PhyRfWakeOperation::SetBasebandMode {
         mode: BasebandMode::Idle,
@@ -216,8 +225,8 @@ pub(crate) const PHY_RF_CLOSE_OPERATIONS: [PhyRfCloseOperation; 13] = [
 /// Drive the complete close graph through one target-owned operation port.
 ///
 /// The caller supplies the hardware binding. Returning an error stops before
-/// every later edge, so the outer owner can retain the exact poisoned
-/// frontier instead of inventing cleanup after an ambiguous write.
+/// every later edge: no cleanup is invented after an ambiguous write, and
+/// the PHY's core, dropped with the error, takes the PHY down.
 pub(crate) fn drive_rf_close<E>(
     mut execute: impl FnMut(PhyRfCloseOperation) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -230,6 +239,47 @@ pub(crate) fn drive_rf_close<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wake_sequence_names_the_vendor_s_register_values() {
+        // The operations of `phy_wakeup_init` that carry a HAL name, in their
+        // order, each with the name the vendor writes.
+        let named: std::vec::Vec<_> = PHY_RF_WAKE_OPERATIONS
+            .iter()
+            .copied()
+            .filter(|operation| {
+                matches!(
+                    operation,
+                    PhyRfWakeOperation::SetBasebandMode { .. }
+                        | PhyRfWakeOperation::SetHardwareFrequencyControl { .. }
+                        | PhyRfWakeOperation::SetBbpllCalibration { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                PhyRfWakeOperation::SetBasebandMode {
+                    mode: BasebandMode::Calibration,
+                },
+                PhyRfWakeOperation::SetHardwareFrequencyControl {
+                    control: PhyFrequencyControl::Software,
+                },
+                PhyRfWakeOperation::SetBbpllCalibration {
+                    calibration: PhyBbpllCalibration::Enabled,
+                },
+                PhyRfWakeOperation::SetHardwareFrequencyControl {
+                    control: PhyFrequencyControl::Hardware,
+                },
+                PhyRfWakeOperation::SetBbpllCalibration {
+                    calibration: PhyBbpllCalibration::Disabled,
+                },
+                PhyRfWakeOperation::SetBasebandMode {
+                    mode: BasebandMode::Idle,
+                },
+            ]
+        );
+    }
 
     #[test]
     fn retained_wake_parent_has_a_safe_envelope_and_terminal_completion() {
@@ -249,14 +299,20 @@ mod tests {
                     mode: BasebandMode::Calibration,
                 },
                 PhyRfWakeOperation::ForceTxRxOff { enabled: true },
-                PhyRfWakeOperation::SetHardwareFrequencyControl { enabled: false },
+                PhyRfWakeOperation::SetHardwareFrequencyControl {
+                    control: PhyFrequencyControl::Software
+                },
             ]
         );
         assert_eq!(
             &trace[32..],
             &[
-                PhyRfWakeOperation::SetHardwareFrequencyControl { enabled: true },
-                PhyRfWakeOperation::SetBbpllCalibration { enabled: false },
+                PhyRfWakeOperation::SetHardwareFrequencyControl {
+                    control: PhyFrequencyControl::Hardware
+                },
+                PhyRfWakeOperation::SetBbpllCalibration {
+                    calibration: PhyBbpllCalibration::Disabled
+                },
                 PhyRfWakeOperation::ForceTxRxOff { enabled: false },
                 PhyRfWakeOperation::SetBasebandMode {
                     mode: BasebandMode::Idle,

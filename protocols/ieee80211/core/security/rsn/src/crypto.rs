@@ -2,6 +2,9 @@
 
 use crate::AkmKeys;
 use hmac::{Hmac, Mac};
+use oer_portable_crypto::Aes128Key;
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use sha1::Sha1;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -9,6 +12,45 @@ use crate::Akm;
 
 mod pbkdf2;
 pub use pbkdf2::PmkDerivation;
+
+/// The octet string of a 256-bit number, most significant octet first.
+///
+/// SOURCE: RFC 8017, 4.1 (I2OSP), as IEEE Std 802.11-2020, 12.4.4.2.1
+/// converts a field element to octets.
+pub(crate) fn octets_of_u256(value: p256::U256) -> [u8; 32] {
+    p256::elliptic_curve::bigint::Encoding::to_be_bytes(&value)
+}
+
+/// The 256-bit number of an octet string, most significant octet first.
+///
+/// SOURCE: RFC 8017, 4.2 (OS2IP).
+pub(crate) fn u256_of_octets(octets: [u8; 32]) -> p256::U256 {
+    <p256::U256 as p256::elliptic_curve::bigint::Encoding>::from_be_bytes(octets)
+}
+
+/// The octet string of a 384-bit number, most significant octet first.
+///
+/// SOURCE: RFC 8017, 4.1 (I2OSP).
+pub(crate) fn octets_of_u384(value: p256::elliptic_curve::bigint::U384) -> [u8; 48] {
+    p256::elliptic_curve::bigint::Encoding::to_be_bytes(&value)
+}
+
+/// The 384-bit number of an octet string, most significant octet first.
+///
+/// SOURCE: RFC 8017, 4.2 (OS2IP).
+pub(crate) fn u384_of_octets(octets: [u8; 48]) -> p256::elliptic_curve::bigint::U384 {
+    <p256::elliptic_curve::bigint::U384 as p256::elliptic_curve::bigint::Encoding>::from_be_bytes(
+        octets,
+    )
+}
+
+oer_portable_wire::bitfield! {
+    /// The binding's length of the association security IEs: a 64-bit
+    /// big-endian count of octets, as this crate's binding defines it.
+    struct BindingLength[8] (big) {
+        value, with_value: {u64} = 0..64;
+    }
+}
 
 pub const PSK_PASSPHRASE_MIN_LEN: usize = 8;
 pub const PSK_PASSPHRASE_MAX_LEN: usize = 63;
@@ -29,10 +71,10 @@ pub enum PskDerivationError {
 /// Canonical addresses and nonces used by the WPA2 PRF-384.
 #[derive(Clone, Copy)]
 pub struct PtkContext {
-    pub authenticator_address: [u8; 6],
-    pub supplicant_address: [u8; 6],
-    pub authenticator_nonce: [u8; 32],
-    pub supplicant_nonce: [u8; 32],
+    pub authenticator_address: Eui48,
+    pub supplicant_address: Eui48,
+    pub authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+    pub supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
 }
 
 /// Pairwise master key. The bytes cannot be formatted and are cleared on drop.
@@ -71,23 +113,37 @@ impl Pmk {
         Self(self.0)
     }
 
+    /// Copy borrowed material straight into its zeroizing owner.
+    pub(crate) const fn copy_from(bytes: &[u8; 32]) -> Self {
+        Self(*bytes)
+    }
+
+    /// The key, for the suite's PRF expanding it.
+    pub(crate) const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// Derive the pairwise transient key with the association's suite.
     pub fn derive_ptk(&self, akm: Akm, context: PtkContext) -> Ptk {
         const {
-            if !(RSN_PTK_LEN == 3 * 16
+            if !(RSN_PTK_LEN == core::mem::size_of::<[[u8; 16]; 3]>()
                 && RSN_PTK_LEN == RSN_KCK_LEN + RSN_KEK_LEN + 16
                 && core::mem::size_of::<[u8; 76]>()
-                    == 2 * (core::mem::size_of::<[u8; 6]>() + core::mem::size_of::<[u8; 32]>()))
+                    == 2 * (Eui48::LEN + core::mem::size_of::<[u8; 32]>()))
             {
                 panic!("PTK expansion geometry");
             }
         }
         let mut canonical = [0; 76];
-        let (first_address, second_address) =
-            ordered(&context.authenticator_address, &context.supplicant_address);
+        let (first_address, second_address) = ordered(
+            context.authenticator_address.as_octets(),
+            context.supplicant_address.as_octets(),
+        );
 
-        let (first_nonce, second_nonce) =
-            ordered(&context.authenticator_nonce, &context.supplicant_nonce);
+        let (first_nonce, second_nonce) = ordered(
+            context.authenticator_nonce.octets(),
+            context.supplicant_nonce.octets(),
+        );
         for (target, source) in canonical.iter_mut().zip(
             first_address
                 .iter()
@@ -97,17 +153,17 @@ impl Pmk {
         ) {
             *target = *source;
         }
-        // Split the expansion into typed KCK, KEK and TK blocks, then erase
+        // Split the expansion into the KCK, KEK and TK owners, then erase
         // the temporary expansion and canonical context before returning.
-        let mut ptk = Ptk {
+        let mut expanded = [[0; 16]; 3];
+        akm.expand_ptk(self, &canonical, &mut expanded);
+        let [kck, kek, temporal_key] = &expanded;
+        let ptk = Ptk {
             akm,
-            bytes: [[0; 16]; 3],
+            kck: Kck(Aes128Key::copy_from(kck)),
+            kek: Kek(Aes128Key::copy_from(kek)),
+            temporal_key: Ccmp128Key::new(temporal_key),
         };
-        let mut expanded = [0; RSN_PTK_LEN];
-        akm.expand_ptk(&self.0, &canonical, &mut expanded);
-        for (target, source) in ptk.bytes.as_flattened_mut().iter_mut().zip(&expanded) {
-            *target = *source;
-        }
         expanded.zeroize();
         canonical.zeroize();
         ptk
@@ -132,7 +188,13 @@ impl Pmk {
     fn association_security_binding_mac(&self, association_security_ies: &[u8]) -> Hmac<Sha1> {
         let mut mac = crate::mac::sha1(&self.0);
         mac.update(RSN_ASSOCIATION_SECURITY_BINDING_LABEL);
-        mac.update(&(association_security_ies.len() as u64).to_be_bytes());
+        // `usize` is at most 64 bits on every target: the widening is lossless.
+        let length = association_security_ies.len() as u64;
+        mac.update(
+            &BindingLength::from_bytes([0; 8])
+                .with_value(length)
+                .to_bytes(),
+        );
         mac.update(association_security_ies);
         mac
     }
@@ -144,7 +206,60 @@ impl Pmk {
 pub struct Ptk {
     #[zeroize(skip)]
     akm: Akm,
-    bytes: [[u8; 16]; 3],
+    kck: Kck,
+    kek: Kek,
+    temporal_key: Ccmp128Key,
+}
+
+/// The EAPOL-Key confirmation key (KCK, IEEE Std 802.11-2020, 12.7.1.3):
+/// the key of the EAPOL-Key MIC alone, an HMAC or AES-CMAC key by its
+/// suite.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Kck(Aes128Key);
+
+impl Kck {
+    /// A KCK of the given octets, for a test.
+    #[cfg(test)]
+    pub(crate) const fn copy_from(bytes: &[u8; RSN_KCK_LEN]) -> Self {
+        Self(Aes128Key::copy_from(bytes))
+    }
+
+    /// Lend the key's octets, for an HMAC suite and for a test.
+    pub const fn as_bytes(&self) -> &[u8; RSN_KCK_LEN] {
+        self.0.as_bytes()
+    }
+
+    /// Lend the key to an AES-128 engine, for an AES-CMAC suite.
+    pub(crate) const fn aes_key(&self) -> &Aes128Key {
+        &self.0
+    }
+
+    /// A second zeroizing owner of the same key.
+    const fn second_owner(&self) -> Self {
+        Self(Aes128Key::copy_from(self.0.as_bytes()))
+    }
+}
+
+/// The EAPOL-Key encryption key (KEK, IEEE Std 802.11-2020, 12.7.1.3): the
+/// key that wraps and unwraps the Key Data alone.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Kek(Aes128Key);
+
+impl Kek {
+    /// Lend the key's octets, for a test's key wrap.
+    pub const fn as_bytes(&self) -> &[u8; RSN_KEK_LEN] {
+        self.0.as_bytes()
+    }
+
+    /// Lend the key to an AES-128 engine, for a key wrap or unwrap.
+    pub(crate) const fn aes_key(&self) -> &Aes128Key {
+        &self.0
+    }
+
+    /// A second zeroizing owner of the same key.
+    const fn second_owner(&self) -> Self {
+        Self(Aes128Key::copy_from(self.0.as_bytes()))
+    }
 }
 
 /// Connected-state EAPOL authentication authority derived from one PTK.
@@ -157,46 +272,44 @@ pub struct Ptk {
 pub(crate) struct RsnKeyConfirmationKey {
     #[zeroize(skip)]
     akm: Akm,
-    bytes: [u8; RSN_KCK_LEN],
+    kck: Kck,
 }
-
-/// Connected-state key-data unwrap authority derived from one PTK.
-///
-/// This is retained only for an authenticated Group Message 1. It is separate
-/// from the completed-Message-3 context so that path owns exactly its KCK and
-/// protocol binding, never the installed temporal key.
-#[derive(Zeroize, ZeroizeOnDrop)]
-pub(crate) struct RsnKeyEncryptionKey([u8; RSN_KEK_LEN]);
 
 impl Ptk {
     pub const fn akm(&self) -> Akm {
         self.akm
     }
 
-    pub fn kck(&self) -> &[u8; RSN_KCK_LEN] {
-        let [kck, _, _] = &self.bytes;
-        kck
+    pub const fn kck(&self) -> &Kck {
+        &self.kck
     }
-    pub fn kek(&self) -> &[u8; RSN_KEK_LEN] {
-        let [_, kek, _] = &self.bytes;
-        kek
+    pub const fn kek(&self) -> &Kek {
+        &self.kek
     }
-    pub fn temporal_key(&self) -> &[u8; 16] {
-        let [_, _, tk] = &self.bytes;
-        tk
+    /// The temporal key, lent for software CCMP.
+    pub const fn temporal_key(&self) -> &Ccmp128Key {
+        &self.temporal_key
     }
 
-    pub(crate) fn into_connected_keys(mut self) -> (RsnKeyConfirmationKey, RsnKeyEncryptionKey) {
-        let kck = *self.kck();
-        let kek = *self.kek();
+    /// A second owner of the temporal key, for its installation.
+    pub const fn install_key(&self) -> Ccmp128Key {
+        Ccmp128Key::new(self.temporal_key.as_bytes())
+    }
+
+    /// The connected state's KCK and KEK (the KEK retained only for an
+    /// authenticated Group Message 1), without the installed temporal key.
+    pub(crate) fn into_connected_keys(mut self) -> (RsnKeyConfirmationKey, Kek) {
+        let keys = (
+            RsnKeyConfirmationKey {
+                akm: self.akm,
+                kck: self.kck.second_owner(),
+            },
+            self.kek.second_owner(),
+        );
         // Do not retain a second software copy of the installed temporal key
         // until this value happens to leave scope.
-        let akm = self.akm;
         self.zeroize();
-        (
-            RsnKeyConfirmationKey { akm, bytes: kck },
-            RsnKeyEncryptionKey(kek),
-        )
+        keys
     }
 }
 
@@ -205,14 +318,8 @@ impl RsnKeyConfirmationKey {
         self.akm
     }
 
-    pub(crate) const fn as_bytes(&self) -> &[u8; RSN_KCK_LEN] {
-        &self.bytes
-    }
-}
-
-impl RsnKeyEncryptionKey {
-    pub(crate) const fn as_bytes(&self) -> &[u8; RSN_KEK_LEN] {
-        &self.0
+    pub(crate) const fn kck(&self) -> &Kck {
+        &self.kck
     }
 }
 

@@ -1,11 +1,10 @@
-#![cfg_attr(not(test), deny(clippy::expect_used))]
-#![deny(
-    clippy::unwrap_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing
+#![expect(clippy::fn_params_excessive_bools, reason = "a level's task")]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
 )]
 //! Each image's static table of its interrupt bindings: for every bound
 //! peripheral interrupt part its source, CPU line, level, hart, handler and
@@ -66,11 +65,39 @@
 //! ```
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
 mod binding;
-pub use binding::{BindError, BindFault, BindFaultCode, BindFaultKind, Quarantined};
+mod handler_cell;
+pub use handler_cell::{HandlerCell, Installed};
+mod link;
+pub use binding::{BindFault, BindFaultCode, BindFaultKind, Quarantined};
+pub use link::{__FakeClockSlot, LinkSlot, NamePart, SlotKind, SlotName};
+mod here;
+pub use here::Here;
+mod pend;
+pub use pend::{Pend, PendLine};
+mod task;
+pub use task::{
+    TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,
+};
 mod router;
-pub use router::{Bound, Controller, Error, EventAuthority, Router, Silent};
+pub use router::{
+    Bound, Controller, Error, EventAuthority, Holds, LineExpectation, LineObservation, Router,
+    Silent, WithPend,
+};
 
 pub mod signal;
 
@@ -100,6 +127,16 @@ pub enum Class {
     /// breaks; declared `Exempt(WakerCall, "reason")`, never on its hart's
     /// executor level.
     ExemptWakerCall = 3,
+    /// A level's one task: an entry whose part has no source, on a software
+    /// line of its own that its raisers pend; strict code as
+    /// [`Class::Hardware`], run to its end on each entry. Alone on its level
+    /// of its hart, never on an executor's level. Hardware reaches it only
+    /// through a handler above it, which pends it: a timer a task one day
+    /// needs is a `Hardware` entry that pends it, which is why a task's
+    /// part never lists a source. The image exports it in its own table
+    /// ([`TaskBinding`]), never in the source table: no element of
+    /// `__OER_INTERRUPT_TABLE` carries this byte.
+    LevelTask = 4,
 }
 
 /// One entry of an image's interrupt table, laid out for the tools that read
@@ -123,17 +160,98 @@ pub struct Binding {
 
 const _: () = {
     use core::mem::{offset_of, size_of};
-    assert!(offset_of!(Binding, source) == 0);
-    assert!(offset_of!(Binding, line) == 2);
-    assert!(offset_of!(Binding, level) == 3);
-    assert!(offset_of!(Binding, class) == 4 && size_of::<Class>() == 1);
-    assert!(offset_of!(Binding, hart) == 5);
-    assert!(offset_of!(Binding, handler) == 8);
-    assert!(size_of::<Binding>() == 8 + size_of::<usize>());
+    if offset_of!(Binding, source) != 0 {
+        panic!("a binding's source is at byte 0")
+    }
+    if offset_of!(Binding, line) != 2 {
+        panic!("a binding's line is at byte 2")
+    }
+    if offset_of!(Binding, level) != 3 {
+        panic!("a binding's level is at byte 3")
+    }
+    if offset_of!(Binding, class) != 4 || size_of::<Class>() != 1 {
+        panic!("a binding's class is one byte at byte 4")
+    }
+    if offset_of!(Binding, hart) != 5 {
+        panic!("a binding's hart is at byte 5")
+    }
+    if offset_of!(Binding, handler) != 8 {
+        panic!("a binding's handler is at byte 8")
+    }
+    if size_of::<Binding>() != 8 + size_of::<usize>() {
+        panic!("a binding is eight bytes and a handler word")
+    }
 };
 
-/// An image's table.
-pub type Table = [Binding];
+/// One [`Class::LevelTask`] entry of an image's table, laid out for the
+/// tools that read it from the image: line at 0, level at 1, hart at 2, the
+/// handler's word at the next word (byte 4 on the chip), two words in all.
+/// A level task has no source: its element has no source field and no
+/// class (the table is its class), and its line is a software line that
+/// only its raisers pend.
+#[derive(Debug)]
+#[repr(C)]
+pub struct TaskBinding {
+    /// The task's line, which no source is routed to; its vector calls
+    /// `handler`.
+    pub line: u8,
+    /// The task's level, 1 for the lowest.
+    pub level: u8,
+    pub hart: u8,
+    /// The function the line's vector calls; `None` (a zero word) for a
+    /// task a `cfg` leaves out of the image, as [`Binding::handler`] is for
+    /// an entry.
+    pub handler: Option<extern "C" fn()>,
+}
+
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    if offset_of!(TaskBinding, line) != 0 {
+        panic!("a level task's line is at byte 0")
+    }
+    if offset_of!(TaskBinding, level) != 1 {
+        panic!("a level task's level is at byte 1")
+    }
+    if offset_of!(TaskBinding, hart) != 2 {
+        panic!("a level task's hart is at byte 2")
+    }
+    if offset_of!(TaskBinding, handler) != size_of::<usize>() {
+        panic!("a level task's handler is its second word")
+    }
+    if size_of::<TaskBinding>() != 2 * size_of::<usize>() {
+        panic!("a level task is two words")
+    }
+};
+
+/// An image's table, as a type: [`interrupt_table!`] declares it
+/// (`InterruptTable`) beside its entries, and [`NoBindings`] is the table of
+/// none. Sealed: only the macro and this crate implement it, so an entry's
+/// table ([`Entry::Table`]) is the one its declaration lists it in.
+pub trait Table: __private::SealedTable + Copy + 'static {
+    /// Every entry of the table, as its declaration lists it.
+    #[doc(hidden)]
+    const DECLARED: &'static [__private::Declared];
+    /// Every [`Class::LevelTask`] entry of the table, as the image exports
+    /// them: a task a `cfg` leaves out has no handler.
+    #[doc(hidden)]
+    const TASKS: &'static [TaskBinding];
+    /// The table's bindings, as the image exports them.
+    fn bindings(self) -> &'static [Binding];
+}
+
+/// The table with no entry: a session or an image that binds nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct NoBindings;
+
+impl __private::SealedTable for NoBindings {}
+
+impl Table for NoBindings {
+    const DECLARED: &'static [__private::Declared] = &[];
+    const TASKS: &'static [TaskBinding] = &[];
+    fn bindings(self) -> &'static [Binding] {
+        &[]
+    }
+}
 
 /// The token of one table entry: the only way to bind its part.
 ///
@@ -153,6 +271,9 @@ pub trait Entry: Sized {
     const PROOF: __private::EntryProof<Self>;
     /// The interrupt part the entry's handler holds.
     type Part: InterruptSources + Send + 'static;
+    /// The table that declares the entry: a router binds it only over that
+    /// table.
+    type Table: Table;
     const LINE: u8;
     const LEVEL: u8;
     const HART: u8;
@@ -164,9 +285,6 @@ pub trait Entry: Sized {
     /// The place the bound part lives in.
     #[doc(hidden)]
     fn storage() -> &'static static_cell::StaticCell<Self::Part>;
-    /// The cell the entry's handler borrows the part from.
-    #[doc(hidden)]
-    fn cell() -> &'static oer_portable_memory::HandlerCell<Self::Part>;
 }
 
 /// The handler of a [`Class::Executor`] entry, named by type: one round of
@@ -267,6 +385,14 @@ pub struct Lines {
 /// `__OER_INTERRUPT_EXEMPT_` followed by the handler's symbol for the image
 /// gate's report.
 ///
+/// A level's task is an entry of class `LevelTask` whose part lists no
+/// source ([`InterruptSources::SOURCES`] empty): the same token, proof,
+/// cell, storage and [`Router::bind`], its handler a `fn(&mut Part)`. Its
+/// line is a software line its raisers pend; the router binds it as a
+/// task's ([`Controller::bind_task`]) and routes nothing to it. The image
+/// exports it in `LEVEL_TASK_TABLE` (`__OER_LEVEL_TASK_TABLE`), one
+/// [`TaskBinding`] each, and never in the source table.
+///
 /// The table fails to compile when a line lies outside
 /// `lines.first..lines.count`, a declared context level outside `1..=lines.levels` or a hart
 /// outside `0..lines.harts`; when two entries share a line and hart, or
@@ -274,7 +400,111 @@ pub struct Lines {
 /// or `Exempt(WakerCall, ..)` entry sits on the level of its hart's
 /// `Executor`, or an `Exempt(ExecutorLevel, ..)` entry does not. An entry's
 /// `#[cfg(...)]` attributes, before its doc comment, leave all of it out:
-/// token, handler symbol, reason and table entry.
+/// token, handler symbol, reason and table entry. A `LevelTask` entry's
+/// part lists no source and every other entry's lists at least one; one
+/// `LevelTask` a level and hart; and no entry of another class (an
+/// `Executor` or one with a source) sits on the level of its hart's task.
+///
+/// ```compile_fail,E0080
+/// # oer_chips_family_platform_interrupt_table::__fake_parts!();
+/// # pub fn on_keeper(_: &mut KeeperPart) {}
+/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// # pub fn on_other(_: &mut OtherPart) {}
+/// # #[derive(Default)] pub struct OtherPart;
+/// # impl oer_chips_family_platform_interrupt_table::InterruptSources for OtherPart { const SOURCES: &'static [u16] = &[]; }
+/// oer_chips_family_platform_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     // One task a level and hart.
+///     contexts { keeper: 3; }
+///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
+///     other: OtherToken = OtherPart => on_other, line 35, context keeper, hart 0, LevelTask;
+/// }
+/// ```
+///
+/// ```compile_fail,E0080
+/// # oer_chips_family_platform_interrupt_table::__fake_parts!();
+/// # pub fn on_keeper(_: &mut KeeperPart) {}
+/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// oer_chips_family_platform_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     // A task never sits on an executor's level.
+///     contexts { radio_executor: 2; }
+///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context radio_executor, hart 0, LevelTask;
+/// }
+/// ```
+///
+/// ```compile_fail,E0080
+/// # oer_chips_family_platform_interrupt_table::__fake_parts!();
+/// # pub fn on_keeper(_: &mut KeeperPart) {}
+/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// oer_chips_family_platform_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     // A task's level runs the task and nothing else: no source there.
+///     contexts { keeper: 3; }
+///     timer: TimerToken = TimerIrq => on_timer, line 16, context keeper, hart 0, Hardware;
+///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
+/// }
+/// ```
+///
+/// ```compile_fail,E0080
+/// # oer_chips_family_platform_interrupt_table::__fake_parts!();
+/// # pub fn on_keeper(_: &mut KeeperPart) {}
+/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// oer_chips_family_platform_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     // A task's part lists no source: hardware reaches it through a handler.
+///     contexts { keeper: 3; }
+///     timer: TimerToken = TimerIrq => on_timer, line 34, context keeper, hart 0, LevelTask;
+/// }
+/// ```
+///
+/// ```compile_fail,E0080
+/// # oer_chips_family_platform_interrupt_table::__fake_parts!();
+/// # pub fn on_keeper(_: &mut KeeperPart) {}
+/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// oer_chips_family_platform_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     // Every other entry's part lists a source.
+///     contexts { radio: 4; }
+///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context radio, hart 0, Hardware;
+/// }
+/// ```
+///
+/// A task on each hart at one level, and entries of the task's hart on
+/// other levels, compile; neither task has an element in the source table:
+///
+/// ```
+/// # oer_chips_family_platform_interrupt_table::__fake_parts!();
+/// # pub fn on_keeper(_: &mut KeeperPart) {}
+/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// # pub fn on_keeper1(_: &mut Keeper1Part) {}
+/// # pub struct Keeper1Part;
+/// # impl oer_chips_family_platform_interrupt_table::InterruptSources for Keeper1Part { const SOURCES: &'static [u16] = &[]; }
+/// oer_chips_family_platform_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
+///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
+///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
+///     keeper1: Keeper1Token = Keeper1Part => on_keeper1, line 34, context keeper, hart 1, LevelTask;
+/// }
+/// assert_eq!(<KeeperToken as oer_chips_family_platform_interrupt_table::Entry>::CLASS, oer_chips_family_platform_interrupt_table::Class::LevelTask);
+/// assert_eq!(LEVEL_TASK_TABLE.len(), 2);
+/// assert!(INTERRUPT_TABLE.iter().all(|binding| binding.line != 34));
+/// ```
 ///
 /// ```compile_fail,E0080
 /// # oer_chips_family_platform_interrupt_table::__fake_parts!();
@@ -472,13 +702,13 @@ macro_rules! interrupt_table {
         $(
             $(#[cfg($cfg:meta)])*
             $(#[doc = $doc:literal])*
-            $field:ident: $token:ident = $part:ty => $handler:path,
+            $field:ident: $token:ident = $part:ty => $handler:path $(, with $here:ident)?,
                 line $line:literal, context $context:ident, hart $hart:literal,
                 $class:ident $(($violation:ident, $reason:literal))?;
         )*
     ) => {
         /// The image's named execution levels. Entries select one by name.
-        #[allow(non_upper_case_globals, reason = "image contexts are named by role")]
+        #[expect(non_upper_case_globals, reason = "image contexts are named by role")]
         mod contexts {
             $(pub const $context_name: u8 = $context_level;)*
         }
@@ -491,9 +721,10 @@ macro_rules! interrupt_table {
             $(#[cfg($cfg)])*
             impl $crate::Entry for $token {
                 type Part = $part;
+                type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
-                    static CELL: $crate::__private::HandlerCell<$part> = $crate::__private::HandlerCell::new();
-                    #[allow(clippy::disallowed_methods, reason = "the table owns its handler and cell mapping")]
+                    static CELL: $crate::HandlerCell<$part> = $crate::HandlerCell::new();
+                    #[expect(clippy::disallowed_methods, reason = "the table owns its handler and cell mapping")]
                     let proof = $crate::__private::EntryProof::new(Self::__handler, &CELL);
                     proof
                 };
@@ -505,9 +736,6 @@ macro_rules! interrupt_table {
                     static STORAGE: $crate::__private::StaticCell<$part> =
                         $crate::__private::StaticCell::new();
                     &STORAGE
-                }
-                fn cell() -> &'static $crate::__private::HandlerCell<$part> {
-                    Self::PROOF.cell()
                 }
             }
 
@@ -521,7 +749,7 @@ macro_rules! interrupt_table {
 
             $(#[cfg($cfg)])*
             impl $token {
-                $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, $hart, $line);
+                $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, [$($here)?], $hart, $line);
             }
         )*
 
@@ -554,10 +782,16 @@ macro_rules! interrupt_table {
             },)*
         ];
 
-        const _: () = $crate::__private::check($lines, &[$(contexts::$context_name),*], __OER_DECLARED);
+        /// Every level task of the table, as the image exports them.
+        const __OER_TASKS: &[$crate::TaskBinding] =
+            &$crate::__private::task_bindings::<{ $crate::__private::task_count(__OER_DECLARED) }>(__OER_DECLARED);
+
+        const _: () = if let Err(why) = $crate::__private::check($lines, &[$(contexts::$context_name),*], __OER_DECLARED) {
+            panic!("{}", why)
+        };
 
         /// Every token of the image's interrupt table.
-        #[allow(dead_code, reason = "an image without bindings takes no token")]
+        #[expect(dead_code, reason = "an image without bindings takes no token")]
         pub struct Interrupts {
             $($(#[cfg($cfg)])* pub $field: $token,)*
         }
@@ -568,12 +802,15 @@ macro_rules! interrupt_table {
             pub fn take() -> ::core::option::Option<Self> {
                 static TAKEN: ::core::sync::atomic::AtomicBool =
                     ::core::sync::atomic::AtomicBool::new(false);
+                // ORDERING: AcqRel, stronger than it needs: the tokens are
+                // taken once and never given back, so no earlier holder's
+                // writes are to be seen; only one swap answers `false`.
                 if TAKEN.swap(true, ::core::sync::atomic::Ordering::AcqRel) {
                     return ::core::option::Option::None;
                 }
                 ::core::option::Option::Some(Self {
                     $($(#[cfg($cfg)])* $field: $token({
-                        #[allow(
+                        #[expect(
                             clippy::disallowed_methods,
                             reason = "the table's once gate admits one token per entry and image"
                         )]
@@ -589,13 +826,36 @@ macro_rules! interrupt_table {
         static __OER_BINDINGS: [$crate::Binding; $crate::__private::count(__OER_DECLARED)] =
             $crate::__private::bindings(__OER_DECLARED);
 
-        $crate::__private::link_fn! {
-            table $crate::__private::InterruptTableSlot =>
+        /// The image's interrupt table, as the type its entries and its
+        /// router name.
+        #[derive(Clone, Copy, Debug)]
+        pub struct InterruptTable;
+
+        impl $crate::__private::SealedTable for InterruptTable {}
+
+        impl $crate::Table for InterruptTable {
+            const DECLARED: &'static [$crate::__private::Declared] = __OER_DECLARED;
+            const TASKS: &'static [$crate::TaskBinding] = __OER_TASKS;
+            fn bindings(self) -> &'static [$crate::Binding] {
+                &__OER_BINDINGS
+            }
+        }
+
+        $crate::link_fn! {
+            table $crate::__private::TableSlot<$crate::Binding> =>
             /// The image's interrupt table. `#[used]` keeps the exported slice
             /// in the image: reads of an immutable static are folded into their
             /// uses, which would leave the tools no symbol to find it by.
             #[used]
             pub static INTERRUPT_TABLE: &[$crate::Binding] = &__OER_BINDINGS;
+        }
+
+        $crate::link_fn! {
+            task_table $crate::__private::TableSlot<$crate::TaskBinding> =>
+            /// The image's level tasks, for the tools as the interrupt table
+            /// is; empty in an image without one.
+            #[used]
+            pub static LEVEL_TASK_TABLE: &[$crate::TaskBinding] = __OER_TASKS;
         }
     };
 }
@@ -633,10 +893,7 @@ macro_rules! interrupt_sources {
     ($($member:ty),+ $(,)?) => {{
         const LISTS: &[&[u16]] = &[$(<$member as $crate::InterruptSources>::SOURCES),+];
         const UNION: [u16; $crate::__private::total(LISTS)] = $crate::__private::union(LISTS);
-        const _: () = assert!(
-            !$crate::__private::repeats(&UNION),
-            "two members of a part, or one member, list a source twice"
-        );
+        const _: () = if $crate::__private::repeats(&UNION) { panic!("two members of a part, or one member, list a source twice") };
         &UNION
     }};
 }
@@ -648,24 +905,48 @@ macro_rules! interrupt_sources {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __interrupt_handler {
-    ([$(#[$attribute:meta])*], $token:ident, Executor, $handler:path, $hart:literal, $line:literal) => {
-        $crate::__private::link_fn! {
+    ([$(#[$attribute:meta])*], $token:ident, Task, $handler:path, [], $hart:literal, $line:literal) => {
+        $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
-                let handler: fn(&mut <$token as $crate::Entry>::Part) =
-                    <$handler as $crate::ExecutorHandler<<$token as $crate::Entry>::Part>>::handle;
-                let _ = <$token as $crate::Entry>::PROOF.cell().with(handler);
+                $crate::__private::task_vector::<$token, $handler>();
             }
         }
     };
-    ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, $hart:literal, $line:literal) => {
-        $crate::__private::link_fn! {
+    ([$(#[$attribute:meta])*], $token:ident, Executor, $handler:path, [], $hart:literal, $line:literal) => {
+        $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
-                let handler: fn(&mut <$token as $crate::Entry>::Part) = $handler;
-                let _ = <$token as $crate::Entry>::PROOF.cell().with(handler);
+                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
+                $crate::__private::vector::<$token>(|part, _here| {
+                    <$handler as $crate::ExecutorHandler<<$token as $crate::Entry>::Part>>::handle(part)
+                });
+            }
+        }
+    };
+    ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, [here], $hart:literal, $line:literal) => {
+        $crate::link_fn! {
+            interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
+            $(#[$attribute])*
+            extern "C" fn __handler() {
+                let handler: fn(&mut <$token as $crate::Entry>::Part, $crate::Here<'_, $token>) = $handler;
+                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
+                $crate::__private::vector::<$token>(handler);
+            }
+        }
+    };
+    ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, [], $hart:literal, $line:literal) => {
+        $crate::link_fn! {
+            interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
+            $(#[$attribute])*
+            extern "C" fn __handler() {
+                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
+                $crate::__private::vector::<$token>(|part, _here| {
+                    let handler: fn(&mut <$token as $crate::Entry>::Part) = $handler;
+                    handler(part)
+                });
             }
         }
     };
@@ -681,6 +962,9 @@ macro_rules! __executor_entry {
             type Handler = $handler;
         }
     };
+    (Task, $token:ident, $handler:path) => {
+        impl $crate::TaskEntry for $token {}
+    };
     ($class:ident, $token:ident, $handler:path) => {};
 }
 
@@ -692,7 +976,7 @@ macro_rules! __exemption {
     ($hart:literal, $line:literal) => {};
     ($hart:literal, $line:literal, $reason:literal) => {
         const REASON: &str = $reason;
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             exemption $crate::__private::ExemptionSlot<$hart, $line, { REASON.len() }>, hart $hart, line $line =>
             #[used]
             static EXEMPTION: [u8; REASON.len()] = $crate::__private::bytes(REASON);
@@ -716,15 +1000,38 @@ macro_rules! __class {
     (Exempt WakerCall) => {
         $crate::Class::ExemptWakerCall
     };
+    (LevelTask) => {
+        $crate::Class::LevelTask
+    };
+    (Task) => {
+        $crate::Class::LevelTask
+    };
 }
 
 #[doc(hidden)]
 pub mod __private {
-    use crate::{Binding, Class, Lines};
+    use crate::{Binding, Class, HandlerCell, Lines};
 
-    pub use oer_portable_memory::{HandlerCell, link_fn};
-    pub use oer_portable_riscv::clic;
+    pub use oer_portable_riscv::{OnHart, clic};
     pub use static_cell::StaticCell;
+
+    /// The one entry point of every entry's vector: lend the entry's part
+    /// and the witness of the call ([`Here`](crate::Here)) to `handler`.
+    /// Before the binding placed the part the line is disabled and silent,
+    /// so the cell always holds it; a cell found empty or lent runs nothing
+    /// and never panics. Root Clippy policy forbids every call but the
+    /// table macro's vector (`disallowed-methods`).
+    #[inline(always)]
+    pub fn task_vector<E: crate::TaskEntry, H: crate::TaskHost<E>>() {
+        H::enter(crate::Here::new());
+    }
+
+    #[inline(always)]
+    pub fn vector<E: crate::Entry>(handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>)) {
+        let _ = E::PROOF
+            .cell()
+            .with(|part| handler(part, crate::Here::new()));
+    }
 
     /// A type-specific handler/cell mapping. No conversion between entries.
     pub struct EntryProof<E: crate::Entry> {
@@ -744,61 +1051,87 @@ pub mod __private {
         pub fn handler(&self) -> extern "C" fn() {
             self.handler
         }
-        pub fn cell(&self) -> &'static HandlerCell<E::Part> {
+        /// The cell the entry's handler borrows the part from: only this
+        /// crate reaches it, the router to place the part and the vector's
+        /// entry point to lend it.
+        pub(crate) fn cell(&self) -> &'static HandlerCell<E::Part> {
             self.cell
         }
     }
 
-    pub enum InterruptTableSlot {}
-    #[allow(
+    /// The seal of [`crate::Table`]: the table macro and this crate alone
+    /// implement it.
+    pub trait SealedTable {}
+
+    mod element {
+        /// The seal of [`super::TableElement`]: unreachable outside this
+        /// crate, so its two implementations below are all there are.
+        pub trait Sealed {}
+        impl Sealed for crate::Binding {}
+        impl Sealed for crate::TaskBinding {}
+    }
+
+    /// An element of a table the image exports, with the one symbol that
+    /// holds the slice of it: [`Binding`] in `__OER_INTERRUPT_TABLE`,
+    /// [`TaskBinding`](crate::TaskBinding) in `__OER_LEVEL_TASK_TABLE`.
+    /// Sealed: implemented here alone, once each.
+    pub trait TableElement: element::Sealed + Sync + 'static {
+        const SYMBOL: &'static str;
+    }
+    impl TableElement for Binding {
+        const SYMBOL: &'static str = "__OER_INTERRUPT_TABLE";
+    }
+    impl TableElement for crate::TaskBinding {
+        const SYMBOL: &'static str = "__OER_LEVEL_TASK_TABLE";
+    }
+
+    /// The slot of the table of `B`s an image exports.
+    pub struct TableSlot<B: TableElement>(core::marker::PhantomData<fn() -> B>);
+    #[expect(
         unsafe_code,
-        reason = "the interrupt table owns its existing table ABI"
+        reason = "the interrupt table owns its existing table ABIs"
     )]
-    // SAFETY: the sole table symbol is an immutable slice of Binding with
-    // the repr(C) layout checked above; its export checks this exact type.
-    unsafe impl oer_portable_memory::LinkSlot for InterruptTableSlot {
-        type Value = &'static [Binding];
-        const NAME: oer_portable_memory::SlotName =
-            oer_portable_memory::SlotName(&[oer_portable_memory::NamePart::Text(
-                "__OER_INTERRUPT_TABLE",
-            )]);
-        const KIND: oer_portable_memory::SlotKind = oer_portable_memory::SlotKind::Static;
+    // SAFETY: each of the two sealed elements names its own symbol, and
+    // that symbol holds an immutable slice of that element, whose repr(C)
+    // layout is checked above; the export checks this exact type.
+    unsafe impl<B: TableElement> crate::LinkSlot for TableSlot<B> {
+        type Value = &'static [B];
+        const NAME: crate::SlotName = crate::SlotName(&[crate::NamePart::Text(B::SYMBOL)]);
+        const KIND: crate::SlotKind = crate::SlotKind::Static;
     }
     pub enum InterruptHandlerSlot<const H: u8, const L: u8> {}
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing vector ABI"
     )]
     // SAFETY: each hart/line names one safe C fn() vector handler. The table
     // macro emits it once, and the export checks both indices and signature.
-    unsafe impl<const H: u8, const L: u8> oer_portable_memory::LinkSlot for InterruptHandlerSlot<H, L> {
+    unsafe impl<const H: u8, const L: u8> crate::LinkSlot for InterruptHandlerSlot<H, L> {
         type Value = extern "C" fn();
-        const NAME: oer_portable_memory::SlotName = oer_portable_memory::SlotName(&[
-            oer_portable_memory::NamePart::Text("__oer_interrupt_h"),
-            oer_portable_memory::NamePart::Decimal(H),
-            oer_portable_memory::NamePart::Text("_l"),
-            oer_portable_memory::NamePart::Decimal(L),
+        const NAME: crate::SlotName = crate::SlotName(&[
+            crate::NamePart::Text("__oer_interrupt_h"),
+            crate::NamePart::Decimal(H),
+            crate::NamePart::Text("_l"),
+            crate::NamePart::Decimal(L),
         ]);
-        const KIND: oer_portable_memory::SlotKind = oer_portable_memory::SlotKind::Function;
+        const KIND: crate::SlotKind = crate::SlotKind::Function;
     }
     pub enum ExemptionSlot<const H: u8, const L: u8, const N: usize> {}
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing exemption ABI"
     )]
     // SAFETY: each reason symbol is immutable bytes for its hart/line, of
     // exactly N bytes. Its export checks the complete name and array type.
-    unsafe impl<const H: u8, const L: u8, const N: usize> oer_portable_memory::LinkSlot
-        for ExemptionSlot<H, L, N>
-    {
+    unsafe impl<const H: u8, const L: u8, const N: usize> crate::LinkSlot for ExemptionSlot<H, L, N> {
         type Value = [u8; N];
-        const NAME: oer_portable_memory::SlotName = oer_portable_memory::SlotName(&[
-            oer_portable_memory::NamePart::Text("__OER_INTERRUPT_EXEMPT___oer_interrupt_h"),
-            oer_portable_memory::NamePart::Decimal(H),
-            oer_portable_memory::NamePart::Text("_l"),
-            oer_portable_memory::NamePart::Decimal(L),
+        const NAME: crate::SlotName = crate::SlotName(&[
+            crate::NamePart::Text("__OER_INTERRUPT_EXEMPT___oer_interrupt_h"),
+            crate::NamePart::Decimal(H),
+            crate::NamePart::Text("_l"),
+            crate::NamePart::Decimal(L),
         ]);
-        const KIND: oer_portable_memory::SlotKind = oer_portable_memory::SlotKind::Static;
+        const KIND: crate::SlotKind = crate::SlotKind::Static;
     }
 
     /// One entry as the table's rules and its image layout see it.
@@ -812,20 +1145,75 @@ pub mod __private {
         pub binding: Binding,
     }
 
-    /// The bindings `entries` lay out: one per source of a present entry,
-    /// one for an entry a `cfg` leaves out.
+    /// Whether `entry` is a level task's: the task table's, not the
+    /// source table's.
+    const fn task(entry: &Declared) -> bool {
+        matches!(entry.binding.class, Class::LevelTask)
+    }
+
+    /// The bindings `entries` lay out in the source table: one per source
+    /// of a present entry, one for an entry a `cfg` leaves out, none for a
+    /// level task.
     pub const fn count(entries: &[Declared]) -> usize {
         let mut count = 0usize;
         let mut rest = entries;
         while let [entry, tail @ ..] = rest {
             rest = tail;
-            count = count.saturating_add(if entry.present {
+            count = count.saturating_add(if task(entry) {
+                0
+            } else if entry.present {
                 entry.sources.len()
             } else {
                 1
             });
         }
         count
+    }
+
+    /// The level tasks of `entries`, present or left out: one element of
+    /// the task table each.
+    pub const fn task_count(entries: &[Declared]) -> usize {
+        let mut count = 0usize;
+        let mut rest = entries;
+        while let [entry, tail @ ..] = rest {
+            rest = tail;
+            if task(entry) {
+                count = count.saturating_add(1);
+            }
+        }
+        count
+    }
+
+    /// The task table of `entries`, in their order: [`task_count`] of
+    /// them, each with its entry's line, level, hart and handler (`None`
+    /// for a task a `cfg` leaves out).
+    pub const fn task_bindings<const N: usize>(entries: &[Declared]) -> [crate::TaskBinding; N] {
+        const VACANT_TASK: crate::TaskBinding = crate::TaskBinding {
+            line: 0,
+            level: 0,
+            hart: 0,
+            handler: None,
+        };
+        let mut out = [VACANT_TASK; N];
+        let mut slots: &mut [crate::TaskBinding] = &mut out;
+        let mut rest = entries;
+        while let [entry, tail @ ..] = rest {
+            rest = tail;
+            if !task(entry) {
+                continue;
+            }
+            let [slot, others @ ..] = slots else {
+                return out;
+            };
+            *slot = crate::TaskBinding {
+                line: entry.binding.line,
+                level: entry.binding.level,
+                hart: entry.binding.hart,
+                handler: entry.binding.handler,
+            };
+            slots = others;
+        }
+        out
     }
 
     /// No binding: the filler of a slot `bindings` writes over.
@@ -846,6 +1234,9 @@ pub mod __private {
         let mut rest = entries;
         while let [entry, tail @ ..] = rest {
             rest = tail;
+            if task(entry) {
+                continue;
+            }
             let absent: &[u16] = &[0];
             let mut sources = if entry.present { entry.sources } else { absent };
             while let [source, more @ ..] = sources {
@@ -867,18 +1258,25 @@ pub mod __private {
         out
     }
 
-    /// The rules of a table, at compile time: declared context levels and
+    /// The rules of a table, or the first it breaks, at compile time: declared context levels and
     /// present entries' lines and harts in range, one entry per line and hart and per source,
     /// one `Executor` per level and hart, no `Hardware` or waker exemption
-    /// on its level, every level exemption on it.
-    pub const fn check(lines: Lines, contexts: &[u8], entries: &[Declared]) {
+    /// on its level, every level exemption on it; and the level tasks'
+    /// rules ([`check_tasks`]).
+    pub const fn check(
+        lines: Lines,
+        contexts: &[u8],
+        entries: &[Declared],
+    ) -> Result<(), &'static str> {
         let mut levels = contexts;
         while let [level, tail @ ..] = levels {
             levels = tail;
-            assert!(
-                *level >= 1 && *level <= lines.levels,
-                "a context's level is no level a line can hold"
-            );
+            if *level < 1 || *level > lines.levels {
+                return Err("a context's level is no level a line can hold");
+            }
+        }
+        if let Err(why) = check_tasks(entries) {
+            return Err(why);
         }
         let mut rest = entries;
         let mut position = 0;
@@ -888,14 +1286,12 @@ pub mod __private {
             if !entry.present {
                 continue;
             }
-            assert!(
-                entry.binding.line >= lines.first && entry.binding.line < lines.count,
-                "an entry's line is no line a peripheral source can be routed to"
-            );
-            assert!(
-                entry.binding.hart < lines.harts,
-                "an entry's hart is no hart of the image"
-            );
+            if entry.binding.line < lines.first || entry.binding.line >= lines.count {
+                return Err("an entry's line is no line a peripheral source can be routed to");
+            }
+            if entry.binding.hart >= lines.harts {
+                return Err("an entry's hart is no hart of the image");
+            }
             let mut executors = 0;
             let mut others = entries;
             let mut other_position = 0;
@@ -906,26 +1302,27 @@ pub mod __private {
                 if !other.present {
                     continue;
                 }
-                if !same {
-                    assert!(
-                        !(other.binding.line == entry.binding.line
-                            && other.binding.hart == entry.binding.hart),
-                        "two entries share a line and hart"
-                    );
+                if !same
+                    && other.binding.line == entry.binding.line
+                    && other.binding.hart == entry.binding.hart
+                {
+                    return Err("two entries share a line and hart");
                 }
-                assert!(
-                    !twice(entry.sources, other.sources, same),
-                    "two entries, or one part, list a source twice"
-                );
+                if twice(entry.sources, other.sources, same) {
+                    return Err("two entries, or one part, list a source twice");
+                }
                 if other_position > position
                     && other.binding.level == entry.binding.level
                     && other.binding.hart == entry.binding.hart
                 {
                     match lines.tie_break {
-                        crate::TieBreak::HighestLine => assert!(
-                            entry.binding.line < other.binding.line,
-                            "declared low-to-high priority contradicts the chip's line tie-break"
-                        ),
+                        crate::TieBreak::HighestLine => {
+                            if entry.binding.line >= other.binding.line {
+                                return Err(
+                                    "declared low-to-high priority contradicts the chip's line tie-break",
+                                );
+                            }
+                        }
                     }
                 }
                 if other.binding.level == entry.binding.level
@@ -936,20 +1333,78 @@ pub mod __private {
                 }
             }
             match entry.binding.class {
-                Class::Executor => assert!(
-                    executors == 1,
-                    "two Executor entries share a level and hart"
-                ),
-                Class::Hardware | Class::ExemptWakerCall => assert!(
-                    executors == 0,
-                    "a Hardware entry shares the level of its hart's Executor"
-                ),
-                Class::ExemptExecutorLevel => assert!(
-                    executors == 1,
-                    "an Exempt(ExecutorLevel) entry is not on the level of its hart's Executor"
-                ),
+                Class::Executor => {
+                    if executors != 1 {
+                        return Err("two Executor entries share a level and hart");
+                    }
+                }
+                Class::Hardware | Class::ExemptWakerCall => {
+                    if executors != 0 {
+                        return Err("a Hardware entry shares the level of its hart's Executor");
+                    }
+                }
+                // An executor on a task's level: `check_tasks` refuses it.
+                Class::LevelTask => {}
+                Class::ExemptExecutorLevel => {
+                    if executors != 1 {
+                        return Err(
+                            "an Exempt(ExecutorLevel) entry is not on the level of its hart's Executor",
+                        );
+                    }
+                }
             }
         }
+        Ok(())
+    }
+
+    /// The rules of the level tasks, or the first one breaks, at compile
+    /// time: a present `LevelTask` entry's part lists no source and every
+    /// other entry's lists at least one; one task a level and hart; and the
+    /// level of a task on its hart holds no entry of another class (an
+    /// executor never, and no source either), since a level between the
+    /// handlers and the application runs its one task and nothing else.
+    pub const fn check_tasks(entries: &[Declared]) -> Result<(), &'static str> {
+        let mut rest = entries;
+        let mut position = 0;
+        while let [entry, tail @ ..] = rest {
+            rest = tail;
+            position += 1;
+            if !entry.present {
+                continue;
+            }
+            if !task(entry) {
+                if entry.sources.is_empty() {
+                    return Err("an entry's part lists no source: only a LevelTask's has none");
+                }
+                continue;
+            }
+            if !entry.sources.is_empty() {
+                return Err(
+                    "a LevelTask entry's part lists a source: hardware reaches a task through a handler above it",
+                );
+            }
+            let mut others = entries;
+            let mut other_position = 0;
+            while let [other, more @ ..] = others {
+                others = more;
+                other_position += 1;
+                if other_position == position
+                    || !other.present
+                    || other.binding.hart != entry.binding.hart
+                    || other.binding.level != entry.binding.level
+                {
+                    continue;
+                }
+                return Err(match other.binding.class {
+                    Class::LevelTask => "two LevelTask entries share a level and hart",
+                    Class::Executor => {
+                        "an Executor entry shares the level of its hart's level task"
+                    }
+                    _ => "an entry with a source shares the level of its hart's level task",
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The sources `lists` hold together.
@@ -1007,7 +1462,8 @@ pub mod __private {
         false
     }
 
-    /// The bytes of `text`, which holds `N`.
+    /// The bytes of `text`, which holds `N`: the table's exemption macro
+    /// takes `N` as the text's own length.
     pub const fn bytes<const N: usize>(text: &str) -> [u8; N] {
         let mut out = [0; N];
         let mut from = text.as_bytes();
@@ -1017,7 +1473,6 @@ pub mod __private {
             from = from_tail;
             to = to_tail;
         }
-        assert!(from.is_empty(), "the reason holds its length");
         out
     }
 
@@ -1065,11 +1520,29 @@ macro_rules! __fake_parts {
         impl $crate::InterruptSources for PairIrq {
             const SOURCES: &'static [u16] = &[4, 7];
         }
+        /// A part whose handler cell a test occupies before its binding,
+        /// source 2; it counts the calls of its handler.
+        #[derive(Default)]
+        pub struct OccupiedIrq {
+            pub handled: u32,
+        }
+        impl $crate::InterruptSource for OccupiedIrq {
+            const SOURCE: u16 = 2;
+        }
         /// A part every build leaves out, source 6.
         #[allow(dead_code, reason = "no build binds the absent part")]
         pub struct AbsentIrq;
         impl $crate::InterruptSource for AbsentIrq {
             const SOURCE: u16 = 6;
+        }
+        /// A level task's part: no source; it counts the runs of its
+        /// handler.
+        #[derive(Default)]
+        pub struct KeeperPart {
+            pub handled: u32,
+        }
+        impl $crate::InterruptSources for KeeperPart {
+            const SOURCES: &'static [u16] = &[];
         }
         /// The handler type of a fake executor's entry: a round that does
         /// nothing, for any part.
@@ -1104,18 +1577,106 @@ macro_rules! __fake_controller {
             Silence {
                 source: u16,
             },
-            Line {
+            Bind {
                 line: u8,
-                state: $crate::__private::clic::LineState,
+                control: $crate::__private::clic::Control,
             },
+            BindTask {
+                line: u8,
+                control: $crate::__private::clic::Control,
+            },
+            Disable {
+                line: u8,
+            },
+            /// A task line bound and left disabled.
+            BindTaskLine {
+                line: u8,
+                control: $crate::__private::clic::Control,
+            },
+        }
+
+        /// One store of a fake task line's pend or control.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum TaskWrite {
+            Enable,
+            Disable,
+            Clear,
+            Pend,
+        }
+
+        /// The fake log of every task line's stores.
+        pub type TaskLog = ::std::sync::Arc<::std::sync::Mutex<::std::vec::Vec<(u8, TaskWrite)>>>;
+
+        fn store(log: &TaskLog, line: u8, write: TaskWrite) {
+            if let Ok(mut log) = log.lock() {
+                log.push((line, write));
+            }
+        }
+
+        /// The fake pend of one task line: each store logged with its line.
+        #[derive(Clone)]
+        pub struct FakeTaskPend {
+            pub line: u8,
+            pub log: TaskLog,
+        }
+
+        impl<const H: u8> $crate::TaskLinePend<H> for FakeTaskPend {
+            fn pend(&self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Pend);
+            }
+        }
+
+        /// The fake control of one task line.
+        pub struct FakeTaskControl {
+            pub line: u8,
+            pub log: TaskLog,
+        }
+
+        impl<const H: u8> $crate::TaskLineControl<H> for FakeTaskControl {
+            fn enable(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Enable);
+            }
+            fn disable(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Disable);
+            }
+            fn clear(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Clear);
+            }
+        }
+
+        /// A fake line: what it was written, or a word a test puts there as
+        /// a boot or a fault might leave it.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum FakeLine {
+            Disabled,
+            Bound($crate::__private::clic::Control),
+            /// A level task's line.
+            Task($crate::__private::clic::Control),
+            /// Enabled, with an attribute or control no binding writes.
+            Foreign(u32),
+        }
+
+        impl FakeLine {
+            /// The fake's own word for a record: a written line as the
+            /// expectation it holds records, a foreign one as put there.
+            fn word(self) -> u32 {
+                match self {
+                    Self::Disabled => 0,
+                    Self::Bound(control) => $crate::LineExpectation::Bound(control).record(),
+                    Self::Task(control) => $crate::LineExpectation::Task(control).record(),
+                    Self::Foreign(word) => word,
+                }
+            }
         }
 
         /// Eight sources, 48 lines, three level bits; the writes it took.
         pub struct FakeController {
             pub hart: u8,
             pub routes: [Option<u8>; 8],
-            pub lines: [$crate::__private::clic::LineState; 48],
+            pub lines: [FakeLine; 48],
             pub writes: ::std::vec::Vec<Write>,
+            /// The stores of every task line's pend and control.
+            pub task_log: TaskLog,
         }
 
         impl FakeController {
@@ -1125,17 +1686,49 @@ macro_rules! __fake_controller {
                 Self {
                     hart,
                     routes: [Some(20); 8],
-                    lines: [$crate::__private::clic::LineState::vectored(
-                        $crate::__private::clic::Control::level::<1, 3>(),
-                    ); 48],
+                    lines: [FakeLine::Bound($crate::__private::clic::Control::level::<1, 3>()); 48],
                     writes: ::std::vec::Vec::new(),
+                    task_log: ::std::sync::Arc::default(),
                 }
             }
         }
 
+        impl<const H: u8> $crate::TaskController<H> for FakeController {
+            type TaskPend = FakeTaskPend;
+            type TaskControl = FakeTaskControl;
+            fn bind_task_line(
+                &mut self,
+                line: u8,
+                control: $crate::__private::clic::Control,
+            ) -> (FakeTaskPend, FakeTaskControl) {
+                self.lines[usize::from(line)] = FakeLine::Disabled;
+                self.writes.push(Write::BindTaskLine { line, control });
+                (
+                    FakeTaskPend {
+                        line,
+                        log: ::std::sync::Arc::clone(&self.task_log),
+                    },
+                    FakeTaskControl {
+                        line,
+                        log: ::std::sync::Arc::clone(&self.task_log),
+                    },
+                )
+            }
+        }
+
         impl $crate::Controller for FakeController {
-            const SOURCES: u16 = 8;
-            const LINES: u8 = 48;
+            type Source = u16;
+            type Line = u8;
+            const SOURCES: &'static [u16] = &[0, 1, 2, 3, 4, 5, 6, 7];
+            const LINES: &'static [u8] = &{
+                let mut lines = [0u8; 48];
+                let mut line = 0;
+                while line < 48 {
+                    lines[line] = line as u8;
+                    line += 1;
+                }
+                lines
+            };
             const LEVEL_BITS: $crate::__private::clic::LevelBits =
                 $crate::__private::clic::LevelBits::constant::<3>();
             fn hart(&self) -> u8 {
@@ -1144,43 +1737,92 @@ macro_rules! __fake_controller {
             fn verify_configuration(&self) -> Result<(), $crate::Error> {
                 Ok(())
             }
-            fn route(&mut self, source: u16, line: u8) -> Result<(), $crate::Error> {
-                if line >= Self::LINES {
-                    return Err($crate::Error::NoSuchLine { line });
-                }
-                *self
-                    .routes
-                    .get_mut(usize::from(source))
-                    .ok_or($crate::Error::NoSuchSource { source })? = Some(line);
+            fn route(&mut self, source: u16, line: u8) {
+                self.routes[usize::from(source)] = Some(line);
                 self.writes.push(Write::Route { source, line });
-                Ok(())
             }
-            fn silence(&mut self, source: u16) -> Result<(), $crate::Error> {
-                *self
-                    .routes
-                    .get_mut(usize::from(source))
-                    .ok_or($crate::Error::NoSuchSource { source })? = None;
+            fn silence(&mut self, source: u16) {
+                self.routes[usize::from(source)] = None;
                 self.writes.push(Write::Silence { source });
-                Ok(())
             }
             fn routed(&self, source: u16) -> Option<u8> {
                 self.routes[usize::from(source)]
             }
-            fn set_line(
-                &mut self,
+            fn bind(&mut self, line: u8, control: $crate::__private::clic::Control) {
+                self.lines[usize::from(line)] = FakeLine::Bound(control);
+                self.writes.push(Write::Bind { line, control });
+            }
+            fn bind_task(&mut self, line: u8, control: $crate::__private::clic::Control) {
+                self.lines[usize::from(line)] = FakeLine::Task(control);
+                self.writes.push(Write::BindTask { line, control });
+            }
+            fn disable(&mut self, line: u8) {
+                self.lines[usize::from(line)] = FakeLine::Disabled;
+                self.writes.push(Write::Disable { line });
+            }
+            fn check(
+                &self,
                 line: u8,
-                state: $crate::__private::clic::LineState,
-            ) -> Result<(), $crate::Error> {
-                *self
-                    .lines
-                    .get_mut(usize::from(line))
-                    .ok_or($crate::Error::NoSuchLine { line })? = state;
-                self.writes.push(Write::Line { line, state });
-                Ok(())
+                expected: $crate::LineExpectation,
+            ) -> Result<(), $crate::LineObservation> {
+                let held = self.lines[usize::from(line)];
+                let holds = match expected {
+                    $crate::LineExpectation::Disabled => held == FakeLine::Disabled,
+                    $crate::LineExpectation::Bound(control) => held == FakeLine::Bound(control),
+                    $crate::LineExpectation::Task(control) => held == FakeLine::Task(control),
+                };
+                if holds {
+                    Ok(())
+                } else {
+                    Err($crate::LineObservation::of_word(held.word()))
+                }
             }
-            fn line(&self, line: u8) -> $crate::__private::clic::LineState {
-                self.lines[usize::from(line)]
+        }
+    };
+}
+
+/// A table of hart 0 with an interrupt-mode executor, the keeper's level
+/// task on line 34 and a hardware handler that pends the task through its
+/// witness, at the given levels; a fake handle of a line (`FakePendLine`,
+/// counting its pends in `PENDS`) and the keeper's pend (`KeeperPend`, set
+/// in `PEND`), for this crate's examples of [`Pend`].
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __fake_pend {
+    (executor $executor:literal, keeper $keeper:literal, handler $handler:literal, line $line:literal) => {
+        $crate::__fake_parts!();
+        $crate::__fake_controller!();
+        /// The fake handle of the keeper's line.
+        pub struct FakePendLine;
+        /// The pends of the fake line.
+        pub static PENDS: ::core::sync::atomic::AtomicU32 = ::core::sync::atomic::AtomicU32::new(0);
+        impl $crate::PendLine<0> for FakePendLine {
+            const LINE: u8 = $line;
+            fn pend(&self, _hart: &oer_portable_riscv::OnHart<0>) {
+                // ORDERING: Relaxed: a test's count of pends, read after the
+                // calls on the same thread; it publishes nothing.
+                PENDS.fetch_add(1, ::core::sync::atomic::Ordering::Relaxed);
             }
+        }
+        /// The keeper's pend: by the timer's handler and the radio
+        /// executor's tasks.
+        pub type KeeperPend = $crate::Pend<KeeperToken, TimerToken, RadioToken, FakePendLine, 0>;
+        /// The keeper's pend, once set.
+        pub static PEND: ::std::sync::OnceLock<KeeperPend> = ::std::sync::OnceLock::new();
+        pub fn on_keeper(_: &mut KeeperPart) {}
+        /// The timer's handler: it pends the keeper through its witness.
+        pub fn on_timer(_: &mut TimerIrq, here: $crate::Here<'_, TimerToken>) {
+            if let Some(pend) = PEND.get() {
+                pend.from_handler(&here);
+            }
+        }
+        $crate::interrupt_table! {
+            lines: FAKE_LINES,
+            handler_attributes: [];
+            contexts { radio_executor: $executor; keeper: $keeper; radio: $handler; }
+            radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+            timer: TimerToken = TimerIrq => on_timer, with here, line 21, context radio, hart 0, Hardware;
+            keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
         }
     };
 }
@@ -1199,29 +1841,46 @@ macro_rules! __fake_table {
         pub fn on_timer(part: &mut TimerIrq) {
             part.handled += 1;
         }
-        /// The handler of the radio's entry.
-        pub fn on_radio(_: &mut RadioIrq) {}
         /// The handler of the pair's entry: one more call on its part.
         pub fn on_pair(part: &mut PairIrq) {
+            part.handled += 1;
+        }
+        /// The handler of the occupied entry: one more call on its part.
+        pub fn on_occupied(part: &mut OccupiedIrq) {
+            part.handled += 1;
+        }
+        /// The handler of the keeper's level task: one more run on its
+        /// part.
+        pub fn on_keeper(part: &mut KeeperPart) {
             part.handled += 1;
         }
 
         $crate::interrupt_table! {
             lines: FAKE_LINES,
             handler_attributes: [];
-            contexts { app_wake: 1; radio_executor: 2; }
+            contexts { app_wake: 1; radio_executor: 2; keeper: 3; }
             timer: TimerToken = TimerIrq => on_timer, line 16, context app_wake, hart 0, Hardware;
             radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 1, Executor;
             pair: PairToken = PairIrq => on_pair, line 18, context app_wake, hart 0, Hardware;
+            /// An entry whose handler cell a test occupies before its
+            /// binding.
+            occupied: OccupiedToken = OccupiedIrq => on_occupied, line 19, context app_wake, hart 0, Hardware;
+            /// A level task on hart 0, between the radio's executor and the
+            /// handlers above it.
+            keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
             #[cfg(any())]
             /// Left out of every build; on its own it would break the line
             /// rule, which only the build's entries obey.
             absent: AbsentToken = AbsentIrq => on_absent, line 16, context app_wake, hart 0, Hardware;
+            #[cfg(any())]
+            /// Left out of every build; on its own it would break the
+            /// one-task-a-level rule.
+            absent_task: AbsentTaskToken = KeeperPart => on_absent_task, line 35, context keeper, hart 0, LevelTask;
         }
 
         /// A router of hart `H` over a fresh fake controller and the table.
-        pub fn fake_router<const H: u8>() -> $crate::Router<FakeController, H> {
-            $crate::Router::install(FakeController::new(H), INTERRUPT_TABLE)
+        pub fn fake_router<const H: u8>() -> $crate::Router<FakeController, H, InterruptTable> {
+            $crate::Router::install(FakeController::new(H), InterruptTable)
                 .expect("a fresh fake installs")
         }
     };
@@ -1231,4 +1890,8 @@ macro_rules! __fake_table {
 extern crate std;
 
 #[cfg(test)]
+#[allow(
+    unsafe_code,
+    reason = "the table's own link macros expand in its tests: their exported symbols"
+)]
 mod tests;

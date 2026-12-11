@@ -1,27 +1,38 @@
-use oer_portable_riscv::clic::{Control, LineState, Trigger};
+use oer_chips_family_platform_interrupt_table::{LineExpectation, LineObservation};
+use oer_portable_riscv::clic::Control;
 use std::vec;
 use std::vec::Vec;
 
+use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
-    clic::{self, Clic, ClicObserver},
+    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore0Observer},
 };
-use oer_chips_family_platform_interrupt_table::{Binding, Class, Controller, Error, Router, Table};
-use oer_portable_mmio::{Bits, Host, Index, InterruptSource};
+use oer_chips_family_platform_interrupt_table::{Controller, Error, NoBindings, Router};
+use oer_portable_bounded::Index;
+use oer_portable_mmio::{Host, InterruptSource};
+
+use oer_portable_riscv::OnHart;
 
 use super::{
-    ForeignHart, InterruptController, InterruptGrant, InterruptView, LineObservation, Observer,
+    Hart0Routes, Hart1Routes, InterruptController, InterruptGrant, InterruptView, Observer,
     facts::{self, LEVEL_BITS, LINES},
 };
 
 /// Hart 0's controller over host memory.
-type Ours<'a> = InterruptController<InterruptCore0<Host<'a>>, Host<'a>>;
+type Ours<'a> = InterruptController<Hart0Routes<Host<'a>>, 0, Host<'a>, super::HostLines<'a, 0>>;
 
-/// Host memory of hart 0's bank and of the CLIC.
+/// Host memory of hart 0's bank, of the CLIC and of the controller's
+/// pending and enable bytes: a host block borrows its memory alone, so the
+/// pending and enable bytes the controller stores lie apart from the CLIC
+/// the router reads. [`Memory::settle`] carries the stored enable bytes into
+/// the CLIC, as the hardware's one byte has them.
 struct Memory {
     matrix: Vec<u32>,
     clic: Vec<u32>,
+    pending: Vec<u32>,
+    enables: Vec<u32>,
 }
 
 impl Memory {
@@ -30,21 +41,84 @@ impl Memory {
         Self {
             matrix: vec![word; instances::interrupt_core0::SIZE / 4],
             clic: vec![word; instances::clic::SIZE / 4],
+            pending: vec![word; instances::clic::SIZE / 4],
+            enables: vec![word; instances::clic::SIZE / 4],
         }
     }
 
     fn controller(&mut self) -> Ours<'_> {
         InterruptGrant::new(
-            interrupt_core::interrupt_core0_host(&mut self.matrix)
-                .expect("the memory holds the bank")
-                .0,
+            Hart0Routes::new(
+                interrupt_core::interrupt_core0_host(&mut self.matrix)
+                    .expect("the memory holds the bank")
+                    .0,
+            ),
             clic::clic_host(&mut self.clic)
                 .expect("the memory holds the CLIC")
                 .0,
             None,
+            super::HostLines::host(&mut self.pending, &mut self.enables)
+                .expect("the memory holds the pending and enable bytes"),
         )
-        .into_controller_on(0)
-        .expect("hart 0 builds its own controller")
+        .into_controller_with(OnHart::host())
+    }
+
+    /// The enable bytes the controller stored, carried into the CLIC the
+    /// router reads: on the chip the two are one byte.
+    fn settle(&mut self) {
+        let first = clic::ie::OFFSET / 4;
+        for word in first..first + usize::from(LINES.count) {
+            self.clic[word] = (self.clic[word] & !0x0000_ff00) | (self.enables[word] & 0x0000_ff00);
+        }
+    }
+
+    /// Whether line `number`'s enable byte the controller stores reads
+    /// set.
+    fn stored_enabled(&mut self, number: u8) -> bool {
+        clic::clic_host(&mut self.enables)
+            .expect("the memory holds the enable bytes")
+            .0
+            .read_ie(line(number))
+            .ie()
+    }
+
+    /// Enable or disable line `number` as another writer leaves it, in the
+    /// CLIC the router reads and in the enable bytes the controller stores.
+    fn set_enabled(&mut self, number: u8, enabled: bool) {
+        for words in [&mut self.clic, &mut self.enables] {
+            let bytes =
+                ClicEnables::<0, _>::host(words).expect("the memory holds the enable bytes");
+            if enabled {
+                bytes.enable_line(line(number), &OnHart::host());
+            } else {
+                bytes.disable_line(line(number), &OnHart::host());
+            }
+        }
+    }
+
+    /// Whether line `number`'s pending byte the controller stores reads
+    /// set.
+    fn stored_pending(&mut self, number: u8) -> bool {
+        clic::clic_host(&mut self.pending)
+            .expect("the memory holds the pending bytes")
+            .0
+            .read_ip(line(number))
+            .ip()
+    }
+
+    /// Set or clear line `number`'s pending byte as the hardware or another
+    /// context leaves it, in the CLIC the router reads and in the pending
+    /// bytes the controller stores.
+    fn set_pending(&mut self, number: u8, pending: bool) {
+        for words in [&mut self.clic, &mut self.pending] {
+            let bytes =
+                ClicPending::<0, _>::host(words).expect("the memory holds the pending bytes");
+            if pending {
+                bytes.pend_line(line(number), &OnHart::host());
+            } else {
+                bytes.clear_line(line(number), &OnHart::host());
+            }
+        }
     }
 
     fn matrix(&mut self) -> InterruptCore0<Host<'_>> {
@@ -156,7 +230,7 @@ fn controller_geometry_mismatches_refuse_installation_before_route_or_line_write
         let matrix_before = memory.matrix.clone();
         let clic_before = memory.clic.clone();
         assert_eq!(
-            Router::<_, 0>::install(memory.controller(), &[]).err(),
+            Router::<_, 0, _>::install(memory.controller(), NoBindings).err(),
             Some(error)
         );
         assert_eq!(memory.matrix, matrix_before, "no route writes on mismatch");
@@ -171,10 +245,16 @@ fn verification_rechecks_mnlbits_after_installation() {
         .expect("matrix")
         .0;
     let (clic, mut config) = clic::clic_host(&mut memory.clic).expect("CLIC");
-    let controller = InterruptGrant::new(matrix, clic, None)
-        .into_controller_on(0)
-        .expect("hart 0 builds its own controller");
-    let router = Router::<_, 0>::install(controller, &[]).expect("matching geometry installs");
+    let controller = InterruptGrant::new(
+        Hart0Routes::new(matrix),
+        clic,
+        None,
+        super::HostLines::<0>::host(&mut memory.pending, &mut memory.enables)
+            .expect("pending and enable bytes"),
+    )
+    .into_controller_with(OnHart::host());
+    let router =
+        Router::<_, 0, _>::install(controller, NoBindings).expect("matching geometry installs");
     assert_eq!(router.verify(), Ok(()));
     config.modify_int_config(|config| {
         config.set_mnlbits(Bits::constant::<0>());
@@ -192,8 +272,36 @@ fn source(number: u16) -> Index<{ interrupt_core::route::COUNT }> {
     Index::new(usize::from(number)).expect("a source of the bank")
 }
 
-fn line(number: u8) -> Index<{ clic::ctrl::COUNT }> {
+fn line(number: u8) -> Index<{ clic::ip::COUNT }> {
     Index::new(usize::from(number)).expect("a line of the CLIC")
+}
+
+/// Write each of a line's four byte registers through the PAC's own
+/// accessors, as another writer would leave them.
+fn set_line(
+    memory: &mut Memory,
+    number: u8,
+    (pending, enabled, vectored, trigger, control): (bool, bool, bool, clic::attr::Trig, u8),
+) {
+    memory.set_pending(number, pending);
+    memory.set_enabled(number, enabled);
+    let mut clic = memory.clic();
+    clic.modify_attr(line(number), |byte| {
+        byte.set_shv(vectored).set_trig(trigger);
+    });
+    clic.modify_ctl(line(number), |byte| {
+        byte.set_ctl(control);
+    });
+}
+
+/// The controller's own source `number`.
+fn bank_source(number: u16) -> super::Source {
+    Ours::SOURCES[usize::from(number)]
+}
+
+/// The controller's own line `number`.
+fn clic_line(number: u8) -> super::Line {
+    Ours::LINES[usize::from(number)]
 }
 
 #[test]
@@ -211,22 +319,20 @@ fn splitting_the_partition_sets_three_level_bits_and_keeps_the_other_configurati
 fn the_fatal_view_reads_exactly_the_routes_and_lines_the_words_hold() {
     let mut memory = Memory::filled(0);
     let mut controller = memory.controller();
-    controller.route(12, 20).expect("source 12 and line 20");
-    controller
-        .set_line(
-            20,
-            LineState {
-                enabled: true,
-                vectored: true,
-                trigger: Trigger::PositiveEdge,
-                control: Control::level::<3, LEVEL_BITS>(),
-            },
-        )
-        .expect("line 20");
+    controller.route(bank_source(12), clic_line(20));
     drop(controller);
-    memory.clic().modify_ctrl(line(20), |word| {
-        word.set_ip(true);
-    });
+    // An edge-triggered line no binding writes, pending.
+    set_line(
+        &mut memory,
+        20,
+        (
+            true,
+            true,
+            true,
+            clic::attr::Trig::PositiveEdge,
+            Control::level::<3, LEVEL_BITS>().bits(),
+        ),
+    );
     let matrix_before = memory.matrix.clone();
     let clic_before = memory.clic.clone();
     {
@@ -237,25 +343,11 @@ fn the_fatal_view_reads_exactly_the_routes_and_lines_the_words_hold() {
         assert_eq!(view.routed(12), Some(20));
         assert_eq!(view.routed(11), None, "a silent source");
         assert_eq!(view.routed(u16::MAX), None, "no source of the bank");
-        assert_eq!(
-            view.line(20),
-            Some(LineObservation {
-                pending: true,
-                state: LineState {
-                    enabled: true,
-                    vectored: true,
-                    trigger: Trigger::PositiveEdge,
-                    control: Control::level::<3, LEVEL_BITS>(),
-                },
-            })
-        );
-        assert_eq!(
-            view.line(21),
-            Some(LineObservation {
-                pending: false,
-                state: LineState::DISABLED,
-            })
-        );
+        // The line's four bytes in their order: pending 1, enabled 1,
+        // attributes 0x03 (vectored, positive edge; the mode as the zeroed
+        // memory holds it), level byte 0x5f.
+        assert_eq!(view.line(20), Some(0x5f03_0101));
+        assert_eq!(view.line(21), Some(0));
         assert_eq!(view.line(u8::MAX), None, "no line of the CLIC");
     }
     assert!(
@@ -273,14 +365,12 @@ fn a_route_writes_its_source_s_line_alone_and_keeps_the_rest_of_its_word() {
     });
     let before = memory.matrix.clone();
     let mut controller = memory.controller();
-    let neighbour = controller.routed(11);
-    let routed_before = controller.routed(12);
-    controller
-        .route(12, 20)
-        .expect("source 12 and line 20 are the controller's");
-    assert_eq!(controller.routed(12), Some(20));
+    let neighbour = controller.routed(bank_source(11));
+    let routed_before = controller.routed(bank_source(12));
+    controller.route(bank_source(12), clic_line(20));
+    assert_eq!(controller.routed(bank_source(12)), Some(20));
     assert_eq!(
-        controller.routed(11),
+        controller.routed(bank_source(11)),
         neighbour,
         "the next source is untouched"
     );
@@ -291,12 +381,10 @@ fn a_route_writes_its_source_s_line_alone_and_keeps_the_rest_of_its_word() {
         "the route keeps its source's PASS_LEVEL"
     );
     let mut controller = memory.controller();
-    controller
-        .route(
-            12,
-            routed_before.expect("the filled word routes the source"),
-        )
-        .expect("the filled word's line is a line of the CLIC");
+    controller.route(
+        bank_source(12),
+        clic_line(routed_before.expect("the filled word routes the source")),
+    );
     drop(controller);
     assert!(
         memory.matrix == before,
@@ -305,35 +393,11 @@ fn a_route_writes_its_source_s_line_alone_and_keeps_the_rest_of_its_word() {
 }
 
 #[test]
-fn a_silenced_source_is_routed_nowhere_and_an_index_past_the_bank_is_refused() {
+fn a_silenced_source_is_routed_nowhere_and_writes_its_word_alone() {
     let mut memory = Memory::filled(u32::MAX);
     let mut controller = memory.controller();
-    controller.silence(5).expect("source 5 is the bank's");
-    assert_eq!(controller.routed(5), None);
-    assert_eq!(
-        controller.route(Ours::SOURCES, 20),
-        Err(Error::NoSuchSource {
-            source: Ours::SOURCES
-        })
-    );
-    assert_eq!(
-        controller.silence(Ours::SOURCES),
-        Err(Error::NoSuchSource {
-            source: Ours::SOURCES
-        })
-    );
-    assert_eq!(controller.routed(Ours::SOURCES), None);
-    // MAP holds 63, the CLIC has 48 lines: line 48 is refused, not written.
-    assert_eq!(Ours::LINES, 48);
-    assert_eq!(
-        controller.route(12, 48),
-        Err(Error::NoSuchLine { line: 48 })
-    );
-    assert_eq!(
-        controller.set_line(Ours::LINES, LineState::DISABLED),
-        Err(Error::NoSuchLine { line: Ours::LINES })
-    );
-    assert_eq!(controller.line(Ours::LINES), LineState::DISABLED);
+    controller.silence(bank_source(5));
+    assert_eq!(controller.routed(bank_source(5)), None);
     drop(controller);
     let changed = memory
         .matrix
@@ -348,70 +412,88 @@ fn a_silenced_source_is_routed_nowhere_and_an_index_past_the_bank_is_refused() {
 }
 
 #[test]
-fn a_line_reads_back_as_written_and_keeps_its_pending_bit_and_mode() {
+fn a_bound_and_a_disabled_line_check_as_written_and_keep_their_pending_byte_and_mode() {
     let mut memory = Memory::filled(u32::MAX);
     let mut controller = memory.controller();
-    for trigger in [
-        Trigger::PositiveLevel,
-        Trigger::PositiveEdge,
-        Trigger::NegativeLevel,
-        Trigger::NegativeEdge,
-    ] {
-        let state = LineState {
-            enabled: false,
-            vectored: true,
-            trigger,
-            control: Control::from_bits(0x5f),
-        };
-        controller
-            .set_line(30, state)
-            .expect("line 30 is the CLIC's");
-        assert_eq!(controller.line(30), state);
-    }
-    let bound = LineState::vectored(Control::level::<3, LEVEL_BITS>());
-    controller
-        .set_line(30, bound)
-        .expect("line 30 is the CLIC's");
-    assert_eq!(controller.line(30), bound);
-    assert_eq!(bound.control, Control::level::<3, 3>());
-    drop(controller);
-    let word = memory.clic().read_ctrl(line(30));
-    assert!(word.ip(), "the pending bit stays");
-    assert_eq!(word.attr_mode().get(), 3, "the privilege mode stays");
-    let mut controller = memory.controller();
-    controller
-        .set_line(
-            30,
-            LineState {
-                enabled: true,
-                vectored: true,
-                trigger: Trigger::NegativeEdge,
-                control: Control::from_bits(0xff),
-            },
-        )
-        .expect("line 30 is the CLIC's");
-    drop(controller);
+    controller.bind(clic_line(30), Control::level::<3, LEVEL_BITS>());
+    let level = Control::level::<3, LEVEL_BITS>();
+    assert_eq!(
+        controller.check(clic_line(30), LineExpectation::Bound(level)),
+        Ok(())
+    );
     assert!(
-        memory.clic.iter().skip(1).all(|&word| word == u32::MAX),
-        "writing the line back restores its word"
+        controller
+            .check(clic_line(30), LineExpectation::Disabled)
+            .is_err()
+    );
+    drop(controller);
+    let clic = memory.clic();
+    let attributes = clic.read_attr(line(30));
+    assert!(clic.read_ie(line(30)).ie() && attributes.shv());
+    assert_eq!(attributes.trig(), clic::attr::Trig::PositiveLevel);
+    assert_eq!(clic.read_ctl(line(30)).ctl(), level.bits());
+    assert!(
+        clic.read_ip(line(30)).ip(),
+        "the pending byte set before the bind stays"
+    );
+    assert_eq!(attributes.mode().get(), 3, "the privilege mode stays");
+    drop(clic);
+    memory.controller().disable(clic_line(30));
+    memory.settle();
+    assert_eq!(
+        memory
+            .controller()
+            .check(clic_line(30), LineExpectation::Disabled),
+        Ok(())
+    );
+    let clic = memory.clic();
+    assert!(
+        !clic.read_ie(line(30)).ie()
+            && !clic.read_attr(line(30)).shv()
+            && clic.read_ctl(line(30)).ctl() == 0
+    );
+    assert!(clic.read_ip(line(30)).ip(), "the pending byte stays");
+    assert_eq!(
+        clic.read_attr(line(30)).mode().get(),
+        3,
+        "the privilege mode stays"
+    );
+    drop(clic);
+    assert!(
+        memory
+            .clic
+            .iter()
+            .enumerate()
+            .skip(1)
+            .all(|(index, &word)| index == clic::ip::OFFSET / 4 + 30 || word == u32::MAX),
+        "no other line's word changed"
+    );
+    // Neither the bind nor the take-down stored a pending byte.
+    assert!(
+        memory.pending.iter().all(|&word| word == u32::MAX),
+        "no pending byte stored"
     );
 }
 
 #[test]
-fn a_line_another_writer_left_edge_triggered_reads_as_such() {
+fn a_line_another_writer_left_edge_triggered_is_no_binding() {
     let mut memory = Memory::filled(0);
-    memory.clic().modify_ctrl(line(20), |word| {
-        word.set_ie(true)
-            .set_attr_shv(true)
-            .set_attr_trig(clic::ctrl::AttrTrig::PositiveEdge)
-            .set_ctl(Control::level::<3, 3>().bits());
-    });
+    set_line(
+        &mut memory,
+        20,
+        (
+            false,
+            true,
+            true,
+            clic::attr::Trig::PositiveEdge,
+            Control::level::<3, 3>().bits(),
+        ),
+    );
     let controller = memory.controller();
-    let state = controller.line(20);
-    assert_eq!(state.trigger, Trigger::PositiveEdge);
-    assert_ne!(
-        state,
-        LineState::vectored(Control::level::<3, LEVEL_BITS>()),
+    let expected = LineExpectation::Bound(Control::level::<3, LEVEL_BITS>());
+    assert_eq!(
+        controller.check(clic_line(20), expected),
+        Err(LineObservation::of_word(0x5f03_0100)),
         "the router's check sees the line differ from a binding"
     );
 }
@@ -441,97 +523,48 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
     let mut memory = configured_memory(facts::CONTROL_BITS, u16::from(LINES.count), LEVEL_BITS);
     {
         let mut controller = memory.controller();
-        for number in 0..Ours::SOURCES {
-            controller
-                .route(number, 20)
-                .expect("every source of the bank routes to line 20");
+        for &source in Ours::SOURCES {
+            controller.route(source, clic_line(20));
         }
-        for number in 0..Ours::LINES {
-            controller
-                .set_line(
-                    number,
-                    LineState::vectored(Control::level::<1, LEVEL_BITS>()),
-                )
-                .expect("every line of the CLIC takes a binding");
+        for &line in Ours::LINES {
+            controller.bind(line, Control::level::<1, LEVEL_BITS>());
         }
     }
+    memory.settle();
     {
-        let mut router = Router::<_, 0>::install(memory.controller(), INTERRUPT_TABLE)
+        let mut router = Router::<_, 0, _>::install(memory.controller(), InterruptTable)
             .expect("a host controller installs");
         let tokens = Interrupts::take().expect("the test takes the tokens once");
         let _bound = router
             .bind(tokens.wake, WakeIrq)
             .expect("the wake entry is the table's");
-        assert_eq!(router.verify(), Ok(()));
     }
-
+    // The router's own check of the lines it bound reads the CLIC: the
+    // stored enable bytes are in it once settled, and the lines are checked
+    // one by one below, as `verify` checks them.
+    memory.settle();
     let controller = memory.controller();
-    for number in 0..Ours::SOURCES {
+    for (&source, number) in Ours::SOURCES.iter().zip(0u16..) {
         let expected = (number == WakeIrq::SOURCE).then_some(20);
-        assert_eq!(controller.routed(number), expected, "source {number}");
+        assert_eq!(controller.routed(source), expected, "source {number}");
     }
-    for number in 0..Ours::LINES {
+    for (&line, number) in Ours::LINES.iter().zip(0u8..) {
         let expected = if number == 20 {
-            LineState::vectored(Control::level::<3, LEVEL_BITS>())
+            LineExpectation::Bound(Control::level::<3, LEVEL_BITS>())
         } else {
-            LineState::DISABLED
+            LineExpectation::Disabled
         };
-        assert_eq!(
-            controller.line(number).enabled,
-            expected.enabled,
-            "line {number}"
-        );
+        assert_eq!(controller.check(line, expected), Ok(()), "line {number}");
     }
-    let state = controller.line(20);
-    assert!(state.vectored && state.trigger == Trigger::PositiveLevel);
-    assert_eq!(state.control, Control::level::<3, 3>());
-}
-
-extern "C" fn no_handler() {}
-
-/// A table of one entry of hart 0, as a table of wider `Lines` than the
-/// chip's would hold it.
-fn table_of(source: u16, line: u8) -> &'static Table {
-    std::boxed::Box::leak(std::boxed::Box::new([Binding {
-        source,
-        line,
-        level: 3,
-        class: Class::Hardware,
-        hart: 0,
-        handler: Some(no_handler),
-    }]))
-}
-
-#[test]
-fn the_router_refuses_a_table_outside_the_matrix_or_the_clic_before_any_write() {
-    // A table of `Lines { count: 64, .. }`: line 60 lies outside the CLIC.
-    let sources = Ours::SOURCES;
-    for (table, error) in [
-        (
-            table_of(sources, 60),
-            Error::NoSuchSource { source: sources },
-        ),
-        (
-            table_of(sources, 20),
-            Error::NoSuchSource { source: sources },
-        ),
-        (table_of(12, 60), Error::NoSuchLine { line: 60 }),
-        (table_of(12, 48), Error::NoSuchLine { line: 48 }),
-    ] {
-        let mut memory = Memory::filled(u32::MAX);
-        assert_eq!(
-            Router::<_, 0>::install(memory.controller(), table).err(),
-            Some(error)
-        );
-        assert!(
-            memory.matrix.iter().all(|&word| word == u32::MAX),
-            "no route changed"
-        );
-        assert!(
-            memory.clic.iter().skip(1).all(|&word| word == u32::MAX),
-            "no line changed"
-        );
-    }
+    drop(controller);
+    let clic = memory.clic();
+    let attributes = clic.read_attr(line(20));
+    assert!(attributes.shv());
+    assert_eq!(attributes.trig(), clic::attr::Trig::PositiveLevel);
+    assert_eq!(
+        clic.read_ctl(line(20)).ctl(),
+        Control::level::<3, 3>().bits()
+    );
 }
 
 #[test]
@@ -567,39 +600,269 @@ fn pending_reads_select_only_the_named_harts_bank() {
 }
 
 #[test]
-fn a_grant_builds_its_controller_only_on_its_own_hart() {
-    let mut bank = vec![0; instances::interrupt_core0::SIZE / 4];
-    let mut clic_words = vec![0; instances::clic::SIZE / 4];
-    let grant = InterruptGrant::new(
-        interrupt_core::interrupt_core0_host(&mut bank)
-            .expect("hart 0's bank")
-            .0,
-        clic::clic_host(&mut clic_words).expect("CLIC").0,
-        None,
-    );
-    assert_eq!(grant.hart(), 0);
-    assert_eq!(
-        grant.into_controller_on(1).err(),
-        Some(ForeignHart {
-            actual: 1,
-            expected: 0
-        })
-    );
-}
-
-#[test]
 fn each_banks_controller_names_its_own_hart() {
     let mut memory = Memory::filled(0);
     assert_eq!(memory.controller().hart(), 0);
     let mut bank = vec![0; instances::interrupt_core1::SIZE / 4];
     let mut clic_words = vec![0; instances::clic::SIZE / 4];
+    let mut pending_words = vec![0; instances::clic::SIZE / 4];
+    let mut enable_words = vec![0; instances::clic::SIZE / 4];
     let (lines, config) = clic::clic_host(&mut clic_words).expect("CLIC");
+    // Only hart 1's proof builds hart 1's controller: another hart's does
+    // not type-check (`tests/ui/interrupt_grant_is_one_per_hart.rs`).
     let controller = InterruptGrant::new(
-        interrupt_core::InterruptCore1::host(&mut bank).expect("hart 1's bank"),
+        Hart1Routes::new(interrupt_core::InterruptCore1::host(&mut bank).expect("hart 1's bank")),
         lines,
         Some(config),
+        super::HostLines::<1>::host(&mut pending_words, &mut enable_words)
+            .expect("pending and enable bytes"),
     )
-    .into_controller_on(1)
-    .expect("hart 1 builds its own controller");
+    .into_controller_with(OnHart::<1>::host());
     assert_eq!(controller.hart(), 1);
+}
+
+#[test]
+fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
+    let level = Control::level::<3, LEVEL_BITS>();
+    let expected = LineExpectation::Bound(level);
+    // Each fact of the binding undone alone, with the bytes it leaves in
+    // their order: level byte 0x5f, attributes 0x01 (vectored), enable 1.
+    type Undo = fn(&mut Memory);
+    let cases: [(&str, Undo, u32); 4] = [
+        (
+            "enable",
+            |memory| memory.set_enabled(20, false),
+            0x5f01_0000,
+        ),
+        (
+            "vectoring",
+            |memory| {
+                memory.clic().modify_attr(line(20), |byte| {
+                    byte.set_shv(false);
+                });
+            },
+            0x5f00_0100,
+        ),
+        (
+            "trigger",
+            |memory| {
+                memory.clic().modify_attr(line(20), |byte| {
+                    byte.set_trig(clic::attr::Trig::PositiveEdge);
+                });
+            },
+            0x5f03_0100,
+        ),
+        (
+            "level",
+            |memory| {
+                memory.clic().modify_ctl(line(20), |byte| {
+                    byte.set_ctl(Control::level::<1, LEVEL_BITS>().bits());
+                });
+            },
+            0x1f01_0100,
+        ),
+    ];
+    for (fact, undo, word) in cases {
+        let mut memory = Memory::filled(0);
+        memory.controller().bind(clic_line(20), level);
+        memory.settle();
+        assert_eq!(
+            memory.controller().check(clic_line(20), expected),
+            Ok(()),
+            "{fact}"
+        );
+        undo(&mut memory);
+        let controller = memory.controller();
+        assert_eq!(
+            controller.check(clic_line(20), expected),
+            Err(LineObservation::of_word(word)),
+            "{fact}"
+        );
+    }
+}
+
+/// The bind writes the enable last, after the attributes and the level; the
+/// take-down writes it first: the line is never enabled with another level
+/// or trigger than its binding's. No step is of the pending byte.
+#[test]
+fn a_bind_enables_last_and_a_take_down_disables_first() {
+    use super::{LineStep, LineWrite, line_steps};
+    let level = Control::level::<3, LEVEL_BITS>();
+    let bound = LineStep::AttributesAndLevel {
+        vectored: true,
+        trigger: clic::attr::Trig::PositiveLevel,
+        control: level,
+    };
+    let disabled = LineStep::AttributesAndLevel {
+        vectored: false,
+        trigger: clic::attr::Trig::PositiveLevel,
+        control: Control::from_bits(0),
+    };
+    assert_eq!(
+        line_steps(LineWrite::Bind(level), true),
+        [
+            Some(LineStep::EnableOff),
+            Some(bound),
+            Some(LineStep::EnableOn),
+            None
+        ]
+    );
+    assert_eq!(
+        line_steps(LineWrite::Bind(level), false),
+        [None, Some(bound), Some(LineStep::EnableOn), None]
+    );
+    assert_eq!(
+        line_steps(LineWrite::Disable, true),
+        [Some(LineStep::EnableOff), Some(disabled), None, None]
+    );
+    assert_eq!(
+        line_steps(LineWrite::Disable, false),
+        [None, Some(disabled), None, None]
+    );
+}
+
+/// A level task's line is bound edge-triggered, and its pending byte is
+/// cleared once the trigger is an edge and before the enable: the line
+/// enters for its raisers' pends alone. Only a task's bind writes the
+/// pending byte.
+#[test]
+fn a_task_line_clears_its_pending_byte_between_its_edge_and_its_enable() {
+    use super::{LineStep, LineWrite, line_steps};
+    let level = Control::level::<3, LEVEL_BITS>();
+    let edge = LineStep::AttributesAndLevel {
+        vectored: true,
+        trigger: clic::attr::Trig::PositiveEdge,
+        control: level,
+    };
+    for (enabled, off) in [(true, Some(LineStep::EnableOff)), (false, None)] {
+        assert_eq!(
+            line_steps(LineWrite::Task(level), enabled),
+            [
+                off,
+                Some(edge),
+                Some(LineStep::PendingClear),
+                Some(LineStep::EnableOn)
+            ]
+        );
+        for write in [LineWrite::Bind(level), LineWrite::Disable] {
+            assert!(
+                !line_steps(write, enabled).contains(&Some(LineStep::PendingClear)),
+                "{write:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_clear() {
+    let level = Control::level::<3, LEVEL_BITS>();
+    let mut memory = Memory::filled(0);
+    // As a boot might leave it: enabled, pending, level-triggered, another
+    // level.
+    set_line(
+        &mut memory,
+        34,
+        (
+            true,
+            true,
+            false,
+            clic::attr::Trig::PositiveLevel,
+            Control::level::<1, LEVEL_BITS>().bits(),
+        ),
+    );
+    let mut controller = memory.controller();
+    controller.bind_task(clic_line(34), level);
+    assert_eq!(
+        controller.check(clic_line(34), LineExpectation::Task(level)),
+        Ok(())
+    );
+    // A task's line is no routed line's binding, and the other way round.
+    // The record reads the CLIC's pending byte as the boot left it: in the
+    // host model the controller's pending bytes lie in their own memory.
+    assert_eq!(
+        controller.check(clic_line(34), LineExpectation::Bound(level)),
+        Err(LineObservation::of_bytes([1, 1, 0x03, level.bits()]))
+    );
+    controller.bind(clic_line(35), level);
+    assert!(
+        controller
+            .check(clic_line(35), LineExpectation::Task(level))
+            .is_err()
+    );
+    drop(controller);
+    assert!(
+        !memory.stored_pending(34),
+        "the controller cleared the pending byte"
+    );
+    assert!(
+        memory.stored_pending(33) == memory.stored_pending(35) && !memory.stored_pending(35),
+        "and no other line's"
+    );
+    let clic = memory.clic();
+    assert!(clic.read_ie(line(34)).ie());
+    let attributes = clic.read_attr(line(34));
+    assert!(attributes.shv());
+    assert_eq!(attributes.trig(), clic::attr::Trig::PositiveEdge);
+    assert_eq!(clic.read_ctl(line(34)).ctl(), level.bits());
+}
+
+/// A line's handle, which the hart's pend lines give for a line fixed at
+/// build, stores `0x01`, the pended image, in that line's pending byte and
+/// nothing else: not its neighbours' bytes and not the other three bytes
+/// of its own word, which another part holds.
+#[test]
+fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
+    // Every byte 0xa4: bit 0 clear, the other bits set.
+    let mut memory = vec![0xa4a4_a4a4_u32; instances::clic::SIZE / 4];
+    let before = memory.clone();
+    {
+        let pending = ClicPending::<0, _>::host(&mut memory).expect("the pending bytes");
+        let lines = super::PendLines::new(&pending);
+        let line = lines.line::<34>();
+        line.pend(&OnHart::host());
+    }
+    let changed = memory
+        .iter()
+        .zip(&before)
+        .flat_map(|(after, before)| after.to_le_bytes().into_iter().zip(before.to_le_bytes()))
+        .filter(|(after, before)| after != before)
+        .map(|(after, _)| after)
+        .collect::<Vec<_>>();
+    assert_eq!(changed, [0x01], "one byte changed, to the pended image");
+    let lines = clic::clic_host(&mut memory).expect("the CLIC").0;
+    assert!(lines.read_ip(line(34)).ip(), "the line's own byte");
+    assert!(!lines.read_ip(line(33)).ip() && !lines.read_ip(line(35)).ip());
+}
+
+/// The controller enables and disables a line by the whole stored images of
+/// its enable byte, `0x01` and `0x00`, in that line's byte alone: not its
+/// neighbours' and not the other three bytes of its word.
+#[test]
+fn a_bind_and_a_disable_store_the_enable_images_in_their_line_s_byte_alone() {
+    let mut memory = Memory::filled(0);
+    // Every enable byte 0xa4: bit 0 clear, the other bits set.
+    memory.enables.fill(0xa4a4_a4a4);
+    let before = memory.enables.clone();
+    let changed = |memory: &Memory| {
+        memory
+            .enables
+            .iter()
+            .zip(&before)
+            .flat_map(|(after, before)| after.to_le_bytes().into_iter().zip(before.to_le_bytes()))
+            .filter(|(after, before)| after != before)
+            .map(|(after, _)| after)
+            .collect::<Vec<_>>()
+    };
+    memory
+        .controller()
+        .bind(clic_line(20), Control::level::<3, LEVEL_BITS>());
+    assert_eq!(changed(&memory), [0x01], "one byte, to the enabled image");
+    assert!(memory.stored_enabled(20) && !memory.stored_enabled(21));
+    memory.controller().disable(clic_line(20));
+    assert_eq!(
+        changed(&memory),
+        [0x00],
+        "the same byte, to the disabled image"
+    );
+    assert!(!memory.stored_enabled(20));
 }

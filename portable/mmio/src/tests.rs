@@ -1,6 +1,5 @@
-use super::{
-    Bits, Block, Fixed, Host, Index, IndexError, NotOneSplit, Reader, Registers, ValueError, Words,
-};
+use super::{Block, Fixed, Host, NotOneSplit, Reader, Registers, Words};
+use oer_portable_bounded::Index;
 
 /// A block of four consecutive words.
 struct Four;
@@ -27,6 +26,47 @@ fn a_block_reads_and_writes_only_the_word_at_its_offset() {
     assert_eq!(memory, [0x1111_1111, 0xa5a5_a5a5, 0x3333_3333, 0x4444_4444]);
 }
 
+/// A word laid out as four byte registers, then a word.
+struct Bytes;
+impl Registers for Bytes {
+    type Sharing = super::sharing::Owned;
+    const WORDS: &'static [usize] = &[4];
+    const BYTES: &'static [usize] = &[0, 1, 2, 3];
+}
+
+#[test]
+fn a_byte_access_reads_and_writes_only_its_byte() {
+    let mut memory = [0x4433_2211_u32, 0x5555_5555];
+    let mut block = Block::<Host<'_>, Bytes>::host(&mut memory).expect("two words");
+    assert_eq!(block.read_byte::<0>(), 0x11);
+    assert_eq!(block.read_byte::<3>(), 0x44);
+    // Only the value's low byte is stored, and only in its own byte.
+    block.write_byte::<2>(0xffff_ffa5);
+    assert_eq!(block.read_byte::<2>(), 0xa5);
+    block.write_byte_indexed::<0, 1, 4>(Index::constant::<1>(), 0x5a);
+    assert_eq!(
+        block.read_byte_indexed::<0, 1, 4>(Index::constant::<1>()),
+        0x5a
+    );
+    drop(block);
+    assert_eq!(memory, [0x44a5_5a11, 0x5555_5555]);
+}
+
+#[test]
+fn host_memory_of_a_block_ending_in_a_byte_holds_its_whole_word() {
+    /// Byte registers past its last word.
+    struct Tail;
+    impl Registers for Tail {
+        type Sharing = super::sharing::Owned;
+        const WORDS: &'static [usize] = &[0];
+        const BYTES: &'static [usize] = &[4, 7];
+    }
+    let mut memory = [0_u32; 1];
+    assert!(Block::<Host<'_>, Tail>::host(&mut memory).is_err());
+    let mut memory = [0_u32; 2];
+    assert!(Block::<Host<'_>, Tail>::host(&mut memory).is_ok());
+}
+
 #[test]
 fn host_memory_smaller_than_the_block_is_refused() {
     let mut memory = [0_u32; 3];
@@ -51,12 +91,6 @@ fn a_block_with_a_hole_writes_only_its_listed_words() {
 }
 
 #[test]
-fn a_field_value_read_back_keeps_its_low_bits() {
-    assert_eq!(Bits::<7>::truncate(0xffff_ff85).get(), 0x05);
-    assert_eq!(Bits::<32>::truncate(u32::MAX).get(), u32::MAX);
-}
-
-#[test]
 fn an_indexed_access_reaches_the_element_its_index_names() {
     let mut memory = [0_u32; 4];
     let mut block = Block::<Host<'_>, Four>::host(&mut memory).expect("four words");
@@ -65,32 +99,6 @@ fn an_indexed_access_reaches_the_element_its_index_names() {
     assert_eq!(block.read_indexed::<4, 8, 2>(index), 7);
     drop(block);
     assert_eq!(memory, [0, 0, 0, 7]);
-}
-
-#[test]
-fn an_index_outside_its_array_is_an_error() {
-    assert_eq!(Index::<4>::new(4), Err(IndexError { index: 4, count: 4 }));
-    assert_eq!(
-        Index::<4>::new(usize::MAX),
-        Err(IndexError {
-            index: usize::MAX,
-            count: 4
-        })
-    );
-    assert_eq!(Index::<4>::constant::<3>().get(), 3);
-}
-
-#[test]
-fn a_value_wider_than_its_field_is_an_error() {
-    assert_eq!(Bits::<7>::new(0x7f).map(Bits::get), Ok(0x7f));
-    assert_eq!(
-        Bits::<7>::new(0x80),
-        Err(ValueError {
-            value: 0x80,
-            width: 7
-        })
-    );
-    assert_eq!(Bits::<32>::new(u32::MAX).map(Bits::get), Ok(u32::MAX));
 }
 
 struct Low;
@@ -180,14 +188,34 @@ fn transaction_checks_accept_only_declared_partitions() {
 
 #[test]
 fn interleaved_blocks_are_disjoint_unless_they_share_a_word() {
-    use super::check::disjoint_blocks;
+    use super::check::{Claimed, disjoint_blocks};
     // A block spanning another's range, with no word inside it.
-    let outer: (usize, &[usize]) = (0x1000, &[0, 0x40]);
-    let inner: (usize, &[usize]) = (0x1010, &[0, 4]);
+    let outer: Claimed = (0x1000, &[0, 0x40], &[]);
+    let inner: Claimed = (0x1010, &[0, 4], &[]);
     assert!(disjoint_blocks(&[outer, inner]));
-    let touching: (usize, &[usize]) = (0x1038, &[8]);
+    let touching: Claimed = (0x1038, &[8], &[]);
     assert!(!disjoint_blocks(&[outer, inner, touching]));
     assert!(disjoint_blocks(&[]));
+}
+
+#[test]
+fn two_blocks_share_a_word_only_as_disjoint_bytes_of_it() {
+    use super::check::{Claimed, disjoint_blocks};
+    // A line's word as four byte registers, held by two blocks: the
+    // pending byte by one, the other three by another.
+    let pending: Claimed = (0x1000, &[], &[0x10, 0x14]);
+    let rest: Claimed = (0x1000, &[0x20], &[0x11, 0x12, 0x13, 0x15, 0x16, 0x17]);
+    assert!(disjoint_blocks(&[pending, rest]));
+    // Two blocks claim one byte, from different bases too.
+    let twice: Claimed = (0x1004, &[], &[0x10]);
+    assert!(!disjoint_blocks(&[pending, twice]));
+    // One claims a word, another a byte inside it, either way round.
+    let word: Claimed = (0x1000, &[0x14], &[]);
+    assert!(!disjoint_blocks(&[pending, word]));
+    assert!(!disjoint_blocks(&[word, pending]));
+    let byte_of_word: Claimed = (0x1000, &[], &[0x22]);
+    assert!(!disjoint_blocks(&[rest, byte_of_word]));
+    assert!(!disjoint_blocks(&[byte_of_word, rest]));
 }
 
 #[test]
@@ -332,8 +360,35 @@ fn a_shared_block_at_a_fixed_address_is_sync() {
 fn overflowing_geometry_is_refused_without_wrapping_register_authority() {
     assert_eq!(crate::end(&[usize::MAX]), None);
     assert!(!crate::check::disjoint_blocks(&[
-        (usize::MAX, &[4]),
-        (0, &[0])
+        (usize::MAX, &[4], &[]),
+        (0, &[0], &[])
+    ]));
+    assert!(!crate::check::disjoint_blocks(&[
+        (usize::MAX, &[], &[5]),
+        (0, &[], &[0])
     ]));
     assert!(!crate::array_listed(&[0], usize::MAX, 4, 2));
+}
+
+#[test]
+fn a_host_block_covers_the_shared_bytes_its_parts_observe() {
+    struct Observing;
+    impl Registers for Observing {
+        type Sharing = crate::sharing::Owned;
+        const WORDS: &'static [usize] = &[0];
+        const BYTES: &'static [usize] = &[5];
+        const OBSERVED_SHARED_BYTES: &'static [usize] = &[4, 8];
+    }
+    // The shared byte at 8 lies in the third word: two words are too few.
+    let mut short = [0_u32; 2];
+    assert_eq!(
+        Block::<Host<'_>, Observing>::host(&mut short).err(),
+        Some(crate::HostTooSmall {
+            required: 12,
+            available: 8
+        })
+    );
+    let mut memory = [0_u32, 0, 0x7f];
+    let block = Block::<Host<'_>, Observing>::host(&mut memory).unwrap();
+    assert_eq!(block.read_byte::<8>(), 0x7f);
 }

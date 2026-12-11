@@ -1,7 +1,7 @@
 //! The executor/task boundary comes from resolution facts, never names.
 
 use super::Result;
-use oer_chips_family_facts::Memory;
+use oer_chips_family_facts::{Memory, RegionKind};
 use oer_tools_image_stack::{
     Analysis, Class, Function, HartStack, Resolutions, Stacks, task_poll_sites,
 };
@@ -141,10 +141,10 @@ impl CodePlacement {
             for level in hart.levels.iter().chain([&hart.exception]) {
                 let class = (level.level != 0)
                     .then(|| super::classes::context_class(inputs.table, hart.core, level.level));
-                // Only an executor's level grants the task-side PSRAM
-                // permission. A poll on any other level cannot relax its
-                // interrupt placement.
-                let executor = class == Some(Class::Executor);
+                // Only an executor's level and a level task's grant the
+                // task-side PSRAM permission. A poll on any other level
+                // cannot relax its interrupt placement.
+                let executor = super::classes::polls_tasks(class);
                 let resolutions = inputs.resolutions_for(analysis, hart.core, level.level);
                 let cut = if executor {
                     task_poll_sites(&resolutions)
@@ -231,12 +231,12 @@ impl CodePlacement {
                 let facts = analysis.functions.get(&address)?;
                 let start = u64::from(address);
                 let end = start + u64::from(facts.function.size.max(1));
-                // By the region's attributes: uncached RAM a reset clears is
+                // By the region's attributes: RAM in the DMA window is
                 // the SRAM, cached read-only memory flash, cached RAM PSRAM.
                 let location = match memory.region_of(start, end).map(|at| at.attributes) {
-                    Some(at) if !at.cached && !at.retained => Location::Sram,
-                    Some(at) if at.cached && !at.writable => Location::Flash,
-                    Some(at) if at.cached => Location::Psram,
+                    Some(at) if at.kind == RegionKind::Dma => Location::Sram,
+                    Some(at) if at.cached() && !at.writable() => Location::Flash,
+                    Some(at) if at.cached() => Location::Psram,
                     Some(_) => Location::Other,
                     None if !own.contains(&address) => Location::Rom,
                     None => Location::Other,

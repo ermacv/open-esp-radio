@@ -29,15 +29,22 @@ const PARAM_TRACKING_PARENT_EDGE_LIMIT: u8 = 16;
 pub trait PhyRegisterPort {
     type Error;
 
-    fn rx_gain<'a>(
-        &'a mut self,
-        program: &'a mut crate::rx::gain::RxProgram,
-    ) -> impl Future<Output = Result<(), Self::Error>> + 'a;
-
-    fn complete(
+    /// The RX gain, whole, its tables written into `tables`; a wait of its
+    /// hardware that runs out is written to `record`.
+    fn rx_gain(
         &mut self,
+        parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        record: &mut crate::record::PhyRecord,
+    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>;
+
+    /// One external edge; a wait of its hardware that runs out is written
+    /// to `record`.
+    fn complete<'a>(
+        &'a mut self,
         binding: PhyRegisterExternalBinding,
-    ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + '_;
+        record: &'a mut crate::record::PhyRecord,
+    ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + 'a;
 }
 
 /// Async completion boundary for one complete periodic-calibration child.
@@ -71,7 +78,7 @@ pub trait PhyParamTrackingPort {
 
     fn complete<'port>(
         &'port mut self,
-        pending: &'port mut crate::state::client::PhyPendingTracking,
+        pending: &'port mut crate::tracking::parameters::PhyParamTrackingTransition,
         state: &'port mut crate::PhyState,
     ) -> impl Future<
         Output = Result<crate::tracking::parameters::PhyParamTrackingCompletion, Self::Error>,
@@ -131,24 +138,32 @@ pub enum PhyParamTrackingRunError<E> {
 /// returns only a value outcome and cannot mint hardware-registration proof.
 pub async fn run_phy_register<P: PhyRegisterPort>(
     transition: &mut PhyRegisterTransition,
+    state: &mut crate::PhyState,
     port: &mut P,
 ) -> Result<PhyRegisterOutcome, PhyRegisterRunError<P::Error>> {
     loop {
         match transition
-            .step_local()
+            .step_local(state)
             .map_err(PhyRegisterRunError::Transition)?
         {
             PhyRegisterLocalStep::StateAdvanced => {}
-            PhyRegisterLocalStep::RxGain => {
-                let program =
-                    transition
-                        .rx_program_mut()
-                        .ok_or(PhyRegisterRunError::Transition(
-                            PhyRegisterTransitionError::WrongCompletion,
-                        ))?;
-                port.rx_gain(program)
-                    .await
-                    .map_err(PhyRegisterRunError::Port)?;
+            PhyRegisterLocalStep::RxGain(parameters) => {
+                // COPY: the new tables are built beside the confirmed ones,
+                // which stay the state's until the new ones are whole; 96
+                // bytes on this frame, across no await.
+                let mut tables = state.rx_gain_tables();
+                let result = port.rx_gain(&parameters, &mut tables, state.record_mut());
+                if let Ok(crate::rx::gain::PhyRxGainInitOutcome { dc: Some(_), .. }) = result {
+                    state.publish_rx_gain_tables(&tables);
+                }
+                transition
+                    .advance_external(
+                        state,
+                        PhyRegisterCompletion::Baseband(
+                            crate::calibration::baseband::PhyBbInitCompletion::RxGain(result),
+                        ),
+                    )
+                    .map_err(PhyRegisterRunError::Transition)?;
             }
             PhyRegisterLocalStep::External(action) => {
                 let binding = PhyRegisterExternalBinding::lower(action).map_err(|error| {
@@ -158,11 +173,11 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
                     }
                 })?;
                 let completion = port
-                    .complete(binding)
+                    .complete(binding, state.record_mut())
                     .await
                     .map_err(PhyRegisterRunError::Port)?;
                 transition
-                    .advance_external(completion)
+                    .advance_external(state, completion)
                     .map_err(PhyRegisterRunError::Transition)?;
             }
             PhyRegisterLocalStep::Complete(outcome) => return Ok(outcome),
@@ -239,14 +254,14 @@ pub fn run_phy_calibration_tracking<'a, P: PhyCalibrationTrackingPort>(
 /// Drive every selected child of one unique pending PHY-client request.
 ///
 /// `EnterCritical`/`ExitCritical` are ownership boundaries rather than CPU
-/// interrupt masking: the affine [`crate::state::client::PhyPendingTracking`]
+/// interrupt masking: the affine [`crate::tracking::parameters::PhyParamTrackingTransition`]
 /// owner excludes a concurrent radio transition while asynchronous hardware
 /// timers and interrupts remain able to make progress.
 ///
 /// On error, callers must consume `pending` through its fail-stop path. A
 /// terminal success leaves it ready for `into_owner`.
 pub async fn run_phy_param_tracking<P: PhyParamTrackingPort>(
-    pending: &mut crate::state::client::PhyPendingTracking,
+    pending: &mut crate::tracking::parameters::PhyParamTrackingTransition,
     state: &mut crate::PhyState,
     port: &mut P,
 ) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, PhyParamTrackingRunError<P::Error>>

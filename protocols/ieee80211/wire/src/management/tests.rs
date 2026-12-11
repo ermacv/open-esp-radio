@@ -1,5 +1,6 @@
 use super::*;
 use crate::sequence::seq;
+use oer_protocols_ieee802_wire::Eui48;
 
 const SOURCE: [u8; 6] = [0x02, 0x00, 0x00, 0x12, 0x34, 0x56];
 
@@ -7,9 +8,9 @@ const SOURCE: [u8; 6] = [0x02, 0x00, 0x00, 0x12, 0x34, 0x56];
 fn encodes_wildcard_probe_request() {
     let mut output = [0xa5; 64];
     let length = ProbeRequest {
-        destination: BROADCAST_ADDRESS,
-        source: SOURCE,
-        bssid: BROADCAST_ADDRESS,
+        destination: Eui48::BROADCAST,
+        source: Eui48::new(SOURCE),
+        bssid: Eui48::BROADCAST,
         sequence_number: seq(0x123),
         ssid: b"",
         supported_rates: &[0x82, 0x84, 0x8b, 0x96],
@@ -35,9 +36,9 @@ fn encodes_directed_request_and_extended_rates() {
     ];
     let mut output = [0; 64];
     let length = ProbeRequest {
-        destination: BROADCAST_ADDRESS,
-        source: SOURCE,
-        bssid: BROADCAST_ADDRESS,
+        destination: Eui48::BROADCAST,
+        source: Eui48::new(SOURCE),
+        bssid: Eui48::BROADCAST,
         sequence_number: seq(0),
         ssid: b"open",
         supported_rates: &rates,
@@ -58,9 +59,9 @@ fn encodes_directed_request_and_extended_rates() {
 fn rejects_invalid_inputs_before_touching_output() {
     let mut output = [0xa5; 31];
     let error = ProbeRequest {
-        destination: BROADCAST_ADDRESS,
-        source: SOURCE,
-        bssid: BROADCAST_ADDRESS,
+        destination: Eui48::BROADCAST,
+        source: Eui48::new(SOURCE),
+        bssid: Eui48::BROADCAST,
         sequence_number: seq(0),
         ssid: b"",
         supported_rates: &[0x82, 0x84, 0x8b, 0x96],
@@ -72,9 +73,9 @@ fn rejects_invalid_inputs_before_touching_output() {
 
     assert_eq!(
         ProbeRequest {
-            destination: BROADCAST_ADDRESS,
-            source: SOURCE,
-            bssid: BROADCAST_ADDRESS,
+            destination: Eui48::BROADCAST,
+            source: Eui48::new(SOURCE),
+            bssid: Eui48::BROADCAST,
             sequence_number: seq(0),
             ssid: &[0; MAX_SSID_LEN + 1],
             supported_rates: &[0x82],
@@ -84,9 +85,9 @@ fn rejects_invalid_inputs_before_touching_output() {
     );
     assert_eq!(
         ProbeRequest {
-            destination: BROADCAST_ADDRESS,
-            source: SOURCE,
-            bssid: BROADCAST_ADDRESS,
+            destination: Eui48::BROADCAST,
+            source: Eui48::new(SOURCE),
+            bssid: Eui48::BROADCAST,
             sequence_number: seq(0),
             ssid: b"",
             supported_rates: &[],
@@ -108,12 +109,43 @@ fn a_management_header_round_trips_and_a_short_frame_is_refused() {
     frame[24..].copy_from_slice(&[7, 8]);
     let (header, body) = ManagementHeader::split(&frame).unwrap();
     assert!(header.frame_control.protected());
-    assert_eq!(header.duration, 0x013a);
+    assert_eq!(header.duration.value(), 0x013a);
     assert!(header.group_receiver());
-    assert_eq!(header.transmitter, [2; 6]);
-    assert_eq!(header.bssid, [4; 6]);
+    assert_eq!(header.transmitter, Eui48::new([2; 6]));
+    assert_eq!(header.bssid, Eui48::new([4; 6]));
     assert_eq!(header.sequence_control.sequence().get(), 0x123);
     assert_eq!(body, &[7, 8]);
     assert_eq!(header.to_bytes(), frame[..24]);
     assert_eq!(ManagementHeader::split(&frame[..23]), None);
+    frame[4] = 2;
+    let (header, _) = ManagementHeader::split(&frame).unwrap();
+    assert!(!header.group_receiver());
+}
+
+#[test]
+fn a_dialog_token_is_any_octet_and_a_nonzero_sequence_skips_zero() {
+    assert_eq!(DialogToken::ZERO.value(), 0);
+    for value in 0..=u8::MAX {
+        assert_eq!(DialogToken::new(value).value(), value);
+    }
+    assert_eq!(DialogToken::new(1).next_nonzero(), DialogToken::new(2));
+    assert_eq!(DialogToken::new(254).next_nonzero(), DialogToken::new(255));
+    assert_eq!(DialogToken::new(255).next_nonzero(), DialogToken::new(1));
+}
+
+#[test]
+fn an_association_id_is_1_to_2007_and_its_field_has_both_markers() {
+    for value in 0..=u16::MAX {
+        let id = AssociationId::new(value);
+        assert_eq!(id.is_some(), (1..=2007).contains(&value), "{value}");
+        if let Some(id) = id {
+            assert_eq!(id.value(), value);
+            assert_eq!(id.field().to_bytes(), (value | 0xc000).to_le_bytes());
+            assert_eq!(AssociationId::from_field(id.field()), Some(id));
+        }
+    }
+    assert_eq!(
+        AssociationId::from_field(AidField::from_bytes([1, 0])),
+        AssociationId::new(1)
+    );
 }

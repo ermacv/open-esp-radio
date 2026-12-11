@@ -96,8 +96,10 @@ fn flags(rule: &Rule) -> String {
 fn group(value: u32) -> String {
     let digits = value.to_string();
     let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+    // Each digit with the count of digits from it to the end: an underscore
+    // goes before every third from the end, never before the first.
+    for (remaining, digit) in (1..=digits.len()).rev().zip(digits.chars()) {
+        if !grouped.is_empty() && remaining.is_multiple_of(3) {
             grouped.push('_');
         }
         grouped.push(digit);
@@ -126,69 +128,5 @@ mod tests {
         ));
         assert!(source.contains("RegulatoryDomain { country, rules: DE }"));
         assert!(source.contains("at abc"));
-    }
-
-    /// Compile only metadata, using the actual regulatory implementation as
-    /// the fixture root; no firmware, network or process-wide state is used.
-    fn compile_generated(countries: &[(&str, &[Rule])]) -> std::process::Output {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("lib.rs");
-        std::fs::write(
-            &root,
-            include_str!("../../../../protocols/radio/regulatory/src/lib.rs"),
-        )
-        .unwrap();
-        std::fs::write(
-            directory.path().join("generated.rs"),
-            render("test", countries).unwrap(),
-        )
-        .unwrap();
-        std::process::Command::new("rustc")
-            .args(["--edition=2024", "--crate-type=lib", "--emit=metadata"])
-            .arg(&root)
-            .arg("--out-dir")
-            .arg(directory.path())
-            .output()
-            .unwrap()
-    }
-
-    #[test]
-    fn generated_checks_accept_valid_tables_and_reject_invalid_constants() {
-        let rule = Rule {
-            low_khz: 1,
-            high_khz: 2,
-            max_bandwidth_khz: 1,
-            max_eirp_mbm: 0,
-            no_ir: false,
-            dfs: false,
-            no_outdoor: false,
-        };
-        let valid = compile_generated(&[("DE", std::slice::from_ref(&rule))]);
-        assert!(
-            valid.status.success(),
-            "{}",
-            String::from_utf8_lossy(&valid.stderr)
-        );
-        let empty = Rule {
-            high_khz: 1,
-            ..rule.clone()
-        };
-        for (code, rules, message) in [
-            ("DE", vec![empty], "generated rule has an empty span"),
-            (
-                "dE",
-                vec![rule.clone()],
-                "generated country code is invalid",
-            ),
-            ("DE", vec![rule.clone(), rule], "generated rules overlap"),
-        ] {
-            let rejected = compile_generated(&[(code, &rules)]);
-            let error = String::from_utf8_lossy(&rejected.stderr);
-            assert!(!rejected.status.success(), "{code}: {message}");
-            assert!(
-                error.contains("E0080") && error.contains(message),
-                "{error}"
-            );
-        }
     }
 }

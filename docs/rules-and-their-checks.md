@@ -1,0 +1,120 @@
+# Rules and what holds each
+
+Each rule of [CLAUDE.md](../CLAUDE.md)'s "Code" section, and what holds it.
+A rule may have several rows, one for each part that is held differently.
+
+The kind of a row:
+
+- **build**: a type, a const check, a denied lint or a test fails. The host
+  checks (`cargo fmt --check`, the dependency check, `cargo clippy
+  --workspace --all-targets`, `cargo test`) run in CI's `host` job on every
+  pull request and on every push to `main` and `clean-architecture`. Image
+  checks (`cargo fw build`, the HIL image builds) and the chip target's
+  Clippy run in CI's `chip` job on a push to `main` and by hand. The
+  workspace's lint table denies every warning, so a lint at its default
+  level is denied too.
+- **stand**: a HIL scenario fails on a stand run. Nothing runs it on its own.
+- **report**: a tool prints it and nothing fails.
+- **review**: a person reads it.
+- **nothing**: nothing holds it.
+
+The layers tests are `tools/test/layers/tests/`, named by file and function.
+A list that "only shrinks" is a test's table of existing sites: a new site
+fails it, and so does a stale entry.
+
+| Rule | Held by | Kind |
+|---|---|---|
+| Ask, never fall back; Keep your word | | review |
+| No compatibility layers | `layers.rs` `compatibility_layers_are_listed_and_only_shrink`: a renamed re-export (`pub use … as …`), `deprecated` and `serde(default)`/`serde(alias)` in product code, listed in `COMPATIBILITY`, which only shrinks | build |
+| | Any other shape of a layer kept for old callers | review |
+| Chip ownership | `platform_crates.rs`: no `esp-*` package in the workspace, the lock or a manifest but `espflash`'s two, on which no other package depends; `espflash` a host tool only | build |
+| | `pac_authority.rs`: only the HAL, the timer facts and the receive-ring probes depend on the PAC | build |
+| | `clippy.toml` bans `oer_portable_mmio::assume_owned`; the PAC's root claim and `Root::take` are types | build |
+| Compile time first | The const checks themselves; the UI tests under the crates' `tests/ui/` fail when a refused value builds | build |
+| | Lints: `meta_variable_misuse`, `mixed_read_write_in_expression` | build |
+| | `layers.rs`: `places_claimed_at_run_time_are_listed_and_only_shrink` (`try_take`, `try_init`, `try_uninit` or an option's `take()` answered by a refusal, in the application entry only); `error_types_that_name_the_callers_state_are_listed_and_only_shrink` (an error variant that names the caller's state) | build |
+| | Whether a runtime check could be built at compile time | review |
+| Errors stay errors | Lints: `let_underscore_must_use`, `unwrap_in_result`, `panic_in_result_fn`, `unused_result_ok` | build |
+| | `layers.rs`: `statuses_that_hold_a_failure_are_listed_and_only_shrink`, `results_dropped_or_replaced_are_listed_and_only_shrink` (`.ok();`, `unwrap_or_default()`, `unwrap_or_else(\|_\| …)`), `named_discards_are_listed_and_only_shrink` | build |
+| | Acceptance points, temporary refusals and what they name | review |
+| An anomaly is an indication | | review |
+| Decisions are values | Lints: `else_if_without_else`, `match_wildcard_for_single_variants` | build |
+| | `layers.rs` `contracts_answer_no_bare_yes_or_no`: a trait method of `protocols/` and `chips/` that answers `bool`, listed in `BOOL_TRAIT_METHODS` | build |
+| | A free or inherent function another module calls that answers `bool` or a bare variant | review |
+| State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
+| | The image's copy report (`runtime-copies.txt`) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`); `large_futures`, forced to a warning in every chip package by the chip target's Clippy step (`--force-warn`) and listed there | report |
+| One owner | `sync_impls.rs`: `unsafe impl Sync`/`Send` only in `oer-portable-memory` and its listed exceptions; `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
+| | `layers.rs` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
+| | Lints: `mutex_atomic`, `rc_buffer`, `await_holding_lock`, `await_holding_refcell_ref` | build |
+| | `clippy.toml` bans `core::cell::RefCell` (`disallowed_types`); tests take it by their test line, and the network testing model's local file leaves it out for good | build |
+| | `// ORDERING:` at an atomic operation of product code ordered weaker than `SeqCst` | review |
+| A machine stays on its task | The hand-over queue's `T: Send` bound on what crosses | build |
+| | That a machine's handle, proof or view does not cross a task, and that no operation's future is dropped | review |
+| DMA memory | Custody's types (`oer-portable-memory`, the HAL's release proofs); `clippy.toml` bans `DmaWindowAddress::new_unchecked` and `DmaRef::new_unchecked` | build |
+| | `sync_impls.rs` `memory_ownership_does_not_extend_to_other_packages_even_in_tests` | build |
+| A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers.rs` `every_clippy_config_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
+| | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
+| | `layers.rs`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
+| Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
+| | That a stop leaves the state its start begins from, and every split has its reunion | review |
+| A level is a guard | Lints: `mem_forget`, which holds the spelling, not the property (a guard can be leaked another way); `let_underscore_drop`, a guard dropped at once | build |
+| | `clippy.toml` bans `core::mem::ManuallyDrop` (`disallowed_types`): the executor's task stage (a union's fields) and `portable/memory`'s placement loan expect it at their unsafe home with their reason; each quarantine kept until its step expects it at its site, naming the step | build |
+| | That a level's set-up has its guard | review |
+| | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
+| | That such a level is run by its scope and held by no procedure | review |
+| Runtime panics | The panic lints of the workspace's table, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
+| | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
+| Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
+| Panic lints | The workspace's lint table; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `every_clippy_config_retains_all_common_method_bans`, `every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt`, `a_local_clippy_configuration_is_the_exception_and_names_its_step`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
+| | Every warning of the compiler and of Clippy, in every package, `tools/` included: `warnings` denied in the workspace's table. The chip target's step fails by its exit code; it forces `large_futures` alone to a warning, which the denial does not raise | build |
+| | `allow_attributes`, `allow_attributes_without_reason`: an outer `allow` is an `expect` with its reason | build |
+| | What `allow_attributes` does not see: an inner attribute, an attribute written inside a macro's invocation, and a macro's body expanded in another crate | review |
+| Terminal decisions | `terminal_sites.rs`: every terminal site and every `HW_PANIC_SOURCE` proof matches `tools/test/layers/terminal-sites.toml` | build |
+| | Lints: `exit`, `infinite_loop` | build |
+| | No quarantine: the lint `mem_forget` | build |
+| | No new quarantine: `layers.rs` `memory_kept_out_and_quarantines_are_listed_and_only_shrink` (`KEPT_OUT`) lists the names (`Poison`, `Quarantin`, `ResetRequired`, `Unfinished`) and doors (`ManuallyDrop`, `mem::forget`, `Box::leak`) left, by file, and fails on a new one | build |
+| | That no quarantine is left | nothing |
+| | A quarantine beyond those names and doors; that a proof states an impossible state, and that a recovery path exists | review |
+| | The quarantines left: the single-frame transmit storage leaks a lease the hardware may still read (`tx_storage.rs`, until the step "transmit"); a binding refused at run time keeps its token and part in `Quarantined` (the interrupt table's `binding.rs`), and a peer client stays `Expired` after a late answer (the executor's `peer.rs`), both until the step "the pump, the entry and the images" | nothing |
+| Unsafe | `layers.rs` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the homes in `BELOW_THE_BOUNDARY`); `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-riscv`, ABI assembly only in its listed files) | build |
+| | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, the pointer-cast lints | build |
+| | That a moved site raises no crate's count, and what new `unsafe` replaces | review |
+| Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level, an exemption without its executor | build |
+| | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM; the critical-section gate (`critical-section.txt`) | build |
+| | Lint `await_holding_invalid_type`: `clippy.toml` names the critical section's guards (`critical_section::CriticalSection`, `critical_section::RestoreState`), and no `.await` holds one | build |
+| | `clippy.toml` bans `core::hint::spin_loop`; `layers.rs`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |
+| | The instructions that mask interrupts or raise the threshold (`interrupt-masks.txt`) | report |
+| | A declared longest length of each stretch that holds a level off | nothing |
+| | Activities that share a level are one task: `interrupt_table!` refuses at compile time two `LevelTask` entries on one level and hart, and an `Executor` entry or an entry with a source on the level of its hart's level task (the interrupt table's `lib.rs`) | build |
+| | Several tasks of one executor on a level between the handlers and the application | nothing |
+| | The order of service written in the task, the level's state held by `&mut`, and at most one activity that waits in the middle of its work | review |
+| | A stretch counted against the deadline of each live source of each level it holds off, and not against a source of which it holds the proof that it is off | nothing |
+| | A stretch at a raised threshold: its reason, the lowest level it names and its plain body (no such stretch exists) | nothing |
+| Static call graph | Lints: `dbg_macro`, `use_debug`, `print_stdout`, `print_stderr`: no `Debug` formatting and no printing | build |
+| | Whether an image reaches `core::fmt`, read from its symbols: the image's reachability reports (`runtime-reachability.txt`, `interrupt-reachability.txt`, `bootstrap-reachability.txt`), whose roots reach the linked `core::fmt` functions the family's `observed-functions` select by name. An uncalled `Debug` derive is allowed, and no lint bans the type `core::fmt::Formatter` | report |
+| | `layers.rs` `library_code_holds_no_trait_object`: a `dyn` in a package an image reaches, listed in `TRAIT_OBJECTS`, which only shrinks | build |
+| | The image's stack analysis: an indirect call it cannot resolve and a call that reaches `core::fmt` (a `Display` with `write!` in a library crate included) leave a task stack unbounded, which fails an image that declares `task-stack = "proven"`, and every interrupt stack of an image built by `cargo fw build` | build |
+| | Recursion: the stack analysis refuses mutual and indirect recursion, and bounds a direct self-call only where it proves that the call's own call cannot recur. That holds an image with a proven stack; the image reports do not name the functions it bounds so | build |
+| | Recursion, and the rest of this rule, in an image that declares its task stack's size | nothing |
+| | A probe built by `cargo fw probe` cannot declare a proven stack: the build refuses the manifest, naming `cargo fw build` (`tools/image/build` `probe.rs`); CI builds a probe that declares it by `cargo fw build`, chosen by its declaration | build |
+| Hardware facts | Vector tables, interrupt bindings and the linker layout generated by the build scripts from the chip facts | build |
+| | That each value carries its `SOURCE:` | review |
+| Hardware access | The PAC's typed accessors; `clippy.toml` bans `assume_owned`; `layers.rs`: `raw_register_calls_are_listed_and_only_shrink` (`from_bits`, `.bits()`), `a_registers_record_word_is_taken_only_where_a_record_is_built` | build |
+| | Reserved bits kept, and a written register not read again to decide | review |
+| Hardware dictionaries and geometry | The register model loads and validates in its tests (`tools/registers/model/tests/`, `tools/test/layers/tests/esp32s31_register_model.rs`) | build |
+| | Lints: `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`, `cast_lossless`, `cast_precision_loss`, `as_underscore`, `trivial_numeric_casts`, `float_cmp`, `lossy_float_literal`, `float_arithmetic` | build |
+| | `layers.rs` `hal_code_that_decides_is_listed_and_only_shrinks` (`HAL_DECISIONS`) | build |
+| Air formats | `layers.rs`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
+| | That each field names its clause | review |
+| Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-virtual` | review |
+| Generated files | The build scripts' outputs, made at every build | build |
+| | The PAC (`generated.rs`) and `dma-window.x` against the model: `tools/test/layers/tests/committed_register_outputs.rs` renders them and fails on a difference | build |
+| Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
+| | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
+| Where code goes | `layers.rs`: `the_name_follows_the_path`, `every_package_is_named_by_its_path`, the role tables (`every_chip_and_hil_package_has_a_listed_role`, `every_chip_and_hil_package_depends_only_on_what_its_role_allows`), the edge rules (`portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters`, `the_espressif_family_depends_on_no_chip`, `no_normal_edge_reaches_an_image_or_a_program`, `no_product_package_reaches_a_host_tool`), `the_name_rule_tells_libraries_from_programs_by_their_binary_targets` | build |
+| | Lints: `wildcard_imports`, `enum_glob_use`, `macro_use_extern_crate`, `unused_macro_rules` | build |
+| | A module read by one crate lives in that crate; `portable/` holds no mechanism of the platform | review |
+| Names of standard mechanisms | The lint `non_ascii_idents` | build |
+| | The names themselves | review |
+| HIL | `lab_service_boundary.rs`; `layers.rs`: `hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry`, `every_hil_image_is_an_application_of_the_entry`; `oer_protocols_hil_agent::service!` gives every endpoint its handler | build |
+| | That the HIL core stores nothing and knows no scenario | review |

@@ -1,13 +1,14 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 //! The Espressif family's application entry.
 //!
@@ -17,25 +18,14 @@
 //! tasks and applies the record-and-reset policy on the image's behalf.
 //!
 //! - `AesEngine` (`esp32s31`): the AES accelerator as one synchronous
-//!   AES-128 engine, owned by the image or by the Wi-Fi station;
+//!   AES-128 engine, owned by the image;
 //! - [`channel`]: a typed channel between the application's future and the
 //!   group's;
 //! - `cpu` (`esp32s31`): each hart's cycle, instruction and cache counters
-//!   and idle account, in every build;
-//! - `observe` (`observe` feature): what the library observes of its own
-//!   work, for an image that measures it.
+//!   and idle account, in every build.
 
 pub use oer_chips_family_app::channel;
 pub mod print;
-
-/// What the library observes of its own work, for an image that measures
-/// it: the family's counters and the chip's readers.
-#[cfg(feature = "observe")]
-pub mod observe {
-    #[cfg(all(feature = "esp32s31", target_arch = "riscv32"))]
-    pub use oer_chips_esp32s31_app::observed::*;
-    pub use oer_chips_family_app::observe::*;
-}
 
 #[cfg(all(target_arch = "riscv32", not(feature = "esp32s31")))]
 compile_error!("select the application's chip: the `esp32s31` feature");

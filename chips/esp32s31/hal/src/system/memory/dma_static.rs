@@ -46,7 +46,7 @@ impl<T: Zeroable> DmaStatic<T> {
     /// image linked with the runtime's linker script: only
     /// [`dma_static!`](crate::dma_static!) calls this.
     #[doc(hidden)]
-    #[allow(unsafe_code, reason = "the caller promises the placement")]
+    #[expect(unsafe_code, reason = "the caller promises the placement")]
     pub const unsafe fn placed() -> Self {
         Self(ZeroedStatic::new())
     }
@@ -56,6 +56,46 @@ impl<T> DmaStatic<T> {
     /// The placed value, the first time; `None` once claimed.
     pub fn take(&'static self) -> Option<Placed<T>> {
         self.0.try_take().map(|value| Placed { value })
+    }
+}
+
+/// The DMA address space of a claim: the field's own address on the chip,
+/// the host model's synthetic one on a host.
+#[cfg(target_arch = "riscv32")]
+type ClaimSpace = crate::radio::ieee80211::dma::space::ChipDma;
+#[cfg(not(target_arch = "riscv32"))]
+type ClaimSpace = crate::radio::ieee80211::dma::space::HostDma;
+
+#[expect(
+    unsafe_code,
+    reason = "the placement constructor's claim: a DMA static gives its value once, with its address"
+)]
+// SAFETY: `PlacedStatic` asks that `claim` give this static's value and no
+// other, at most once, with that value's address in its window for as long
+// as the value lives. The value is `take()`'s, which hands it out once
+// (`ZeroedStatic::try_take`); a second claim is `None`. A `DmaStatic` is made
+// only by `dma_static!` (`DmaStatic::placed` is `unsafe`), which puts it in a
+// `.dma.bss.<block>` section; the runtime linker script places that section
+// in `.dma.bss`, and its ASSERTs over the DMA window (the generated
+// `dma-window.x`) prove that every address in it lies in the window. A
+// static lives for the whole image, so the address stays the value's.
+unsafe impl<T> oer_portable_memory::arena::PlacedStatic<T> for DmaStatic<T>
+where
+    T: crate::layouts::DmaLayout<Window = crate::layouts::DmaWindow>,
+{
+    fn claim(&'static self) -> Option<(&'static mut T, crate::layouts::DmaRef<T>)> {
+        use crate::radio::ieee80211::dma::space::DmaSpace as _;
+        let value = self.take()?.into_inner();
+        let address = ClaimSpace::address(&*value, core::ptr::from_ref(&*value))?;
+        #[expect(
+            unsafe_code,
+            reason = "the placed source of the claimed value's address"
+        )]
+        // SAFETY: `address` is the claimed value's own, in the window by the
+        // placement above, aligned as its type; it stays reserved for the
+        // static's whole life.
+        let at = unsafe { crate::system::memory::dma_address::placed_link::<T>(address) }?;
+        Some((value, at))
     }
 }
 
@@ -92,28 +132,23 @@ impl<T: 'static> core::fmt::Debug for Placed<T> {
     }
 }
 
-impl<T: 'static> Placed<T> {
-    /// Reunite an allocation whose HAL owner retained its original placement.
-    ///
-    /// # Safety
-    /// `value` is the exact original allocation consumed from `Placed<T>`.
-    /// All field borrows have ended and hardware has stopped following it.
-    #[cfg(feature = "bluetooth-engine")]
-    #[allow(
-        unsafe_code,
-        reason = "the retained owner restores the original placement"
-    )]
-    pub(crate) unsafe fn from_retained(value: &'static mut T) -> Self {
-        Self { value }
-    }
+/// A bound allocation: the storage, its complete DMA range, its projection
+/// and the binding computed from them.
+type Bound<T, R> = (
+    &'static mut T,
+    oer_portable_memory::StableDmaRange<'static>,
+    crate::system::memory::dma_address::PlacementProjection,
+    R,
+);
 
+impl<T: 'static> Placed<T> {
     /// Bind the allocation in space `S`: its complete DMA range and its
     /// projection, then `bind`'s binding computed from them. A refusal of
     /// the address, or of `bind`, returns the placement whole: the same
     /// allocation, which `bind` saw only through a borrow, and nothing was
     /// published to hardware. A refusal's cause is `Copy`, so it carries no
     /// range proof of the allocation out beside the placement.
-    #[allow(unsafe_code, reason = "the consumed Placed proves static DMA storage")]
+    #[expect(unsafe_code, reason = "the consumed Placed proves static DMA storage")]
     pub(crate) fn bind_dma<S: crate::radio::ieee80211::dma::space::DmaSpace, R, E: Copy>(
         self,
         bind: impl FnOnce(
@@ -121,15 +156,7 @@ impl<T: 'static> Placed<T> {
             &oer_portable_memory::StableDmaRange<'static>,
             &crate::system::memory::dma_address::PlacementProjection,
         ) -> Result<R, E>,
-    ) -> Result<
-        (
-            &'static mut T,
-            oer_portable_memory::StableDmaRange<'static>,
-            crate::system::memory::dma_address::PlacementProjection,
-            R,
-        ),
-        (DmaBindRefusal<E>, Self),
-    > {
+    ) -> Result<Bound<T, R>, (DmaBindRefusal<E>, Self)> {
         let (storage, projection) =
             match crate::system::memory::dma_address::PlacementProjection::take::<S, _>(self) {
                 Ok(taken) => taken,
@@ -294,17 +321,6 @@ impl<L> PlacedTxLease<L> {
         Self { lease, region }
     }
 
-    #[cfg(test)]
-    pub(crate) fn host_refused(
-        lease: L,
-        error: crate::system::memory::dma_address::ProjectionError,
-    ) -> Self {
-        Self {
-            lease,
-            region: Err(error),
-        }
-    }
-
     /// The lease.
     pub fn into_inner(self) -> L {
         self.lease
@@ -319,7 +335,7 @@ impl<L> core::ops::Deref for PlacedTxLease<L> {
     }
 }
 
-#[allow(unsafe_code, reason = "the stability is the wrapped lease's")]
+#[expect(unsafe_code, reason = "the stability is the wrapped lease's")]
 // SAFETY: immutable region metadata does not change the wrapped lease's
 // stability. The backing cannot be replaced through the wrapper.
 unsafe impl<L: StableDmaBacking> StableDmaBacking for PlacedTxLease<L> {
@@ -412,10 +428,7 @@ macro_rules! dma_static {
         $vis:vis static $name:ident: $ty:ty = zeroed in $section:literal;
         $($rest:tt)*
     ) => {
-        const _: () = assert!(
-            $crate::system::memory::dma_static::is_dma_section($section),
-            "a DMA static lives in a `.dma.bss.<block>` section"
-        );
+        const _: () = if !$crate::system::memory::dma_static::is_dma_section($section) { panic!("a DMA static lives in a `.dma.bss.<block>` section") };
         $(#[$meta])*
         #[unsafe(link_section = $section)]
         $vis static $name: $crate::system::memory::dma_static::DmaStatic<$ty> =
@@ -430,6 +443,25 @@ macro_rules! dma_static {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    // As above: the macros' placement is unsafe code in this crate only.
+    #[allow(unsafe_code, reason = "an arena's place over a DMA static")]
+    fn an_arena_over_a_dma_static_is_claimed_once() {
+        oer_portable_memory::arena! {
+            PlacementCheck: window crate::layouts::DmaWindow, count 1, size 64, floor 0,
+                placed by crate::dma_static as crate::system::memory::dma_static::DmaStatic
+                in ".dma.bss.placement_check";
+        }
+        type Check = oer_portable_memory::arena::Arena<PlacementCheck, 64>;
+        let (_arena, mut fresh) = Check::claim().expect("the first claim");
+        assert!(fresh.next().is_some(), "its one buffer, fresh");
+        assert!(fresh.next().is_none());
+        assert!(
+            Check::claim().is_none(),
+            "a second claim of the place is refused"
+        );
+    }
 
     #[test]
     fn a_placed_pair_splits_into_its_own_two_values() {

@@ -1,0 +1,245 @@
+//! The vendor's side: its function run by the evaluator over the ROM, its
+//! device accesses on the journal over the same models as ours.
+//!
+//! - A load or store at an address a journal memory holds is that
+//!   memory's access, a word or a byte; a half-word is refused (the
+//!   journal has none), and the run stops there.
+//! - A load the machine names a repeat that changed nothing is a sample of
+//!   a wait: it moves the run's time one microsecond before it reads, and
+//!   is marked [`Mark::Repeat`] (`tasks/603`, "Q2 narrowed").
+//! - A call to `ets_delay_us(n)` is taken: it is marked [`Mark::Delay`] and
+//!   moves the run's time n microseconds. Its own code reads the CPU's
+//!   counter, which is no instruction of the set.
+//! - Every other call runs as the ROM's code.
+
+use oer_portable_mmio::hook::Hook;
+use oer_tools_analysis_riscv_execute::{
+    Bus, C, Called, End, Loaded, M, Machine, Reg, Registers, Repeat, Runs, Stop, Stored, Width,
+};
+use oer_tools_test_journal::{Answers, JournalLog};
+
+use crate::{planes::Mark, rom::Rom};
+
+#[cfg(test)]
+mod tests;
+
+/// The set the vendor's code is run with.
+const RUNS: Runs = Runs::base().with(M).with(C);
+
+/// The address a return to ends the run at: one no segment holds.
+const SENTINEL: u32 = 0xffff_fff0;
+
+/// The most instructions one run makes.
+pub const BUDGET: u64 = 10_000_000;
+
+/// The callee-saved registers the entry gives named values, checked after
+/// the return: `sp`, `s0`–`s1` and `s2`–`s11`.
+const SAVED: [Reg; 13] = [
+    Reg::SP,
+    Reg::constant::<8>(),
+    Reg::constant::<9>(),
+    Reg::constant::<18>(),
+    Reg::constant::<19>(),
+    Reg::constant::<20>(),
+    Reg::constant::<21>(),
+    Reg::constant::<22>(),
+    Reg::constant::<23>(),
+    Reg::constant::<24>(),
+    Reg::constant::<25>(),
+    Reg::constant::<26>(),
+    Reg::constant::<27>(),
+];
+
+/// The value the entry gives callee-saved register `x<n>`, but `sp`.
+const fn saved_value(register: Reg) -> u32 {
+    0x5eed_0000 | (register.number() as u32)
+}
+
+/// A callee-saved register the function did not restore.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Clobbered {
+    pub register: Reg,
+    pub given: u32,
+    pub returned: Option<u32>,
+}
+
+/// How the vendor's run ended.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Ended {
+    /// It returned, every callee-saved register as given.
+    Returned { steps: u64 },
+    /// It returned with these callee-saved registers changed: the ABI is
+    /// broken, a finding.
+    Clobbered {
+        steps: u64,
+        registers: Vec<Clobbered>,
+    },
+    /// It stopped before its return.
+    Stopped { pc: u32, stop: Stop, steps: u64 },
+    /// The machine could not be made: the sentinel lies in a segment.
+    Unmade,
+}
+
+/// The vendor's bus onto a journal.
+struct VendorBus<'l, A: Answers> {
+    log: &'l JournalLog<A, Mark>,
+    /// `ets_delay_us`'s first address.
+    delay: Option<u32>,
+    /// The entries the run made.
+    entries: usize,
+    /// The address each run of entries was made from, with the index of
+    /// the entry it begins at; the report names its function.
+    labels: Vec<(usize, u32)>,
+}
+
+impl<'l, A: Answers> VendorBus<'l, A> {
+    /// The bus onto `log`, taking each call to `delay` as `ets_delay_us`.
+    const fn new(log: &'l JournalLog<A, Mark>, delay: Option<u32>) -> Self {
+        Self {
+            log,
+            delay,
+            entries: 0,
+            labels: Vec::new(),
+        }
+    }
+
+    /// The next entry is made from `pc`.
+    fn label(&mut self, pc: u32) {
+        if self.labels.last().is_none_or(|&(_, last)| last != pc) {
+            self.labels.push((self.entries, pc));
+        }
+    }
+
+    fn mark(&mut self, mark: Mark) {
+        self.log.mark(mark);
+        self.entries = self.entries.saturating_add(1);
+    }
+}
+
+impl<A: Answers> Bus for VendorBus<'_, A> {
+    fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded {
+        let Some((memory, offset)) = usize::try_from(address)
+            .ok()
+            .and_then(|address| self.log.block_at(address))
+        else {
+            return Loaded::NotMine;
+        };
+        if width == Width::Half {
+            return Loaded::Refused;
+        }
+        self.label(pc);
+        if repeat == Repeat::Unchanged {
+            self.log.time().advance(1);
+            self.mark(Mark::Repeat);
+        }
+        let value = match width {
+            Width::Byte => self.log.load_byte(memory, offset),
+            Width::Half | Width::Word => self.log.load(memory, offset),
+        };
+        self.entries = self.entries.saturating_add(1);
+        Loaded::Value(value)
+    }
+
+    fn store(&mut self, address: u32, width: Width, value: u32, pc: u32) -> Stored {
+        let Some((memory, offset)) = usize::try_from(address)
+            .ok()
+            .and_then(|address| self.log.block_at(address))
+        else {
+            return Stored::NotMine;
+        };
+        if width == Width::Half {
+            return Stored::Refused;
+        }
+        self.label(pc);
+        match width {
+            Width::Byte => self.log.store_byte(memory, offset, value),
+            Width::Half | Width::Word => self.log.store(memory, offset, value),
+        }
+        self.entries = self.entries.saturating_add(1);
+        Stored::Done
+    }
+
+    fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
+        if Some(target) != self.delay {
+            return Called::NotTaken;
+        }
+        let Some(micros) = registers.get(Reg::A0) else {
+            // Its argument unset: its own code runs, and stops at the read.
+            return Called::NotTaken;
+        };
+        if let Some(caller) = registers.get(Reg::RA) {
+            self.label(caller.wrapping_sub(2));
+        }
+        self.mark(Mark::Delay(micros));
+        self.log.time().advance(micros);
+        Called::Taken
+    }
+}
+
+/// What the vendor's run left: how it ended and the address each run of
+/// its entries was made from, with the index of the entry it begins at.
+pub struct Run {
+    pub ended: Ended,
+    pub labels: Vec<(usize, u32)>,
+}
+
+/// Run the function at `entry` of `rom` with `arguments` in its argument
+/// registers on `log`, whose memories the caller placed as our side's.
+pub fn run<A: Answers>(
+    rom: &Rom,
+    entry: u32,
+    arguments: &[(Reg, u32)],
+    log: &JournalLog<A, Mark>,
+) -> Run {
+    let mut bus = VendorBus::new(log, rom.function("ets_delay_us"));
+    let Ok(mut machine) = Machine::new(rom.memory.clone(), entry, SENTINEL, RUNS) else {
+        return Run {
+            ended: Ended::Unmade,
+            labels: bus.labels,
+        };
+    };
+    for register in SAVED {
+        let value = if register == Reg::SP {
+            rom.stack_top
+        } else {
+            saved_value(register)
+        };
+        machine.registers_mut().set(register, value);
+    }
+    for &(register, value) in arguments {
+        machine.registers_mut().set(register, value);
+    }
+    let ended = match machine.run(&mut bus, BUDGET) {
+        End::Returned { registers, steps } => {
+            let clobbered: Vec<Clobbered> = SAVED
+                .iter()
+                .filter_map(|&register| {
+                    let given = if register == Reg::SP {
+                        rom.stack_top
+                    } else {
+                        saved_value(register)
+                    };
+                    let returned = registers.get(register);
+                    (returned != Some(given)).then_some(Clobbered {
+                        register,
+                        given,
+                        returned,
+                    })
+                })
+                .collect();
+            if clobbered.is_empty() {
+                Ended::Returned { steps }
+            } else {
+                Ended::Clobbered {
+                    steps,
+                    registers: clobbered,
+                }
+            }
+        }
+        End::Stopped { pc, stop, steps } => Ended::Stopped { pc, stop, steps },
+    };
+    Run {
+        ended,
+        labels: bus.labels,
+    }
+}

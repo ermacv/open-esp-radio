@@ -6,6 +6,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
     let mut observer = Observer {
         ledger: &mut ledger,
         deepest: 0,
+        shallowest: 0,
         dynamic: false,
         expression_limited: false,
         unexpanded: Vec::new(),
@@ -21,6 +22,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
     Observation {
         depth: Some(0),
         complete: false,
+        keeps_sp: false,
         expression_limited: observer.expression_limited,
         limit_events: [0; 2],
         resolved: observer.transfers,
@@ -71,7 +73,7 @@ fn closed_graph_keeps_the_shared_contract_for_every_edge_and_gap() {
                 let record = edge(0x1000, target, relation, external);
                 assert_eq!(
                     observation(std::slice::from_ref(&record)).closed_graph(),
-                    oer_tools_analysis_riscv_analysis::writes::closes_local_graph(&record),
+                    oer_tools_analysis_riscv_analysis::closes_local_graph(&record),
                     "{record:?}",
                 );
             }
@@ -90,7 +92,7 @@ fn closed_graph_keeps_the_shared_contract_for_every_edge_and_gap() {
         };
         assert_eq!(
             observation(std::slice::from_ref(&record)).closed_graph(),
-            oer_tools_analysis_riscv_analysis::writes::closes_local_graph(&record),
+            oer_tools_analysis_riscv_analysis::closes_local_graph(&record),
         );
     }
     assert!(observation(&[]).closed_graph());

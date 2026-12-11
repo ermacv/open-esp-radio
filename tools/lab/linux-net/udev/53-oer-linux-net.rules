@@ -1,0 +1,5 @@
+# open-esp-radio HIL stand: the linux-net helper without sudo. Group uucp,
+# the stand user's group of 52-oer-uhubctl.rules. rfkill(8) opens /dev/rfkill
+# read-write; OpenOCD opens the board's USB device node for its builtin USB-JTAG.
+KERNEL=="rfkill", SUBSYSTEM=="misc", GROUP="uucp", MODE="0664"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="303a", ATTR{idProduct}=="1001", GROUP="uucp", MODE="0664"

@@ -1,73 +1,15 @@
-//! Bundles made around an application encoded earlier.
+//! Bundles made around an application encoded earlier: a catalog ESP-IDF
+//! build's, with the boot files of its own build.
 
 use std::path::Path;
 
 use oer_tools_image_bundle::ImageBundle;
+use oer_tools_os_durable::FileSystem;
 
-use crate::{Boot, Result};
-
-/// The boot files of a bundle made around an application encoded before.
-pub enum BootFiles<'a> {
-    /// A staged image: the bootloader is encoded from an ELF of the
-    /// application (its bytes do not depend on the ELF's code), the
-    /// partition table from the chip's CSV, and the OTA selection beside them;
-    /// `build` is what the archived application was built with.
-    Encode {
-        elf: &'a Path,
-        build: oer_tools_image_bundle::Build,
-    },
-    /// A catalog image the ESP-IDF bootloader loads: the bootloader and
-    /// partition table of its own build ([`Boot::EspIdfBootloader`]).
-    Given {
-        bootloader: &'a Path,
-        partition_table: &'a Path,
-    },
-}
-
-/// The bundle published in `output` (built in its staging directory, see
-/// [`crate::exclusion::Staging`]) of an `application` image encoded earlier (a
-/// run's archive, or a catalog ESP-IDF build) for `chip` of the repository at
-/// `root`, with the boot files `boot` names: what a replay or a catalog
-/// application flashes, encoded here so a flash still only writes bundle
-/// files.
-pub fn around(
-    root: &Path,
-    chip: &str,
-    application: &Path,
-    boot: BootFiles<'_>,
-    output: &Path,
-) -> Result<ImageBundle> {
-    let profile = crate::profile(root, chip)?;
-    let flash = profile
-        .facts
-        .flash
-        .clone()
-        .ok_or("the chip names no flash map")?;
-    match boot {
-        BootFiles::Encode { elf, build } => {
-            let staging = crate::exclusion::Staging::begin(output)?;
-            let mut bundle = ImageBundle::new(staging.directory(), &profile, flash, build);
-            std::fs::copy(application, bundle.application())?;
-            crate::staged::encode_boot_files(root, &profile, &std::fs::read(elf)?, &mut bundle)?;
-            staging.publish(bundle)
-        }
-        BootFiles::Given {
-            bootloader,
-            partition_table,
-        } => esp_idf(
-            &EspIdfChip {
-                id: &profile.facts.id,
-                rust_target: &profile.facts.rust_target,
-                espflash_chip: &profile.facts.espflash_chip,
-                flash: &flash,
-            },
-            application,
-            bootloader,
-            partition_table,
-            output,
-        ),
-    }
-}
+use crate::{
+    Boot, Result,
+    exclusion::{Building, Hold, Lease},
+};
 
 /// A chip as the boot files of a catalog ESP-IDF build need it: the chip's
 /// identity for the bundle and its flash map.
@@ -79,38 +21,46 @@ pub struct EspIdfChip<'a> {
     pub flash: &'a oer_chips_family_facts::FlashMap,
 }
 
-/// The bundle published in `output` of a catalog `application` with the
-/// bootloader and partition table of its own ESP-IDF build ([`Boot::EspIdfBootloader`]).
-pub fn esp_idf(
+/// The bundle published in the output `lease` holds, in `fs`, of a catalog
+/// `application` with the bootloader and partition table of its own
+/// ESP-IDF build ([`Boot::EspIdfBootloader`]).
+pub fn esp_idf<H: Hold>(
+    fs: &dyn FileSystem,
+    lease: Lease<H>,
     chip: &EspIdfChip<'_>,
     application: &Path,
     bootloader: &Path,
     partition_table: &Path,
-    output: &Path,
 ) -> Result<ImageBundle> {
     // Given boot files are another build's: refuse what is not the chip's
-    // before anything is staged.
+    // before the output is emptied. Every input is read before then: any
+    // may lie in it.
     let espflash = crate::encode::chip(chip.espflash_chip)?;
-    let read =
-        |path: &Path| std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()));
-    crate::encode::require_chip_image(&read(bootloader)?, espflash)
+    let read = |path: &Path| {
+        fs.read(path)
+            .map_err(|error| format!("{}: {error}", path.display()))
+    };
+    let bootloader_bytes = read(bootloader)?;
+    crate::encode::require_chip_image(&bootloader_bytes, espflash)
         .map_err(|error| format!("bootloader {}: {error}", bootloader.display()))?;
-    crate::encode::require_partition_table(&read(partition_table)?)
+    let partition_bytes = read(partition_table)?;
+    crate::encode::require_partition_table(&partition_bytes)
         .map_err(|error| format!("partition table {}: {error}", partition_table.display()))?;
-    let staging = crate::exclusion::Staging::begin(output)?;
+    let application = read(application)?;
+    let building = Building::begin(fs, lease)?;
     let bundle = ImageBundle::from_parts(
-        staging.directory(),
+        building.directory(),
         chip.id,
         chip.rust_target,
         Boot::EspIdfBootloader,
         chip.flash.clone(),
         oer_tools_image_bundle::Build::EspIdf,
     );
-    std::fs::copy(application, bundle.application())?;
-    std::fs::copy(bootloader, bundle.bootloader())?;
-    std::fs::copy(partition_table, bundle.partitions())?;
-    staging.publish(bundle)
+    crate::write_over(fs, &bundle.application(), &application)?;
+    crate::write_over(fs, &bundle.bootloader(), &bootloader_bytes)?;
+    crate::write_over(fs, &bundle.partitions(), &partition_bytes)?;
+    building.publish(fs, bundle)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -1,0 +1,50 @@
+error[E0080]: evaluation panicked: an interface's places are counted in a byte
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_protocols_ieee80211_contracts_port::InterfaceLayout::<oer_protocols_ieee80211_contracts_port::Station, 256, 0, 0>::CHECKED` failed here
+  |
+ ::: src/data/layout.rs
+  |
+  |         panic!("an interface's places are counted in a byte")
+  |         ----------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> tests/ui/interface_counts.rs:6:26
+  |
+6 | pub const PAIRWISE: () = InterfaceLayout::<Station, 256, 0, 0>::CHECKED; // ui-error@outside: E0080: evaluation panicked: an interfac...
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0080]: evaluation panicked: an interface's places are counted in a byte
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_protocols_ieee80211_contracts_port::InterfaceLayout::<oer_protocols_ieee80211_contracts_port::Station, 1, 256, 0>::CHECKED` failed here
+  |
+ ::: src/data/layout.rs
+  |
+  |         panic!("an interface's places are counted in a byte")
+  |         ----------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> tests/ui/interface_counts.rs:8:24
+  |
+8 | pub const GROUPS: () = InterfaceLayout::<Station, 1, 256, 0>::CHECKED;
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0080]: evaluation panicked: an interface's places are counted in a byte
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_protocols_ieee80211_contracts_port::InterfaceLayout::<oer_protocols_ieee80211_contracts_port::Station, 1, 0, 256>::CHECKED` failed here
+  |
+ ::: src/data/layout.rs
+  |
+  |         panic!("an interface's places are counted in a byte")
+  |         ----------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+  --> tests/ui/interface_counts.rs:10:28
+   |
+10 | pub const AGREEMENTS: () = InterfaceLayout::<Station, 1, 0, 256>::CHECKED;
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

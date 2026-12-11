@@ -1,34 +1,42 @@
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the radio's controller and the roles"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_wrap,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_sign_loss,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::let_underscore_must_use,
-    clippy::let_underscore_untyped,
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
+#![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![cfg_attr(
     test,
     allow(
         clippy::let_underscore_must_use,
         clippy::let_underscore_untyped,
-        clippy::arithmetic_side_effects,
-        clippy::indexing_slicing,
-        clippy::panic,
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::unreachable,
-        clippy::todo,
-        clippy::unimplemented,
-        clippy::disallowed_macros,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![cfg_attr(
+    test,
+    allow(
         clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::unwrap_in_result,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -53,7 +61,6 @@ pub mod join;
 pub mod link;
 pub mod link_monitor;
 pub mod machine;
-pub mod modem_sleep;
 mod pool;
 pub mod power_save;
 pub mod receive;
@@ -67,7 +74,6 @@ pub mod association;
 pub mod data;
 pub mod epoch;
 pub mod events;
-pub mod port;
 
 pub mod scan;
 pub mod security;

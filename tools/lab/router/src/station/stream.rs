@@ -109,7 +109,12 @@ impl Capture {
         // Let tcpdump deliver its final buffered packet batch and statistics.
         // Killing SSH as soon as ping reports completion can truncate seq 100.
         // Incomplete/failed captures remain failures after this bounded drain.
-        let waited = self.child.wait_timeout(Some(Duration::from_secs(10)));
+        let waited = self
+            .child
+            .wait_until(oer_tools_os_process::deadline::Deadline::after(
+                std::time::Instant::now(),
+                Duration::from_secs(10),
+            ));
         let status = self.child.try_wait().ok().flatten();
         let (complete, diagnostics) = self
             .diagnostics
@@ -140,7 +145,7 @@ impl Capture {
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        let _ = self.child.stop();
         if let Some(command) = self.command.take() {
             let diagnostics = self
                 .diagnostics
@@ -316,7 +321,7 @@ impl Departure {
             .try_wait()
             .map(|status| status.is_some())
             .map_err(|_| "cannot read departure observer status".to_owned());
-        let _ = self.child.kill();
+        let _ = self.child.stop();
         let status = self.child.try_wait().ok().flatten();
         let diagnostics = self
             .diagnostics

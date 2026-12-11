@@ -9,10 +9,8 @@ publish = false
 description = "Generates the regulatory domain tables from a pinned subset of wireless-regdb"
 
 [dependencies]
-clap = { version = "=4.5.48", features = ["derive"] }
-
-[dev-dependencies]
-tempfile = "=3.27.0"
+clap = { workspace = true, features = ["derive"] }
+oer-tools-os-process = { path = "../../os/process" }
 
 [lints]
 workspace = true

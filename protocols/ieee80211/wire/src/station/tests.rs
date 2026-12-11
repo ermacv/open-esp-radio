@@ -2,27 +2,41 @@ use super::*;
 use crate::data::MsduParts;
 use crate::security::{AssociationAkm, AssociationSecurity, Pmkid, RsnAssociation, SaePwe, Spp};
 use crate::sequence::seq;
+use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
 
 const LOCAL: [u8; 6] = [0x02, 0, 0, 0x12, 0x34, 0x56];
 const BSSID: [u8; 6] = [0x30, 0x05, 0x5c, 0x11, 0x22, 0x33];
 
+fn own(octets: [u8; 6]) -> crate::address::OwnAddress {
+    crate::address::OwnAddress::new(
+        oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(octets)).unwrap(),
+    )
+}
+
+fn bss(octets: [u8; 6]) -> crate::address::Bssid {
+    crate::address::Bssid::new(
+        oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(octets)).unwrap(),
+    )
+    .unwrap()
+}
+
 /// The MSDU fields of a fixture written as DA, SA, EtherType and payload.
 fn msdu(frame: &[u8]) -> MsduParts<'_> {
     MsduParts {
-        destination: frame[..6].try_into().unwrap(),
-        source: frame[6..12].try_into().unwrap(),
-        ether_type: u16::from_be_bytes([frame[12], frame[13]]),
+        destination: Eui48::new(frame[..6].try_into().unwrap()),
+        source: Eui48::new(frame[6..12].try_into().unwrap()),
+        ether_type: EtherType::new(u16::from_be_bytes([frame[12], frame[13]])),
         payload: &frame[14..],
     }
 }
 
 fn authentication_response(status_code: u16) -> [u8; 30] {
     let mut frame = [0_u8; 30];
-    frame[0..2].copy_from_slice(&OPEN_AUTHENTICATION_FRAME_CONTROL.to_le_bytes());
+    frame[0..2].copy_from_slice(&OPEN_AUTHENTICATION_FRAME_CONTROL.to_bytes());
     frame[4..10].copy_from_slice(&LOCAL);
     frame[10..16].copy_from_slice(&BSSID);
     frame[16..22].copy_from_slice(&BSSID);
-    frame[26..28].copy_from_slice(&OPEN_SYSTEM_RESPONSE_SEQUENCE.to_le_bytes());
+    frame[26..28].copy_from_slice(&2_u16.to_le_bytes());
     frame[28..30].copy_from_slice(&status_code.to_le_bytes());
     frame
 }
@@ -32,10 +46,12 @@ fn encodes_open_authentication_request() {
     let mut output = [0xa5; 32];
     let length = OpenAuthenticationRequest {
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        bssid: crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap())
-            .unwrap(),
+        bssid: crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
         sequence_number: seq(0x123),
     }
     .encode(&mut output)
@@ -57,10 +73,12 @@ fn encodes_sta_action_frame_around_owned_body() {
     let length = StaManagementFrame {
         subtype: StaManagementSubtype::Action,
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        bssid: crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap())
-            .unwrap(),
+        bssid: crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
         sequence_number: seq(0x123),
         body: &body,
     }
@@ -84,10 +102,12 @@ fn encodes_protected_action_frame_with_its_ccmp_header() {
     let length = StaProtectedManagementFrame {
         subtype: StaManagementSubtype::Action,
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        bssid: crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap())
-            .unwrap(),
+        bssid: crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
         sequence_number: seq(0x123),
         ccmp_header,
         body: &body,
@@ -112,10 +132,12 @@ fn a_deauthentication_carries_its_reason_plain_or_protected() {
     let length = StaManagementFrame {
         subtype: StaManagementSubtype::Deauthentication,
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        bssid: crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap())
-            .unwrap(),
+        bssid: crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
         sequence_number: seq(0x10),
         body: &reason,
     }
@@ -125,9 +147,13 @@ fn a_deauthentication_carries_its_reason_plain_or_protected() {
     assert_eq!(
         parse_sta_disconnect(
             &output[..length],
-            crate::address::OwnAddress::new(crate::address::IndividualAddress::new(LOCAL).unwrap()),
-            crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap())
-                .unwrap(),
+            crate::address::OwnAddress::new(
+                oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap()
+            ),
+            crate::address::Bssid::new(
+                oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap()
+            )
+            .unwrap(),
         ),
         None,
         "the station's own Deauthentication is not addressed to it"
@@ -140,10 +166,12 @@ fn a_deauthentication_carries_its_reason_plain_or_protected() {
     let length = StaProtectedManagementFrame {
         subtype: StaManagementSubtype::Deauthentication,
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        bssid: crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap())
-            .unwrap(),
+        bssid: crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
         sequence_number: seq(0x11),
         ccmp_header,
         body: &reason,
@@ -162,13 +190,15 @@ fn sae_authentication_frames_round_trip() {
     let mut output = [0xa5; 40];
     let length = SaeAuthenticationFrame {
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new(LOCAL).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        bssid: crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap())
-            .unwrap(),
+        bssid: crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
         sequence_number: seq(0x123),
-        transaction: SAE_COMMIT_TRANSACTION,
-        status_code: 126,
+        transaction: crate::management::AuthenticationTransaction::SAE_COMMIT,
+        status_code: crate::status::StatusCode::SAE_HASH_TO_ELEMENT,
         body: &body,
     }
     .encode(&mut output)
@@ -184,16 +214,16 @@ fn sae_authentication_frames_round_trip() {
     reply[10..16].copy_from_slice(&BSSID);
     reply[26] = 2;
     assert_eq!(
-        parse_sae_authentication(&reply[..length], LOCAL, BSSID),
+        parse_sae_authentication(&reply[..length], Eui48::new(LOCAL), Eui48::new(BSSID)),
         Some(SaeAuthentication {
-            transaction: SAE_CONFIRM_TRANSACTION,
-            status_code: 126,
+            transaction: crate::management::AuthenticationTransaction::SAE_CONFIRM,
+            status_code: crate::status::StatusCode::SAE_HASH_TO_ELEMENT,
             body: &body,
         })
     );
     reply[24] = 0;
     assert_eq!(
-        parse_sae_authentication(&reply[..length], LOCAL, BSSID),
+        parse_sae_authentication(&reply[..length], Eui48::new(LOCAL), Eui48::new(BSSID)),
         None
     );
 }
@@ -202,20 +232,52 @@ fn sae_authentication_frames_round_trip() {
 fn parses_only_matching_open_authentication_response() {
     let frame = authentication_response(17);
     assert_eq!(
-        parse_open_authentication_response(&frame, LOCAL, BSSID),
-        Some(OpenAuthenticationResponse { status_code: 17 })
+        parse_open_authentication_response(&frame, Eui48::new(LOCAL), Eui48::new(BSSID)),
+        Some(OpenAuthenticationResponse {
+            status_code: crate::status::StatusCode::DENIED_NO_MORE_STAS
+        })
     );
     assert_eq!(
-        parse_open_authentication_response(&frame, [0; 6], BSSID),
+        parse_open_authentication_response(&frame, Eui48::new([0; 6]), Eui48::new(BSSID)),
         None
     );
 }
 
+/// Each field that names the exchange refuses the frame alone.
+#[test]
+fn an_authentication_of_another_exchange_is_not_read() {
+    // Frame Control, Address 1 to 3, algorithm, transaction.
+    for (octet, sae) in [
+        (0, true),
+        (4, true),
+        (10, true),
+        (16, true),
+        (24, true),
+        (26, false),
+    ] {
+        let mut open = authentication_response(0);
+        open[octet] ^= 0x10;
+        assert_eq!(
+            parse_open_authentication_response(&open, Eui48::new(LOCAL), Eui48::new(BSSID)),
+            None,
+            "{octet}"
+        );
+        let mut equals = authentication_response(0);
+        equals[24] = 3;
+        equals[octet] ^= 0x10;
+        assert_eq!(
+            parse_sae_authentication(&equals, Eui48::new(LOCAL), Eui48::new(BSSID)).is_none(),
+            sae,
+            "{octet}"
+        );
+    }
+}
+
 #[test]
 fn disconnect_parser_checks_receiver_bss_geometry_and_protection() {
-    use crate::address::{Bssid, IndividualAddress, OwnAddress};
-    let local = OwnAddress::new(IndividualAddress::new(LOCAL).unwrap());
-    let bssid = Bssid::new(IndividualAddress::new(BSSID).unwrap()).unwrap();
+    use crate::address::{Bssid, OwnAddress};
+    let local = OwnAddress::new(IndividualAddress::new(Eui48::new(LOCAL)).unwrap());
+    let bssid = Bssid::new(IndividualAddress::new(Eui48::new(BSSID)).unwrap()).unwrap();
     for (control, kind) in [
         (
             DEAUTHENTICATION_FRAME_CONTROL,
@@ -227,14 +289,14 @@ fn disconnect_parser_checks_receiver_bss_geometry_and_protection() {
         ),
     ] {
         let mut frame = [0_u8; MANAGEMENT_HEADER_LEN + 2];
-        frame[..2].copy_from_slice(&control.to_le_bytes());
+        frame[..2].copy_from_slice(&control.to_bytes());
         frame[4..10].copy_from_slice(&LOCAL);
         frame[10..16].copy_from_slice(&BSSID);
         frame[16..22].copy_from_slice(&BSSID);
         frame[24..26].copy_from_slice(&7_u16.to_le_bytes());
         let expected = Some(StaDisconnect {
             kind,
-            reason_code: 7,
+            reason_code: crate::status::ReasonCode::INVALID_CLASS3_FRAME,
         });
         assert_eq!(parse_sta_disconnect(&frame, local, bssid), expected);
         let mut broadcast = frame;
@@ -247,7 +309,8 @@ fn disconnect_parser_checks_receiver_bss_geometry_and_protection() {
         }
         for bits in [1, 4, 8, 0x100, 0x200, 0x400, 0x4000] {
             let mut invalid = frame;
-            invalid[..2].copy_from_slice(&(control | bits).to_le_bytes());
+            invalid[..2]
+                .copy_from_slice(&(u16::from_le_bytes(control.to_bytes()) | bits).to_le_bytes());
             assert_eq!(parse_sta_disconnect(&invalid, local, bssid), None);
         }
         for length in 0..frame.len() {
@@ -269,15 +332,19 @@ fn sta_data_frame_encodes_to_ds_llc_snap() {
     let mut output = [0; 64];
     let len = StaDataFrame {
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new([2, 3, 4, 5, 6, 7]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 3, 4, 5, 6, 7]))
+                .unwrap(),
         ),
         bssid: crate::address::Bssid::new(
-            crate::address::IndividualAddress::new([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
+            ]))
+            .unwrap(),
         )
         .unwrap(),
-        destination: [0x20, 0x21, 0x22, 0x23, 0x24, 0x25],
+        destination: Eui48::new([0x20, 0x21, 0x22, 0x23, 0x24, 0x25]),
         sequence_number: seq(0x123),
-        ether_type: 0x888e,
+        ether_type: EtherType::new(0x888e),
         payload: &[1, 2, 3],
     }
     .encode(&mut output)
@@ -296,18 +363,22 @@ fn protected_data_frame_selects_the_recovered_legacy_or_qos_layout() {
     let mut output = [0; 64];
     let frame = StaProtectedDataFrame {
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new([2, 3, 4, 5, 6, 7]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 3, 4, 5, 6, 7]))
+                .unwrap(),
         ),
         bssid: crate::address::Bssid::new(
-            crate::address::IndividualAddress::new([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
+            ]))
+            .unwrap(),
         )
         .unwrap(),
-        destination: [0x20, 0x21, 0x22, 0x23, 0x24, 0x25],
+        destination: Eui48::new([0x20, 0x21, 0x22, 0x23, 0x24, 0x25]),
         sequence_number: seq(0x123),
-        user_priority: 7,
-        peer_qos: true,
+        user_priority: crate::qos::WmmUserPriority::UP7,
+        peer_qos: crate::data::PeerQos::Qos,
         ccmp_header: [3, 0, 0, 0x20, 0, 0, 0, 0],
-        ether_type: 0x888e,
+        ether_type: EtherType::new(0x888e),
         payload: &[1, 2, 3],
     };
     let len = frame.encode(&mut output).unwrap();
@@ -319,7 +390,7 @@ fn protected_data_frame_selects_the_recovered_legacy_or_qos_layout() {
     assert_eq!(&output[42..len], &[1, 2, 3]);
 
     let len = StaProtectedDataFrame {
-        peer_qos: false,
+        peer_qos: crate::data::PeerQos::NonQos,
         ..frame
     }
     .encode(&mut output)
@@ -335,18 +406,22 @@ fn protected_data_frame_selects_the_recovered_legacy_or_qos_layout() {
 fn protected_data_frame_fully_overwrites_a_reused_dma_slot() {
     let frame = StaProtectedDataFrame {
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new([2, 3, 4, 5, 6, 7]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 3, 4, 5, 6, 7]))
+                .unwrap(),
         ),
         bssid: crate::address::Bssid::new(
-            crate::address::IndividualAddress::new([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
+            ]))
+            .unwrap(),
         )
         .unwrap(),
-        destination: [0x20, 0x21, 0x22, 0x23, 0x24, 0x25],
+        destination: Eui48::new([0x20, 0x21, 0x22, 0x23, 0x24, 0x25]),
         sequence_number: seq(0x123),
-        user_priority: 7,
-        peer_qos: true,
+        user_priority: crate::qos::WmmUserPriority::UP7,
+        peer_qos: crate::data::PeerQos::Qos,
         ccmp_header: [3, 0, 0, 0x20, 0, 0, 0, 0],
-        ether_type: 0x888e,
+        ether_type: EtherType::new(0x888e),
         payload: &[1, 2, 3],
     };
     let mut zeroed = [0_u8; 64];
@@ -364,18 +439,22 @@ fn protected_he_control_keeps_ccmp_immediately_after_qos() {
     let mut output = [0xa5; 64];
     let len = StaProtectedDataFrame {
         source: crate::address::OwnAddress::new(
-            crate::address::IndividualAddress::new([2, 3, 4, 5, 6, 7]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 3, 4, 5, 6, 7]))
+                .unwrap(),
         ),
         bssid: crate::address::Bssid::new(
-            crate::address::IndividualAddress::new([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]).unwrap(),
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
+            ]))
+            .unwrap(),
         )
         .unwrap(),
-        destination: [0x20, 0x21, 0x22, 0x23, 0x24, 0x25],
+        destination: Eui48::new([0x20, 0x21, 0x22, 0x23, 0x24, 0x25]),
         sequence_number: seq(0x123),
-        user_priority: 0,
-        peer_qos: true,
+        user_priority: crate::qos::WmmUserPriority::UP0,
+        peer_qos: crate::data::PeerQos::Qos,
         ccmp_header: [3, 0, 0, 0x20, 0, 0, 0, 0],
-        ether_type: 0x0806,
+        ether_type: EtherType::new(0x0806),
         payload: &[1, 2, 3],
     }
     .encode_with_he_control(
@@ -403,10 +482,10 @@ fn protected_amsdu_encodes_two_msdus_and_round_trips() {
     let mut output = [0_u8; 96];
     assert_eq!(sta_protected_amsdu_frame_length(&msdus), Ok(87));
     let length = StaProtectedAmsduFrame {
-        source: [2, 3, 4, 5, 6, 7],
-        bssid: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
+        source: own([2, 3, 4, 5, 6, 7]),
+        bssid: bss([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]),
         sequence_number: seq(0x123),
-        user_priority: 7,
+        user_priority: crate::qos::WmmUserPriority::UP7,
         ccmp_header: [3, 0, 0, 0x20, 0, 0, 0, 0],
         msdus: &msdus,
     }
@@ -432,14 +511,14 @@ fn protected_amsdu_encodes_two_msdus_and_round_trips() {
     )
     .unwrap();
     let first_decoded = subframes.next().unwrap().unwrap();
-    assert_eq!(first_decoded.destination, first[..6]);
-    assert_eq!(first_decoded.source, first[6..12]);
-    assert_eq!(first_decoded.ether_type, 0x0800);
+    assert_eq!(first_decoded.destination.octets(), first[..6]);
+    assert_eq!(first_decoded.source.octets(), first[6..12]);
+    assert_eq!(first_decoded.ether_type, EtherType::new(0x0800));
     assert_eq!(first_decoded.payload, &[1, 2, 3]);
     let second_decoded = subframes.next().unwrap().unwrap();
-    assert_eq!(second_decoded.destination, second[..6]);
-    assert_eq!(second_decoded.source, second[6..12]);
-    assert_eq!(second_decoded.ether_type, 0x88b5);
+    assert_eq!(second_decoded.destination.octets(), second[..6]);
+    assert_eq!(second_decoded.source.octets(), second[6..12]);
+    assert_eq!(second_decoded.ether_type, EtherType::new(0x88b5));
     assert_eq!(second_decoded.payload, &[4, 5, 6]);
     assert_eq!(subframes.next(), None);
 }
@@ -454,10 +533,10 @@ fn protected_amsdu_fully_overwrites_a_reused_output_slot() {
     ];
     let msdus = [msdu(&first), msdu(&second)];
     let encoded = StaProtectedAmsduFrame {
-        source: [2, 3, 4, 5, 6, 7],
-        bssid: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
+        source: own([2, 3, 4, 5, 6, 7]),
+        bssid: bss([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]),
         sequence_number: seq(0x123),
-        user_priority: 7,
+        user_priority: crate::qos::WmmUserPriority::UP7,
         ccmp_header: [3, 0, 0, 0x20, 0, 0, 0, 0],
         msdus: &msdus,
     };
@@ -500,9 +579,9 @@ fn protected_amsdu_fully_overwrites_a_reused_output_slot() {
 fn protected_amsdu_rejects_the_unadvertised_large_class() {
     let payload = [0_u8; 1_986];
     let large = MsduParts {
-        destination: [0; 6],
-        source: [0; 6],
-        ether_type: 0,
+        destination: Eui48::new([0; 6]),
+        source: Eui48::new([0; 6]),
+        ether_type: EtherType::new(0),
         payload: &payload,
     };
     let frames = [large, large];
@@ -515,10 +594,10 @@ fn protected_amsdu_rejects_the_unadvertised_large_class() {
     );
     assert_eq!(
         StaProtectedAmsduFrame {
-            source: [2, 3, 4, 5, 6, 7],
-            bssid: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
+            source: own([2, 3, 4, 5, 6, 7]),
+            bssid: bss([0x10, 0x11, 0x12, 0x13, 0x14, 0x15]),
             sequence_number: seq(1),
-            user_priority: 0,
+            user_priority: crate::qos::WmmUserPriority::UP0,
             ccmp_header: [0; CCMP_HEADER_LEN],
             msdus: &frames,
         }
@@ -542,11 +621,15 @@ fn parses_association_response_and_masks_aid() {
     frame[30..58].copy_from_slice(&[
         45, 26, 0x20, 0, 0, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
     ]);
-    let response = parse_association_response(&frame[..58], LOCAL, BSSID).unwrap();
-    assert_eq!(response.status_code, 0);
-    assert_eq!(response.association_id, 42);
-    assert!(response.ht_capability);
-    assert!(response.wmm);
+    let response =
+        parse_association_response(&frame[..58], Eui48::new(LOCAL), Eui48::new(BSSID)).unwrap();
+    assert_eq!(response.status_code, crate::status::StatusCode::SUCCESS);
+    assert_eq!(response.association_id.aid().get(), 42);
+    assert_eq!(
+        response.ht_capability,
+        crate::scan::ElementPresence::Present
+    );
+    assert!(response.wmm());
 }
 
 #[test]
@@ -562,46 +645,49 @@ fn association_response_retains_complete_wmm_parameters() {
         0x43, 94, 0, 0x62, 0x32, 47, 0,
     ]);
 
-    let response = parse_association_response(&frame, LOCAL, BSSID).unwrap();
+    let response =
+        parse_association_response(&frame, Eui48::new(LOCAL), Eui48::new(BSSID)).unwrap();
     let parameters = response.wmm_parameters.unwrap();
     assert_eq!(parameters.parameter_set_count, 3);
     assert_eq!(
         parameters
             .access_category(crate::qos::WmmAccessCategory::Video)
-            .txop_limit_units_32_us,
+            .txop_limit
+            .units(),
         94
     );
     assert_eq!(
         parameters
             .access_category(crate::qos::WmmAccessCategory::Voice)
-            .txop_limit_units_32_us,
+            .txop_limit
+            .units(),
         47
     );
 }
 
 #[test]
 fn station_encoders_admit_complete_capacity_before_writing() {
-    use crate::address::{Bssid, IndividualAddress, OwnAddress};
-    let source = OwnAddress::new(IndividualAddress::new(LOCAL).unwrap());
-    let bssid = Bssid::new(IndividualAddress::new(BSSID).unwrap()).unwrap();
+    use crate::address::{Bssid, OwnAddress};
+    let source = OwnAddress::new(IndividualAddress::new(Eui48::new(LOCAL)).unwrap());
+    let bssid = Bssid::new(IndividualAddress::new(Eui48::new(BSSID)).unwrap()).unwrap();
     let sequence_number = seq(0);
     let data = StaDataFrame {
         source,
         bssid,
-        destination: BSSID,
+        destination: Eui48::new(BSSID),
         sequence_number,
-        ether_type: 0x888e,
+        ether_type: EtherType::new(0x888e),
         payload: &[1, 2, 3],
     };
     let protected_data = StaProtectedDataFrame {
         source,
         bssid,
-        destination: BSSID,
+        destination: Eui48::new(BSSID),
         sequence_number,
-        user_priority: 7,
-        peer_qos: true,
+        user_priority: crate::qos::WmmUserPriority::UP7,
+        peer_qos: crate::data::PeerQos::Qos,
         ccmp_header: [0; CCMP_HEADER_LEN],
-        ether_type: 0x0800,
+        ether_type: EtherType::new(0x0800),
         payload: &[1, 2, 3],
     };
     let open = OpenAuthenticationRequest {
@@ -628,8 +714,8 @@ fn station_encoders_admit_complete_capacity_before_writing() {
         source,
         bssid,
         sequence_number,
-        transaction: 1,
-        status_code: 0,
+        transaction: crate::management::AuthenticationTransaction::new(1),
+        status_code: crate::status::StatusCode::SUCCESS,
         body: &[1, 2, 3],
     };
     type Encoder<'a> = dyn Fn(&mut [u8]) -> Result<usize, StationFrameError> + 'a;
@@ -656,20 +742,31 @@ fn station_encoders_admit_complete_capacity_before_writing() {
     }
 }
 
-/// The RSN association of `akm`, without management protection unless
-/// `management` holds.
-fn rsn_association(akm: AssociationAkm, spp: Spp, management: bool) -> RsnAssociation {
+/// The RSN association of `akm`, with BIP-CMAC-128 when `management`
+/// protects management frames.
+fn rsn_association(
+    akm: AssociationAkm,
+    spp: Spp,
+    management: crate::security::ManagementProtection,
+) -> RsnAssociation {
     RsnAssociation {
         akm,
         spp,
-        management: management.then_some(crate::security::GroupManagementCipher::BipCmac128),
+        management: management
+            .capable()
+            .then_some(crate::security::GroupManagementCipher::BipCmac128),
         pmkid: None,
     }
 }
 
-/// SPP A-MSDU capable, then MFPC and MFPR when `protected`.
-const fn capabilities(protected: bool) -> u16 {
-    0x0400 | if protected { 0x00c0 } else { 0 }
+/// SPP A-MSDU capable, then the MFPC and MFPR of `management`.
+const fn capabilities(management: crate::security::ManagementProtection) -> u16 {
+    0x0400
+        | match management {
+            crate::security::ManagementProtection::Disabled => 0,
+            crate::security::ManagementProtection::Capable => 0x0080,
+            crate::security::ManagementProtection::Required => 0x00c0,
+        }
 }
 
 fn h2e() -> crate::security::rsn::RsnExtendedCapabilities {
@@ -679,8 +776,14 @@ fn h2e() -> crate::security::rsn::RsnExtendedCapabilities {
 #[test]
 fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
     let selected = SelectedRsn::rsn(
-        rsn_association(AssociationAkm::Psk, Spp::NotNegotiated, false),
-        capabilities(false),
+        rsn_association(
+            AssociationAkm::Psk,
+            Spp::NotNegotiated,
+            crate::security::ManagementProtection::Disabled,
+        ),
+        crate::security::rsn::RsnCapabilities::from_bytes(
+            capabilities(crate::security::ManagementProtection::Disabled).to_le_bytes(),
+        ),
         None,
     );
     let bytes = selected.as_bytes();
@@ -689,7 +792,7 @@ fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
     assert!(
         element
             .akm_suites()
-            .contains(crate::security::rsn::ieee_suite(2))
+            .contains(crate::security::rsn::AkmSuite::PSK)
     );
     // SPP A-MSDU capable only.
     assert_eq!(&bytes[20..22], &[0, 4]);
@@ -699,9 +802,11 @@ fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
         rsn_association(
             AssociationAkm::Sae(SaePwe::HashToElement),
             Spp::Negotiated,
-            true,
+            crate::security::ManagementProtection::Required,
         ),
-        capabilities(true),
+        crate::security::rsn::RsnCapabilities::from_bytes(
+            capabilities(crate::security::ManagementProtection::Required).to_le_bytes(),
+        ),
         Some(h2e()),
     );
     // MFPC, MFPR and SPP A-MSDU capable, then the RSNXE announcing H2E.
@@ -721,12 +826,14 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
         rsn_association(
             AssociationAkm::Sae(SaePwe::HuntingAndPecking),
             Spp::Negotiated,
-            true,
+            crate::security::ManagementProtection::Required,
         ),
-        capabilities(true),
+        crate::security::rsn::RsnCapabilities::from_bytes(
+            capabilities(crate::security::ManagementProtection::Required).to_le_bytes(),
+        ),
         Some(h2e()),
     );
-    let resumed = selected.with_pmkid(Pmkid([0x5a; 16])).unwrap();
+    let resumed = selected.with_pmkid(Pmkid::from_octets([0x5a; 16])).unwrap();
     let bytes = resumed.as_bytes();
     assert_eq!(bytes.len(), SELECTED_SECURITY_IES_CAPACITY);
     assert_eq!(&bytes[..2], &[48, 38]);
@@ -735,32 +842,41 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
     assert_eq!(&bytes[24..40], &[0x5a; 16]);
     assert_eq!(&bytes[40..], &[244, 1, 0x20]);
     // A second PMKID and a non-SAE selection are refused.
-    assert_eq!(resumed.with_pmkid(Pmkid([0xa5; 16])), None);
+    assert_eq!(resumed.with_pmkid(Pmkid::from_octets([0xa5; 16])), None);
     assert_eq!(
         SelectedRsn::rsn(
-            rsn_association(AssociationAkm::Psk, Spp::Negotiated, false),
-            capabilities(false),
+            rsn_association(
+                AssociationAkm::Psk,
+                Spp::Negotiated,
+                crate::security::ManagementProtection::Disabled
+            ),
+            crate::security::rsn::RsnCapabilities::from_bytes(
+                capabilities(crate::security::ManagementProtection::Disabled).to_le_bytes()
+            ),
             None,
         )
-        .with_pmkid(Pmkid([0x5a; 16])),
+        .with_pmkid(Pmkid::from_octets([0x5a; 16])),
         None
     );
 }
 
 #[test]
 fn an_open_qos_data_frame_carries_its_tid_and_decodes_back() {
-    let source =
-        crate::address::OwnAddress::new(crate::address::IndividualAddress::new(LOCAL).unwrap());
-    let bssid =
-        crate::address::Bssid::new(crate::address::IndividualAddress::new(BSSID).unwrap()).unwrap();
+    let source = crate::address::OwnAddress::new(
+        oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
+    );
+    let bssid = crate::address::Bssid::new(
+        oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+    )
+    .unwrap();
     let frame = StaOpenDataFrame {
         source,
         bssid,
-        destination: [0x30; 6],
+        destination: Eui48::new([0x30; 6]),
         sequence_number: seq(0x12),
         priority: crate::qos::WmmUserPriority::UP5,
-        peer_qos: true,
-        ether_type: 0x0800,
+        peer_qos: crate::data::PeerQos::Qos,
+        ether_type: EtherType::new(0x0800),
         payload: &[1, 2, 3],
     };
     let mut output = [0_u8; 64];
@@ -782,7 +898,7 @@ fn an_open_qos_data_frame_carries_its_tid_and_decodes_back() {
     // Without QoS the same MSDU is a plain data frame; a short output is
     // refused.
     let plain = StaOpenDataFrame {
-        peer_qos: false,
+        peer_qos: crate::data::PeerQos::NonQos,
         ..frame
     };
     let len = plain.encode(&mut output).unwrap();
@@ -792,4 +908,94 @@ fn an_open_qos_data_frame_carries_its_tid_and_decodes_back() {
         plain.encode(&mut [0; 30]),
         Err(StationFrameError::OutputTooSmall { required: 35 })
     );
+}
+
+#[test]
+fn wmm_is_accepted_by_a_wmm_element_ht_or_he_alone() {
+    use crate::scan::ElementPresence::{Absent, Present};
+    let response = |ht_capability, wmm_element, he| AssociationResponse {
+        capability_info: crate::management::CapabilityInformation::from_bytes([0; 2]),
+        status_code: crate::status::StatusCode::SUCCESS,
+        association_id: crate::management::AidField::from_bytes([1, 0xc0]),
+        ht_capability,
+        he,
+        wmm_element,
+        wmm_parameters: None,
+        association_comeback: None,
+    };
+    let he = ResponseHeElements::new(&[255, 4, 35, 0, 0, 0], &[]).unwrap();
+    assert!(!response(Absent, Absent, ResponseHeElements::NONE).wmm());
+    assert!(response(Absent, Present, ResponseHeElements::NONE).wmm());
+    assert!(response(Present, Absent, ResponseHeElements::NONE).wmm());
+    assert!(response(Absent, Absent, he).wmm());
+}
+
+/// A response matches the security selected from the scan by its Privacy
+/// bit alone: set for CCMP, clear for Open.
+#[test]
+fn a_response_matches_its_security_by_privacy() {
+    use crate::scan::ElementPresence::Absent;
+    let response = |privacy| AssociationResponse {
+        capability_info: crate::management::CapabilityInformation::from_bytes([0; 2])
+            .with_privacy(privacy),
+        status_code: crate::status::StatusCode::SUCCESS,
+        association_id: crate::management::AidField::from_bytes([1, 0xc0]),
+        ht_capability: Absent,
+        he: ResponseHeElements::NONE,
+        wmm_element: Absent,
+        wmm_parameters: None,
+        association_comeback: None,
+    };
+    assert!(response(true).matches_security(LinkProtection::Ccmp));
+    assert!(!response(true).matches_security(LinkProtection::Open));
+    assert!(response(false).matches_security(LinkProtection::Open));
+    assert!(!response(false).matches_security(LinkProtection::Ccmp));
+}
+
+/// An Open, non-HT Association Request: its header, Capability Information
+/// and Listen Interval at their places, and the length it wrote.
+#[test]
+fn an_association_request_writes_its_fixed_fields_and_its_length() {
+    // A beacon of BSSID: no SSID, one supported rate, 1 Mb/s basic.
+    let mut beacon = std::vec![0_u8; 24];
+    beacon[..2].copy_from_slice(&[0x80, 0x00]);
+    beacon[4..10].copy_from_slice(&[0xff; 6]);
+    beacon[10..16].copy_from_slice(&BSSID);
+    beacon[16..22].copy_from_slice(&BSSID);
+    beacon.extend_from_slice(&[0; 8]);
+    beacon.extend_from_slice(&[100, 0, 0x01, 0x00]);
+    beacon.extend_from_slice(&[0, 0, 1, 1, 0x82]);
+    let record = crate::scan::parse_management(&beacon).unwrap();
+    let capabilities = AssociationCapabilities {
+        ht: HtCapabilityElements {
+            mhz20: [0; 28],
+            mhz40: [0; 28],
+        },
+        ht_with_he: [0; 28],
+        he: [0; 24],
+        he_extended: None,
+        wmm: [0; 9],
+    };
+    let mut output = [0xa5_u8; 128];
+    let length = AssociationRequest {
+        source: crate::address::OwnAddress::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
+        ),
+        access_point: &record,
+        sequence_number: seq(2),
+        listen_interval: crate::management::ListenInterval::new(10),
+        phy: AssociationPhyElements::NonHt,
+        security: &SelectedRsn::OPEN,
+    }
+    .encode(&mut output, &capabilities)
+    .unwrap();
+    assert!(length > 28, "{length}");
+    assert_eq!(&output[..2], &[0x00, 0x00], "Association Request");
+    assert_eq!(&output[4..10], &BSSID);
+    assert_eq!(&output[10..16], &LOCAL);
+    // ESS, and Privacy clear for Open.
+    assert_eq!(output[24] & 0x11, 0x01);
+    assert_eq!(&output[26..28], &[10, 0]);
+    assert!(output[length..].iter().all(|octet| *octet == 0xa5));
+    assert_ne!(output[length - 1], 0xa5);
 }

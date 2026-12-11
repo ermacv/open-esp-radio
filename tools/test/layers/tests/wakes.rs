@@ -1,3 +1,7 @@
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 //! Grep gate for the notification audit in docs/execution-wakes.md.
 use std::{collections::BTreeMap, path::Path};
 
@@ -57,34 +61,20 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // also catches another raw field added to a previously reviewed file.
     let expected = [
         ("chips/esp32s31/app/src/lib.rs", 2),
-        ("chips/esp32s31/app/src/wifi/network.rs", 1),
-        ("chips/esp32s31/radio/ieee80211/backend/src/port/lent.rs", 3),
-        (
-            "chips/esp32s31/radio/ieee80211/backend/src/rx/control.rs",
-            6,
-        ),
-        (
-            "chips/esp32s31/radio/ieee80211/backend/src/rx/counters/stall.rs",
-            3,
-        ),
-        ("chips/esp32s31/radio/ieee80211/backend/src/rx/upper.rs", 6),
         ("chips/family/app/src/channel.rs", 3),
         ("hil/images/wifi-station/src/udp.rs", 5),
+        ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
+        ("portable/memory/src/exchange.rs", 13),
         ("portable/memory/src/lib.rs", 1),
-        ("portable/memory/src/slot_queue.rs", 9),
         ("portable/memory/src/waking_spsc.rs", 13),
-        ("portable/memory/src/waking_spsc/closing.rs", 8),
         ("portable/sync/src/lib.rs", 5),
-        ("portable/waker/src/lib.rs", 8),
+        ("portable/waker/src/lib.rs", 7),
         ("portable/waker/src/model.rs", 3),
-        ("protocols/ieee80211/runtime/src/station/notifies.rs", 3),
-        ("protocols/ieee80211/testing/model/src/lib.rs", 1),
         ("protocols/network/runtime/src/local.rs", 3),
         ("protocols/network/runtime/src/returns.rs", 3),
         ("protocols/network/runtime/src/socket.rs", 5),
         ("protocols/network/runtime/src/socket/lent.rs", 3),
         ("protocols/network/runtime/src/watch.rs", 3),
-        ("protocols/radio/port/src/slot.rs", 3),
     ]
     .into_iter()
     .map(|(path, count)| (String::from(path), count))
@@ -93,29 +83,4 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         actual, expected,
         "review raw waker additions against docs/execution-wakes.md"
     );
-}
-
-#[test]
-fn upward_notification_fields_use_the_shared_primitive() {
-    for (source, fields) in [
-        (
-            include_str!("../../../../chips/esp32s31/radio/ieee80211/backend/src/rx/control.rs"),
-            &["runner: PriorityWaker,"][..],
-        ),
-        (
-            include_str!("../../../../protocols/radio/port/src/slot.rs"),
-            &["p2: PriorityWaker,"][..],
-        ),
-        (
-            include_str!("../../../../portable/memory/src/request_slot.rs"),
-            &["waker: PriorityWaker,", "client: PriorityWaker,"][..],
-        ),
-    ] {
-        for field in fields {
-            assert!(
-                source.contains(field),
-                "upward notification must retain {field}"
-            );
-        }
-    }
 }

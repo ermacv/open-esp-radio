@@ -7,19 +7,7 @@
 use oer_chips_esp32s31_pac::layouts::WifiRxDmaDescriptor;
 use oer_portable_memory::DmaRef;
 
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters, bits};
-
-/// Read-only hardware frontier of the MAC RX descriptor walker.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacRxDmaSnapshot {
-    pub walker_enabled: bool,
-    pub reload_pending: bool,
-    pub descriptor_base: u32,
-    pub next_descriptor_low: u32,
-    /// True when the unassigned upper `RX_NEXT_DESCRIPTOR` field is nonzero.
-    pub next_descriptor_upper_unknown: bool,
-    pub last_descriptor_low: u32,
-}
+use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
 
 /// Field-level observation of `RX_NEXT_DESCRIPTOR`.
 ///
@@ -49,28 +37,16 @@ impl MacRxNextDescriptorObservation {
 /// the descriptor base. Its units and hardware function are not established.
 ///
 /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_rxbuf_init`.
-const RX_C68_INIT_IMAGE: u32 = 0x000f_ffff;
+const RX_C68_INIT_IMAGE: oer_chips_esp32s31_pac::Bits<20> =
+    oer_chips_esp32s31_pac::Bits::constant::<0x000f_ffff>();
 
 /// The opaque twenty-bit value `mac_rxbuf_init` publishes to `0x0c6c`.
 ///
 /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_rxbuf_init`.
-const RX_C6C_INIT_IMAGE: u32 = 4;
+const RX_C6C_INIT_IMAGE: oer_chips_esp32s31_pac::Bits<20> =
+    oer_chips_esp32s31_pac::Bits::constant::<4>();
 
 impl<M: MacPlacement> WifiRxDmaRegisters<M> {
-    /// Snapshot the complete published RX walker frontier without changing it.
-    pub fn mac_rx_dma_snapshot(&self) -> MacRxDmaSnapshot {
-        let control = self.dma.read_rx_control();
-        let next_descriptor = self.mac_rx_next_descriptor();
-        MacRxDmaSnapshot {
-            walker_enabled: control.walker_enable(),
-            reload_pending: control.append_descriptor_reload(),
-            descriptor_base: self.dma.read_rx_descriptor_base().address(),
-            next_descriptor_low: next_descriptor.address_low(),
-            next_descriptor_upper_unknown: next_descriptor.has_unknown_upper_state(),
-            last_descriptor_low: self.mac_rx_last_descriptor_low(),
-        }
-    }
-
     /// Initialize the RX walker configuration without publishing a descriptor.
     ///
     /// SOURCE: first four RMWs of complete pinned
@@ -78,10 +54,10 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// is deliberately excluded because the RX ring owner publishes it later.
     pub fn initialize_mac_rx_buffer_prefix(&mut self) {
         self.dma.modify_word_0c68_opaque(|w| {
-            w.set_bits_0_19_opaque(bits(RX_C68_INIT_IMAGE));
+            w.set_bits_0_19_opaque(RX_C68_INIT_IMAGE);
         });
         self.dma.modify_word_0c6c_opaque(|w| {
-            w.set_bits_0_19_opaque(bits(RX_C6C_INIT_IMAGE));
+            w.set_bits_0_19_opaque(RX_C6C_INIT_IMAGE);
         });
         self.dma.modify_rx_descriptor_high_window(|w| {
             w.set_address_high_prefix();
@@ -105,10 +81,6 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
         }
     }
 
-    pub fn mac_rx_walker_enabled(&self) -> bool {
-        self.dma.read_rx_control().walker_enable()
-    }
-
     /// Whether the append/reload doorbell is still pending: the hardware
     /// clears it when it accepts the request.
     pub fn mac_rx_reload_pending(&self) -> bool {
@@ -125,7 +97,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
 
     /// Publish a descriptor head: a placed descriptor, so inside the DMA
     /// window by the link's proof.
-    pub fn write_mac_rx_descriptor_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
+    pub(crate) fn write_mac_rx_descriptor_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
         self.dma.modify_rx_descriptor_base(|w| {
             w.set_address(head);
         });
@@ -133,7 +105,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
 
     /// Start the walker.
     pub fn publish_mac_rx_walker_enable(&mut self) {
-        self.set_walker_enabled(true);
+        self.set_walker(oer_chips_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled);
     }
 
     /// Ask the live walker to follow newly published descriptor links: ring
@@ -141,22 +113,6 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// [`Self::mac_rx_reload_pending`] reading false.
     pub fn request_mac_rx_descriptor_reload(&mut self) {
         self.dma.trigger_rx_control_append_descriptor_reload();
-    }
-
-    /// Start and confirm the walker.
-    pub fn try_enable_mac_rx_walker(&mut self) -> bool {
-        if self.mac_rx_walker_enabled() {
-            return false;
-        }
-        self.set_walker_enabled(true);
-        oer_portable_riscv::fence();
-        self.mac_rx_walker_enabled()
-    }
-
-    pub fn try_disable_mac_rx_walker(&mut self) -> bool {
-        self.set_walker_enabled(false);
-        oer_portable_riscv::fence();
-        !self.mac_rx_walker_enabled()
     }
 
     /// Enable the hardware-beacon selection for RX-buffer reload, the edge
@@ -176,12 +132,12 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// SOURCE: complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`, offsets
     /// `0xee..0x16e`.
     pub(crate) fn clear_mac_rx_walker_enable(&mut self) {
-        self.set_walker_enabled(false);
+        self.set_walker(oer_chips_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Disabled);
     }
 
-    fn set_walker_enabled(&mut self, enabled: bool) {
+    fn set_walker(&mut self, walker: oer_chips_esp32s31_pac::wifi_mac::rx_control::WalkerEnable) {
         self.dma.modify_rx_control(|w| {
-            w.set_walker_enable(enabled);
+            w.set_walker_enable(walker);
         });
     }
 }

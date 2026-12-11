@@ -97,7 +97,6 @@ name = "PRIMARY_TICK_IMAGE"
 bits = "23:0"
 class = "plain"
 description = "Low 24 bits returned by coex_hw_timer_tick_get for the first timer value. The exact counter epoch and units remain part of the reviewed timer conversion rather than the register geometry."
-write-range = { min = 0x0, max = 0xffffff }
 
 [[registers.fields]]
 name = "PARAMETER_2"
@@ -130,7 +129,7 @@ description = "Secondary timer word. libcoexist[coexist_hw.o]::coex_hw_timer_set
 name = "SECONDARY_TICK_IMAGE"
 bits = "23:0"
 class = "plain"
-write-range = { min = 0x0, max = 0xffffff }
+description = "Low 24 bits returned by coex_hw_timer_tick_get for the second timer value."
 
 [[registers.fields]]
 name = "BITS_24_31_OPAQUE"
@@ -238,6 +237,7 @@ bits = "0"
 class = "plain"
 description = "hal_set_extern_coex_validity: set when the external grant is valid high."
 value-range = { min = 0x0, max = 0x1, sources = ["BLOB_LIBCOEX_EXTERNAL"] }
+values = [{ name = "VALID_LOW", value = 0x0, description = "hal_set_extern_coex_validity(false): the external grant is valid low.", sources = ["BLOB_LIBCOEX_EXTERNAL"] }, { name = "VALID_HIGH", value = 0x1, description = "hal_set_extern_coex_validity(true): the external grant is valid high.", sources = ["BLOB_LIBCOEX_EXTERNAL"] }]
 
 [[registers.fields]]
 name = "GRANT_DELAY_LOW"
@@ -259,6 +259,7 @@ bits = "9"
 class = "plain"
 description = "Set by hal_enable_extern_coex and cleared by hal_disable_extern_coex, after the other enable fields."
 value-range = { min = 0x0, max = 0x1, sources = ["BLOB_LIBCOEX_EXTERNAL"] }
+values = { dictionary = "EXTERNAL_COEX_ENABLE" }
 
 [[registers.fields]]
 name = "SYNC"
@@ -283,6 +284,7 @@ name = "ENABLE"
 bits = "14"
 class = "plain"
 value-range = { min = 0x0, max = 0x1, sources = ["BLOB_LIBCOEX_EXTERNAL"] }
+values = { dictionary = "EXTERNAL_COEX_ENABLE" }
 
 [[registers]]
 name = "WORD_00B4_OPAQUE"
@@ -327,3 +329,10 @@ name = "MASK"
 bits = "3:0"
 class = "plain"
 value-range = { min = 0x0, max = 0xf, sources = ["BLOB_LIBCOEX_EXTERNAL"] }
+
+[[dictionaries]]
+name = "EXTERNAL_COEX_ENABLE"
+description = "An external coexistence enable: hal_enable_extern_coex sets it and hal_disable_extern_coex clears it."
+width = 1
+values = [{ name = "DISABLED", value = 0x0, description = "hal_disable_extern_coex: external coexistence is disabled.", sources = ["BLOB_LIBCOEX_EXTERNAL"] }, { name = "ENABLED", value = 0x1, description = "hal_enable_extern_coex: external coexistence is enabled.", sources = ["BLOB_LIBCOEX_EXTERNAL"] }]
+sources = ["BLOB_LIBCOEX_EXTERNAL"]

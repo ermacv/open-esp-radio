@@ -1,5 +1,5 @@
 use super::*;
-use oer_protocols_ieee80211_wire::frame::MacHeader;
+use oer_protocols_ieee80211_wire::frame::{FrameControlFields, MacHeader};
 
 const A: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const B: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -7,10 +7,38 @@ const B: [u8; 6] = [2, 0, 0, 0, 0, 2];
 fn qos(tid: u8) -> QosControl {
     QosControl {
         tid: Tid::new(tid).unwrap(),
-        end_of_service_period: false,
-        amsdu_present: false,
+        service_period: ServicePeriod::Continues,
+        body: QosBody::Msdu,
         high: 0,
     }
+}
+
+/// The header a frame of these fields decodes to, its receiver `receiver`.
+fn header_to<R: ReceiverAddress>(
+    frame_control: u16,
+    receiver: [u8; 6],
+    kind: impl FnOnce(Eui48) -> Option<R>,
+    address4: Option<[u8; 6]>,
+    qos: Option<QosControl>,
+    ht_control: Option<[u8; 4]>,
+) -> Option<HeaderSpec<R>> {
+    let mut octets = std::vec::Vec::new();
+    octets.extend(frame_control.to_le_bytes());
+    octets.extend([0; 2]);
+    octets.extend(receiver);
+    octets.extend(A);
+    octets.extend(B);
+    octets.extend([0; 2]);
+    octets.extend(address4.into_iter().flatten());
+    octets.extend(
+        qos.map(|qos| qos.field(QosAckPolicy::Normal).to_bytes())
+            .into_iter()
+            .flatten(),
+    );
+    octets.extend(ht_control.into_iter().flatten());
+    let decoded = MacHeader::decode(&octets)?;
+    (decoded.header_len() == octets.len()).then_some(())?;
+    HeaderSpec::from_mac_header(decoded, kind)
 }
 
 fn header(
@@ -19,13 +47,10 @@ fn header(
     qos: Option<QosControl>,
     ht_control: Option<[u8; 4]>,
 ) -> Option<HeaderSpec<IndividualAddress>> {
-    HeaderSpec::new(
-        FrameControl::new(frame_control)?,
-        0,
-        IndividualAddress::new(B).unwrap(),
-        A,
+    header_to(
+        frame_control,
         B,
-        0,
+        IndividualAddress::new,
         address4,
         qos,
         ht_control,
@@ -34,39 +59,37 @@ fn header(
 
 #[test]
 fn a_receiver_address_is_individual_or_group_by_its_group_bit() {
-    assert!(IndividualAddress::new(A).is_some());
-    assert!(IndividualAddress::new([0xff; 6]).is_none());
-    assert!(GroupAddress::new([0xff; 6]).is_some());
-    assert!(GroupAddress::new(A).is_none());
+    assert!(IndividualAddress::new(Eui48::new(A)).is_some());
+    assert!(IndividualAddress::new(Eui48::new([0xff; 6])).is_none());
+    assert!(GroupAddress::new(Eui48::new([0xff; 6])).is_some());
+    assert!(GroupAddress::new(Eui48::new(A)).is_none());
 }
 
 #[test]
 fn a_frame_control_is_a_data_or_management_frame_of_version_zero() {
-    assert!(FrameControl::new(0x0008).is_some()); // data
-    assert!(FrameControl::new(0x0080).is_some()); // beacon
-    assert!(FrameControl::new(0x0084).is_none()); // BlockAckReq, a control frame
-    assert!(FrameControl::new(0x0009).is_none()); // protocol version 1
+    assert!(FrameControl::new(FrameControlFields::from_bytes([0x08, 0x00])).is_some()); // data
+    assert!(FrameControl::new(FrameControlFields::from_bytes([0x80, 0x00])).is_some()); // beacon
+    assert!(FrameControl::new(FrameControlFields::from_bytes([0x84, 0x00])).is_none()); // BlockAckReq, a control frame
+    assert!(FrameControl::new(FrameControlFields::from_bytes([0x09, 0x00])).is_none()); // protocol version 1
     assert!(Tid::new(15).is_some());
     assert!(Tid::new(16).is_none());
 }
 
 #[test]
-fn a_header_agrees_with_its_frame_control() {
-    // QoS data needs its QoS Control, and plain data has none.
+fn a_decoded_header_keeps_its_receiver_kind() {
     assert!(header(0x0088, None, Some(qos(1)), None).is_some());
-    assert!(header(0x0088, None, None, None).is_none());
-    assert!(header(0x0008, None, Some(qos(1)), None).is_none());
-    // A fourth address exactly when To DS and From DS are both set.
-    assert!(header(0x0308, Some(A), None, None).is_some());
-    assert!(header(0x0308, None, None, None).is_none());
-    assert!(header(0x0108, Some(A), None, None).is_none());
-    // An HT Control exactly with the Order bit of a QoS data or
-    // management frame; in non-QoS data the bit asks for strict order.
-    assert!(header(0x8088, None, Some(qos(1)), Some([0; 4])).is_some());
-    assert!(header(0x8088, None, Some(qos(1)), None).is_none());
-    assert!(header(0x8080, None, None, Some([0; 4])).is_some());
-    assert!(header(0x8008, None, None, None).is_some());
-    assert!(header(0x8008, None, None, Some([0; 4])).is_none());
+    assert!(header_to(0x0088, B, GroupAddress::new, None, Some(qos(1)), None).is_none());
+    assert!(
+        header_to(
+            0x0088,
+            [0xff; 6],
+            IndividualAddress::new,
+            None,
+            Some(qos(1)),
+            None
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -84,14 +107,11 @@ fn the_qos_ack_policy_follows_the_frames_response() {
 
 #[test]
 fn group_qos_frames_encode_no_ack_without_an_individual_response() {
-    let group = GroupAddress::new([0xff; 6]).unwrap();
-    let header = HeaderSpec::new(
-        FrameControl::new(0x0288).unwrap(),
-        0,
-        group,
-        A,
-        B,
-        0,
+    let group = GroupAddress::new(Eui48::new([0xff; 6])).unwrap();
+    let header = header_to(
+        0x0288,
+        group.get().octets(),
+        GroupAddress::new,
         None,
         Some(qos(3)),
         None,
@@ -101,7 +121,7 @@ fn group_qos_frames_encode_no_ack_without_an_individual_response() {
     header.encode(&mut out).unwrap();
     assert_eq!(out[24] & 0b0110_0000, 0b0010_0000);
     assert_eq!(out[24] & 0x0f, 3);
-    assert_eq!(&out[4..10], &group.get());
+    assert_eq!(&out[4..10], &group.get().octets());
 }
 
 #[test]
@@ -140,7 +160,7 @@ fn a_header_decodes_as_it_was_encoded() {
             let mut short = [0xa5; 36];
             assert_eq!(
                 AckHeader::new(spec).unwrap().encode(&mut short[..len]),
-                Err(crate::LayoutError::StorageTooShort)
+                Err(super::StorageTooShort)
             );
             assert_eq!(short, [0xa5; 36]);
         }
@@ -175,31 +195,36 @@ impl Ieee80211Capabilities for NonHtNoAck {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
         bands: crate::BandSet::GHZ2_4,
-        widths: crate::WidthSet::MHZ20,
+        formats: crate::FormatWidths {
+            non_ht: crate::WidthSet::MHZ20,
+            ht: crate::WidthSet::MHZ20,
+            he: crate::WidthSet::MHZ20,
+        },
         rates: crate::RateSupport {
-            dsss_cck: true,
-            ofdm: true,
+            dsss_cck: crate::Support::Supported,
+            ofdm: crate::Support::Supported,
             ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
             he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
-            he_max_bandwidth_mhz: 20,
-            he_dcm: false,
-            he_ldpc: false,
+
+            he_dcm: crate::Support::Unsupported,
+            he_ldpc: crate::Support::Unsupported,
             spatial_streams: 1,
         },
         services: crate::HardwareServices::FCS,
-        vifs: 2,
         tx_queues: 4,
         max_mpdu_length: 2304,
-        tx_power_ceiling_min_dbm: Some(0),
+        tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
         individual_no_ack: crate::PhyFormatSet::NON_HT,
         station_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
         access_point_receive_filters: crate::ReceiveFilter::BSS_MEMBER,
-        rx_block_ack_max_tid: 7,
+        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
         rx_block_ack_max_window: 64,
         rx_amsdu_in_ampdu: true,
         edca_max_aifsn: 15,
         edca_max_cw_exponent: 10,
-        edca_max_txop_limit_units_32_us: u16::MAX,
+        edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
+            u16::MAX,
+        ),
     };
 }
 
@@ -210,7 +235,7 @@ fn a_port_rate_carries_no_ack_and_a_block_ack_request_only_where_the_rate_allows
         oer_protocols_ieee80211_wire::phy::HtRate::new(
             oer_protocols_ieee80211_wire::phy::HtMcs::new(7).unwrap(),
             oer_protocols_ieee80211_wire::phy::PpduBandwidth::Mhz20,
-            false,
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
         )
         .unwrap(),
     );
@@ -222,4 +247,32 @@ fn a_port_rate_carries_no_ack_and_a_block_ack_request_only_where_the_rate_allows
     let rate = PortRate::<NonHtNoAck>::checked(ht);
     assert_eq!(rate.no_ack().unwrap_err().get(), ht);
     assert_eq!(rate.legacy().unwrap_err().get(), ht);
+}
+
+/// A TID is its four-bit field: 15 is held and read back, 16 is refused.
+#[test]
+fn a_tid_is_its_four_bit_field() {
+    let highest = Tid::new(15).unwrap();
+    assert_eq!(highest.get(), 15);
+    let control = QosControl {
+        tid: highest,
+        service_period: ServicePeriod::Continues,
+        body: QosBody::Msdu,
+        high: 0,
+    };
+    let field = control.field(oer_protocols_ieee80211_wire::frame::QosAckPolicy::Normal);
+    assert_eq!(QosControl::from_field(field).tid, highest);
+    assert_eq!(Tid::new(16), None);
+}
+
+/// An MPDU's length lies from an ACK's header to what the capabilities
+/// buffer; a length past a 16-bit word is refused, not cut.
+#[test]
+fn an_mpdu_length_lies_between_an_ack_and_the_buffered_maximum() {
+    let len = |octets| MpduLength::<NonHtNoAck>::new(octets).map(|len| len.get());
+    assert_eq!(len(9), None);
+    assert_eq!(len(10), Some(10));
+    assert_eq!(len(2304), Some(2304));
+    assert_eq!(len(2305), None);
+    assert_eq!(len(65_536 + 100), None);
 }

@@ -1,3 +1,16 @@
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::unreachable,
+    reason = "test code: a test may panic"
+)]
 use oer_tools_analysis_riscv_analysis::*;
 use oer_tools_analysis_riscv_model::*;
 
@@ -25,10 +38,6 @@ struct Fixture {
 }
 
 impl FunctionDecoder for Fixture {
-    fn identity(&self) -> &'static str {
-        "bounded-table-fixture"
-    }
-
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
         let at = u64::from(*bytes.first()?) * 2;
         let flow = match at {
@@ -80,10 +89,6 @@ fn set(dest: u8, value: u32) -> SemanticOp {
 }
 
 impl FunctionSemantics for Fixture {
-    fn semantic_identity(&self) -> &'static str {
-        "bounded-table-fixture-values"
-    }
-
     fn lift(&self, bytes: &[u8]) -> SemanticOp {
         match u64::from(bytes[0]) * 2 {
             at @ 16..=44 if at % 4 == 0 => set(11, INDICES[((at - 16) / 4) as usize]),

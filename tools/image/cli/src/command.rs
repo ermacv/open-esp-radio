@@ -9,9 +9,9 @@ use std::{
 
 use oer_tools_lab_model as stand;
 
-use oer_tools_lab_arbiter::claims::Claim;
 use oer_tools_lab_client::client::{Client, Running};
-use oer_tools_lab_client::protocol::{FlashVia, LeaseRequest, Operation};
+use oer_tools_lab_client::protocol::{LeaseRequest, Operation};
+use oer_tools_lab_records::claims::Claim;
 
 use crate::image;
 use oer_tools_image_build::{Check, Enforced, Result};
@@ -33,7 +33,7 @@ pub fn root() -> Result<PathBuf> {
 /// The stand board `selector` names, which this tool may reset and write.
 fn board(selector: &str) -> Result<stand::Board> {
     let path = stand::path()?;
-    let stand = stand::Stand::load(&path)?;
+    let stand = stand::Stand::load(&oer_tools_os_durable::Host, &path)?;
     let board = stand.board(selector).cloned().ok_or_else(|| {
         format!(
             "the stand file {} has no board `{selector}`",
@@ -61,7 +61,7 @@ fn lease(board: &stand::Board) -> Result<Client> {
     let mut client = Client::open(&command)?;
     client.acquire(
         LeaseRequest {
-            owner: oer_tools_lab_arbiter::owner::from_environment()?.to_string(),
+            owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
             work: command,
             scenarios: Vec::new(),
             run: None,
@@ -77,23 +77,29 @@ fn lease(board: &stand::Board) -> Result<Client> {
 
 /// Write `image`'s bundle into `board` through the service, which records
 /// the board's receipt, journals the write and starts the image.
-fn write_image(root: &Path, image: &str, board: &stand::Board, client: &mut Client) -> Result<()> {
-    let bundle = image::bundle(root, image)?;
+fn write_image(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    image: &str,
+    board: &stand::Board,
+    client: &mut Client,
+) -> Result<()> {
+    let bundle = image::bundle(&oer_tools_os_durable::Host, root, image)?;
     eprintln!("fw: writing {image} to {}", board.id);
-    let git = |arguments: &[&str]| oer_tools_os_process::git::text(root, arguments).ok();
+    let git =
+        |arguments: &[&str]| oer_tools_repository_checkout::git::text(parent, root, arguments).ok();
     let written = client.run(
         Operation::Flash {
             board: board.mac.clone(),
             bundle: bundle.directory().display().to_string(),
-            image: oer_tools_lab_arbiter::journal::ImageIdentity {
+            image: oer_tools_lab_records::journal::ImageIdentity {
                 name: image.to_owned(),
                 sha256: String::new(),
                 commit: git(&["rev-parse", "HEAD"]),
                 dirty: git(&["status", "--porcelain"]).map(|status| !status.is_empty()),
                 origin: std::env::args().collect::<Vec<_>>().join(" "),
             },
-            owner: oer_tools_lab_arbiter::owner::from_environment()?.to_string(),
-            via: FlashVia::Usb,
+            owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
             skip_carried: false,
         },
         &mut std::io::sink(),
@@ -209,6 +215,7 @@ fn timestamp(time: SystemTime) -> String {
 }
 
 pub fn run(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image: &str,
     selector: &str,
@@ -216,9 +223,14 @@ pub fn run(
     choice: &image::Choice,
 ) -> Result<ExitCode> {
     let board = board(selector)?;
-    image::build(root, image, Enforced::Reported, None, choice)?;
+    let bundle = image::build(parent, root, image, Enforced::Reported, None, choice)?;
     let mut client = lease(&board)?;
-    write_image(root, image, &board, &mut client)?;
+    write_image(parent, root, image, &board, &mut client)?;
+    if oer_tools_image_build::console::of_image(parent, root, image)?
+        == oer_tools_image_build::console::Console::Hil
+    {
+        return hil_run(image, &board, client, &bundle, timeout);
+    }
     let run = root
         .join("target/fw/runs")
         .join(format!("{}-{image}", timestamp(SystemTime::now())));
@@ -269,6 +281,66 @@ pub fn run(
         Some(Verdict::Fail) => ExitCode::from(1),
         None => {
             eprintln!("fw: no {RESULT_MARKER}line within {}s", timeout.as_secs());
+            ExitCode::from(2)
+        }
+    })
+}
+
+/// `run` of an image whose console speaks the HIL protocol: it prints no
+/// `OER-RESULT:`, its verdict is its scenario's (`cargo hil run`). The board
+/// is reset into the image and its link opened; the exit says only whether
+/// the built image booted and said Hello within `timeout` (0), or not (2).
+fn hil_run(
+    image: &str,
+    board: &stand::Board,
+    mut client: Client,
+    bundle: &oer_tools_image_bundle::ImageBundle,
+    timeout: Duration,
+) -> Result<ExitCode> {
+    let expected = bundle
+        .staged
+        .as_ref()
+        .map(|staged| staged.runtime_crc32)
+        .ok_or("the image is not staged: it has no identity to check")?;
+    let console = client.start(Operation::Console {
+        board: board.mac.clone(),
+        reset: true,
+    })?;
+    let line = oer_tools_lab_client::line::bridge(console)?;
+    let link = oer_tools_hil_link::Link::start(
+        Box::new(line),
+        std::sync::Arc::new(oer_tools_os_clock::HostClock::new()),
+    )?;
+    eprintln!(
+        "fw: {} reset into {image}, which speaks the HIL protocol: waiting {}s for its Hello; \
+         its verdict is its scenario's (`cargo hil run`)",
+        board.id,
+        timeout.as_secs()
+    );
+    let booted = link.boot(timeout);
+    let notes = link.take_notes();
+    for note in notes.lines {
+        println!("{note}");
+    }
+    drop(link);
+    client.release()?;
+    Ok(match booted {
+        Ok(boot) if boot.hello.image_crc32 == expected => {
+            println!(
+                "fw: boot {:016x} of {image} said Hello (image {expected:08x})",
+                boot.boot_id
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(boot) => {
+            eprintln!(
+                "fw: the board runs image {:08x}, not the built {expected:08x}",
+                boot.hello.image_crc32
+            );
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            eprintln!("fw: no Hello within {}s: {error}", timeout.as_secs());
             ExitCode::from(2)
         }
     })
@@ -354,6 +426,7 @@ fn build_enforcement(package: &str, diagnostic: bool) -> Result<Enforced> {
 }
 
 pub fn build(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image_name: &str,
     binary: Option<&str>,
@@ -361,9 +434,13 @@ pub fn build(
     choice: &image::Choice,
 ) -> Result<()> {
     let bundle = image::build(
+        parent,
         root,
         image_name,
-        build_enforcement(&image::package(root, image_name)?, diagnostic)?,
+        build_enforcement(
+            &image::package(&oer_tools_os_durable::Host, root, image_name)?,
+            diagnostic,
+        )?,
         binary,
         choice,
     )?;
@@ -383,10 +460,15 @@ pub fn build(
 ///
 /// The board runs the image until the lease ends; then the service parks it
 /// in its ROM's download mode. `cargo fw monitor --start` runs it again.
-pub fn flash_image(root: &Path, image_name: &str, selector: &str) -> Result<()> {
+pub fn flash_image(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    image_name: &str,
+    selector: &str,
+) -> Result<()> {
     let board = board(selector)?;
     let mut client = lease(&board)?;
-    write_image(root, image_name, &board, &mut client)?;
+    write_image(parent, root, image_name, &board, &mut client)?;
     Ok(client.release()?)
 }
 
@@ -402,7 +484,7 @@ mod tests {
         );
         assert!(build_enforcement("oer-examples-wifi-station", true).is_err());
         assert!(matches!(
-            build_enforcement("oer-hil-probes-esp32s31-radio", true).unwrap(),
+            build_enforcement("oer-hil-probes-esp32s31-rx-ring", true).unwrap(),
             Enforced::Reported
         ));
     }

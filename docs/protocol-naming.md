@@ -15,15 +15,11 @@ complete standard implementation or certification.
 | IEEE 802.11 | WLAN MAC and PHY specification family | `ieee80211` for internal protocol implementation |
 | WLAN | Wireless local area network | A network/interface category, not an additional driver layer |
 | Wi-Fi | Technology and ecosystem based on IEEE 802.11 | `wifi` is appropriate for user-facing APIs; it does not imply Wi-Fi certification |
-| IEEE 802.15.4 | MAC/PHY family for low-rate wireless networks | `ieee802154`; each implementation states its PHY/channel/frame limits |
+| IEEE 802.15.4 | MAC/PHY family for low-rate wireless networks | `ieee802154`; the register model's facts only |
 | WPAN | Wireless personal area network | A broader category, not a replacement name for the 802.15.4 backend |
-| Bluetooth | Bluetooth SIG family, including BR/EDR and LE | `bluetooth`, with implemented LE procedures under `le` |
-| HCI | Host–Controller commands, events and data transport | `bluetooth/hci`; neither an on-air protocol nor a complete Host stack |
-| LE Link Layer | LE on-air PDUs and Link Layer procedures | `bluetooth/le/wire`, `bluetooth/le/ll` |
+| Bluetooth | Bluetooth SIG family, including BR/EDR and LE | `bluetooth`; the register model's facts only |
 
-IEEE 802.15.4 does not itself provide Thread or Zigbee. HCI also applies to
-BR/EDR and must not be named as if it were exclusively LE Link Layer.
-`legacy advertising` in this code means legacy LE advertising.
+IEEE 802.15.4 does not itself provide Thread or Zigbee.
 
 The conventions follow the scope described by [IEEE 802.11](https://www.ieee802.org/11/abt80211.html),
 [IEEE 802.15.4](https://standards.ieee.org/ieee/802.15.4/11041/),
@@ -55,10 +51,7 @@ do not establish the same ownership here.
 ## Module and API names
 
 Use path context instead of repeating a chip/protocol prefix on every private
-type. For example, portable Bluetooth LE procedures live under
-`bluetooth/le/ll/{scanning,connection,control}`; the chip IRQ and scheduler
-remain in the hardware engine, outside those procedure modules. Each procedure
-retains its own lifecycle owner.
+type. Each procedure retains its own lifecycle owner.
 
 Encoding a frame does not authorize installing a key or publishing DMA work.
 WPA2 secrets and zeroization remain with their state owner; association
@@ -68,8 +61,9 @@ Chip AP profile selection is separate from portable advertisement encoding.
 Public exports may retain chip/protocol prefixes to distinguish backends.
 Reexports expose an API without creating another owner. Application code can
 use the public `oer` library and context-specific local names such as
-`RadioSystem` or `NetworkRunner`. Keep meaningful lifecycle names such as
-`Prepared`, `Running` and `Quarantined`, including precise failure owners.
+`Console` or `AesEngine`. Keep meaningful lifecycle names such as
+`MacPrepared`, `Running`, `RfOpen` and `RfClosed`, including precise failure
+owners.
 
 Vendor/upstream register names, SVD identifiers and Cargo package identities
 retain their provenance. Namespace consistency does not require renaming

@@ -202,14 +202,14 @@ fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
     assert_eq!(large.roots, ["hart0-P2"]);
     assert!(copies.sites[2].roots.is_empty());
 
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join(RUNTIME_JSON);
-    std::fs::write(&path, serde_json::to_vec(&copies).unwrap()).unwrap();
-    assert_eq!(read(&path).unwrap(), copies);
+    assert_eq!(
+        parse(&serde_json::to_vec(&copies).unwrap()).unwrap(),
+        copies
+    );
     let mut other = copies.clone();
     other.schema = SCHEMA + 1;
-    std::fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
-    assert!(read(&path).is_err());
+    let error = parse(&serde_json::to_vec(&other).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("schema"), "{error}");
 }
 
 #[test]
@@ -229,4 +229,22 @@ fn copy_entries_are_the_builtins_and_their_c_symbols() {
     ] {
         assert!(!copy_entry(name), "{name}");
     }
+}
+
+#[test]
+fn an_instruction_longer_than_32_bits_has_no_length() {
+    // The first byte of a 48-bit encoding (`011111`), a 32-bit `nop`, a
+    // 16-bit `c.nop` and a `ret`.
+    let image = image(
+        &[Code {
+            name: "lengths",
+            words: vec![0x0000_001f, 0x0000_0013, 0x0000_0001, RET],
+            frame: Some(0),
+        }],
+        &[],
+    );
+    let elf = oer_tools_analysis_elf::Elf::parse(&image.elf).unwrap();
+    assert_eq!(instruction_length(&elf, TEXT), None);
+    assert_eq!(instruction_length(&elf, TEXT + 4), Some(4));
+    assert_eq!(instruction_length(&elf, TEXT + 8), Some(2));
 }

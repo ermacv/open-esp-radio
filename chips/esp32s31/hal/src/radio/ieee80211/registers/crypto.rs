@@ -1,20 +1,17 @@
 //! The finite Wi-Fi CCMP key-table transactions.
 
 use oer_chips_esp32s31_pac::wifi_mac::{WifiMacCryptoControl, WifiMacKeyTable};
-use oer_portable_mmio::{Index, Placement};
+use oer_portable_bounded::Index;
+use oer_portable_mmio::Placement;
 
-use super::{MacInterface, MacKeyEntryIndex, MacPlacement, WifiRadioRegisters, bits, element};
+use super::{MacInterface, MacKeyEntryIndex, MacPlacement, WifiRadioRegisters, element};
+use oer_chips_esp32s31_pac::Bits;
 
 const KEY_ENTRY_COUNT: usize = oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::COUNT;
-const MAX_GROUP_KEY_ID: u8 =
-    oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LOGICAL_KEY_INDEX_MAX as u8;
 
-/// Hardware authentication of the QoS A-MSDU-present bit for one interface.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacSppMode {
-    Authenticated,
-    Unauthenticated,
-}
+/// Hardware authentication of the QoS A-MSDU-present bit for one interface:
+/// the model's `SPP_AMSDU` dictionary.
+pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::SppAmsdu as MacSppMode;
 
 /// Semantic identity encoded into one CCMP hardware key-table entry.
 ///
@@ -38,10 +35,33 @@ const fn key_entry(index: MacKeyEntryIndex) -> Index<KEY_ENTRY_COUNT> {
     element::<KEY_ENTRY_COUNT>(index.get() as usize)
 }
 
-/// The crypto interface-control element of an interface: the hardware has
-/// three, for interface selectors zero to two.
-const fn interface_control(interface: MacInterface) -> Index<3> {
-    element::<3>(interface.bits() as usize)
+/// The interfaces the crypto block holds a control word for: three, the
+/// STA and AP words and context two's. Interface selector three has none.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MacCryptoInterface {
+    Station,
+    AccessPoint,
+    Context2,
+}
+
+impl MacCryptoInterface {
+    /// The MAC interface selector this control word serves.
+    pub const fn interface(self) -> MacInterface {
+        match self {
+            Self::Station => MacInterface::Station,
+            Self::AccessPoint => MacInterface::AccessPoint,
+            Self::Context2 => MacInterface::Context2,
+        }
+    }
+}
+
+/// The crypto interface-control element of an interface.
+const fn interface_control(interface: MacCryptoInterface) -> Index<3> {
+    match interface {
+        MacCryptoInterface::Station => Index::constant::<0>(),
+        MacCryptoInterface::AccessPoint => Index::constant::<1>(),
+        MacCryptoInterface::Context2 => Index::constant::<2>(),
+    }
 }
 
 fn key_entry_validity<P: Placement>(control: &WifiMacCryptoControl<P>) -> [bool; KEY_ENTRY_COUNT] {
@@ -143,9 +163,9 @@ fn publish_key_entry_validity<P: Placement>(
 /// The fields of one interface-control store, the others zero.
 #[derive(Clone, Copy)]
 struct InterfaceControl {
-    bits_0_1: u32,
+    bits_0_1: Bits<2>,
     bit_8: bool,
-    spp_amsdu: bool,
+    spp_amsdu: MacSppMode,
     bit_16: bool,
     bit_17: bool,
 }
@@ -162,7 +182,7 @@ fn store_interface_control<P: Placement>(
     // Only STA/AP have a vendor getter identifying management-RX bit 17.
     match Index::new(index.get()) {
         Ok(sta_ap) => control.modify_interface_control(sta_ap, |w| {
-            w.set_bits_0_1_opaque(bits(value.bits_0_1))
+            w.set_bits_0_1_opaque(value.bits_0_1)
                 .set_bit_8_opaque(value.bit_8)
                 .set_spp_amsdu(value.spp_amsdu)
                 .set_bit_16_opaque(value.bit_16)
@@ -172,7 +192,7 @@ fn store_interface_control<P: Placement>(
                 .set_sms4_mode(false);
         }),
         Err(_) => control.modify_context2_crypto_control(|w| {
-            w.set_bits_0_1_opaque(bits(value.bits_0_1))
+            w.set_bits_0_1_opaque(value.bits_0_1)
                 .set_bit_8_opaque(value.bit_8)
                 .set_spp_amsdu(value.spp_amsdu)
                 .set_bit_16_opaque(value.bit_16)
@@ -188,11 +208,12 @@ fn store_interface_control<P: Placement>(
 #[derive(Clone, Copy)]
 struct PeerControl {
     peer_high: u16,
-    algorithm: u32,
-    direction: u32,
+    algorithm: Bits<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::ALGORITHM_WIDTH }>,
+    direction: Bits<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::DIRECTION_WIDTH }>,
     interface: MacInterface,
     logical_index_not_three: bool,
-    logical_key_index: u8,
+    logical_key_index:
+        Bits<{ oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LOGICAL_KEY_INDEX_WIDTH }>,
 }
 
 /// Store one key entry's peer-control word: the zero-based
@@ -206,16 +227,12 @@ fn store_peer_control<P: Placement>(
         w.set_peer_high(value.peer_high)
             .set_wep104(false)
             .set_bit_17_opaque(false)
-            .set_algorithm(bits(value.algorithm))
-            .set_direction(bits(value.direction))
-            .set_interface(
-                oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Interface::from_field(
-                    value.interface.bits(),
-                ),
-            )
+            .set_algorithm(value.algorithm)
+            .set_direction(value.direction)
+            .set_interface(value.interface)
             .set_gcmp_256_bit_key(false)
             .set_logical_index_not_three(value.logical_index_not_three)
-            .set_logical_key_index(bits(u32::from(value.logical_key_index)));
+            .set_logical_key_index(value.logical_key_index);
     });
 }
 
@@ -253,11 +270,11 @@ fn clear_key_entry_words<P: Placement>(
         index,
         PeerControl {
             peer_high: 0,
-            algorithm: 0,
-            direction: 0,
+            algorithm: Bits::constant::<0>(),
+            direction: Bits::constant::<0>(),
             interface: MacInterface::Station,
             logical_index_not_three: false,
-            logical_key_index: 0,
+            logical_key_index: Bits::constant::<0>(),
         },
     );
     store_key_words(table, index, [0; 4]);
@@ -275,14 +292,19 @@ fn clear_key_entry_words<P: Placement>(
     });
 }
 
-// Complete ordinary CCMP enable leaf. Keys preserve the interface's prior SPP
-// decision; only configuring a new association supplies a different value.
-fn enable_ccmp<P: Placement>(control: &mut WifiMacCryptoControl<P>, index: Index<3>, spp: bool) {
+// Complete ordinary CCMP enable leaf. Each key installation passes the
+// association's SPP decision, as wDev_Insert_KeyEntry passes it to
+// hal_crypto_enable.
+fn enable_ccmp<P: Placement>(
+    control: &mut WifiMacCryptoControl<P>,
+    index: Index<3>,
+    spp: MacSppMode,
+) {
     store_interface_control(
         control,
         index,
         InterfaceControl {
-            bits_0_1: 3,
+            bits_0_1: Bits::constant::<3>(),
             bit_8: true,
             spp_amsdu: spp,
             bit_16: true,
@@ -320,9 +342,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 control,
                 element::<3>(position),
                 InterfaceControl {
-                    bits_0_1: 0,
+                    bits_0_1: Bits::constant::<0>(),
                     bit_8: false,
-                    spp_amsdu: false,
+                    spp_amsdu: MacSppMode::Unauthenticated,
                     bit_16: initial_flags,
                     bit_17: initial_flags,
                 },
@@ -338,7 +360,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Apply an association's SPP mode before installing any of its keys.
     /// The driver establishes removal of every previous key before changing
-    /// this per-interface field; installation itself preserves the decision.
+    /// this per-interface field; each installation passes the same decision.
     ///
     /// Context2 uses the bit-17-set profile. The vendor NAN key profile clears
     /// that bit independently of bit 16; this method does not implement that
@@ -346,11 +368,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete `libpp[hal_crypto.o]::hal_crypto_enable` consumes
     /// SPP from `libpp[wdev.o]::wDev_Insert_KeyEntry` at +0x2e..+0x34.
-    pub fn configure_mac_ccmp_association(&mut self, interface: MacInterface, mode: MacSppMode) {
+    pub fn configure_mac_ccmp_association(
+        &mut self,
+        interface: MacCryptoInterface,
+        mode: MacSppMode,
+    ) {
         enable_ccmp(
             &mut self.mac.wifi_mac_crypto_control,
             interface_control(interface),
-            matches!(mode, MacSppMode::Authenticated),
+            mode,
         );
         oer_portable_riscv::fence();
     }
@@ -359,14 +385,21 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete `libpp.a::hal_crypto_clr_key_entry`,
     /// `hal_crypto_set_key_entry`, `hal_crypto_is_key_valid`, and the reachable
-    /// `hal_crypto_enable` CCMP branch, retaining the association's SPP field.
+    /// `hal_crypto_enable` CCMP branch, with the association's SPP decision.
     pub fn install_sta_ccmp_key_entry(
         &mut self,
         index: MacKeyEntryIndex,
         identity: MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
+        spp: MacSppMode,
     ) -> MacKeyInstallOutcome {
-        self.install_ccmp_key_entry(MacInterface::Station, index, identity, temporal_key)
+        self.install_ccmp_key_entry(
+            MacCryptoInterface::Station,
+            index,
+            identity,
+            temporal_key,
+            spp,
+        )
     }
 
     /// Encode and install one semantic AP CCMP key into an invalid entry.
@@ -379,30 +412,48 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         index: MacKeyEntryIndex,
         identity: MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
+        spp: MacSppMode,
     ) -> MacKeyInstallOutcome {
-        self.install_ccmp_key_entry(MacInterface::AccessPoint, index, identity, temporal_key)
+        self.install_ccmp_key_entry(
+            MacCryptoInterface::AccessPoint,
+            index,
+            identity,
+            temporal_key,
+            spp,
+        )
     }
 
     fn install_ccmp_key_entry(
         &mut self,
-        interface: MacInterface,
+        interface: MacCryptoInterface,
         index: MacKeyEntryIndex,
         identity: MacCcmpKeyIdentity,
         temporal_key: &[u8; 16],
+        spp: MacSppMode,
     ) -> MacKeyInstallOutcome {
         let (peer, direction, logical_key_index) = match identity {
             MacCcmpKeyIdentity::Pairwise { peer } => (
                 peer,
-                oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Direction::Pairwise.bits(),
-                oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LogicalKeyIndex::Pairwise
-                    .bits() as u8,
+                Bits::from(
+                    oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Direction::Pairwise,
+                ),
+                Bits::from(
+                    oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LogicalKeyIndex::Pairwise,
+                ),
             ),
-            MacCcmpKeyIdentity::Group { key_id } if key_id <= MAX_GROUP_KEY_ID => (
-                [u8::MAX; 6],
-                oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Direction::Group.bits(),
-                key_id,
-            ),
-            MacCcmpKeyIdentity::Group { .. } => return MacKeyInstallOutcome::Rejected,
+            MacCcmpKeyIdentity::Group { key_id } => {
+                // The field's own bound: a wider identifier is refused.
+                let Ok(key_id) = Bits::new(u32::from(key_id)) else {
+                    return MacKeyInstallOutcome::Rejected;
+                };
+                (
+                    [u8::MAX; 6],
+                    Bits::from(
+                        oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Direction::Group,
+                    ),
+                    key_id,
+                )
+            }
         };
         let position = index.get() as usize;
         let entry = key_entry(index);
@@ -427,36 +478,45 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             entry,
             PeerControl {
                 peer_high: u16::from_le_bytes([e, f]),
-                algorithm: oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Algorithm::Ccmp.bits(),
+                algorithm: oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::Algorithm::Ccmp.into(),
                 direction,
-                interface,
+                interface: interface.interface(),
                 logical_index_not_three: logical_key_index
-                    != oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LogicalKeyIndex::WithoutFlag
-                        .bits() as u8,
+                    != Bits::from(oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::LogicalKeyIndex::WithoutFlag),
                 logical_key_index,
             },
         );
-        let (words, _) = temporal_key.as_chunks::<4>();
-        let [k0, k1, k2, k3] = words else {
-            unreachable!("a 16-byte key has four words");
-        };
+        let [
+            a0,
+            a1,
+            a2,
+            a3,
+            b0,
+            b1,
+            b2,
+            b3,
+            c0,
+            c1,
+            c2,
+            c3,
+            d0,
+            d1,
+            d2,
+            d3,
+        ] = *temporal_key;
         store_key_words(
             table,
             entry,
             [
-                u32::from_le_bytes(*k0),
-                u32::from_le_bytes(*k1),
-                u32::from_le_bytes(*k2),
-                u32::from_le_bytes(*k3),
+                u32::from_le_bytes([a0, a1, a2, a3]),
+                u32::from_le_bytes([b0, b1, b2, b3]),
+                u32::from_le_bytes([c0, c1, c2, c3]),
+                u32::from_le_bytes([d0, d1, d2, d3]),
             ],
         );
 
         let control = &mut self.mac.wifi_mac_crypto_control;
         publish_key_entry_validity(control, validity);
-        let spp = match Index::new(control_index.get()) {
-            Ok(sta_ap) => control.read_interface_control(sta_ap).spp_amsdu(),
-            Err(_) => control.read_context2_crypto_control().spp_amsdu(),
-        };
         enable_ccmp(control, control_index, spp);
         oer_portable_riscv::fence();
 

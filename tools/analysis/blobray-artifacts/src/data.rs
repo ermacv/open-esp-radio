@@ -10,8 +10,9 @@ pub struct DataView<'a> {
 }
 impl PreparedObject<'_, '_> {
     pub fn validate_data_symbol(&self, occurrence: &ObjectId, symbol: &SymbolId) -> Result<()> {
-        self.selected_symbol(occurrence, symbol)?;
-        Ok(())
+        self.selected_symbol(occurrence, symbol)?
+            .map(|_| ())
+            .ok_or_else(|| invalid("symbol belongs to another object or physical table"))
     }
 
     /// Resolve an exact physical span, including NOBITS, without materializing bytes.
@@ -32,7 +33,9 @@ impl PreparedObject<'_, '_> {
                 length,
             } => (object::SectionIndex(*section as usize), *offset, *length),
             DataSelector::Symbol { symbol, length } => {
-                let symbol = self.selected_symbol(occurrence, symbol)?;
+                let symbol = self
+                    .selected_symbol(occurrence, symbol)?
+                    .ok_or_else(|| invalid("symbol belongs to another object or physical table"))?;
                 let index = symbol
                     .section_index()
                     .ok_or_else(|| invalid("data symbol has no defined section"))?;
@@ -57,7 +60,7 @@ impl PreparedObject<'_, '_> {
                 let mut found = None;
                 for s in self.file.sections() {
                     control.checkpoint(1)?;
-                    if matches!(s.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_ALLOC) != 0)
+                    if matches!(s.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC))
                         && *address >= s.address()
                         && s.address().checked_add(s.size()).is_some_and(|n| end <= n)
                     {
@@ -77,7 +80,7 @@ impl PreparedObject<'_, '_> {
             ));
         }
         let section = self.file.section_by_index(index).map_err(parse)?;
-        if matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_COMPRESSED) != 0)
+        if matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_COMPRESSED))
         {
             return Err(Error::new(
                 ErrorCode::Incompatible,
@@ -101,7 +104,7 @@ impl PreparedObject<'_, '_> {
         } else {
             None
         };
-        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_ALLOC) != 0);
+        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC));
         Ok(DataLocation {
             selector: selector.clone(),
             section: index.0 as u32,
@@ -120,7 +123,7 @@ impl PreparedObject<'_, '_> {
             } else {
                 None
             },
-            section_writable: matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_WRITE) != 0),
+            section_writable: matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_WRITE)),
         })
     }
     pub fn with_data<T>(
@@ -138,7 +141,10 @@ impl PreparedObject<'_, '_> {
         let file_range = location
             .file_range
             .ok_or_else(|| invalid("data has no captured file bytes (NOBITS)"))?;
-        self.prepare_section(index, occurrence, control)?;
+        // A section the profile does not read refuses the request for its
+        // data, as it blocks a function in it.
+        self.prepare_section(index, occurrence, control)?
+            .map_err(|block| Error::new(ErrorCode::Incompatible, block.to_string()))?;
         let section = self.file.section_by_index(index).map_err(parse)?;
         let data = section.data().map_err(parse)?;
         let bytes = data
@@ -149,8 +155,8 @@ impl PreparedObject<'_, '_> {
             .ok_or_else(|| invalid("missing data bytes"))?;
         let file_start = file_range.start;
         let prepared = self.sections[index.0].as_ref().unwrap();
-        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_ALLOC) != 0);
-        let mut writable = matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_WRITE) != 0);
+        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC));
+        let mut writable = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_WRITE));
         if let Some(image) = &self.image
             && allocated
         {

@@ -1,14 +1,17 @@
+#![expect(clippy::struct_excessive_bools, reason = "the rows no step rewrites")]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
+#![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
 
 //! The USB Serial/JTAG console of Espressif chips, over the registers the
 //! chip HAL lends ([`EndpointRegisters`], [`InterruptRegisters`]).

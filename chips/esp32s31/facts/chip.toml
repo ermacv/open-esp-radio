@@ -1,5 +1,6 @@
 # The chip layer of the ESP32-S31's facts: what host tools cannot derive from
-# the chip id. It extends the ISA of its harts and the Espressif family; its
+# the chip id. It extends the Rust target of its firmware and the Espressif
+# family; its
 # ROM layer (rom-<revision>.toml), module and board (modules/, boards/)
 # extend it. Paths follow the id by
 # convention, such as registers/<id>.
@@ -7,6 +8,31 @@ schema = 2
 id = "esp32s31"
 extends = ["../../family/facts/layers/isa/rv32imafc.toml", "../../family/facts/layers/family.toml"]
 espflash-chip = "esp32s31"
+
+# The ISA of the HP harts and their non-standard extensions.
+# SOURCE: the vendor SDK, pinned ESP-IDF 4d80c1b2,
+# `components/soc/project_include.cmake`: the S31's `-march` is
+# `rv32imafcb`, then `_zicsr_zifencei`, then `_zcb_zcmp_zcmt` (a chip with
+# `SOC_CPU_HAS_ZC_EXTENSIONS` and without `SOC_CPU_ZCMP_WORKAROUND`), then
+# `_xesploop` (`SOC_CPU_HAS_HWLOOP`) and `_xespv` (`SOC_CPU_HAS_PIE`);
+# `components/soc/esp32s31/include/soc/soc_caps.h` sets
+# `SOC_CPU_HAS_ZC_EXTENSIONS`, `SOC_CPU_HAS_HWLOOP` and `SOC_CPU_HAS_PIE`
+# and no `SOC_CPU_ZCMP_WORKAROUND`.
+# SOURCE: ESP32-S31 Series Datasheet, Pre-release v0.6 (2026-11-20),
+# section 4.1.1.1 "High-Performance CPU", feature list: "RV32IMAFC ISA",
+# "Zc extensions (Zcb, Zcmp, and Zcmt)", "Zb extensions", "Custom AI and
+# DSP extension (XespV)", "Custom hardware loop instructions (XespLoop)".
+# SOURCE: the vendor's UDP receiver built from that SDK and run on our
+# stand (notes `research/vendor-udp-rx.md`, evidence
+# `vendor-udp-rx/eb6e7b593/oer_wifi_udp_rx_peer.elf`), `Tag_RISCV_arch`:
+# `rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_`
+# `zaamo1p0_zalrsc1p0_zca1p0_zcb1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_`
+# `zbs1p0_xesploop1p0_xespv2p2`: its B is Zba, Zbb and Zbs.
+# SOURCE: the pinned ROM ELF (`rom-rev0.toml`), `Tag_RISCV_arch`:
+# `rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_zifencei2p0`.
+isa = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt"
+# The same sources as `isa`.
+vendor-extensions = ["xesploop", "xespv"]
 revisions = ["rev0"]
 
 # Current startup policy: keep the XTAL frequency used after the bootloader.
@@ -34,10 +60,20 @@ partition-table = 0x8000
 application = 0x10000
 otadata = 0xd000
 partitions = "chips/esp32s31/facts/partitions/applications.csv"
-# The application image's header: ESP-IDF's bootloader switches the module's
-# flash (its size is the module's) to QIO at 80 MHz before it loads the
-# bootstrap (the bootstrap then tunes 120 MHz itself). The ROM reads the
-# bootloader in DIO.
+# The application image's header: QIO at 80 MHz, with the module's flash
+# size. The header's mode configures nothing: the bootstrap reads flash in
+# the read mode it finds the controller in and tunes 120 MHz itself
+# (`chips/family/boot/src/flash.rs`), and the bootloader the image pipeline
+# writes does not put the flash in quad mode. The ROM reads the bootloader
+# in DIO.
+#
+# SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
+# components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c:246-248
+# (`bootloader_init_spi_flash` calls `bootloader_enable_qio_mode()` only
+# under `CONFIG_ESPTOOLPY_FLASHMODE_QIO || CONFIG_ESPTOOLPY_FLASHMODE_QOUT`).
+# The image pipeline writes espflash 4.7.0's dio S31 loader, built from that
+# revision without the QIO option (resources/bootloaders/manifest.yaml); it
+# holds none of `bootloader_enable_qio_mode`'s messages.
 application-encoding = { mode = "qio", frequency-mhz = 80 }
 bootloader-mode = "dio"
 # How a written image starts: the writer's hard reset.
@@ -82,17 +118,18 @@ task-stacks = "psram"
 # PSRAM), `:156-159` (`SOC_RTC_IRAM`/`SOC_RTC_DRAM`), `:167-170` (`SOC_DIRAM_*`),
 # `:177-178` (`SOC_DMA_LOW 0x2F000000`, `SOC_DMA_HIGH 0x2F080000`).
 [memory.attributes]
-sram = { executable = true, cached = false, dma = true, retained = false, writable = true }
-retained = { executable = true, cached = false, dma = false, retained = true, writable = true }
-flash-xip = { executable = true, cached = true, dma = false, retained = false, writable = false }
-psram = { executable = true, cached = true, dma = false, retained = false, writable = true }
+sram = { access = "rwx", kind = "dma" }
+retained = { access = "rwx", kind = "retained" }
+flash-xip = { access = "rx", kind = "cached" }
+psram = { access = "rwx", kind = "cached" }
 
 # What the pinned second-stage bootloader keeps for itself.
 [boot-chain]
-# SOURCE: ESP-IDF e9da155a72624fce88b8ef2cf3cde9aee2e6067f,
-# components/bootloader_support/src/bootloader_utility.c:802-851,
+# SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
+# components/bootloader_support/src/bootloader_utility.c:800-849,
 # unpack_load_app under SOC_MMU_DI_VADDR_SHARED, asserts rom_index == 2.
-# This is the bundled espflash 4.5.0 S31 loader (resources/README.md).
+# This is the bundled espflash 4.7.0 S31 loader
+# (resources/bootloaders/manifest.yaml, defaults.idf_ref).
 # DROM/IROM share a window: both records may contain read-only data.
 mapped-segments = 2
 # The end of ESP-IDF's application memory map, `SRAM_START..SRAM_SEG_END`:
@@ -122,8 +159,8 @@ retained-reserved-tail = 24
 [staged]
 flash-tuning-reference-bytes = 0x1_0000
 
-# The chip's harts and the guard of each one's interrupt stack; the family
-# states the rest of the interrupt contract.
+# The chip's harts; the family states the rest of the interrupt contract (the
+# interrupt stacks' guards are the stack policy's, `stack.toml`).
 # SOURCE: ESP-IDF 4d80c1b2 soc/esp32s31/include/soc/soc_caps.h
 # SOC_CPU_CORES_NUM; the list is the sole HP-hart cardinality.
 [interrupts]
@@ -131,7 +168,13 @@ flash-tuning-reference-bytes = 0x1_0000
 # the primary reset path is hart zero; nonzero IDs enter the secondary path.
 boot-hart = 0
 harts = [0, 1]
-irq-stack-guard-bytes = { "0" = 4096, "1" = 1024 }
+# The debug triggers of each hart, shared by breakpoints and watchpoints. The
+# platform's runtime arms trigger 0 (the task stack's bottom word) and
+# trigger 2 (the interrupt stack's guard, unless the image declines it);
+# trigger 1 is free.
+# SOURCE: ESP-IDF 4d80c1b2 components/soc/esp32s31/include/soc/soc_caps.h:196-197
+# SOC_CPU_BREAKPOINTS_NUM 4, SOC_CPU_WATCHPOINTS_NUM 4 (a public header).
+debug-triggers = 4
 
 # A secondary hart starts only through the image's declared hart set and the
 # runtime root's one-shot launch permit: the HAL's `Cores::start_secondary`
@@ -180,12 +223,16 @@ pma = [
 # and hart each entry of the application entry's table uses. The application
 # entry's build substitutes these into its table. All control bits are levels,
 # so equal-level lines arbitrate by the family's tie-break and never preempt.
+# `radio_executor`, `keeper`, `radio` and `profile` are levels of the grid
+# with no entry in the built tree. The keeper's level lies between the radio's
+# executor and its handler: it runs one level task and nothing else.
 [interrupt-layout.contexts]
 app_wake = 1
 hart1_app = 1
 radio_executor = 2
-radio = 3
-profile = 4
+keeper = 3
+radio = 4
+profile = 5
 
 [[interrupt-layout.entries]]
 name = "wake"
@@ -200,48 +247,10 @@ context = "app_wake"
 hart = 0
 
 [[interrupt-layout.entries]]
-name = "radio_alarm"
-line = 19
-context = "radio"
-hart = 0
-
-# SOURCE: family.toml [interrupts] highest-line; HW23_S31_P2_ARBITRATION_20261027
-# measures only this pair on the S31: FROM_CPU2 line 17 before TIMG0 line 16.
-[[interrupt-layout.entries]]
-name = "phy"
-line = 16
-context = "radio_executor"
-hart = 0
-
-[[interrupt-layout.entries]]
-name = "radio"
-line = 17
-context = "radio_executor"
-hart = 0
-
-[[interrupt-layout.entries]]
-name = "wifi"
-line = 21
-context = "radio"
-hart = 0
-
-[[interrupt-layout.entries]]
 name = "console_usb"
 line = 42
 context = "app_wake"
 hart = 0
-
-[[interrupt-layout.entries]]
-name = "sampler"
-line = 22
-context = "profile"
-hart = 0
-
-[[interrupt-layout.entries]]
-name = "sampler1"
-line = 22
-context = "profile"
-hart = 1
 
 [[interrupt-layout.entries]]
 name = "hart1_wake"
@@ -254,17 +263,6 @@ name = "hart1_alarm"
 line = 41
 context = "hart1_app"
 hart = 1
-
-# The Rust probe images of the vendor comparison (hil/probes),
-# in build order: the artifact role each serves. The Bluetooth probe returns
-# with its hooks.
-[[probe]]
-role = "rust-artifact"
-package = "oer-hil-probes-esp32s31-radio"
-
-[[probe]]
-role = "rust-artifact:wifi-registers"
-package = "oer-hil-probes-esp32s31-register"
 
 # Why the core last reset, which the host reads through JTAG after a power
 # cycle: the board lost power only if it reads a power-on reset. The field is

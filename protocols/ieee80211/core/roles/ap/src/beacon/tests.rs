@@ -1,4 +1,6 @@
-use oer_protocols_ieee80211_wire::beacon::{TimAssociationId, TimVirtualBitmap};
+use oer_protocols_ieee80211_wire::beacon::TimVirtualBitmap;
+use oer_protocols_ieee80211_wire::element::ElementId;
+use oer_protocols_ieee80211_wire::management::AssociationId;
 
 use oer_protocols_ieee80211_wire::{
     ap::profile::{LegacyRates, WmmParameters},
@@ -14,22 +16,27 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
         [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
         [0x6c, 0x12, 0x24, 0x48],
     ),
-    HtLocalCapabilities::new(0x100c, 0x03, 0xff, 0x01),
+    HtLocalCapabilities::new(
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        0x03,
+        0xff,
+        0x01,
+    ),
     match WmmParameters::new(
         4,
-        false,
+        oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
         [WmmAcParameters {
             admission_control_mandatory: false,
             aifsn: oer_portable_wire::U8::constant::<3>(),
             ecw_min: oer_portable_wire::U8::constant::<4>(),
             ecw_max: oer_portable_wire::U8::constant::<10>(),
-            txop_limit_units_32_us: 0,
+            txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(0),
         }; 4],
     ) {
         Some(value) => value,
         None => panic!("the WMM parameters fit their fields"),
     },
-    0x0421,
+    oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x21, 0x04]),
 ) {
     Some(value) => value,
     None => panic!("the advertisement leaves Privacy to the security mode"),
@@ -50,7 +57,7 @@ fn publication_beacon(storage: &mut [u8; AP_BEACON_CAPACITY]) -> ApBeacon<'_> {
             oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
         )
         .unwrap(),
-        100,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         2,
         SequenceNumber::ZERO,
         ApSecurityPolicy::Wpa2Personal,
@@ -154,7 +161,7 @@ fn static_storage_owns_beacon_dtim_and_next_deadline() {
             oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
         )
         .unwrap(),
-        100,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         2,
         SequenceNumber::new(3).unwrap(),
         ApSecurityPolicy::Wpa2Personal,
@@ -163,7 +170,12 @@ fn static_storage_owns_beacon_dtim_and_next_deadline() {
     assert!(beacon.publication_due(at(102_400)));
     assert_eq!(beacon.next_publication(), None);
     let mut bitmap = TimVirtualBitmap::<2>::try_new().unwrap();
-    bitmap.set(TimAssociationId::new(1).unwrap(), true).unwrap();
+    bitmap
+        .set(
+            AssociationId::new(1).unwrap(),
+            oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic::Buffered,
+        )
+        .unwrap();
     let frame = beacon
         .prepare(
             at(102_400),
@@ -214,7 +226,7 @@ fn late_publication_does_not_move_the_absolute_tbtt_schedule() {
             oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
         )
         .unwrap(),
-        100,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         2,
         SequenceNumber::new(3).unwrap(),
         ApSecurityPolicy::Wpa2Personal,
@@ -275,7 +287,7 @@ fn the_tbtt_schedule_survives_the_u32_microsecond_boundary() {
             oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
         )
         .unwrap(),
-        100,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         2,
         SequenceNumber::new(3).unwrap(),
         ApSecurityPolicy::Wpa2Personal,
@@ -327,7 +339,7 @@ fn an_announced_switch_counts_down_in_each_beacon_until_it_is_due() {
             oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
         )
         .unwrap(),
-        100,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         2,
         SequenceNumber::new(3).unwrap(),
         ApSecurityPolicy::Wpa2Personal,
@@ -351,8 +363,15 @@ fn an_announced_switch_counts_down_in_each_beacon_until_it_is_due() {
         assert_eq!(beacon.channel_switch_due(), None);
         // A wider TIM moves the announcement with the elements after it.
         let mut wide = TimVirtualBitmap::<2>::try_new().unwrap();
-        wide.set(TimAssociationId::new(9).unwrap(), tbtt == 2)
-            .unwrap();
+        wide.set(
+            AssociationId::new(9).unwrap(),
+            if tbtt == 2 {
+                oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic::Buffered
+            } else {
+                oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic::Clear
+            },
+        )
+        .unwrap();
         let frame = beacon
             .prepare(at(tbtt * 102_400), sequence, 0, wide.partial())
             .unwrap();
@@ -391,7 +410,7 @@ fn an_announced_switch_counts_down_in_each_beacon_until_it_is_due() {
                 oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz40Above,
             )
             .unwrap(),
-            100,
+            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
             2,
             sequence,
             ApSecurityPolicy::Wpa2Personal,
@@ -417,7 +436,12 @@ fn initialized_template_refuses_lengths_outside_its_storage() {
     for length in [AP_BEACON_CAPACITY + 1, usize::MAX] {
         let mut storage = [0; AP_BEACON_CAPACITY];
         assert_eq!(
-            ApBeacon::from_initialized(&mut storage, length, 100).err(),
+            ApBeacon::from_initialized(
+                &mut storage,
+                length,
+                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100)
+            )
+            .err(),
             Some(ApBeaconLengthError {
                 length,
                 capacity: AP_BEACON_CAPACITY
@@ -426,7 +450,12 @@ fn initialized_template_refuses_lengths_outside_its_storage() {
     }
     for length in [0, AP_BEACON_CAPACITY] {
         let mut storage = [0; AP_BEACON_CAPACITY];
-        let beacon = ApBeacon::from_initialized(&mut storage, length, u16::MAX).unwrap();
+        let beacon = ApBeacon::from_initialized(
+            &mut storage,
+            length,
+            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(u16::MAX),
+        )
+        .unwrap();
         assert_eq!(beacon.advertisement().unwrap().len(), length);
         assert_eq!(beacon.interval().as_micros(), u64::from(u16::MAX) * 1024);
     }
@@ -435,9 +464,14 @@ fn initialized_template_refuses_lengths_outside_its_storage() {
 #[test]
 fn a_truncated_channel_switch_count_is_refused_without_writing_outside_the_template() {
     let mut storage = [0; AP_BEACON_CAPACITY];
-    storage[AP_BEACON_CAPACITY - 2] = CHANNEL_SWITCH_ELEMENT_ID;
+    storage[AP_BEACON_CAPACITY - 2] = ElementId::CHANNEL_SWITCH_ANNOUNCEMENT.value();
     storage[AP_BEACON_CAPACITY - 1] = 3;
-    let mut beacon = ApBeacon::from_initialized(&mut storage, AP_BEACON_CAPACITY, 100).unwrap();
+    let mut beacon = ApBeacon::from_initialized(
+        &mut storage,
+        AP_BEACON_CAPACITY,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
+    )
+    .unwrap();
     // Skip well-formed zero-length elements until the final truncated one.
     assert_eq!(beacon.write_channel_switch_count(2), None);
     assert_eq!(
@@ -463,7 +497,7 @@ fn a_refused_beacon_returns_its_storage() {
         [2; 6],
         &Ssid::new(b"ap").unwrap(),
         channel,
-        100,
+        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         0,
         SequenceNumber::ZERO,
         ApSecurityPolicy::Wpa2Personal,

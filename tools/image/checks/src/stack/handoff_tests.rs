@@ -17,7 +17,6 @@ const ADDI_T1_MINUS_0X300: u32 = 0xd003_0313; // addi t1, t1, -0x300
 const ADDI_T1_0: u32 = 0x0003_0313; // addi t1, t1, 0
 const JR_T1: u32 = 0x0003_0067; // jalr zero, 0(t1)
 const BEQ_TO_PLUS_8: u32 = 0x0000_0463; // beq zero, zero, +8
-const ADDI_SP_MINUS_4: u32 = 0xffc1_0113; // addi sp, sp, -4
 const SW_A0_0_SP: u32 = 0x00a1_2023; // sw a0, 0(sp)
 
 fn code(name: &'static str, words: Vec<u32>) -> Code {
@@ -122,24 +121,18 @@ fn a_constant_jump_names_its_target_unless_something_else_lands_on_it() {
 
 /// A stage two whose `entry` is `TEXT + 4 * words` and installs `top`
 /// (the `RODATA` label) as its stack pointer.
-fn stage_two(words: u32) -> tempfile::NamedTempFile {
+fn stage_two(words: u32) -> Vec<u8> {
     let entry = TEXT + 4 * words;
     let pages = (RODATA as i32 - entry as i32) >> 12;
     assert_eq!(pages << 12, RODATA as i32 - entry as i32, "page aligned");
     let auipc = ((pages as u32) << 12) | (2 << 7) | 0x17;
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(
-        file.path(),
-        executable(
-            &[
-                code("padding", vec![NOP; words as usize]),
-                code("entry", vec![auipc, ADDI_SP_0, RET]),
-            ],
-            &[("top", 0, 0)],
-        ),
+    executable(
+        &[
+            code("padding", vec![NOP; words as usize]),
+            code("entry", vec![auipc, ADDI_SP_0, RET]),
+        ],
+        &[("top", 0, 0)],
     )
-    .unwrap();
-    file
 }
 
 fn bootstrap() -> Image {
@@ -167,7 +160,7 @@ fn a_verified_jump_to_the_declared_entry_ends_the_bootstrap_path_and_any_other_s
     // A stage two whose entry is elsewhere: nothing provably goes there.
     let elsewhere = stage_two(0x2000);
     let error = image
-        .end_path_at_stage_two("entry", elsewhere.path(), "top")
+        .end_path_at_stage_two("entry", &elsewhere, "top")
         .unwrap_err()
         .to_string();
     assert!(
@@ -177,13 +170,22 @@ fn a_verified_jump_to_the_declared_entry_ends_the_bootstrap_path_and_any_other_s
     assert_eq!(boot_bound(&image).bytes, None);
     // The entry the jump goes to.
     let file = stage_two(0x1000);
-    let handoff = image
-        .end_path_at_stage_two("entry", file.path(), "top")
-        .unwrap();
+    let handoff = image.end_path_at_stage_two("entry", &file, "top").unwrap();
     assert_eq!((handoff.entry, handoff.sites.len()), (0x5000, 1));
     let bound = boot_bound(&image);
     assert_eq!((bound.bytes, bound.unresolved.len()), (Some(0), 0));
     assert!(handoff.render().contains("`entry`"));
+}
+
+#[test]
+fn a_jump_past_an_instruction_longer_than_32_bits_names_no_target() {
+    // The first byte of a 48-bit encoding (`011111`): where the next
+    // instruction begins is unknown, so the `lui` after it is not read.
+    let words = vec![0x0000_001f, LUI_T1_0X50014000, ADDI_T1_MINUS_0X300, JR_T1];
+    assert_eq!(jump_target(words, TEXT + 12), None);
+    // A refused 32-bit word has its length and is stepped over.
+    let words = vec![0x0003_000b, LUI_T1_0X50014000, ADDI_T1_MINUS_0X300, JR_T1];
+    assert_eq!(jump_target(words, TEXT + 12), Some(0x5001_3d00));
 }
 
 #[test]

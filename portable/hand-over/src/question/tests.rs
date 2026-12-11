@@ -1,0 +1,87 @@
+extern crate std;
+
+use super::*;
+use std::boxed::Box;
+
+fn question() -> (Asker<3>, Answerer<3>, Ask) {
+    Box::leak(Box::new(Question::new())).split()
+}
+
+#[test]
+fn nothing_is_asked_before_the_question_and_the_answer_gives_the_permit_back() {
+    let (mut asker, mut answerer, ask) = question();
+    assert!(answerer.question().is_none(), "no question out");
+    let asked = asker.ask(ask);
+    let Err(asked) = asker.answer(asked) else {
+        panic!("not answered yet");
+    };
+    answerer.question().expect("the question").answer([1, 2, 3]);
+    assert!(answerer.question().is_none(), "answered once");
+    let (words, ask) = asker.answer(asked).ok().expect("the answer");
+    assert_eq!(words, [1, 2, 3]);
+    // The permit back: a second question, and its own answer.
+    let asked = asker.ask(ask);
+    answerer
+        .question()
+        .expect("the second question")
+        .answer([4, 5, 6]);
+    assert_eq!(
+        asker.answer(asked).ok().map(|(words, _)| words),
+        Some([4, 5, 6])
+    );
+}
+
+#[test]
+fn a_reply_let_go_leaves_the_question_out_for_the_next_look() {
+    let (mut asker, mut answerer, ask) = question();
+    let asked = asker.ask(ask);
+    let reply = answerer.question();
+    assert!(reply.is_some(), "the question is out");
+    let _ = reply;
+    let Err(asked) = asker.answer(asked) else {
+        panic!("no answer was given");
+    };
+    answerer.question().expect("still out").answer([7, 8, 9]);
+    assert_eq!(
+        asker.answer(asked).ok().map(|(words, _)| words),
+        Some([7, 8, 9])
+    );
+}
+
+#[test]
+fn an_answerer_on_another_thread_gives_each_answer_whole() {
+    let (mut asker, mut answerer, mut ask) = question();
+    // Each side looks a bounded number of times: a broken question fails
+    // the test instead of waiting for ever.
+    const LOOKS: u32 = 10_000_000;
+    let answering = std::thread::spawn(move || {
+        let mut answered = 0_u32;
+        for _ in 0..LOOKS {
+            if answered == 2_000 {
+                break;
+            }
+            if let Some(reply) = answerer.question() {
+                answered += 1;
+                reply.answer([answered, answered * 2, answered * 3]);
+            }
+        }
+        answered
+    });
+    for round in 1..=2_000_u32 {
+        let mut asked = asker.ask(ask);
+        let mut looks = 0;
+        let words = loop {
+            match asker.answer(asked) {
+                Ok((words, back)) => {
+                    ask = back;
+                    break words;
+                }
+                Err(out) => asked = out,
+            }
+            looks += 1;
+            assert!(looks < LOOKS, "round {round}: no answer");
+        };
+        assert_eq!(words, [round, round * 2, round * 3]);
+    }
+    assert_eq!(answering.join().expect("the answerer ends"), 2_000);
+}

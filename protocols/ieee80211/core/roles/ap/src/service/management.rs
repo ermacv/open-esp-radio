@@ -2,10 +2,12 @@
 //! effects are values; key installation, CCMP integrity and TX are executed
 //! by the service through the lower-MAC port.
 
-use super::*;
+use super::{AccessPointSecurityMaterial, AccessPointService, SppScope};
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier;
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
 use oer_protocols_ieee80211_wire::management::ManagementHeader;
+use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::{
     ap::ApManagementSubtype, ccmp::CcmpPacketNumber, management_protection::SaQuery,
 };
@@ -66,7 +68,7 @@ pub enum ApManagementRejection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApManagementAction {
     None,
-    SaQueryResponse { transaction: [u8; 2] },
+    SaQueryResponse { transaction: SaQueryTransaction },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,9 +84,6 @@ pub enum ApGroupManagementError {
     OutputTooSmall,
     /// The IGTK's 48-bit IPN space is exhausted; replace the key.
     PacketNumbersExhausted,
-    InvalidKey(RsnFrameError),
-    /// The AES engine refused the IGTK or a block.
-    Engine(oer_portable_crypto::block::BlockError),
 }
 
 impl<S: SppScope> AccessPointService<'_, S> {
@@ -184,8 +183,8 @@ impl<S: SppScope> AccessPointService<'_, S> {
         if body.len() < 2
             || header.frame_control.protected()
             || !header.group_receiver()
-            || header.transmitter != self.address
-            || header.bssid != self.address
+            || header.transmitter != Eui48::new(self.address)
+            || header.bssid != Eui48::new(self.address)
             || !subtype.is_robust(body)
         {
             return Err(ApGroupManagementError::InvalidFrame);
@@ -202,7 +201,7 @@ impl<S: SppScope> AccessPointService<'_, S> {
             .ok_or(ApGroupManagementError::NoManagementKey)?;
         let protected = sender
             .protect(
-                &mut oer_protocols_ieee80211_core_security_cipher::aes::SoftwareAes128,
+                &mut oer_portable_aes_software::SoftwareAes128,
                 frame,
                 length,
             )
@@ -213,15 +212,14 @@ impl<S: SppScope> AccessPointService<'_, S> {
                 oer_protocols_ieee80211_core_security_rsn::bip::BipTransmitError::InvalidFrame => {
                     ApGroupManagementError::InvalidFrame
                 }
-                oer_protocols_ieee80211_core_security_rsn::bip::BipTransmitError::Engine(error) => {
-                    ApGroupManagementError::Engine(error)
+                oer_protocols_ieee80211_core_security_rsn::bip::BipTransmitError::Engine(never) => {
+                    match never {}
                 }
             })?;
         // New associations receive the current frontier in Message 3,
         // so old group frames cannot replay under the unchanged IGTK.
         let packet_number = sender.packet_number();
-        *igtk = RsnIgtk::new(igtk.key_id(), packet_number, igtk.key())
-            .map_err(ApGroupManagementError::InvalidKey)?;
+        igtk.set_packet_number(packet_number);
         Ok(protected)
     }
 }

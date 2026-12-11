@@ -7,14 +7,13 @@
 //! after the complete MAC service capability profile is known.
 
 use core::fmt;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use crate::interface::{BoundVirtualInterface, VifId, VirtualInterface};
 use oer_protocols_ieee80211_contracts_port::{
     ChannelContextId, MacServiceCapabilities, MonitorTapPoint, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::monitor::MonitorFilter;
-
-use oer_protocols_ieee80211_wire::address::IndividualAddress;
 
 /// Configuration needed when creating a station protocol owner.
 ///
@@ -168,27 +167,15 @@ impl WifiConfig {
     ) -> Result<WifiPlan, WifiConfigError> {
         if self
             .station
-            .is_some_and(|station| station.address.get() == [0; 6])
+            .is_some_and(|station| station.address.get() == Eui48::ZERO)
             || self
                 .access_point
-                .is_some_and(|ap| ap.address.get() == [0; 6])
+                .is_some_and(|ap| ap.address.get() == Eui48::ZERO)
         {
             return Err(WifiConfigError::UnspecifiedInterfaceAddress);
         }
         if capabilities.resources.channel_contexts == 0 {
             return Err(WifiConfigError::NoChannelContext);
-        }
-        if self.station.is_some() && capabilities.interfaces.station_interfaces == 0 {
-            return Err(WifiConfigError::UnsupportedStation);
-        }
-        if self.access_point.is_some() && capabilities.interfaces.access_point_interfaces == 0 {
-            return Err(WifiConfigError::UnsupportedAccessPoint);
-        }
-        if self.station.is_some()
-            && self.access_point.is_some()
-            && !capabilities.interfaces.simultaneous_station_access_point
-        {
-            return Err(WifiConfigError::UnsupportedStationAccessPoint);
         }
         if let Some(monitor) = self.monitor
             && !capabilities.interfaces.supports_monitor_tap(monitor.tap)
@@ -198,11 +185,17 @@ impl WifiConfig {
         let has_interface = self.station.is_some() || self.access_point.is_some();
         if self.monitor.is_some()
             && has_interface
-            && !capabilities.interfaces.monitor_with_interfaces
+            && !capabilities
+                .interfaces
+                .monitor_with_interfaces
+                .is_supported()
         {
             return Err(WifiConfigError::UnsupportedMonitorWithInterfaces);
         }
-        if self.monitor.is_some() && !has_interface && !capabilities.interfaces.standalone_monitor {
+        if self.monitor.is_some()
+            && !has_interface
+            && !capabilities.interfaces.standalone_monitor.is_supported()
+        {
             return Err(WifiConfigError::UnsupportedStandaloneMonitor);
         }
         if let (Some(station), Some(access_point)) = (self.station, self.access_point)
@@ -213,7 +206,11 @@ impl WifiConfig {
 
         let station = self.station.map(|config| {
             BoundVirtualInterface::new(
-                VirtualInterface::new(VifId::PRIMARY, VifRole::Station, config.address.get()),
+                VirtualInterface::new(
+                    VifId::PRIMARY,
+                    VifRole::Station,
+                    config.address.get().octets(),
+                ),
                 ChannelContextId::PRIMARY,
             )
         });
@@ -224,7 +221,7 @@ impl WifiConfig {
                 VifId::PRIMARY
             };
             BoundVirtualInterface::new(
-                VirtualInterface::new(id, VifRole::AccessPoint, config.address.get()),
+                VirtualInterface::new(id, VifRole::AccessPoint, config.address.get().octets()),
                 ChannelContextId::PRIMARY,
             )
         });
@@ -303,9 +300,6 @@ impl WifiPlan {
 pub enum WifiConfigError {
     UnspecifiedInterfaceAddress,
     NoChannelContext,
-    UnsupportedStation,
-    UnsupportedAccessPoint,
-    UnsupportedStationAccessPoint,
     UnsupportedMonitorTap(MonitorTapPoint),
     UnsupportedStandaloneMonitor,
     UnsupportedMonitorWithInterfaces,
@@ -321,18 +315,15 @@ impl fmt::Display for WifiConfigError {
             Self::NoChannelContext => {
                 formatter.write_str("the Wi-Fi service exposes no channel context")
             }
-            Self::UnsupportedStation => {
-                formatter.write_str("the Wi-Fi service does not implement a station interface")
-            }
-            Self::UnsupportedAccessPoint => formatter
-                .write_str("the Wi-Fi service does not implement an access-point interface"),
-            Self::UnsupportedStationAccessPoint => formatter.write_str(
-                "the Wi-Fi service cannot run station and access-point interfaces together",
-            ),
             Self::UnsupportedMonitorTap(tap) => {
+                let tap = match tap {
+                    MonitorTapPoint::Raw => "raw",
+                    MonitorTapPoint::Normalized => "normalized",
+                    MonitorTapPoint::ProtocolValidated => "protocol-validated",
+                };
                 write!(
                     formatter,
-                    "the Wi-Fi service does not implement the {tap:?} monitor tap"
+                    "the Wi-Fi service does not implement the {tap} monitor tap"
                 )
             }
             Self::UnsupportedStandaloneMonitor => formatter
@@ -349,5 +340,4 @@ impl fmt::Display for WifiConfigError {
 impl core::error::Error for WifiConfigError {}
 
 #[cfg(test)]
-#[allow(clippy::disallowed_macros)]
 mod tests;

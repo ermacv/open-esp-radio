@@ -5,24 +5,14 @@
 //! observation changes its beacon-loss deadline and power state.
 //!
 //! Received bytes reach this module; nothing here panics on them.
-#![deny(
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::arithmetic_side_effects
-)]
 
+use crate::element::{ElementId, ElementIdExtension};
 use crate::frame::FrameControlFields;
+use crate::management::AidField;
+use oer_protocols_ieee802_wire::Eui48;
 
-const BEACON_FRAME_CONTROL: u16 = 0x0080;
+const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
 const FIXED_BEACON_LENGTH: usize = 36;
-const TIM_ELEMENT_ID: u8 = 5;
-const HT_OPERATION_ELEMENT_ID: u8 = 61;
-const EXTENSION_ELEMENT_ID: u8 = 255;
-const VENDOR_ELEMENT_ID: u8 = 221;
-const HE_OPERATION_EXTENSION_ID: u8 = 36;
 
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionMode};
 
@@ -36,22 +26,33 @@ pub enum StaBeaconError {
     MalformedTim,
 }
 
+/// Whether the access point buffers traffic, as a TIM element indicates it
+/// (IEEE Std 802.11-2020, 9.4.2.5).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BufferedTraffic {
+    Buffered,
+    Clear,
+}
+
 /// Traffic indication decoded for the connected station's Association ID.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaTimObservation {
     pub dtim_count: u8,
     pub dtim_period: u8,
-    pub unicast_buffered: bool,
-    pub group_buffered: bool,
+    /// The partial virtual bitmap's bit of the station's AID.
+    pub unicast: BufferedTraffic,
+    /// Group traffic buffered, indicated in a DTIM beacon.
+    pub group: BufferedTraffic,
 }
 
 /// Fixed connected-beacon fields that may outlive the borrowed MPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaBeaconObservation {
     /// The beacon's Timestamp field: the access point's TSF.
-    pub timestamp_tsf: crate::tsf::TsfTimestamp,
-    pub interval_tu: u16,
-    pub capability_information: u16,
+    pub timestamp: crate::tsf::TsfInstant,
+    /// The Beacon Interval field (IEEE Std 802.11-2020 9.4.1.3).
+    pub interval: crate::tsf::TimeUnits,
+    pub capability_information: crate::management::CapabilityInformation,
     pub tim: Option<StaTimObservation>,
     pub protection: StaBeaconProtection,
     /// The EDCA parameters of the beacon's WMM Parameter element, if it
@@ -74,7 +75,7 @@ pub struct StaBeaconObservation {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StaBeaconProtection {
     pub ht: HtProtectionMode,
-    pub he_txop_rts_threshold: Option<u16>,
+    pub he_txop_rts_threshold: Option<crate::he::HeTxopDurationRtsThreshold>,
 }
 
 impl StaBeaconProtection {
@@ -97,8 +98,8 @@ pub struct StaBeaconFrame<'a> {
 /// Parse one beacon from the associated BSS and locate the station's TIM bit.
 pub fn parse_sta_beacon(
     mpdu: &[u8],
-    expected_bssid: [u8; 6],
-    association_id: u16,
+    expected_bssid: Eui48,
+    association_id: AidField,
 ) -> Result<StaBeaconFrame<'_>, StaBeaconError> {
     let mut reader = oer_portable_wire::Reader::new(mpdu);
     let header = reader
@@ -144,17 +145,17 @@ pub fn parse_sta_beacon(
         c0,
         c1,
     ] = *header;
-    let frame_control = u16::from_le_bytes([fc0, fc1]);
-    if FrameControlFields::from_raw(frame_control).type_and_subtype()
-        != FrameControlFields::from_raw(BEACON_FRAME_CONTROL).type_and_subtype()
-    {
+    let frame_control = FrameControlFields::from_bytes([fc0, fc1]);
+    if frame_control.type_and_subtype() != BEACON_FRAME_CONTROL.type_and_subtype() {
         return Err(StaBeaconError::NotBeacon);
     }
-    if [a0, a1, a2, a3, a4, a5] != expected_bssid || [b0, b1, b2, b3, b4, b5] != expected_bssid {
+    if Eui48::new([a0, a1, a2, a3, a4, a5]) != expected_bssid
+        || Eui48::new([b0, b1, b2, b3, b4, b5]) != expected_bssid
+    {
         return Err(StaBeaconError::ForeignBssid);
     }
-    let interval_tu = u16::from_le_bytes([i0, i1]);
-    if interval_tu == 0 {
+    let interval = crate::management::BeaconIntervalField::from_bytes([i0, i1]).interval();
+    if interval == crate::tsf::TimeUnits::ZERO {
         return Err(StaBeaconError::ZeroInterval);
     }
 
@@ -172,7 +173,8 @@ pub fn parse_sta_beacon(
             .take(usize::from(length))
             .map_err(|_| StaBeaconError::MalformedInformationElement)?;
         remaining = reader.remaining();
-        if id == VENDOR_ELEMENT_ID
+        let id = ElementId::new(id);
+        if id == ElementId::VENDOR_SPECIFIC
             && let Some(element) = usize::from(length)
                 .checked_add(2)
                 .and_then(|whole| oer_portable_wire::Reader::new(element).take(whole).ok())
@@ -180,24 +182,24 @@ pub fn parse_sta_beacon(
         {
             edca = Some(parameters);
         }
-        if id == TIM_ELEMENT_ID {
+        if id == ElementId::TIM {
             let &[dtim_count, dtim_period, bitmap_control, ref bitmap @ ..] = body else {
                 return Err(StaBeaconError::MalformedTim);
             };
             if bitmap.is_empty() || dtim_period == 0 || tim.is_some() {
                 return Err(StaBeaconError::MalformedTim);
             }
-            let aid = usize::from(
-                crate::management::AssociationId::from_bytes(association_id.to_le_bytes()).aid(),
-            );
-            let aid_byte = aid / 8;
+            // The station's association ID, as the Association Response's
+            // AID field gave it ([`crate::station::AssociationResponse`]).
+            let aid = association_id.aid().get();
+            let aid_byte = usize::from(aid / 8);
             // Bitmap Offset is encoded in units of two octets in bits 7:1;
             // the decoded offset is doubled to obtain N1 in octets.
             let bitmap_offset =
                 usize::from(crate::beacon::TimBitmapControl::from_bytes([bitmap_control]).offset())
                     * 2;
             // The AID's bit within its octet is below eight.
-            let aid_bit = 1_u8.wrapping_shl(u32::from(association_id & 7));
+            let aid_bit = 1_u8.wrapping_shl(u32::from(aid & 7));
             let unicast_buffered = aid_byte
                 .checked_sub(bitmap_offset)
                 .and_then(|index| bitmap.get(index))
@@ -205,22 +207,33 @@ pub fn parse_sta_beacon(
             tim = Some(StaTimObservation {
                 dtim_count,
                 dtim_period,
-                unicast_buffered,
-                group_buffered: dtim_count == 0
-                    && crate::beacon::TimBitmapControl::from_bytes([bitmap_control]).group(),
+                unicast: if unicast_buffered {
+                    BufferedTraffic::Buffered
+                } else {
+                    BufferedTraffic::Clear
+                },
+                group: if dtim_count == 0
+                    && crate::beacon::TimBitmapControl::from_bytes([bitmap_control]).group()
+                {
+                    BufferedTraffic::Buffered
+                } else {
+                    BufferedTraffic::Clear
+                },
             });
         }
         match (id, body) {
-            (HT_OPERATION_ELEMENT_ID, [_, _, information, ..]) if body.len() == 22 => {
+            (ElementId::HT_OPERATION, [_, _, information, ..]) if body.len() == 22 => {
                 protection.ht = HtProtectionMode::from_field(*information);
             }
             // HE Operation Parameters: TXOP Duration RTS Threshold in bits
             // 13:4 of its first two octets.
-            (EXTENSION_ELEMENT_ID, [HE_OPERATION_EXTENSION_ID, low, high, ..]) => {
-                let threshold = crate::he::HeOperationFields::from_bytes([*low, *high, 0, 0, 0, 0])
-                    .rts_threshold();
-                protection.he_txop_rts_threshold =
-                    (!matches!(threshold, 0 | 0x03ff)).then_some(threshold);
+            (ElementId::EXTENSION, [extension, low, high, ..])
+                if ElementIdExtension::new(*extension) == ElementIdExtension::HE_OPERATION =>
+            {
+                protection.he_txop_rts_threshold = crate::he::HeTxopDurationRtsThreshold::new(
+                    crate::he::HeOperationFields::from_bytes([*low, *high, 0, 0, 0, 0])
+                        .rts_threshold(),
+                );
             }
             _ => {}
         }
@@ -229,9 +242,10 @@ pub fn parse_sta_beacon(
     let channel_switch = crate::channel_switch::parse_channel_switch(elements).transpose();
     Ok(StaBeaconFrame {
         observation: StaBeaconObservation {
-            timestamp_tsf: crate::tsf::TsfTimestamp::from_bytes([t0, t1, t2, t3, t4, t5, t6, t7]),
-            interval_tu,
-            capability_information: u16::from_le_bytes([c0, c1]),
+            timestamp: crate::tsf::TimestampField::from_bytes([t0, t1, t2, t3, t4, t5, t6, t7])
+                .instant(),
+            interval,
+            capability_information: crate::management::CapabilityInformation::from_bytes([c0, c1]),
             tim,
             protection,
             edca,

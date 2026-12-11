@@ -22,13 +22,15 @@ const RUNTIME_ENTRY: usize = staged::runtime_entry(include_bytes!(env!("PSRAM_RU
 const RUNTIME_HARTS: u32 = staged::runtime_harts(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
 const FLASH_CAPACITY_BYTES: u32 = include!(concat!(env!("OUT_DIR"), "/flash-capacity.rs"));
 
-// SAFETY: the linker owns this immutable payload section in flash.
+// The link section is sound: the linker owns this immutable payload
+// section in flash.
 #[used]
 #[unsafe(link_section = ".psram.runtime.payload")]
 static RUNTIME_PAYLOAD: [u8; include_bytes!(env!("PSRAM_RUNTIME_BIN")).len()] =
     *include_bytes!(env!("PSRAM_RUNTIME_BIN"));
 
-// SAFETY: a disjoint, cold flash span, never executed or read after tuning.
+// The link section is sound: a disjoint, cold flash span, never executed
+// or read after tuning.
 #[used]
 #[unsafe(link_section = ".flash.tuning.reference")]
 static FLASH_TUNING_REFERENCE: [u32; FLASH_TUNING_REFERENCE_WORDS] = const {
@@ -49,7 +51,8 @@ static FLASH_TUNING_REFERENCE: [u32; FLASH_TUNING_REFERENCE_WORDS] = const {
 static FLASH_TUNING_SCRATCH: ConstStaticCell<[u32; flash::TUNING_SCRATCH_WORDS]> =
     ConstStaticCell::new([0; flash::TUNING_SCRATCH_WORDS]);
 
-// SAFETY: the reset entry calls this symbol after stack/BSS initialization.
+// The export is sound: the reset entry calls this symbol after stack/BSS
+// initialization, and no other definition has its name.
 #[unsafe(no_mangle)]
 extern "C" fn bootstrap_main() -> ! {
     startup::run::<profile::S31, RUNTIME_ENTRY, RUNTIME_HARTS>(startup::Resources {

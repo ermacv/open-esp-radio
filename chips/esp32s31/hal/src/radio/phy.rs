@@ -7,8 +7,6 @@ pub mod analog_i2c;
 pub mod baseband;
 
 pub mod clock;
-#[cfg(target_arch = "riscv32")]
-pub mod settle_clock;
 
 pub mod frequency;
 
@@ -18,9 +16,18 @@ pub mod iq_estimator;
 
 pub mod memory;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod devices;
 pub mod pbus;
 
+/// The PHY's own power, enable and reset fields, written off by the
+/// take-down.
+pub mod own_fields;
+
 pub mod power_detector;
+
+/// The radio's power, clock and reset words for a diagnostic record.
+pub mod power_words;
 
 pub mod prelude;
 
@@ -32,25 +39,9 @@ pub mod rx_dco;
 
 pub mod temperature;
 
-/// Place a PHY engine code item in executable internal SRAM for performance.
-///
-/// This chip boundary owns section placement; PHY callers remain safe Rust.
-/// The existing platform-runtime linker and startup copy `.hot.text.*` to SRAM.
-/// This macro accepts functions only, never writable storage.
-#[macro_export]
-macro_rules! place_phy_engine_hot_path {
-    ($(#[$attribute:meta])* $visibility:vis fn $name:ident $($body:tt)*) => {
-        $(#[$attribute])*
-        // SAFETY: the S31 platform-runtime linker maps `.hot.text.*` into aligned
-        // executable SRAM and startup copies it before execution. Only code
-        // items are accepted; storage and its initialization are unchanged.
-        #[cfg_attr(
-            target_arch = "riscv32",
-            unsafe(link_section = ".hot.text.open_radio_phy_engine")
-        )]
-        $visibility fn $name $($body)*
-    };
-}
+#[cfg(test)]
+mod observe_tests;
+
 #[cfg(test)]
 mod ops_tests;
 
@@ -59,3 +50,15 @@ pub mod registers;
 pub use registers::RadioPhyRegisters;
 
 pub(crate) mod sequence;
+
+/// `value` modulo four, a two-bit field's value: every residue is one of
+/// its four constants. The PHY's one residue, of a ten-bit tone selector
+/// and of a channel's bandwidth code.
+pub(crate) const fn residue_of_four(value: u16) -> oer_chips_esp32s31_pac::Bits<2> {
+    match value % 4 {
+        0 => oer_chips_esp32s31_pac::Bits::constant::<0>(),
+        1 => oer_chips_esp32s31_pac::Bits::constant::<1>(),
+        2 => oer_chips_esp32s31_pac::Bits::constant::<2>(),
+        _ => oer_chips_esp32s31_pac::Bits::constant::<3>(),
+    }
+}

@@ -4,7 +4,10 @@
 //! supplied timestamp and the beacon's advertised interval. The caller owns
 //! the clock relation; this codec does not read a backend or executor clock.
 
+use crate::element::ElementId;
 use crate::frame::FrameControlFields;
+use crate::management::AssociationId;
+use oer_protocols_ieee802_wire::Eui48;
 
 use crate::{
     ap::profile::Advertisement,
@@ -17,7 +20,6 @@ use crate::{
 };
 
 pub const AP_BEACON_CAPACITY: usize = 256;
-pub const TIM_MAX_ASSOCIATION_ID: u16 = 2_007;
 pub const TIM_MAX_VIRTUAL_BITMAP_OCTETS: usize = 251;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
@@ -39,32 +41,10 @@ pub enum TimBitmapError {
     InvalidCapacity {
         bitmap_octets: usize,
     },
-    InvalidAssociationId(u16),
     AssociationIdOutsideCapacity {
-        association_id: u16,
+        association_id: AssociationId,
         bitmap_octets: usize,
     },
-}
-
-/// Valid unicast association identifier for an IEEE 802.11 TIM bitmap.
-///
-/// AID zero is represented by the multicast indication in Bitmap Control and
-/// is therefore intentionally not constructible through this type.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-#[repr(transparent)]
-pub struct TimAssociationId(u16);
-
-impl TimAssociationId {
-    pub const fn new(value: u16) -> Result<Self, TimBitmapError> {
-        if value == 0 || value > TIM_MAX_ASSOCIATION_ID {
-            return Err(TimBitmapError::InvalidAssociationId(value));
-        }
-        Ok(Self(value))
-    }
-
-    pub const fn get(self) -> u16 {
-        self.0
-    }
 }
 
 /// Fixed-capacity owner for the complete virtual bitmap in one AP profile.
@@ -90,19 +70,19 @@ impl<const OCTETS: usize> TimVirtualBitmap<OCTETS> {
 
     pub fn set(
         &mut self,
-        association_id: TimAssociationId,
-        buffered: bool,
+        association_id: AssociationId,
+        traffic: crate::station_beacon::BufferedTraffic,
     ) -> Result<(), TimBitmapError> {
-        let association_id = association_id.get();
-        let octet = usize::from(association_id / 8);
+        let aid = association_id.value();
+        let octet = usize::from(aid / 8);
         let Some(value) = self.octets.get_mut(octet) else {
             return Err(TimBitmapError::AssociationIdOutsideCapacity {
                 association_id,
                 bitmap_octets: OCTETS,
             });
         };
-        let mask = 1_u8 << (association_id % 8);
-        if buffered {
+        let mask = 1_u8 << (aid % 8);
+        if traffic == crate::station_beacon::BufferedTraffic::Buffered {
             *value |= mask;
         } else {
             *value &= !mask;
@@ -155,6 +135,11 @@ impl<'bitmap> TimPartialVirtualBitmap<'bitmap> {
     }
 }
 
+/// Beacon, management subtype 8, every flag clear (IEEE Std 802.11-2020,
+/// 9.2.4.1.3, Table 9-1).
+const BEACON_FRAME_CONTROL: crate::frame::FrameControlFields =
+    crate::frame::FrameControlFields::from_bytes([0x80, 0x00]);
+
 /// Build the exact Open or WPA2-Personal HT/WMM beacon without allocating.
 ///
 /// Open clears Privacy and omits the RSN element. The ERP and HT Operation
@@ -169,10 +154,10 @@ impl<'bitmap> TimPartialVirtualBitmap<'bitmap> {
 pub fn write_ht_beacon(
     profile: &Advertisement,
     output: &mut [u8],
-    access_point: [u8; 6],
+    access_point: Eui48,
     ssid: &Ssid,
     channel: Channel,
-    beacon_interval_tu: u16,
+    beacon_interval: crate::tsf::TimeUnits,
     dtim_period: u8,
     management_sequence: SequenceNumber,
     security: BssSecurityElements,
@@ -208,24 +193,27 @@ pub fn write_ht_beacon(
     let ht_operation = ht_operation_ie(channel, protection.ht);
     let (rsn, rsnx) = (security.rsne, security.rsnxe);
     let mut fixed = [0; MANAGEMENT_HEADER_LEN + BEACON_FIXED_BODY_LEN];
-    crate::encoding::write_array::<0, _, _>(&mut fixed, &0x0080_u16.to_le_bytes());
+    crate::encoding::write_array::<0, _, _>(&mut fixed, &BEACON_FRAME_CONTROL.to_bytes());
     fixed[4..10].fill(0xff);
-    crate::encoding::write_array::<10, _, _>(&mut fixed, &access_point);
-    crate::encoding::write_array::<16, _, _>(&mut fixed, &access_point);
+    crate::encoding::write_array::<10, _, _>(&mut fixed, &access_point.octets());
+    crate::encoding::write_array::<16, _, _>(&mut fixed, &access_point.octets());
     crate::encoding::write_array::<22, _, _>(
         &mut fixed,
-        &management_sequence.sequence_control().to_le_bytes(),
+        &management_sequence.sequence_control().to_bytes(),
     );
-    crate::encoding::write_array::<32, _, _>(&mut fixed, &beacon_interval_tu.to_le_bytes());
+    crate::encoding::write_array::<32, _, _>(
+        &mut fixed,
+        &crate::management::BeaconIntervalField::of(beacon_interval).to_bytes(),
+    );
     let capabilities = profile.capabilities(security.link_protection());
-    crate::encoding::write_array::<34, _, _>(&mut fixed, &capabilities.to_le_bytes());
-    let dsss = [3, 1, channel.number()];
-    let erp = [ERP_ELEMENT_ID, 1, protection.erp_information()];
+    crate::encoding::write_array::<34, _, _>(&mut fixed, &capabilities.to_bytes());
+    let dsss = [ElementId::DSSS_PARAMETER_SET.value(), 1, channel.number()];
+    let erp = [ElementId::ERP.value(), 1, protection.erp_information()];
     // Bitmap offset zero plus two octets covers AID 1..=15 without aliasing
     // AID 8..=15 onto the first byte. Bit zero of bitmap control remains the
     // independent DTIM multicast indication maintained by `stamp`.
     let tim = [
-        5,
+        ElementId::TIM.value(),
         5,
         dtim_period
             .checked_sub(1)
@@ -237,15 +225,21 @@ pub fn write_ht_beacon(
     ];
     crate::encoding::FrameParts([
         fixed.as_slice(),
-        &[0, ssid.as_bytes().len() as u8],
+        &[ElementId::SSID.value(), ssid.length().to_u8()],
         ssid.as_bytes(),
-        &[1, profile.legacy_rates.supported().len() as u8],
+        &[
+            ElementId::SUPPORTED_RATES.value(),
+            crate::ap::profile::LegacyRates::SUPPORTED_LEN,
+        ],
         profile.legacy_rates.supported(),
         if ghz2_4 { &dsss } else { &[] },
         &tim,
         if ghz2_4 { &erp } else { &[] },
         rsn,
-        &[50, profile.legacy_rates.extended().len() as u8],
+        &[
+            ElementId::EXTENDED_SUPPORTED_RATES.value(),
+            crate::ap::profile::LegacyRates::EXTENDED_LEN,
+        ],
         profile.legacy_rates.extended(),
         &wmm_parameter_ie,
         &ht_capability,
@@ -255,10 +249,6 @@ pub fn write_ht_beacon(
     .write(output)
     .map_err(|required| ApBeaconBuildError::OutputTooSmall { required })
 }
-
-use crate::protection::ERP_ELEMENT_ID;
-const DSSS_PARAMETER_SET_ELEMENT_ID: u8 = 3;
-const HT_OPERATION_ELEMENT_ID: u8 = 61;
 
 /// Replace the ERP Information and HT Operation protection fields of one
 /// beacon or probe-response template in place.
@@ -290,10 +280,10 @@ pub fn update_bss_protection(
         reader
             .take(usize::from(length))
             .map_err(|_| ApBeaconProtectionError::MalformedElement)?;
-        match id {
-            ERP_ELEMENT_ID if length == 1 => erp = Some(value),
-            DSSS_PARAMETER_SET_ELEMENT_ID => dsss = true,
-            HT_OPERATION_ELEMENT_ID if length == 22 => {
+        match ElementId::new(id) {
+            ElementId::ERP if length == 1 => erp = Some(value),
+            ElementId::DSSS_PARAMETER_SET => dsss = true,
+            ElementId::HT_OPERATION if length == 22 => {
                 ht_operation = Some(
                     value
                         .checked_add(2)
@@ -384,7 +374,7 @@ pub fn insert_after_tim(
 pub fn remove_elements(
     template: &mut [u8],
     len: usize,
-    ids: &[u8],
+    ids: &[ElementId],
 ) -> Result<usize, BeaconTemplateError> {
     const FIXED_BEACON_LENGTH: usize = MANAGEMENT_HEADER_LEN + BEACON_FIXED_BODY_LEN;
     let mut len = len;
@@ -401,7 +391,7 @@ pub fn remove_elements(
             .checked_add(length)
             .filter(|end| *end <= len)
             .ok_or(BeaconTemplateError::Malformed)?;
-        if ids.contains(&id) {
+        if ids.contains(&ElementId::new(id)) {
             for (destination, source) in (offset..len).zip(end..len) {
                 let byte = *template.get(source).ok_or(BeaconTemplateError::Malformed)?;
                 *template
@@ -437,9 +427,9 @@ pub fn write_channel_switch_count(template: &mut [u8], len: usize, count: u8) ->
     while let Some(([id, length], rest)) = remaining.split_first_chunk_mut::<2>() {
         let (body, tail) = rest.split_at_mut_checked(usize::from(*length))?;
         if matches!(
-            (*id, *length),
-            (crate::channel_switch::CHANNEL_SWITCH_ELEMENT_ID, 3)
-                | (crate::channel_switch::EXTENDED_CHANNEL_SWITCH_ELEMENT_ID, 4)
+            (ElementId::new(*id), *length),
+            (ElementId::CHANNEL_SWITCH_ANNOUNCEMENT, 3)
+                | (ElementId::EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT, 4)
         ) {
             *body.last_mut()? = count;
             return Some(());
@@ -454,7 +444,10 @@ pub fn write_channel_switch_count(template: &mut [u8], len: usize, count: u8) ->
 /// The strict profile qualifies management objects up to 1600 bytes. Expanding
 /// the maximum element count keeps this parser finite without a data-dependent
 /// control-flow cycle in either the submit or TX-done root.
-#[allow(unused_assignments)]
+#[expect(
+    unused_assignments,
+    reason = "the unrolled element walk assigns the reader after its last element too"
+)]
 pub fn dtim(bytes: &[u8]) -> Option<(usize, u8, u8)> {
     const FIXED_BEACON_LENGTH: usize = 24 + 8 + 2 + 2;
 
@@ -469,7 +462,7 @@ pub fn dtim(bytes: &[u8]) -> Option<(usize, u8, u8)> {
             let mut reader = oer_portable_wire::Reader::new(bytes.get(offset..)?);
             let [id, length] = reader.read::<2>().ok()?;
             let element = reader.take(usize::from(length)).ok()?;
-            if id == 5 {
+            if ElementId::new(id) == ElementId::TIM {
                 let [count, period, _, _] =
                     oer_portable_wire::Reader::new(element).read::<4>().ok()?;
                 return (period != 0 && count < period).then_some((offset, count, period));
@@ -571,27 +564,32 @@ pub fn write_tim_partial_virtual_bitmap(
 /// (IEEE Std 802.11-2020 9.4.1.10): the transmitter writes the TSF there as
 /// the beacon goes out. The DTIM count and its group indication, the beacon
 /// that carries them, and `(count, period)`.
-pub fn stamp(bytes: &mut [u8], tsf: u64, group_pending: bool) -> Option<(u8, u8)> {
+pub fn stamp(
+    bytes: &mut [u8],
+    tsf: crate::tsf::TsfInstant,
+    group: crate::station_beacon::BufferedTraffic,
+) -> Option<(u8, u8)> {
     const FIXED_BEACON_LENGTH: usize = 24 + 8 + 2 + 2;
     if bytes.len() < FIXED_BEACON_LENGTH {
         return None;
     }
     oer_portable_wire::Writer::new(bytes.get_mut(24..32)?)
-        .write(&0_u64.to_le_bytes())
+        .write(&crate::tsf::TimestampField::of(crate::tsf::TsfInstant::EPOCH).to_bytes())
         .ok()?;
-    let timestamp = tsf;
-
     let (tim_offset, _, period) = dtim(bytes)?;
-    let interval_tu = oer_portable_wire::Reader::new(bytes.get(32..)?)
-        .u16_le()
-        .ok()?;
-    if interval_tu == 0 {
-        return None;
-    }
-    let interval_us = u64::from(interval_tu).checked_mul(1_024)?;
-    let phase = timestamp
-        .checked_div(interval_us)?
-        .checked_rem(u64::from(period))? as u8;
+    let interval = crate::management::BeaconIntervalField::from_bytes(
+        *oer_portable_wire::Reader::new(bytes.get(32..)?)
+            .array::<2>()
+            .ok()?,
+    )
+    .interval()
+    .span::<crate::tsf::Ieee80211Tsf>();
+    let phase = u8::try_from(
+        tsf.as_micros()
+            .checked_div(interval.as_micros())?
+            .checked_rem(u64::from(period))?,
+    )
+    .ok()?;
     let count = period.checked_sub(1)?.checked_sub(phase)?;
     *bytes.get_mut(tim_offset.checked_add(2)?)? = count;
 
@@ -600,7 +598,7 @@ pub fn stamp(bytes: &mut [u8], tsf: u64, group_pending: bool) -> Option<(u8, u8)
     // released by the corresponding TX-done edge.
     let bitmap_control = bytes.get_mut(tim_offset.checked_add(4)?)?;
     *bitmap_control = TimBitmapControl::from_bytes([*bitmap_control])
-        .with_group(count == 0 && group_pending)
+        .with_group(count == 0 && group == crate::station_beacon::BufferedTraffic::Buffered)
         .to_bytes()[0];
     Some((count, period))
 }

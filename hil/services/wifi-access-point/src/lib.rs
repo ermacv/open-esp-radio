@@ -1,27 +1,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods
-)]
 #![cfg_attr(
     test,
     allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::indexing_slicing,
-        clippy::panic,
-        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::disallowed_methods
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The HIL Wi-Fi access-point service: the host has the image's access
@@ -29,7 +15,7 @@
 //! know, and has it stop.
 //!
 //! The messages are shared by the image, which serves them through
-//! [`Request`] and its [`Handler`], and the host scenario, which sends them
+//! [`Request`] and its [`Commander`], and the host scenario, which sends them
 //! and checks the answers against what its own station sees.
 
 use postcard_schema::Schema;
@@ -149,10 +135,10 @@ pub enum AccessPointError {
 
 oer_protocols_hil_agent::service! {
     /// The Wi-Fi access-point service's requests.
-    pub enum Request (sessions = false, handler = Handler) {
-        Serve(Serve) => serve,
-        GetStatus(GetStatus) => status,
-        Stop(Stop) => stop,
+    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+        Serve(Serve) => command serve,
+        GetStatus(GetStatus) => command status,
+        Stop(Stop) => command stop,
     }
 }
 

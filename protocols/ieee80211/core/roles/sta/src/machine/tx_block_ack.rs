@@ -12,22 +12,25 @@
 //! whose attempts ran out, is offered no more in that association.
 
 use oer_portable_time::{Duration, Instant};
+
+use super::block_ack::{BlockAckAdmission, SendRoom};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     DialogTokenSequence, OperationalTxBlockAck, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckConfig,
     TxBlockAckOriginator, TxBlockAckOriginatorConfig, TxBlockAckOriginatorError,
     TxBlockAckOriginatorPolicy, TxBlockAckResponse, TxBlockAckResponseDisposition, TxBlockAckRetry,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 /// Every QoS TID, in the order their negotiations go out.
-const ALL_TIDS: [u8; TX_BLOCK_ACK_MAX_TIDS] = [0, 1, 2, 3, 4, 5, 6, 7];
+const ALL_TIDS: [WmmUserPriority; TX_BLOCK_ACK_MAX_TIDS] = WmmUserPriority::ALL;
 
 /// The composition's policy for the station's transmit agreements.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaTxBlockAckPolicy {
     /// The window the ADDBA Request asks for: at most what the port's
     /// aggregates carry, 1 to 64.
-    pub window: u16,
+    pub window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow,
     /// How long a negotiation waits for the ADDBA Response.
     pub negotiation_timeout: Duration,
     /// How many requests one negotiation makes and how far apart.
@@ -35,7 +38,7 @@ pub struct StaTxBlockAckPolicy {
     /// How long an agreement may carry no data before the station ends it.
     pub inactivity: Duration,
     /// How long an aggregate's missing member is retried.
-    pub retry_members: crate::data::AggregateRetry,
+    pub retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
 }
 
 /// Why a policy builds no originator.
@@ -55,12 +58,12 @@ pub enum StaTxBlockAckPolicyError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TxBlockAckOwed {
     /// A DELBA, as the originator, ending `tid`'s agreement.
-    Delba { tid: u8 },
+    Delba { tid: WmmUserPriority },
     /// An ADDBA Request negotiating `tid`, which the caller begins.
-    Negotiate { tid: u8 },
+    Negotiate { tid: WmmUserPriority },
     /// A BlockAckReq moving the recipient's window of `tid` to `start`.
     Request {
-        tid: u8,
+        tid: WmmUserPriority,
         start: oer_protocols_ieee80211_wire::sequence::SequenceNumber,
     },
 }
@@ -70,7 +73,7 @@ pub struct StaTxBlockAck {
     originator: TxBlockAckOriginator<TX_BLOCK_ACK_MAX_TIDS>,
     retry: TxBlockAckRetry,
     inactivity: Duration,
-    retry_members: crate::data::AggregateRetry,
+    retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
     /// When data of each TID last came while the association admits agreements.
     traffic: [Option<Instant>; TX_BLOCK_ACK_MAX_TIDS],
     /// TIDs whose ended agreement owes the access point a DELBA, one bit each.
@@ -81,7 +84,7 @@ pub struct StaTxBlockAck {
     /// The last head the data plane named for each TID's BlockAckReq.
     heads: [Option<oer_protocols_ieee80211_wire::sequence::SequenceNumber>; TX_BLOCK_ACK_MAX_TIDS],
     /// The current association admits agreements: an HT access point of a QoS BSS.
-    admitted: bool,
+    admitted: BlockAckAdmission,
     /// The earliest instant the agreements' timing (a response deadline, an
     /// inactivity end) may change, so [`Self::poll`] scans it only then;
     /// `None` while none is set. Every change that may set an earlier one
@@ -115,16 +118,16 @@ impl StaTxBlockAck {
         }
         // Validate before building, so the error names the policy's field.
         TxBlockAckConfig {
-            tid: 0,
+            tid: WmmUserPriority::UP0,
             window: policy.window,
-            timeout_tu: 0,
+            timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
             negotiation_timeout: policy.negotiation_timeout,
             amsdu: false,
         }
         .validate()
         .map_err(|error| {
             StaTxBlockAckPolicyError::Agreement(TxBlockAckOriginatorError::Session {
-                tid: 0,
+                tid: WmmUserPriority::UP0,
                 error,
             })
         })?;
@@ -136,7 +139,7 @@ impl StaTxBlockAck {
             TxBlockAckOriginatorConfig {
                 window: policy.window,
                 negotiation_timeout: policy.negotiation_timeout,
-                amsdu_tids: 0,
+                amsdu_tids: &[],
             },
         )
         .map_err(StaTxBlockAckPolicyError::Agreement)?;
@@ -149,7 +152,7 @@ impl StaTxBlockAck {
             delba: 0,
             request: [None; TX_BLOCK_ACK_MAX_TIDS],
             heads: [None; TX_BLOCK_ACK_MAX_TIDS],
-            admitted: false,
+            admitted: BlockAckAdmission::Refused,
             timing: None,
             pending: None,
             changed: false,
@@ -159,7 +162,7 @@ impl StaTxBlockAck {
     /// A new association: every agreement of the previous one is gone with
     /// it, and none is owed a DELBA. `admitted` is whether this one admits
     /// agreements.
-    pub(crate) fn associate(&mut self, admitted: bool) {
+    pub(crate) fn associate(&mut self, admitted: BlockAckAdmission) {
         self.originator.stop_all();
         self.traffic = [None; TX_BLOCK_ACK_MAX_TIDS];
         self.delba = 0;
@@ -210,52 +213,43 @@ impl StaTxBlockAck {
     /// one that goes unanswered is owed again at that head.
     pub(crate) fn request(
         &mut self,
-        tid: u8,
+        tid: WmmUserPriority,
         head: oer_protocols_ieee80211_wire::sequence::SequenceNumber,
     ) {
-        if !self.admitted || self.originator.operational(tid).is_none() {
+        if (self.admitted == BlockAckAdmission::Refused)
+            || self.originator.operational(tid).is_none()
+        {
             return;
         }
-        if let (Some(request), Some(last)) = (
-            self.request.get_mut(usize::from(tid)),
-            self.heads.get_mut(usize::from(tid)),
-        ) {
-            *request = Some(head);
-            *last = Some(head);
-        }
+        *tid.select_mut(&mut self.request) = Some(head);
+        *tid.select_mut(&mut self.heads) = Some(head);
     }
 
     /// The BlockAckReq of `tid` went to the port.
-    pub(crate) fn request_sent(&mut self, tid: u8) {
-        if let Some(request) = self.request.get_mut(usize::from(tid)) {
-            *request = None;
-        }
+    pub(crate) fn request_sent(&mut self, tid: WmmUserPriority) {
+        *tid.select_mut(&mut self.request) = None;
     }
 
     /// The BlockAckReq of `tid` went unanswered: it is owed again at the
     /// last head the data plane named while the agreement lives.
-    pub(crate) fn request_unanswered(&mut self, tid: u8) {
+    pub(crate) fn request_unanswered(&mut self, tid: WmmUserPriority) {
         let head = self
             .originator
             .operational(tid)
-            .and_then(|_| self.heads.get(usize::from(tid)).copied().flatten());
-        if let Some(request) = self.request.get_mut(usize::from(tid))
-            && request.is_none()
-        {
+            .and_then(|_| *tid.select(&self.heads));
+        let request = tid.select_mut(&mut self.request);
+        if request.is_none() {
             *request = head;
         }
     }
 
     /// Data of `tid` came at `now`: an idle TID negotiates, a live one stays
     /// active. Whether that changed what [`Self::poll`] owes or when.
-    pub(crate) fn traffic(&mut self, tid: u8, now: Instant) -> bool {
-        if !self.admitted {
+    pub(crate) fn traffic(&mut self, tid: WmmUserPriority, now: Instant) -> bool {
+        if self.admitted == BlockAckAdmission::Refused {
             return false;
         }
-        let Some(last) = self.traffic.get_mut(usize::from(tid)) else {
-            return false;
-        };
-        *last = Some(now);
+        *tid.select_mut(&mut self.traffic) = Some(now);
         let mut changed = false;
         // An operational agreement's inactivity ends no earlier than this.
         if self.originator.operational(tid).is_some() {
@@ -273,7 +267,9 @@ impl StaTxBlockAck {
     }
 
     /// How long an aggregate's missing member is retried.
-    pub(crate) const fn retry_members(&self) -> crate::data::AggregateRetry {
+    pub(crate) const fn retry_members(
+        &self,
+    ) -> oer_protocols_ieee80211_core_datapath::AggregateRetry {
         self.retry_members
     }
 
@@ -290,8 +286,8 @@ impl StaTxBlockAck {
     }
 
     /// The operational agreement of `tid`.
-    pub(crate) fn operational(&self, tid: u8) -> Option<OperationalTxBlockAck> {
-        if !self.admitted {
+    pub(crate) fn operational(&self, tid: WmmUserPriority) -> Option<OperationalTxBlockAck> {
+        if self.admitted == BlockAckAdmission::Refused {
             return None;
         }
         self.originator.operational(tid)
@@ -300,9 +296,8 @@ impl StaTxBlockAck {
     /// Advance the agreements' timing to `now`: overdue responses end their
     /// negotiations, idle agreements end and owe a DELBA. Then what is owed:
     /// a DELBA first, then a due negotiation, which takes one of its
-    /// attempts. `can_send` is false while the station has no transmission
-    /// to give; nothing is taken then.
-    pub(crate) fn poll(&mut self, now: Instant, can_send: bool) -> Option<TxBlockAckOwed> {
+    /// attempts. While the station has no `room` to send nothing is taken.
+    pub(crate) fn poll(&mut self, now: Instant, room: SendRoom) -> Option<TxBlockAckOwed> {
         if self.timing.is_some_and(|at| now >= at) {
             self.changed = true;
             // At most one expiry per agreement.
@@ -314,28 +309,24 @@ impl StaTxBlockAck {
             for tid in ALL_TIDS {
                 if self.idle_until(tid).is_some_and(|until| now >= until)
                     && self.originator.stop(tid)
-                    && let Some(bit) = 1_u8.checked_shl(u32::from(tid))
                 {
-                    self.delba |= bit;
+                    self.delba |= bit(tid);
                 }
             }
             self.retime();
         }
-        if !can_send {
+        if room == SendRoom::Blocked {
             return None;
         }
         for tid in ALL_TIDS {
-            let start = self.request.get(usize::from(tid)).copied().flatten();
-            if let Some(start) = start {
+            if let Some(start) = *tid.select(&self.request) {
                 if self.originator.operational(tid).is_some() {
                     return Some(TxBlockAckOwed::Request { tid, start });
                 }
                 self.request_sent(tid);
             }
         }
-        if self.delba != 0 {
-            // trailing_zeros of a nonzero u8 is below eight.
-            let tid = self.delba.trailing_zeros() as u8;
+        if let Some(tid) = ALL_TIDS.into_iter().find(|tid| self.delba & bit(*tid) != 0) {
             return Some(TxBlockAckOwed::Delba { tid });
         }
         if !self.pending.is_some_and(|at| now >= at) {
@@ -347,16 +338,14 @@ impl StaTxBlockAck {
     }
 
     /// The DELBA of `tid` went to the port.
-    pub(crate) fn delba_sent(&mut self, tid: u8) {
-        if let Some(bit) = 1_u8.checked_shl(u32::from(tid)) {
-            self.delba &= !bit;
-        }
+    pub(crate) fn delba_sent(&mut self, tid: WmmUserPriority) {
+        self.delba &= !bit(tid);
     }
 
     /// Begin `tid`'s negotiation from `starting_sequence`.
     pub(crate) fn begin(
         &mut self,
-        tid: u8,
+        tid: WmmUserPriority,
         starting_sequence: oer_protocols_ieee80211_wire::sequence::SequenceNumber,
         now: Instant,
     ) -> Result<
@@ -370,7 +359,7 @@ impl StaTxBlockAck {
 
     /// `tid`'s request did not leave: its next attempt is due after the
     /// retry interval while attempts remain.
-    pub(crate) fn request_failed(&mut self, tid: u8, now: Instant) {
+    pub(crate) fn request_failed(&mut self, tid: WmmUserPriority, now: Instant) {
         self.originator.transmit_failed(tid, now);
         self.retime();
     }
@@ -389,14 +378,13 @@ impl StaTxBlockAck {
 
     fn take_action(&mut self, action: BlockAckAction, now: Instant) -> bool {
         match action {
-            BlockAckAction::AddbaResponse { tid, .. } => {
+            BlockAckAction::AddbaResponse { parameters, .. } => {
+                let tid = parameters.tid();
                 match self.originator.on_response_action(action) {
                     Ok(TxBlockAckResponseDisposition::Matched(matched)) => {
-                        if let TxBlockAckResponse::Operational(agreement) = matched.response
-                            && let Some(last) = self.traffic.get_mut(usize::from(agreement.tid))
-                        {
+                        if let TxBlockAckResponse::Operational(agreement) = matched.response {
                             // The agreement is idle from its start.
-                            *last = Some(now);
+                            *agreement.tid.select_mut(&mut self.traffic) = Some(now);
                         }
                     }
                     // A token that owns no live negotiation is stale.
@@ -404,16 +392,22 @@ impl StaTxBlockAck {
                     Err(TxBlockAckOriginatorError::Session { tid: session, .. }) => {
                         self.refuse(session);
                     }
-                    Err(_) => self.refuse(tid),
+                    Err(_) => {
+                        if let Some(tid) = tid.user_priority() {
+                            self.refuse(tid);
+                        }
+                    }
                 }
                 true
             }
             BlockAckAction::Delba {
                 tid,
-                initiator: false,
+                initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Recipient,
                 ..
             } => {
-                self.originator.stop(tid);
+                if let Some(tid) = tid.user_priority() {
+                    self.originator.stop(tid);
+                }
                 true
             }
             BlockAckAction::AddbaRequest { .. } | BlockAckAction::Delba { .. } => false,
@@ -421,10 +415,10 @@ impl StaTxBlockAck {
     }
 
     /// The earliest instant the agreements need [`Self::poll`]: a response
-    /// deadline, an agreement's inactivity end, and while `can_send` a due
-    /// negotiation or an owed DELBA.
-    pub(crate) fn deadline(&self, can_send: bool) -> Option<Instant> {
-        let due = if !can_send {
+    /// deadline, an agreement's inactivity end, and while there is `room`
+    /// to send a due negotiation or an owed DELBA.
+    pub(crate) fn deadline(&self, room: SendRoom) -> Option<Instant> {
+        let due = if room == SendRoom::Blocked {
             None
         } else if self.delba != 0 || self.request.iter().any(Option::is_some) {
             Some(Instant::EPOCH)
@@ -435,21 +429,25 @@ impl StaTxBlockAck {
     }
 
     /// When `tid`'s operational agreement ends for inactivity.
-    fn idle_until(&self, tid: u8) -> Option<Instant> {
+    fn idle_until(&self, tid: WmmUserPriority) -> Option<Instant> {
         self.originator.operational(tid)?;
-        let last = (*self.traffic.get(usize::from(tid))?)?;
+        let last = (*tid.select(&self.traffic))?;
         Some(last.saturating_add(self.inactivity))
     }
 
     /// End and close `tid` after a response the station cannot accept.
-    fn refuse(&mut self, tid: u8) {
-        if self.originator.close(tid)
-            && let Some(bit) = 1_u8.checked_shl(u32::from(tid))
-        {
-            self.delba |= bit;
+    fn refuse(&mut self, tid: WmmUserPriority) {
+        if self.originator.close(tid) {
+            self.delba |= bit(tid);
         }
     }
 }
 
+/// The place of `tid` among the owed DELBAs.
+const fn bit(tid: WmmUserPriority) -> u8 {
+    // A user priority is below eight.
+    1 << tid.value()
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -1,9 +1,8 @@
 //! Executor failures retain their observations and quarantine every owner.
 
-use core::{marker::PhantomData, mem::ManuallyDrop};
+use core::marker::PhantomData;
 use oer_chips_family_platform_interrupt_table::Error;
 use oer_chips_family_platform_runtime::panic::FaultReason;
-use oer_portable_riscv::clic::LineState;
 
 /// Source observations of an executor or time-driver invariant failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,20 +71,9 @@ impl Fault {
 
     #[cfg(feature = "chip")]
     pub(crate) fn binding<E: oer_chips_family_platform_interrupt_table::Entry>(
-        executor: u8,
-        error: &oer_chips_family_platform_interrupt_table::BindError<E>,
+        held: &oer_chips_family_platform_interrupt_table::Quarantined<E>,
     ) -> Self {
-        match error {
-            oer_chips_family_platform_interrupt_table::BindError::Refused { error, .. } => {
-                Self::Route {
-                    executor,
-                    error: *error,
-                }
-            }
-            oer_chips_family_platform_interrupt_table::BindError::Fault(held) => {
-                Self::Binding(held.fault)
-            }
-        }
+        Self::Binding(held.fault)
     }
 
     /// A bounded diagnostic, without formatting or loss of source words.
@@ -170,21 +158,27 @@ impl Fault {
 /// `P` is the platform whose fatal path [`Failure::reset`] takes.
 pub struct Failure<P, T> {
     pub fault: Fault,
-    owners: ManuallyDrop<T>,
+    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
+    owners: core::mem::ManuallyDrop<T>,
     platform: PhantomData<fn() -> P>,
 }
 
 impl<P, T> Failure<P, T> {
+    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
     pub(crate) fn new(fault: Fault, owners: T) -> Self {
         Self {
             fault,
-            owners: ManuallyDrop::new(owners),
+            owners: core::mem::ManuallyDrop::new(owners),
             platform: PhantomData,
         }
     }
 
+    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
     pub(crate) fn map_owners<U>(self, map: impl FnOnce(T) -> U) -> Failure<P, U> {
-        Failure::new(self.fault, map(ManuallyDrop::into_inner(self.owners)))
+        Failure::new(
+            self.fault,
+            map(core::mem::ManuallyDrop::into_inner(self.owners)),
+        )
     }
 }
 
@@ -202,13 +196,6 @@ impl<P, T> core::fmt::Debug for Failure<P, T> {
             .field("fault", &self.fault)
             .finish_non_exhaustive()
     }
-}
-
-fn line(state: LineState) -> u32 {
-    u32::from(state.enabled)
-        | (u32::from(state.vectored) << 1)
-        | ((state.trigger as u32) << 2)
-        | (u32::from(state.control.bits()) << 8)
 }
 
 fn route_diagnostic(executor: u8, error: Error) -> (FaultReason, [u32; 4]) {
@@ -230,44 +217,22 @@ fn route_diagnostic(executor: u8, error: Error) -> (FaultReason, [u32; 4]) {
             FaultReason::RouteWrongHart,
             [executor, hart.into(), current.into(), 0],
         ),
-        Error::WrongClass {
-            source,
-            table,
-            entry,
-        } => (
-            FaultReason::RouteWrongClass,
-            [executor, source.into(), table as u32, entry as u32],
-        ),
-        Error::HandlerCellMismatch { source } => (
-            FaultReason::RouteHandlerCellMismatch,
-            [executor, source.into(), 0, 0],
-        ),
-        Error::NotInTable { source } => (
-            FaultReason::RouteNotInTable,
-            [executor, source.into(), 0, 0],
-        ),
         Error::ForeignRoute { source, line } => (
             FaultReason::RouteForeignRoute,
             [executor, source.into(), line.into(), 0],
         ),
         Error::WrongLine {
-            line: index,
-            state,
+            line,
+            observed,
             expected,
         } => (
             FaultReason::RouteWrongLine,
-            [executor, index.into(), line(state), line(expected)],
+            [executor, line.into(), observed.record(), expected.record()],
         ),
-        Error::NoSuchSource { source } => (
-            FaultReason::RouteNoSuchSource,
-            [executor, source.into(), 0, 0],
-        ),
-        Error::NoSuchLine { line } => (FaultReason::RouteNoSuchLine, [executor, line.into(), 0, 0]),
         Error::NoSuchLevel { level } => (
             FaultReason::RouteNoSuchLevel,
             [executor, level.into(), 0, 0],
         ),
-        Error::Bindable { source } => (FaultReason::RouteBindable, [executor, source.into(), 0, 0]),
     }
 }
 
@@ -289,7 +254,6 @@ mod tests {
         let failure = Failure::<(), _>::new(Fault::CounterLatchStuck, Owner(&drops));
         let failure = failure.map_owners(|owner| (owner, 7));
         assert_eq!(failure.fault, Fault::CounterLatchStuck);
-        drop(failure);
         assert_eq!(
             drops.get(),
             0,
@@ -332,21 +296,20 @@ mod tests {
     }
 
     #[test]
-    fn binding_identity_refusals_keep_their_typed_reason_and_classes() {
+    fn a_wrong_line_keeps_the_line_s_word_and_the_expectation() {
+        use oer_chips_family_platform_interrupt_table::{LineExpectation, LineObservation};
         assert_eq!(
             route_diagnostic(
-                3,
-                Error::WrongClass {
-                    source: 5,
-                    table: oer_chips_family_platform_interrupt_table::Class::Hardware,
-                    entry: oer_chips_family_platform_interrupt_table::Class::Executor,
+                2,
+                Error::WrongLine {
+                    line: 17,
+                    observed: LineObservation::of_word(0x3f02_0101),
+                    expected: LineExpectation::Bound(oer_portable_riscv::clic::Control::from_bits(
+                        0x5f
+                    )),
                 }
             ),
-            (FaultReason::RouteWrongClass, [3, 5, 0, 1])
-        );
-        assert_eq!(
-            route_diagnostic(3, Error::HandlerCellMismatch { source: 5 }),
-            (FaultReason::RouteHandlerCellMismatch, [3, 5, 0, 0])
+            (FaultReason::RouteWrongLine, [2, 17, 0x3f02_0101, 0x15f])
         );
     }
 }

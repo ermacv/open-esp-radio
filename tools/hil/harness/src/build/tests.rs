@@ -1,0 +1,150 @@
+//! The build by role, and the cases each build is for.
+
+use super::*;
+use crate::{Failure, Role};
+
+const SERVICE: &[oer_protocols_hil_protocol::Key] = &[];
+const ROLES: &[Role] = &[
+    Role::new("receiver", "rx-image", &[SERVICE]),
+    Role::new("sender", "tx-image", &[SERVICE]),
+];
+const PAIR: Scenario = Scenario::with_roles("pair", ROLES);
+const ONE: Scenario = Scenario::new("one", "image", &[SERVICE]);
+
+fn pass(_: &mut crate::Cx<'_>) -> Result<(), Failure> {
+    Ok(())
+}
+
+const SIXTEEN: &[Case] = &[
+    Case {
+        name: "case-c",
+        run: pass,
+    },
+    Case {
+        name: "ring-full",
+        run: pass,
+    },
+];
+const SIX: &[Case] = &[Case {
+    name: "whole-list",
+    run: pass,
+}];
+const GROUPS: [Group; 2] = [
+    Group::for_role("receiver", &[], SIXTEEN),
+    Group::for_role("receiver", &["small-ring"], SIX),
+];
+
+fn features(given: &[&str]) -> Result<RoleFeatures, String> {
+    let given: Vec<String> = given.iter().map(|each| (*each).to_owned()).collect();
+    RoleFeatures::parse(&PAIR, &given)
+}
+
+fn names(selected: &[&Case]) -> Vec<&'static str> {
+    selected.iter().map(|case| case.name).collect()
+}
+
+#[test]
+fn a_run_without_the_feature_selects_the_plain_group_and_with_it_the_other() {
+    let plain = features(&[]).unwrap();
+    let chosen = select(&PAIR, &GROUPS, &plain, &[]).unwrap();
+    assert_eq!(names(&chosen), ["case-c", "ring-full"]);
+    let small = features(&["receiver=small-ring"]).unwrap();
+    let chosen = select(&PAIR, &GROUPS, &small, &[]).unwrap();
+    assert_eq!(names(&chosen), ["whole-list"]);
+}
+
+#[test]
+fn a_group_for_any_build_is_in_every_run() {
+    let groups = [
+        Group::any(SIXTEEN),
+        Group::for_role("receiver", &["small-ring"], SIX),
+    ];
+    let small = features(&["receiver=small-ring"]).unwrap();
+    let chosen = select(&PAIR, &groups, &small, &[]).unwrap();
+    assert_eq!(names(&chosen), ["case-c", "ring-full", "whole-list"]);
+}
+
+#[test]
+fn a_case_named_for_another_build_is_refused_and_says_its_build() {
+    let plain = features(&[]).unwrap();
+    let Err(refused) = select(&PAIR, &GROUPS, &plain, &["whole-list".to_owned()]) else {
+        panic!("refused");
+    };
+    assert!(refused.contains("receiver=small-ring"), "{refused}");
+    let small = features(&["receiver=small-ring"]).unwrap();
+    let Err(refused) = select(&PAIR, &GROUPS, &small, &["ring-full".to_owned()]) else {
+        panic!("refused");
+    };
+    assert!(refused.contains("receiver without features"), "{refused}");
+    assert!(select(&PAIR, &GROUPS, &plain, &["nothing".to_owned()]).is_err());
+}
+
+#[test]
+fn features_by_role_reach_only_their_role_s_build() {
+    let built = features(&["receiver=small-ring", "sender=quiet", "receiver=trace"]).unwrap();
+    assert_eq!(built.of(0), ["small-ring", "trace"]);
+    assert_eq!(built.of(1), ["quiet"]);
+    assert!(!built.meets(
+        &PAIR,
+        Build::Role {
+            role: "receiver",
+            features: &["small-ring"],
+        }
+    ));
+    assert!(built.meets(
+        &PAIR,
+        Build::Role {
+            role: "receiver",
+            features: &["trace", "small-ring"],
+        }
+    ));
+}
+
+#[test]
+fn a_bare_feature_is_refused_for_several_devices_and_kept_for_one() {
+    let refused = features(&["small-ring"]).unwrap_err();
+    assert!(
+        refused.contains("--features small-ring names no role"),
+        "{refused}"
+    );
+    assert!(refused.contains("receiver, sender"), "{refused}");
+    let one = RoleFeatures::parse(&ONE, &["small-ring".to_owned()]).unwrap();
+    assert_eq!(one.of(0), ["small-ring"]);
+}
+
+#[test]
+fn a_feature_for_a_role_the_scenario_lacks_is_refused() {
+    let refused = features(&["relay=small-ring"]).unwrap_err();
+    assert!(refused.contains("no role `relay`"), "{refused}");
+    let refused = RoleFeatures::parse(&ONE, &["receiver=x".to_owned()]).unwrap_err();
+    assert!(refused.contains("no role `receiver`"), "{refused}");
+}
+
+#[test]
+fn a_run_whose_build_no_group_is_for_is_refused_with_the_groups_builds() {
+    let other = features(&["receiver=trace"]).unwrap();
+    let Err(refused) = select(&PAIR, &GROUPS, &other, &[]) else {
+        panic!("refused");
+    };
+    assert!(refused.contains("receiver without features"), "{refused}");
+    assert!(refused.contains("receiver=small-ring"), "{refused}");
+}
+
+#[test]
+fn a_case_name_in_two_groups_is_refused_naming_both() {
+    const AGAIN: &[Case] = &[Case {
+        name: "case-c",
+        run: pass,
+    }];
+    let groups = [
+        Group::for_role("receiver", &[], SIXTEEN),
+        Group::for_role("receiver", &["small-ring"], AGAIN),
+    ];
+    let plain = features(&[]).unwrap();
+    let Err(refused) = select(&PAIR, &groups, &plain, &[]) else {
+        panic!("refused");
+    };
+    assert!(refused.contains("`case-c` is in two groups"), "{refused}");
+    assert!(refused.contains("receiver without features"), "{refused}");
+    assert!(refused.contains("receiver=small-ring"), "{refused}");
+}

@@ -1,24 +1,26 @@
 //! PMF state owned by one association, separate from data replay frontiers.
 
 use oer_portable_time::Instant;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{
     bip::BipReceiver, frames::RsnIgtk, management_ccmp::ManagementCcmpReceiver,
 };
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
+use oer_protocols_ieee80211_wire::management::ReasonCodeField;
+use oer_protocols_ieee80211_wire::status::ReasonCode;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
-    frame::{DecodedHeader, FrameControlFields, ManagementSubtype},
-    management::{BROADCAST_ADDRESS, MANAGEMENT_HEADER_LEN},
+    frame::{DecodedHeader, ManagementSubtype},
+    management::MANAGEMENT_HEADER_LEN,
     management_protection::SaQuery,
-    sequence::SequenceControl,
 };
 
 use crate::sa_query::{SaQueryStep, StationSaQuery};
 
 /// All management events returned here were authenticated for this BSS.
 pub(super) enum ManagementEvent {
-    Disconnect(u16),
+    Disconnect(ReasonCode),
     Query(SaQuery),
     BlockAck(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction),
 }
@@ -28,8 +30,8 @@ pub(super) struct ManagementProtection {
     // The IGTK becomes usable at the corresponding group-install terminal.
     group: Option<BipReceiver>,
     query: StationSaQuery,
-    request: Option<[u8; 2]>,
-    response: Option<[u8; 2]>,
+    request: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
+    response: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
 }
 
 impl ManagementProtection {
@@ -61,22 +63,22 @@ impl ManagementProtection {
     ) -> Option<ManagementEvent> {
         let header = DecodedHeader::decode(frame)?;
         let control = header.control();
-        let fields = FrameControlFields::from_raw(control.get());
+        let fields = control.fields();
         let disconnect = fields.is_management(ManagementSubtype::Disassociation)
             || fields.is_management(ManagementSubtype::Deauthentication);
         let action = fields.is_management(ManagementSubtype::Action);
         if !(disconnect || action)
             || control.ds() != 0
             || control.more_fragments()
-            || SequenceControl::from_bytes(header.sequence_control().to_le_bytes()).fragment() != 0
+            || header.sequence_control().fragment() != 0
             || header.ht_control().is_some()
-            || (header.receiver() != local.get() && header.receiver() != BROADCAST_ADDRESS)
+            || (header.receiver() != local.get() && header.receiver() != Eui48::BROADCAST)
             || header.transmitter() != bssid.get()
             || header.address3() != bssid.get()
         {
             return None;
         }
-        let group = header.receiver() == BROADCAST_ADDRESS;
+        let group = header.receiver() == Eui48::BROADCAST;
         // All management events this machine handles fit in this bounded copy:
         // disconnect (26 + protection), SA Query (28 + protection),
         // ADDBA (33 + protection) and DELBA (30 + protection).
@@ -101,7 +103,9 @@ impl ManagementProtection {
                 let [lo, hi, ..] = *body else {
                     return None;
                 };
-                Some(ManagementEvent::Disconnect(u16::from_le_bytes([lo, hi])))
+                Some(ManagementEvent::Disconnect(
+                    ReasonCodeField::from_bytes([lo, hi]).code(),
+                ))
             }
             (_, true) if !group => SaQuery::parse(body)
                 .map(ManagementEvent::Query)
@@ -165,10 +169,10 @@ impl ManagementProtection {
         }
     }
 
-    pub(super) fn deadline(&self, blocked: bool) -> Option<Instant> {
-        // A pending request waits for credit/TX return. Its absolute timeout
+    pub(super) fn deadline(&self, room: super::SendRoom) -> Option<Instant> {
+        // A pending request waits for its frame's end. Its absolute timeout
         // still runs; an elapsed retry must not keep the service ready-spinning.
-        if self.request.is_some() || blocked {
+        if self.request.is_some() || room == super::SendRoom::Blocked {
             self.query.timeout()
         } else {
             self.query.next_deadline()

@@ -7,6 +7,15 @@ license.workspace = true
 repository.workspace = true
 description = "The one volatile register-access core under the generated register code"
 
+[features]
+# A placement whose loads and stores go to a hook its user supplies, for
+# tests: enabled only by a dev-dependency or a dependent's own
+# test-support (tools/test/layers, "Test support").
+test-support = []
+
+[dependencies]
+oer-portable-bounded = { path = "../bounded" }
+
 [dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../tools/test/ui-cases" }
 

@@ -1,5 +1,6 @@
 use super::*;
-use oer_portable_time::{Clock, Duration, Instant};
+use oer_portable_clock::Clock;
+use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 use std::vec::Vec;
 
@@ -34,30 +35,37 @@ impl TemperaturePort for Port<'_> {
     fn cold_readout_prefix(&mut self) {
         self.record(Edge::ColdReadout);
     }
-    fn sar_reset_released(&mut self, released: bool) {
-        self.record(Edge::SarResetReleased(released));
+    fn hold_sar_reset(&mut self) {
+        self.record(Edge::SarResetReleased(false));
     }
-    fn sar_power(&mut self, enabled: bool) {
-        self.record(Edge::SarPower(enabled));
+    fn release_sar_reset(&mut self) {
+        self.record(Edge::SarResetReleased(true));
     }
-    fn sensor_clock(&mut self, enabled: bool) {
-        self.record(Edge::SensorClock(enabled));
+    fn power_on_sar(&mut self) {
+        self.record(Edge::SarPower(true));
     }
-    fn sensor_reset(&mut self, asserted: bool) {
-        self.record(Edge::SensorReset(asserted));
+    fn power_off_sar(&mut self) {
+        self.record(Edge::SarPower(false));
     }
-    fn sensor_power(&mut self, enabled: bool) {
-        self.record(Edge::SensorPower(enabled));
+    fn sensor_clock(&mut self, clock: LpTsensClkEn) {
+        self.record(Edge::SensorClock(clock == LpTsensClkEn::Enabled));
+    }
+    fn sensor_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset) {
+        self.record(Edge::SensorReset(
+            reset == oer_chips_esp32s31_pac::dictionaries::Reset::Asserted,
+        ));
+    }
+    fn sensor_power(&mut self, power: PowerUp) {
+        self.record(Edge::SensorPower(power == PowerUp::Enabled));
     }
 }
 
-fn settle(clock: &VirtualClock<4>) -> bool {
+fn settle(clock: &VirtualClock<4>) {
     clock
         .advance(Duration::from_micros(u64::from(
-            SAR_I2C_RESET_SETTLE_MICROS,
+            SAR_I2C_RESET_SETTLE.micros(),
         )))
         .expect("test reset settle fits virtual time");
-    true
 }
 
 fn expected_acquire(start: Instant) -> Vec<(Instant, Edge)> {
@@ -80,13 +88,13 @@ fn cold_prefix_precedes_the_linked_override_resource_acquire() {
     let mut resources = Restore::TemperatureIdle;
     let start = clock.now();
     assert_eq!(
-        resources.acquire_with(&mut port, || settle(&clock), true),
+        resources.acquire_with(&mut port, || settle(&clock), Acquisition::Cold),
         Ok(())
     );
     let mut expected = std::vec![(start, Edge::ColdReadout)];
     expected.extend(expected_acquire(start));
     assert_eq!(port.edges, expected);
-    assert!(resources.blocks_release());
+    assert!(!matches!(resources, Restore::TemperatureIdle));
 }
 
 #[test]
@@ -95,11 +103,11 @@ fn close_releases_sensor_then_clock_then_the_last_sar_i2c_reference() {
     let mut port = Port::new(&clock);
     let mut resources = Restore::TemperatureIdle;
     resources
-        .acquire_with(&mut port, || settle(&clock), false)
+        .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("first acquire");
     port.edges.clear();
     let close = clock.now();
-    assert_eq!(resources.release_with(&mut port), Ok(()));
+    resources.release_with(&mut port);
     assert_eq!(
         port.edges,
         [
@@ -108,7 +116,7 @@ fn close_releases_sensor_then_clock_then_the_last_sar_i2c_reference() {
             (close, Edge::SarPower(false)),
         ]
     );
-    assert!(!resources.blocks_release());
+    assert!(matches!(resources, Restore::TemperatureIdle));
 }
 
 #[test]
@@ -117,13 +125,13 @@ fn wake_reacquires_in_source_order_after_the_full_named_reset_settle() {
     let mut port = Port::new(&clock);
     let mut resources = Restore::TemperatureIdle;
     resources
-        .acquire_with(&mut port, || settle(&clock), true)
+        .acquire_with(&mut port, || settle(&clock), Acquisition::Cold)
         .expect("cold acquire");
-    resources.release_with(&mut port).expect("RF close");
+    resources.release_with(&mut port);
     port.edges.clear();
     let start = clock.now();
     resources
-        .acquire_with(&mut port, || settle(&clock), false)
+        .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("RF wake");
     assert_eq!(port.edges, expected_acquire(start));
 }
@@ -136,9 +144,9 @@ fn repeated_close_and_wake_cycles_do_not_retain_an_unreleased_power_reference() 
     for _ in 0..3 {
         let start = clock.now();
         resources
-            .acquire_with(&mut port, || settle(&clock), false)
+            .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
             .expect("cycle acquire");
-        resources.release_with(&mut port).expect("cycle release");
+        resources.release_with(&mut port);
         let mut expected = expected_acquire(start);
         expected.extend([
             (clock.now(), Edge::SensorPower(false)),
@@ -146,40 +154,9 @@ fn repeated_close_and_wake_cycles_do_not_retain_an_unreleased_power_reference() 
             (clock.now(), Edge::SarPower(false)),
         ]);
         assert_eq!(port.edges, expected);
-        assert!(!resources.blocks_release());
+        assert!(matches!(resources, Restore::TemperatureIdle));
         port.edges.clear();
     }
-}
-
-#[test]
-fn failed_reset_settle_never_enables_power_and_prevents_reuse_or_root_release() {
-    let clock = VirtualClock::new();
-    let mut port = Port::new(&clock);
-    let mut route = crate::radio::phy::restore::PhyRouteState::for_host_test();
-    let start = clock.now();
-    assert_eq!(
-        route
-            .resources_mut()
-            .acquire_with(&mut port, || false, false),
-        Err(TemperaturePowerError::ResetSettleFailed)
-    );
-    assert_eq!(port.edges, [(start, Edge::SarResetReleased(false))]);
-    assert_eq!(
-        route
-            .resources_mut()
-            .acquire_with(&mut port, || settle(&clock), false),
-        Err(TemperaturePowerError::Poisoned)
-    );
-    assert_eq!(
-        route.resources_mut().release_with(&mut port),
-        Err(TemperaturePowerError::Poisoned)
-    );
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Err(crate::system::root::RadioPhyReleaseError::TemperatureResourcesHeld)
-    );
-    assert_eq!(port.edges, [(start, Edge::SarResetReleased(false))]);
-    assert_eq!(clock.now(), start);
 }
 
 #[test]
@@ -187,18 +164,16 @@ fn duplicate_acquire_and_unowned_release_do_not_write_hardware() {
     let clock = VirtualClock::new();
     let mut port = Port::new(&clock);
     let mut resources = Restore::TemperatureIdle;
-    assert_eq!(
-        resources.release_with(&mut port),
-        Err(TemperaturePowerError::NotAcquired)
-    );
+    resources.release_with(&mut port);
     assert!(port.edges.is_empty());
+    assert!(matches!(resources, Restore::TemperatureIdle));
     resources
-        .acquire_with(&mut port, || settle(&clock), false)
+        .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("acquire");
     port.edges.clear();
     let now = clock.now();
     assert_eq!(
-        resources.acquire_with(&mut port, || false, true),
+        resources.acquire_with(&mut port, || (), Acquisition::Cold),
         Err(TemperaturePowerError::AlreadyAcquired)
     );
     assert!(port.edges.is_empty());
@@ -206,26 +181,17 @@ fn duplicate_acquire_and_unowned_release_do_not_write_hardware() {
 }
 
 #[test]
-fn root_release_requires_the_temperature_resources_to_have_been_released() {
+fn the_temperature_resources_are_held_until_released() {
     let clock = VirtualClock::new();
     let mut port = Port::new(&clock);
     let mut route = crate::radio::phy::restore::PhyRouteState::for_host_test();
     route
         .resources_mut()
-        .acquire_with(&mut port, || settle(&clock), false)
+        .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("acquire");
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Err(crate::system::root::RadioPhyReleaseError::TemperatureResourcesHeld)
-    );
-    route
-        .resources_mut()
-        .release_with(&mut port)
-        .expect("release");
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Ok(())
-    );
+    assert!(matches!(route.resources_mut(), Restore::Empty));
+    route.resources_mut().release_with(&mut port);
+    assert!(matches!(route.resources_mut(), Restore::TemperatureIdle));
 }
 
 #[test]
@@ -235,58 +201,42 @@ fn a_pending_calibration_cannot_lose_its_resource_or_saved_restore_fields() {
     let mut route = crate::radio::phy::restore::PhyRouteState::for_host_test();
     route
         .resources_mut()
-        .acquire_with(&mut port, || settle(&clock), false)
+        .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("acquire");
-    let fields = crate::radio::phy::rx_dco::RxDcoControlField::for_host_test(2);
-    route.prepare_rx_dco_with(|| fields).expect("prepare");
+    let fields = crate::radio::phy::baseband::TxDcPwdetFields::default();
+    route
+        .prepare_txdc_with(&mut (), |()| fields, |()| ())
+        .expect("prepare");
     port.edges.clear();
-    assert_eq!(
-        route.resources_mut().release_with(&mut port),
-        Err(TemperaturePowerError::RestorePending)
-    );
+    route.resources_mut().release_with(&mut port);
     assert_eq!(
         route
             .resources_mut()
-            .acquire_with(&mut port, || false, false),
+            .acquire_with(&mut port, || (), Acquisition::Warm),
         Err(TemperaturePowerError::AlreadyAcquired)
     );
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Err(crate::system::root::RadioPhyReleaseError::RxDcoControlRestorePending)
-    );
+    assert!(matches!(
+        route.resources_mut(),
+        Restore::TxDcPwdet(saved) if *saved == fields
+    ));
     assert!(port.edges.is_empty());
     route
-        .restore_rx_dco_with(|saved| assert_eq!(saved, fields))
+        .restore_txdc_with(|saved| assert_eq!(saved, fields))
         .expect("restore");
-    assert!(route.temperature_blocks_release());
-    route
-        .resources_mut()
-        .release_with(&mut port)
-        .expect("release after restore");
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Ok(())
-    );
+    assert!(matches!(route.resources_mut(), Restore::Empty));
+    route.resources_mut().release_with(&mut port);
+    assert!(matches!(route.resources_mut(), Restore::TemperatureIdle));
 }
 
 #[test]
-fn idle_and_poisoned_resources_reject_calibration_before_capturing_fields() {
+fn idle_resources_reject_calibration_before_capturing_fields() {
     use crate::radio::phy::restore::{
-        BluetoothTxPowerControlPrepareError, PhyRouteState, RxDcoControlPrepareError,
-        TxDcPwdetPrepareError, TxIqToneControlPrepareError,
+        BluetoothTxPowerControlPrepareError, PhyRouteState, TxDcPwdetPrepareError,
     };
     let clock = VirtualClock::new();
-    let mut port = Port::new(&clock);
+    let port = Port::new(&clock);
     let mut route = PhyRouteState::for_host_test();
-    for poisoned in [false, true] {
-        if poisoned {
-            assert_eq!(
-                route
-                    .resources_mut()
-                    .acquire_with(&mut port, || false, false),
-                Err(TemperaturePowerError::ResetSettleFailed)
-            );
-        }
+    {
         let before = port.edges.clone();
         assert_eq!(
             route.prepare_txdc_with(
@@ -295,14 +245,6 @@ fn idle_and_poisoned_resources_reject_calibration_before_capturing_fields() {
                 |_| panic!("unavailable owner must not write")
             ),
             Err(TxDcPwdetPrepareError::TemperatureUnavailable)
-        );
-        assert_eq!(
-            route.prepare_txiq_with(|| panic!("unavailable owner must not capture")),
-            Err(TxIqToneControlPrepareError::TemperatureUnavailable)
-        );
-        assert_eq!(
-            route.prepare_rx_dco_with(|| panic!("unavailable owner must not capture")),
-            Err(RxDcoControlPrepareError::TemperatureUnavailable)
         );
         assert_eq!(
             route.prepare_bluetooth_tx_power_control(),

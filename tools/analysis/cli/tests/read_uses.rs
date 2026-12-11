@@ -1,11 +1,30 @@
 //! Pinned-toolchain RV32 fixtures through the public register-access API.
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_wrap,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "test code: a test may panic"
+)]
 use oer_tools_analysis_blobray_application::{
     in_process::Executable,
     library::{Assumptions, register_accesses},
 };
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::collections::BTreeMap;
 #[path = "support/stored_property.rs"]
 mod stored_property;
 
@@ -27,35 +46,175 @@ fn partition(reads: &ReadUses, width: u8) {
     assert!(reads.unknown.iter().all(|limit| limit.bits != 0));
 }
 
-#[allow(clippy::expect_used)] // Fixture setup failures fail this compiler-driven test.
-fn fixture(contents: &str) -> Vec<u8> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let temp = tempfile::tempdir_in(root.join("target")).expect("fixture directory");
-    let source = temp.path().join("fixture.rs");
-    let output = temp.path().join("fixture.o");
-    std::fs::write(&source, contents).expect("fixture source");
-    let compiled = Command::new("rustc")
-        .args([
-            "--target",
-            "riscv32imac-unknown-none-elf",
-            "--crate-type",
-            "lib",
-            "--emit=obj",
-            "--edition=2024",
-            "-C",
-            "panic=abort",
-        ])
-        .arg(&source)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .expect("pinned rustc");
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    std::fs::read(output).expect("fixture object")
+/// Every fixture's source beside the object the pinned toolchain assembled
+/// from it (`fixtures/README.md`): LLVM's own encodings, sections and
+/// relocations, which Blobray reads.
+const FIXTURES: &[(&str, &[u8])] = &[
+    (
+        include_str!("fixtures/argument_summaries.rs"),
+        include_bytes!("fixtures/argument_summaries.o"),
+    ),
+    (
+        include_str!("fixtures/call_results.rs"),
+        include_bytes!("fixtures/call_results.o"),
+    ),
+    (
+        include_str!("fixtures/collision_caller.rs"),
+        include_bytes!("fixtures/collision_caller.o"),
+    ),
+    (
+        include_str!("fixtures/collision_other.rs"),
+        include_bytes!("fixtures/collision_other.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_01.rs"),
+        include_bytes!("fixtures/exact_sinks_01.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_02.rs"),
+        include_bytes!("fixtures/exact_sinks_02.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_03.rs"),
+        include_bytes!("fixtures/exact_sinks_03.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_04.rs"),
+        include_bytes!("fixtures/exact_sinks_04.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_05.rs"),
+        include_bytes!("fixtures/exact_sinks_05.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_06.rs"),
+        include_bytes!("fixtures/exact_sinks_06.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_07.rs"),
+        include_bytes!("fixtures/exact_sinks_07.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_08.rs"),
+        include_bytes!("fixtures/exact_sinks_08.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_09.rs"),
+        include_bytes!("fixtures/exact_sinks_09.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_10.rs"),
+        include_bytes!("fixtures/exact_sinks_10.o"),
+    ),
+    (
+        include_str!("fixtures/exact_sinks_11.rs"),
+        include_bytes!("fixtures/exact_sinks_11.o"),
+    ),
+    (
+        include_str!("fixtures/finite_rmw.rs"),
+        include_bytes!("fixtures/finite_rmw.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_01.rs"),
+        include_bytes!("fixtures/idf_contracts_01.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_02.rs"),
+        include_bytes!("fixtures/idf_contracts_02.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_03.rs"),
+        include_bytes!("fixtures/idf_contracts_03.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_04.rs"),
+        include_bytes!("fixtures/idf_contracts_04.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_05.rs"),
+        include_bytes!("fixtures/idf_contracts_05.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_06.rs"),
+        include_bytes!("fixtures/idf_contracts_06.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_07.rs"),
+        include_bytes!("fixtures/idf_contracts_07.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_08.rs"),
+        include_bytes!("fixtures/idf_contracts_08.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_09.rs"),
+        include_bytes!("fixtures/idf_contracts_09.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_10.rs"),
+        include_bytes!("fixtures/idf_contracts_10.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_11.rs"),
+        include_bytes!("fixtures/idf_contracts_11.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_12.rs"),
+        include_bytes!("fixtures/idf_contracts_12.o"),
+    ),
+    (
+        include_str!("fixtures/idf_contracts_13.rs"),
+        include_bytes!("fixtures/idf_contracts_13.o"),
+    ),
+    (
+        include_str!("fixtures/linked_alias_caller.rs"),
+        include_bytes!("fixtures/linked_alias_caller.o"),
+    ),
+    (
+        include_str!("fixtures/linked_caller.rs"),
+        include_bytes!("fixtures/linked_caller.o"),
+    ),
+    (
+        include_str!("fixtures/named_callee_external.rs"),
+        include_bytes!("fixtures/named_callee_external.o"),
+    ),
+    (
+        include_str!("fixtures/preservation_witnesses.rs"),
+        include_bytes!("fixtures/preservation_witnesses.o"),
+    ),
+    (
+        include_str!("fixtures/read_uses.rs"),
+        include_bytes!("fixtures/read_uses.o"),
+    ),
+    (
+        include_str!("fixtures/refused_audit_memory.rs"),
+        include_bytes!("fixtures/refused_audit_memory.o"),
+    ),
+    (
+        include_str!("fixtures/shared_port.rs"),
+        include_bytes!("fixtures/shared_port.o"),
+    ),
+    (
+        include_str!("fixtures/stored_provenance.rs"),
+        include_bytes!("fixtures/stored_provenance.o"),
+    ),
+    (
+        include_str!("fixtures/stored_scoped.rs"),
+        include_bytes!("fixtures/stored_scoped.o"),
+    ),
+    (
+        include_str!("fixtures/unknown_stack.rs"),
+        include_bytes!("fixtures/unknown_stack.o"),
+    ),
+];
+
+/// The committed object assembled from `source`.
+fn fixture(source: &str) -> Vec<u8> {
+    FIXTURES
+        .iter()
+        .find(|(text, _)| *text == source)
+        .map(|(_, object)| object.to_vec())
+        .expect("a committed object of this source: assemble it as fixtures/README.md says")
 }
 
 #[test]
@@ -499,7 +658,7 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
             .all(|usage| !matches!(usage.sink, ReadSink::Return { .. })),
         "call results carry no dependency on the previous argument"
     );
-    assert_eq!(oer_tools_analysis_cli::wire::REGISTER_ACCESSES_SCHEMA, 13);
+    assert_eq!(oer_tools_analysis_cli::wire::REGISTER_ACCESSES_SCHEMA, 14);
     assert!(
         oer_tools_analysis_cli::mmio::reads(read("call_named_argument")).contains("named_callee")
     );
@@ -1714,198 +1873,14 @@ ret
 }
 
 #[test]
-fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
-    use oer_tools_analysis_blobray_application::signatures::Signatures;
-    let object = fixture(
-        r##"#![no_std]
-core::arch::global_asm!(r#"
-.option norvc
-.option norelax
-.section .text.first_bad,"ax",@progbits
-.globl first_bad
-.type first_bad,@function
-first_bad: beq a0, a1, 1f
-1: ret
-.size first_bad, .-first_bad
-.section .text.second_bad,"ax",@progbits
-.globl second_bad
-.type second_bad,@function
-second_bad: lui t0, 0x20107
-sw a2, 0(t0)
-ret
-.size second_bad, .-second_bad
-.section .text.last_good,"ax",@progbits
-.globl last_good
-.type last_good,@function
-last_good: lui t0, 0x20107
-lw t1, 0(t0)
-ret
-.size last_good, .-last_good
-"#);
-"##,
-    );
-    let text = ["first_bad", "second_bad"]
-        .map(|name| {
-            format!(
-                "[[function]]\nname='{name}'\narguments=0\nresult='void'\nsource='synthetic.h:1'\n"
-            )
-        })
-        .join("\n");
-    let signatures = Signatures::parse(&text).unwrap();
-    let memory = WorkingMemory::new(64 << 20).unwrap();
-    let mut observations = Vec::new();
-    let (summary, _) = register_accesses(
-        &[Executable::new(object.clone())],
-        Assumptions {
-            abi: Some(CallAbi::RiscvInteger),
-            call_summaries: true,
-            signatures: Some(&signatures),
-            ..Default::default()
-        },
-        &[],
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &memory,
-        &mut || Ok(()),
-        &mut |record, _| {
-            observations.push(record.clone());
-            Ok(())
-        },
-    )
-    .unwrap();
-    assert_eq!(summary.functions, 3);
-    assert_eq!(summary.signature_conflicts.len(), 3);
-    assert!(observations.iter().any(|r| matches!(r, RegisterAccess::Observation { function, .. } if function.name.as_deref() == Some(b"last_good"))));
-    assert!(
-        summary
-            .signature_conflicts
-            .iter()
-            .all(|c| c.usage.precision == ReadPrecision::Exact)
-    );
-    assert!(
-        summary
-            .signature_conflicts
-            .iter()
-            .all(|c| c.declaration.as_deref() == Some("synthetic.h:1"))
-    );
-    let temp = tempfile::tempdir().unwrap();
-    let binary = temp.path().join("fixture.o");
-    let contracts = temp.path().join("signatures.toml");
-    std::fs::write(&binary, &object).unwrap();
-    std::fs::write(&contracts, &text).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_blobray"))
-        .args([
-            "--format",
-            "json",
-            "register-accesses",
-            "--abi",
-            "riscv-integer",
-            "--call-summaries",
-            "--input",
-        ])
-        .arg(format!("fixture={}", binary.display()))
-        .arg("--signatures")
-        .arg(&contracts)
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let document: oer_tools_analysis_cli::wire::RegisterAccessDocument =
-        serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(document.summary.functions, 3);
-    assert_eq!(
-        document.summary.signature_conflicts,
-        summary.signature_conflicts
-    );
-    assert_eq!(document.records, observations);
-    assert_eq!(memory.used(), 0);
-}
-
-#[test]
 fn linked_bodies_keep_computed_summaries_and_report_header_diagnostics() {
     use oer_tools_analysis_blobray_application::{
         library::{LibraryOutcome, analyze_library},
         signatures::Signatures,
     };
-    let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("rom.rs");
-    let image = temp.path().join("rom.elf");
-    std::fs::write(
-        &source,
-        r##"#![no_std]
-#![no_main]
-#[panic_handler] fn panic(_: &core::panic::PanicInfo<'_>) -> ! { loop {} }
-core::arch::global_asm!(r#"
-.option norvc
-.option norelax
-.macro function name
-.section .text.\name,"ax",@progbits
-.globl \name
-.type \name,@function
-\name:
-.endm
-.macro end name
-.size \name, .-\name
-.endm
-function rom_body
-bnez a2, 1f
-1: li a0, 37
-li a1, 5
-ret
-end rom_body
-function rom_may
-add t0, a2, a3
-bnez t0, 1f
-1: li a0, 0
-li a1, 0
-ret
-end rom_may
-function rom_partial
-jr a2
-end rom_partial
-function rom_recursive
-call rom_recursive
-ret
-end rom_recursive
-function rom_return
-lui t0, 0x20107
-lw a0, 0(t0)
-ret
-end rom_return
-"#);
-"##,
-    )
-    .unwrap();
-    let compiled = Command::new("rustc")
-        .args([
-            "--target",
-            "riscv32imac-unknown-none-elf",
-            "--crate-type",
-            "bin",
-            "--edition=2024",
-            "-C",
-            "panic=abort",
-            "-C",
-            "link-arg=--entry=rom_body",
-            "-C",
-            "link-arg=--no-gc-sections",
-            "-C",
-            "link-arg=-Ttext=0x40000000",
-        ])
-        .arg(&source)
-        .arg("-o")
-        .arg(&image)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    let rom = std::fs::read(&image).unwrap();
+    // The ROM image the pinned toolchain linked at 0x4000_0000 from
+    // `fixtures/linked_rom.rs` (`fixtures/README.md`).
+    let rom = include_bytes!("fixtures/linked_rom.elf").to_vec();
     let caller = fixture(
         r##"#![no_std]
 core::arch::global_asm!(r#"

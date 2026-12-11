@@ -21,10 +21,9 @@ use core::{
 /// access on every thread/core; otherwise the cell is neither shareable nor
 /// transferable and its constructing thread is its context. A shared cell
 /// requires `T: Send` so initialization/destruction may cross contexts safely.
-/// This is a memory-safety promise, not a scheduling or lifecycle rule.
-#[allow(unsafe_code, reason = "the owner proves serialization of each cell")]
-// SAFETY: implementors establish the per-cell execution and payload-transfer
-// contract above; the cell relies on it for its non-atomic borrow flag.
+/// This is a memory-safety promise, not a scheduling or lifecycle rule; the
+/// cell relies on it for its non-atomic borrow flag.
+#[expect(unsafe_code, reason = "the owner proves serialization of each cell")]
 pub unsafe trait ContextProof {
     /// A `Sync` marker permits sharing cells; a non-`Sync` marker confines
     /// them to the constructing thread. Proofs themselves need not be `Sync`.
@@ -51,7 +50,7 @@ pub struct ContextCell<T, P: ContextProof> {
     proof: PhantomData<(P, P::Sharing)>,
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the private proof confines access to one context"
 )]
@@ -77,7 +76,7 @@ impl<T, P: ContextProof> ContextCell<T, P> {
             return None;
         }
         let _borrow = Borrow(&self.borrowed);
-        #[allow(unsafe_code, reason = "the proof and borrow flag admit one reference")]
+        #[expect(unsafe_code, reason = "the proof and borrow flag admit one reference")]
         // SAFETY: P proves the owning context and excludes concurrent access.
         // The proof was rechecked before the flag, which was clear: no enclosing
         // call retains a payload borrow;
@@ -95,10 +94,6 @@ impl Drop for Borrow<'_> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::panic,
-    reason = "tests exercise refused callbacks and unwinding"
-)]
 mod tests {
     extern crate std;
     use super::*;

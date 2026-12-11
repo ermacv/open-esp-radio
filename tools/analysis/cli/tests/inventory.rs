@@ -1,15 +1,38 @@
 //! In-process inventory of captured executables, identified by content.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "test code: a test may panic"
+)]
 #[allow(dead_code)]
 mod support;
 use oer_tools_analysis_blobray_application::captured::inventory;
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
+// Virtual time stands still: a deadline at its start never passes.
+use oer_portable_time_virtual::{START, VirtualClock};
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 
 fn inventory_of(bytes: Vec<u8>) -> (Executable, ArtifactInventory) {
     let executable = Executable::new(bytes);
     let memory = WorkingMemory::new(16 * 1024 * 1024).unwrap();
-    let mut control = Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30));
+    let mut control = Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START);
     let inventory = inventory(&executable, &memory, &mut control).unwrap();
     (executable, inventory)
 }
@@ -119,11 +142,11 @@ fn thin_members_and_broken_framing_stay_visible_as_incomplete() {
 fn exhausted_budgets_fail_the_inventory() {
     let executable = Executable::new(support::archive(&[(b"a.o", &support::elf())], false));
     let memory = WorkingMemory::new(16 * 1024 * 1024).unwrap();
-    let mut control = Limits::new(1, std::time::Duration::from_secs(30));
+    let mut control = Limits::new(1, VirtualClock::<1>::new(), START);
     let error = inventory(&executable, &memory, &mut control).unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     let small = WorkingMemory::new(1024).unwrap();
-    let mut control = Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30));
+    let mut control = Limits::new(DEFAULT_WORK_UNITS, VirtualClock::<1>::new(), START);
     let error = inventory(&executable, &small, &mut control).unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
 }

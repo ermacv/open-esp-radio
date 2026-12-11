@@ -1,4 +1,14 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 //! The image bundle format: everything one image build made, in one directory, described
 //! by its `bundle.json`.
 //!
@@ -7,17 +17,20 @@
 //! data, the OTA selection) and the gate reports. [`ImageBundle::segments`] is what a flash writes:
 //! the files at the chip's flash map offsets, the OTA selection last.
 //!
-//! A bundle is **published** whole: a builder fills a staging directory, a
-//! sibling of its output ([`staging_directory`]), and
-//! [`ImageBundle::publish`] records the SHA-256 and length of every flash
-//! file in the manifest and moves the staging directory into place by
-//! rename. A build that fails never publishes, so the previously published
-//! bundle stays as it was. [`ImageBundle::load`] verifies every flash file
+//! A bundle is written plainly in its output directory: a builder empties
+//! the directory and writes its files there, and [`ImageBundle::publish`]
+//! records the SHA-256 and length of every flash file in the manifest,
+//! written last. A build that fails or is cut short leaves an incomplete
+//! bundle, without a manifest or with files its manifest's digests refuse;
+//! the next build of the output writes it again. [`ImageBundle::load`] verifies every flash file
 //! against the manifest's digest, and [`ImageBundle::snapshot`] reads the
 //! flash files once into owned bytes, checked against the same digests:
 //! what a write hashes and writes.
 //! [`Purpose::Analysis`] bundles remain readable for inspection, but cannot
 //! supply a flash snapshot.
+//!
+//! Every function that touches a file takes the file system as a value
+//! ([`FileSystem`]): `Host` in production, `Memory` in a test.
 //!
 //! The crate holds only the format: building a bundle is `oer-tools-image-build`,
 //! checking its ELF files is `oer-tools-image-checks`, and a flash writer
@@ -29,6 +42,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
 pub use oer_chips_family_facts::{Boot, FlashMap};
@@ -217,42 +231,6 @@ pub struct Snapshot {
     pub segments: Vec<SnapshotSegment>,
 }
 
-impl Snapshot {
-    /// Write each segment into the private directory `directory` as its own
-    /// file; the offset and file of each, in write order: what a writer that
-    /// programs files (OpenOCD) reads.
-    pub fn materialize(&self, directory: &Path) -> Result<Vec<(u32, PathBuf)>> {
-        self.segments
-            .iter()
-            .enumerate()
-            .map(|(index, segment)| {
-                let file = directory.join(format!("{index}-{:#x}.bin", segment.offset));
-                std::fs::write(&file, &segment.data)?;
-                Ok((segment.offset, file))
-            })
-            .collect()
-    }
-}
-
-/// The staging directory a build of the bundle in `output` fills before
-/// [`ImageBundle::publish`] moves it into place: a sibling of `output`, so
-/// the move is a rename within one file system.
-pub fn staging_directory(output: &Path) -> Result<PathBuf> {
-    sibling(output, "staging")
-}
-
-/// `output`'s hidden sibling `.<name>.<suffix>`.
-fn sibling(output: &Path, suffix: &str) -> Result<PathBuf> {
-    let name = output
-        .file_name()
-        .ok_or_else(|| format!("{} names no directory", output.display()))?
-        .to_string_lossy();
-    let parent = output
-        .parent()
-        .ok_or_else(|| format!("{} has no parent", output.display()))?;
-    Ok(parent.join(format!(".{name}.{suffix}")))
-}
-
 /// The staged boot's own files.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -322,19 +300,25 @@ impl ImageBundle {
         }
     }
 
-    /// The bundle published in `directory`, every flash file verified
-    /// against the digest its manifest recorded.
-    pub fn load(directory: &Path) -> Result<Self> {
+    /// The bundle published in `directory` of `fs`, every flash file
+    /// verified against the digest its manifest recorded.
+    pub fn load(fs: &dyn FileSystem, directory: &Path) -> Result<Self> {
         let path = directory.join(MANIFEST);
         let value: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?,
+            &fs.read(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?,
         )
         .map_err(|error| format!("{}: {error}", path.display()))?;
-        if value["schema"].as_u64() != Some(u64::from(SCHEMA)) {
+        let schema = value.get("schema").ok_or_else(|| {
+            format!(
+                "{} has no `schema`; this tool reads schema {SCHEMA}: build the bundle again",
+                path.display()
+            )
+        })?;
+        if schema.as_u64() != Some(u64::from(SCHEMA)) {
             return Err(format!(
-                "{} has schema {}; this tool reads schema {SCHEMA}: build the bundle again",
-                path.display(),
-                value["schema"]
+                "{} has schema {schema}; this tool reads schema {SCHEMA}: build the bundle again",
+                path.display()
             )
             .into());
         }
@@ -342,7 +326,7 @@ impl ImageBundle {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         bundle.directory = directory.to_owned();
         for segment in bundle.segments() {
-            if !segment.file.is_file() {
+            if fs.kind(&segment.file).ok().flatten() != Some(Kind::File) {
                 return Err(format!(
                     "the bundle in {} lacks its {}",
                     directory.display(),
@@ -351,7 +335,7 @@ impl ImageBundle {
                 .into());
             }
             let recorded = bundle.recorded(&segment)?;
-            if oer_tools_os_durable::sha256_file(&segment.file)? != recorded.sha256 {
+            if oer_tools_os_durable::sha256_file(fs, &segment.file)? != recorded.sha256 {
                 return Err(bundle.changed(&segment).into());
             }
         }
@@ -390,7 +374,7 @@ impl ImageBundle {
     /// verified against the manifest's digest: the one source of what a
     /// write hashes and writes. This is the shared loading boundary for
     /// every flash writer; analysis bundles cannot supply a flash snapshot.
-    pub fn snapshot(&self) -> Result<Snapshot> {
+    pub fn snapshot(&self, fs: &dyn FileSystem) -> Result<Snapshot> {
         if self.purpose == Purpose::Analysis {
             return Err(format!(
                 "the bundle in {} has purpose Analysis and cannot be flashed",
@@ -402,7 +386,8 @@ impl ImageBundle {
             .segments()
             .into_iter()
             .map(|segment| {
-                let data = std::fs::read(&segment.file)
+                let data = fs
+                    .read(&segment.file)
                     .map_err(|error| format!("{}: {error}", segment.file.display()))?;
                 let sha256 = oer_tools_os_durable::sha256_bytes(&data);
                 let recorded = self.recorded(&segment)?;
@@ -424,21 +409,10 @@ impl ImageBundle {
         })
     }
 
-    /// Publish this bundle, built in its staging directory
-    /// ([`staging_directory`] of `output`), as the bundle in `output`:
-    /// record every flash file's digest and the manifest in the staging
-    /// directory, then move it into place by rename, replacing the bundle
-    /// published there before. A caller that fails before this leaves the
-    /// published bundle as it was.
-    pub fn publish(mut self, output: &Path) -> Result<Self> {
-        if self.directory != staging_directory(output)? {
-            return Err(format!(
-                "the bundle in {} is not staged for {}",
-                self.directory.display(),
-                output.display()
-            )
-            .into());
-        }
+    /// Publish this bundle in its directory: record every flash file's
+    /// digest and write the manifest, the bundle's last file, plainly. Every
+    /// file operation is `fs`'s.
+    pub fn publish(mut self, fs: &dyn FileSystem) -> Result<Self> {
         self.flash_files = self
             .segments()
             .iter()
@@ -450,22 +424,16 @@ impl ImageBundle {
                         .ok_or("a flash file has no name")?
                         .to_string_lossy()
                         .into_owned(),
-                    sha256: oer_tools_os_durable::sha256_file(&segment.file)?,
-                    bytes: std::fs::metadata(&segment.file)?.len(),
+                    sha256: oer_tools_os_durable::sha256_file(fs, &segment.file)?,
+                    bytes: fs.metadata(&segment.file)?.len,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        oer_tools_os_durable::atomic_json(&self.directory.join(MANIFEST), &self)?;
-        // The replaced bundle moves aside first: a rename does not replace a
-        // non-empty directory.
-        let replaced = sibling(output, "replaced")?;
-        remove_directory(&replaced)?;
-        if output.exists() {
-            std::fs::rename(output, &replaced)?;
-        }
-        std::fs::rename(&self.directory, output)?;
-        remove_directory(&replaced)?;
-        self.directory = output.to_owned();
+        let mut manifest = serde_json::to_vec_pretty(&self)?;
+        manifest.push(b'\n');
+        let path = self.directory.join(MANIFEST);
+        oer_tools_os_durable::write(fs, &path, &manifest, oer_tools_os_durable::NEW_FILE_MODE)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(self)
     }
 
@@ -514,61 +482,6 @@ impl ImageBundle {
             .map(|_| self.path(files::BOOTSTRAP_ELF))
     }
 
-    /// The bundle of this bundle's flash files published in `output`, with
-    /// the bytes of `application` (an archived copy of this bundle's) as its
-    /// application: what a run flashes, so it writes exactly the bytes it
-    /// archived even when a later build replaces this bundle. The ELF files,
-    /// and reports stay here.
-    pub fn with_application(&self, application: &Path, output: &Path) -> Result<Self> {
-        if std::fs::read(application)? != std::fs::read(self.application())? {
-            return Err(format!(
-                "{} is not the application of the bundle in {}",
-                application.display(),
-                self.directory.display()
-            )
-            .into());
-        }
-        let staging = staging_directory(output)?;
-        remove_directory(&staging)?;
-        std::fs::create_dir_all(&staging)?;
-        let mut bundle = Self::new_like(self, &staging);
-        std::fs::copy(application, bundle.application())?;
-        for file in [
-            Some(files::BOOTLOADER),
-            Some(files::PARTITIONS),
-            self.otadata.then_some(files::OTADATA),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            std::fs::copy(self.path(file), staging.join(file))?;
-        }
-        bundle.otadata = self.otadata;
-        bundle.publish(output)
-    }
-
-    fn new_like(other: &Self, directory: &Path) -> Self {
-        Self {
-            schema: SCHEMA,
-            purpose: other.purpose,
-            directory: directory.to_owned(),
-            chip: other.chip.clone(),
-            rust_target: other.rust_target.clone(),
-            boot: other.boot,
-            flash: other.flash.clone(),
-            staged: None,
-            otadata: false,
-            reports: Vec::new(),
-            layout_seed: other.layout_seed,
-            rom_summaries: BTreeSet::new(),
-            coverage_reviews: BTreeSet::new(),
-            checks: Vec::new(),
-            warnings: Vec::new(),
-            flash_files: Vec::new(),
-            build: other.build.clone(),
-        }
-    }
-
     /// What a flash writes, in order: the bootloader, the partition table,
     /// the application, and the OTA selection last, so an interrupted write
     /// leaves the previous selection pointing at an image whose checksum no
@@ -602,9 +515,9 @@ impl ImageBundle {
     }
 }
 
-/// Remove the directory `path` and everything in it, if it exists.
-pub fn remove_directory(path: &Path) -> Result<()> {
-    match std::fs::remove_dir_all(path) {
+/// Remove the directory `path` of `fs` and everything in it, if it exists.
+pub fn remove_directory(fs: &dyn FileSystem, path: &Path) -> Result<()> {
+    match fs.remove_dir_all(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }

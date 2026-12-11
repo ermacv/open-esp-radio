@@ -51,6 +51,8 @@ pub(crate) fn move_within(
             *output = input;
             region = rest;
         }
+    } else {
+        // The destination is the source's start: nothing moves.
     }
     Ok(())
 }
@@ -96,6 +98,11 @@ impl Fragment<'_> {
             Self::Word(bytes) => bytes,
         }
     }
+}
+
+/// `N` as the octet an element's Length carries, proven to fit at build.
+pub(crate) const fn octet<const N: usize>() -> u8 {
+    oer_portable_wire::PrefixLength::<N>::constant::<N>().to_u8()
 }
 
 struct FragmentPlan<I>(I);
@@ -187,11 +194,17 @@ impl<'a> AmsduBody<'a> {
                     }
                 };
                 [
-                    Fragment::Borrowed(&frame.destination),
-                    Fragment::Borrowed(&frame.source),
-                    Fragment::Word((msdu_length as u16).to_be_bytes()),
+                    Fragment::Borrowed(frame.destination.as_octets()),
+                    Fragment::Borrowed(frame.source.as_octets()),
+                    Fragment::Word(
+                        crate::data::AmsduLength::of(
+                            // Nor does this: admission proves the sum.
+                            u16::try_from(msdu_length).unwrap_or(u16::MAX),
+                        )
+                        .to_bytes(),
+                    ),
                     Fragment::Borrowed(&RFC1042_LLC_SNAP_PREFIX),
-                    Fragment::Word(frame.ether_type.to_be_bytes()),
+                    Fragment::Word(frame.ether_type.octets()),
                     Fragment::Borrowed(frame.payload),
                     Fragment::Borrowed(padding),
                 ]
@@ -202,6 +215,7 @@ impl<'a> AmsduBody<'a> {
 #[cfg(test)]
 mod tests {
     use super::FrameParts;
+    use oer_protocols_ieee802_wire::{EtherType, Eui48};
 
     #[test]
     fn overlapping_moves_match_memmove_and_refuse_invalid_ranges_without_writes() {
@@ -269,9 +283,9 @@ mod tests {
 
     fn msdu(destination: [u8; 6], source: [u8; 6], payload: &[u8]) -> super::MsduParts<'_> {
         super::MsduParts {
-            destination,
-            source,
-            ether_type: 0x0800,
+            destination: Eui48::new(destination),
+            source: Eui48::new(source),
+            ether_type: EtherType::new(0x0800),
             payload,
         }
     }
@@ -305,9 +319,9 @@ mod tests {
             let frames = [
                 msdu([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], &payload),
                 super::MsduParts {
-                    destination: [0xa5; 6],
-                    source: [0xa5; 6],
-                    ether_type: 0xa5a5,
+                    destination: Eui48::new([0xa5; 6]),
+                    source: Eui48::new([0xa5; 6]),
+                    ether_type: EtherType::new(0xa5a5),
                     payload: &[],
                 },
             ];

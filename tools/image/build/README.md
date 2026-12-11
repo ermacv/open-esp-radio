@@ -97,7 +97,8 @@ an image runs: each declared secondary uses its stack policy's launch template
 (`StackPolicy::for_image`), and every undeclared template stays unused. The
 image linker's analysis specification carries the same set.
 `cargo fw probe` emits reachability reports only, even for runtime-linked binaries;
-it does not run this gate.
+it does not run this gate. It proves no task stack and refuses a manifest that
+declares `task-stack = "proven"`, naming `cargo fw build`, which proves it.
 `cargo fw flash` uses an existing bundle without rerunning its checks.
 For app `build`, a `partial + ?` interrupt stack, an exceeded budget or an
 unadmitted assumption fails the build and CI; a bound conditional only on
@@ -107,10 +108,14 @@ more: any unresolved path in a task stack's bound fails its build, with the
 unresolved sites listed, and `runtime-stack.txt` says the image sizes the
 stacks from their bound. A task stack whose image declares it proven is sized
 at link time to its bound (proven, or conditional on an admitted assumption)
-plus its policy's minimum free bytes, by the image linker (see the
+plus its reserve, by the image linker (see the
 [image linker](../linker/README.md)); `runtime-stack.txt` names the source of
-the size. A policy that also sets `allocation_bytes` is an error. Any other
-value of the key is an error. HIL retains its
+the size. The reserve is the policy's minimum free bytes unless the image
+sets `task-stack-reserve-bytes` (a byte count, zero included) beside
+`task-stack = "proven"`; the key without it fails the build, naming why:
+under a partial bound the reserve covers the unresolved sites and stays the
+policy's. A policy that also sets `allocation_bytes` is an error. Any other
+value of `task-stack` is an error. HIL retains its
 `Product`/`Diagnostic` interrupt policy according to image class: diagnostic
 images report strict/executor-task code placement violations and breaches of the
 hardware class as warnings; other images
@@ -122,6 +127,13 @@ The chip profile's boot kind selects the pipeline:
 | --- | --- | --- |
 | `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table of the flash map's CSV, the `ota_0` selection |
 | `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them at the flash map's offsets; the flash map is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `chips/<chip>/facts/flash.toml` |
+
+An application package names the highest hot level it takes,
+`[package.metadata.open-radio] hot = N` (1 to 3, the levels `#[hot(N)]`
+takes; absent, none). A probe declares it the same way. The pipeline
+passes it to the image linker, which places those levels in SRAM
+([code placement](../../../docs/memory.md#code-placement)); the image's
+`sizes.json` gives each level's bytes as the section `.hot.<N>.text`.
 
 An application package may declare instrumentation classes in its manifest,
 `[package.metadata.open-radio] instrumentation = ["trace"]`: `trace` (what
@@ -159,16 +171,18 @@ Every link using the staged runtime script (`-Truntime/link.x` from
 runs the final check's analysis after the first link. It links once more
 to place strict cached code in SRAM and size IRQ stacks independently by hart
 ([image linker](../linker/README.md)). The final ELF is analysed again before
-fingerprinting; its bound plus the rounded-up contract margin must fit the
-actual allocation minus its guard. A bound change above 64 bytes fails,
-without another link or fallback to the maximum. Without the specification the linker
+fingerprinting; its bound must equal the first link's, and a proven bound
+plus the image's rounded-up margin must fit the actual allocation minus its
+guard, without another link. Without the specification the linker
 fails with the bin name and instructions to use `cargo fw build`,
 `cargo fw probe` or `cargo hil`. Links using another script ignore a supplied
 specification and produce no analysis fragment or placement record.
 `strict-text.x` is included inside `.isr.text`; an empty fragment preserves the first image. A cached runtime link is reused only when the SHA-256 fingerprint
 in `strict-placement.toml` matches the final ELF, image linker, specification
 and analysis inputs, and the fragment matches
-the placement record. Only a
+the placement record. A link Cargo reports Fresh runs no linker: the record
+and fragment the last build left in the output, read before the build
+empties it, are validated and written into the output again. Only a
 mismatch invalidates the runtime package through Cargo and rebuilds it once;
 dependencies remain cached. A second mismatch fails the build. The bootstrap
 has no such invalidation or interrupt analysis; its cache-off placement audit
@@ -185,13 +199,17 @@ Standalone probe bins in the same package do not run the analysis or overwrite
 the runtime's fragment and placement record.
 
 A build takes its output's lease (`.<name>.build.lease` beside it: a second
-build of the same output fails at once), fills the sibling staging directory
-`.<name>.staging` and publishes it whole ([publication](../bundle/README.md#publication)).
-A build that fails publishes nothing: the staging directory keeps the failed
-build's `build.log` and `checks.json` until the next build of that output.
-`around` makes the bundle of an application encoded earlier (a run's archive,
-a vendor ESP-IDF build), so replays and foreign applications are flashed the
-same way.
+build of the same output is refused at once with `another build holds
+<output>: run this build again once that build ends`, exit code 1; the
+kernel's lock keeps no holder, so the refusal names none), empties the output
+and writes the bundle there, its manifest last
+([publication](../bundle/README.md#publication)). A build that fails or is cut
+short writes no manifest: the output keeps its `build.log` and, when a
+requested check failed, `checks.json`, and loads as no bundle (``image `<name>` is
+not built``) until the next build of that output writes it again.
+A catalog ESP-IDF build's bundle is made around its application and the
+bootloader and partition table of its own build, so a foreign application is
+flashed the same way.
 
 ## Flash map
 
@@ -314,24 +332,35 @@ in cached memory (flash, PSRAM) are listed. It writes all of this, each
 hart's levels and their critical paths to `interrupt-stack.txt`.
 Each hart's exception bound (including its entry frame) plus the largest
 own function frame reached at any of its levels, including the exception
-and executor tasks, is compared with that hart's `irq-stack-guard-bytes` in the chip's
-`chip.toml`: S31 hart 0 has 4096 bytes and hart 1 has 1024.
+and executor tasks, is compared with that hart's guard, the stack policy's
+`irq_stack_guard_bytes`: S31 hart 0 has 4096 bytes and hart 1 has 1024.
 Guard findings are reported, never gates in build, run or analysis. The image
-linker exports the actual physical guard as `__runtime_cpu{hart}_irq_stack_guard_bytes`;
-the runtime reads that absolute symbol and arms a trigger only for a nonzero guard.
+linker exports the physical guard as `__runtime_cpu{hart}_irq_stack_guard_bytes`;
+the runtime arms its trigger from that absolute symbol.
 The IRQ stacks occupy a separate NOLOAD section at the start of internal
-SRAM, before ISR code. A placed guard must be NAPOT-aligned at its stack bottom;
-when the full guard cannot fit beside the bound plus margin within the maximum,
-or contiguous stack placement cannot align it, it is omitted and reported.
-There is no shared guard-size constant. `irq-stack-bytes` is a maximum:
-the bound plus margin must fit without guard bytes. Proven product stacks use
-`align16(ceil(bound * 1.10)) + guard` when the full guard fits, with S31
-hart 0 additionally aligned to hart 1's guard. Partial, diagnostic and probe
-stacks retain the effective contract maximum. `interrupt-stack.txt` reports
-the bound, percentage margin, guard, allocated bytes and source per hart;
-the usable budget is the actual linked allocation minus that hart's guard.
-The independent IRQ `minimum_free_bytes` reserve was removed from stack
-policies; the chip contract's percentage is the sizing margin.
+SRAM, before ISR code. A guard is NAPOT-aligned at its stack bottom, and
+hart 0's stack is rounded to hart 1's guard. The guard is the image's choice:
+`irq-stack-guard = "declined"` under `[package.metadata.open-radio]`
+(`"placed"`, the default, otherwise) places no guard bytes, rounds no stack
+and compiles no arming code (the runtime's build script reads
+`OPEN_RADIO_IRQ_STACK_GUARD`, which the pipeline sets from the key). Such an
+image loses the watch: an overflow of hart 0's stack runs below the SRAM's
+start and one of hart 1's into the top of hart 0's stack, unreported; the
+guard table's line for each hart says so. There is no shared
+guard-size constant and no maximum. A stack with a proven bound takes
+`align16(ceil(bound * (100 + margin) / 100)) + guard`; the margin is the
+stack policy's `irq_stack_margin_percent` (10) unless the image sets
+`irq-stack-margin-percent` under `[package.metadata.open-radio]` (a whole
+number of per cent, zero included). A hart whose bound is not proven, in any
+build, a probe's included, takes the size its image declares,
+`irq-stack = { boot = <bytes>, 1 = <bytes> }` (the bytes above the guard,
+harts named as `harts` names them), plus its guard; neither a proof nor a
+declaration, or a declaration where the bound is proven, fails the build.
+The SRAM limits the stacks. `interrupt-stack.txt` reports the bound,
+percentage margin, guard, allocated bytes and source per hart; the usable
+budget is the actual linked allocation minus that hart's guard. The task
+stack's reserve is `minimum_free_bytes`, a byte count of its own policy entry,
+not this percentage.
 The debug trigger
 catches a write into the guard, not a change of `sp`: a function may lower
 `sp` by its whole frame before writing, or skip the guard with a larger frame.
@@ -441,25 +470,18 @@ A stack policy that names no stacks sets the move and per-function frame limit:
 the image is compiled with every image flag and has no whole stack to bound. Staged S31 images
 name their stacks and pin their ROM inputs.
 
-## Comparing images
-
-`compare::compare_elf` compares two linked RISC-V images function by
-function modulo placement, over the `oer-tools-analysis-elf` symbols and the decoded
-listings of `oer_tools_analysis_riscv_lift::listing`: every address an instruction forms
-becomes symbol+offset, legacy mangling hashes and LLVM clone numbers are
-dropped, identical-code-folded names pair by body, and a `Review` applies
-reviewed aliases and scheduling ties.
-
 ## Exclusion
 
 Build exclusion has one mechanism, the foundation's file lock
 (`oer_tools_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
-build per output (`exclusion::Staging`, refusing), the host's image build
+build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build
 slots (`exclusion::slot` under `host_build_root()/tokens`: half the cores, at
 2 GB each), and the ESP-IDF cache (exclusive while its tree and tools change,
-then converted to shared for the builds).
+then downgraded to shared for the builds). Each site releases its lock
+where its work ends; a release that fails after a bundle or an ESP-IDF
+build is done is reported beside the result.
 
 Run host regressions with `cargo test -p oer-tools-image-build`.
 
@@ -540,9 +562,9 @@ implementations sharing a demangled name retain their sorted individual sizes.
 When a targeted image comparison is authorized, build its base and head in
 two output directories, with the same compiler,
 flags, image configuration and profile. For example, from clean main build
-`cargo fw build radio-root`, then copy `target/fw/radio-root` to
-`target/size-base/radio-root`. Switch to the PR head, repeat the build and copy
-the output to `target/size-head/radio-root`. Include the selected image's
+`cargo fw build esp32s31-boot-smoke`, then copy `target/fw/esp32s31-boot-smoke` to
+`target/size-base/esp32s31-boot-smoke`. Switch to the PR head, repeat the build and copy
+the output to `target/size-head/esp32s31-boot-smoke`. Include the selected image's
 bundles, or reuse captured bundles with matching provenance. Then run:
 
 ```console

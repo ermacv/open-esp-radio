@@ -8,8 +8,10 @@ use oer_protocols_ieee80211_core_security_rsn::Ptk;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::security::Spp;
 
-const ANONCE: [u8; 32] = [7; 32];
-const SNONCE: [u8; 32] = [8; 32];
+const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+    oer_protocols_ieee80211_wire::eapol::Nonce::new([7; 32]);
+const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
+    oer_protocols_ieee80211_wire::eapol::Nonce::new([8; 32]);
 
 fn at(micros: u64) -> oer_portable_time::Instant {
     oer_portable_time::Instant::from_micros(micros)
@@ -27,8 +29,8 @@ fn station_ptk() -> Ptk {
     pmk.derive_ptk(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
         PtkContext {
-            authenticator_address: AP,
-            supplicant_address: PEER,
+            authenticator_address: Eui48::new(AP),
+            supplicant_address: Eui48::new(PEER),
             authenticator_nonce: ANONCE,
             supplicant_nonce: SNONCE,
         },
@@ -59,33 +61,36 @@ impl ReplayCheckingStation {
         assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage3);
         if self
             .rx_replay_counter
-            .is_some_and(|last| key.replay_counter() <= last)
+            .is_some_and(|last| key.replay_counter().get() <= last)
         {
             return None;
         }
-        assert!(key.verify_mic(&self.ptk, &mut SoftwareAes128).unwrap());
-        self.rx_replay_counter = Some(key.replay_counter());
+        assert!(key.check_mic(&self.ptk, &mut SoftwareAes128).is_ok());
+        self.rx_replay_counter = Some(key.replay_counter().get());
         let plaintext = software_key_unwrap(self.ptk.kek(), key.key_data()).unwrap();
         parse_gtk_key_data(
             plaintext.as_bytes(),
             &AP_WPA2_PERSONAL_RSN_ELEMENT,
             &[],
-            false,
+            None,
         )
         .unwrap();
         let group_receive_sequence =
             CcmpPacketNumber::from_receive_sequence(*key.key_receive_sequence()).unwrap();
         let message4 = RsnTxFrame::<512>::message4(
             oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-            AP,
-            key.replay_counter(),
+            Eui48::new(AP),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(key.replay_counter().get()),
         )
-        .unwrap()
         .authenticate(&self.ptk, &mut SoftwareAes128)
         .unwrap();
         Some(Message4 {
-            frame: OwnedEapolFrame::try_copy(RsnInterface::AccessPoint, PEER, message4.as_bytes())
-                .unwrap(),
+            frame: OwnedEapolFrame::try_copy(
+                RsnInterface::AccessPoint,
+                Eui48::new(PEER),
+                message4.as_bytes(),
+            )
+            .unwrap(),
             group_receive_sequence,
         })
     }
@@ -101,14 +106,18 @@ fn begin(
             PEER,
             association_security(&WPA2_RSN),
             ht_capabilities(),
-            ANONCE,
+            *ANONCE.octets(),
             9,
             at(1),
         )
         .unwrap();
     let (_message1, message1_context) = service.begin_wpa2_frame::<512>(PEER).unwrap().into_parts();
     service
-        .observe_wpa2_transmit(message1_context, true, at(10))
+        .observe_wpa2_transmit(
+            message1_context,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+            at(10),
+        )
         .unwrap();
 }
 
@@ -125,7 +134,11 @@ fn first_message3(
     };
     let (message3, message3_context) = message3.into_parts();
     assert_eq!(
-        service.observe_wpa2_transmit(message3_context, true, at(20)),
+        service.observe_wpa2_transmit(
+            message3_context,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+            at(20)
+        ),
         Ok(ApEapolTxCompletion::WindowArmed)
     );
     message3
@@ -145,7 +158,11 @@ fn retried_message3(
     let (retry, retry_context) = retry.into_parts();
     assert!(retry.retransmission());
     assert_eq!(
-        service.observe_wpa2_transmit(retry_context, true, at(200_000)),
+        service.observe_wpa2_transmit(
+            retry_context,
+            oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
+            at(200_000)
+        ),
         Ok(ApEapolTxCompletion::WindowRetained)
     );
     retry
@@ -162,11 +179,11 @@ fn station() -> ReplayCheckingStation {
 fn a_lost_message4_is_recovered_by_a_message3_under_a_larger_counter() {
     let mut storage = AccessPointPeerStorage::new();
     let mut service = service(&mut storage);
-    let gtk = gtk_numbers();
+    let mut gtk = gtk_numbers();
     begin(&mut service);
     // The BSS has sent group frames before this station joins.
     for _ in 0..5 {
-        gtk.number().unwrap();
+        gtk.allocate().unwrap();
     }
     let message3 = first_message3(&mut service, &gtk);
     let mut station = station();
@@ -183,8 +200,8 @@ fn a_lost_message4_is_recovered_by_a_message3_under_a_larger_counter() {
 
     // Message 4 is lost; group traffic continues meanwhile. The same
     // Message 3 again would be dropped by this station.
-    gtk.number().unwrap();
-    gtk.number().unwrap();
+    gtk.allocate().unwrap();
+    gtk.allocate().unwrap();
     assert!(station.on_message3(&message3).is_none());
     let retry = retried_message3(&mut service, &gtk);
     let Some(Message4 {
@@ -199,33 +216,45 @@ fn a_lost_message4_is_recovered_by_a_message3_under_a_larger_counter() {
     // A Message 4 under a counter never sent is refused.
     let unsent = RsnTxFrame::<512>::message4(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        message4.key_frame().unwrap().replay_counter() + 1,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(
+            message4.key_frame().unwrap().replay_counter().get() + 1,
+        ),
     )
-    .unwrap()
     .authenticate(&station.ptk, &mut SoftwareAes128)
     .unwrap();
-    let unsent =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, unsent.as_bytes())
-            .unwrap();
+    let unsent = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        unsent.as_bytes(),
+    )
+    .unwrap();
     assert!(matches!(
         service.on_eapol(PEER, unsent, &gtk).unwrap(),
         ApWpa2Progress::None
     ));
     assert!(!service.wpa2_authorized(PEER).unwrap());
 
-    let duplicate =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, message4.as_bytes())
-            .unwrap();
+    let duplicate = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        message4.as_bytes(),
+    )
+    .unwrap();
     assert!(matches!(
         service.on_eapol(PEER, message4, &gtk).unwrap(),
         ApWpa2Progress::AuthorizePeer
     ));
     assert_eq!(service.next_wpa2_retry_deadline(), None);
+    // Message 4 verified: the peer may be authorized before its port opens.
+    assert!(service.wpa2_authorized(PEER).unwrap());
     // A duplicate after completion neither authorizes nor installs again.
-    let again =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, duplicate.as_bytes())
-            .unwrap();
+    let again = OwnedEapolFrame::<512>::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        duplicate.as_bytes(),
+    )
+    .unwrap();
     assert!(matches!(
         service.on_eapol(PEER, duplicate, &gtk).unwrap(),
         ApWpa2Progress::None
@@ -236,6 +265,7 @@ fn a_lost_message4_is_recovered_by_a_message3_under_a_larger_counter() {
         ApWpa2Progress::None
     ));
     assert!(service.is_authorized(PEER));
+    assert!(service.wpa2_authorized(PEER).unwrap());
 }
 
 #[test]
@@ -302,7 +332,8 @@ fn a_retried_message4_under_the_new_ptk_is_readable_while_the_port_is_closed() {
     station.on_message3(&message3).unwrap();
     let retry = retried_message3(&mut service, &gtk);
     let message4 = station.on_message3(&retry).unwrap().frame;
-    let (mut mpdu, length) = protected_eapol(station.ptk.temporal_key(), message4.as_bytes());
+    let (mut mpdu, length) =
+        protected_eapol(station.ptk.temporal_key().as_bytes(), message4.as_bytes());
 
     // Before Message 4 the controlled port is closed: no data is admitted,
     // yet the key that opens the station's protected EAPOL is available.
@@ -311,13 +342,15 @@ fn a_retried_message4_under_the_new_ptk_is_readable_while_the_port_is_closed() {
         service.admit_downlink(PEER).err(),
         Some(ApServiceError::WrongPeerPhase)
     );
-    let temporal_key = Ccmp128Key::new(service.pending_ptk(PEER).unwrap().temporal_key());
+    let temporal_key = service.pending_ptk(PEER).unwrap().install_key();
     let body = CcmpAssociation::new(Spp::NotNegotiated)
         .open(&mut SoftwareAes128, &temporal_key, &mut mpdu[..length])
         .unwrap();
     let (llc, eapol) = body.split_at(8);
     assert_eq!(llc, [0xaa, 0xaa, 0x03, 0, 0, 0, 0x88, 0x8e]);
-    let eapol = OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, eapol).unwrap();
+    let eapol =
+        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, Eui48::new(PEER), eapol)
+            .unwrap();
     assert!(matches!(
         service.on_eapol(PEER, eapol, &gtk).unwrap(),
         ApWpa2Progress::AuthorizePeer
@@ -354,16 +387,16 @@ fn message3_names_only_the_installed_gtk_it_carries() {
 #[test]
 fn a_recreated_service_announces_the_continuing_numbering_of_the_same_gtk() {
     let mut storage = AccessPointPeerStorage::new();
-    let gtk = gtk_numbers();
+    let mut gtk = gtk_numbers();
     {
         let mut first = service(&mut storage);
         begin(&mut first);
-        gtk.number().unwrap();
+        gtk.allocate().unwrap();
         first_message3(&mut first, &gtk);
     }
     // The key stays installed while the service is created again.
-    gtk.number().unwrap();
-    gtk.number().unwrap();
+    gtk.allocate().unwrap();
+    gtk.allocate().unwrap();
     let mut second = service(&mut storage);
     begin(&mut second);
     let message3 = first_message3(&mut second, &gtk);
@@ -380,13 +413,17 @@ fn a_recreated_service_announces_the_continuing_numbering_of_the_same_gtk() {
 fn station_message4(replay: u64) -> OwnedEapolFrame<512> {
     let frame = RsnTxFrame::<512>::message4(
         oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-        AP,
-        replay,
+        Eui48::new(AP),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
     )
-    .unwrap()
     .authenticate(&station_ptk(), &mut SoftwareAes128)
     .unwrap();
-    OwnedEapolFrame::try_copy(RsnInterface::AccessPoint, PEER, frame.as_bytes()).unwrap()
+    OwnedEapolFrame::try_copy(
+        RsnInterface::AccessPoint,
+        Eui48::new(PEER),
+        frame.as_bytes(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -398,10 +435,12 @@ fn a_message3_retry_that_failed_to_build_is_not_awaited() {
     let first = first_message3(&mut service, &gtk)
         .key_frame()
         .unwrap()
-        .replay_counter();
+        .replay_counter()
+        .get();
     let deadline = service.next_wpa2_retry_deadline().unwrap();
+    // 128 octets hold Message 1 but not Message 3.
     assert_eq!(
-        service.take_due_wpa2_retry::<1, _>(deadline, &gtk).err(),
+        service.take_due_wpa2_retry::<128, _>(deadline, &gtk).err(),
         Some(ApWpa2Error::Frame(RsnFrameError::CapacityExceeded))
     );
     // Its counter is spent; a signed answer to it is not an awaited answer.
@@ -414,7 +453,7 @@ fn a_message3_retry_that_failed_to_build_is_not_awaited() {
     assert!(!service.wpa2_authorized(PEER).unwrap());
     // The next retry is built under a newer counter, and awaited.
     let retry = retried_message3(&mut service, &gtk);
-    assert_eq!(retry.key_frame().unwrap().replay_counter(), first + 2);
+    assert_eq!(retry.key_frame().unwrap().replay_counter().get(), first + 2);
     assert!(matches!(
         service
             .on_eapol(PEER, station_message4(first + 1), &gtk)
@@ -429,39 +468,39 @@ fn a_message3_retry_that_failed_to_build_is_not_awaited() {
     ));
 }
 
+/// An ended handshake holds no response window: its retry owner is
+/// disarmed, no alarm is held and nothing is due later.
 #[test]
-fn a_message1_retry_that_failed_to_build_is_not_awaited() {
+fn an_ended_handshake_holds_no_retry() {
     let mut storage = AccessPointPeerStorage::new();
     let mut service = service(&mut storage);
     let gtk = gtk_numbers();
     begin(&mut service);
-    let deadline = service.next_wpa2_retry_deadline().unwrap();
-    assert_eq!(
-        service.take_due_wpa2_retry::<1, _>(deadline, &gtk).err(),
-        Some(ApWpa2Error::Frame(RsnFrameError::CapacityExceeded))
-    );
-    // `signed_message2` answers counter 9, the built first Message 1; the
-    // failed retry took counter 10, which no answer may claim.
-    let unbuilt = {
-        let rsn = OwnedRsnIe::<64>::try_copy(&WPA2_RSN).unwrap();
-        let frame = RsnTxFrame::<512>::message2(
-            oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
-            AP,
-            10,
-            SNONCE,
-            &rsn,
-        )
-        .unwrap()
-        .authenticate(&station_ptk(), &mut SoftwareAes128)
-        .unwrap();
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::AccessPoint, PEER, frame.as_bytes()).unwrap()
-    };
+    assert!(service.next_wpa2_retry_deadline().is_some());
+    // The association named `WPA2_RSN`; Message 2 names other IEs.
     assert!(matches!(
-        service.on_eapol(PEER, unbuilt, &gtk).unwrap(),
-        ApWpa2Progress::None
+        service
+            .on_eapol(
+                PEER,
+                signed_message2(&SUPPLICANT_RSN, &[], ANONCE, SNONCE),
+                &gtk
+            )
+            .unwrap(),
+        ApWpa2Progress::DeauthenticatePeer
     ));
-    // The built first Message 1 is still awaited; Message 3 takes a counter
-    // above the spent one.
-    let message3 = first_message3(&mut service, &gtk);
-    assert_eq!(message3.key_frame().unwrap().replay_counter(), 11);
+    assert_eq!(service.next_wpa2_retry_deadline(), None);
+    assert_eq!(
+        service
+            .checked_peer(PEER)
+            .unwrap()
+            .wpa2_retry
+            .pending_message(),
+        None
+    );
+    assert!(matches!(
+        service
+            .take_due_wpa2_retry::<512, _>(at(60_000_000), &gtk)
+            .unwrap(),
+        ApWpa2RetryProgress::None
+    ));
 }

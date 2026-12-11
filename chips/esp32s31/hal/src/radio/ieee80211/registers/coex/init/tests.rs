@@ -29,7 +29,6 @@ fn cold_coex_publishes_every_priority_in_its_lane() {
     );
     assert_eq!(changes.len(), 4);
 
-    let mut memory = memory;
     let owners = memory.owners();
     let snapshot = owners.registers.mac_coex_priority_snapshot();
     assert_eq!(

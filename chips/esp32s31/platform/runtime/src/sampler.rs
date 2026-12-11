@@ -27,7 +27,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use oer_portable_memory::{AffineSpscReceiver, AffineSpscSender, CompactSpscCursor};
+use oer_portable_hand_over::{AffineSpscReceiver, AffineSpscSender, CompactSpscCursor};
 use oer_portable_trace::profile::{PcSample, ReturnSample};
 
 /// The schedule's program: the timer's operations a session needs.
@@ -287,10 +287,11 @@ mod chip {
         Timg1Timer1Parts, Timg1Timer1Program,
     };
     use oer_chips_family_platform_interrupt_table::{
-        Bound, Controller, Entry, EventAuthority, InterruptSources, Router,
+        Bound, Controller, Entry, EventAuthority, HandlerCell, InterruptSources, Router, Table,
     };
-    use oer_portable_memory::{AffineSpscQueue, CompactSpscCursor, HandlerCell};
-    use oer_portable_time::{Duration, Instant, Timer as _};
+    use oer_portable_clock::Timer as _;
+    use oer_portable_hand_over::{AffineSpscQueue, CompactSpscCursor};
+    use oer_portable_time::{Duration, Instant};
     use oer_portable_trace::Observer;
     use static_cell::StaticCell;
 
@@ -461,12 +462,15 @@ mod chip {
 
         /// Stop the timer, discard a stale event and bind the handler on
         /// `router`'s hart. `None` when the storage was initialized before.
-        pub fn init<const H: u8>(
+        pub fn init<const H: u8, Tb: Table>(
             &'static self,
             parts: T::Parts,
-            router: &mut Router<impl Controller, H>,
+            router: &mut Router<impl Controller, H, Tb>,
             token: I,
-        ) -> Option<Sampler<Timer<I, T>>> {
+        ) -> Option<Sampler<Timer<I, T>>>
+        where
+            I: Entry<Table = Tb>,
+        {
             let (program, interrupt) = T::quiet(parts);
             let cells = self.cells.try_init_with(|| Cells {
                 request: Queue::new(),
@@ -495,7 +499,7 @@ mod chip {
         /// The interrupt: the image's table entry calls it with its part.
         #[cfg_attr(
             not(oer_trace),
-            allow(unused_variables, reason = "only a trace build reports samples")
+            expect(unused_variables, reason = "only a trace build reports samples")
         )]
         pub fn interrupt(&self, part: &mut T::Interrupt) {
             // SOURCE: RISC-V CLIC specification 3f8ee744, "mcause" (`mpil`
@@ -576,5 +580,4 @@ mod chip {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests;

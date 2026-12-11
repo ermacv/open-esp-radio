@@ -1,0 +1,526 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
+//! The staged runtime's own trap entries and exit (`vectors.s`), with the
+//! entries and tables its build generates from each chip's facts, assembled
+//! by the pinned `rustc` as images assemble them: every entry passes the
+//! entry and exit checks, and each way of losing the interrupted state
+//! fails them. The program reaches rustc on its standard input; the
+//! product's sources it compiles (taken by `include_str!`), the generated
+//! files and the (mutated) `vectors.s` it includes are memfds of this
+//! process, which it names by `#[path]`, `include!` and `include_str!`.
+//! rustc writes only the linked program, into the process's build
+//! `trap-exits-<n>-<pid>` under `CARGO_TARGET_TMPDIR`.
+
+use std::io::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use toolchain::{Build, OnFailure};
+
+use oer_chips_family_facts::generate::{self, Vectors};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, WorkingMemory};
+use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_image_stack::{TrapEntry, exception_copies};
+
+mod toolchain;
+
+/// Run `body` over the facts of `elf`, read without a work budget.
+fn with_facts<R>(elf: &[u8], body: impl FnOnce(&ImageFacts<'_>) -> Result<R>) -> Result<R> {
+    let memory = WorkingMemory::new(1 << 32)?;
+    let facts = ImageFacts::new(elf, &[], &memory, &mut || Ok(()))?;
+    body(&facts)
+}
+
+/// `bytes` held in memory, and the path rustc opens them by:
+/// `/proc/<this process>/fd/<n>`. The descriptor closes on exec; it lives
+/// while the returned file does.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(bytes).unwrap();
+    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
+    (memory, path)
+}
+
+/// The runtime's hand-written trap assembly: the common entry and exit.
+const VECTORS: &str = include_str!("../../../../chips/family/platform/runtime/src/vectors.s");
+
+/// The vectors the runtime's build generates for chip `id`.
+fn chip(id: &str) -> Vectors {
+    let (facts, _) = generate::tracked(id).unwrap();
+    Vectors::of(&facts).unwrap()
+}
+
+/// The ESP32-S31's vectors.
+fn s31() -> Vectors {
+    chip("esp32s31")
+}
+
+/// A program that assembles `chip`'s generated vectors and `vectors`, with
+/// every line's handler and the exception handler defined.
+fn runtime(vectors: &str, chip: &Vectors) -> Vec<u8> {
+    runtime_built(vectors, chip, false)
+}
+
+/// [`runtime`] as a `cfg(oer_trace)` build assembles it when `trace`: each
+/// entry also records the interrupted `ra` in the hart's word.
+fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
+    let generated = held("generated.s", chip.assembly().as_bytes());
+    let markers = held("vector-markers.rs", chip.vector_markers().as_bytes());
+    let symbols = held("stack-symbols.rs", chip.stack_symbols().as_bytes());
+    let vectors = held("vectors.s", vectors.as_bytes());
+    // The product's modules, compiled in and held: `oer-portable-riscv`'s
+    // crate root names its three file modules by their memfds.
+    let clic = held(
+        "clic.rs",
+        include_str!("../../../../portable/riscv/src/clic.rs").as_bytes(),
+    );
+    let hart = held(
+        "hart.rs",
+        include_str!("../../../../portable/riscv/src/hart.rs").as_bytes(),
+    );
+    let instructions = held(
+        "instructions.rs",
+        include_str!("../../../../portable/riscv/src/instructions.rs").as_bytes(),
+    );
+    let mut architecture = include_str!("../../../../portable/riscv/src/lib.rs").to_owned();
+    for (module, held) in [
+        ("pub mod clic;\n", &clic),
+        ("mod hart;\n", &hart),
+        ("mod instructions;\n", &instructions),
+    ] {
+        assert_eq!(architecture.matches(module).count(), 1, "{module}");
+        architecture = architecture.replace(module, &format!("#[path = {:?}]\n{module}", held.1));
+    }
+    let riscv = held("riscv.rs", architecture.as_bytes());
+    let volatile = held(
+        "volatile.rs",
+        include_str!("../../../../portable/mmio/src/volatile.rs").as_bytes(),
+    );
+    let tcontrol = held(
+        "tcontrol.rs",
+        include_str!("../../../../chips/family/platform/runtime/src/stacks/tcontrol.rs").as_bytes(),
+    );
+    let (riscv, volatile, tcontrol) = (&riscv.1, &volatile.1, &tcontrol.1);
+    // Compile the runtime's frame declaration and assembly invocation verbatim:
+    // adding or changing an operand must affect this fixture as well. Only the
+    // includes change, to this test's generated files and mutations.
+    let trap = include_str!("../../../../chips/family/platform/runtime/src/trap.rs")
+        .split_once("\n/// Vectors of a hart's CLIC")
+        .unwrap()
+        .0;
+    let layout = include_str!("../../../../chips/family/platform/runtime/src/layout.rs")
+        .split_once("\n/// The linked image's sections and stacks")
+        .unwrap()
+        .0;
+    let (_, assembly) = include_str!("../../../../chips/family/platform/runtime/src/stacks.rs")
+        .split_once("core::arch::global_asm!(")
+        .unwrap();
+    let assembly = format!("core::arch::global_asm!({assembly}")
+        .replace(
+            "include_str!(concat!(env!(\"OUT_DIR\"), \"/vectors.s\"))",
+            &format!("include_str!({:?})", generated.1),
+        )
+        .replace(
+            "include_str!(\"vectors.s\")",
+            &format!("include_str!({:?})", vectors.1),
+        );
+    // The fixture builds without the image's cfg: a trace build selects the
+    // traced operands and template by hand, and gives them their word.
+    let (assembly, record) = if trace {
+        (
+            assembly
+                .replace("#[cfg(oer_trace)]", "#[cfg(all())]")
+                .replace("#[cfg(not(oer_trace))]", "#[cfg(any())]"),
+            "static INTERRUPTED_RA: [core::sync::atomic::AtomicU32; HARTS] = \
+             [const { core::sync::atomic::AtomicU32::new(0) }; HARTS];\n\
+             use core::sync::atomic::AtomicU32;",
+        )
+    } else {
+        (assembly, "")
+    };
+    let layout = layout
+        .replace(
+            "include!(concat!(env!(\"OUT_DIR\"), \"/stack-symbols.rs\"))",
+            &format!("include!({:?})", symbols.1),
+        )
+        .replace(
+            "include!(concat!(env!(\"OUT_DIR\"), \"/vector-markers.rs\"))",
+            &format!("include!({:?})", markers.1),
+        );
+    let tables = chip.vector_tables().expect("vector tables");
+    let harts = chip.harts;
+    let slots = chip.slots;
+    let source = format!(
+        r#"
+#![no_std]
+#![no_main]
+#![allow(dead_code, unused_imports, unused_macros)]
+
+extern crate self as oer_portable_riscv;
+extern crate self as oer_portable_mmio;
+#[allow(unused_attributes, reason = "oer-portable-riscv's crate root is a fixture module")]
+#[path = {riscv:?}]
+mod architecture;
+pub use architecture::*;
+// The layout's volatile read, from oer-portable-memory's own module.
+#[path = {volatile:?}]
+mod volatile;
+pub use volatile::read_volatile;
+#[path = {tcontrol:?}]
+mod tcontrol;
+mod trap {{
+    {trap}
+}}
+mod layout {{
+    {layout}
+}}
+mod stacks {{
+    use crate::{{clic, machine::status, tcontrol, trigger}};
+    const HARTS: usize = {harts};
+    const VECTOR_TABLE_WORDS: usize = {slots};
+    {record}
+    {tables}
+    {assembly}
+}}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handler() {{}}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oer_exception_handler() -> ! {{
+    loop {{}}
+}}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keep() {{}}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {{
+    loop {{}}
+}}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
+    loop {{}}
+}}
+"#
+    );
+    let mut link = vec![
+        "--undefined=_runtime_mtvt".to_owned(),
+        "--undefined=_start_trap".to_owned(),
+    ];
+    for (symbol, value) in [
+        ("task_stack_bottom", "0x48000000"),
+        ("task_stack_top", "0x48010000"),
+        ("irq_stack_top", "0x2f008000"),
+    ] {
+        link.push(format!(
+            "--defsym=__runtime_cpu{}_{symbol}={value}",
+            chip.boot_hart
+        ));
+    }
+    for hart in 0..chip.harts {
+        for line in 1..chip.lines {
+            link.push(format!("--defsym={}=handler", Vectors::handler(hart, line)));
+        }
+    }
+    let link: Vec<&str> = link.iter().map(String::as_str).collect();
+    // ORDERING: the counter only names builds apart; nothing else is read
+    // through it.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let build = Build::new(
+        &format!("trap-exits-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+        OnFailure::Remove,
+    );
+    std::fs::read(toolchain::program_elf(
+        &build.case("main"),
+        &source,
+        "s",
+        &link,
+    ))
+    .unwrap()
+}
+
+/// Check every vector of `elf` with the interrupt check and the exception
+/// entry with the entry check; the vectors by slot.
+fn checked(elf: &[u8]) -> Result<(Vec<Option<TrapEntry>>, TrapEntry)> {
+    with_facts(elf, |facts| {
+        let slots = oer_tools_image_stack::vector_table(facts, "_runtime_mtvt", &mut || Ok(()))?;
+        let vectors = slots
+            .into_iter()
+            .map(|slot| {
+                slot.map(|entry| {
+                    oer_tools_image_stack::interrupt_entry(facts, entry, &mut || Ok(()))
+                })
+                .transpose()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let exception = facts
+            .file()
+            .address("_start_trap")
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "no _start_trap"))?;
+        let exception = u32::try_from(exception)
+            .map_err(|_| Error::new(ErrorCode::Integrity, "_start_trap beyond RV32"))?;
+        let exception = oer_tools_image_stack::trap_entry(facts, exception, &mut || Ok(()))?;
+        Ok((vectors, exception))
+    })
+}
+
+fn address(elf: &[u8], name: &str) -> u32 {
+    u32::try_from(
+        oer_tools_analysis_elf::Elf::parse(elf)
+            .unwrap()
+            .address(name)
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn every_runtime_entry_returns_through_the_checked_exit() {
+    for id in ["esp32s31"] {
+        let chip = chip(id);
+        let elf = runtime(VECTORS, &chip);
+        let (vectors, exception) = checked(&elf).unwrap();
+        let handler = address(&elf, "handler");
+        let slots = chip.slots as usize;
+        assert_eq!(vectors.len(), slots * chip.harts as usize, "{id}");
+        for (slot, vector) in vectors.iter().enumerate() {
+            let line = u32::try_from(slot % slots).unwrap();
+            match vector {
+                Some(vector) => {
+                    assert!((1..chip.lines).contains(&line), "{id} slot {slot}");
+                    assert_eq!((vector.frame, vector.handler), (96, handler));
+                }
+                None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
+            }
+        }
+        for entry in generate::entry_symbols(&chip) {
+            address(&elf, &entry);
+        }
+        assert_eq!(exception.frame, 96);
+        assert_eq!(
+            exception_copies(&oer_tools_analysis_elf::Elf::parse(&elf).unwrap()).unwrap(),
+            3
+        );
+        assert_eq!(exception.handler, address(&elf, "oer_exception_handler"));
+    }
+}
+
+#[test]
+fn every_traced_entry_records_ra_and_returns_through_the_checked_exit() {
+    let chip = s31();
+    let elf = runtime_built(VECTORS, &chip, true);
+    let (vectors, _) = checked(&elf).unwrap();
+    let handler = address(&elf, "handler");
+    let entries = vectors.iter().flatten().collect::<Vec<_>>();
+    assert_eq!(
+        entries.len(),
+        (chip.harts * (chip.lines - 1)) as usize,
+        "every line but 0 of every hart"
+    );
+    for vector in entries {
+        assert_eq!((vector.frame, vector.handler), (96, handler));
+    }
+    // The traced entries reference the hart words; the plain ones do not.
+    let words = |elf: &[u8]| {
+        oer_tools_analysis_elf::Elf::parse(elf)
+            .unwrap()
+            .symbols()
+            .any(|symbol| symbol.demangled().contains("INTERRUPTED_RA"))
+    };
+    assert!(words(&elf));
+    assert!(!words(&runtime(VECTORS, &chip)));
+}
+
+#[test]
+fn a_traced_entry_that_stores_past_its_record_or_reads_it_fails() {
+    for (to, message) in [
+        // `t1` holds the record's address after `RECORD_RA`.
+        (
+            "    RECORD_RA \\hart\n    sw ra, 64(t1)\n",
+            "outside its frame",
+        ),
+        (
+            "    RECORD_RA \\hart\n    lw t1, 0(t1)\n",
+            "outside its frame",
+        ),
+    ] {
+        let vectors = broken("    RECORD_RA \\hart\n", to);
+        match checked(&runtime_built(&vectors, &s31(), true)) {
+            Ok(_) => panic!("the broken entry passes: {to}"),
+            Err(error) => assert!(error.message.contains(message), "{}", error.message),
+        }
+    }
+}
+
+/// The runtime's assembly with `from` replaced by `to` once, which must
+/// change it.
+fn broken(from: &str, to: &str) -> String {
+    assert!(VECTORS.contains(from), "{from}");
+    VECTORS.replacen(from, to, 1)
+}
+
+/// The first failure of the checks on `vectors`.
+fn failure(vectors: &str) -> String {
+    checked(&runtime(vectors, &s31()))
+        .map(drop)
+        .expect_err("the broken entry passes")
+        .message
+}
+
+#[test]
+fn an_exit_that_loses_mepc_or_mcause_or_reads_a_stale_slot_fails() {
+    let lost = broken("    lw t0, {frame_mepc}(sp)\n    csrw mepc, t0\n", "");
+    assert!(failure(&lost).contains("without the trap's mepc"));
+    let lost = broken("    lw t0, {frame_mcause}(sp)\n    csrw mcause, t0\n", "");
+    assert!(failure(&lost).contains("without the trap's mcause"));
+    // mepc from the interrupted sp's slot.
+    let stale = broken(
+        "    lw t0, {frame_mepc}(sp)\n    csrw mepc, t0\n",
+        "    lw t0, {frame_sp}(sp)\n    csrw mepc, t0\n",
+    );
+    assert!(failure(&stale).contains("without the trap's mepc"));
+    let lost = broken(
+        "    lw t0, {frame_mintthresh}(sp)\n    csrw {mintthresh}, t0\n",
+        "",
+    );
+    assert!(failure(&lost).contains("interrupt threshold"));
+}
+
+#[test]
+fn an_exit_that_unmasks_early_or_returns_unmasked_fails() {
+    // MIE cleared only after mepc and mcause are back.
+    let late = broken(
+        "    csrci mstatus, {mie}\n    lw t0, {frame_mcause}(sp)",
+        "    lw t0, {frame_mcause}(sp)",
+    );
+    assert!(failure(&late).contains("with interrupts enabled"));
+    let unmasked = broken(
+        "    addi sp, sp, {frame_bytes}\n    mret",
+        "    addi sp, sp, {frame_bytes}\n    csrsi mstatus, {mie}\n    mret",
+    );
+    assert!(failure(&unmasked).contains("enables interrupts again"));
+    let lost = broken("    lw t0, {frame_mstatus}(sp)\n    csrw mstatus, t0\n", "");
+    assert!(failure(&lost).contains("mstatus"));
+}
+
+#[test]
+fn an_exit_on_another_stack_or_without_a_register_fails() {
+    // The nested return leaves sp below the interrupted handler's.
+    let wrong = broken(
+        "    addi sp, sp, {frame_bytes}\n    mret",
+        "    addi sp, sp, ({frame_bytes} - 16)\n    mret",
+    );
+    assert!(failure(&wrong).contains("another stack"));
+    let lost = broken("    lw a5, {frame_a5}(sp)\n", "");
+    assert!(failure(&lost).contains("without restoring a register"));
+}
+
+#[test]
+fn an_entry_that_nests_before_saving_or_keeps_the_fpu_on_fails() {
+    let unsaved = broken("    csrr t1, mepc\n    sw t1, {frame_mepc}(sp)\n", "");
+    assert!(failure(&unsaved).contains("admits nesting before its frame holds"));
+    let fpu = broken("    li t1, {fs}\n    csrc mstatus, t1\n", "");
+    assert!(failure(&fpu).contains("with the FPU on"));
+}
+
+#[test]
+fn an_exit_that_lets_interrupts_in_after_masking_fails() {
+    // A window after the threshold's restore that clears MIE again before
+    // `mret`: a higher level taken in it overwrites the restored mepc and
+    // mcause.
+    let window = broken(
+        "    lw t0, {frame_outermost}(sp)\n",
+        "    csrsi mstatus, {mie}\n    nop\n    nop\n    nop\n    csrci mstatus, {mie}\n    lw t0, {frame_outermost}(sp)\n",
+    );
+    assert!(failure(&window).contains("enables interrupts again on its way out"));
+}
+
+#[test]
+fn an_exit_that_moves_sp_below_its_frame_fails() {
+    let deep = broken(
+        "_runtime_irq_exit:\n",
+        "_runtime_irq_exit:\n    addi sp, sp, -1024\n    sw zero, 0(sp)\n    addi sp, sp, 1024\n",
+    );
+    assert!(failure(&deep).contains("moves sp below its frame on its way out"));
+}
+
+#[test]
+fn an_entry_deeper_before_its_call_reports_its_deepest_frame() {
+    // The entry moves sp down and back before its call: the frame counts
+    // the deepest sp, not the one at the call.
+    let deep = broken(
+        "    csrsi mstatus, {mie}\n",
+        "    addi sp, sp, -64\n    sw zero, 0(sp)\n    addi sp, sp, 64\n    csrsi mstatus, {mie}\n",
+    );
+    let (vectors, _) = checked(&runtime(&deep, &s31())).unwrap();
+    assert_eq!(vectors[16].map(|vector| vector.frame), Some(160));
+}
+
+#[test]
+fn a_trap_that_touches_the_floating_point_state_or_another_csr_fails() {
+    // A dirty-FS task's ft0, before the entry turns the FPU off.
+    let ft0 = broken(
+        "    li t1, {fs}\n",
+        "    .option push\n    .option arch, +f\n    fmv.w.x ft0, zero\n    .option pop\n    li t1, {fs}\n",
+    );
+    assert!(failure(&ft0).contains("floating-point instruction"));
+    // `fcsr` after the exit restored mstatus.
+    let fcsr = broken(
+        "    lw t0, {frame_outermost}(sp)\n",
+        "    csrw 0x003, zero\n    lw t0, {frame_outermost}(sp)\n",
+    );
+    assert!(failure(&fcsr).contains("a CSR the trap check does not model"));
+    let mtvec = broken(
+        "    lw t0, {frame_outermost}(sp)\n",
+        "    csrw mtvec, zero\n    lw t0, {frame_outermost}(sp)\n",
+    );
+    assert!(failure(&mtvec).contains("a CSR the trap check does not model"));
+}
+
+#[test]
+fn a_trap_that_loses_tcontrol_or_changes_it_unsaved_fails() {
+    // Without the restore a nested return leaves MPTE as the nested trap
+    // set it.
+    let lost = broken(
+        "    lw t0, {frame_tcontrol}(sp)\n    csrw {tcontrol}, t0\n",
+        "",
+    );
+    assert!(failure(&lost).contains("without the trap's tcontrol"));
+    let unsaved = broken(
+        "    csrr t1, {tcontrol}\n    sw t1, {frame_tcontrol}(sp)\n",
+        "",
+    );
+    assert!(failure(&unsaved).contains("changes tcontrol before its frame holds it"));
+    // Restored before the exit masks.
+    let early = broken(
+        "    csrci mstatus, {mie}\n    lw t0, {frame_mcause}(sp)",
+        "    lw t0, {frame_tcontrol}(sp)\n    csrw {tcontrol}, t0\n    csrci mstatus, {mie}\n    lw t0, {frame_mcause}(sp)",
+    );
+    assert!(failure(&early).contains("tcontrol with interrupts enabled"));
+}
+
+#[test]
+fn malformed_exception_nesting_metadata_is_refused() {
+    for vectors in [
+        VECTORS.replace("_runtime_exception_frames", "_other_exception_frames"),
+        VECTORS.replace(
+            ".set _runtime_exception_frames, {exception_frames}",
+            ".set _runtime_exception_frames, _start_trap + ({exception_frames} * 0)",
+        ),
+        VECTORS.replace(
+            ".set _runtime_exception_frames, {exception_frames}",
+            ".set _runtime_exception_frames, ({exception_frames} * 0)",
+        ),
+    ] {
+        let elf = runtime(&vectors, &s31());
+        assert!(exception_copies(&oer_tools_analysis_elf::Elf::parse(&elf).unwrap()).is_err());
+    }
+}

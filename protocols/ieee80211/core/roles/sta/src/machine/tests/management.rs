@@ -2,6 +2,8 @@
 use super::*;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, frames::RsnTxFrame};
+use oer_protocols_ieee80211_wire::management::DialogToken;
+use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 
 #[test]
@@ -12,7 +14,7 @@ fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
         management
             .start_query(at(50), || {
                 calls.set(calls.get() + 1);
-                SNONCE
+                *SNONCE.octets()
             })
             .unwrap();
     };
@@ -94,15 +96,18 @@ fn associated<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
     beacon[55..].copy_from_slice(&rsn);
     let (world, ptk) = wpa2_associated_by::<2>(mint, &beacon);
     let plain = key_data(Some(&rsn), 0x99, 0x77);
-    let wrapped = oer_protocols_ieee80211_core_security_cipher::aes::software_aes128_key_wrap(
-        ptk.kek(),
-        &plain,
+    let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
+    let m3 = RsnTxFrame::<512>::message3(
+        Akm::Psk,
+        Eui48::new(LOCAL),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(2),
+        ANONCE,
+        [0; 8],
+        wrapped.as_bytes(),
     )
+    .unwrap()
+    .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let m3 = RsnTxFrame::<512>::message3(Akm::Psk, LOCAL, 2, ANONCE, [0; 8], wrapped.as_bytes())
-        .unwrap()
-        .authenticate(&ptk, &mut SoftwareAes128)
-        .unwrap();
     (world, ptk, eapol_frame(m3.as_bytes()))
 }
 
@@ -115,16 +120,17 @@ fn connected<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
 }
 
 fn rekey(ptk: &Ptk, counter: u64, gtk: u8, igtk: u8) -> Vec<u8> {
-    let wrapped = oer_protocols_ieee80211_core_security_cipher::aes::software_aes128_key_wrap(
-        ptk.kek(),
-        &key_data(None, gtk, igtk),
+    let wrapped = software_wrap(ptk.kek(), &key_data(None, gtk, igtk)).unwrap();
+    let message = RsnTxFrame::<512>::group_message1(
+        Akm::Psk,
+        Eui48::new(LOCAL),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
+        [0; 8],
+        wrapped.as_bytes(),
     )
+    .unwrap()
+    .authenticate(ptk, &mut SoftwareAes128)
     .unwrap();
-    let message =
-        RsnTxFrame::<512>::group_message1(Akm::Psk, LOCAL, counter, [0; 8], wrapped.as_bytes())
-            .unwrap()
-            .authenticate(ptk, &mut SoftwareAes128)
-            .unwrap();
     protected_received(eapol_frame(message.as_bytes()), counter)
 }
 
@@ -132,9 +138,7 @@ fn assert_released(world: &mut World<'_>) {
     assert!(matches!(world.station.state, State::Idle));
     assert!(world.link.is_none());
     assert!(world.station.keys.clear());
-    assert_eq!(world.station.tickets.len(), 2);
-    assert_eq!(world.station.buffers.len(), 2);
-    assert!(world.station.keys.group_permission.is_some());
+    assert!(matches!(world.station.keys.group, GroupOperation::Idle));
     assert!(world.submitted.is_empty() && world.pending_installs.is_empty());
 }
 
@@ -169,7 +173,7 @@ fn sa_query_deadline_overflow_disconnects_once_and_returns_every_key_and_credit(
             "no unschedulable SA Query is sent"
         );
         assert!(world.station.poll_deadline().is_none());
-        assert!(world.poll(late).is_none());
+        assert!(poll!(world, late).is_none());
     });
 }
 
@@ -198,7 +202,7 @@ fn only_authenticated_management_disconnects_end_the_negotiated_link() {
                     .filter(|seen| matches!(
                         seen,
                         Seen::Notify(StaNotice::Disconnected(StaDisconnectReason::Peer {
-                            reason_code: 7
+                            reason_code: oer_protocols_ieee80211_wire::status::ReasonCode::INVALID_CLASS3_FRAME
                         }))
                     ))
                     .count(),
@@ -215,12 +219,11 @@ fn a_refused_engine_drops_a_protected_disconnect_without_advancing_its_replay_st
             let (mut world, _, _) = connected(mint);
             let valid = wire(vector);
             let loads = world.station.config.callbacks.blocks.loads;
-            world.station.config.callbacks.blocks.refuse =
-                Some(oer_portable_crypto::block::BlockError::Timeout { observation: 1 });
+            world.station.config.callbacks.blocks.refuse = true;
             world.receive_verified(at(40), &valid);
             assert!(world.station.is_connected(), "a refused CCMP or BIP key");
             assert_eq!(world.station.config.callbacks.blocks.loads, loads + 1);
-            world.station.config.callbacks.blocks.refuse = None;
+            world.station.config.callbacks.blocks.refuse = false;
             world.receive(at(50), &valid);
             assert!(
                 !world.station.is_connected(),
@@ -259,7 +262,7 @@ fn query_requests_are_protected_and_replays_cannot_create_another_response() {
 
 #[test]
 fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once() {
-    use oer_portable_time::Clock;
+    use oer_portable_clock::Clock;
     use oer_protocols_ieee80211_wire::{
         block_ack::frame::{BlockAckAction, encode_addba_request, parse_block_ack_action},
         ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber},
@@ -269,7 +272,14 @@ fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once
         let (mut world, ptk, _) = connected(mint);
         let clock = oer_portable_time_virtual::VirtualClock::<8>::starting_at(at(40));
         world.frames.clear();
-        let body = encode_addba_request(17, 15, 16, 0, true, SequenceNumber::ZERO).unwrap();
+        let body = encode_addba_request(
+            DialogToken::new(17),
+            Tid::constant::<15>(),
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<16>(),
+            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+            oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport::Supported,
+            SequenceNumber::ZERO,
+        );
         let mut request = plain_disconnect(0xd0, 0);
         request.truncate(24);
         request.extend_from_slice(&body);
@@ -293,11 +303,7 @@ fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once
         oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation::new(
             oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
         )
-        .seal(
-            &mut SoftwareAes128,
-            &Ccmp128Key::new(ptk.temporal_key()),
-            &mut request,
-        )
+        .seal(&mut SoftwareAes128, ptk.temporal_key(), &mut request)
         .unwrap();
         let mut damaged = request.clone();
         *damaged.last_mut().unwrap() ^= 1;
@@ -310,11 +316,12 @@ fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once
         assert!(matches!(
             parse_block_ack_action(&response[32..]),
             Some(BlockAckAction::AddbaResponse {
-                dialog_token: 17,
-                status: 37,
-                tid: 15,
+                dialog_token,
+                status: oer_protocols_ieee80211_wire::status::StatusCode::REQUEST_DECLINED,
+                parameters,
                 ..
-            })
+            }) if dialog_token == DialogToken::new(17)
+                && parameters.tid() == Tid::constant::<15>()
         ));
         world.receive(clock.now(), &request);
         assert_eq!(
@@ -336,7 +343,7 @@ fn same_igtk_rekey_keeps_its_ipn_and_a_new_igtk_activates_at_the_terminal() {
             world.station.is_connected(),
             "same IGTK did not reset IPN 5"
         );
-        world.hold_key_installs = true;
+        world.switches.on(Switch::HoldKeyInstalls);
         world.receive_verified(at(43), &rekey(&ptk, 4, 0x44, 0x66));
         assert!(!world.pending_installs.is_empty());
         world.receive(at(44), &wire(GROUP_DEAUTH_NEW_KEY));
@@ -344,7 +351,7 @@ fn same_igtk_rekey_keeps_its_ipn_and_a_new_igtk_activates_at_the_terminal() {
             world.station.is_connected(),
             "new IGTK not active before terminal"
         );
-        world.hold_key_installs = false;
+        world.switches.off(Switch::HoldKeyInstalls);
         for input in world.pending_installs.drain(..).collect::<Vec<_>>() {
             world.input(at(45), input);
         }
@@ -405,24 +412,23 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
                 };
                 // A station that leaves on its own deadline asks for its link
                 // back in the same step, before it owes the frame.
-                let mut polled = world.poll(now);
+                let mut polled = poll!(world, now);
                 if let Some(StaAction::Link(action)) = polled {
                     world.link_action(action);
-                    polled = world.poll(now);
+                    polled = poll!(world, now);
                 }
-                // It goes under the key the link's holder kept, which the
-                // station asks back only after the frame ended.
-                let Some(StaAction::Transmit(transmit)) = polled else {
+                // It goes under the station's installed key, the engine's.
+                let Some(StaAction::TransmitProtected(transmit)) = polled else {
                     panic!("protected Deauthentication");
                 };
-                assert_eq!(transmit.number, crate::link::FrameNumber::Keyed);
-                world.transmitted(transmit, true);
+                assert_eq!(transmit.number, crate::link::FrameNumber::Open);
+                transmitted(record!(world), transmit, Sealing::Pairwise);
                 assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0x40]);
-                assert!(matches!(world.station.keys.pairwise, KeyCell::Lent(_)));
-                assert!(world.poll(now).is_none());
+                assert!(world.station.keys.keyed());
+                assert!(poll!(world, now).is_none());
                 match outcome {
                     Some(outcome) => world.outcomes.push_back((outcome, true)),
-                    None => world.unsend_next = true,
+                    None => world.switches.on(Switch::UnsendNext),
                 }
                 world.end_transmissions(now);
                 world.run(now);
@@ -441,52 +447,183 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
 }
 
 #[test]
-fn a_protected_deauthentication_after_the_links_return_draws_the_kept_keys_next_packet_number() {
+fn a_protected_deauthentication_after_the_links_return_draws_the_keys_next_packet_number() {
     installed(|mint| {
         let (mut world, _, _) = connected(mint);
         // Data drew the link key's packet numbers up to here.
         let data = world
             .link
-            .as_ref()
+            .as_mut()
             .unwrap()
-            .numbers()
-            .key()
+            .numbers_and_key()
+            .1
             .unwrap()
-            .packet_numbers()
             .allocate()
             .unwrap()
             .value();
-        world.hold_transmissions = true;
+        world.switches.on(Switch::HoldTransmissions);
         world.command(at(50), 8, StaCommand::Disconnect).unwrap();
         world.run(at(50));
-        // The link came back; its holder kept the key, and the station's
+        // The link came back, and the engine's key with it: the station's
         // protected Deauthentication drew the key's next packet number.
         assert!(world.link.is_none());
-        assert!(world.kept_key.is_some());
         assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0x40]);
         assert_eq!(world.packet_numbers.last(), Some(&(data + 1)));
-        assert!(matches!(world.station.keys.pairwise, KeyCell::Lent(_)));
-        // The frame ends; the station asks for the key before it removes
-        // it, and removes nothing while the holder keeps it.
-        world.hold_transmissions = false;
-        world.keep_key = true;
+        assert!(world.station.keys.keyed());
+        // Once the frame ends, the group keys go, then the pairwise key.
+        world.switches.off(Switch::HoldTransmissions);
         world.end_transmissions(at(51));
         world.run(at(51));
-        assert_eq!(world.link_actions.last(), Some(&LinkSeen::ReturnKey));
-        // Only the group keys went.
-        assert!(matches!(world.station.keys.pairwise, KeyCell::Recalled(_)));
-        let removals = |world: &World<'_>| {
-            world
-                .seen
-                .iter()
-                .filter(|seen| **seen == Seen::RemoveKey)
-                .count()
-        };
-        let groups = removals(&world);
-        let key = world.kept_key.take().unwrap();
-        world.station.key_returned(key);
-        world.run(at(52));
-        assert_eq!(removals(&world), groups + 1, "the pairwise key went");
+        assert!(!world.station.keys.keyed());
         assert_released(&mut world);
+    });
+}
+
+/// A sealed frame that names another receiver or another BSS is not the
+/// link's, though its key is.
+#[test]
+fn a_sealed_disconnect_is_the_link_s_only_by_every_address() {
+    use oer_protocols_ieee80211_wire::{
+        address::{Bssid, OwnAddress},
+        ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber},
+    };
+    const OTHER: [u8; 6] = [2, 0, 0, 0, 0, 0x77];
+    let individual = |octets| IndividualAddress::new(Eui48::new(octets)).unwrap();
+    let key = || Ccmp128Key::new(&[0x11; 16]);
+    let received = |other: Option<usize>, fragment: u8| {
+        let mut frame = plain_disconnect(0xc0, 7);
+        frame.truncate(24);
+        frame[1] = 0x40;
+        frame[22] = fragment;
+        if let Some(at) = other {
+            frame[at..at + 6].copy_from_slice(&OTHER);
+        }
+        frame.extend_from_slice(
+            &CcmpHeader::new(
+                CcmpPacketNumber::new(1).unwrap(),
+                CcmpKeyId::new(0).unwrap(),
+            )
+            .encode(),
+        );
+        frame.extend_from_slice(&7_u16.to_le_bytes());
+        frame.extend_from_slice(&[0; 8]);
+        oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation::new(
+            oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
+        )
+        .seal(&mut SoftwareAes128, &key(), &mut frame)
+        .unwrap();
+        ManagementProtection::new(key())
+            .receive(
+                &mut SoftwareAes128,
+                &frame,
+                OwnAddress::new(individual(LOCAL)),
+                Bssid::new(individual(BSSID)).unwrap(),
+            )
+            .is_some()
+    };
+    assert!(received(None, 0));
+    assert!(!received(None, 1), "a fragment");
+    for at in [4, 10, 16] {
+        assert!(!received(Some(at), 0), "address at {at}");
+    }
+}
+
+/// Send `StaCommand::BackgroundScan` and run until the station is away from
+/// its BSS's channel: the link holds its data for the absence.
+fn away(world: &mut World<'_>, now: Instant) -> Instant {
+    world.link_actions.clear();
+    world.command(now, 81, StaCommand::BackgroundScan).unwrap();
+    world.run(now);
+    let mut at = now;
+    while !world.link_actions.contains(&LinkSeen::Hold) {
+        at = world.advance();
+    }
+    assert!(!world.link_actions.contains(&LinkSeen::Release));
+    at
+}
+
+/// Run until the station is home again: the link releases its data.
+fn home(world: &mut World<'_>) -> Instant {
+    let mut at = world.advance();
+    while !world.link_actions.contains(&LinkSeen::Release) {
+        at = world.advance();
+    }
+    at
+}
+
+fn is_sa_query_request(frame: &[u8]) -> bool {
+    frame.get(..2) == Some(&[0xd0, 0x40][..]) && frame.get(32..34) == Some(&[8, 0][..])
+}
+
+/// An SA Query that starts while the station is away from its BSS's channel
+/// (IEEE 802.11-2020, 11.13: the request goes to the AP) waits for the
+/// station's return: nothing reaches the AP while the station listens
+/// elsewhere, and the request goes once it is home.
+#[test]
+fn an_sa_query_begun_away_waits_for_the_stations_return() {
+    installed(|mint| {
+        let (mut world, _, _) = connected(mint);
+        let now = away(&mut world, at(40));
+        let before = world.frames.len();
+        world.receive(now, &plain_disconnect(0xc0, 7));
+        assert!(world.station.is_connected());
+        assert!(
+            !world.frames[before..]
+                .iter()
+                .any(|frame| is_sa_query_request(frame)),
+            "no SA Query Request while away"
+        );
+        let back = home(&mut world);
+        world.run(back);
+        assert!(
+            world.frames[before..]
+                .iter()
+                .any(|frame| is_sa_query_request(frame)),
+            "the SA Query Request once home"
+        );
+        assert!(world.station.is_connected());
+    });
+}
+
+/// A repeated Message 3 that arrives while the station is away (IEEE
+/// 802.11-2020, 12.7.6.4: the Supplicant answers it with Message 4) gets its
+/// Message 4 once the station is home, not while it listens elsewhere.
+#[test]
+fn a_repeated_message_3_received_away_is_answered_once_home() {
+    installed(|mint| {
+        let (mut world, _, m3) = connected(mint);
+        let now = away(&mut world, at(40));
+        let before = world.eapol.len();
+        world.receive(now, &m3);
+        assert!(world.station.is_connected());
+        assert_eq!(world.eapol.len(), before, "no Message 4 while away");
+        let back = home(&mut world);
+        world.run(back);
+        assert_eq!(world.eapol.len(), before + 1, "one Message 4 once home");
+        assert!(world.station.is_connected());
+    });
+}
+
+/// A group key handshake's Message 1 that arrives while the station is away
+/// (IEEE 802.11-2020, 12.7.7.2: the Supplicant answers it with Message 2)
+/// gets its Message 2 once the station is home, not while it listens
+/// elsewhere.
+#[test]
+fn a_group_rekey_received_away_is_answered_once_home() {
+    installed(|mint| {
+        let (mut world, ptk, _) = connected(mint);
+        let now = away(&mut world, at(40));
+        let before = world.eapol.len();
+        world.receive_verified(now, &rekey(&ptk, 3, 0x55, 0x77));
+        assert!(world.station.is_connected());
+        assert_eq!(world.eapol.len(), before, "no group Message 2 while away");
+        let back = home(&mut world);
+        world.run(back);
+        assert_eq!(
+            world.eapol.len(),
+            before + 1,
+            "one group Message 2 once home"
+        );
+        assert!(world.station.is_connected());
     });
 }

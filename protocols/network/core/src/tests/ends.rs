@@ -2,6 +2,7 @@
 //! told end no right to its result, and running work offered in the order it
 //! was accepted.
 
+use oer_protocols_network_wire::address::Ipv4Address;
 use std::vec::Vec;
 
 use super::*;
@@ -10,24 +11,31 @@ use crate::{CommandId, Ends, WorkId};
 /// Four places a socket, to see an order among them.
 type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, BLOCKS, Port>;
 
-fn wide<B: 'static>(test: impl FnOnce(&mut Wide<B>)) {
-    let (pool, brand) = claimed::<B>();
-    let mut stack = NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
-    let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
-    stack.input(at(0), &request, &mut ());
-    let reply = stack.poll_demand(at(0)).unwrap();
-    stack
-        .transmit(at(0), reply.grant(), unproduced, &())
-        .unwrap();
-    stack.port_mut().sent.clear();
-    test(&mut stack);
+fn wide(test: impl for<'n> FnOnce(&mut Wide<LocalNetwork<'n>>)) {
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let mut stack =
+            NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
+        stack.input(at(0), &request, &mut ());
+        let reply = stack.poll_demand(at(0)).unwrap();
+        stack
+            .transmit(at(0), reply.grant(), unproduced, &())
+            .unwrap();
+        stack.port_mut().sent.clear();
+        test(&mut stack);
+    });
 }
 
 fn told<B, P: FramePort, const S: usize, const C: usize>(
     stack: &mut NetworkOwner<'static, B, SIZE, S, C, 2, 2, BLOCKS, P>,
     ends: &Ends<B>,
 ) -> Vec<WorkId> {
-    core::iter::from_fn(|| stack.next_end(ends, &())).collect()
+    // One more than the ends there can be, so that a core that tells one for
+    // ever fails the test and does not fill the memory.
+    core::iter::from_fn(|| stack.next_end(ends, &()))
+        .take(S * C + 1)
+        .collect()
 }
 
 fn send_wide<B: core::fmt::Debug>(
@@ -48,14 +56,18 @@ fn transmit_next<B>(stack: &mut Wide<B>) {
 
 #[test]
 fn each_end_is_told_once_in_the_order_it_came() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
         let first = send_wide(stack, &socket, b"one");
         let second = send_wide(stack, &socket, b"two");
         let third = send_wide(stack, &socket, b"three");
         assert!(told(stack, &ends).is_empty(), "running work is not told");
+        // Three commands at once take the first three places.
+        assert_eq!(
+            [first.work(), second.work(), third.work()].map(|work| work.place()),
+            [0, 1, 2]
+        );
         transmit_next(stack);
         assert_eq!(told(stack, &ends), [first.work()]);
         transmit_next(stack);
@@ -72,8 +84,7 @@ fn each_end_is_told_once_in_the_order_it_came() {
 
 #[test]
 fn an_end_met_again_is_not_told_again() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
         let command = send_wide(stack, &socket, b"evicted");
@@ -98,8 +109,7 @@ fn an_end_met_again_is_not_told_again() {
 
 #[test]
 fn a_result_read_before_its_end_is_told_is_never_told() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
         let read = send_wide(stack, &socket, b"read");
@@ -121,8 +131,7 @@ fn a_result_read_before_its_end_is_told_is_never_told() {
 
 #[test]
 fn a_told_end_names_its_generation_and_an_old_right_finds_nothing() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
         let old = send_wide(stack, &socket, b"old");
@@ -147,12 +156,15 @@ fn the_ends_of_a_closed_socket_tell_nothing_of_the_next_in_its_place() {
         let first = stack.open(5000, best_effort()).unwrap();
         let old = first.ends();
         let close = stack.close(first).unwrap();
-        assert_eq!(core::iter::from_fn(|| stack.next_end(&old, &())).count(), 1);
+        assert_eq!(
+            finite(core::iter::from_fn(|| stack.next_end(&old, &()))).count(),
+            1
+        );
         assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
         let second = stack.open(5001, best_effort()).unwrap();
         let block = stack.pool().take().unwrap();
         let broadcast = Remote {
-            address: [192, 0, 2, 255],
+            address: Ipv4Address::new([192, 0, 2, 255]),
             port: 7,
         };
         let command = stack.send(at(0), &second, broadcast, block).unwrap();
@@ -167,8 +179,7 @@ fn the_ends_of_a_closed_socket_tell_nothing_of_the_next_in_its_place() {
 
 #[test]
 fn running_work_is_offered_in_the_order_it_was_accepted() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let first = send_wide(stack, &socket, b"first");
         let second = send_wide(stack, &socket, b"second");
@@ -177,8 +188,7 @@ fn running_work_is_offered_in_the_order_it_was_accepted() {
         // The third takes the first's place, and goes after the second.
         let third = send_wide(stack, &socket, b"third");
         assert_eq!(third.work().place(), 0);
-        let order: Vec<_> = stack
-            .demands(at(1), &())
+        let order: Vec<_> = finite(stack.demands(at(1), &()))
             .map(|demand| demand.ready().length)
             .collect();
         assert_eq!(order, [14 + 20 + 8 + 6, 14 + 20 + 8 + 5]);
@@ -193,8 +203,7 @@ fn running_work_is_offered_in_the_order_it_was_accepted() {
 
 #[test]
 fn a_close_tells_every_running_end_before_its_own() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let ends = socket.ends();
         let commands: Vec<_> = (0..4_u8).map(|n| send_wide(stack, &socket, &[n])).collect();
@@ -211,11 +220,10 @@ fn a_close_tells_every_running_end_before_its_own() {
 
 #[test]
 fn acceptance_order_is_no_send_order_a_ready_datagram_goes_before_one_waiting_for_arp() {
-    brand!(Net);
-    wide::<Net>(|stack| {
+    wide(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         let unknown = Remote {
-            address: [192, 0, 2, 9],
+            address: Ipv4Address::new([192, 0, 2, 9]),
             port: 7,
         };
         let block = filled(stack.pool(), b"waits");
@@ -223,8 +231,7 @@ fn acceptance_order_is_no_send_order_a_ready_datagram_goes_before_one_waiting_fo
         let ready = send_wide(stack, &socket, b"ready");
         // The ARP request for the unknown neighbor, then the ready datagram:
         // the earlier one is not ready, so it is not offered.
-        let order: Vec<_> = stack
-            .demands(at(1), &())
+        let order: Vec<_> = finite(stack.demands(at(1), &()))
             .map(|demand| demand.ready().class)
             .collect();
         assert_eq!(order, [Class::Control, Class::Data]);
@@ -235,5 +242,18 @@ fn acceptance_order_is_no_send_order_a_ready_datagram_goes_before_one_waiting_fo
             stack.take_result(waiting),
             CommandState::Running(_)
         ));
+    });
+}
+
+/// A close's result read before its end was told frees its place: no end of
+/// it is told after.
+#[test]
+fn a_close_read_before_its_end_is_told_is_told_no_more() {
+    wide(|stack| {
+        let socket = stack.open(5000, best_effort()).unwrap();
+        let ends = socket.ends();
+        let close = stack.close(socket).unwrap();
+        assert_eq!(finished(stack.take_result(close)), Outcome::SocketClosed);
+        assert!(told(stack, &ends).is_empty());
     });
 }

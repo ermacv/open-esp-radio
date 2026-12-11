@@ -1,5 +1,4 @@
 //! S31 byte-transport binding over the family driver and the admitted HAL owner.
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_hal::radio::phy::i2c::{self as hal_phy_i2c, Address};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,7 +15,6 @@ pub enum PhyI2cError {
 ///
 /// The caller must keep borrowing the same shared-PHY register owner until
 /// [`try_finish_read`] succeeds.
-#[cfg(target_arch = "riscv32")]
 pub fn try_start_read(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     address: Address,
@@ -40,7 +38,6 @@ pub fn try_start_read(
 ///
 /// `address` must name the in-flight command started by [`try_start_read`]
 /// under the same borrowed radio ownership.
-#[cfg(target_arch = "riscv32")]
 pub fn try_finish_read(
     registers: &impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     address: Address,
@@ -63,7 +60,6 @@ pub fn try_finish_read(
 ///
 /// The caller must keep borrowing the same shared-PHY register owner until
 /// [`try_finish_write`] succeeds.
-#[cfg(target_arch = "riscv32")]
 pub fn try_start_write(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     address: Address,
@@ -87,7 +83,6 @@ pub fn try_start_write(
 ///
 /// `address` must name the in-flight command started by [`try_start_write`]
 /// under the same borrowed radio ownership.
-#[cfg(target_arch = "riscv32")]
 pub fn try_finish_write(
     registers: &impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     address: Address,

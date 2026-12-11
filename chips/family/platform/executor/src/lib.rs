@@ -1,12 +1,47 @@
+#![cfg_attr(
+    any(feature = "chip", test),
+    expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the pump, the entry and the images"
+    )
+)]
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the pump, the entry and the images"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::let_underscore_must_use,
+        reason = "test code: a cast or a dropped result in a test loses no product's value"
+    )
+)]
 #![no_std]
 #![cfg_attr(test, feature(type_alias_impl_trait))]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![cfg_attr(not(test), deny(clippy::panic, clippy::expect_used))]
-#![deny(
-    clippy::unwrap_used,
-    clippy::unreachable,
-    clippy::todo,
-    clippy::unimplemented
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        clippy::else_if_without_else,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "the pump, the entry and the images"
+)]
+#![cfg_attr(
+    all(target_arch = "riscv32", feature = "chip"),
+    expect(
+        clippy::indexing_slicing,
+        reason = "the pump, the entry and the images"
+    )
 )]
 
 //! Scheduler-free static task executor and time driver for Espressif
@@ -29,7 +64,7 @@
 //!   radio executor (P2). Signal declarations and request bindings check
 //!   their direction against the entries' levels and harts when the image compiles.
 //! - `Doorbell<B, SWI, HandlerEntry, Executor, ExecutorEntry>` is a software interrupt at the radio interrupts' level
-//!   (P3, `FROM_CPU` line 3) that an executor below them rings to have a request
+//!   (the `radio` level, `FROM_CPU` line 3) that an executor below them rings to have a request
 //!   applied there; its handler starts with `DoorbellAcknowledger::acknowledge`. Its line
 //!   is a source of the radio handler's part: the ringing half takes the
 //!   router's `Bound` proof of that part (`Doorbell::new`).
@@ -75,11 +110,11 @@ mod executor;
 #[cfg(any(feature = "chip", test))]
 mod fault;
 #[cfg(any(feature = "chip", test))]
+mod static_ref;
+#[cfg(any(feature = "chip", test))]
 pub use fault::{Failure, Fault};
 #[cfg(feature = "chip")]
 mod hart_binding;
-#[cfg(feature = "installations")]
-pub mod installations;
 #[cfg(any(feature = "chip", test))]
 pub mod peer;
 #[cfg(any(feature = "chip", test))]
@@ -94,6 +129,22 @@ pub mod systimer;
 pub use software_line::SoftwareInterrupt;
 #[cfg(any(feature = "chip", test))]
 pub mod task;
+
+#[cfg(test)]
+extern crate std;
+
+#[cfg(any(feature = "chip", test))]
+pub mod level;
+#[cfg(any(feature = "chip", test))]
+pub use level::{
+    Ended, LevelAlarm, LevelLine, LevelNotify, LevelRaise, LevelTimer, OwnLevel, Resting,
+};
+
+#[cfg(any(feature = "chip", test))]
+#[doc(hidden)]
+pub mod __level {
+    pub use oer_chips_family_platform_interrupt_table::{Here, TaskHost};
+}
 #[cfg(feature = "chip")]
 mod time_driver;
 #[cfg(any(feature = "chip", test))]

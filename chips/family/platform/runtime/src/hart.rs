@@ -25,6 +25,20 @@ impl<const H: u8> Hart<H> {
     pub const fn id(&self) -> u8 {
         H
     }
+
+    /// The proof that the code runs on hart `H`, for the tasks the hart
+    /// starts: the identity the hand-off minted is the proof.
+    #[expect(
+        unsafe_code,
+        reason = "the hand-off's identity of the hart is the promise `assume` asks"
+    )]
+    pub fn on_hart(&self) -> oer_portable_riscv::OnHart<H> {
+        // SAFETY: a `Hart<H>` is made only by the runtime's hand-off on hart
+        // `H` (the boot entry's `PreAdmission`, a secondary hart's
+        // `SecondaryHandoff`), and it is neither `Send` nor `Sync`, so the
+        // code that borrows it runs on hart `H`.
+        unsafe { oer_portable_riscv::OnHart::assume() }
+    }
 }
 
 /// The hart's unique authority to install its inactive interrupt stack.
@@ -58,7 +72,11 @@ impl<const H: u8> PreAdmission<H> {
     /// Called only while wrapping the boot entry's handoff proof or minting a
     /// secondary hart's `SecondaryHandoff`.
     pub(crate) const fn new() -> Self {
-        const { assert!((H as usize) < oer_chips_family_platform_port::HARTS) };
+        const {
+            if (H as usize) >= oer_chips_family_platform_port::HARTS {
+                panic!("a hart's number is below the chip's hart count");
+            }
+        };
         Self {
             hart: Hart {
                 _local: PhantomData,
