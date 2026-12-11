@@ -37,6 +37,7 @@
 #include "esp_private/phy.h"
 #include "esp_netif.h"
 #include "esp_private/esp_wifi_he_private.h"
+#include "esp_cpu.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_wifi_he.h"
@@ -1144,6 +1145,89 @@ static void command_cal(void)
     reply_ok("CAL");
 }
 
+/* The tracking pass's record the library keeps of its last pass, as
+ * ESP-IDF's `components/esp_phy/src/phy_common.c` declares it: the
+ * temperatures each child ran at and the children that ran. */
+typedef struct {
+    int16_t temp_curr;
+    int16_t temp_rfpll;
+    int16_t temp_wifi_power;
+    int16_t temp_bt_power;
+    int16_t temp_rxcal;
+    int16_t temp_txcal;
+    uint16_t flag;
+} track_result_t;
+
+extern void phy_param_track_tot(bool en_wifi, bool en_ble_154);
+extern const track_result_t *phy_debug_get_track_result(void);
+extern uint8_t phy_param[];
+
+/* The record's children (`phy_common.c`'s `RFPLL` to `TXCAL`). */
+#define TRACK_RFPLL BIT(0)
+#define TRACK_WIFI_POWER BIT(1)
+#define TRACK_RXCAL BIT(3)
+#define TRACK_TXCAL BIT(4)
+
+/* The calibration tracking's debug policy (SOURCE: libphy
+ * `phy_cal_param_track`, Blobray `function-records`, pin
+ * `esp32s31/libphy`, +0x1c..+0x30): the threshold both branches compare
+ * the temperature's distance from their references with is 30, or the
+ * byte at `phy_param+0x1b1` when bit 1 of `phy_param+0x1b0` is set. */
+#define TRACK_DEBUG 0x1b0
+#define TRACK_DEBUG_THRESHOLD BIT(1)
+#define TRACK_THRESHOLD 0x1b1
+
+/* `TRACK forced|light`: after `START`, one tracking pass of the vendor's,
+ * Wi-Fi's, under the PHY's lock as the library's own timer runs it
+ * (`phy_track_pll_timer_callback`): `forced` at the debug policy's
+ * threshold 0, so that the common and the transmit branches are due;
+ * `light` at the vendor's 30. The policy's bit is cleared after the pass
+ * either way, its value at boot. Prints `@TRACK kind=<kind> cycles=<n>
+ * micros=<n> rfpll=<0/1> power=<0/1> common=<0/1> transmit=<0/1>
+ * temperature=<n>`: the pass's CPU cycles and microseconds, and the
+ * children the library's record names. */
+static void command_track(char **argv, int argc)
+{
+    bool forced;
+    if (argc == 2 && strcmp(argv[1], "forced") == 0) {
+        forced = true;
+    } else if (argc == 2 && strcmp(argv[1], "light") == 0) {
+        forced = false;
+    } else {
+        reply_error("TRACK", "usage");
+        return;
+    }
+    if (!s_started) {
+        reply_error("TRACK", "not-started");
+        return;
+    }
+    _lock_t lock = phy_get_lock();
+    _lock_acquire(&lock);
+    if (forced) {
+        phy_param[TRACK_THRESHOLD] = 0;
+        phy_param[TRACK_DEBUG] |= TRACK_DEBUG_THRESHOLD;
+    }
+    const int64_t began = esp_timer_get_time();
+    const esp_cpu_cycle_count_t first = esp_cpu_get_cycle_count();
+    phy_param_track_tot(true, false);
+    const esp_cpu_cycle_count_t last = esp_cpu_get_cycle_count();
+    const int64_t ended = esp_timer_get_time();
+    phy_param[TRACK_DEBUG] &= (uint8_t)~TRACK_DEBUG_THRESHOLD;
+    const track_result_t *result = phy_debug_get_track_result();
+    const track_result_t taken = result != NULL ? *result : (track_result_t){0};
+    _lock_release(&lock);
+    if (result == NULL) {
+        reply_error("TRACK", "no-record");
+        return;
+    }
+    printf("@TRACK kind=%s cycles=%" PRIu32 " micros=%" PRId64 " rfpll=%d power=%d common=%d "
+           "transmit=%d temperature=%d\n",
+           forced ? "forced" : "light", (uint32_t)(last - first), ended - began,
+           (taken.flag & TRACK_RFPLL) != 0, (taken.flag & TRACK_WIFI_POWER) != 0,
+           (taken.flag & TRACK_RXCAL) != 0, (taken.flag & TRACK_TXCAL) != 0, taken.temp_curr);
+    reply_ok("TRACK");
+}
+
 static void dispatch(char *line)
 {
     char *argv[7];
@@ -1166,6 +1250,8 @@ static void dispatch(char *line)
         command_start(argv, argc);
     } else if (strcmp(argv[0], "CAL") == 0 && argc == 1) {
         command_cal();
+    } else if (strcmp(argv[0], "TRACK") == 0) {
+        command_track(argv, argc);
     } else if (strcmp(argv[0], "DUMP") == 0 && argc == 1) {
         command_dump();
     } else if (strcmp(argv[0], "SYNC") == 0 && argc == 1) {
