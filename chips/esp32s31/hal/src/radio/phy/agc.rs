@@ -79,12 +79,14 @@ pub fn configure_antenna(registers: &mut impl SharedPhyAccess) {
     ops::configure_antenna(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }
 
-/// Apply the enabling branch of complete rev0 ROM `phy_rfrx_sat_rst`.
+/// Apply the enabling branch of complete rev0 ROM `phy_rfrx_sat_rst`, its
+/// branch for a nonzero argument.
 pub fn enable_rf_rx_saturation(registers: &mut impl SharedPhyAccess) {
     ops::enable_rf_rx_saturation(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }
 
-/// Apply the disabling branch of complete rev0 ROM `phy_rfrx_sat_rst`.
+/// Apply the disabling branch of complete rev0 ROM `phy_rfrx_sat_rst`, its
+/// branch for the argument 0.
 pub fn disable_rf_rx_saturation(registers: &mut impl SharedPhyAccess) {
     ops::disable_rf_rx_saturation(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }

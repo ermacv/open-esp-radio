@@ -321,7 +321,10 @@ where
     .map_err(|fault| Stop::Failure(Failure::RxIq(fault)))?;
     state.apply_rx_iq_outcome(coefficient);
     crate::hardware::configure_phy_rx_table(registers, RX_TABLE_INIT);
-    oer_chips_esp32s31_hal::radio::phy::agc::enable_rf_rx_saturation(registers);
+    // SOURCE: libphy `phy_bb_init` +0x10a, `phy_rfrx_sat_rst(0)` (Blobray
+    // `call-arguments`, pin `esp32s31/libphy`): the ROM's branch for 0,
+    // the disabling one, before the saturation check.
+    oer_chips_esp32s31_hal::radio::phy::agc::disable_rf_rx_saturation(registers);
     let saturation = crate::rx::saturation::rx_saturation::<D, _>(
         completer.timer,
         registers,
@@ -335,7 +338,9 @@ where
     crate::rx::gain::rx_gain::<D, _, _>(completer.timer, registers, parameters, tables, record)
         .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))?;
     state.commit_rx_gain_tables();
-    oer_chips_esp32s31_hal::radio::phy::agc::disable_rf_rx_saturation(registers);
+    // SOURCE: libphy `phy_bb_init` +0x12c, `phy_rfrx_sat_rst(1)`: the
+    // enabling branch, after the RX gain table.
+    oer_chips_esp32s31_hal::radio::phy::agc::enable_rf_rx_saturation(registers);
     // REDUNDANT: `phy_reg_init` again: the RX table's init ran it already
     // (`hardware::configure_phy_rx_table`), with the same constants but its
     // two indices (0x4f/0x4f there, the generated tables' 71/75 here), and
