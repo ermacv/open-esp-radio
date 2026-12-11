@@ -1,7 +1,7 @@
 //! Size comparison: `CLAUDE.md`, "Sizes"; growth is reported, never a stop.
 use super::{Provenance, Summary};
 use crate::Result;
-use oer_tools_image_checks::sizes::{Measurements, Section};
+use oer_tools_image_checks::sizes::{Measurements, Memory, Section};
 use oer_tools_os_durable::{FileSystem, Kind};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -169,13 +169,13 @@ fn composition(baselines: &[Summary], head: &Summary) -> Result<Comparison> {
                 }
                 if let Some(previous) = total.sections.get_mut(name) {
                     if (
-                        previous.memory.as_str(),
+                        previous.memory,
                         previous.class,
                         previous.nobits,
                         previous.executable,
                         previous.writable,
                     ) != (
-                        section.memory.as_str(),
+                        section.memory,
                         section.class,
                         section.nobits,
                         section.executable,
@@ -211,7 +211,7 @@ fn composition(baselines: &[Summary], head: &Summary) -> Result<Comparison> {
                 total.frames.entry(name.clone()).or_default().extend(frames);
             }
             for (memory, values) in &measurements.totals {
-                let entry = total.totals.entry(memory.clone()).or_default();
+                let entry = total.totals.entry(*memory).or_default();
                 entry.code = entry
                     .code
                     .checked_add(values.code)
@@ -253,14 +253,14 @@ fn composition_row(output: &mut String, name: &str, measurements: &Measurements)
             .map(|value| u128::from(select(value)))
             .sum()
     };
-    let ram = |memory: &str| measurements.totals.get(memory).map_or(0, |v| v.ram);
+    let ram = |memory: Memory| measurements.totals.get(&memory).map_or(0, |v| v.ram);
     let _ = writeln!(
         output,
         "| {name} | {} | {} | {} | {} | {} | {} | {} |",
         totals(|v| v.code),
         totals(|v| v.read_only),
-        ram("sram"),
-        ram("psram"),
+        ram(Memory::Sram),
+        ram(Memory::Psram),
         measurements
             .allocated_stacks
             .values()
