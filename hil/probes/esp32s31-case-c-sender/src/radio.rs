@@ -65,10 +65,11 @@ pub(crate) type CooperativeTimer<'t> = oer_chips_esp32s31_radio_phy::executor::w
 >;
 
 /// The session's waits and polls of readiness by kind: those since it was
-/// last read, and the last registration's, kept for its request.
+/// last read, counted in place ([`crate::book::Book`]), and the last
+/// registration's, kept for its request.
 #[derive(Default)]
 pub(crate) struct WaitBook {
-    running: core::cell::Cell<service::Waits>,
+    running: crate::book::Book,
     registration: core::cell::Cell<service::Waits>,
 }
 
@@ -93,42 +94,38 @@ impl WaitBook {
 impl WaitTally for WaitBook {
     const COUNTS: bool = true;
     fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
-        let mut waits = self.running.get();
-        let wait = match kind {
-            Waited::SettleSpun => &mut waits.settle_spun,
-            Waited::SettleTimed => &mut waits.settle_timed,
-            Waited::Completion => &mut waits.completion,
-            Waited::BusBusy => &mut waits.bus_busy,
-            Waited::Yield => &mut waits.yields,
+        use crate::book::WaitKind;
+        let kind = match kind {
+            Waited::SettleSpun => WaitKind::SettleSpun,
+            Waited::SettleTimed => WaitKind::SettleTimed,
+            Waited::Completion => WaitKind::Completion,
+            Waited::BusBusy => WaitKind::BusBusy,
+            Waited::Yield => WaitKind::Yield,
         };
-        wait.count = wait.count.saturating_add(1);
-        wait.asked_micros = wait.asked_micros.saturating_add(saturated(asked_micros));
-        wait.taken_micros = wait.taken_micros.saturating_add(saturated(taken_micros));
-        self.running.set(waits);
+        self.running
+            .waited(kind, saturated(asked_micros), saturated(taken_micros));
     }
     fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64) {
-        let mut waits = self.running.get();
-        let polls = &mut waits.polls;
-        let poll = match kind {
-            Polled::DcIqReadiness => &mut polls.dc_iq_readiness,
-            Polled::ToneSarReady => &mut polls.tone_sar_ready,
-            Polled::PwdetReady => &mut polls.pwdet_ready,
-            Polled::TxDcReady => &mut polls.tx_dc_ready,
-            Polled::FrequencyReady => &mut polls.frequency_ready,
-            Polled::RfpllLock => &mut polls.rfpll_lock,
-            Polled::BusCommand => &mut polls.bus_command,
-            Polled::PbusForceTest => &mut polls.pbus_force_test,
-            Polled::SdmStable => &mut polls.sdm_stable,
-            Polled::ChargePumpLock => &mut polls.charge_pump_lock,
+        use crate::book::PollKind;
+        let kind = match kind {
+            Polled::DcIqReadiness => PollKind::DcIqReadiness,
+            Polled::ToneSarReady => PollKind::ToneSarReady,
+            Polled::PwdetReady => PollKind::PwdetReady,
+            Polled::TxDcReady => PollKind::TxDcReady,
+            Polled::FrequencyReady => PollKind::FrequencyReady,
+            Polled::RfpllLock => PollKind::RfpllLock,
+            Polled::BusCommand => PollKind::BusCommand,
+            Polled::PbusForceTest => PollKind::PbusForceTest,
+            Polled::SdmStable => PollKind::SdmStable,
+            Polled::ChargePumpLock => PollKind::ChargePumpLock,
         };
-        let taken = saturated(taken_micros);
-        poll.count = poll.count.saturating_add(1);
-        poll.reads = poll.reads.saturating_add(reads);
-        poll.ready = poll.ready.saturating_add(u32::from(ready));
-        poll.taken_micros = poll.taken_micros.saturating_add(taken);
-        poll.most_reads = poll.most_reads.max(reads);
-        poll.longest_micros = poll.longest_micros.max(taken);
-        self.running.set(waits);
+        let seen = if ready {
+            crate::book::Seen::Ready
+        } else {
+            crate::book::Seen::NotReady
+        };
+        self.running
+            .polled(kind, reads, seen, saturated(taken_micros));
     }
 }
 
