@@ -1,7 +1,6 @@
-//! The registration's entry: the library's `register_chipv7_phy` run over
-//! the ROM, on the journal over the PHY's models, given ESP-IDF's default
-//! `init_data` and a zeroed `cal_data`. No side of ours: its result is how
-//! the run ended.
+//! The registration: the library's `register_chipv7_phy` run over the ROM,
+//! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
+//! `register_state`, each on a journal of its own over the same models.
 
 use oer_chips_esp32s31_hal::radio::phy::{
     devices::{
@@ -11,16 +10,27 @@ use oer_chips_esp32s31_hal::radio::phy::{
     i2c::{Address, analog_i2c},
     registers::journal::{HostIdle, RadioMemories},
 };
+use oer_chips_esp32s31_hal::{
+    radio::phy::registers::journal::with_hardware, system::owner::PhyInitializationAccess,
+};
+use oer_chips_esp32s31_radio_phy::{
+    NoopPhyTargetObserver, PhyConfig, PhyRegisterFailed, PhyState, RomShortDelay, register_state,
+};
+use oer_portable_mmio::HostTooSmall;
 use oer_tools_analysis_journal_run::{
     image::{Image, LoadError},
-    planes::Mark,
+    planes::{self, Mark, Viewed},
     run,
 };
 use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
-use oer_tools_test_journal::{AsWritten, Entry, JournalLog, Region};
+use oer_tools_test_journal::{AsWritten, JournalLog, Region};
+
+use crate::ours::{Counting, to_end};
 
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
+/// Ours, by its path.
+pub const PROCEDURE: &str = "oer_chips_esp32s31_radio_phy::register_state";
 
 /// The names the library calls that neither it nor the ROM defines, each
 /// at an address no segment holds.
@@ -180,82 +190,81 @@ pub fn owner(address: u32) -> Owner {
         .map_or(Owner::Nothing, |&(name, _)| Owner::Outside(name))
 }
 
-/// How the registration's run ended. It has no second side: no verdict
-/// of a comparison.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Ending {
-    /// It stopped: at a read nothing defines, or an instruction outside
-    /// the set, or its budget. The report names which.
-    Stopped,
-    /// It returned, every callee-saved register as given.
-    Returned,
-    /// It returned with callee-saved registers changed.
-    Clobbered,
-    /// The machine could not be made.
-    Unmade,
+/// Our side's end: what its procedure returned or its failure, each as
+/// the report prints it, or none where it did not end within its polls.
+pub type OursEnded = Option<Result<String, String>>;
+
+/// What the two sides left: of a second entry, what it made after the
+/// registration.
+pub struct Compared {
+    /// Our side's end; none where the journal could not hold the blocks.
+    pub ours: Result<OursEnded, HostTooSmall>,
+    pub ours_view: Vec<Viewed>,
+    pub vendor: run::Run,
+    pub vendor_view: Vec<Viewed>,
 }
 
-impl Ending {
-    /// Its exit code: 0 returned, 1 returned with callee-saved registers
-    /// changed, 2 stopped or not run.
-    pub const fn code(self) -> u8 {
-        match self {
-            Self::Returned => 0,
-            Self::Clobbered => 1,
-            Self::Stopped | Self::Unmade => 2,
-        }
+/// The polls a future of ours is given to end: every wait of ours ends at
+/// once on the journal, and nothing yields.
+pub const POLLS: u32 = 1_000;
+
+/// The journal of one side: the models, the PHY's blocks and the eFuse
+/// block.
+pub fn journal() -> (JournalLog<Devices, Mark>, RadioMemories) {
+    let mut log = JournalLog::marked(devices());
+    let memories = RadioMemories::new(&mut log, 0);
+    let _efuse = log.block(EFUSE, 0);
+    (log, memories)
+}
+
+/// Our registration, `register_state`, over `hardware`, `state` made
+/// fresh, its waits on `counter`.
+pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers>(
+    counter: &Counting<'_, A>,
+    hardware: &mut R,
+    state: &mut PhyState,
+) -> Result<(), PhyRegisterFailed> {
+    register_state::<(), _, RomShortDelay, _>(
+        counter,
+        &mut (),
+        hardware,
+        state,
+        NoopPhyTargetObserver,
+    )
+    .await
+    .map(|_registered| ())
+}
+
+/// The vendor's calls taken: the hold, and the answered names.
+pub const fn calls(hold: Option<u32>) -> run::Calls<'static> {
+    run::Calls {
+        hold,
+        answered: &ANSWERED,
     }
 }
 
-/// What the run made: how it ended and its accesses on the journal.
-pub struct Ran {
-    pub run: run::Run,
-    /// The journal's accesses, each of a model.
-    pub accesses: usize,
-    /// The microseconds of each `ets_delay_us` it called.
-    pub delays: Vec<u32>,
-    /// The samples of its waits: loads that repeated one that changed
-    /// nothing.
-    pub samples: usize,
-}
-
-/// Run `register_chipv7_phy` at `entry` of `image`, each call to `hold`
-/// taken as `ets_delay_us`.
-pub fn run(image: &Image, entry: u32, hold: Option<u32>) -> Ran {
-    let mut log = JournalLog::marked(devices());
-    let _placed: RadioMemories = RadioMemories::new(&mut log, 0);
-    let _efuse = log.block(EFUSE, 0);
-    let run = run::run(
-        image,
-        entry,
-        &ARGUMENTS,
-        run::Calls {
-            hold,
-            answered: &ANSWERED,
-        },
-        &log,
-    );
-    let entries = log.entries();
-    let accesses = entries
-        .iter()
-        .filter(|entry| matches!(entry, Entry::Access(_)))
-        .count();
-    let delays = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Mark(Mark::Hold(micros)) => Some(*micros),
-            _ => None,
+/// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
+/// each call to `hold` taken as `ets_delay_us`.
+pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
+    let (ours_log, memories) = journal();
+    let ours = {
+        let counter = Counting::new(&ours_log);
+        let mut state = PhyState::new(PhyConfig::production());
+        with_hardware(&ours_log, memories, |hardware| {
+            to_end(ours(&counter, hardware, &mut state), POLLS).map(|ended| {
+                ended
+                    .map(|()| "registered".to_owned())
+                    .map_err(|failed| format!("{failed:?}"))
+            })
         })
-        .collect();
-    let samples = entries
-        .iter()
-        .filter(|entry| matches!(entry, Entry::Mark(Mark::Repeat)))
-        .count();
-    Ran {
-        run,
-        accesses,
-        delays,
-        samples,
+    };
+    let (vendor_log, _memories) = journal();
+    let vendor = run::run(image, entry, &ARGUMENTS, calls(hold), &vendor_log);
+    Compared {
+        ours,
+        ours_view: planes::view(&ours_log.entries()),
+        vendor,
+        vendor_view: planes::view(&vendor_log.entries()),
     }
 }
 

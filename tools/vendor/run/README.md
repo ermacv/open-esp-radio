@@ -77,7 +77,27 @@ of the time plane where they differ.
 | Comparison | Vendor | Ours | Models |
 | --- | --- | --- | --- |
 | `pbus-clear` | `phy_pbus_clear_reg`, complete rev0 ROM | `oer_chips_esp32s31_radio_phy::pbus_clear` | `PhyDevices`, both basebands, PBUS idle at its first read and 5 µs after each command |
-| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | none: the run to its return | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero |
+| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero |
+| `close` | `phy_close_rf`, after the registration | `execute_rf_close_with_hal`, after `register_state` | as `registration` |
+| `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth | as `registration` |
+| `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, the registered state's policy | as `registration` |
+| `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
+| `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration` | as `registration` |
+
+A second entry (`close` and the rows after it) runs in the machine the
+registration left (`journal-run`'s `run_after`): the same memory, the same
+journal, its models keeping what the registration wrote. Ours runs our
+registration and then our procedure on one journal and one `PhyState`.
+Each side's view holds what it made after its registration. The vendor's
+arguments are its own callers' (the source at each, `after.rs`): a
+constant, the address of a data object of the image plus an offset, or a
+byte of one as the registration left it. Our grant protect is a port that
+keeps its edges. In the pinned `libphy.a`, `phy_acquire_grant_protect`
+and `phy_release_grant_protect` are weak stubs (`phy_track.o`); the
+global ones, which write the coexistence block, are `libcoexist.a`'s
+(`coexist_api.o`). The run links only `libphy.a` over the ROM, so the
+stubs run: a whole vendor image writes the coexistence block there, the
+run does not.
 
 `registration` gives `init_data` (ESP-IDF's default table), a zeroed
 `cal_data` and `cal_mode` `PHY_RF_CAL_FULL`. Three of its waits have no
@@ -94,18 +114,12 @@ reads once ready:
 a per-chip value: the run reads zero, a block never programmed, and
 compares nothing that follows from it.
 
-Its report names how the run ended (its return, or the function it
-stopped in, the address it read and what that address is: a table's
-offset, a name outside the library and the ROM, or nothing the run was
-given), the accesses it made on the models, its delays and its waits'
-samples. It has no second side and no verdict: its result is how the
-run ended, with its own exit code.
-
-| Exit | `registration` |
-| --- | --- |
-| 0 | it returned, every callee-saved register as given |
-| 1 | it returned with callee-saved registers changed |
-| 2 | it stopped before its return, or could not be run |
+Its report, and each second entry's, names both ends (what ours returned
+or its failure; the vendor's return, or the function it stopped in, the
+address it read and what that address is: a table's offset, a name
+outside the library and the ROM, or nothing the run was given), each
+side's counts (accesses, places of time, waits' samples) and both planes.
+Its exit code is a comparison's.
 
 A comparison opens its own procedure in the PHY crate (`pub`, re-exported at
 the crate's root), whose argument `&mut impl SharedPhyContext` only the

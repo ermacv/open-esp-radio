@@ -67,7 +67,7 @@ pub(super) fn observe_temperature_with_hal<
     }
 }
 
-pub(super) fn execute_rf_close_with_hal<
+pub fn execute_rf_close_with_hal<
     D: PhyShortDelay,
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(

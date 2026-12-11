@@ -21,6 +21,7 @@
     )
 )]
 
+mod after;
 mod init_data;
 mod ours;
 mod pbus_clear;
@@ -83,6 +84,47 @@ enum Comparison {
     /// the ROM) run to its return, given ESP-IDF's default `init_data` and
     /// a zeroed `cal_data`.
     Registration,
+    /// The library's `phy_close_rf` run from the memory the registration
+    /// left, against our `execute_rf_close_with_hal` after our
+    /// registration.
+    Close,
+    /// The library's `phy_chip_set_chan` from the registration's memory,
+    /// against our `channel` after our registration.
+    Channel,
+    /// The library's `phy_param_track_tot` from the registration's memory,
+    /// against our `pass` after our registration.
+    Pass,
+    /// The library's `phy_txdc_cal_init` from the registration's memory,
+    /// against our `tx_dc` after our registration.
+    TxDc,
+    /// The library's `phy_rfpll_cap_track_new` from the registration's
+    /// memory, against our `track_rfpll` after our registration.
+    TrackRfpll,
+    /// The library's `phy_tx_i2c_track`, against our `track_wifi_i2c`.
+    TrackWifiI2c,
+    /// The library's `phy_wifi_track_tx_power_new`, against our
+    /// `track_tx_power`.
+    TrackTxPower,
+    /// The library's `phy_cal_param_track`, against our
+    /// `track_calibration`.
+    TrackCalibration,
+}
+
+impl Comparison {
+    /// The family a second entry compares; none for the first entries.
+    const fn family(&self) -> Option<after::Family> {
+        match self {
+            Self::PbusClear | Self::Registration => None,
+            Self::Close => Some(after::Family::Close),
+            Self::Channel => Some(after::Family::Channel),
+            Self::Pass => Some(after::Family::Pass),
+            Self::TxDc => Some(after::Family::TxDc),
+            Self::TrackRfpll => Some(after::Family::TrackRfpll),
+            Self::TrackWifiI2c => Some(after::Family::TrackWifiI2c),
+            Self::TrackTxPower => Some(after::Family::TrackTxPower),
+            Self::TrackCalibration => Some(after::Family::TrackCalibration),
+        }
+    }
 }
 
 /// A pinned file: its path in the store and its line in the report.
@@ -122,6 +164,14 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
         match cli.comparison {
             Comparison::PbusClear => "pbus-clear",
             Comparison::Registration => "registration",
+            Comparison::Close => "close",
+            Comparison::Channel => "channel",
+            Comparison::Pass => "pass",
+            Comparison::TxDc => "tx-dc",
+            Comparison::TrackRfpll => "track-rfpll",
+            Comparison::TrackWifiI2c => "track-wifi-i2c",
+            Comparison::TrackTxPower => "track-tx-power",
+            Comparison::TrackCalibration => "track-calibration",
         },
     ));
     match cli.comparison {
@@ -150,7 +200,15 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             out.push_str(&format!("verdict {verdict:?}\n"));
             Ok((out, report::code(verdict)))
         }
-        Comparison::Registration => {
+        Comparison::Registration
+        | Comparison::Close
+        | Comparison::Channel
+        | Comparison::Pass
+        | Comparison::TxDc
+        | Comparison::TrackRfpll
+        | Comparison::TrackWifiI2c
+        | Comparison::TrackTxPower
+        | Comparison::TrackCalibration => {
             let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
             out.push_str(&library_pin);
             let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
@@ -192,11 +250,29 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                 registration::CAL_DATA,
                 registration::PHY_RF_CAL_FULL
             ));
-            let ran = registration::run(&image, entry, image.function(HOLD));
-            let ending = report::registration(&mut out, &ran, &|pc| {
-                image.function_at(pc).map(|function| function.name.as_str())
-            });
-            Ok((out, ending.code()))
+            let names = |pc| image.function_at(pc).map(|function| function.name.as_str());
+            let compared = match cli.comparison.family() {
+                None => {
+                    out.push_str(&format!("  ours   {}\n", registration::PROCEDURE));
+                    registration::compare(&image, entry, image.function(HOLD))
+                }
+                Some(family) => {
+                    let then = image
+                        .function(family.function())
+                        .ok_or_else(|| format!("the image has no `{}`", family.function()))?;
+                    out.push_str(&format!(
+                        "  then   {} @ {then:#010x}, arguments {:?}\n  ours   {} then {}\n",
+                        family.function(),
+                        family.arguments(),
+                        registration::PROCEDURE,
+                        family.procedure()
+                    ));
+                    after::compare(&image, entry, then, family, image.function(HOLD))
+                }
+            };
+            let verdict = report::registration(&mut out, &compared, &names);
+            out.push_str(&format!("verdict {verdict:?}\n"));
+            Ok((out, report::code(verdict)))
         }
     }
 }

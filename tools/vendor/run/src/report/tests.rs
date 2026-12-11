@@ -117,25 +117,30 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
     assert!(out.contains("not run"), "{out}");
 }
 
-/// A registration's run that ended as `ended`, its last access made at
-/// CODE, with two delays.
-fn ran(ended: run::Ended) -> registration::Ran {
-    registration::Ran {
-        run: run::Run {
+/// A registration whose sides ran `ours` and `vendor`, ours ending as
+/// `ours_ended` and the vendor's as `ended`.
+fn registration_of(
+    ours_ended: Result<registration::OursEnded, HostTooSmall>,
+    ours: &[Entry<Mark>],
+    vendor: &[Entry<Mark>],
+    ended: run::Ended,
+) -> registration::Compared {
+    registration::Compared {
+        ours: ours_ended,
+        ours_view: view(ours),
+        vendor: run::Run {
             ended,
             labels: vec![(0, CODE)],
         },
-        accesses: 3,
-        delays: vec![2, 5],
-        samples: 1,
+        vendor_view: view(vendor),
     }
 }
 
-/// The registration's report of `ended` and how it ended.
-fn registered(ended: run::Ended) -> (String, Ending) {
+/// The registration's report of `compared` and its verdict.
+fn registered(compared: &registration::Compared) -> (String, Verdict) {
     let mut out = String::new();
-    let ending = registration(&mut out, &ran(ended), &one_function);
-    (out, ending)
+    let verdict = registration(&mut out, compared, &one_function);
+    (out, verdict)
 }
 
 const fn stopped(stop: Stop) -> run::Ended {
@@ -154,41 +159,77 @@ const fn unmapped(address: u32) -> run::Ended {
 }
 
 #[test]
-fn each_ending_of_the_registration_is_its_own_and_printed_as_it_ended() {
-    let (out, ending) = registered(returned());
-    assert_eq!(ending, Ending::Returned);
-    assert_eq!(ending.code(), 0);
-    assert_eq!(
-        out,
-        "  models 3 accesses on the journal, the last made in vendor_fn; 2 delays, 7 µs in all; 1 samples of a wait\n  ends   returned in 10 steps, sp and s0-s11 as given\n"
+fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
+    let both = [write(1), Entry::Mark(Mark::Hold(2))];
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &both,
+        &both,
+        returned(),
+    ));
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(
+        out.starts_with(
+            "  ends     ours   returned registered\n\
+             \x20          vendor returned in 10 steps, sp and s0-s11 as given\n\
+             \x20 counts   ours   1 accesses, 1 places of time, 0 samples\n\
+             \x20          vendor 1 accesses, 1 places of time, 0 samples\n"
+        ),
+        "{out}"
     );
-    let (out, ending) = registered(run::Ended::Clobbered {
-        steps: 10,
-        registers: vec![run::Clobbered {
-            register: oer_tools_analysis_riscv_execute::Reg::constant::<8>(),
-            given: 0x5eed_0008,
-            returned: None,
-        }],
-    });
-    assert_eq!((ending, ending.code()), (Ending::Clobbered, 1));
-    assert!(out.contains("  ends   returned in 10 steps with callee-saved registers changed: "));
-    let (out, ending) = registered(stopped(Stop::Budget));
-    assert_eq!((ending, ending.code()), (Ending::Stopped, 2));
-    assert!(out.ends_with("  ends   stopped at 0x40000100 in vendor_fn after 7 steps: Budget\n"));
-    assert!(!out.contains("reads"));
-    let (out, ending) = registered(run::Ended::Unmade);
-    assert_eq!((ending, ending.code()), (Ending::Unmade, 2));
-    assert!(out.ends_with("  ends   not run: the sentinel lies in a segment\n"));
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &both,
+        &[write(2), Entry::Mark(Mark::Hold(2))],
+        returned(),
+    ));
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+}
+
+#[test]
+fn a_side_that_did_not_end_stops_the_registration_s_verdict() {
+    let both = [write(1)];
+    for (ours, text) in [
+        (Ok(None), "did not end within 1000 polls"),
+        (
+            Err(HostTooSmall {
+                required: 2,
+                available: 1,
+            }),
+            "not run: HostTooSmall",
+        ),
+    ] {
+        let (out, verdict) = registered(&registration_of(ours, &both, &both, returned()));
+        assert_eq!(verdict, Verdict::Stopped, "{out}");
+        assert!(out.contains(text), "{out}");
+    }
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &both,
+        &both,
+        stopped(Stop::Budget),
+    ));
+    assert_eq!(verdict, Verdict::Stopped, "{out}");
+    assert!(
+        out.contains("vendor stopped at 0x40000100 in vendor_fn after 7 steps: Budget\n"),
+        "{out}"
+    );
 }
 
 #[test]
 fn a_stop_s_address_is_printed_as_what_owns_it() {
     let reads = |ended: run::Ended| {
-        let (out, ending) = registered(ended);
-        assert_eq!(ending, Ending::Stopped);
-        out.lines()
-            .find_map(|line| line.strip_prefix("  reads  "))
-            .map(str::to_owned)
+        let (out, verdict) = registered(&registration_of(
+            Ok(Some(Ok("registered".to_owned()))),
+            &[],
+            &[],
+            ended,
+        ));
+        assert_eq!(verdict, Verdict::Stopped);
+        out.lines().find_map(|line| {
+            line.split_once("; it read ")
+                .map(|(_, read)| read.to_owned())
+        })
     };
     assert_eq!(
         reads(unmapped(registration::INIT_DATA + 4)).as_deref(),

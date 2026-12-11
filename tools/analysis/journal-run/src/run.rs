@@ -18,7 +18,8 @@
 
 use oer_portable_mmio::hook::Hook;
 use oer_tools_analysis_riscv_execute::{
-    Bus, C, Called, End, Loaded, M, Machine, Reg, Registers, Repeat, Runs, Stop, Stored, Width,
+    Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Stop, Stored,
+    Width,
 };
 use oer_tools_test_journal::{Answers, JournalLog};
 
@@ -210,12 +211,61 @@ pub fn run<A: Answers>(
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
 ) -> Run {
+    run_on(image, image.memory.clone(), (entry, arguments), calls, log).0
+}
+
+/// The second of two entries run in one machine.
+pub struct Second {
+    pub run: Run,
+    /// The journal's entries the first made: the second's begin after them.
+    pub begins: usize,
+}
+
+/// Run `first` of `image` (its address and its arguments), then, once it
+/// returned, `second` from the memory it left, on the one `log`, whose
+/// models keep what the first wrote: the second's address, and its
+/// arguments as `arguments` reads them from that memory (an argument it
+/// cannot read is left unset). Each entry starts with the stack's top and
+/// the callee-saved registers as [`run`] gives them. No second run where
+/// the first did not return.
+pub fn run_after<A: Answers>(
+    image: &Image,
+    first: (u32, &[(Reg, u32)]),
+    (second, arguments): (u32, impl FnOnce(&Memory) -> Vec<(Reg, u32)>),
+    calls: Calls<'_>,
+    log: &JournalLog<A, Mark>,
+) -> (Run, Option<Second>) {
+    let (ran, memory) = run_on(image, image.memory.clone(), first, calls, log);
+    let Ended::Returned { .. } = ran.ended else {
+        return (ran, None);
+    };
+    let begins = log.entries().len();
+    let arguments = arguments(&memory);
+    let (then, _) = run_on(image, memory, (second, &arguments), calls, log);
+    (ran, Some(Second { run: then, begins }))
+}
+
+/// Run `entry` (its address and its arguments) over `memory`, `image`'s
+/// stack's top its `sp`, and give the memory the run left.
+fn run_on<A: Answers>(
+    image: &Image,
+    memory: Memory,
+    (entry, arguments): (u32, &[(Reg, u32)]),
+    calls: Calls<'_>,
+    log: &JournalLog<A, Mark>,
+) -> (Run, Memory) {
     let mut bus = JournalBus::new(log, calls);
-    let Ok(mut machine) = Machine::new(image.memory.clone(), entry, SENTINEL, RUNS) else {
-        return Run {
-            ended: Ended::Unmade,
-            labels: bus.labels,
-        };
+    let mut machine = match Machine::new(memory, entry, SENTINEL, RUNS) {
+        Ok(machine) => machine,
+        Err(_) => {
+            return (
+                Run {
+                    ended: Ended::Unmade,
+                    labels: bus.labels,
+                },
+                image.memory.clone(),
+            );
+        }
     };
     for register in SAVED {
         let value = if register == Reg::SP {
@@ -257,8 +307,11 @@ pub fn run<A: Answers>(
         }
         End::Stopped { pc, stop, steps } => Ended::Stopped { pc, stop, steps },
     };
-    Run {
-        ended,
-        labels: bus.labels,
-    }
+    (
+        Run {
+            ended,
+            labels: bus.labels,
+        },
+        machine.memory().clone(),
+    )
 }

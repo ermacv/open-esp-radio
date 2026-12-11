@@ -62,7 +62,7 @@ pub(crate) const PASS_LONGEST_STRETCH: oer_portable_time::Duration =
 ///
 /// The first child's failure, its site in the record; the children after
 /// it do not run.
-pub(crate) fn pass<D, T, R, G, O>(
+pub fn pass<D, T, R, G, O>(
     timer: &T,
     registers: &mut R,
     grant: &mut G,

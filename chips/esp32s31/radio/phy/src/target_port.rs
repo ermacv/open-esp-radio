@@ -15,8 +15,8 @@ use core::marker::PhantomData;
 mod baseband;
 pub mod calibration;
 pub(crate) mod channel;
-mod pass;
-mod tracking;
+pub(crate) mod pass;
+pub(crate) mod tracking;
 
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyRegisterRunError,
@@ -50,10 +50,11 @@ pub use owner::{
     switch_channel, track, wake,
 };
 mod domain;
-pub use domain::PhyRegisterFailed;
+pub use domain::{PhyRegisterFailed, Registration, register_state};
 
 mod radio_lifecycle;
 pub(crate) use radio_lifecycle::PhyRfCloseTemperatureFailure;
+pub use radio_lifecycle::execute_rf_close_with_hal;
 #[cfg(test)]
 mod journal_tests;
 
