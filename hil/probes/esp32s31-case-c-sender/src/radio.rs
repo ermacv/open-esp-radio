@@ -92,8 +92,8 @@ impl WaitBook {
 }
 
 impl WaitTally for WaitBook {
-    // TRIAL (tasks/648): the product's configuration, no tally.
-    const COUNTS: bool = false;
+    // TRIAL (tasks/648): counting as the build asks (`OER_TRIAL_COUNTS`).
+    const COUNTS: bool = option_env!("OER_TRIAL_COUNTS").is_some();
     fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
         use crate::book::WaitKind;
         let kind = match kind {
