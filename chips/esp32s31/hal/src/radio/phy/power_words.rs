@@ -58,13 +58,75 @@ pub struct ModemWords {
 /// SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, ESP_IDF_4D59230D_S31_MODEM_PLL_GATE.
 pub struct ModemBusOpen<'a>(PhantomData<&'a ()>);
 
+/// The Wi-Fi baseband's own gates open, as MODEM_SYSCON reads them behind
+/// the open modem register bus: every `CLK_WIFIBB_*_EN` gate and the Wi-Fi
+/// APB gate of `CLK_CONF1` on, and `RST_WIFIBB` released. A `WIFI_BB` word
+/// is read only with it. It borrows the radio's registers, so no gate
+/// changes while it is held.
+///
+/// SOURCE: ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283 (`RST_WIFIBB`),
+/// ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429 to _L483 (the
+/// `CLK_WIFIBB_*_EN` gates); ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK: every module
+/// that reaches the baseband's words holds the Wi-Fi APB gate with them.
+/// Stand, 2026-12-11 (tasks/632, s31-a and s31-b, the boot after a
+/// power-on boot that wrote no modem word): `CLK_CONF1` = 0x0 and
+/// `MODEM_RST_CONF` = 0x0 at the bring-up's start, every gate off; an
+/// image that read `AGC_ANTENNA_CONTROL` there with the modem register bus
+/// open stopped at the read on every boot, no hart left examinable.
+pub struct BasebandOpen<'a>(PhantomData<&'a ()>);
+
+/// What keeps the Wi-Fi baseband's words unreadable: its gates, its
+/// reset, or both. A gate's word is `CLK_CONF1` as read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BasebandClosed {
+    /// A gate of `CLK_CONF1` is off; the reset is released.
+    Gated { clk_conf1: u32 },
+    /// `RST_WIFIBB` is asserted; every gate is on.
+    InReset,
+    /// A gate is off and the reset is asserted.
+    GatedInReset { clk_conf1: u32 },
+}
+
 impl<P: RadioPlacement> RadioPhyRegisters<P> {
+    /// The Wi-Fi baseband open behind the open modem register bus `_bus`:
+    /// its proof, or what keeps it closed. Reads `CLK_CONF1` and
+    /// `MODEM_RST_CONF`; writes nothing.
+    pub fn observe_baseband<'a>(
+        &'a self,
+        _bus: &ModemBusOpen<'a>,
+    ) -> Result<BasebandOpen<'a>, BasebandClosed> {
+        use oer_chips_esp32s31_pac::dictionaries::{ClockGate, Reset};
+        let syscon = &self.peripherals.modem_syscon_clock_reset;
+        let gates = syscon.read_clk_conf1();
+        let reset = syscon.read_modem_rst_conf().rst_wifibb();
+        let gated = [
+            gates.clk_wifibb_22m_en(),
+            gates.clk_wifibb_40m_en(),
+            gates.clk_wifibb_44m_en(),
+            gates.clk_wifibb_80m_en(),
+            gates.clk_wifibb_40x_en(),
+            gates.clk_wifibb_80x_en(),
+            gates.clk_wifibb_40x1_en(),
+            gates.clk_wifibb_80x1_en(),
+            gates.clk_wifibb_160x1_en(),
+            gates.clk_wifi_apb_en(),
+        ]
+        .contains(&ClockGate::Disabled);
+        let clk_conf1 = gates.record_word();
+        match (gated, reset) {
+            (false, Reset::Released) => Ok(BasebandOpen(PhantomData)),
+            (false, Reset::Asserted) => Err(BasebandClosed::InReset),
+            (true, Reset::Released) => Err(BasebandClosed::Gated { clk_conf1 }),
+            (true, Reset::Asserted) => Err(BasebandClosed::GatedInReset { clk_conf1 }),
+        }
+    }
+
     /// The AGC's antenna control word (`AGC_ANTENNA_CONTROL`, its disable
     /// gate bit 29 among its fields) as the hardware holds it, read behind
-    /// the open modem register bus `_bus`. Writes nothing.
+    /// the open Wi-Fi baseband `_baseband`. Writes nothing.
     pub fn observe_agc_antenna_control(
         &self,
-        _bus: &ModemBusOpen<'_>,
+        _baseband: &BasebandOpen<'_>,
     ) -> oer_chips_esp32s31_pac::wifi_bb::agc_antenna_control::R {
         self.peripherals
             .phy_agc_oracle
