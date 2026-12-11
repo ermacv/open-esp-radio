@@ -104,16 +104,19 @@ pub(crate) fn cold(
 }
 
 /// The AGC's disable gate (`AGC_ANTENNA_CONTROL` bit 29) as `radio` reads
-/// it behind the open modem register bus of `bus`; unreadable when it is
-/// closed.
+/// it behind the open Wi-Fi baseband, itself behind the open modem register
+/// bus of `bus`; unreadable when either is closed.
 pub(crate) fn agc_disable(
     radio: &oer_chips_esp32s31_hal::system::root::RadioHardware,
     bus: &ModemBus<'_>,
 ) -> Value {
     match bus {
-        ModemBus::Open { proof, .. } => Value::Word(u32::from(
-            radio.observe_agc_antenna_control(proof).bit_29_opaque(),
-        )),
+        ModemBus::Open { proof, .. } => match radio.observe_baseband(proof) {
+            Ok(baseband) => Value::Word(u32::from(
+                radio.observe_agc_antenna_control(&baseband).bit_29_opaque(),
+            )),
+            Err(_) => Value::Unreadable,
+        },
         ModemBus::Closed => Value::Unreadable,
     }
 }
