@@ -13,6 +13,7 @@
       "field-accesses",
       "callers",
       "mmio-diff",
+      "instruction-sets",
       "symbols",
       "strings",
       "call-arguments",
@@ -124,6 +125,20 @@
     "path": [
       "blobray",
       "mmio-diff"
+    ],
+    "subcommands": []
+  },
+  {
+    "flags": [
+      "--input",
+      "--isa",
+      "--analysis-profile",
+      "--max-work-units"
+    ],
+    "forwards": false,
+    "path": [
+      "blobray",
+      "instruction-sets"
     ],
     "subcommands": []
   },

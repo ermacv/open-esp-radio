@@ -141,6 +141,7 @@ fn assumptions() -> Assumptions<'static> {
         read_only: &[],
         declarations: &[],
         call_results: &[],
+        undeclared: oer_tools_analysis_blobray_application::sets::Undeclared::Refused,
     }
 }
 
@@ -255,6 +256,15 @@ fn the_reproduce_command_names_the_profile_and_the_chips_signatures() {
     assert!(
         command.contains(" --analysis-profile register-inventory --max-work-units 1000000000 --signatures chips/fixture/vendor/facts/idf-function-signatures.toml "),
         "{command}"
+    );
+    assert!(!command.contains("--isa"), "{command}");
+    let mut read_as = check_records(&[], &declaration(None, 1)).unwrap();
+    read_as.corpus.isa = Some("rv32imc".into());
+    let text = read_as.render("fixture");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("Reproduce JSON") && line.contains(" --isa rv32imc ")),
+        "{text}"
     );
 }
 

@@ -20,12 +20,12 @@ oer-tools-analysis-blobray-analysis = { path = "../blobray-analysis" }
 oer-tools-analysis-blobray-domain = { path = "../blobray-domain" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 oer-tools-analysis-blobray-artifacts = { path = "../blobray-artifacts" }
+oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 object = { workspace = true, features = ["elf", "read", "std", "write"] }
 
 [lints]

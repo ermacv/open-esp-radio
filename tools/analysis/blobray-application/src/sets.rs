@@ -12,8 +12,12 @@ pub enum Undeclared<'a> {
     /// It is refused: the run ends with the refusal.
     #[default]
     Refused,
-    /// It is read by the set the caller names (`--isa`).
-    ReadAs(Declared<'a>),
+    /// It is read by the set the caller names (`--isa`): `written` as
+    /// the caller writes it, `declared` as the decoder reads it.
+    ReadAs {
+        written: &'a str,
+        declared: Declared<'a>,
+    },
 }
 
 /// The decoder of a file, made for the set the file is read by.
@@ -21,11 +25,31 @@ pub trait Decoders {
     fn decoder(&self, set: Extensions) -> Box<dyn FunctionSemantics + '_>;
 }
 
-/// The tests' RISC-V decoder of each file.
-#[cfg(test)]
-pub(crate) struct Riscv;
+/// How a file that declares no architecture is read: as `isa` declares,
+/// or refused without it.
+///
+/// # Errors
+///
+/// `InvalidRequest`: `isa` is no RV32I ISA string.
+pub fn undeclared(isa: Option<&str>) -> Result<Undeclared<'_>> {
+    let Some(isa) = isa else {
+        return Ok(Undeclared::Refused);
+    };
+    match FileSet::read(Some(isa)) {
+        Ok(FileSet::Declared(declared)) => Ok(Undeclared::ReadAs {
+            written: isa,
+            declared,
+        }),
+        Ok(FileSet::Undeclared) | Err(_) => Err(Error::new(
+            ErrorCode::InvalidRequest,
+            format!("--isa {isa}: no RV32I ISA string"),
+        )),
+    }
+}
 
-#[cfg(test)]
+/// The RISC-V decoder of each file.
+pub struct Riscv;
+
 impl Decoders for Riscv {
     fn decoder(&self, set: Extensions) -> Box<dyn FunctionSemantics + '_> {
         Box::new(oer_tools_analysis_riscv_lift::RiscvDecoder::new(set))
@@ -36,17 +60,15 @@ impl Decoders for Riscv {
 /// architecture: as one that declares every name the decoder decodes.
 #[cfg(test)]
 pub(crate) fn read_as_every() -> Undeclared<'static> {
-    match FileSet::read(Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp")) {
-        Ok(FileSet::Declared(declared)) => Undeclared::ReadAs(declared),
-        other => panic!("the tests' string declares a set: {other:?}"),
-    }
+    undeclared(Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"))
+        .expect("the tests' string declares a set")
 }
 
 /// The tests' decoder of a file read as [`read_as_every`] reads it.
 #[cfg(test)]
 pub(crate) fn every_decoder() -> oer_tools_analysis_riscv_lift::RiscvDecoder {
     match read_as_every() {
-        Undeclared::ReadAs(declared) => {
+        Undeclared::ReadAs { declared, .. } => {
             oer_tools_analysis_riscv_lift::RiscvDecoder::new(declared.set)
         }
         Undeclared::Refused => panic!("the tests read every file"),
@@ -69,9 +91,8 @@ pub fn set_of(
     let declared = oer_tools_analysis_riscv_program::facts::declared_set(file)
         .map_err(|error| Error::new(error.code, format!("{}: {}", file_name(), error.message)))?;
     match (declared, undeclared) {
-        (FileSet::Declared(declared), _) | (FileSet::Undeclared, Undeclared::ReadAs(declared)) => {
-            Ok(declared.set)
-        }
+        (FileSet::Declared(declared), _)
+        | (FileSet::Undeclared, Undeclared::ReadAs { declared, .. }) => Ok(declared.set),
         (FileSet::Undeclared, Undeclared::Refused) => Err(Error::new(
             ErrorCode::Incompatible,
             format!(

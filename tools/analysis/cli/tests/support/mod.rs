@@ -6,31 +6,14 @@ use object::{
     write::{Object, Relocation, Symbol, SymbolSection},
 };
 
-/// The decoders of the files, each for the set it is read by.
-#[allow(dead_code)]
-pub struct Riscv;
-
-impl oer_tools_analysis_blobray_application::sets::Decoders for Riscv {
-    fn decoder(
-        &self,
-        set: oer_tools_analysis_riscv_decode::Extensions,
-    ) -> Box<dyn oer_tools_analysis_riscv_model::FunctionSemantics + '_> {
-        Box::new(oer_tools_analysis_riscv_lift::RiscvDecoder::new(set))
-    }
-}
-
 /// How the tests read their synthetic objects, which declare no
 /// architecture: as one that declares every name the decoder decodes.
 #[allow(dead_code)]
 pub fn read_as_every() -> oer_tools_analysis_blobray_application::sets::Undeclared<'static> {
-    let Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) =
-        oer_tools_analysis_riscv_decode::FileSet::read(Some(
-            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
-        ))
-    else {
-        panic!("the string declares a set");
-    };
-    oer_tools_analysis_blobray_application::sets::Undeclared::ReadAs(declared)
+    oer_tools_analysis_blobray_application::sets::undeclared(Some(
+        "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+    ))
+    .expect("the string declares a set")
 }
 
 #[allow(dead_code)]

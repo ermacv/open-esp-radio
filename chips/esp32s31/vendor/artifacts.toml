@@ -95,6 +95,10 @@ id = "libphy"
 source = "esp-phy-lib"
 path = "esp32s31/libphy.a"
 sha256 = "116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2"
+# Its 21 objects declare no architecture (`Tag_RISCV_arch`); every tool
+# reads them by this set. SOURCE: tasks/645's measurement of the
+# instructions of all 21 objects: RV32IMC alone.
+isa = "rv32imc"
 
 [[artifact]]
 id = "librftest"

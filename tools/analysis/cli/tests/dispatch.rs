@@ -107,31 +107,15 @@ fn object(alternative: bool, displacement: i32, between: Option<u32>) -> Vec<u8>
     object.write().expect("fixture ELF")
 }
 
-/// The decoders of the files, each for the set it is read by.
-struct Riscv;
-
-impl oer_tools_analysis_blobray_application::sets::Decoders for Riscv {
-    fn decoder(
-        &self,
-        set: oer_tools_analysis_riscv_decode::Extensions,
-    ) -> Box<dyn oer_tools_analysis_riscv_model::FunctionSemantics + '_> {
-        Box::new(oer_tools_analysis_riscv_lift::RiscvDecoder::new(set))
-    }
-}
-
 /// The assumptions of an analysis of the synthetic objects, which declare
 /// no architecture: they are read as declaring every name the decoder
 /// decodes.
 fn synthetic() -> Assumptions<'static> {
-    let Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) =
-        oer_tools_analysis_riscv_decode::FileSet::read(Some(
+    Assumptions {
+        undeclared: oer_tools_analysis_blobray_application::sets::undeclared(Some(
             "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
         ))
-    else {
-        panic!("the string declares a set");
-    };
-    Assumptions {
-        undeclared: oer_tools_analysis_blobray_application::sets::Undeclared::ReadAs(declared),
+        .expect("the string declares a set"),
         ..Assumptions::default()
     }
 }
@@ -144,7 +128,7 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
         analyze_library(
             &[Executable::new(object(alternative, displacement, None))],
             synthetic(),
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(analyzed) = outcome {
@@ -256,7 +240,7 @@ fn dispatches(between: u32) -> (Vec<JumpDispatch>, usize) {
     analyze_library(
         &[Executable::new(object(false, 0, Some(between)))],
         synthetic(),
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |outcome, _| {
             // A blocked function leaves `found` empty, which the caller refuses.

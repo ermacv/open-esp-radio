@@ -401,11 +401,12 @@ pub fn compare(
     windows: &[ImageRegion],
     read_only: &[ReadOnlyWindow],
     cited: &BTreeMap<String, Vec<String>>,
+    isa: Option<&str>,
     budget: Budget,
 ) -> Result<Report> {
     let resources = std::cell::RefCell::new(Vec::new());
     let library_copies = copies(libraries)?;
-    let decoder = oer_tools_analysis_riscv_lift::RiscvDecoder;
+    let undeclared = oer_tools_analysis_blobray_application::sets::undeclared(isa)?;
     let named_gaps =
         |inputs: &[&Input], gaps: Vec<MmioGap>| -> Result<BTreeSet<(String, Option<String>)>> {
             let mut named = BTreeSet::new();
@@ -443,9 +444,10 @@ pub fn compare(
                     call_results: &[],
                     read_only,
                     declarations: &[],
+                    undeclared,
                 },
                 windows,
-                &decoder,
+                &oer_tools_analysis_blobray_application::sets::Riscv,
                 &mut control,
             )?;
         resources.borrow_mut().push(OperationResources {
@@ -619,6 +621,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
     let mut roms = Vec::new();
     let mut libraries = Vec::new();
     let mut images = Vec::new();
+    let mut kept = Vec::new();
     for artifact in oer_tools_pins_artifacts::artifacts::pinned(root, chip)? {
         let bytes = std::fs::read(&artifact.path)
             .map_err(|e| format!("{}: {e}", artifact.path.display()))?;
@@ -626,7 +629,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
             continue;
         }
         let input = Input {
-            id: artifact.id,
+            id: artifact.id.clone(),
             bytes,
         };
         let executable = linked(&input.bytes)
@@ -636,7 +639,10 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
             (true, false) => roms.push(input),
             (false, _) => libraries.push(input),
         }
+        kept.push(artifact);
     }
+    // An input that declares no architecture is read by its record's set.
+    let isa = oer_tools_pins_artifacts::artifacts::undeclared_isa(&kept)?;
     let unbuilt_images = oer_tools_pins_artifacts::artifacts::unbuilt_firmware(root, chip)?;
     // The MMIO windows: every instance of the chip root.
     let model =
@@ -679,7 +685,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
         ));
     }
     let mut report = compare(
-        chip, &roms, &libraries, &images, &windows, &read_only, &cited, budget,
+        chip, &roms, &libraries, &images, &windows, &read_only, &cited, isa, budget,
     )?;
     report.unbuilt_images = unbuilt_images;
     let directory = root.join(format!("target/verification/{chip}"));

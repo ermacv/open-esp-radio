@@ -80,40 +80,8 @@ impl Assumptions {
             call_results: &[],
             read_only: &self.read_only,
             declarations: &[],
-            undeclared: undeclared(self.isa.as_deref())?,
+            undeclared: app::sets::undeclared(self.isa.as_deref())?,
         })
-    }
-}
-
-/// How an input that declares no architecture is read: as `isa` declares,
-/// or refused without it.
-///
-/// # Errors
-///
-/// `InvalidRequest`: `isa` is no RV32I ISA string.
-fn undeclared(isa: Option<&str>) -> Result<app::sets::Undeclared<'_>> {
-    let Some(isa) = isa else {
-        return Ok(app::sets::Undeclared::Refused);
-    };
-    match oer_tools_analysis_riscv_decode::FileSet::read(Some(isa)) {
-        Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) => {
-            Ok(app::sets::Undeclared::ReadAs(declared))
-        }
-        Ok(oer_tools_analysis_riscv_decode::FileSet::Undeclared) | Err(_) => {
-            Err(invalid(&format!("--isa {isa}: no RV32I ISA string")))
-        }
-    }
-}
-
-/// The RISC-V decoder of each file, made for the set the file is read by.
-struct Riscv;
-
-impl app::sets::Decoders for Riscv {
-    fn decoder(
-        &self,
-        set: oer_tools_analysis_riscv_decode::Extensions,
-    ) -> Box<dyn oer_tools_analysis_riscv_model::FunctionSemantics + '_> {
-        Box::new(oer_tools_analysis_riscv_lift::RiscvDecoder::new(set))
     }
 }
 
@@ -247,6 +215,23 @@ enum Command<B: Binding> {
         #[command(flatten)]
         limits: InProcessOptions,
     },
+    /// Name, for each file of captured inputs (each archive member), the
+    /// architecture it declares, the declared names the decoder does not
+    /// decode, and each encoding of its functions outside the set it is
+    /// read by, with its place and function.
+    InstructionSets {
+        /// Repeat; a file names its input by ROLE.
+        #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
+        inputs: Vec<B>,
+        /// Read a file that declares no architecture (`Tag_RISCV_arch`) as
+        /// this ISA string declares (`rv32imc`); a file that declares one is
+        /// read by its own. Without it, a file that declares none is
+        /// refused.
+        #[arg(long, value_name = "ISA")]
+        isa: Option<String>,
+        #[command(flatten)]
+        limits: InProcessOptions,
+    },
     /// List the defined function and data symbols of captured inputs with
     /// member, section, address, size and their `ROLE[member]::name` citation.
     Symbols {
@@ -357,6 +342,7 @@ impl<B: Binding> Command<B> {
                 )]
             }
             Command::FieldAccesses { .. }
+            | Command::InstructionSets { .. }
             | Command::MmioDiff { .. }
             | Command::Symbols { .. }
             | Command::Strings { .. } => Vec::new(),
@@ -674,6 +660,17 @@ fn run<B: Binding>(
             files,
             Answer { format, sink },
         ),
+        Command::InstructionSets {
+            inputs,
+            isa,
+            limits,
+        } => instruction_sets(
+            parse_inputs(files, inputs)?,
+            isa.as_deref(),
+            limits,
+            files,
+            Answer { format, sink },
+        ),
         Command::Symbols {
             inputs,
             pattern,
@@ -729,7 +726,7 @@ fn field_accesses(
         assumptions,
         offset,
         width,
-        &Riscv,
+        &app::sets::Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -880,7 +877,7 @@ fn function_records(
             functions: &names,
             ..assumptions
         },
-        &Riscv,
+        &app::sets::Riscv,
         &mut control,
         &mut |outcome, _| {
             match outcome {
@@ -1018,8 +1015,14 @@ fn mmio_diff(
     let (old_inputs, old) = read(old)?;
     let (new_inputs, new) = read(new)?;
     let mut control = limits.control();
-    let (diff, limited) =
-        app::mmio_diff::mmio_diff(&old, &new, assumptions, &ranges, &Riscv, &mut control)?;
+    let (diff, limited) = app::mmio_diff::mmio_diff(
+        &old,
+        &new,
+        assumptions,
+        &ranges,
+        &app::sets::Riscv,
+        &mut control,
+    )?;
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
@@ -1104,6 +1107,95 @@ fn symbols(
     }
     out.flush().map_err(io_error)?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Name the set each file of `inputs` is read by and its encodings outside
+/// it; a file that declares none is read as `isa`, or refused.
+fn instruction_sets(
+    inputs: Vec<Input>,
+    isa: Option<&str>,
+    limits: InProcessOptions,
+    files: &mut impl Files,
+    answer: Answer<'_, impl Write>,
+) -> Result<ExitCode> {
+    let Answer { format, sink } = answer;
+    let executables = inputs
+        .iter()
+        .map(|input| {
+            files
+                .read(&input.path)
+                .map(app::in_process::Executable::new)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut control = limits.control();
+    let sets = app::instruction_sets::instruction_sets(
+        &executables,
+        app::sets::undeclared(isa)?,
+        &mut control,
+    )?;
+    let mut out = std::io::BufWriter::new(sink);
+    match format {
+        Format::Json => {
+            let document = crate::wire::InstructionSetsDocument {
+                analysis_resources: limits.resources(&control, AnalysisLimited::default()),
+                inputs: described(&inputs, &executables),
+                sets,
+            };
+            serde_json::to_writer(&mut out, &document).map_err(json_error)?;
+            writeln!(out).map_err(io_error)?;
+        }
+        Format::Human => {
+            for (input, set) in inputs.iter().zip(&sets) {
+                for file in &set.files {
+                    out.write_all(instruction_sets_human(&input.role, isa, file).as_bytes())
+                        .map_err(io_error)?;
+                }
+            }
+        }
+    }
+    out.flush().map_err(io_error)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// One file of the input `role` as `instruction-sets` prints it: the set
+/// it declares, or the one it is read as (`isa`), the declared names the
+/// decoder does not decode and each encoding outside its set.
+fn instruction_sets_human(
+    role: &str,
+    isa: Option<&str>,
+    file: &app::instruction_sets::FileSets,
+) -> String {
+    let mut text = match &file.member {
+        Some(member) => format!("{role}[{member}]: "),
+        None => format!("{role}: "),
+    };
+    match (&file.declared, isa) {
+        (Some(declared), _) => text.push_str(&format!("declared {declared}\n")),
+        (None, Some(isa)) => text.push_str(&format!("undeclared, read as {isa}\n")),
+        // A file that declares none is refused without `--isa`: no answer
+        // holds it.
+        (None, None) => text.push_str("undeclared\n"),
+    }
+    if !file.not_decoded.is_empty() {
+        text.push_str(&format!("  not decoded: {}\n", file.not_decoded.join(", ")));
+    }
+    for outside in &file.outside {
+        let needs = match &outside.needs {
+            app::instruction_sets::Needs::Extensions { names } => {
+                format!("needs {}", names.join(", "))
+            }
+            app::instruction_sets::Needs::Undefined => "undefined".to_owned(),
+        };
+        let width = usize::from(outside.length) * 2;
+        text.push_str(&format!(
+            "  outside: {:#010x} {}: {:#0w$x} {needs}\n",
+            outside.address,
+            outside.function,
+            outside.encoding,
+            w = width + 2,
+        ));
+    }
+    text
 }
 
 /// List the strings of the read-only data sections of `inputs`.
@@ -1481,7 +1573,7 @@ fn register_accesses_document(
         executables,
         assumptions,
         &ranges,
-        &Riscv,
+        &app::sets::Riscv,
         &mut control,
         &mut |record, _| {
             if !filter.keeps(record) {
@@ -1646,7 +1738,7 @@ fn call_arguments(
         &executables,
         assumptions,
         &symbols,
-        &Riscv,
+        &app::sets::Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -1786,7 +1878,7 @@ fn parameter_origins(
             parameter,
             stores: with_stores,
         },
-        &Riscv,
+        &app::sets::Riscv,
         &mut control,
     )?;
     let mut out = std::io::BufWriter::new(sink);
@@ -1887,7 +1979,7 @@ fn callers(
         &executables,
         assumptions,
         &symbols,
-        &Riscv,
+        &app::sets::Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -2290,12 +2382,14 @@ mod cli_tests {
         let error = app::library::register_accesses(
             &[two_loads()],
             app::library::Assumptions {
-                undeclared: undeclared(Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"))
-                    .expect("an RV32I string"),
+                undeclared: app::sets::undeclared(Some(
+                    "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+                ))
+                .expect("an RV32I string"),
                 ..app::library::Assumptions::default()
             },
             &[],
-            &Riscv,
+            &app::sets::Riscv,
             &mut oer_tools_analysis_riscv_model::Work::new(low),
             &mut |_, _| {
                 records += 1;

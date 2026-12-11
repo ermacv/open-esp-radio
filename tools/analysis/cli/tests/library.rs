@@ -99,7 +99,7 @@ fn accesses_with(
             ..assumptions
         },
         ranges,
-        &support::Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut control,
         &mut |record, _| {
             records.push(record.clone());
@@ -910,7 +910,7 @@ fn independent_inputs_merge_typed_local_exhaustion_without_reanalysis() {
                 ..Assumptions::default()
             },
             &ranges,
-            &support::Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(WORK_UNITS),
             &mut |_, _| Ok(()),
         )

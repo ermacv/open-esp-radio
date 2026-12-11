@@ -136,7 +136,7 @@ fn analyze_with(object: Vec<u8>, control: &mut Work) -> Result<Analysis> {
             undeclared: support::read_as_every(),
             ..Assumptions::default()
         },
-        &support::Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         control,
         &mut |outcome, _| {
             match outcome {

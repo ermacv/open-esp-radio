@@ -11,7 +11,6 @@ use oer_tools_analysis_blobray_application::{
     library::{self, Assumptions},
 };
 use oer_tools_analysis_blobray_domain::ImageRegion;
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode};
 use oer_tools_repository_checkout::Checkout;
 use std::{
@@ -22,9 +21,15 @@ use std::{
 
 /// Every pinned vendor binary of `chip`, in pin order. Firmware outputs are
 /// applications linked from these binaries, and sources are not code.
-fn inputs(ctx: &Checkout, chip: &str) -> Result<(Vec<inventory::uses::Input>, Vec<Executable>)> {
+/// The pinned vendor binaries of `chip`, and the ISA string their records
+/// read one that declares no architecture by.
+fn inputs(
+    ctx: &Checkout,
+    chip: &str,
+) -> Result<(Vec<inventory::uses::Input>, Vec<Executable>, Option<String>)> {
     let mut inputs = Vec::new();
     let mut executables = Vec::new();
+    let mut kept = Vec::new();
     for pinned in oer_tools_pins_artifacts::artifacts::pinned(&ctx.root, chip)? {
         if pinned.firmware {
             continue;
@@ -35,15 +40,17 @@ fn inputs(ctx: &Checkout, chip: &str) -> Result<(Vec<inventory::uses::Input>, Ve
         }
         let executable = Executable::new(bytes);
         inputs.push(inventory::uses::Input {
-            role: pinned.id,
+            role: pinned.id.clone(),
             sha256: executable.id().clone(),
         });
         executables.push(executable);
+        kept.push(pinned);
     }
     if inputs.is_empty() {
         return Err(format!("no pinned vendor binary for {chip}").into());
     }
-    Ok((inputs, executables))
+    let isa = oer_tools_pins_artifacts::artifacts::undeclared_isa(&kept)?.map(str::to_owned);
+    Ok((inputs, executables, isa))
 }
 
 /// Analyze typed accesses and fold them into words as each record arrives.
@@ -55,6 +62,7 @@ fn accesses(
     regions: &[Region],
     declared: &std::collections::BTreeMap<u32, inventory::DeclaredWord>,
     arrays: &[Vec<u32>],
+    isa: Option<&str>,
 ) -> Result<(inventory::uses::Report, AnalysisResources)> {
     eprintln!(
         "register-inventory: analyzing every function of {} vendor binaries",
@@ -62,7 +70,7 @@ fn accesses(
     );
     // The same assumptions and resource bounds as the CLI invocation the
     // report prints: the register-inventory profile, the chip's signatures,
-    // --abi riscv-integer --call-summaries.
+    // --abi riscv-integer --call-summaries, and the --isa of the records.
     let assumptions = Assumptions {
         functions: &[],
         symbolic_stores: false,
@@ -73,6 +81,7 @@ fn accesses(
         read_only: &[],
         declarations: &[],
         call_results: &[],
+        undeclared: oer_tools_analysis_blobray_application::sets::undeclared(isa)?,
     };
     let ranges: Vec<_> = regions
         .iter()
@@ -90,7 +99,7 @@ fn accesses(
         executables,
         assumptions,
         &ranges,
-        &RiscvDecoder,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut control,
         &mut |record, _| {
             check
@@ -115,7 +124,7 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
     oer_tools_pins_artifacts::artifacts::project::Project::new(&ctx.root, chip)?;
     let directory = output.unwrap_or_else(|| ctx.root.join("target/register-inventory").join(chip));
     fs::create_dir_all(&directory)?;
-    let (inputs, executables) = inputs(ctx, chip)?;
+    let (inputs, executables, isa) = inputs(ctx, chip)?;
     let (registers, regions) = inventory::model(&ctx.root, chip)?;
     let signatures = oer_tools_analysis_blobray_application::signatures::Signatures::parse(
         &fs::read_to_string(ctx.root.join(inventory::uses::signatures_file(chip)))?,
@@ -128,6 +137,7 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
         &regions,
         &inventory::declared_words(&registers),
         &inventory::arrays(&registers),
+        isa.as_deref(),
     )?;
     let cited: BTreeSet<inventory::Function> =
         oer_tools_pins_artifacts::provenance::registered(&ctx.root, chip)?

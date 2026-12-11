@@ -11,6 +11,9 @@ use oer_tools_analysis_riscv_model::{
 };
 
 const RET: u32 = 0x0000_8067;
+/// The synthetic objects declare no architecture: they are read as
+/// declaring every name the decoder decodes.
+const SYNTHETIC: Option<&str> = Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp");
 const BUDGET: Budget = Budget {
     max_work_units: 1_000_000_000,
 };
@@ -63,6 +66,7 @@ fn copies_that_store_other_bits_differ_and_equal_ones_show_no_difference() {
         }],
         &[],
         &cited,
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -108,6 +112,7 @@ fn read_selection_compares_flow_instead_of_and_or_shift_instructions() {
             }],
             &[],
             &BTreeMap::new(),
+            SYNTHETIC,
             BUDGET,
         )
         .unwrap();
@@ -145,6 +150,7 @@ fn rmw_preservation_compares_equally_after_masking_or_shifting() {
         }],
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -168,6 +174,7 @@ fn zero_extension_and_shift_selection_compare_equally() {
         }],
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -257,6 +264,7 @@ fn each_rom_revision_is_compared_on_its_own() {
         }],
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -347,6 +355,7 @@ fn identical_copies_in_several_libraries_are_no_write_difference() {
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -385,6 +394,7 @@ fn a_copy_in_code_the_analysis_skips_is_unknown_not_matched() {
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -415,6 +425,7 @@ fn several_copies_with_one_skipped_leave_that_side_incomplete() {
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -445,6 +456,7 @@ fn copies_report_actual_limits_and_keep_repeated_comparisons_separate() {
         }],
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         budget,
     )
     .unwrap();
@@ -477,6 +489,7 @@ fn copies_work_exhaustion_returns_an_error_without_a_report() {
         }],
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         budget,
     )
     .unwrap_err();
@@ -504,6 +517,7 @@ fn a_mangled_name_finds_the_comparison_mmio_diff_reports_under_it() {
         }],
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -557,6 +571,7 @@ fn several_copies_show_the_differences_of_each_copy_s_own_counterpart() {
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -583,6 +598,7 @@ fn a_library_copy_that_differs_is_shown_beside_one_that_does_not() {
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -612,6 +628,7 @@ fn copies_of_an_ambiguous_name_show_every_access_no_copy_of_the_other_side_makes
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -643,6 +660,7 @@ fn copies_compared_with_none_show_no_access_both_sides_make() {
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();
@@ -694,6 +712,7 @@ fn a_copy_in_an_archive_member_the_analysis_skips_is_unknown() {
         &window(),
         &[],
         &BTreeMap::new(),
+        SYNTHETIC,
         BUDGET,
     )
     .unwrap();

@@ -28,18 +28,6 @@ use std::collections::BTreeMap;
 #[path = "support/stored_property.rs"]
 mod stored_property;
 
-/// The decoders of the files, each for the set it is read by.
-struct Riscv;
-
-impl oer_tools_analysis_blobray_application::sets::Decoders for Riscv {
-    fn decoder(
-        &self,
-        set: oer_tools_analysis_riscv_decode::Extensions,
-    ) -> Box<dyn oer_tools_analysis_riscv_model::FunctionSemantics + '_> {
-        Box::new(oer_tools_analysis_riscv_lift::RiscvDecoder::new(set))
-    }
-}
-
 fn partition(reads: &ReadUses, width: u8) {
     let used = reads.uses.iter().fold(0, |bits, usage| bits | usage.bits);
     let unknown = reads
@@ -243,7 +231,7 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
             start: 0x2010_7000,
             length: 0x100,
         }],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |observation, _| {
             observations.push(observation.clone());
@@ -705,7 +693,7 @@ core::arch::global_asm!(".section .text.external,\"ax\",@progbits\n.globl extern
         name: Some("external".to_owned()),
     };
     let mut found = false;
-    register_accesses(&inputs, Assumptions { abi: Some(CallAbi::RiscvInteger), ..Assumptions::default() }, &[ImageRegion { start: 0x2010_7000, length: 0x100 }], &Riscv, &mut Work::new(u64::MAX), &mut |observation, _| {
+    register_accesses(&inputs, Assumptions { abi: Some(CallAbi::RiscvInteger), ..Assumptions::default() }, &[ImageRegion { start: 0x2010_7000, length: 0x100 }], &oer_tools_analysis_blobray_application::sets::Riscv, &mut Work::new(u64::MAX), &mut |observation, _| {
         if let RegisterAccess::Observation { function, reads: Some(reads), .. } = observation
             && function.name.as_deref() == Some(b"call_argument") {
             found = true;
@@ -734,7 +722,7 @@ fn argument_summaries_propagate_consumption_and_return_positions() {
                 start: 0x2010_7000,
                 length: 4,
             }],
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |observation, _| {
                 observations.push(observation.clone());
@@ -931,7 +919,7 @@ fn finite_rmw_fields_agree_with_read_flow_for_every_byte_and_clearing_form() {
             start: 0x2010_7000,
             length: 4,
         }],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |observation, _| {
             observations.push(observation.clone());
@@ -1066,7 +1054,7 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
                 call_summaries,
                 ..Assumptions::default()
             },
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(a) = outcome {
@@ -1146,7 +1134,7 @@ fn shared_port_propagates_constants_through_calls_and_rejects_conflicts() {
             call_summaries: true,
             ..Assumptions::default()
         },
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |outcome, _| {
             if let LibraryOutcome::Analyzed(a) = outcome
@@ -1204,7 +1192,7 @@ fn stored_provenance_follows_joins_stack_arguments_returns_and_unselected_loads(
             start: 0x2010_7000,
             length: 4,
         }],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1287,7 +1275,7 @@ fn a_stack_reload_does_not_invent_an_origin_for_forwarded_unknown() {
             start: 0x2010_7000,
             length: 4,
         }],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1361,7 +1349,7 @@ ret
             start: 0x2010_7000,
             length: 4,
         }],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1473,7 +1461,7 @@ ret
             start: 0x2010_7000,
             length: 16,
         }],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |o, _| {
             observations.push(o.clone());
@@ -1571,7 +1559,7 @@ caller:
                     ..Default::default()
                 },
                 &[],
-                &Riscv,
+                &oer_tools_analysis_blobray_application::sets::Riscv,
                 &mut Work::new(u64::MAX),
                 &mut |record, _| {
                     if let RegisterAccess::Observation {
@@ -1606,7 +1594,7 @@ caller:
                 signatures: Some(&signatures),
                 ..Default::default()
             },
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(a) = outcome {
@@ -1636,7 +1624,7 @@ caller:
             ..Default::default()
         },
         &[],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |record, _| {
             if let RegisterAccess::Observation {
@@ -1673,7 +1661,7 @@ caller:
                 signatures: Some(&signatures),
                 ..Default::default()
             },
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |_, _| Ok(()),
         )
@@ -1688,7 +1676,7 @@ caller:
             signatures: Some(&signatures),
             ..Default::default()
         },
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |_, _| Ok(()),
     )
@@ -1752,7 +1740,7 @@ caller:
                 signatures: Some(&signatures),
                 ..Default::default()
             },
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |_, _| Ok(()),
         );
@@ -1774,7 +1762,7 @@ caller:
             signatures: Some(&signature),
             ..Default::default()
         },
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |_, _| Ok(()),
     )
@@ -1818,7 +1806,7 @@ ret
             ..Default::default()
         },
         &[],
-        &Riscv,
+        &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |record, _| {
             if let RegisterAccess::Observation {
@@ -1939,7 +1927,7 @@ bnez a0, 1f
             &inputs,
             assumptions,
             &[],
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |r, _| {
                 observations.push(r.clone());
@@ -1983,7 +1971,7 @@ bnez a0, 1f
         analyze_library(
             &inputs,
             assumptions,
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |outcome, _| {
                 if let LibraryOutcome::Analyzed(a) = outcome
@@ -2058,7 +2046,7 @@ source = "synthetic"
                 start: 0x2010_7000,
                 length: 4,
             }],
-            &Riscv,
+            &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |record, _| {
                 records.push(record.clone());

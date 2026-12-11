@@ -88,6 +88,8 @@ pub struct Corpus {
     pub abi: Option<CallAbi>,
     pub call_summaries: bool,
     pub read_only: Vec<ReadOnlyWindow>,
+    /// The ISA string an input that declares no architecture is read by.
+    pub isa: Option<String>,
     pub summary: RegisterAccessSummary,
 }
 
@@ -269,6 +271,9 @@ impl Report {
         }
         if self.corpus.call_summaries {
             command.push_str(" --call-summaries");
+        }
+        if let Some(isa) = &self.corpus.isa {
+            command.push_str(&format!(" --isa {isa}"));
         }
         for window in &self.corpus.read_only {
             command.push_str(&format!(
@@ -632,6 +637,13 @@ impl<'a> Accumulator<'a> {
                 abi: self.assumptions.abi,
                 call_summaries: self.assumptions.call_summaries,
                 read_only: self.assumptions.read_only.to_vec(),
+                isa: match self.assumptions.undeclared {
+                    oer_tools_analysis_blobray_application::sets::Undeclared::ReadAs {
+                        written,
+                        ..
+                    } => Some(written.to_owned()),
+                    oer_tools_analysis_blobray_application::sets::Undeclared::Refused => None,
+                },
                 summary,
             },
             words: self.words.into_values().collect(),
