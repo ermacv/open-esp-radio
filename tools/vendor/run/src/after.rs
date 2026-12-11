@@ -9,8 +9,9 @@ use oer_chips_esp32s31_hal::radio::{
 };
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
-    PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop, TxDc, calibration, channel,
-    dcode, execute_rf_close_with_hal, pass,
+    PhyRfCloseTemperatureFailure, PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop,
+    TxDc, calibration, channel, dcode, execute_rf_close_with_hal, observe_temperature_with_hal,
+    pass,
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{PhyParamTrackingPolicy, i2c},
@@ -97,7 +98,8 @@ const PHY_PARAM_9: Argument = Argument::Byte {
 /// A family whose entry runs after the registration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Family {
-    /// `phy_close_rf` against `execute_rf_close_with_hal`.
+    /// `phy_close_rf` against `observe_temperature_with_hal` then
+    /// `execute_rf_close_with_hal`, as our owner's `close` runs them.
     Close,
     /// `phy_chip_set_chan` against `channel`.
     Channel,
@@ -137,7 +139,9 @@ impl Family {
     /// Ours, by its path.
     pub const fn procedure(self) -> &'static str {
         match self {
-            Self::Close => "oer_chips_esp32s31_radio_phy::execute_rf_close_with_hal",
+            Self::Close => {
+                "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal, execute_rf_close_with_hal"
+            }
             Self::Channel => "oer_chips_esp32s31_radio_phy::channel",
             Self::Pass => "oer_chips_esp32s31_radio_phy::pass",
             Self::TxDc => "oer_chips_esp32s31_radio_phy::tx_dc",
@@ -214,10 +218,23 @@ impl Family {
     ) -> Option<Result<String, String>> {
         let mut grant = Grant::default();
         match self {
+            // As our owner's `close` and the vendor's `phy_close_rf`: the
+            // temperature's read, then the close.
             Self::Close => Some(
-                execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware)
-                    .map(|()| "()".to_owned())
-                    .map_err(|error| format!("{error:?}")),
+                observe_temperature_with_hal(counter, hardware, state)
+                    .map_err(|failure| match failure {
+                        PhyRfCloseTemperatureFailure::Recoverable(error) => {
+                            format!("the temperature, recoverable: {error:?}")
+                        }
+                        PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => {
+                            format!("the temperature, hardware ambiguous: {error:?}")
+                        }
+                    })
+                    .and_then(|()| {
+                        execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware)
+                            .map(|()| "()".to_owned())
+                            .map_err(|error| format!("{error:?}"))
+                    }),
             ),
             // The vendor's force count after the registration: no caller
             // holds a force level.

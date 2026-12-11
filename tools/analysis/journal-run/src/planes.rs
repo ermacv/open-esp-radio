@@ -41,6 +41,10 @@ pub enum Mark {
     /// A procedure run natively, through its counter: a timer's wait asked
     /// for these microseconds.
     Timer(u64),
+    /// A procedure run natively, through its counter: a poll begins, its
+    /// first read next. A settle the next mark of which this is was a hold
+    /// before the poll, never its bound.
+    PollBegan,
     /// The machine: a taken call held for these microseconds.
     Hold(u32),
     /// The machine: the next read repeats a load that changed nothing.
@@ -113,6 +117,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
                 viewed.push(time(at, Time::Timer(micros)));
                 at.saturating_add(1)
             }
+            // A poll's start places the settle before it; it asks nothing
+            // of time itself.
+            Entry::Mark(Mark::PollBegan) => at.saturating_add(1),
             // A poll found ready at its first read with no settle before
             // it shows no wait, as a machine's read no repeat follows.
             Entry::Mark(Mark::Polled { reads, ready: true }) if reads <= 1 => at.saturating_add(1),

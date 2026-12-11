@@ -62,6 +62,10 @@ impl<A: Answers> WaitTally for Counting<'_, A> {
         }
     }
 
+    fn poll_began(&self) {
+        self.log.mark(Mark::PollBegan);
+    }
+
     fn polled(&self, _kind: Polled, reads: u32, ready: bool, _taken_micros: u64) {
         self.asked.set(None);
         self.log.mark(Mark::Polled { reads, ready });
@@ -123,6 +127,7 @@ mod tests {
         counter.cycles(limit(1));
         counter.polled(Polled::PbusForceTest, 3, true, 0);
         counter.waited(Waited::Completion, 50, 50);
+        counter.poll_began();
         // A spun settle and a yield leave no second mark.
         counter.waited(Waited::SettleSpun, 2, 2);
         counter.waited(Waited::Yield, 0, 0);
@@ -135,6 +140,7 @@ mod tests {
                     ready: true
                 }),
                 Entry::Mark(Mark::Timer(50)),
+                Entry::Mark(Mark::PollBegan),
             ]
         );
         // The hold's samples moved the time past its limit.

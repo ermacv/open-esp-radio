@@ -34,6 +34,8 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 - A run on the machine: a read followed by repeats of the same word is a
   wait without a bound; a read found ready at once shows no wait; a taken
   call is a hold.
+- A settle the next mark of which is a poll's start is a hold before the
+  poll, never its bound.
 - A word found ready at its first read shows no wait on either side: a
   poll of one read that ended ready is its access alone, as a machine's
   read no repeat follows.
