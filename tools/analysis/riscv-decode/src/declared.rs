@@ -202,9 +202,9 @@ mod tests {
     #[test]
     fn a_set_is_written_as_the_string_that_reads_it_back() {
         let set = |extensions: &[Extension]| {
-            extensions
-                .iter()
-                .fold(Extensions::EMPTY, |set, extension| set.union(extension.set()))
+            extensions.iter().fold(Extensions::EMPTY, |set, extension| {
+                set.union(extension.set())
+            })
         };
         assert_eq!(IsaString(Extensions::EMPTY).to_string(), "rv32i");
         assert_eq!(
@@ -216,8 +216,13 @@ mod tests {
             "rv32imfc"
         );
         assert_eq!(
-            IsaString(set(&[Extension::Zbb, Extension::C, Extension::Zicsr, Extension::Zcmt]))
-                .to_string(),
+            IsaString(set(&[
+                Extension::Zbb,
+                Extension::C,
+                Extension::Zicsr,
+                Extension::Zcmt
+            ]))
+            .to_string(),
             "rv32ic_zicsr_zcmt_zbb"
         );
         // Every set reads back to one that holds it.
@@ -226,7 +231,9 @@ mod tests {
                 .iter()
                 .enumerate()
                 .filter(|(place, _)| bits & 1 << place != 0)
-                .fold(Extensions::EMPTY, |set, (_, extension)| set.union(extension.set()));
+                .fold(Extensions::EMPTY, |set, (_, extension)| {
+                    set.union(extension.set())
+                });
             let string = IsaString(written).to_string();
             match FileSet::read(Some(&string)) {
                 Ok(FileSet::Declared(declared)) => {
