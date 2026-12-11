@@ -134,26 +134,33 @@ lists them under "compiler facts' refusals".
 
 ## A compiler's jump table
 
-A table the compiler labels (`.LJTI`) closes its function's graph: the
-sweep reads its words as the dispatch's targets. The analysis rests on one
-premise about the compiler, of the kind of the psABI's preserved
-registers: **a jump table the compiler emitted is read only by the
-dispatch of its own function.** No source expression names such a table;
-only the compiler can read it. It is a precondition of every bound, not an
-`Assumption` a bound names.
+A table the compiler labels (`.LJTI`) closes its function's graph: its
+words become the dispatch's targets.
 
-What the image shows of it is checked ([`jump_tables`](src/jump_tables.rs)),
-and a table that fails any of it refuses every bound (`JumpTable`), naming
-what failed:
+**Trusted** (a premise about the compiler, of the kind of the psABI's
+preserved registers): **a jump table the compiler emitted is read only by
+the dispatch of its own function**, and the address the function makes of
+it goes to that dispatch alone. No source expression names such a table;
+only the compiler can read it. Which site's address reaches which dispatch
+is not checked: a base the compiler hoists out of a loop reaches its
+dispatch across merges of paths. The premise is a precondition of every
+bound, not an `Assumption` a bound names.
+
+**Checked** ([`jump_tables`](src/jump_tables.rs)), from the image. A table
+that fails any of these refuses every bound (`JumpTable`), naming what
+failed:
 
 - its words are the image's read-only words, each an address inside one
   function, the same for every word;
-- every use of a relocation that makes an address inside the table (not
-  the low part completing a high part) lies in that function;
-- that function's control-flow graph is complete;
-- each such use is followed, with no merge of paths between, by a dispatch
-  through the table that the sweep resolves (`FunctionFacts::jump_tables`,
-  the site that began the table's address with each dispatch).
+- every relocation that makes an address inside the table (not a hint,
+  nor the low part completing a high part) lies in that function;
+- the sweep read every instruction of that function: no encoding it does
+  not decode, none outside the image's set;
+- that function has a dispatch through the table whose base is exactly
+  its address: a constant of the sweep's linear facts
+  (`FunctionFacts::jump_tables`) or the value analysis's exact register at
+  the dispatch (`FunctionFacts::table_bases`). A dispatch whose base
+  neither knows is a hole of its own.
 
 ## The toolchain's archives
 

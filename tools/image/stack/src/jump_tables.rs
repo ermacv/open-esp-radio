@@ -1,22 +1,27 @@
 //! A compiler's jump tables, placed by their structure (`tasks/625`).
 //!
-//! A table the compiler labels (`.LJTI`) is read by the dispatch of its own
-//! function and by nothing else: no source expression names it, so only
-//! the compiler can read it. That is a premise of every bound, as the
-//! psABI's preserved registers are, not an assumption a bound names. What
-//! the image itself shows is checked here, and a table that fails any of
-//! it refuses every bound ([`Reason::JumpTable`]), by name of what failed:
+//! **Trusted:** a table the compiler labels (`.LJTI`) is read by the
+//! dispatch of its own function and by nothing else, and the address its
+//! function makes goes to that dispatch alone: no source expression names
+//! the table, so only the compiler can read it. That is a premise of every
+//! bound, as the psABI's preserved registers are, not an assumption a
+//! bound names.
 //!
-//! - its words are the image's read-only words, each an address inside one
-//!   function, the same for every word;
-//! - every site that makes an address inside the table lies in that
-//!   function;
-//! - that function's control-flow graph is complete;
-//! - each such site is followed, with no merge of paths between, by a
-//!   dispatch through the table the sweep resolves
-//!   ([`crate::TableDispatch`]).
+//! **Checked**, from the image: a table that fails any of these refuses
+//! every bound ([`Reason::JumpTable`]), by name of what failed.
+//! - Its words are the image's read-only words, each an address inside one
+//!   function, the same for every word.
+//! - Every relocation that makes an address inside the table lies in that
+//!   function.
+//! - The sweep read every instruction of that function: no encoding it
+//!   could not decode or that is outside the image's set.
+//! - That function has a dispatch through the table whose base is exactly
+//!   its address: a constant of the sweep's linear facts
+//!   ([`crate::TableDispatch`]) or the value analysis's exact register at
+//!   the dispatch ([`crate::FunctionFacts::table_bases`]). A dispatch whose
+//!   base neither knows is a hole of its own.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use oer_tools_analysis_riscv_model::{Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -152,26 +157,27 @@ fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
             label(analysis, function)
         ));
     }
-    if !facts.complete {
+    if let Some(&(site, _)) = facts
+        .holes
+        .iter()
+        .find(|(_, reason)| matches!(reason, Reason::Undecoded | Reason::OutsideSet { .. }))
+    {
         return Some(format!(
-            "the control-flow graph of {} is not complete",
+            "the sweep of {} does not read the instruction at {site:#010x}",
             label(analysis, function)
         ));
     }
-    let dispatched: BTreeMap<u32, u32> = facts
+    let dispatched = facts
         .jump_tables
         .iter()
-        .filter(|dispatch| dispatch.table == table.start)
-        .map(|dispatch| (dispatch.made, dispatch.site))
-        .collect();
-    sites
-        .iter()
-        .find(|site| !dispatched.contains_key(site))
-        .map(|site| {
-            format!(
-                "its address made at {site:#010x} is followed by no dispatch the sweep resolves"
-            )
-        })
+        .any(|dispatch| dispatch.table == table.start)
+        || facts.table_bases.values().any(|&base| base == table.start);
+    (!dispatched).then(|| {
+        format!(
+            "{} has no dispatch through it whose base is exactly its address",
+            label(analysis, function)
+        )
+    })
 }
 
 #[cfg(test)]

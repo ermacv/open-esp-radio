@@ -222,8 +222,9 @@ pub struct FunctionFacts {
     /// The base of the table each unresolved transfer loads its target
     /// from as `table[index]`, where it is known, by site.
     pub table_bases: BTreeMap<u32, u32>,
-    /// Its dispatches through a compiler's jump table whose address its
-    /// own code made, by site: what [`jump_tables`] checks a table by.
+    /// Its dispatches through a compiler's jump table at a constant of the
+    /// sweep's linear facts, by site: with [`Self::table_bases`], what
+    /// [`jump_tables`] checks a table by.
     pub jump_tables: Vec<TableDispatch>,
     /// The exact integer registers at each unresolved transfer the value
     /// analysis reached, by site.
@@ -411,8 +412,8 @@ impl Reason {
             Reason::Forged => "no forging form in the compiler's facts",
             Reason::FactsMissing => "every crate of the link with its current compiler facts",
             Reason::JumpTable => {
-                "every word inside one function whose complete graph makes the table's address \
-                 only where a dispatch the sweep resolves follows"
+                "every word inside one function, swept whole, that alone makes the table's \
+                 address and dispatches through it at exactly that address"
             }
             Reason::IndirectJump => {
                 "a table of exact length (a bounds check, a mask or a read-only object), or \

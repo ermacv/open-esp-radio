@@ -1762,14 +1762,13 @@ fn a_labelled_jump_table_is_read_from_its_relocations() {
 }
 
 #[test]
-fn a_labelled_dispatch_names_the_site_that_made_its_table_s_address() {
-    // `lui a2` at `TEXT + 4` makes the table's address; `jr` at `TEXT + 20`
+fn a_labelled_dispatch_at_a_constant_names_its_table() {
+    // `lui/addi a2` make the table's address; `jr` at `TEXT + 20`
     // dispatches through it.
     let table = [TEXT + 24, TEXT + 28];
     let dispatch_of = TableDispatch {
         site: TEXT + 20,
         table: RODATA,
-        made: TEXT + 4,
     };
     let labelled = labelled(&[dispatch(false)], &table);
     assert_eq!(swept(&labelled).unwrap().compiler_tables, [dispatch_of]);
