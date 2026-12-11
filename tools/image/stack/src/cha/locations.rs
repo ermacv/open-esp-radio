@@ -3,7 +3,6 @@ use super::{Field, TypeFacts};
 use crate::dwarf::locations::Place;
 use oer_tools_analysis_elf::dwarf::gimli;
 use oer_tools_analysis_riscv_decode::IntegerOp;
-use oer_tools_analysis_riscv_lift::{RiscvDecoder, is_base_instruction};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,6 +111,7 @@ impl Locations {
         image: &ImageFacts<'_>,
         control: &mut Work,
     ) -> Result<()> {
+        let isa = crate::set::decoder(image)?;
         let identity = || std::array::from_fn::<_, 32, _>(|register| 1_u32 << register);
         for function in image.functions() {
             let code = crate::image::function_bytes(image.file(), function)?;
@@ -123,7 +123,7 @@ impl Locations {
                 if bytes.is_empty() {
                     break;
                 }
-                let Some(decoded) = RiscvDecoder.decode(bytes) else {
+                let Some(decoded) = isa.decode(bytes) else {
                     unsupported_jump = Some(function.address + at as u32);
                     break;
                 };
@@ -164,13 +164,13 @@ impl Locations {
             while let Some(bytes) = code.get(at..) {
                 control.checkpoint(1)?;
                 let pc = function.address + at as u32;
-                let Some(decoded) = RiscvDecoder.decode(bytes) else {
+                let Some(decoded) = isa.decode(bytes) else {
                     break;
                 };
                 if merges.contains(&pc) {
                     aliases = identity();
                 }
-                let op = RiscvDecoder.lift(bytes).operation();
+                let op = isa.lift(bytes).operation();
                 if let SemanticOp::Memory { base, .. } = op
                     && let Some(group) = aliases.get(base as usize).copied()
                     && group.count_ones() > 1
@@ -223,7 +223,7 @@ impl Locations {
                         }
                     }
                 }
-                if decoded.flow != InstructionFlow::Next || !is_base_instruction(bytes) {
+                if decoded.flow != InstructionFlow::Next || !isa.is_base(bytes) {
                     aliases = identity();
                 }
                 at += usize::from(decoded.length);

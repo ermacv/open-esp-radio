@@ -8,7 +8,6 @@
 //! local jumps, cycles and the local resource limits leave recursion unknown.
 use crate::{Function, Transfer, TransferKind, image};
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
@@ -494,7 +493,7 @@ pub(crate) fn terminal_callees(
         return Ok(false);
     }
     let bytes = image::function_bytes(image.file(), function)?;
-    let isa = RiscvDecoder;
+    let isa = crate::set::decoder(image)?;
     let mut operations = Vec::new();
     let mut offset = 0;
     while offset < bytes.len() {

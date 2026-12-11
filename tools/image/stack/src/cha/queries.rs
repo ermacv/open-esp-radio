@@ -8,7 +8,6 @@
 use super::audit::lifetime;
 use crate::dwarf::locations::LocationQueries;
 use oer_tools_analysis_riscv_decode::IntegerOp;
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::Role;
@@ -16,6 +15,7 @@ use oer_tools_analysis_riscv_program::rv32::Role;
 /// The location queries of `image`, for [`crate::read_locations`] of the
 /// same ELF.
 pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<LocationQueries> {
+    let isa = crate::set::decoder(image)?;
     let mut queries = LocationQueries::default();
     // A code use's low is an address-use low that adds an immediate to its
     // own destination, in an image function of its section that contains it.
@@ -44,7 +44,7 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
             let Some(bytes) = code.get(site.wrapping_sub(owner.address) as usize..) else {
                 continue;
             };
-            let Some(decoded) = RiscvDecoder.decode(bytes) else {
+            let Some(decoded) = isa.decode(bytes) else {
                 continue;
             };
             let SemanticOp::Integer {
@@ -52,7 +52,7 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
                 dest,
                 left: Operand::Register(base),
                 right: Operand::Immediate(_),
-            } = RiscvDecoder.lift(bytes).operation()
+            } = isa.lift(bytes).operation()
             else {
                 continue;
             };
@@ -60,6 +60,7 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
                 continue;
             }
             lifetime(
+                isa,
                 code,
                 owner.address,
                 &|_| false,

@@ -2,7 +2,6 @@
 //! decides at run time, on programs built by the pinned toolchain
 //! (`fixtures/README.md`).
 use super::*;
-use oer_tools_analysis_riscv_decode::DECODED;
 
 /// The address of the function `name` in `analysis`.
 fn address(analysis: &Analysis, name: &str) -> u32 {
@@ -49,7 +48,7 @@ fn sp_writes(code: &[u8]) -> Vec<SpWrite> {
     use oer_tools_analysis_riscv_decode::{Base, Instruction, Reg, decode};
     let mut writes = Vec::new();
     let mut offset = 0;
-    while let Ok(decoded) = decode(&code[offset..], DECODED) {
+    while let Ok(decoded) = decode(&code[offset..], declared_decoder().set()) {
         match decoded.instruction() {
             Instruction::I(Base::Addi {
                 dest: Reg::SP,

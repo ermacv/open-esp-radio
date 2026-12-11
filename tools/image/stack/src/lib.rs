@@ -739,7 +739,7 @@ pub fn inspect_function(
         call_behavior,
         options,
         &[],
-        &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder,
+        &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder(crate::set::decoder(image)?),
         TrapSemantics::Unknown,
         control,
         sink,

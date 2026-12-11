@@ -482,6 +482,7 @@ pub(crate) fn observing<R>(
 ) -> Result<R> {
     let file = image.file();
     let set = crate::set::of_image(image)?;
+    let isa = RiscvDecoder::new(set);
     let view = ProgramView::new(image.bytes(), file, ConstantMemory::default(), control)?
         .map_err(crate::outside_profile)?;
     let mut observe = |function: &Function,
@@ -491,7 +492,7 @@ pub(crate) fn observing<R>(
      -> Result<Observation> {
         let code = function_bytes(file, function)?;
         let references =
-            PreparedReferences::new(&[], function.section as u32, &RiscvDecoder, control)?;
+            PreparedReferences::new(&[], function.section as u32, &isa, control)?;
         let mut observer = Observer {
             deepest: 0,
             shallowest: 0,
@@ -521,7 +522,7 @@ pub(crate) fn observing<R>(
                 call_behavior,
             },
             tables,
-            &RiscvDecoder,
+            &isa,
             control,
             &mut observer,
             // The psABI preserves sp and the saved registers across calls.

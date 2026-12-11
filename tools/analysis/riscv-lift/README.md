@@ -30,7 +30,7 @@ A `jalr` through `ra` or `t0` at offset zero that links neither decodes as
 every other `jalr` is `Indirect`, so no consumer recognizes returns by
 register.
 
-`is_base_instruction` is the provenance consumers' classification: an
+`RiscvDecoder::is_base` is the provenance consumers' classification: an
 operation of the RV32I base, M or A, as the decoder's `extension()` names
 it, of either length (a C or Zcb form is the operation it encodes); `unimp`
 and a trap return, of no extension either, are told apart by their flow. It excludes Zicsr, Zba, Zbb, Zbs, Zcmp and

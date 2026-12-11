@@ -6,6 +6,7 @@
 use std::fmt;
 
 use oer_tools_analysis_riscv_decode::{Extensions, FileSet, NotDecoded};
+use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{Error, ErrorCode};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 pub use oer_tools_analysis_riscv_program::facts::declared_set;
@@ -54,6 +55,18 @@ pub const fn of(declared: FileSet<'_>) -> Result<Extensions, SetRefusal> {
 /// [`SetRefusal::Undeclared`].
 pub const fn of_image(image: &ImageFacts<'_>) -> Result<Extensions, SetRefusal> {
     of(image.declared())
+}
+
+/// The decoder of `image`: its set, as [`of_image`] gives it.
+///
+/// # Errors
+///
+/// [`SetRefusal::Undeclared`].
+pub const fn decoder(image: &ImageFacts<'_>) -> Result<RiscvDecoder, SetRefusal> {
+    match of_image(image) {
+        Ok(set) => Ok(RiscvDecoder::new(set)),
+        Err(refusal) => Err(refusal),
+    }
 }
 
 /// The set of the executable whose contents are `file`, read where it is

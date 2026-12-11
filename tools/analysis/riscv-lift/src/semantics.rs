@@ -11,7 +11,7 @@ impl FunctionSemantics for RiscvDecoder {
             left,
             right,
             ..
-        } = decode_instruction(bytes)?.0.flow()
+        } = self.instruction(bytes)?.0.flow()
         else {
             return None;
         };
@@ -23,7 +23,7 @@ impl FunctionSemantics for RiscvDecoder {
     }
 
     fn lift(&self, bytes: &[u8]) -> Lifted {
-        let Some((instruction, _)) = decode_instruction(bytes) else {
+        let Some((instruction, _)) = self.instruction(bytes) else {
             return Lifted::one(SemanticOp::Unsupported);
         };
         let flow = instruction.flow();

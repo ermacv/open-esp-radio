@@ -380,7 +380,7 @@ pub(super) fn installs_stack_pointer(
             }
             continue;
         }
-        let operation = RiscvDecoder.lift(bytes).operation();
+        let operation = RiscvDecoder::new(set).lift(bytes).operation();
         let upper_now = instruction
             .value()
             .single()

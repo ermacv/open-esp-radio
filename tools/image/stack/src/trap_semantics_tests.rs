@@ -2,7 +2,6 @@ use super::*;
 use oer_tools_analysis_riscv_analysis::{
     FunctionInput, PreparedReferences, closes_local_graph, research,
 };
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 
 #[test]
@@ -19,7 +18,7 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
         let mut bytes = trap;
         bytes.extend_from_slice(&RET.to_le_bytes());
         assert_eq!(
-            RiscvDecoder.decode(&bytes).unwrap().flow,
+            crate::tests::declared_decoder().decode(&bytes).unwrap().flow,
             InstructionFlow::Trap
         );
         for traps in [TrapSemantics::Unknown, TrapSemantics::Terminal] {
@@ -40,7 +39,7 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
                     returns: &NoSummaries,
                     call_behavior: &UnknownCallBehavior,
                 },
-                &RiscvDecoder,
+                &crate::tests::declared_decoder(),
                 &mut Work::new(u64::MAX),
                 &mut saved,
                 Some(CallAbi::RiscvInteger),
@@ -82,12 +81,12 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
     }
     for word in [0x0010_0073u32, 0x0000_0073] {
         assert_eq!(
-            RiscvDecoder.decode(&word.to_le_bytes()).unwrap().flow,
+            crate::tests::declared_decoder().decode(&word.to_le_bytes()).unwrap().flow,
             InstructionFlow::Stop
         );
     }
     assert_eq!(
-        RiscvDecoder.decode(&[1, 0]).unwrap().flow,
+        crate::tests::declared_decoder().decode(&[1, 0]).unwrap().flow,
         InstructionFlow::Next
     );
 }

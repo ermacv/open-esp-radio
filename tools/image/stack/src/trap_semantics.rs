@@ -2,7 +2,6 @@
 //! close any function. Platform callers supply every hart's exception entry.
 use crate::{Analysis, TrapEntry, TrapSemantics, inspect_function_as, trap_entry};
 use oer_tools_analysis_riscv_analysis::{KnownJump, ResearchOptions, closes_local_graph};
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::{collections::BTreeMap, fmt};
@@ -234,6 +233,7 @@ fn non_returning(
         let Some(function) = function else {
             return Ok(false);
         };
+        let isa = crate::set::decoder(image)?;
         let extent = CodeRange {
             start: address.into(),
             length: function.size.into(),
@@ -255,7 +255,7 @@ fn non_returning(
             behavior,
             options,
             &[],
-            &RiscvDecoder,
+            &isa,
             TrapSemantics::Unknown,
             control,
             &mut exits,
@@ -278,7 +278,7 @@ fn non_returning(
                 behavior,
                 options,
                 &refinements,
-                &RiscvDecoder,
+                &isa,
                 TrapSemantics::Unknown,
                 control,
                 &mut exits,

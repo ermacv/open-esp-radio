@@ -39,11 +39,56 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_tools_analysis_riscv_decode::{
-    Comparison, DECODED, Extension, Flow, Instruction, Link, Target, Trap,
+    Comparison, Extension, Extensions, Flow, Instruction, Link, Target, Trap,
 };
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::rv32::{self, Role};
-pub struct RiscvDecoder;
+/// The decoder of one file: it decodes the set the file is read by, and
+/// an encoding outside it is no instruction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RiscvDecoder {
+    set: Extensions,
+}
+
+impl RiscvDecoder {
+    /// The decoder of a file read by `set`.
+    pub const fn new(set: Extensions) -> Self {
+        Self { set }
+    }
+
+    /// The set it decodes.
+    pub const fn set(self) -> Extensions {
+        self.set
+    }
+
+    /// The instruction at the start of `bytes` within the set, and its
+    /// length in bytes.
+    fn instruction(self, bytes: &[u8]) -> Option<(Instruction, usize)> {
+        oer_tools_analysis_riscv_decode::decode(bytes, self.set)
+            .ok()
+            .map(|decoded| (decoded.instruction(), decoded.length().bytes()))
+    }
+
+    /// Whether the next instruction is an RV32I, M or A operation, of
+    /// either length: a 16-bit C or Zcb form is the operation it encodes.
+    /// Zicsr, Zba, Zbb, Zbs, Zcmp and floating-point forms are excluded even
+    /// when they lift to supported integer operations. This classification
+    /// does not imply that all semantic effects are known.
+    pub fn is_base(self, bytes: &[u8]) -> bool {
+        // `unimp` and a trap return are of no extension either: their flows
+        // tell them from the base.
+        self.instruction(bytes).is_some_and(|(instruction, _)| {
+            matches!(
+                instruction.extension(),
+                None | Some(Extension::M | Extension::A)
+            ) && !matches!(
+                instruction.flow(),
+                Flow::Trap(Trap::Illegal) | Flow::TrapReturn(_)
+            )
+        })
+    }
+}
+
 impl FunctionDecoder for RiscvDecoder {
     fn unsupported_flow(&self, bytes: &[u8]) -> UnsupportedFlow {
         // ISA structure only, not CSR/privileged execution support. Zicsr:
@@ -84,7 +129,7 @@ impl FunctionDecoder for RiscvDecoder {
         UnsupportedFlow::Unknown
     }
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
-        let (instruction, width) = decode_instruction(bytes)?;
+        let (instruction, width) = self.instruction(bytes)?;
         let flow = flow(instruction.flow());
         Some(DecodedOp {
             length: width as u8,
@@ -154,8 +199,22 @@ impl FunctionDecoder for RiscvDecoder {
 }
 
 #[cfg(test)]
+/// The decoder of a file that declares every name the decoder decodes.
+fn riscv() -> RiscvDecoder {
+    let Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) =
+        oer_tools_analysis_riscv_decode::FileSet::read(Some(
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+        ))
+    else {
+        panic!("the fixture's string declares a set");
+    };
+    RiscvDecoder::new(declared.set)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
     use oer_tools_analysis_riscv_decode::IntegerOp;
     use oer_tools_analysis_riscv_program::rv32::{R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I};
     fn relocation(offset: u64, kind: u32, target_offset: u64) -> FunctionRelocation {
@@ -192,15 +251,13 @@ mod tests {
         hi.addend = Some(4);
         let other = relocation(20, R_RISCV_PCREL_HI20.0, 256);
         let all = [hi.clone(), other, lo.clone()];
-        let r = RiscvDecoder
-            .reference(&lo, &all, 1, &mut Work::new(u64::MAX))
+        let r = riscv().reference(&lo, &all, 1, &mut Work::new(u64::MAX))
             .unwrap();
         assert!(r.known);
         assert_eq!(r.target, hi.target);
         assert_eq!(r.addend, Some(4));
         assert_eq!(r.paired, Some((9, 0)));
-        let r = RiscvDecoder
-            .reference(&lo, &[hi.clone(), hi], 1, &mut Work::new(u64::MAX))
+        let r = riscv().reference(&lo, &[hi.clone(), hi], 1, &mut Work::new(u64::MAX))
             .unwrap();
         assert!(!r.known);
     }
@@ -222,10 +279,10 @@ mod tests {
                     left: Operand::Register(register as u8),
                     right: Operand::Immediate(signed as u32),
                 };
-                assert_eq!(RiscvDecoder.lift(&half.to_le_bytes()).operation(), expected);
-                assert_eq!(RiscvDecoder.lift(&word.to_le_bytes()).operation(), expected);
-                let compressed = RiscvDecoder.decode(&half.to_le_bytes()).unwrap();
-                let full = RiscvDecoder.decode(&word.to_le_bytes()).unwrap();
+                assert_eq!(riscv().lift(&half.to_le_bytes()).operation(), expected);
+                assert_eq!(riscv().lift(&word.to_le_bytes()).operation(), expected);
+                let compressed = riscv().decode(&half.to_le_bytes()).unwrap();
+                let full = riscv().decode(&word.to_le_bytes()).unwrap();
                 assert_eq!(compressed.text, full.text);
                 assert_eq!(compressed.length, 2);
                 assert_eq!(full.length, 4);
@@ -234,7 +291,7 @@ mod tests {
         // Ordinary ANDI has twelve immediate bits; it must not be truncated.
         for signed in [-2048i32, -33, 32, 63, 2047] {
             let word = ((signed as u32 & 0xfff) << 20) | 0x57513;
-            assert!(matches!(RiscvDecoder.lift(&word.to_le_bytes()).operation(),
+            assert!(matches!(riscv().lift(&word.to_le_bytes()).operation(),
                 SemanticOp::Integer { right: Operand::Immediate(value), .. }
                 if value == signed as u32));
         }
@@ -242,14 +299,14 @@ mod tests {
     #[test]
     fn fence_i_falls_through_and_changes_nothing_of_the_model() {
         let fence_i = 0x0000_100fu32.to_le_bytes();
-        let decoded = RiscvDecoder.decode(&fence_i).unwrap();
+        let decoded = riscv().decode(&fence_i).unwrap();
         assert_eq!(decoded.flow, InstructionFlow::Next);
         assert_eq!((decoded.length, decoded.text.as_str()), (4, "fence.i"));
-        assert_eq!(RiscvDecoder.lift(&fence_i).operation(), SemanticOp::None);
+        assert_eq!(riscv().lift(&fence_i).operation(), SemanticOp::None);
     }
     #[test]
     fn a_trap_return_is_its_own_flow() {
-        let flow = |word: u32| RiscvDecoder.decode(&word.to_le_bytes()).unwrap().flow;
+        let flow = |word: u32| riscv().decode(&word.to_le_bytes()).unwrap().flow;
         // mret; sret; dret
         for word in [0x3020_0073u32, 0x1020_0073, 0x7b20_0073] {
             assert_eq!(flow(word), InstructionFlow::TrapReturn, "{word:#010x}");
@@ -258,7 +315,7 @@ mod tests {
 
     #[test]
     fn only_a_jump_through_a_link_register_at_zero_that_links_nothing_returns() {
-        let flow = |word: u32| RiscvDecoder.decode(&word.to_le_bytes()).unwrap().flow;
+        let flow = |word: u32| riscv().decode(&word.to_le_bytes()).unwrap().flow;
         // jr t0
         assert_eq!(flow(0x0002_8067), InstructionFlow::Return { base: 5 });
         // jalr zero, 4(ra); jalr ra, 0(t0); jr a5; jalr t1, 0(ra), which
@@ -278,21 +335,21 @@ mod tests {
         }
         // c.jr ra
         assert_eq!(
-            RiscvDecoder.decode(&0x8082u16.to_le_bytes()).unwrap().flow,
+            riscv().decode(&0x8082u16.to_le_bytes()).unwrap().flow,
             InstructionFlow::Return { base: 1 }
         );
     }
     #[test]
     fn decoding_rejects_truncated_long_and_unsupported_encodings() {
-        assert_eq!(RiscvDecoder.decode(&[1, 0]).unwrap().length, 2);
-        assert!(RiscvDecoder.decode(&[0x13, 0, 0]).is_none());
+        assert_eq!(riscv().decode(&[1, 0]).unwrap().length, 2);
+        assert!(riscv().decode(&[0x13, 0, 0]).is_none());
         assert!(matches!(
-            RiscvDecoder.decode(&[0x6f, 1, 0x40, 0]).unwrap().flow,
+            riscv().decode(&[0x6f, 1, 0x40, 0]).unwrap().flow,
             InstructionFlow::Jump { link: false, .. }
         ));
-        assert!(RiscvDecoder.decode(&[0xff, 0xff, 0xff, 0xff]).is_none());
+        assert!(riscv().decode(&[0xff, 0xff, 0xff, 0xff]).is_none());
         assert_eq!(
-            RiscvDecoder.decode(&[0x67, 0x80, 0, 0]).unwrap().flow,
+            riscv().decode(&[0x67, 0x80, 0, 0]).unwrap().flow,
             InstructionFlow::Return { base: 1 }
         );
     }
@@ -331,47 +388,20 @@ fn flow(flow: Flow) -> InstructionFlow {
     }
 }
 
-/// Every form the decoder knows: `rv32imafc` with the bit-manipulation and
-/// code-size extensions, without Zcmt.
-pub fn decode_instruction(bytes: &[u8]) -> Option<(Instruction, usize)> {
-    oer_tools_analysis_riscv_decode::decode(bytes, DECODED)
-        .ok()
-        .map(|decoded| (decoded.instruction(), decoded.length().bytes()))
-}
-
-/// Whether the next instruction is an RV32I, M or A operation, of either
-/// length: a 16-bit C or Zcb form is the operation it encodes. Zicsr, Zba,
-/// Zbb, Zbs, Zcmp and floating-point forms are excluded even when they
-/// lift to supported integer operations. This classification does not
-/// imply that all semantic effects are known.
-pub fn is_base_instruction(bytes: &[u8]) -> bool {
-    // `unimp` and a trap return are of no extension either: their flows
-    // tell them from the base.
-    decode_instruction(bytes).is_some_and(|(instruction, _)| {
-        matches!(
-            instruction.extension(),
-            None | Some(Extension::M | Extension::A)
-        ) && !matches!(
-            instruction.flow(),
-            Flow::Trap(Trap::Illegal) | Flow::TrapReturn(_)
-        )
-    })
-}
-
 mod semantics;
 
 /// The structural decoder can identify a non-control instruction even when
 /// its integer effects are unsupported. Visit its continuation, with every
 /// value killed by `Unsupported`, rather than silently losing an incoming
 /// edge (for example the executor loop's `wfi`).
-pub struct StructuralRiscvDecoder;
+pub struct StructuralRiscvDecoder(pub RiscvDecoder);
 impl FunctionDecoder for StructuralRiscvDecoder {
     fn decode(&self, bytes: &[u8]) -> Option<DecodedOp> {
-        RiscvDecoder.decode(bytes).or_else(|| {
+        self.0.decode(bytes).or_else(|| {
             let length = oer_tools_analysis_riscv_decode::length(*bytes.first()?)
                 .ok()?
                 .bytes();
-            (RiscvDecoder.unsupported_flow(bytes.get(..length)?) == UnsupportedFlow::NonControl)
+            (self.0.unsupported_flow(bytes.get(..length)?) == UnsupportedFlow::NonControl)
                 .then_some(DecodedOp {
                     length: length as u8,
                     text: String::new(),
@@ -386,25 +416,25 @@ impl FunctionDecoder for StructuralRiscvDecoder {
         section: u32,
         control: &mut Work,
     ) -> Result<NormalizedReference> {
-        RiscvDecoder.reference(relocation, all, section, control)
+        self.0.reference(relocation, all, section, control)
     }
 }
 
 impl FunctionSemantics for StructuralRiscvDecoder {
     fn interrupt_wait(&self, bytes: &[u8]) -> bool {
-        RiscvDecoder.interrupt_wait(bytes)
+        self.0.interrupt_wait(bytes)
     }
     fn branch(&self, bytes: &[u8]) -> Option<(Comparison, Operand, Operand)> {
-        RiscvDecoder.branch(bytes)
+        self.0.branch(bytes)
     }
     fn lift(&self, bytes: &[u8]) -> Lifted {
-        RiscvDecoder.lift(bytes)
+        self.0.lift(bytes)
     }
     fn value_relocation(
         &self,
         relocation: &FunctionRelocation,
         operation: SemanticOp,
     ) -> ValueRelocation {
-        RiscvDecoder.value_relocation(relocation, operation)
+        self.0.value_relocation(relocation, operation)
     }
 }

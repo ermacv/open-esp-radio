@@ -50,7 +50,7 @@ fn audit_entries(bytes: &[u8]) -> Result<()> {
         &elf,
         &elf.addresses(),
         &swapping(),
-        oer_tools_analysis_riscv_decode::DECODED,
+        crate::every_decoded(),
     )
 }
 

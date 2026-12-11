@@ -227,6 +227,15 @@ const RODATA: u32 = 0x2000;
 /// before images were read by the set they declare.
 pub(crate) const DECLARED: &str = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt";
 
+/// The decoder of a file that declares [`DECLARED`].
+pub(crate) fn declared_decoder() -> oer_tools_analysis_riscv_lift::RiscvDecoder {
+    let declared = oer_tools_analysis_riscv_decode::FileSet::read(Some(DECLARED))
+        .expect("the tests' string declares a set");
+    oer_tools_analysis_riscv_lift::RiscvDecoder::new(
+        crate::set::of(declared).expect("the tests' string declares a set"),
+    )
+}
+
 /// The bytes of a `.riscv.attributes` section declaring `isa`
 /// (`Tag_RISCV_arch`), as LLVM writes it: the format's version `A`, the
 /// vendor sub-section's length and `riscv`, then `Tag_File` with its length
