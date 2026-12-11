@@ -205,8 +205,8 @@ fn a_read_no_repeat_follows_is_an_access_alone() {
 #[test]
 fn a_mark_no_rule_places_is_kept_as_itself() {
     let polled = Mark::Polled {
-        reads: 1,
-        ready: true,
+        reads: 2,
+        ready: false,
     };
     let record = [
         Entry::Mark(Mark::Repeat),
@@ -271,9 +271,10 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     let first = view(&[
         write(4, 1),
         Entry::Mark(Mark::Settle(20)),
+        read(8, 1),
         read(8, 0),
         Entry::Mark(Mark::Polled {
-            reads: 1,
+            reads: 2,
             ready: true,
         }),
         Entry::Mark(Mark::Settle(1)),
@@ -313,4 +314,74 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     let mut sampled = first.clone();
     sampled[2].samples = 9;
     assert!(time_places(&first, &sampled).iter().all(Place::same));
+}
+
+#[test]
+fn a_word_ready_at_its_first_read_shows_no_wait_on_either_side() {
+    let polled = |reads| Mark::Polled { reads, ready: true };
+    // Ours: a poll's settle, its one read, ready.
+    let ours = view(&[
+        Entry::Mark(Mark::Settle(20)),
+        read(8, 0),
+        Entry::Mark(polled(1)),
+    ]);
+    // Ours without the settle's mark (no sample began it).
+    let unmarked = view(&[read(8, 0), Entry::Mark(polled(1))]);
+    // The machine's: the read no repeat follows.
+    let machine = view(&[read(8, 0)]);
+    for side in [&ours, &unmarked, &machine] {
+        assert_eq!(entries(side), [accessed(read(8, 0))]);
+    }
+    assert!(time_places(&ours, &machine).iter().all(Place::same));
+}
+
+#[test]
+fn a_wait_is_compared_by_its_word_and_end_and_its_bound_only_where_both_state_one() {
+    let wait = |bound, ended| {
+        Planed::Time(Time::Wait {
+            word: WORD,
+            bound,
+            ended,
+        })
+    };
+    // The machine's wait states no bound: its word and end decide.
+    assert!(same_ask(
+        &wait(Some(20), Ended::Ready),
+        &wait(None, Ended::Ready)
+    ));
+    assert!(same_ask(
+        &wait(None, Ended::Ready),
+        &wait(Some(20), Ended::Ready)
+    ));
+    assert!(!same_ask(
+        &wait(Some(20), Ended::RanOut),
+        &wait(None, Ended::Ready)
+    ));
+    // Two bounds are compared.
+    assert!(!same_ask(
+        &wait(Some(20), Ended::Ready),
+        &wait(Some(10), Ended::Ready)
+    ));
+    let other = Planed::Time(Time::Wait {
+        word: Word {
+            region: STATUS,
+            offset: 12,
+        },
+        bound: None,
+        ended: Ended::Ready,
+    });
+    assert!(!same_ask(&wait(None, Ended::Ready), &other));
+    // A hold and a timer's wait of one length ask the same.
+    assert!(same_ask(
+        &Planed::Time(Time::Hold(100)),
+        &Planed::Time(Time::Timer(100))
+    ));
+    assert!(!same_ask(
+        &Planed::Time(Time::Hold(100)),
+        &Planed::Time(Time::Timer(10))
+    ));
+    assert!(!same_ask(
+        &Planed::Time(Time::Hold(1)),
+        &wait(None, Ended::Ready)
+    ));
 }

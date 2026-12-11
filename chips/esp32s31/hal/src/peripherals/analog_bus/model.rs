@@ -80,6 +80,18 @@ impl AnalogAsWritten {
         self.bytes.set(bytes);
         byte
     }
+
+    /// Every register written, with the byte its last write left: the
+    /// register file's state.
+    pub fn written_bytes(&self) -> Vec<(Address, u8)> {
+        let bytes = self.bytes.take();
+        let written = bytes
+            .iter()
+            .map(|(&address, &byte)| (address, byte))
+            .collect();
+        self.bytes.set(bytes);
+        written
+    }
 }
 
 impl AnalogSpace for AnalogAsWritten {

@@ -935,3 +935,16 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     assert_eq!(kept, others);
     assert!(!others.is_empty(), "the host map and the read mask stay");
 }
+
+#[test]
+fn the_register_file_gives_every_register_written_with_its_last_byte() {
+    let space = AnalogAsWritten::new(ANSWERED);
+    assert_eq!(space.written_bytes(), []);
+    space.written(Address::new(0x69, 4), 1, 0);
+    space.written(Address::new(0x67, 2), 2, 1);
+    space.written(Address::new(0x69, 4), 3, 2);
+    let written = space.written_bytes();
+    assert_eq!(written.len(), 2);
+    assert!(written.contains(&(Address::new(0x67, 2), 2)));
+    assert!(written.contains(&(Address::new(0x69, 4), 3)));
+}

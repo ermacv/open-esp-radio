@@ -4,9 +4,12 @@
 //! - **Accesses:** every write, and every read that is not a sample of a
 //!   wait. Compared exactly: order and values.
 //! - **Time:** what the code asks of time. A hold (n µs, unconditional) is
-//!   compared by its length; a wait for a device by its word, its bound
-//!   (none for a wait without one) and how it ended. A wait's samples are
-//!   counted and printed, never compared.
+//!   compared by its length; a wait for a device by its word and how it
+//!   ended, and by its bound where both sides state one. A wait's samples
+//!   are counted and printed, never compared; a word found ready at its
+//!   first read shows no wait on either side. A hold and a timer's wait of
+//!   one length ask the same. The plane is compared where the accesses
+//!   agree: its places are keyed by the accesses before them.
 //!
 //! A wait's first read stays an access: the code reads the word once
 //! whatever the time; each read after it repeats the question "is it time
@@ -110,6 +113,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
                 viewed.push(time(at, Time::Timer(micros)));
                 at.saturating_add(1)
             }
+            // A poll found ready at its first read with no settle before
+            // it shows no wait, as a machine's read no repeat follows.
+            Entry::Mark(Mark::Polled { reads, ready: true }) if reads <= 1 => at.saturating_add(1),
             Entry::Mark(mark @ (Mark::Polled { .. } | Mark::Repeat)) => {
                 viewed.push(time(at, Time::Unplaced(mark)));
                 at.saturating_add(1)
@@ -209,15 +215,19 @@ fn settle(entries: &[Entry<Mark>], at: usize, micros: u32, viewed: &mut Vec<View
             (None, Some(first)) => {
                 word = Some(first);
                 viewed.push(access(index, read));
-                viewed.push(Viewed {
-                    at: index,
-                    entry: Planed::Time(Time::Wait {
-                        word: first,
-                        bound: Some(micros),
-                        ended: if ready { Ended::Ready } else { Ended::RanOut },
-                    }),
-                    samples: reads,
-                });
+                // A word found ready at its first read shows no wait, as a
+                // machine's read that no repeat follows shows none.
+                if !(ready && reads <= 1) {
+                    viewed.push(Viewed {
+                        at: index,
+                        entry: Planed::Time(Time::Wait {
+                            word: first,
+                            bound: Some(micros),
+                            ended: if ready { Ended::Ready } else { Ended::RanOut },
+                        }),
+                        samples: reads,
+                    });
+                }
             }
             (Some(waited), Some(again)) if waited == again => {}
             _ => viewed.push(access(index, read)),
@@ -296,16 +306,45 @@ pub struct Place {
     pub second: Vec<Viewed>,
 }
 
+/// Whether two entries of the time plane ask the same of time. A wait is
+/// compared by its word and how it ended, and by its bound only where both
+/// sides have one: a wait without a bound (the machine's) states none to
+/// compare. A hold and a timer's wait are compared by their length. Every
+/// other entry is compared whole.
+pub fn same_ask(one: &Planed, other: &Planed) -> bool {
+    match (one, other) {
+        (
+            Planed::Time(Time::Wait { word, bound, ended }),
+            Planed::Time(Time::Wait {
+                word: other_word,
+                bound: other_bound,
+                ended: other_ended,
+            }),
+        ) => {
+            word == other_word
+                && ended == other_ended
+                && (bound.is_none() || other_bound.is_none() || bound == other_bound)
+        }
+        // A hold and a timer's wait of one length ask the same: n µs,
+        // whatever the code waits them on.
+        (
+            Planed::Time(Time::Hold(micros) | Time::Timer(micros)),
+            Planed::Time(Time::Hold(other_micros) | Time::Timer(other_micros)),
+        ) => micros == other_micros,
+        _ => one == other,
+    }
+}
+
 impl Place {
     /// Whether the two sides asked the same of time here: the entries
-    /// compared, their samples not.
+    /// compared by [`same_ask`], their samples not.
     pub fn same(&self) -> bool {
         self.first.len() == self.second.len()
             && self
                 .first
                 .iter()
                 .zip(&self.second)
-                .all(|(one, other)| one.entry == other.entry)
+                .all(|(one, other)| same_ask(&one.entry, &other.entry))
     }
 }
 

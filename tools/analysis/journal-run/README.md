@@ -25,7 +25,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 | Plane | Holds | Compared |
 | --- | --- | --- |
 | Accesses | every write; every read that is not a sample of a wait | exactly: order and values, to the first access where they part |
-| Time | a hold (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it: every place where they differ is printed |
+| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it, up to the access where the accesses part: a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one; every place where they differ is printed, and the places after the parting are counted, not compared |
 
 - A wait's first read is an access; each read after it is a sample, counted
   and printed, never compared.
@@ -34,6 +34,9 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 - A run on the machine: a read followed by repeats of the same word is a
   wait without a bound; a read found ready at once shows no wait; a taken
   call is a hold.
+- A word found ready at its first read shows no wait on either side: a
+  poll of one read that ended ready is its access alone, as a machine's
+  read no repeat follows.
 - A mark no rule places is kept as itself and compared.
 
 The two sides, `first` and `second`, are treated alike: a native and an

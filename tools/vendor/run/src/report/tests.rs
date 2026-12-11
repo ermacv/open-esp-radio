@@ -35,11 +35,13 @@ fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> 
         case: CASES[0],
         ours: Ok((Ok(()), PhyRecord::Clean)),
         ours_view: view(ours),
+        ours_state: Default::default(),
         vendor: run::Run {
             ended,
             labels: vec![(0, CODE)],
         },
         vendor_view: view(vendor),
+        vendor_state: Default::default(),
     }
 }
 
@@ -128,11 +130,13 @@ fn registration_of(
     registration::Compared {
         ours: ours_ended,
         ours_view: view(ours),
+        ours_state: Default::default(),
         vendor: run::Run {
             ended,
             labels: vec![(0, CODE)],
         },
         vendor_view: view(vendor),
+        vendor_state: Default::default(),
     }
 }
 
@@ -279,7 +283,38 @@ fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label(
              \x20 time     differs at 1 of 1 places\n\
              \x20   after access   1, in vendor_fn\n\
              \x20     ours   hold 1 µs\n\
-             \x20     vendor hold 2 µs\n"
+             \x20     vendor hold 2 µs\n\
+             \x20 state    same (0 words and 0 analog registers changed)\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
+    use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+    let at = |words: Vec<u32>, analog: Vec<(Address, u8)>| registration::State {
+        memories: vec![(STATUS, words)],
+        analog,
+    };
+    let register = Address::new(0x62, 1);
+    // Word 0 inherited different and untouched; word 1 written the same.
+    let ours = (at(vec![7, 0], vec![]), at(vec![7, 5], vec![(register, 1)]));
+    let vendor = (at(vec![9, 0], vec![]), at(vec![9, 5], vec![(register, 1)]));
+    let mut out = String::new();
+    assert!(state(&mut out, &ours, &vendor), "{out}");
+    assert_eq!(
+        out,
+        "  state    same (1 words and 1 analog registers changed)\n"
+    );
+    // The vendor's entry writes word 0 too, and another register byte.
+    let vendor = (at(vec![9, 0], vec![]), at(vec![3, 5], vec![(register, 2)]));
+    let mut out = String::new();
+    assert!(!state(&mut out, &ours, &vendor));
+    assert!(
+        out.starts_with(
+            "  state    differs at 1 of 2 words and 1 of 1 analog registers changed\n\
+             \x20          first word status+0x000: ours 0x00000007, vendor 0x00000003\n"
         ),
         "{out}"
     );

@@ -119,7 +119,14 @@ pub fn case<'n>(
         },
         names,
     );
-    if ran { planes } else { Verdict::Stopped }
+    let same_state = state(out, &compared.ours_state, &compared.vendor_state);
+    if !ran {
+        Verdict::Stopped
+    } else if same_state {
+        planes
+    } else {
+        Verdict::Differs
+    }
 }
 
 /// The address a stop names, where it names one.
@@ -176,9 +183,101 @@ pub fn registration<'n>(
         },
         names,
     );
-    if ours_ran && vendor_ran {
+    let same_state = state(out, &compared.ours_state, &compared.vendor_state);
+    if !(ours_ran && vendor_ran) {
+        Verdict::Stopped
+    } else if same_state {
         planes
     } else {
-        Verdict::Stopped
+        Verdict::Differs
     }
+}
+
+/// Write how the two sides' states compare to `out`: each word and each
+/// analog register that either side changed between its entry's start and
+/// its end, by its value at the end, the first difference of each kind
+/// named; whether they are the same. What neither entry changed (the
+/// state each inherited) is not compared.
+fn state(
+    out: &mut String,
+    (ours_start, ours): &(registration::State, registration::State),
+    (vendor_start, vendor): &(registration::State, registration::State),
+) -> bool {
+    let word = |state: &registration::State, memory: usize, index: usize| {
+        state
+            .memories
+            .get(memory)
+            .and_then(|(_, words)| words.get(index))
+            .copied()
+    };
+    let mut changed = 0_usize;
+    let mut words = Vec::new();
+    for (memory, (region, end)) in ours.memories.iter().enumerate() {
+        for index in 0..end.len() {
+            let ours_end = word(ours, memory, index);
+            let vendor_end = word(vendor, memory, index);
+            if ours_end == word(ours_start, memory, index)
+                && vendor_end == word(vendor_start, memory, index)
+            {
+                continue;
+            }
+            changed = changed.saturating_add(1);
+            if ours_end != vendor_end {
+                words.push((region.name(), index.saturating_mul(4), ours_end, vendor_end));
+            }
+        }
+    }
+    let byte = |state: &registration::State, address| {
+        state
+            .analog
+            .iter()
+            .find(|&&(at, _)| at == address)
+            .map(|&(_, byte)| byte)
+    };
+    let addresses: std::collections::BTreeSet<_> = ours
+        .analog
+        .iter()
+        .chain(&vendor.analog)
+        .map(|&(address, _)| address)
+        .filter(|&address| {
+            byte(ours, address) != byte(ours_start, address)
+                || byte(vendor, address) != byte(vendor_start, address)
+        })
+        .collect();
+    let analog: Vec<_> = addresses
+        .iter()
+        .filter_map(|&address| {
+            let (one, other) = (byte(ours, address), byte(vendor, address));
+            (one != other).then_some((address, one, other))
+        })
+        .collect();
+    if words.is_empty() && analog.is_empty() {
+        out.push_str(&format!(
+            "  state    same ({changed} words and {} analog registers changed)\n",
+            addresses.len()
+        ));
+        return true;
+    }
+    out.push_str(&format!(
+        "  state    differs at {} of {changed} words and {} of {} analog registers changed\n",
+        words.len(),
+        analog.len(),
+        addresses.len()
+    ));
+    if let Some((region, offset, one, other)) = words.first() {
+        let value = |word: &Option<u32>| {
+            word.map_or_else(|| "none".to_owned(), |word| format!("{word:#010x}"))
+        };
+        out.push_str(&format!(
+            "           first word {region}+{offset:#05x}: ours {}, vendor {}\n",
+            value(one),
+            value(other)
+        ));
+    }
+    if let Some((address, one, other)) = analog.first() {
+        out.push_str(&format!(
+            "           first analog register {address:?}: ours {one:?}, vendor {other:?}\n"
+        ));
+    }
+    false
 }
