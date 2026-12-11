@@ -39,6 +39,9 @@
 //! peer it learns, on the receive ring's atoms over the radio domain the
 //! probe holds itself. See the README.
 
+// The waits' book: the radio reads it on the chip; the host tests it.
+#[cfg(any(test, target_arch = "riscv32"))]
+mod book;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the receiver's half is esp32s31-rx-ring's")

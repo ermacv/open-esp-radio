@@ -32,6 +32,9 @@
 //! radio domain the probe holds, case C's frames from the sender served by
 //! the product's ring. See the README.
 
+#[cfg(target_arch = "riscv32")]
+#[path = "../../esp32s31-case-c-sender/src/book.rs"]
+mod book;
 #[path = "../../esp32s31-case-c-sender/src/case_c.rs"]
 #[cfg_attr(
     not(test),
