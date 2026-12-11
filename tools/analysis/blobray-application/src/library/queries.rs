@@ -49,23 +49,24 @@ pub struct CallersSummary {
 fn query(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     visit: &mut Visit<'_>,
 ) -> Result<QuerySummary> {
     let mut summary = QuerySummary::default();
-    summary.limited = analyze_library(inputs, assumptions, decoder, control, &mut |outcome, c| {
-        match &outcome {
-            LibraryOutcome::Analyzed(analyzed) => {
-                summary.functions += 1;
-                summary.partial += u64::from(!analyzed.complete());
-                summary.partial_causes.add(analyzed.partial_causes(c)?);
+    summary.limited =
+        analyze_library(inputs, assumptions, decoders, control, &mut |outcome, c| {
+            match &outcome {
+                LibraryOutcome::Analyzed(analyzed) => {
+                    summary.functions += 1;
+                    summary.partial += u64::from(!analyzed.complete());
+                    summary.partial_causes.add(analyzed.partial_causes(c)?);
+                }
+                LibraryOutcome::Blocked { .. } => summary.blocked += 1,
+                LibraryOutcome::Gap { .. } => summary.gaps += 1,
             }
-            LibraryOutcome::Blocked { .. } => summary.blocked += 1,
-            LibraryOutcome::Gap { .. } => summary.gaps += 1,
-        }
-        visit(outcome, c)
-    })?;
+            visit(outcome, c)
+        })?;
     Ok(summary)
 }
 
@@ -76,12 +77,12 @@ pub fn field_accesses(
     assumptions: Assumptions<'_>,
     offset: i64,
     width: Option<u8>,
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     emit: &mut Emit<'_, FunctionResult<field::FieldAccessFunction>>,
 ) -> Result<FieldSummary> {
     let mut unknown_addresses = 0;
-    let analysis = query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+    let analysis = query(inputs, assumptions, decoders, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
                 unknown_addresses += field::unknown_addresses(analyzed.records);
@@ -123,13 +124,13 @@ pub fn call_arguments(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     symbols: &[String],
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     emit: &mut Emit<'_, FunctionResult<call_arguments::CallingFunction>>,
 ) -> Result<QuerySummary> {
     let targets =
         references::Targets::capture(inputs, references::Names::Listed(symbols), control)?;
-    query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+    query(inputs, assumptions, decoders, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
                 let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
@@ -165,7 +166,7 @@ pub fn callers(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     symbols: &[String],
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
     emit: &mut Emit<'_, CallerResult>,
 ) -> Result<CallersSummary> {
@@ -173,7 +174,7 @@ pub fn callers(
         references::Targets::capture(inputs, references::Names::Listed(symbols), control)?;
     let mut stored = references::StoredScan::default();
     stored.scan_data(inputs, &targets, control)?;
-    let analysis = query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+    let analysis = query(inputs, assumptions, decoders, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
                 let references = references::call_sites(
@@ -254,7 +255,7 @@ pub fn parameter_origins(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     question: &ParameterQuestion<'_>,
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
 ) -> Result<ParameterOrigins> {
     let &ParameterQuestion {
@@ -270,7 +271,7 @@ pub fn parameter_origins(
     let (analysis, scan) = index_pass(
         inputs,
         assumptions,
-        decoder,
+        decoders,
         &names,
         &mut index,
         Pass::First {
@@ -303,7 +304,7 @@ pub fn parameter_origins(
         index_pass(
             inputs,
             assumptions,
-            decoder,
+            decoders,
             &names,
             &mut index,
             Pass::Later,
@@ -330,7 +331,7 @@ enum Pass<'p, 'd> {
 fn index_pass(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     names: &BTreeSet<Vec<u8>>,
     index: &mut parameter_origins::CallIndex,
     mut pass: Pass<'_, '_>,
@@ -340,7 +341,7 @@ fn index_pass(
     let targets = references::Targets::capture(inputs, reached, control)?;
     let mut stored = references::StoredScan::default();
     stored.scan_data(inputs, &targets, control)?;
-    let analysis = query(inputs, assumptions, decoder, control, &mut |outcome, c| {
+    let analysis = query(inputs, assumptions, decoders, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
                 let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;

@@ -251,13 +251,15 @@ mod tests {
         hi.addend = Some(4);
         let other = relocation(20, R_RISCV_PCREL_HI20.0, 256);
         let all = [hi.clone(), other, lo.clone()];
-        let r = riscv().reference(&lo, &all, 1, &mut Work::new(u64::MAX))
+        let r = riscv()
+            .reference(&lo, &all, 1, &mut Work::new(u64::MAX))
             .unwrap();
         assert!(r.known);
         assert_eq!(r.target, hi.target);
         assert_eq!(r.addend, Some(4));
         assert_eq!(r.paired, Some((9, 0)));
-        let r = riscv().reference(&lo, &[hi.clone(), hi], 1, &mut Work::new(u64::MAX))
+        let r = riscv()
+            .reference(&lo, &[hi.clone(), hi], 1, &mut Work::new(u64::MAX))
             .unwrap();
         assert!(!r.known);
     }
@@ -429,6 +431,9 @@ impl FunctionSemantics for StructuralRiscvDecoder {
     }
     fn lift(&self, bytes: &[u8]) -> Lifted {
         self.0.lift(bytes)
+    }
+    fn unfollowed_reads(&self, bytes: &[u8]) -> u32 {
+        self.0.unfollowed_reads(bytes)
     }
     fn value_relocation(
         &self,

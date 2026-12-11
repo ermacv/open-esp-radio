@@ -51,8 +51,11 @@ fn analyze(limit: u64) -> Run {
     let mut gaps = 0;
     let result = analyze_library(
         &[archive()],
-        Assumptions::default(),
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        Assumptions {
+            undeclared: crate::sets::read_as_every(),
+            ..Assumptions::default()
+        },
+        &crate::sets::Riscv,
         &mut control,
         &mut |outcome, _| {
             if matches!(outcome, LibraryOutcome::Gap { .. }) {

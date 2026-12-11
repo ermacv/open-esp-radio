@@ -27,9 +27,12 @@ fn operation_work_failure_returns_no_resource_marked_report() {
     let mut emitted = 0;
     let error = register_accesses(
         &[object(0x0000_8067, 4)],
-        Assumptions::default(),
+        Assumptions {
+            undeclared: crate::sets::read_as_every(),
+            ..Assumptions::default()
+        },
         &[],
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &crate::sets::Riscv,
         &mut control,
         &mut |_, _| {
             emitted += 1;
@@ -53,6 +56,7 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
     for call_summaries in [false, true] {
         let assumptions = Assumptions {
             call_summaries,
+            undeclared: crate::sets::read_as_every(),
             ..Assumptions::default()
         };
         let mut blocks = [0; 3];
@@ -61,7 +65,7 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
             assumptions,
             148,
             Some(1),
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &crate::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |result, _| {
                 if matches!(
@@ -81,7 +85,7 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
             &inputs,
             assumptions,
             &symbols,
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &crate::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |result, _| {
                 if matches!(
@@ -101,7 +105,7 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
             &inputs,
             assumptions,
             &symbols,
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &crate::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |result, _| {
                 if matches!(

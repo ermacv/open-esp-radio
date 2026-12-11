@@ -343,7 +343,7 @@ fn collect(
     inputs: &[Executable],
     assumptions: crate::library::Assumptions<'_>,
     ranges: &[ImageRegion],
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
 ) -> Result<Collected> {
     let symbols = symbols(inputs, control)?;
@@ -354,7 +354,7 @@ fn collect(
     let mut blocked = 0;
     let mut gaps = Vec::new();
     let mut limited = AnalysisLimited::default();
-    crate::library::analyze_library(inputs, assumptions, decoder, control, &mut |outcome, c| {
+    crate::library::analyze_library(inputs, assumptions, decoders, control, &mut |outcome, c| {
         match outcome {
             crate::library::LibraryOutcome::Analyzed(analyzed) => {
                 let mut function_limits = analyzed.limits.clone();
@@ -369,7 +369,7 @@ fn collect(
                 )?;
                 let mut flow = crate::registers::ReadObservations::new(
                     &facts,
-                    decoder,
+                    analyzed.decoder,
                     ranges,
                     assumptions.abi,
                     &callees,
@@ -713,7 +713,7 @@ pub fn mmio_diff(
     new: &[Executable],
     assumptions: crate::library::Assumptions<'_>,
     ranges: &[ImageRegion],
-    decoder: &dyn FunctionSemantics,
+    decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
 ) -> Result<(MmioDiff, AnalysisLimited)> {
     crate::registers::validate_ranges(ranges)?;
@@ -728,13 +728,13 @@ pub fn mmio_diff(
         blocked: blocked_before,
         gaps: gaps_before,
         mut limited,
-    } = collect("old", old, assumptions, ranges, decoder, control)?;
+    } = collect("old", old, assumptions, ranges, decoders, control)?;
     let Collected {
         functions: mut after,
         blocked: blocked_after,
         gaps: gaps_after,
         limited: after_limits,
-    } = collect("new", new, assumptions, ranges, decoder, control)?;
+    } = collect("new", new, assumptions, ranges, decoders, control)?;
     limited.merge(&after_limits);
     for Identified { found, .. } in before.iter_mut().chain(after.iter_mut()) {
         charge_sort(found.accesses.accesses.len(), control)?;
@@ -1032,13 +1032,14 @@ mod tests {
             crate::library::Assumptions {
                 abi: Some(oer_tools_analysis_riscv_model::CallAbi::RiscvInteger),
                 call_summaries,
+                undeclared: crate::sets::read_as_every(),
                 ..crate::library::Assumptions::default()
             },
             &[ImageRegion {
                 start: 0x2000_0000,
                 length: 0x1000,
             }],
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &crate::sets::Riscv,
             &mut Work::new(u64::MAX),
         )
         .map(|(diff, ..)| diff)

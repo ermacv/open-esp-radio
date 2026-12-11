@@ -47,10 +47,7 @@ fn semantic_register_queries_do_not_describe_all_machine_reads() {
     assert_eq!(op.destination_register(), Some(1));
     assert!(!op.reads_register(10));
     assert_eq!(
-        riscv().decode(&indirect)
-            .unwrap()
-            .flow
-            .through_register(),
+        riscv().decode(&indirect).unwrap().flow.through_register(),
         Some((10, 0, true))
     );
 
@@ -492,4 +489,33 @@ fn every_immediate_shift_lifts_its_own_amount() {
             );
         }
     }
+}
+
+#[test]
+fn unfollowed_reads_are_a_csr_source_and_an_f_operation_s_integer_operands() {
+    let mask = |word: u32| riscv().unfollowed_reads(&word.to_le_bytes());
+    // `fcvt.s.w fa0, a0` reads `a0`.
+    assert_eq!(mask(0xd005_7553), 1 << 10);
+    // `flw fa0, 0(a0)`: its base is an address the model reads, no
+    // unfollowed read.
+    assert_eq!(mask(0x0005_2507), 0);
+    // `csrrw a0, mstatus, a1` reads `a1`; `addi a0, a0, 1` nothing unfollowed.
+    assert_eq!(mask(0x3005_9573), 1 << 11);
+    assert_eq!(mask(0x0015_0513), 0);
+}
+
+#[test]
+fn an_f_operation_outside_the_file_s_set_reads_every_register() {
+    // `fcvt.s.w fa0, a0` in a file read as rv32imc is no instruction.
+    let Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) =
+        oer_tools_analysis_riscv_decode::FileSet::read(Some("rv32imc"))
+    else {
+        panic!("rv32imc declares a set");
+    };
+    let imc = RiscvDecoder::new(declared.set);
+    assert_eq!(imc.unfollowed_reads(&0xd005_7553u32.to_le_bytes()), !1);
+    assert_eq!(
+        imc.lift(&0xd005_7553u32.to_le_bytes()).operation(),
+        SemanticOp::Unsupported
+    );
 }

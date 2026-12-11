@@ -81,6 +81,7 @@ pub mod names;
 pub mod parameter_origins;
 pub mod references;
 mod registers;
+pub mod sets;
 pub mod symbols;
 
 pub mod signatures;

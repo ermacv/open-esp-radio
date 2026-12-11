@@ -402,6 +402,12 @@ impl<'data> PreparedObject<'data> {
         self.bytes
     }
 
+    /// The object's contents as it was read once, for readers of its
+    /// further facts (its declared architecture).
+    pub fn contents(&self) -> &oer_tools_analysis_elf::Contents<'data> {
+        self.read.contents()
+    }
+
     /// The kind the object was read as.
     pub fn kind(&self) -> PreparedKind {
         match self.read {

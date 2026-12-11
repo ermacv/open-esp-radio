@@ -1,7 +1,6 @@
 //! Expression observations and bounded CFG bit dataflow, never physical field inference.
 use crate::navigation::Facts;
 use oer_tools_analysis_blobray_domain::*;
-use oer_tools_analysis_riscv_decode::DECODED;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 use std::collections::BTreeMap;
@@ -650,7 +649,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 } => self.nodes.push(ReadNode {
                     instruction: ReadInstruction {
                         site: *offset,
-                        opaque: opaque_read_registers(bytes, decoder.lift(bytes).operation()),
+                        opaque: decoder.unfollowed_reads(bytes),
                         operation: decoder.lift(bytes).operation(),
                         branch: decoder.branch(bytes),
                         flow: decoded.flow,
@@ -1660,30 +1659,6 @@ impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
         c: &mut Work,
     ) -> Result<ReadUses> {
         self.engine.reads(offset, address, width, access, c)
-    }
-}
-
-fn opaque_read_registers(bytes: &[u8], operation: SemanticOp) -> u32 {
-    use oer_tools_analysis_riscv_decode::{Extension, Memory};
-    let instruction = oer_tools_analysis_riscv_decode::decode(bytes, DECODED)
-        .ok()
-        .map(oer_tools_analysis_riscv_decode::Decoded::instruction);
-    match instruction {
-        // A CSR access's source, and an F operation's integer operands (an
-        // F load's or store's base is an address, which the model reads):
-        // the integer registers the model does not follow. `x0` is never
-        // among them.
-        Some(instruction)
-            if instruction.csr().is_some()
-                || (instruction.extension() == Some(Extension::F)
-                    && instruction.memory() == Memory::None) =>
-        {
-            instruction.reads().integers().fold(0, |mask, register| {
-                mask | 1u32.wrapping_shl(u32::from(register.number()))
-            })
-        }
-        _ if operation == SemanticOp::Unsupported => !1,
-        _ => 0,
     }
 }
 

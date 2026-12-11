@@ -194,6 +194,18 @@ pub trait FunctionSemantics: FunctionDecoder {
         None
     }
     fn lift(&self, bytes: &[u8]) -> Lifted;
+    /// The integer registers the instruction in `bytes` reads that its
+    /// lifted operation does not follow, as a mask by register number.
+    /// Of an operation the decoder does not lift, every register but `x0`;
+    /// a decoder whose every lifted operation names its reads answers
+    /// none for the others.
+    fn unfollowed_reads(&self, bytes: &[u8]) -> u32 {
+        if self.lift(bytes).operation() == SemanticOp::Unsupported {
+            !1
+        } else {
+            0
+        }
+    }
     fn value_relocation(
         &self,
         relocation: &FunctionRelocation,

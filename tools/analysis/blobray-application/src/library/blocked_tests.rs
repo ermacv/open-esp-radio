@@ -54,9 +54,10 @@ fn outcomes(inputs: &[Executable], call_summaries: bool) -> (Result<AnalysisLimi
         inputs,
         Assumptions {
             call_summaries,
+            undeclared: crate::sets::read_as_every(),
             ..Assumptions::default()
         },
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &crate::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |outcome, _| {
             match outcome {
@@ -189,9 +190,10 @@ fn a_shared_object_is_a_gap_and_the_run_goes_on() {
             &inputs,
             Assumptions {
                 call_summaries,
+                undeclared: crate::sets::read_as_every(),
                 ..Assumptions::default()
             },
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &crate::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |outcome, _| {
                 if let LibraryOutcome::Gap { input, reason, .. } = outcome {
