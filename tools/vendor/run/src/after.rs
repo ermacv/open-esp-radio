@@ -26,6 +26,7 @@ use oer_tools_analysis_riscv_execute::{Memory, Reg};
 
 use crate::{
     ours::{Counting, to_end},
+    procedures,
     registration::{self, Compared, Devices, POLLS, State},
 };
 
@@ -95,6 +96,10 @@ const PHY_PARAM_9: Argument = Argument::Byte {
     offset: 9,
 };
 
+/// The debug policy's two bytes of the forced pass: the calibration's own
+/// threshold (bit 1 of the first), zero.
+const FORCED_DEBUG: [u8; 2] = [2, 0];
+
 /// A family whose entry runs after the registration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Family {
@@ -105,6 +110,10 @@ pub enum Family {
     Channel,
     /// `phy_param_track_tot` against `pass`.
     Pass,
+    /// `phy_param_track_tot` after `phy_track_temp_debug` set the
+    /// calibration's threshold to zero, against `pass` with the same debug
+    /// policy: both calibration branches are due.
+    PassForced,
     /// `phy_txdc_cal_init` against `tx_dc`, Wi-Fi's graph.
     TxDc,
     /// The ROM's `phy_dcode_cal_init` against `dcode`.
@@ -126,7 +135,7 @@ impl Family {
         match self {
             Self::Close => "phy_close_rf",
             Self::Channel => "phy_chip_set_chan",
-            Self::Pass => "phy_param_track_tot",
+            Self::Pass | Self::PassForced => "phy_param_track_tot",
             Self::TxDc => "phy_txdc_cal_init",
             Self::Dcode => "phy_dcode_cal_init",
             Self::TrackRfpll => "phy_rfpll_cap_track_new",
@@ -144,6 +153,9 @@ impl Family {
             }
             Self::Channel => "oer_chips_esp32s31_radio_phy::channel",
             Self::Pass => "oer_chips_esp32s31_radio_phy::pass",
+            Self::PassForced => {
+                "oer_chips_esp32s31_radio_phy::PhyState::set_temperature_tracking_debug, pass"
+            }
             Self::TxDc => "oer_chips_esp32s31_radio_phy::tx_dc",
             Self::Dcode => "oer_chips_esp32s31_radio_phy::dcode",
             Self::TrackRfpll => "oer_chips_esp32s31_radio_phy::rfpll",
@@ -184,7 +196,9 @@ impl Family {
                 ),
                 (Reg::A1, Argument::Value(CHANNEL.cbw as u32)),
             ],
-            Self::Pass => &[(Reg::A0, Argument::Value(1)), (Reg::A1, Argument::Value(0))],
+            Self::Pass | Self::PassForced => {
+                &[(Reg::A0, Argument::Value(1)), (Reg::A1, Argument::Value(0))]
+            }
             Self::TxDc => &[
                 (
                     Reg::A0,
@@ -205,6 +219,39 @@ impl Family {
                 (Reg::A1, Argument::Value(1)),
                 (A2, Argument::Value(0)),
             ],
+        }
+    }
+
+    /// The vendor's functions run between the registration and the entry,
+    /// each with its arguments.
+    ///
+    /// - `phy_track_temp_debug(2, 0)`: it stores its first argument at
+    ///   `phy_param + 0x1b0` and its second at `phy_param + 0x1b1`; bit 1
+    ///   of the first makes the second the calibration's threshold.
+    ///   SOURCE: the pinned `libphy.a`, `phy_track_temp_debug`: `sb a0,
+    ///   432(a5); sb a1, 433(a5)` with `a5` `phy_param` (Blobray
+    ///   `function-records`); `phy_cal_param_track` reads the threshold so
+    ///   (`tools/lab/peers/esp32s31-wifi-udp-rx/main/udp_rx.c`,
+    ///   `TRACK_DEBUG`).
+    pub const fn between(self) -> &'static [(&'static str, &'static [(Reg, u32)])] {
+        match self {
+            Self::PassForced => &[(
+                "phy_track_temp_debug",
+                &[
+                    (Reg::A0, FORCED_DEBUG[0] as u32),
+                    (Reg::A1, FORCED_DEBUG[1] as u32),
+                ],
+            )],
+            _ => &[],
+        }
+    }
+
+    /// The vendor's function whose own calls begin the procedures the
+    /// report splits the entry into; none for an entry not split.
+    pub const fn parent(self) -> Option<&'static str> {
+        match self {
+            Self::PassForced => Some("phy_cal_param_track"),
+            _ => None,
         }
     }
 
@@ -321,7 +368,10 @@ impl Family {
                     .map_err(|stop: Stop| format!("{stop:?}, grant edges {:?}", grant.edges)),
                 )
             }
-            Self::Pass => {
+            Self::Pass | Self::PassForced => {
+                if self == Self::PassForced {
+                    state.set_temperature_tracking_debug(FORCED_DEBUG[0], FORCED_DEBUG[1]);
+                }
                 let policy = PhyParamTrackingPolicy::for_registered_state(state);
                 Some(
                     pass::<RomShortDelay, _, _, _, _>(
@@ -372,6 +422,7 @@ impl PhyGrantProtectPort for Grant {
 pub fn compare(
     image: &Image,
     registration: u32,
+    between: &[(u32, &[(Reg, u32)])],
     entry: u32,
     family: Family,
     hold: Option<u32>,
@@ -401,13 +452,22 @@ pub fn compare(
     let (first, second) = run::run_after(
         image,
         (registration, &registration::ARGUMENTS),
+        between,
         (entry, |memory: &Memory| {
             // Called between the two entries: the state the second starts
             // from.
             vendor_start = registration::state(&vendor_log);
             resolve(|name| image.object(name), memory, family.arguments())
         }),
-        registration::calls(hold),
+        run::Calls {
+            marked: family.parent().and_then(|name| {
+                let start = image.function(name)?;
+                image
+                    .function_at(start)
+                    .map(|function| (start, function.end))
+            }),
+            ..registration::calls(hold)
+        },
         &vendor_log,
     );
     let (vendor, vendor_begins) = match second {
@@ -415,15 +475,20 @@ pub fn compare(
         // The registration's own end stands for the vendor's side.
         None => (first, 0),
     };
-    let after =
-        |entries: Vec<_>, from: usize| planes::view(entries.get(from..).unwrap_or_default());
+    let ours_entries = ours_log.entries();
+    let ours_entries = ours_entries.get(begins..).unwrap_or_default();
+    let vendor_entries = vendor_log.entries();
+    let vendor_entries = vendor_entries.get(vendor_begins..).unwrap_or_default();
     Compared {
         ours,
-        ours_view: after(ours_log.entries(), begins),
+        ours_view: planes::view(ours_entries),
         ours_state: (ours_start, registration::state(&ours_log)),
         vendor,
-        vendor_view: after(vendor_log.entries(), vendor_begins),
+        vendor_view: planes::view(vendor_entries),
         vendor_state: (vendor_start, registration::state(&vendor_log)),
+        procedures: family
+            .parent()
+            .map(|_| procedures::split(ours_entries, vendor_entries)),
     }
 }
 

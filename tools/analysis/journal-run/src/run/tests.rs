@@ -11,11 +11,13 @@ const CODE: u32 = 0x4000_0100;
 const HELD: Calls<'static> = Calls {
     hold: Some(HOLD),
     answered: &[],
+    marked: None,
 };
 /// No call taken.
 const NOTHING: Calls<'static> = Calls {
     hold: None,
     answered: &[],
+    marked: None,
 };
 /// An answered function's address in these tests, and its answer.
 const ANSWERED: (u32, u32) = (0x4000_2000, 40);
@@ -203,6 +205,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
         Calls {
             hold: Some(HOLD),
             answered: &[ANSWERED],
+            marked: None,
         },
     );
     let mut registers = Registers::new();
@@ -375,6 +378,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     let (ran, second) = run_after(
         &image,
         (CODE, &[(Reg::A0, DATA), (Reg::A1, 0x1234), a2]),
+        &[],
         (SECOND, |memory: &Memory| {
             // The arguments are read from the memory the first left.
             given.set(memory.read(DATA, 4));
@@ -408,6 +412,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     let (ran, second) = run_after(
         &image,
         (CODE, &[(Reg::A0, 0x7000_0000), (Reg::A1, 1), a2]),
+        &[],
         (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
         NOTHING,
         &stopped,

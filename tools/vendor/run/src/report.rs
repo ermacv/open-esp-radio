@@ -9,6 +9,7 @@ use oer_tools_analysis_journal_run::{
 };
 use oer_tools_analysis_riscv_execute::Stop;
 
+use crate::procedures::{Procedures, Tally};
 use crate::{
     pbus_clear::Compared,
     registration::{self, Owner},
@@ -91,6 +92,59 @@ fn counts(view: &[Viewed]) -> String {
         "{accesses} accesses, {} places of time, {samples} samples",
         view.len().saturating_sub(accesses)
     )
+}
+
+/// The holds of `tally`: each length with its count, and their sum.
+fn holds(tally: &Tally) -> String {
+    let each: Vec<String> = tally
+        .holds
+        .iter()
+        .map(|(micros, count)| format!("{count}x{micros}"))
+        .collect();
+    format!("{} = {} us", each.join("+"), tally.held())
+}
+
+/// The entry by procedure: each procedure's writes, our polls begun, each
+/// side's reads and its reads of the words we poll, its waits and samples,
+/// and its holds.
+fn procedures<'n>(out: &mut String, split: &Procedures, names: &impl Fn(u32) -> Option<&'n str>) {
+    let procedures = match split {
+        Procedures::Split(procedures) => procedures,
+        Procedures::WritesPart(at) => {
+            out.push_str(&format!(
+                "  procedures not split: the writes part at write {at}, before a procedure's start\n"
+            ));
+            return;
+        }
+    };
+    out.push_str(
+        "  procedures (each entry the procedure of the write after it; the starts the vendor's \
+         calls from its parent)\n",
+    );
+    for procedure in procedures {
+        let name = match procedure.called {
+            None => "(before the first call)".to_owned(),
+            Some(at) => names(at).map_or_else(|| format!("{at:#010x}"), str::to_owned),
+        };
+        let (ours, vendor) = (&procedure.ours, &procedure.vendor);
+        out.push_str(&format!(
+            "    {name}: writes {}/{}, polls ours {}, reads {}/{}, of the polled words {}/{}, \
+             waits {}/{} samples {}/{}\n      holds ours   {}\n      holds vendor {}\n",
+            ours.writes,
+            vendor.writes,
+            ours.polls,
+            ours.reads,
+            vendor.reads,
+            ours.polled_word_reads,
+            vendor.polled_word_reads,
+            ours.waits,
+            vendor.waits,
+            ours.samples,
+            vendor.samples,
+            holds(ours),
+            holds(vendor),
+        ));
+    }
 }
 
 /// Write `compared`'s report to `out`, the vendor's functions named by
@@ -185,6 +239,9 @@ pub fn registration<'n>(
         names,
     );
     let same_state = state(out, &compared.ours_state, &compared.vendor_state);
+    if let Some(split) = &compared.procedures {
+        procedures(out, split, names);
+    }
     if !(ours_ran && vendor_ran) {
         Verdict::Stopped
     } else if same_state {

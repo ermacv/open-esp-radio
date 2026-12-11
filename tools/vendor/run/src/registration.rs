@@ -206,6 +206,9 @@ pub struct Compared {
     pub vendor_view: Vec<Viewed>,
     /// The vendor's models' state at the entry's start and at its end.
     pub vendor_state: (State, State),
+    /// The entry by the procedures its parent calls, where the comparison
+    /// splits it.
+    pub procedures: Option<crate::procedures::Procedures>,
 }
 
 /// What a side's models hold at its end: each journal memory's words (the
@@ -269,6 +272,7 @@ pub const fn calls(hold: Option<u32>) -> run::Calls<'static> {
     run::Calls {
         hold,
         answered: &ANSWERED,
+        marked: None,
     }
 }
 
@@ -298,6 +302,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
         vendor,
         vendor_view: planes::view(&vendor_log.entries()),
         vendor_state: (vendor_start, state(&vendor_log)),
+        procedures: None,
     }
 }
 
