@@ -10,25 +10,23 @@
 //! failure path of its own. A child's failure ends the pass with its error
 //! after that child's own take-downs; the children after it do not run.
 
-use super::{
-    PhyGrantProtectPort, PhyTargetObserver, TargetCompleter, TargetPhyParamTrackingError, Timer,
-};
+use super::{PhyGrantProtectPort, PhyTargetObserver, TargetPhyParamTrackingError};
 use crate::{
     executor::wait::PhyShortDelay,
     state::PhyState,
-    tracking::parameters::{
-        PhyParamTrackingOutcome, PhyParamTrackingPolicy, PhyParamTrackingRfpllTransition,
-    },
+    tracking::parameters::{PhyParamTrackingOutcome, PhyParamTrackingPolicy},
 };
 use oer_chips_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
 
-/// One pass over `state` under `policy`: what each child committed.
+/// One pass over `state` under `policy`: what each child committed. Every
+/// child is a plain function and no wait leaves through the timer, so the
+/// pass is one too.
 ///
 /// # Errors
 ///
 /// The first child's failure, its site in the record; the children after
 /// it do not run.
-pub(crate) async fn pass<D, T, R, G, O>(
+pub(crate) fn pass<D, T, R, G, O>(
     timer: &T,
     registers: &mut R,
     grant: &mut G,
@@ -38,11 +36,10 @@ pub(crate) async fn pass<D, T, R, G, O>(
 ) -> Result<PhyParamTrackingOutcome, TargetPhyParamTrackingError>
 where
     D: PhyShortDelay,
-    T: Timer
-        + oer_portable_clock::Clock
+    T: oer_portable_clock::Clock
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
-    R: SharedPhyAccess + PhyInitializationAccess + crate::executor::step::Registers,
+    R: SharedPhyAccess + PhyInitializationAccess,
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {
@@ -57,13 +54,13 @@ where
         return Ok(outcome);
     }
     if policy.rfpll_cap_tracking_enabled {
-        outcome.rfpll_corrected = TargetCompleter::<D, T>::new(timer)
-            .run_param_rfpll(
-                PhyParamTrackingRfpllTransition::new(policy, state),
-                registers,
-                grant,
-            )
-            .await?;
+        outcome.rfpll_corrected = super::tracking::rfpll::<D, _, _, _>(
+            timer,
+            registers,
+            grant,
+            state,
+            policy.rfpll_cap_tracking_threshold,
+        )?;
     }
     outcome.wifi_i2c_changed = crate::tracking::i2c::track(timer, registers, state)
         .map_err(|fault| TargetPhyParamTrackingError::Step(fault.into()))?;

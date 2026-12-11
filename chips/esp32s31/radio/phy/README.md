@@ -374,13 +374,11 @@ from the bus outside the sensor's table is `PhyFault::TemperatureDac`, its
 code in the record, and nothing is sampled or written. The final temperature child of parameter tracking, the
 close's observation and the registration's reads call it.
 
-The [`executor::step`](src/executor/step.rs) transport driver runs the
-remaining tracking atoms (the RFPLL's capacitor tracking and the TX power
-tracking's gain) with cooperative batching. At `Runnable`, the driver
-continues while CPU admission allows; otherwise it self-wakes and returns
-`Pending`. It holds no timer: no atom it runs waits on one. The gap between
-RMW commands has no command in flight; its first busy-at-start attempt
-establishes that phase's bound.
+The tracking pass ([`target_port::pass`](src/target_port/pass.rs)) is a
+plain function: each child (the RFPLL's capacitor correction, the Wi-Fi
+PHY-I2C band, the TX power's gain, the calibration tracking and the
+temperature) is a plain function, its levels taken down on every way out,
+and none waits on the timer.
 
 The channel ([`target_port::channel`](src/target_port/channel.rs),
 `phy_chip_set_chan`) is one plain function, called whole by the registration's
@@ -442,17 +440,8 @@ Diagnostics retain bounded timing and command observations and report only
 after the root returns. Overflow or incomplete event pairing invalidates the
 report; observer time and interrupts remain included.
 
-CPU admission is checked only in the [shared transport](src/executor/step.rs)
-driver, between complete atoms. The
-[executor's `should_yield`](../../../family/platform/executor/src/executor.rs) accounts
-for ready tasks, the executor's pending software interrupt, the radio doorbell,
-unserviced typed signals and the current task poll's elapsed time. The driver also stops admitting atoms
-when its local batch reaches 900 µs. Per-command RFPLL tracing yields at each
-checkpoint. The 50 µs atom and 1 ms poll limits are cooperative contracts:
-there is no timer that interrupts an overlong atom or enforces them throughout
-every parent future. Direct TXDC/PWDET and the cold registration parent have
-no admission checks of their own; immediately ready children can chain in one
-poll. The executor round can include several task polls.
+No PHY procedure checks CPU admission: each runs to its end, its waits
+bounded settles and polls, and the caller's level holds it off for that long.
 
 The timing mechanisms have different scopes:
 
@@ -460,7 +449,6 @@ The timing mechanisms have different scopes:
 | --- | --- | --- |
 | Vendor minimum settle | Wait at least the required time after a hardware action | Named 1–20 µs settles count cycles on the counter beside the caller's timer; longer settles use the timer. Preemption can lengthen them. |
 | Readiness deadline | Our bound for observing completion or giving up on busy hardware | Direct observations use 20 µs; SAR gives up after 40 µs without a ready sample and accepts any ready sample. These are not vendor maximum delays. |
-| CPU admission | Decide whether another complete atom may run | Stop at a ready peer or 900 µs admission threshold, reserving 100 µs toward the 1 ms contract. No universal atom/poll elapsed-time cutoff. |
 | RF admission | Decide whether the shared RF transaction may start | Pending tracking state and the owned PHY transaction; grant-protect brackets request hardware arbitration. No hard-window calendar, grant proof or one-period deferral bound. |
 
 Finite execution limits are separate from those timing mechanisms:
@@ -470,7 +458,7 @@ Finite execution limits are separate from those timing mechanisms:
 | [Direct bus polling](src/executor/wait/poll.rs) and [target executor](src/target_executor.rs) | Finite observations per PBus/I2C operation; typed failure on exhaustion | Requires each MMIO access to return; nested operations have separate observation budgets |
 | [DC/IQ estimator](src/calibration/estimator.rs) | Finite readiness samples, then measurement/start cleanup on missing-ready | Cleanup and settle calls must themselves return |
 | [Calibration executor](src/target_port/calibration.rs) | Root operation accounting and finite gain-state loops | Operation counts do not bound IRQ interference or a stalled bus access |
-| [RFPLL search](src/tracking/rfpll/search.rs) | Both search directions terminate after finite samples, including unrecognized status values | Its finite state graph still invokes synchronous bus and settle operations |
+| [RFPLL search](src/analog/rfpll/procedure.rs) | Both search directions terminate after finite samples, including unrecognized status values | Each sample invokes synchronous bus and settle operations |
 
 The BLE radio owner arms the independent SoC deadline service around
 physical lifecycle transactions and keeps the radio domain until checked restoration.

@@ -503,8 +503,8 @@ impl PhyState {
     pub(crate) const fn rfpll_tracking_request(
         &self,
         threshold_override: Option<u8>,
-    ) -> crate::tracking::rfpll::thermal::Request {
-        crate::tracking::rfpll::thermal::Request {
+    ) -> crate::tracking::rfpll::Request {
+        crate::tracking::rfpll::Request {
             current_temperature: self.common.temperature,
             reference_temperature: self.common.references.rfpll(),
             current_channel: self.wifi.current_channel,
@@ -512,15 +512,10 @@ impl PhyState {
         }
     }
 
-    pub(crate) fn commit_rfpll_tracking(
-        &mut self,
-        outcome: crate::tracking::rfpll::thermal::Outcome,
-    ) {
-        if outcome.correction.is_some() {
-            self.common
-                .references
-                .commit_rfpll(outcome.reference_temperature);
-        }
+    /// Write the RFPLL's reference after its correction ran: the
+    /// temperature the pass decided at.
+    pub(crate) const fn commit_rfpll_tracking(&mut self, reference: i16) {
+        self.common.references.commit_rfpll(reference);
     }
 
     /// Project the RX and shared TX semantic references consumed by

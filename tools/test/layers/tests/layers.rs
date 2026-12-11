@@ -6952,16 +6952,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/tracking/rfpll.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/rfpll/search.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
         BY_UNOWNED_ROWS,
@@ -6993,11 +6983,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/executor/step.rs",
-        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -7410,11 +7395,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY_PROGRAMS),
     (
         "chips/esp32s31/radio/phy/src/tracking.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/rfpll/search.rs",
         1,
         BY_PHY_PROGRAMS,
     ),

@@ -311,25 +311,92 @@ pub(crate) fn set_frequency<
     if !lock_observed {
         bus.record.exhausted(site, Transaction::RfpllLock);
     }
+    let searched = cap_search::<D, _, _>(&mut bus)?;
+    D::settle(bus.counter, CAP_SETTLE);
+    Ok(RfpllFrequencyOutcome {
+        lock_observed,
+        initial_cap: searched.initial_cap,
+        final_cap: searched.selected_cap,
+        accepted_cap_samples: searched.accepted_samples,
+    })
+}
+
+/// What a capacitor search found: the code it read first, the code it wrote
+/// last (the average of the accepted codes, or the first if none was), and
+/// how many it accepted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct CapSearch {
+    pub(crate) initial_cap: u16,
+    pub(crate) selected_cap: u16,
+    pub(crate) accepted_samples: u8,
+}
+
+impl CapSearch {
+    /// The selected code's distance from the first, as the vendor's signed
+    /// halfword.
+    pub(crate) const fn delta(self) -> i16 {
+        self.selected_cap.wrapping_sub(self.initial_cap) as i16
+    }
+}
+
+/// The capacitor search both procedures run: the calibrated code read, the
+/// search enabled, down then up, and the selected code written. The
+/// registration's form settles after its last write; the tracking's does
+/// not (`phy_rfpll_cap_init_cal_track` returns after it).
+fn cap_search<
+    D: PhyShortDelay,
+    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyAccess,
+>(
+    bus: &mut Bus<'_, K, R>,
+) -> Result<CapSearch, PhyFault> {
     let low = bus.read_byte(CALIBRATED_LOW)?;
     let high = bus.read_field(CALIBRATED_HIGH)?;
     let initial = u16::from_le_bytes([low, high]);
     bus.write_field(SEARCH_ENABLE)?;
     let mut accepted = Accepted::default();
     for direction in [Direction::Down, Direction::Up] {
-        search::<D, _, _>(&mut bus, initial, direction, &mut accepted)?;
+        search::<D, _, _>(bus, initial, direction, &mut accepted)?;
     }
-    let final_cap = accepted
+    let selected = accepted
         .sum
         .checked_div(u16::from(accepted.count))
         .unwrap_or(initial);
-    bus.write_cap(RfpllCapacitorCode::programmed(final_cap))?;
-    D::settle(bus.counter, CAP_SETTLE);
-    Ok(RfpllFrequencyOutcome {
-        lock_observed,
+    bus.write_cap(RfpllCapacitorCode::programmed(selected))?;
+    Ok(CapSearch {
         initial_cap: initial,
-        final_cap,
-        accepted_cap_samples: accepted.count,
+        selected_cap: selected,
+        accepted_samples: accepted.count,
+    })
+}
+
+/// `phy_rfpll_cap_init_cal_track`, whole: the capacitor search of the
+/// tracking, its last write not followed by a settle.
+///
+/// SOURCE: libphy `phy_rfpll_cap_init_cal_track` (Blobray
+/// `function-records`, pin `esp32s31/libphy`): `phy_read_pll_cap`, the
+/// search's enable, each candidate's `phy_write_pll_cap` and its
+/// `ets_delay_us(5)` and status read, then the selected code's
+/// `phy_write_pll_cap` and the return.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
+/// keeps its byte and `site`.
+pub(crate) fn track_cap<
+    D: PhyShortDelay,
+    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<CapSearch, PhyFault> {
+    cap_search::<D, _, _>(&mut Bus {
+        counter,
+        registers,
+        record,
+        site,
     })
 }
 

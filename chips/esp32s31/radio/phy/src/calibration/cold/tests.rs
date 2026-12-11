@@ -19,12 +19,6 @@ fn an_unrouted_address_is_reported_without_turning_into_a_pending_edge() {
         read.observe_read_result(Err(PhyI2cError::UnroutedAddress)),
         Err(PhyColdI2cError::UnroutedAddress)
     );
-    let mut write = PhyColdI2cTransaction::new(PhyColdI2cRequest::write_byte(address, 0));
-    write.write_started().unwrap();
-    assert_eq!(
-        write.observe_write_result(Err(PhyI2cError::UnroutedAddress)),
-        Err(PhyColdI2cError::UnroutedAddress)
-    );
 }
 #[test]
 fn busy_observation_preserves_await_state_without_self_progress() {
@@ -54,39 +48,6 @@ fn busy_observation_preserves_await_state_without_self_progress() {
             address,
             value: 0xa5,
         })
-    );
-}
-
-#[test]
-fn masked_write_needs_two_distinct_external_edges() {
-    let field = crate::analog::i2c::analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE;
-    let address = field.address();
-    let request = PhyColdI2cRequest::write_field(field.place(1).unwrap());
-    let mut transaction = PhyColdI2cTransaction::new(request);
-
-    transaction.read_started().unwrap();
-    transaction.observe_read_result(Ok(0xc3)).unwrap();
-    assert_eq!(
-        transaction.action(),
-        PhyColdI2cAction::StartWrite {
-            address,
-            value: 0xc3,
-        }
-    );
-
-    transaction.write_started().unwrap();
-    assert_eq!(
-        transaction.observe_write_result(Err(PhyI2cError::Busy)),
-        Ok(PhyColdI2cObservation::StillPending)
-    );
-    assert_eq!(
-        transaction.action(),
-        PhyColdI2cAction::AwaitWriteCompletionEdge { address }
-    );
-    transaction.observe_write_result(Ok(())).unwrap();
-    assert_eq!(
-        transaction.action(),
-        PhyColdI2cAction::Complete(PhyColdI2cOutcome::Written { address })
     );
 }
 

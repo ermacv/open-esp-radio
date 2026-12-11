@@ -2,7 +2,6 @@
 
 pub(crate) mod calibration;
 pub(crate) mod i2c;
-pub mod observation;
 pub(crate) mod parameters;
 pub(crate) mod power;
 pub(crate) mod rfpll;

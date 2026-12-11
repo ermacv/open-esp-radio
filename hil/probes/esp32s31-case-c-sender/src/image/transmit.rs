@@ -534,7 +534,7 @@ pub(super) fn prepare(sources: &Sources) -> Result<(Frames, Descriptor), Failure
             Rate::Ofdm48M,
             Rate::Ofdm54M,
         ]
-        .map(|rate| sources.tx_power.pair(legacy(rate).code()).primary as u8),
+        .map(|rate| sources.tx_power.pair(legacy(rate).code().to_u8()).primary as u8),
     };
     Ok((frames, ordinary))
 }

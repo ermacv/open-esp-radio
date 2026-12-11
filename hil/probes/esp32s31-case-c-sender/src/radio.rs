@@ -233,6 +233,7 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::TrackingTemperature => S::TrackingTemperature,
         WaitSite::TxIqTemperature => S::TxIqTemperature,
         WaitSite::CloseTemperature => S::CloseTemperature,
+        WaitSite::TrackingRfpll => S::TrackingRfpll,
     }
 }
 

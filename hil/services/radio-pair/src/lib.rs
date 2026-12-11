@@ -546,6 +546,7 @@ pub enum WaitSite {
     CrystalDuty,
     ChannelFrequency,
     ChannelTxCap,
+    TrackingRfpll,
 }
 
 /// The kind of the transaction whose wait ran out, as the PHY's

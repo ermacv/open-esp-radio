@@ -384,7 +384,6 @@ where
             parts.state,
             policy,
         )
-        .await
     };
     match result {
         Ok(outcome) => {

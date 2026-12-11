@@ -591,15 +591,12 @@ mod analog_bus {
     use core::cell::Cell;
 
     use oer_chips_esp32s31_hal::{
-        peripherals::analog_bus::{
-            self as bus, Fault, Request, read_byte, read_field, routed, routed_field, write_byte,
-            write_field,
-        },
+        peripherals::analog_bus::{self as bus, Fault, Request, read_byte, routed, routed_field},
         radio::phy::{
             devices::{
                 AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices, WifiBaseband,
             },
-            i2c::{Field, Placed},
+            i2c::Field,
             registers::{
                 analog_master,
                 journal::{HostIdle, RadioMemories, with_hardware},
@@ -696,10 +693,6 @@ mod analog_bus {
         Some(byte) => byte,
         None => panic!("a host serves the byte's block"),
     };
-    const PLACED: Placed = match FIELD.place(7) {
-        Some(value) => value,
-        None => panic!("the value fits the field"),
-    };
     const ROUTED_PLACED: FieldValue<Request> = match ROUTED_FIELD.place(7) {
         Some(value) => value,
         None => panic!("the value fits the field"),
@@ -727,9 +720,6 @@ mod analog_bus {
                 (
                     PhyColdI2cAction::StartRead { .. },
                     PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                ) | (
-                    PhyColdI2cAction::StartWrite { .. },
-                    PhyColdI2cAction::AwaitWriteCompletionEdge { .. }
                 )
             ) {
                 advance(state, after)?;
@@ -755,15 +745,13 @@ mod analog_bus {
                 PhyColdI2cTransaction::action,
                 |transaction, action| {
                     match action {
-                        PhyColdI2cAction::StartRead { .. }
-                        | PhyColdI2cAction::StartWrite { .. } => {
+                        PhyColdI2cAction::StartRead { .. } => {
                             match transaction.start_target(hardware) {
                                 Ok(()) | Err(PhyColdI2cError::BusyAtStart) => {}
                                 Err(error) => return Err(error),
                             }
                         }
-                        PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                        | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
+                        PhyColdI2cAction::AwaitReadCompletionEdge { .. } => {
                             transaction.observe_target_edge(hardware)?;
                         }
                         PhyColdI2cAction::Complete(_) => {}
@@ -785,18 +773,10 @@ mod analog_bus {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Case {
         ReadByte,
-        WriteByte,
-        ReadField,
-        WriteField,
     }
 
     impl Case {
-        const ALL: [Self; 4] = [
-            Self::ReadByte,
-            Self::WriteByte,
-            Self::ReadField,
-            Self::WriteField,
-        ];
+        const ALL: [Self; 1] = [Self::ReadByte];
 
         /// Where the transaction may end over these answers: done, or its
         /// fault with no command and in its first command. They keep a host
@@ -808,14 +788,8 @@ mod analog_bus {
                 (false, end(0, true)),
                 (false, end(1, true)),
             ];
-            const TWO: [(bool, End); 3] = [
-                (true, end(2, false)),
-                (false, end(0, true)),
-                (false, end(1, true)),
-            ];
             match self {
-                Self::ReadByte | Self::WriteByte | Self::ReadField => &ONE,
-                Self::WriteField => &TWO,
+                Self::ReadByte => &ONE,
             }
         }
 
@@ -823,9 +797,6 @@ mod analog_bus {
         const fn request(self) -> PhyColdI2cRequest {
             match self {
                 Self::ReadByte => PhyColdI2cRequest::read_byte(BYTE.address()),
-                Self::WriteByte => PhyColdI2cRequest::write_byte(BYTE.address(), ANSWERED),
-                Self::ReadField => PhyColdI2cRequest::read_field(FIELD),
-                Self::WriteField => PhyColdI2cRequest::write_field(PLACED),
             }
         }
 
@@ -838,9 +809,6 @@ mod analog_bus {
         ) -> Result<Option<u8>, Fault<Unsettled>> {
             match self {
                 Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
-                Self::WriteByte => write_byte(master, BYTE, ANSWERED, settle).map(|()| None),
-                Self::ReadField => read_field(master, ROUTED_FIELD, settle).map(Some),
-                Self::WriteField => write_field(master, ROUTED_PLACED, settle).map(|()| None),
             }
         }
     }
@@ -916,7 +884,6 @@ mod analog_bus {
                     (Some(PhyColdI2cOutcome::Read { value, .. }), Ok(Some(read))) => {
                         assert_eq!(value, read, "{case:?} {idle:?}");
                     }
-                    (Some(PhyColdI2cOutcome::Written { .. }), Ok(None)) => {}
                     (None, Err(fault)) => {
                         assert_eq!(fault.address, case.request().address());
                         assert_eq!(fault.exhausted, Unsettled);
@@ -942,20 +909,7 @@ mod analog_bus {
             |micros| HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(micros));
         let single =
             |case| (20..=21).map(move |micros| (case, busy(micros), false, true, end(1, false)));
-        assert_eq!(
-            apart,
-            single(Case::ReadByte)
-                .chain(single(Case::WriteByte))
-                .chain(single(Case::ReadField))
-                .chain((10..=21).map(|micros| (
-                    Case::WriteField,
-                    busy(micros),
-                    false,
-                    true,
-                    end(2, false)
-                )))
-                .collect::<std::vec::Vec<_>>()
-        );
+        assert_eq!(apart, single(Case::ReadByte).collect::<std::vec::Vec<_>>());
     }
 
     /// The PHY's field write over a host busy for 17 µs after each command

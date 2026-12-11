@@ -22,7 +22,9 @@ mod procedure;
 pub(crate) use procedure::{
     FREQUENCY_READY_SAMPLES, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND,
 };
-pub(crate) use procedure::{TableFrequency, set_frequency, set_table_frequency, table_frequency};
+pub(crate) use procedure::{
+    TableFrequency, set_frequency, set_table_frequency, table_frequency, track_cap,
+};
 
 pub(crate) const LOCK_ATTEMPTS: u8 = 100;
 /// Capacitor-status samples one search direction permits.
