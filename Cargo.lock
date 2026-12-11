@@ -2704,6 +2704,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-analysis-search-replay"
+version = "0.1.0"
+
+[[package]]
 name = "oer-tools-chip-profile"
 version = "0.1.0"
 dependencies = [
