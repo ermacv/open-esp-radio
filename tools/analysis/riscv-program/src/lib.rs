@@ -86,19 +86,15 @@ impl Region {
                 .is_some_and(|end| end <= self.address + self.size)
     }
 }
-/// The ELF-declared floating-point calling convention of an RV32 image, or
-/// the convention outside the profile it declares.
-pub fn abi(
-    file: &oer_tools_analysis_elf::Contents<'_>,
-) -> std::result::Result<RiscvAbi, OutsideProfile> {
+/// Whether the ABI an RV32 file's header declares lies in the profile: the
+/// reduced register file (RVE) and the quad-float ABI are outside it.
+pub fn abi(file: &oer_tools_analysis_elf::Contents<'_>) -> std::result::Result<(), OutsideProfile> {
     let flags = rv32::header_flags(file.header_flags());
     if flags.rve {
         return Err(OutsideProfile::Rv32e);
     }
     match flags.float_abi {
-        rv32::FloatAbi::Soft => Ok(RiscvAbi::Ilp32),
-        rv32::FloatAbi::Single => Ok(RiscvAbi::Ilp32f),
-        rv32::FloatAbi::Double => Ok(RiscvAbi::Ilp32d),
+        rv32::FloatAbi::Soft | rv32::FloatAbi::Single | rv32::FloatAbi::Double => Ok(()),
         rv32::FloatAbi::Quad => Err(OutsideProfile::QuadFloatAbi),
     }
 }
@@ -691,6 +687,54 @@ pub(crate) mod tests {
         assert_eq!(
             view(&writable_code, &[]).unwrap_err().message,
             "writable code"
+        );
+    }
+}
+
+#[cfg(test)]
+mod abi_tests {
+    use super::*;
+    use object::elf::{
+        EF_RISCV_FLOAT_ABI_DOUBLE, EF_RISCV_FLOAT_ABI_QUAD, EF_RISCV_FLOAT_ABI_SINGLE,
+        EF_RISCV_FLOAT_ABI_SOFT, EF_RISCV_RVE,
+    };
+    use object::write::Object as Writer;
+    use object::{Architecture, BinaryFormat, Endianness, FileFlags};
+
+    /// A relocatable RV32 object whose header declares `e_flags`.
+    fn object(e_flags: u32) -> Vec<u8> {
+        let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        writer.flags = FileFlags::Elf {
+            os_abi: object::elf::OsAbi(0),
+            abi_version: 0,
+            e_flags: object::elf::FileFlags(e_flags),
+        };
+        writer.write().unwrap()
+    }
+
+    fn checked(e_flags: u32) -> std::result::Result<(), OutsideProfile> {
+        let bytes = object(e_flags);
+        abi(oer_tools_analysis_elf::Object::read(&bytes)
+            .unwrap()
+            .contents())
+    }
+
+    #[test]
+    fn the_reduced_register_file_and_the_quad_float_abi_are_outside_the_profile() {
+        for float in [
+            EF_RISCV_FLOAT_ABI_SOFT,
+            EF_RISCV_FLOAT_ABI_SINGLE,
+            EF_RISCV_FLOAT_ABI_DOUBLE,
+        ] {
+            assert_eq!(checked(float.0), Ok(()), "{float:?}");
+            assert_eq!(
+                checked(float.0 | EF_RISCV_RVE.0),
+                Err(OutsideProfile::Rv32e)
+            );
+        }
+        assert_eq!(
+            checked(EF_RISCV_FLOAT_ABI_QUAD.0),
+            Err(OutsideProfile::QuadFloatAbi)
         );
     }
 }

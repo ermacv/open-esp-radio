@@ -44,7 +44,7 @@ use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
     Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,
 };
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
+use oer_tools_analysis_riscv_model::{CallAbi, Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::{self, Role};
 use std::collections::BTreeMap;
@@ -440,11 +440,6 @@ enum Step {
     Fail(&'static str),
 }
 
-/// Registers a call preserves: `sp`, `gp`, `tp` and `s0` to `s11`.
-fn preserved(register: usize) -> bool {
-    matches!(register, 2..=4 | 8 | 9 | 18..=27)
-}
-
 impl State {
     fn entry(pc: u32, record: Option<std::ops::Range<u32>>) -> Self {
         let mut registers = Reg::every().map(Value::Register);
@@ -474,8 +469,11 @@ impl State {
     fn after_handler(&mut self, next: u32) {
         self.pc = next;
         self.phase = Phase::Exit;
+        let preserved = CallAbi::RiscvInteger.preserved();
         for (register, value) in self.registers.iter_mut().enumerate() {
-            if register != 0 && !preserved(register) {
+            if register != 0
+                && !u8::try_from(register).is_ok_and(|register| preserved.contains(&register))
+            {
                 *value = Value::Unknown;
             }
         }

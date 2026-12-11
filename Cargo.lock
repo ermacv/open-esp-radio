@@ -2642,6 +2642,7 @@ dependencies = [
  "oer-portable-mmio",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-execute",
+ "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
  "oer-tools-test-journal",
 ]

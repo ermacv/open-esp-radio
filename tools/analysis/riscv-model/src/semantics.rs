@@ -396,12 +396,38 @@ impl CallAbi {
         }
     }
 
-    /// The integer registers a callee preserves (`sp`, `gp`, `tp` and
-    /// `s0` to `s11`).
-    pub const fn preserved(self) -> [u8; 15] {
+    /// The integer registers a callee saves and restores (`sp`, `s0` to
+    /// `s11`).
+    ///
+    /// SOURCE: RISC-V ELF psABI, Integer Register Convention: "Preserved
+    /// across calls" is "Yes" for `sp` and `s0`–`s11`.
+    pub const fn callee_saved(self) -> [u8; 13] {
         match self {
-            Self::RiscvInteger => [2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+            Self::RiscvInteger => [2, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
         }
+    }
+
+    /// The integer registers no function allocates (`gp`, `tp`): a call
+    /// leaves them as it found them, and no callee saves them.
+    ///
+    /// SOURCE: RISC-V ELF psABI, Integer Register Convention: `gp` and `tp`
+    /// are "Unallocatable".
+    pub const fn unallocatable(self) -> [u8; 2] {
+        match self {
+            Self::RiscvInteger => [3, 4],
+        }
+    }
+
+    /// The integer registers a call leaves as it found them: the
+    /// callee-saved and the unallocatable ones, ascending.
+    pub fn preserved(self) -> Vec<u8> {
+        let mut preserved: Vec<u8> = self
+            .callee_saved()
+            .into_iter()
+            .chain(self.unallocatable())
+            .collect();
+        preserved.sort_unstable();
+        preserved
     }
 
     /// The integer registers a call may clobber: every one but `zero` and
@@ -727,6 +753,20 @@ mod tests {
                 "x{register}"
             );
         }
+    }
+
+    #[test]
+    fn the_preserved_registers_are_the_callee_saved_and_the_unallocatable() {
+        let abi = CallAbi::RiscvInteger;
+        assert_eq!(
+            abi.preserved(),
+            [2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+        );
+        assert!(
+            abi.callee_saved()
+                .iter()
+                .all(|register| !abi.unallocatable().contains(register))
+        );
     }
 
     #[test]

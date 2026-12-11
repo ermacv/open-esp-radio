@@ -26,6 +26,8 @@ use oer_tools_analysis_riscv_execute::{
 };
 use oer_tools_test_journal::{Answers, JournalLog};
 
+use oer_tools_analysis_riscv_model::CallAbi;
+
 use crate::{image::Image, planes::Mark};
 
 #[cfg(test)]
@@ -41,22 +43,14 @@ const SENTINEL: u32 = 0xffff_fff0;
 pub const BUDGET: u64 = 10_000_000;
 
 /// The callee-saved registers the entry gives named values, checked after
-/// the return: `sp`, `s0`–`s1` and `s2`–`s11`.
-const SAVED: [Reg; 13] = [
-    Reg::SP,
-    Reg::constant::<8>(),
-    Reg::constant::<9>(),
-    Reg::constant::<18>(),
-    Reg::constant::<19>(),
-    Reg::constant::<20>(),
-    Reg::constant::<21>(),
-    Reg::constant::<22>(),
-    Reg::constant::<23>(),
-    Reg::constant::<24>(),
-    Reg::constant::<25>(),
-    Reg::constant::<26>(),
-    Reg::constant::<27>(),
-];
+/// the return: the psABI's (`CallAbi::callee_saved`, `sp` first). The
+/// unallocatable ones (`gp`, `tp`) are the image's, not the entry's.
+fn saved() -> impl Iterator<Item = Reg> {
+    let saved = CallAbi::RiscvInteger.callee_saved();
+    Reg::every()
+        .into_iter()
+        .filter(move |register| saved.contains(&register.number()))
+}
 
 /// The value the entry gives callee-saved register `x<n>`, but `sp`.
 const fn saved_value(register: Reg) -> u32 {
@@ -335,7 +329,7 @@ fn run_on<A: Answers>(
             );
         }
     };
-    for register in SAVED {
+    for register in saved() {
         let value = if register == Reg::SP {
             image.stack_top
         } else {
@@ -351,9 +345,8 @@ fn run_on<A: Answers>(
     bus.flush();
     let ended = match end {
         End::Returned { registers, steps } => {
-            let clobbered: Vec<Clobbered> = SAVED
-                .iter()
-                .filter_map(|&register| {
+            let clobbered: Vec<Clobbered> = saved()
+                .filter_map(|register| {
                     let given = if register == Reg::SP {
                         image.stack_top
                     } else {

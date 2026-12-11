@@ -32,7 +32,7 @@ use oer_tools_analysis_riscv_decode::{
     Computation, Extensions, Flow, Input, Instruction, Link, Reg, Register, Target as Jump, Value,
     decode,
 };
-use oer_tools_analysis_riscv_program::rv32;
+use oer_tools_analysis_riscv_program::rv32::{self, Role};
 use serde::{Deserialize, Serialize};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -121,28 +121,26 @@ struct Object<'data> {
     relocations: BTreeMap<usize, Vec<Relocation>>,
 }
 
+/// A relocation of a call (`auipc`+`jalr`).
 fn is_call(r_type: u32) -> bool {
-    [rv32::R_RISCV_CALL.0, rv32::R_RISCV_CALL_PLT.0].contains(&r_type)
+    rv32::kind(r_type).role == Role::Call
 }
 
+/// A relocation of a call, a jump or a branch.
 fn is_transfer(r_type: u32) -> bool {
-    is_call(r_type)
-        || [
-            rv32::R_RISCV_JAL.0,
-            rv32::R_RISCV_RVC_JUMP.0,
-            rv32::R_RISCV_BRANCH.0,
-            rv32::R_RISCV_RVC_BRANCH.0,
-        ]
-        .contains(&r_type)
+    matches!(
+        rv32::kind(r_type).role,
+        Role::Call | Role::Jump | Role::Branch
+    )
 }
 
+/// A relocation that makes an address: an upper part, absolute or
+/// PC-relative, or a data word.
 fn is_address(r_type: u32) -> bool {
-    [
-        rv32::R_RISCV_HI20.0,
-        rv32::R_RISCV_PCREL_HI20.0,
-        rv32::R_RISCV_32.0,
-    ]
-    .contains(&r_type)
+    matches!(
+        rv32::kind(r_type).role,
+        Role::AbsoluteHigh | Role::PcRelativeHigh | Role::Word
+    )
 }
 
 impl<'data> Object<'data> {

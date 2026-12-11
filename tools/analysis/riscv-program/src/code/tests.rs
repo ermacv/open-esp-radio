@@ -369,3 +369,33 @@ fn a_sized_function_below_its_section_is_refused_by_name_where_its_code_is_taken
         "{error}"
     );
 }
+
+#[test]
+fn a_mapping_symbol_is_no_function_and_another_name_with_a_dollar_is_one() {
+    let bytes = wide_object(|writer, text| {
+        for name in [&b"$x"[..], b"$xrv32i2p1", b"$d.4", b"$custom"] {
+            writer.add_symbol(WriteSymbol {
+                name: name.to_vec(),
+                value: 4,
+                size: 4,
+                kind: object::SymbolKind::Text,
+                scope: SymbolScope::Compilation,
+                weak: false,
+                section: SymbolSection::Section(text),
+                flags: SymbolFlags::None,
+            });
+        }
+    });
+    let functions = functions(&Executable::read(&linked(bytes, 0)).unwrap()).unwrap();
+    let names: Vec<String> = functions
+        .iter()
+        .flat_map(|function| function.names.clone())
+        .collect();
+    assert!(names.contains(&"$custom".to_owned()), "{names:?}");
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with("$x") || name.starts_with("$d")),
+        "{names:?}"
+    );
+}

@@ -13,6 +13,7 @@ oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support
 oer-tools-analysis-elf = { path = "../elf" }
 oer-tools-analysis-riscv-program = { path = "../riscv-program" }
 oer-tools-analysis-riscv-execute = { path = "../riscv-execute" }
+oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 oer-tools-test-journal = { path = "../../test/journal" }
 
 [lints]

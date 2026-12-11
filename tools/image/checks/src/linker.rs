@@ -37,6 +37,7 @@ use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};
 use oer_tools_analysis_elf::{File, Reason};
 use oer_tools_analysis_riscv_program::attributes::{self, Architecture};
+use oer_tools_analysis_riscv_program::mapping::is_mapping_symbol;
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
@@ -781,7 +782,7 @@ fn check_object(
                     .symbols()
                     .filter(|symbol| symbol.section() == Some(section.index))
                     .map(|symbol| symbol.name.to_owned())
-                    .filter(|name| !name.is_empty() && !name.starts_with('$'))
+                    .filter(|name| !name.is_empty() && !is_mapping_symbol(name.as_bytes()))
                     .collect(),
             });
         }
@@ -805,7 +806,7 @@ fn check_object(
             .symbols()
             .filter(|symbol| symbol.section() == Some(section.index))
             .map(|symbol| symbol.name.to_owned())
-            .filter(|symbol| !symbol.is_empty() && !symbol.starts_with('$'))
+            .filter(|symbol| !symbol.is_empty() && !is_mapping_symbol(symbol.as_bytes()))
             .collect();
         inspection.violations.push(InitializedZeroSection {
             file: name.to_owned(),

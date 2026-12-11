@@ -181,8 +181,8 @@ impl PreparedObject<'_> {
             {
                 Field::Data(width) => width,
                 Field::None
-                    if object::elf::RelocationType(relocation.r_type)
-                        == object::elf::R_RISCV_NONE =>
+                    if relocation.r_type
+                        == oer_tools_analysis_riscv_program::rv32::R_RISCV_NONE.0 =>
                 {
                     continue;
                 }
