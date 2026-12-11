@@ -161,6 +161,11 @@ level number or a handler's name, decides the rules:
 Exceptions retain strict placement throughout. Calls into the panic machinery
 from each context's strict code are reported with their sites, not gated.
 
+A check decides about a function by every name its address carries: a panic
+entry, `core::panicking::` code, the panic hook and the copy entries are
+found by any alias (`stack::Names`); a report labels a function by its first
+name.
+
 Compiler facts are an input of every analysis of an image: the link's own
 reads the taken fact its link's list names
 (`oer_tools_image_stack::taken::assemble`), the checks after the build, a
@@ -228,7 +233,11 @@ operation does not disable the PSRAM cache. Placement follows this hardware
 contract. The image linker runs the same interrupt analysis and `CodePlacement`
 after its first link. It resolves strict cached functions to their defining
 input sections using the objects' symbol tables, selects those whole sections
-in the generated `strict-text.x` inside `.isr.text`, and links once more.
+in the generated `strict-text.x` inside `.isr.text`, and links once more. A
+function with more than one defining input section is refused: it rests on no
+two functions being one body, held by `-Zmerge-functions=disabled` (refused
+without it by `codegen::rustflags` at the build) and by the refusal of LLD's
+`--icf` (`codegen::linker_arguments` at the link).
 The same second link sizes the IRQ stacks independently by hart; see the
 [image linker](../linker/README.md). Even with an empty strict fragment, a
 proven bound selects its bound plus the image's margin, rounded up to 16

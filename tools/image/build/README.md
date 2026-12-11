@@ -385,7 +385,12 @@ inlined function owns, by the DWARF). A hart with a bound is `proven`, or
 `conditional` on the assumptions it names; the gate admits only the executor
 invariant (`ADMITTED`), each assumption until a change proves it. Every copy
 of a CLIC level or route writer must run where the contract's
-`LEVEL_WRITERS` allows, and no handler may lower the running level. Over the
+`LEVEL_WRITERS` allows, and no handler may lower the running level. The copies
+are read from the DWARF by the writer's name: the check rests on no two
+functions being one body, which `-Zmerge-functions=disabled` and the refusal of
+LLD's `--icf` hold; the build refuses an image without the first
+(`oer_tools_image_checks::codegen::rustflags`), the image linker one with the
+second (`codegen::linker_arguments`). Over the
 code every interrupt level reaches, a floating-point instruction fails (the
 handlers run with the FPU off); calls into the panic machinery and functions
 in cached memory (flash, PSRAM) are listed. It writes all of this, each

@@ -115,7 +115,7 @@ fn audit_roots(
             }
             let bound = image.analysis.bound_with(address, &image.resolutions)?;
             if let Some(caller) = bound.reached.intersection(&owners).next() {
-                return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.get(caller).map_or("unnamed", String::as_str)).into());
+                return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.label(*caller).unwrap_or("unnamed")).into());
             }
             if let Some((site, reason)) = bound.unresolved.first() {
                 return Err(format!("critical section confined to hart {declared}: cannot prove {label} on hart {hart} excludes it; unresolved {site:#010x}: {reason}").into());
@@ -129,7 +129,7 @@ fn audit_roots(
             report.push_str("none\n");
         }
         for owner in &owners {
-            let name = image.names.get(owner).map_or("unnamed", String::as_str);
+            let name = image.names.label(*owner).unwrap_or("unnamed");
             writeln!(report, "{name}\t{owner:#010x}")?;
         }
         report

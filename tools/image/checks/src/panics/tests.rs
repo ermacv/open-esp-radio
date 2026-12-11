@@ -1,6 +1,9 @@
 use super::*;
 use crate::stack::Image;
-use crate::stack::tests::{Code, LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, TEXT, call, image};
+use crate::stack::tests::{
+    Code, LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, TEXT, call, executable_with_aliases,
+    from_bytes, image,
+};
 use std::path::Path;
 
 const HAL: u32 = TEXT + 28;
@@ -192,10 +195,13 @@ fn ordinary_panics_are_not_classified_by_a_similar_callee_or_the_caller_name() {
         "core::panicking::panic_const::panic_const_async_gen_fn_resumed",
     ] {
         let mut image = program_with_panic(entry, PANIC);
-        image.names.insert(
+        // The caller renamed: its one name is the similar one.
+        let mut labels = image.names.labels();
+        labels.insert(
             HAL,
             "oer_chips_esp32s31_hal::panic_const_async_fn_resumed".into(),
         );
+        image.names = labels.into_iter().collect();
         let report = Report {
             elf: CheckedElf::Runtime,
             roots: vec![root(&image, "CPU0", true)],
@@ -349,7 +355,9 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
             entry: PANIC,
         });
     }
-    image.names.extend(names);
+    for (address, name) in names {
+        image.names.add(address, name);
+    }
     let roots = vec![Root {
         label: "hardware".into(),
         hardware: true,
@@ -458,4 +466,68 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
     ] {
         assert_eq!(layers.of(name), layer, "{name}");
     }
+}
+
+/// `program`'s functions with `alias` a second name of `function`.
+fn program_aliased(alias: &'static str, function: &'static str) -> Image {
+    let code = [
+        Code {
+            name: "root",
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                call(TEXT + 8, HAL),
+                call(TEXT + 12, PROTOCOL),
+                LOAD_RA,
+                SP_UP_16,
+                RET,
+            ],
+            frame: Some(16),
+        },
+        caller("oer_chips_esp32s31_hal::register::write", HAL, PANIC),
+        caller("oer_ieee80211_mac::receive", PROTOCOL, PANIC),
+        caller("core::panicking::panic", PANIC, PANIC_FMT),
+        Code {
+            name: "core::panicking::panic_fmt",
+            words: vec![RET],
+            frame: Some(0),
+        },
+        caller("oer_ieee80211_mac::unreached", UNREACHED, PANIC),
+    ];
+    from_bytes(executable_with_aliases(
+        TEXT,
+        &code,
+        &[],
+        &[(alias, function)],
+    ))
+}
+
+#[test]
+fn a_panic_entry_behind_an_alias_that_sorts_first_is_still_one() {
+    let image = program_aliased("aaa_shared_body", "core::panicking::panic");
+    // The case: the report's label is the alias, not the entry's name.
+    assert_eq!(image.names.label(PANIC), Some("aaa_shared_body"));
+    let root = root(&image, "CPU0", true);
+    let callers: Vec<u32> = root.sites.iter().map(|site| site.caller).collect();
+    assert_eq!(callers, [HAL, PROTOCOL]);
+    assert!(root.sites.iter().all(|site| site.entry == PANIC));
+}
+
+#[test]
+fn the_panic_hook_behind_an_alias_that_sorts_first_is_found() {
+    let image = program_aliased("aaa_shared_body", "oer_ieee80211_mac::receive");
+    assert_eq!(crate::interrupts::panic_hook(&image.names), None);
+    let code = [Code {
+        name: "oer_platform_panic_hook",
+        words: vec![RET],
+        frame: Some(0),
+    }];
+    let image = from_bytes(executable_with_aliases(
+        TEXT,
+        &code,
+        &[],
+        &[("aaa_shared_body", "oer_platform_panic_hook")],
+    ));
+    assert_eq!(image.names.label(TEXT), Some("aaa_shared_body"));
+    assert_eq!(crate::interrupts::panic_hook(&image.names), Some(TEXT));
 }

@@ -716,7 +716,7 @@ fn image_refusals(
 }
 
 fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<u32, String>> {
-    let mut names = image.names.clone();
+    let mut names = image.names.labels();
     for hart in harts {
         for level in hart.levels.iter().chain([&hart.exception]) {
             for &(site, _) in &level.bound.unresolved {
@@ -1006,8 +1006,8 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         let subject = format!(
             "exempt {} on hart {} P{}",
             names
-                .get(&handler)
-                .cloned()
+                .label(handler)
+                .map(str::to_owned)
                 .unwrap_or_else(|| format!("{handler:#010x}")),
             entry.core,
             entry.level
@@ -1022,11 +1022,8 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         strict_data.push(strict_data_of(subject, &reached)?);
     }
     let misplaced = classes::misplaced(&table);
-    let hook = names
-        .iter()
-        .find(|(_, name)| *name == "oer_platform_panic_hook");
-    let panic_hook_data = match hook {
-        Some((&address, _)) => cached_hook_references(
+    let panic_hook_data = match panic_hook(names) {
+        Some(address) => cached_hook_references(
             &oer_tools_analysis_elf::Executable::read(elf)?,
             functions,
             &analysis.bound_with(address, resolutions)?.reached,
@@ -1149,9 +1146,17 @@ fn cached_hook_references(
     Ok(references.into_iter().collect())
 }
 
+/// The image's panic hook, found by any of its names: an alias that sorts
+/// first leaves it found.
+pub(crate) fn panic_hook(names: &crate::stack::Names) -> Option<u32> {
+    names
+        .addresses(|name| name == "oer_platform_panic_hook")
+        .next()
+}
+
 fn panic_path_code(
     analysis: &Analysis,
-    names: &BTreeMap<u32, String>,
+    names: &crate::stack::Names,
     resolutions: &oer_tools_image_stack::Resolutions,
     memory: &oer_chips_family_facts::Memory,
 ) -> Result<HandlerCode> {
@@ -1165,14 +1170,12 @@ fn panic_path_code(
 
 fn panic_reached(
     analysis: &Analysis,
-    names: &BTreeMap<u32, String>,
+    names: &crate::stack::Names,
     resolutions: &oer_tools_image_stack::Resolutions,
 ) -> Result<BTreeSet<u32>> {
     let mut reached = BTreeSet::new();
-    for (&address, _) in names
-        .iter()
-        .filter(|(_, name)| crate::panics::panic_entry(name))
-    {
+    // A panic entry is one by any of its names.
+    for address in names.addresses(crate::panics::panic_entry) {
         reached.extend(analysis.bound_with(address, resolutions)?.reached);
     }
     Ok(reached)
@@ -1182,14 +1185,10 @@ fn panic_reached(
 fn handler_code(
     analysis: &Analysis,
     reached: &BTreeSet<u32>,
-    names: &BTreeMap<u32, String>,
+    names: &crate::stack::Names,
     memory: &oer_chips_family_facts::Memory,
 ) -> HandlerCode {
-    let panicking = |address: u32| {
-        names
-            .get(&address)
-            .is_some_and(|name| name.starts_with("core::panicking::"))
-    };
+    let panicking = |address: u32| names.any(address, |name| name.starts_with("core::panicking::"));
     let mut code = HandlerCode::default();
     for &function in reached {
         let Some(facts) = analysis.functions.get(&function) else {
@@ -1465,8 +1464,16 @@ pub(crate) mod tests {
                 let resolutions = oer_tools_image_stack::Resolutions::new();
                 let mut report = stacks(Vec::new());
                 report.names = names.clone();
-                report.panic_code =
-                    panic_path_code(&analysis, &names, &resolutions, &memory).unwrap();
+                report.panic_code = panic_path_code(
+                    &analysis,
+                    &names
+                        .iter()
+                        .map(|(&address, name)| (address, name.clone()))
+                        .collect(),
+                    &resolutions,
+                    &memory,
+                )
+                .unwrap();
                 for policy in [Required::Product, Required::Diagnostic] {
                     let error = report.check(policy).unwrap_err().to_string();
                     assert!(error.contains("panic path"), "{entry}: {error}");
@@ -1481,8 +1488,16 @@ pub(crate) mod tests {
                     (sram, entry.to_owned()),
                     (leaf, "outlined_helper".to_owned()),
                 ]);
-                report.panic_code =
-                    panic_path_code(&analysis, &names, &resolutions, &memory).unwrap();
+                report.panic_code = panic_path_code(
+                    &analysis,
+                    &names
+                        .iter()
+                        .map(|(&address, name)| (address, name.clone()))
+                        .collect(),
+                    &resolutions,
+                    &memory,
+                )
+                .unwrap();
                 assert!(report.check(Required::Product).is_ok());
             }
         }

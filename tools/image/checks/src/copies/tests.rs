@@ -80,7 +80,12 @@ fn constant_and_variable_copies_are_reported_by_size_and_caller() {
     let sites = sites(&image.analysis, &image.names);
     let sizes: Vec<(String, Option<u32>)> = sites
         .iter()
-        .map(|site| (image.names[&site.caller].clone(), site.bytes))
+        .map(|site| {
+            (
+                image.names.label(site.caller).unwrap().to_owned(),
+                site.bytes,
+            )
+        })
         .collect();
     assert_eq!(
         sizes,

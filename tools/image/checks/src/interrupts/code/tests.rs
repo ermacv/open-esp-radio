@@ -102,9 +102,15 @@ pub(in crate::interrupts) fn fixture(
         memory,
     )
     .unwrap();
-    stacks.handler_code = stacks
-        .code_placement
-        .handler_code(&analysis, &stacks.names, memory);
+    stacks.handler_code = stacks.code_placement.handler_code(
+        &analysis,
+        &stacks
+            .names
+            .iter()
+            .map(|(&address, name)| (address, name.clone()))
+            .collect(),
+        memory,
+    );
     stacks.names.insert(shared, "sample::shared".into());
     stacks.names.insert(task, "sample::task".into());
     stacks.frames = analysis
@@ -367,7 +373,12 @@ impl MultipleHandlers {
         .unwrap();
         self.stacks.handler_code = self.stacks.code_placement.handler_code(
             &self.analysis,
-            &self.stacks.names,
+            &self
+                .stacks
+                .names
+                .iter()
+                .map(|(&address, name)| (address, name.clone()))
+                .collect(),
             &self.stacks.contract.memory,
         );
         (self.stacks, self.analysis)
@@ -409,7 +420,11 @@ fn forbidden_operation_in_a_non_worst_handler_is_reported() {
     let old_inventory = handler_code(
         &analysis,
         &bound.reached,
-        &stacks.names,
+        &stacks
+            .names
+            .iter()
+            .map(|(&address, name)| (address, name.clone()))
+            .collect(),
         &stacks.contract.memory,
     );
     assert!(old_inventory.float.is_empty());

@@ -209,10 +209,11 @@ pub struct Site {
 /// The panic sites in the functions of `reached`.
 pub fn sites(
     analysis: &Analysis,
-    names: &BTreeMap<u32, String>,
+    names: &crate::stack::Names,
     reached: &BTreeSet<u32>,
 ) -> BTreeSet<Site> {
-    let entry = |address: u32| names.get(&address).is_some_and(|name| panic_entry(name));
+    // A panic entry is one by any of its names.
+    let entry = |address: u32| names.any(address, panic_entry);
     let mut sites = BTreeSet::new();
     for &caller in reached {
         if entry(caller) {
@@ -252,7 +253,7 @@ impl Root {
         label: impl Into<String>,
         hardware: bool,
         analysis: &Analysis,
-        names: &BTreeMap<u32, String>,
+        names: &crate::stack::Names,
         reached: &BTreeSet<u32>,
     ) -> Self {
         Self {
@@ -406,14 +407,14 @@ pub struct Contract {
 pub struct Report<'a> {
     pub elf: CheckedElf,
     pub roots: Vec<Root>,
-    pub names: &'a BTreeMap<u32, String>,
+    pub names: &'a crate::stack::Names,
 }
 
 impl Report<'_> {
     fn name(&self, address: u32) -> String {
         self.names
-            .get(&address)
-            .cloned()
+            .label(address)
+            .map(str::to_owned)
             .unwrap_or_else(|| format!("{address:#010x}"))
     }
 
@@ -423,9 +424,7 @@ impl Report<'_> {
 
     /// Classify the resolved callee symbol, never the caller or panic text.
     fn async_fn_resumed(&self, site: &Site) -> bool {
-        self.names
-            .get(&site.entry)
-            .is_some_and(|name| name == ASYNC_FN_RESUMED)
+        self.names.any(site.entry, |name| name == ASYNC_FN_RESUMED)
     }
 
     /// Every distinct site any root reaches.

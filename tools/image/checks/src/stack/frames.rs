@@ -82,8 +82,8 @@ impl<'a> FrameAudit<'a> {
             if bytes > audit.limit {
                 let name = image
                     .names
-                    .get(&address)
-                    .cloned()
+                    .label(address)
+                    .map(str::to_owned)
                     .unwrap_or_else(|| format!("{address:#010x}"));
                 audit.above.push((name, bytes, excepted.contains(&address)));
             }
