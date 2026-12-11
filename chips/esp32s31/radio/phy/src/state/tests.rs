@@ -97,7 +97,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
 }
 
 #[test]
-fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
+fn the_tracking_s_gain_base_is_written_with_its_temperature() {
     let mut state = PhyState::new(PhyConfig::production());
     let immutable_config = state.config;
     state.apply_temperature_outcome(PhyTemperatureOutcome {
@@ -117,12 +117,7 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
         }
     );
 
-    state.apply_tx_power_tracking_outcome(PhyTxPowerTrackingOutcome {
-        gain_updated: true,
-        tracking_temperature: 25,
-        tracking_gain_base: 5,
-        wifi_gain_base: 5,
-    });
+    state.set_tx_power_tracking(5);
     assert_eq!(state.wifi_tx_gain_base(), 5);
     assert_eq!(state.config, immutable_config);
     assert_eq!(
@@ -134,20 +129,6 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
             previous_tracking_gain_base: 5,
             wifi_gain_base: 5,
         }
-    );
-
-    state.apply_tx_power_tracking_outcome(PhyTxPowerTrackingOutcome {
-        gain_updated: false,
-        tracking_temperature: -60,
-        tracking_gain_base: -12,
-        wifi_gain_base: -12,
-    });
-    assert_eq!(state.wifi_tx_gain_base(), 5);
-    assert_eq!(
-        state
-            .tx_power_tracking_parameters()
-            .previous_tracking_temperature,
-        25
     );
 }
 

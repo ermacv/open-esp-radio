@@ -15,21 +15,6 @@ pub(crate) trait Registers {
         job: &mut Job<'_>,
         clock: &C,
     ) -> Step;
-    fn advance_power<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock
-            + oer_portable_settle::SettleCounter
-            + crate::executor::wait::WaitTally,
-    >(
-        &mut self,
-        _child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
-        _gain: &mut super::power::Cursor,
-        _action: crate::tracking::power::PhyTxPowerTrackingAction,
-        _clock: &C,
-        _measured: bool,
-    ) -> Step {
-        Step::Failure(Failure::Binding)
-    }
 }
 pub(super) enum Io<'a, P: RadioPlacement = ChipPlacement> {
     Shared(oer_chips_esp32s31_hal::radio::domain::PhyHardware<'a, P>),
@@ -49,78 +34,9 @@ impl<P: RadioPlacement> Registers for oer_chips_esp32s31_hal::radio::domain::Phy
     ) -> Step {
         job.advance_one::<D, _, _>(Io::Shared(self.reborrow()), clock)
     }
-    fn advance_power<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock
-            + oer_portable_settle::SettleCounter
-            + crate::executor::wait::WaitTally,
-    >(
-        &mut self,
-        child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
-        gain: &mut super::power::Cursor,
-        action: crate::tracking::power::PhyTxPowerTrackingAction,
-        clock: &C,
-        measured: bool,
-    ) -> Step {
-        super::power::advance::<D, _, _>(
-            &mut Io::Shared(self.reborrow()),
-            child,
-            gain,
-            action,
-            clock,
-            measured,
-        )
-        .unwrap_or_else(Step::Failure)
-    }
 }
 
 impl<P: RadioPlacement> Io<'_, P> {
-    pub(super) fn gain_base(
-        &mut self,
-        action: crate::tracking::power::PhyTxPowerTrackingAction,
-    ) -> Result<u8, Failure> {
-        #[cfg(not(test))]
-        let _ = action;
-        match self {
-            Self::Shared(registers) => Ok(
-                oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers),
-            ),
-            #[cfg(test)]
-            Self::Test(io) => io.power_gain_base(action),
-        }
-    }
-
-    pub(super) fn gain_entry(
-        &mut self,
-        entry: oer_chips_esp32s31_hal::types::PhyGainMemoryEntry,
-    ) -> Result<(), Failure> {
-        match self {
-            Self::Shared(registers) => {
-                oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
-                    registers, entry,
-                );
-                Ok(())
-            }
-            #[cfg(test)]
-            Self::Test(io) => io.power_gain_entry(entry),
-        }
-    }
-
-    pub(super) fn power<
-        D: super::super::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    >(
-        &mut self,
-        counter: &K,
-        binding: crate::tracking::power::ControlBinding,
-    ) -> Result<crate::tracking::power::PhyTxPowerTrackingCompletion, Failure> {
-        match self {
-            Self::Shared(registers) => Ok(binding.execute_target::<D, _>(counter, registers)),
-            #[cfg(test)]
-            Self::Test(io) => io.power(binding),
-        }
-    }
-
     /// Execute at most one bus command, retaining partial helper/transaction
     /// state across the waker checkpoint. Memory entries remain whole.
     #[inline(never)]

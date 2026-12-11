@@ -1,6 +1,5 @@
 //! Private PHY transport jobs. Hardware ownership stays with the caller.
 mod io;
-pub(crate) mod power;
 pub(crate) mod rfpll;
 pub(crate) use io::Registers;
 use oer_portable_cooperate::CooperativeTimer as Timer;
@@ -128,22 +127,12 @@ pin_project_lite::pin_project! {
             // counts its waits.
             waited_from: Instant,
         },
-        Power {
-            child: Option<crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'a>>,
-            timing: EngineTiming,
-            gain: power::Cursor,
-            measured: bool,
-        },
     }
 }
 enum Input<'a, 'j> {
     Transport {
         job: &'a mut Job<'j>,
         stats: Option<&'a mut EngineTiming>,
-    },
-    Power {
-        child: crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'a>,
-        measured: bool,
     },
 }
 
@@ -159,57 +148,6 @@ pin_project_lite::pin_project! {
     }
 }
 
-/// The power adapter only converts the shared engine's terminal result.
-/// Its owner and observations live inside Driver, never in an outer async frame.
-trait Engine: Future<Output = Result<(), Failure>> {
-    fn finish_power(
-        self: Pin<&mut Self>,
-        result: Result<(), Failure>,
-    ) -> (
-        Result<bool, Failure>,
-        EngineTiming,
-        crate::tracking::observation::GainTiming,
-    );
-}
-impl<
-    'a,
-    R: Registers,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    D: super::wait::PhyShortDelay,
-> Engine for Driver<'a, '_, R, T, D>
-{
-    fn finish_power(
-        self: Pin<&mut Self>,
-        result: Result<(), Failure>,
-    ) -> (
-        Result<bool, Failure>,
-        EngineTiming,
-        crate::tracking::observation::GainTiming,
-    ) {
-        match self.project().route.project() {
-            RouteProj::Power {
-                child,
-                timing,
-                gain,
-                ..
-            } => {
-                let result = result.and_then(|()| {
-                    child
-                        .take()
-                        .ok_or(Failure::Binding)?
-                        .commit()
-                        .map_err(|_| Failure::Binding)
-                });
-                (result, *timing, gain.timing)
-            }
-            RouteProj::Transport { .. } => (
-                Err(Failure::Binding),
-                EngineTiming::default(),
-                Default::default(),
-            ),
-        }
-    }
-}
 impl<
     'a,
     R: Registers,
@@ -226,9 +164,7 @@ impl<
         let clock = &rfpll::OutlinedClock(*this.timer);
         let started = match &route {
             RouteProj::Transport { stats, .. } => stats.as_ref().map(|_| clock.now()),
-            RouteProj::Power { measured, .. } => measured.then(|| clock.now()),
         };
-        let mut ready_elapsed = None;
         let mut rfpll_sample = None;
         let batch_started = started.unwrap_or_else(|| clock.now());
         let result = loop {
@@ -244,29 +180,6 @@ impl<
             let step = match &mut route {
                 RouteProj::Transport { job, .. } => {
                     this.registers.advance::<D, _>(job, *this.timer)
-                }
-                RouteProj::Power {
-                    child,
-                    measured,
-                    gain: cursor,
-                    ..
-                } => {
-                    let Some(child) = child.as_mut() else {
-                        break Poll::Ready(Err(Failure::Binding));
-                    };
-                    use crate::tracking::power::PhyTxPowerTrackingAction as Action;
-                    let action = child.action();
-                    let gain = **measured && matches!(action, Action::RegenerateWifiGain { .. });
-                    let at = gain.then(|| clock.now());
-                    // This owning route calls stepped control/gain atoms directly;
-                    // no monolithic gain-image lowering is reachable here.
-                    let step = this
-                        .registers
-                        .advance_power::<D, _>(child, cursor, action, clock, gain);
-                    if let Some(at) = at {
-                        ready_elapsed = Some(clock.now().saturating_duration_since(at));
-                    }
-                    step
                 }
             };
             match step {
@@ -299,9 +212,6 @@ impl<
         };
         let stats = match route {
             RouteProj::Transport { stats, .. } => stats.as_deref_mut(),
-            RouteProj::Power {
-                timing, measured, ..
-            } => measured.then_some(timing),
         };
         if let (Some(stats), Some(started)) = (stats, started) {
             stats.poll_finished(
@@ -309,7 +219,7 @@ impl<
                 started,
                 result.is_pending(),
                 None,
-                ready_elapsed,
+                None,
                 this.rfpll.as_deref_mut().zip(rfpll_sample),
             );
         }
@@ -328,7 +238,7 @@ fn driver<
     registers: &'a mut R,
     timer: &'a T,
     rfpll: Option<&'a mut crate::tracking::observation::RfpllEngineTrace>,
-) -> impl Engine + 'a {
+) -> impl Future<Output = Result<(), Failure>> + 'a {
     let route = match input {
         Input::Transport { job, stats } => {
             job.rfpll_observed = rfpll.is_some();
@@ -338,12 +248,6 @@ fn driver<
                 waited_from: Instant::EPOCH,
             }
         }
-        Input::Power { child, measured } => Route::Power {
-            child: Some(child),
-            timing: EngineTiming::default(),
-            gain: power::Cursor::default(),
-            measured,
-        },
     };
     Driver {
         delay: core::marker::PhantomData::<D>,

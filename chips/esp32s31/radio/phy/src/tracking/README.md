@@ -47,33 +47,22 @@ radio's registers and grant; completing one child does not release it.
 | Operation | Selection and effects | Commit / restoration boundary |
 | --- | --- | --- |
 | [The pass](../target_port/pass.rs) | Registered policy ([parameters](parameters.rs)) selects RFPLL, Wi-Fi I2C, power and calibration, and temperature children. Inhibited policy skips hardware children. | The vendor's critical section is the borrow the pass holds; the pass writes no hardware of its own. A child's failure ends the pass after that child's take-downs. Inhibited completion does not mean calibration data was refreshed. |
-| [Power compensation](power.rs) | Computes a temperature decision; changed enabled gain publishes Wi-Fi's gain through BBPLL calibration enable/disable edges. | Gain/temperature outcome follows the child and BBPLL tail. An unchanged decision does not publish gain. Live gain publication atomicity is not qualified. |
-| [Wi-Fi I2C tracking](i2c.rs) | A temperature-band change executes two field writes, each one whole analog-bus transaction whose four waits are each an observation settle of its own. | The new band is committed only after both writes. No band change means no writes. The analog bus must have one transaction owner. Safe overlap with active TX/RX is not established. |
+| [Power compensation](power.rs), its procedure [`tx_power`](../target_port/tracking.rs) | Computes a temperature decision; a changed gain base is written into the state, then Wi-Fi's gain is published under the BBPLL calibration, the grant protect and the forced TX/RX. | The state's gain base and tracking temperature are written at the vendor's point, before the publication. An unchanged decision does not publish gain. Live gain publication atomicity is not qualified. |
+| [Wi-Fi I2C tracking](i2c.rs) | A temperature-band change executes two field writes, each one whole analog-bus transaction whose four waits are each an observation settle of its own. | The new band is written into the state only after both writes. No band change means no writes. The analog bus must have one transaction owner. Safe overlap with active TX/RX is not established. |
 | [Temperature sampling](../analog/temperature.rs) | Reads PHY-I2C range and sensor code; may also write a new range. This is not an unconditional read-only operation. | The sensor transition carries matching completions. Concurrent sensor/range access is not qualified. |
 | [Current measured RFPLL correction](rfpll/README.md) | Bounded capacitor search, signed correction of the installed frequency-memory table, and current baseband-mode entry/restoration. Production runs it as the RFPLL child of the parameter-tracking graph. | Registered tracking selects the thermal predicate. Compiled comparisons cover command/memory effects and vendor-policy boundaries; timing and physical range limits remain unqualified. |
 | [Common calibration](calibration.rs) | A temperature threshold selects DCODE, RX-gain calibration and channel restoration. | The branch restores MAC baseband and TX gain compensation before committing the common reference or entering the transmit branch. |
 | [Shared TX calibration](calibration.rs) | A shared TX threshold selects software frequency control, forced gain/TX-RX state, TXDC/PWDET and Wi-Fi's gain publication. | The graph restores its baseband/control and gain-compensation state. This is not proof that every protocol's MAC, key, TSF or DMA context is unchanged. No selected branch means no hardware actions in this child. |
 
-T2/T4 power tracking owns its child and `EngineTiming` inside the shared P2
-driver. A safe enum separates timer/borrowed-transport storage from the
-power route; power has no outer async layer or separate job. An atom executes
-one BBPLL edge, one complete force/write plus its 1-µs settle, gain setup,
-or one complete gain-memory record. The driver can batch runnable atoms while
-CPU admission allows; a voluntary yield self-wakes without a timer, retaining
-the RF/state borrow. A compact generator keeps
-only arithmetic state and the next index, never a whole image. Both pinned
-profiles select seed quartets within the seed portion of the unchanged
-seed/output32 concatenation. The whole-image builders share the same arithmetic;
-stream tests compare every encoded entry with the canonical packed image.
-Clock-free preparation and acknowledgement stay outside the clock/accounting
-shell. The shared driver decodes the action once per atom. Only after all 32
-Wi-Fi records does the gain child acknowledge publication.
-Terminal completion commits the semantic result after BBPLL-off.
-In power-family engine observations, `ready_edges` and `maximum_ready_micros`
-count and time gain setup and individual records; `maximum_micros` covers
-the whole driver poll. Separate maxima cover lower/setup, one record's
-arithmetic/encoding and its complete publication. Diagnostic holds force
-Wi-Fi's gain update and report family 4.
+The TX power is one plain function. Its levels, each taken down once on
+every way out (`scope::within`), are the vendor's: the BBPLL calibration
+(`phy_bbpll_cal`) ⊃ the grant protect ⊃ the forced TX/RX
+(`phy_wifi_set_tx_gain_new`) ⊃ the 32 records of Wi-Fi's bank from the table
+memory's base. No wait leaves through the timer: the force's settles are
+1 µs each. A compact generator keeps only arithmetic state, never a whole
+image. Both pinned profiles select seed quartets within the seed portion of
+the unchanged seed/output32 concatenation; a record of another row is
+refused as `UnexpectedBinding`, after the take-downs.
 
 Full cold registration and cache replay belong to
 [calibration/registration](../calibration/registration.rs), not the periodic
@@ -169,7 +158,7 @@ operations.
 ## Timing observations
 
 [Observation](observation.rs) keeps the step engine's timings
-(`EngineTiming`, `GainTiming`, the RFPLL commands' `RfpllEngineTrace`) and the
+(`EngineTiming`, the RFPLL commands' `RfpllEngineTrace`) and the
 operations' names; the engine fills them when its caller lends a place, and
 no caller in the build does. The PHY keeps no recorder of its own: a measurement is an event under `oer_trace`
 with its reader in a probe, added in one change with it. Default observers
