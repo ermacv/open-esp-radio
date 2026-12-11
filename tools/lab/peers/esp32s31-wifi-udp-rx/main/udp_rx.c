@@ -1177,15 +1177,32 @@ extern uint8_t phy_param[];
 #define TRACK_DEBUG_THRESHOLD BIT(1)
 #define TRACK_THRESHOLD 0x1b1
 
+/* The pass's gate (SOURCE: libphy `phy_param_track_tot`, Blobray
+ * `function-records`, pin `esp32s31/libphy`, +0x1c..+0x32): it skips every
+ * child when `phy_param+0x17` or `phy_param+0x195` is nonzero. `+0x17` is
+ * set by `phy_close_rf` (+0x304) and cleared by `phy_wakeup_init` (+0x200):
+ * the RF is closed; `+0x195` is stored by `phy_xpd_tsens` (+0x24) and
+ * cleared by `phy_wakeup_init` (+0x204): Blobray `field-accesses`, offsets
+ * 23 and 405. */
+#define TRACK_GATE_RF_CLOSED 0x17
+#define TRACK_GATE_TSENS 0x195
+
 /* `TRACK forced|light`: after `START`, one tracking pass of the vendor's,
  * Wi-Fi's, under the PHY's lock as the library's own timer runs it
  * (`phy_track_pll_timer_callback`): `forced` at the debug policy's
  * threshold 0, so that the common and the transmit branches are due;
  * `light` at the vendor's 30. The policy's bit is cleared after the pass
- * either way, its value at boot. Prints `@TRACK kind=<kind> cycles=<n>
- * micros=<n> rfpll=<0/1> power=<0/1> common=<0/1> transmit=<0/1>
- * temperature=<n>`: the pass's CPU cycles and microseconds, and the
- * children the library's record names. */
+ * either way, its value at boot. When no modem holds the PHY (the station
+ * without a network leaves the RF closed), the pass is framed by
+ * `esp_phy_enable(PHY_MODEM_WIFI)` and `esp_phy_disable(PHY_MODEM_WIFI)`,
+ * which open the RF (`phy_wakeup_init`) and close it again; a held PHY is
+ * left as it is, since the disable would clear the holder's bit. Prints
+ * `@TRACK kind=<kind> opened=<0/1> modem=<flag> rf_closed=<byte>
+ * tsens=<byte> cycles=<n> micros=<n> rfpll=<0/1> power=<0/1> common=<0/1>
+ * transmit=<0/1> temperature=<n>`: whether the command opened the RF, the
+ * modem flag and the gate's two bytes as the pass found them, the pass's
+ * CPU cycles and microseconds, and the children the library's record
+ * names. */
 static void command_track(char **argv, int argc)
 {
     bool forced;
@@ -1201,8 +1218,15 @@ static void command_track(char **argv, int argc)
         reply_error("TRACK", "not-started");
         return;
     }
+    const bool opened = phy_get_modem_flag() == 0;
+    if (opened) {
+        esp_phy_enable(PHY_MODEM_WIFI);
+    }
     _lock_t lock = phy_get_lock();
     _lock_acquire(&lock);
+    const unsigned modem = (unsigned)phy_get_modem_flag();
+    const uint8_t rf_closed = phy_param[TRACK_GATE_RF_CLOSED];
+    const uint8_t tsens = phy_param[TRACK_GATE_TSENS];
     if (forced) {
         phy_param[TRACK_THRESHOLD] = 0;
         phy_param[TRACK_DEBUG] |= TRACK_DEBUG_THRESHOLD;
@@ -1216,13 +1240,17 @@ static void command_track(char **argv, int argc)
     const track_result_t *result = phy_debug_get_track_result();
     const track_result_t taken = result != NULL ? *result : (track_result_t){0};
     _lock_release(&lock);
+    if (opened) {
+        esp_phy_disable(PHY_MODEM_WIFI);
+    }
     if (result == NULL) {
         reply_error("TRACK", "no-record");
         return;
     }
-    printf("@TRACK kind=%s cycles=%" PRIu32 " micros=%" PRId64 " rfpll=%d power=%d common=%d "
-           "transmit=%d temperature=%d\n",
-           forced ? "forced" : "light", (uint32_t)(last - first), ended - began,
+    printf("@TRACK kind=%s opened=%d modem=%u rf_closed=%u tsens=%u cycles=%" PRIu32
+           " micros=%" PRId64 " rfpll=%d power=%d common=%d transmit=%d temperature=%d\n",
+           forced ? "forced" : "light", opened, modem, rf_closed, tsens,
+           (uint32_t)(last - first), ended - began,
            (taken.flag & TRACK_RFPLL) != 0, (taken.flag & TRACK_WIFI_POWER) != 0,
            (taken.flag & TRACK_RXCAL) != 0, (taken.flag & TRACK_TXCAL) != 0, taken.temp_curr);
     reply_ok("TRACK");
