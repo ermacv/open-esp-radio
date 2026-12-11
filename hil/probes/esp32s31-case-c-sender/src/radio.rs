@@ -132,6 +132,107 @@ impl WaitTally for WaitBook {
     }
 }
 
+/// TRIAL (tasks/648, measure branch, not for a PR): the last tracking
+/// pass by its steps, each closed at a `PassMark` with the waits the book
+/// holds since the mark before.
+pub(crate) mod pass_segments {
+    use core::cell::Cell;
+    use oer_chips_esp32s31_radio_phy::PassMark;
+    use oer_hil_services_radio_pair::{PASS_SEGMENTS, Segment, Waits};
+
+    pub(crate) struct Slot {
+        segments: Cell<[Segment; PASS_SEGMENTS]>,
+        last: Cell<u32>,
+        next: Cell<usize>,
+        passed: Cell<bool>,
+    }
+    // SAFETY: trial; only the radio's task touches it.
+    #[expect(unsafe_code, reason = "tasks/648 trial")]
+    unsafe impl Sync for Slot {}
+    static SLOT: Slot = Slot {
+        segments: Cell::new(
+            [Segment {
+                mark: 0xff,
+                cycles: 0,
+                settles: 0,
+                settle_asked_micros: 0,
+                settle_taken_micros: 0,
+                polls: 0,
+                poll_reads: 0,
+                poll_micros: 0,
+            }; PASS_SEGMENTS],
+        ),
+        last: Cell::new(0),
+        next: Cell::new(0),
+        passed: Cell::new(false),
+    };
+
+    fn segment(mark: PassMark, cycles: u32, w: &Waits) -> Segment {
+        let p = &w.polls;
+        let polls = [
+            p.dc_iq_readiness,
+            p.tone_sar_ready,
+            p.pwdet_ready,
+            p.tx_dc_ready,
+            p.frequency_ready,
+            p.rfpll_lock,
+            p.bus_command,
+            p.pbus_force_test,
+            p.sdm_stable,
+            p.charge_pump_lock,
+        ];
+        Segment {
+            mark: mark as u8,
+            cycles,
+            settles: w.settle_spun.count.saturating_add(w.settle_timed.count),
+            settle_asked_micros: w
+                .settle_spun
+                .asked_micros
+                .saturating_add(w.settle_timed.asked_micros),
+            settle_taken_micros: w
+                .settle_spun
+                .taken_micros
+                .saturating_add(w.settle_timed.taken_micros),
+            polls: polls.iter().map(|p| p.count).fold(0, u32::saturating_add),
+            poll_reads: polls.iter().map(|p| p.reads).fold(0, u32::saturating_add),
+            poll_micros: polls
+                .iter()
+                .map(|p| p.taken_micros)
+                .fold(0, u32::saturating_add),
+        }
+    }
+
+    pub(crate) fn mark(book: &super::WaitBook, at: PassMark, cycles: u32) {
+        let waits = book.take();
+        if at == PassMark::Begin {
+            let mut empty = SLOT.segments.get();
+            for slot in &mut empty {
+                *slot = Segment {
+                    mark: 0xff,
+                    ..Segment::default()
+                };
+            }
+            SLOT.segments.set(empty);
+            SLOT.next.set(0);
+            SLOT.last.set(cycles);
+            SLOT.passed.set(true);
+            return;
+        }
+        let index = SLOT.next.get();
+        let mut segments = SLOT.segments.get();
+        if let Some(slot) = segments.get_mut(index) {
+            *slot = segment(at, cycles.wrapping_sub(SLOT.last.get()), &waits);
+        }
+        SLOT.segments.set(segments);
+        SLOT.next.set(index.saturating_add(1));
+        SLOT.last.set(cycles);
+    }
+
+    pub(crate) fn last() -> Option<[Segment; PASS_SEGMENTS]> {
+        SLOT.passed.get().then(|| SLOT.segments.get())
+    }
+}
+
 /// The DAC the first temperature read of an operation found on the bus:
 /// the first a tracking pass or a channel selection reports. The probe
 /// reads it after the registration and after each wake.

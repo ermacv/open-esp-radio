@@ -462,7 +462,7 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // reset's, the restore fields' and the last pass's among them; the
     // power words answer with the page).
     assert_eq!(sender.len(), 13 + 8);
-    assert_eq!(receiver.len(), 13 + 21);
+    assert_eq!(receiver.len(), 13 + 23);
 }
 
 fn signal_of(values: &[i8]) -> Signal {

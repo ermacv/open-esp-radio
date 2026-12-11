@@ -27,7 +27,7 @@ use std::{
 
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
-    LastPass, PassThreshold, PhyRecord, ReceiveCounters, ReceiverRequest, Record,
+    LastPass, PassSegments, PassThreshold, PhyRecord, ReceiveCounters, ReceiverRequest, Record,
     RegistrationWaits, Round, SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall,
     Stood, Stop, Stopped, Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
@@ -596,6 +596,7 @@ fn turns(
     let mut turns = Vec::new();
     // Each turn's tracking pass: its temperature and what each child did.
     let mut passes = Vec::new();
+    let mut segments = Vec::new();
     for turn in 0..count {
         let began = timeline.now();
         let turned = cx.device(RECEIVER)?.call(
@@ -653,9 +654,11 @@ fn turns(
             break;
         }
         passes.push(cx.device(RECEIVER)?.call(LastPass, STEP)?);
+        segments.push(cx.device(RECEIVER)?.call(PassSegments, STEP)?);
     }
     keep(cx, RECEIVER, &format!("{name}-turns"), &turns);
     keep(cx, RECEIVER, &format!("{name}-passes"), &passes);
+    keep(cx, RECEIVER, &format!("{name}-segments"), &segments);
     counters(cx, RECEIVER, &format!("counters-{name}"))
 }
 

@@ -79,6 +79,8 @@ oer_protocols_hil_protocol::messages! {
     endpoint RestoreFields = "radio-pair/restore-fields" => RestoreTable;
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
+    endpoint PassSegments = "radio-pair/pass-segments" => PassSegmented;
+    topic PassSegmented = "radio-pair/pass-segmented";
     topic LastPassed = "radio-pair/last-passed";
 }
 
@@ -913,6 +915,38 @@ pub struct CaseEnds {
     pub other: u32,
 }
 
+/// TRIAL (tasks/648, measure branch): the last tracking pass by its steps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PassSegments;
+
+/// The steps of a pass, each from the mark before it to its own.
+pub const PASS_SEGMENTS: usize = 12;
+
+/// One step of a pass: its cycles, and the waits and polls inside it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Segment {
+    /// The mark ending the step (`PassMark` as a number), or 0xff when not
+    /// reached.
+    pub mark: u8,
+    pub cycles: u32,
+    /// Declared pauses (settles, spun and timed): count, asked and taken µs.
+    pub settles: u32,
+    pub settle_asked_micros: u32,
+    pub settle_taken_micros: u32,
+    /// Readiness polls: count, reads, taken µs.
+    pub polls: u32,
+    pub poll_reads: u32,
+    pub poll_micros: u32,
+}
+
+/// The answer to [`PassSegments`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PassSegmented {
+    NoPass,
+    Segments([Segment; PASS_SEGMENTS]),
+    Refused(Refusal),
+}
+
 /// Ask for the tracking pass the receiver's last turn ran, if it ran one.
 /// The turn's own answer has no room left in a frame for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1597,6 +1631,7 @@ oer_protocols_hil_agent::service! {
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
+        PassSegments(PassSegments) => command pass_segments,
     }
 }
 
