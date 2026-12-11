@@ -12,7 +12,7 @@ use crate::lifecycle::{PhyRfCloseOperation, drive_rf_close};
 /// Failure precedes every shutdown mutation, so the caller may retain and
 /// retry its powered-idle owner. The observation updates only source-owned
 /// temperature state and acquisition provenance.
-pub(crate) enum PhyRfCloseTemperatureFailure {
+pub enum PhyRfCloseTemperatureFailure {
     /// The transition rejected state after every issued hardware transaction
     /// had completed, so the powered-idle owner remains usable.
     Recoverable(PhyTargetPortError),
@@ -35,7 +35,7 @@ const fn preclose_i2c_failure(error: PhyTargetPortError) -> PhyRfCloseTemperatur
 /// bus wait that ran out: its command may still be in flight
 /// ([`PhyRfCloseTemperatureFailure::HardwareAmbiguous`]). The record keeps
 /// [`crate::record::WaitSite::CloseTemperature`].
-pub(super) fn observe_temperature_with_hal<
+pub fn observe_temperature_with_hal<
     K: oer_portable_clock::Clock
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally

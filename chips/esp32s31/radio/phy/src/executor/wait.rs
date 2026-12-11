@@ -95,6 +95,10 @@ pub trait WaitTally {
     const COUNTS: bool;
     fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64);
     fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64);
+    /// A poll begins: its first read follows, and whatever was waited
+    /// before it is no part of it. Only a tally that places a poll's start
+    /// (a journal's) does anything here.
+    fn poll_began(&self) {}
 }
 
 /// A tally that counts nothing.
@@ -139,6 +143,9 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     }
     fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64) {
         (**self).polled(kind, reads, ready, taken_micros);
+    }
+    fn poll_began(&self) {
+        (**self).poll_began();
     }
 }
 
@@ -190,6 +197,9 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64) {
         self.tally.polled(kind, reads, ready, taken_micros);
+    }
+    fn poll_began(&self) {
+        self.tally.poll_began();
     }
 }
 

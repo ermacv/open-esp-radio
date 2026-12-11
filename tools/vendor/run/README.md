@@ -34,8 +34,8 @@ The host's time is a convention on both sides; what both codes state
 exactly is what they ask of it.
 
 - **Ours:** a settle's sample moves the journal's time one microsecond. The
-  counter marks each settle the code begins and each poll that ends
-  (`WaitTally::polled`).
+  counter marks each settle the code begins, each poll that begins
+  (`WaitTally::poll_began`) and each poll that ends (`WaitTally::polled`).
 - **The vendor's:** a load the machine names a repeat of one that changed
   nothing (`Repeat::Unchanged`) is a sample of a wait and moves the time
   one microsecond before it reads; `ets_delay_us(n)` moves it n. Other code
@@ -56,6 +56,8 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
   settle no poll ends is a hold.
 - The vendor's: a read followed by repeats of the same word is a wait
   without a bound; a read found ready at once shows no wait.
+- A settle the next mark of which is a poll's start is a hold before the
+  poll, never its bound.
 - A word found ready at its first read shows no wait on either side: a
   poll of one read that ended ready is its access alone, as a machine's
   read no repeat follows.
@@ -92,7 +94,7 @@ of the time plane where they differ.
 | `pbus-clear` | `phy_pbus_clear_reg`, complete rev0 ROM | `oer_chips_esp32s31_radio_phy::pbus_clear` | `PhyDevices`, both basebands, PBUS idle at its first read and 5 µs after each command |
 | `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero |
 | `dcode` | the ROM's `phy_dcode_cal_init`, no argument, after the registration: on the ROM alone it reads the ROM's PHY state pointer, zero before a registration | `dcode`, after `register_state` | as `registration` |
-| `close` | `phy_close_rf`, after the registration | `execute_rf_close_with_hal`, after `register_state` | as `registration` |
+| `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
 | `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth | as `registration` |
 | `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, the registered state's policy | as `registration` |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |

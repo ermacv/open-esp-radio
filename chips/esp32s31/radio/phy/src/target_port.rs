@@ -53,8 +53,9 @@ mod domain;
 pub use domain::{PhyRegisterFailed, Registration, register_state};
 
 mod radio_lifecycle;
-pub(crate) use radio_lifecycle::PhyRfCloseTemperatureFailure;
-pub use radio_lifecycle::execute_rf_close_with_hal;
+pub use radio_lifecycle::{
+    PhyRfCloseTemperatureFailure, execute_rf_close_with_hal, observe_temperature_with_hal,
+};
 #[cfg(test)]
 mod journal_tests;
 

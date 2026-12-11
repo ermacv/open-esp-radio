@@ -70,9 +70,14 @@ impl<K: SettleCounter + WaitTally + ?Sized> oer_chips_esp32s31_hal::wait::Wait f
 }
 
 /// A poll's start on `counter`, the sample its time is counted from: read
-/// only by a tally that counts.
+/// only by a tally that counts, which is told the poll begins.
 pub(crate) fn poll_started<K: SettleCounter + WaitTally + ?Sized>(counter: &K) -> u32 {
-    if K::COUNTS { counter.sample() } else { 0 }
+    if K::COUNTS {
+        counter.poll_began();
+        counter.sample()
+    } else {
+        0
+    }
 }
 
 /// A poll of `kind` ended after `reads`, ready or not, reported once to the
@@ -181,5 +186,41 @@ mod tests {
         assert_eq!(reads, 5);
         assert_eq!(bounded::<(), _>(&clock, || Ok(true)), Ok(true));
         assert_eq!(bounded(&clock, || Err("hardware")), Err("hardware"));
+    }
+
+    /// A tally that counts and keeps what it is told, in order.
+    struct Told(core::cell::RefCell<std::vec::Vec<&'static str>>);
+
+    impl SettleCounter for Told {
+        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+            limit.micros()
+        }
+        fn sample(&self) -> u32 {
+            self.0.borrow_mut().push("sample");
+            0
+        }
+    }
+
+    impl WaitTally for Told {
+        const COUNTS: bool = true;
+        fn waited(&self, _: super::super::Waited, _: u64, _: u64) {}
+        fn polled(&self, _: Polled, _: u32, _: bool, _: u64) {
+            self.0.borrow_mut().push("polled");
+        }
+        fn poll_began(&self) {
+            self.0.borrow_mut().push("began");
+        }
+    }
+
+    #[test]
+    fn a_counting_tally_is_told_a_poll_begins_before_its_first_sample() {
+        let told = Told(core::cell::RefCell::new(std::vec::Vec::new()));
+        let started = poll_started(&told);
+        poll_ended(&told, Polled::FrequencyReady, started, 1, true);
+        assert_eq!(*told.0.borrow(), ["began", "sample", "sample", "polled"]);
+        // Through a reference, as a procedure lends its counter.
+        let by_reference = Told(core::cell::RefCell::new(std::vec::Vec::new()));
+        poll_started(&&by_reference);
+        assert_eq!(*by_reference.0.borrow(), ["began", "sample"]);
     }
 }

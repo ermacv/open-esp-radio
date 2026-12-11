@@ -385,3 +385,44 @@ fn a_wait_is_compared_by_its_word_and_end_and_its_bound_only_where_both_state_on
         &wait(None, Ended::Ready)
     ));
 }
+
+#[test]
+fn a_settle_before_a_poll_s_start_is_a_hold_and_the_poll_its_own() {
+    let ready = Mark::Polled {
+        reads: 1,
+        ready: true,
+    };
+    // A hold of 10 µs, then a poll found ready at its first read.
+    let record = [
+        Entry::Mark(Mark::Settle(10)),
+        Entry::Mark(Mark::PollBegan),
+        read(8, 0),
+        Entry::Mark(ready),
+    ];
+    assert_eq!(
+        entries(&view(&record)),
+        [Planed::Time(Time::Hold(10)), accessed(read(8, 0))]
+    );
+    // A poll's own bound follows its start: still a wait.
+    let record = [
+        Entry::Mark(Mark::PollBegan),
+        Entry::Mark(Mark::Settle(20)),
+        read(8, 1),
+        read(8, 0),
+        Entry::Mark(Mark::Polled {
+            reads: 2,
+            ready: true,
+        }),
+    ];
+    assert_eq!(
+        entries(&view(&record)),
+        [
+            accessed(read(8, 1)),
+            Planed::Time(Time::Wait {
+                word: WORD,
+                bound: Some(20),
+                ended: Ended::Ready,
+            }),
+        ]
+    );
+}
