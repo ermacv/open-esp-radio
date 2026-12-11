@@ -407,3 +407,108 @@ fn the_program_writes_its_results_into_the_state() {
         before.wifi.calibration_channel
     );
 }
+
+/// Which branch of the ROM's `phy_rfrx_sat_rst` a run of an atom took.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Branch {
+    /// `phy_rfrx_sat_rst(0)`: the HAL's `disable_rf_rx_saturation`.
+    Off,
+    /// `phy_rfrx_sat_rst(1)`: the HAL's `enable_rf_rx_saturation`.
+    On,
+}
+
+/// An atom's writes over memories filled with `fill`: each write's place
+/// and value.
+fn atom_writes(
+    fill: u32,
+    atom: impl FnOnce(&mut Hardware<'_, '_, AsWritten>),
+) -> std::vec::Vec<(oer_tools_test_journal::Region, usize, u32)> {
+    let mut log = JournalLog::new(AsWritten);
+    let memories = RadioMemories::new(&mut log, fill);
+    with_hardware(&log, memories, atom).expect("each memory holds its block's window");
+    log.accesses()
+        .iter()
+        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .map(|access| (access.region, access.offset, access.value))
+        .collect()
+}
+
+/// An atom as a function of the word it modifies last: the word it leaves
+/// for each word it found, read from its own writes over a memory of zeros
+/// and one of ones; and the place it writes first (its marker).
+struct Atom {
+    marker: (oer_tools_test_journal::Region, usize),
+    word: (oer_tools_test_journal::Region, usize),
+    set: u32,
+    kept: u32,
+}
+
+impl Atom {
+    fn of(atom: fn(&mut Hardware<'_, '_, AsWritten>)) -> Self {
+        let zeros = atom_writes(0, atom);
+        let ones = atom_writes(u32::MAX, atom);
+        let (first, last) = (zeros[0], zeros[zeros.len() - 1]);
+        Self {
+            marker: (first.0, first.1),
+            word: (last.0, last.1),
+            set: last.2,
+            kept: ones[ones.len() - 1].2,
+        }
+    }
+
+    /// The word the atom leaves over `found`.
+    fn leaves(&self, found: u32) -> u32 {
+        (found & self.kept) | self.set
+    }
+}
+
+/// The receive side resets the RF RX saturation as the vendor's
+/// `phy_bb_init` does: the ROM's `phy_rfrx_sat_rst(0)` (the HAL's
+/// disabling branch) before `phy_check_rx_sat`, `phy_rfrx_sat_rst(1)` (its
+/// enabling branch) after `phy_set_rx_gain_table` (SOURCE: Blobray
+/// `call-arguments`, pin `esp32s31/libphy`, `phy_bb_init` +0x10a and
+/// +0x12c; the ROM's branch by `a0`, pin `esp32s31/rom`
+/// `phy_rfrx_sat_rst`). Each run of an atom in the receive side's journal
+/// is told by what it left in the word it modifies last.
+#[test]
+fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table() {
+    use oer_chips_esp32s31_hal::radio::phy::agc;
+    let off = Atom::of(|hardware| agc::disable_rf_rx_saturation(hardware));
+    let on = Atom::of(|hardware| agc::enable_rf_rx_saturation(hardware));
+    assert_eq!((off.marker, off.word), (on.marker, on.word));
+    let mut log = JournalLog::new(models());
+    let answer = over(&mut log, async |timer, hardware, state| {
+        let completer = TargetCompleter::<RomShortDelay, _>::new(timer);
+        receive(&completer, hardware, state)
+    });
+    assert!(answer.is_ok());
+    let writes: std::vec::Vec<_> = log
+        .accesses()
+        .iter()
+        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .map(|access| (access.region, access.offset, access.value))
+        .collect();
+    let mut word = 0;
+    let mut branches = std::vec::Vec::new();
+    for (index, &(region, offset, value)) in writes.iter().enumerate() {
+        if (region, offset) == off.marker {
+            let left = writes[index..]
+                .iter()
+                .filter(|&&(r, o, _)| (r, o) == off.word)
+                .nth(1)
+                .map(|&(_, _, value)| value)
+                .expect("an atom modifies its word twice after its marker");
+            branches.push(if left == off.leaves(word) {
+                Branch::Off
+            } else if left == on.leaves(word) {
+                Branch::On
+            } else {
+                panic!("neither branch leaves {left:#x} over {word:#x}")
+            });
+        }
+        if (region, offset) == off.word {
+            word = value;
+        }
+    }
+    assert_eq!(branches, [Branch::Off, Branch::On]);
+}
