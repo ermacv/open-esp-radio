@@ -361,7 +361,14 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 gain_index: index,
                 rx_saturation: self.dc.rx_saturation,
             };
+            self.counter
+                .scan(crate::executor::wait::ScanEvent::RxSearch {
+                    bank: u8::from(bank == PhyRxGainDcBank::Wifi),
+                    index,
+                    radio: false,
+                });
             let outcome = self.search::<D, R>(registers, record, request)?;
+            self.ended(&outcome);
             *gain.slot(index_dc) = outcome.configuration;
             match bank {
                 PhyRxGainDcBank::Shared => self.quality.record_shared(index, outcome.converged),
@@ -375,6 +382,15 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             position = gain.next();
         }
         Ok(())
+    }
+
+    /// Trial (tasks/648): a search's end in the tally.
+    fn ended(&self, outcome: &PhyRxDcCalibrationOutcome) {
+        self.counter.scan(crate::executor::wait::ScanEvent::RxEnd {
+            converged: outcome.converged,
+            i: outcome.configuration[0],
+            q: outcome.configuration[1],
+        });
     }
 
     /// `phy_rxdc_fine_cal`: a radio search at each fine code, each from
@@ -403,7 +419,14 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 gain_index: 0,
                 rx_saturation: self.dc.rx_saturation,
             };
+            self.counter
+                .scan(crate::executor::wait::ScanEvent::RxSearch {
+                    bank: 1,
+                    index: fine.to_u8(),
+                    radio: true,
+                });
             let outcome = self.search::<D, R>(registers, record, request)?;
+            self.ended(&outcome);
             self.quality
                 .record_wifi_fine(fine.to_u8(), outcome.converged);
             current = outcome.configuration;
@@ -454,6 +477,10 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                             SITE,
                         )?;
                     }
+                    counter.scan(crate::executor::wait::ScanEvent::RxCodes {
+                        i: policy.current[0],
+                        q: policy.current[1],
+                    });
                     let mut terminal = None;
                     for &(high, level) in levels {
                         if let Some(level) = level {
