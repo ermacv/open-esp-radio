@@ -451,17 +451,32 @@ impl RadioHardware {
         self.partitions.shared.radio_phy().observe_power()
     }
 
-    /// The AGC's antenna control word behind the open modem register bus
-    /// `bus`, as the PHY's registers observe it, before the split. Writes
-    /// nothing.
+    /// The Wi-Fi baseband open behind the open modem register bus `bus`,
+    /// as the PHY's registers observe it ([`RadioPhyRegisters::observe_baseband`]),
+    /// before the split: its proof, or what keeps it closed. Writes nothing.
+    ///
+    /// [`RadioPhyRegisters::observe_baseband`]: crate::radio::phy::RadioPhyRegisters::observe_baseband
+    pub fn observe_baseband<'a>(
+        &'a self,
+        bus: &crate::radio::phy::power_words::ModemBusOpen<'a>,
+    ) -> Result<
+        crate::radio::phy::power_words::BasebandOpen<'a>,
+        crate::radio::phy::power_words::BasebandClosed,
+    > {
+        self.partitions.shared.radio_phy().observe_baseband(bus)
+    }
+
+    /// The AGC's antenna control word behind the open Wi-Fi baseband
+    /// `baseband`, as the PHY's registers observe it, before the split.
+    /// Writes nothing.
     pub fn observe_agc_antenna_control(
         &self,
-        bus: &crate::radio::phy::power_words::ModemBusOpen<'_>,
+        baseband: &crate::radio::phy::power_words::BasebandOpen<'_>,
     ) -> oer_chips_esp32s31_pac::wifi_bb::agc_antenna_control::R {
         self.partitions
             .shared
             .radio_phy()
-            .observe_agc_antenna_control(bus)
+            .observe_agc_antenna_control(baseband)
     }
 
     /// The platform clock words, as the domain observes them
