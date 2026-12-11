@@ -150,12 +150,26 @@ fn the_header_flags_name_the_float_abi_and_rve() {
 #[test]
 fn rv32_profile_requires_the_machine_class_and_byte_order() {
     use object::elf;
-    assert!(is_riscv32_little_endian(32, true, elf::EM_RISCV.0));
+    use oer_tools_analysis_riscv_model::OutsideProfile;
+    let of = |bits, little_endian, machine: u16| {
+        profile(&oer_tools_analysis_elf::Header {
+            bits,
+            little_endian,
+            machine,
+        })
+    };
+    assert_eq!(of(32, true, elf::EM_RISCV.0), Ok(Rv32(())));
     for machine in [elf::EM_NONE, elf::EM_386, elf::EM_X86_64] {
-        assert!(!is_riscv32_little_endian(32, true, machine.0));
+        assert_eq!(of(32, true, machine.0), Err(OutsideProfile::NotRv32Object));
     }
-    assert!(!is_riscv32_little_endian(64, true, elf::EM_RISCV.0));
-    assert!(!is_riscv32_little_endian(32, false, elf::EM_RISCV.0));
+    assert_eq!(
+        of(64, true, elf::EM_RISCV.0),
+        Err(OutsideProfile::NotRv32Object)
+    );
+    assert_eq!(
+        of(32, false, elf::EM_RISCV.0),
+        Err(OutsideProfile::NotRv32Object)
+    );
 }
 
 /// An ELF header alone, of `kind` (`e_type`) and `machine`, in the class

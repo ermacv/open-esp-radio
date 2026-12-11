@@ -158,6 +158,34 @@ fn data_scan_resource_failure_is_an_error_even_after_candidates_were_found() {
     assert!(!scan.references.is_empty());
 }
 
+#[test]
+fn an_executable_of_another_machine_refuses_the_scan() {
+    let symbols = [("entry", 0x1000, 4, 2, 1), ("target", 0x2334, 0, 0, 0xfff1)];
+    let rv32 = image(0x1000, &[0x00008067], &symbols, true);
+    // Without data sections: no export of data refuses it first.
+    let mut other = image(0x1000, &[0x00008067], &symbols, false);
+    // `e_machine`: EM_386, the same class and byte order.
+    other[18..20].copy_from_slice(&3u16.to_le_bytes());
+    let targets = Targets::capture(
+        &[Executable::new(rv32.clone())],
+        Names::Listed(&["target".into()]),
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
+    let scan = |bytes: Vec<u8>| {
+        let mut scan = StoredScan::default();
+        scan.scan_data(
+            &[Executable::new(bytes)],
+            &targets,
+            &mut Work::new(u64::MAX),
+        )
+        .map(|()| scan.references.len())
+    };
+    assert_eq!(scan(rv32).unwrap(), 2);
+    let refused = scan(other).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Incompatible);
+}
+
 mod feeds {
     use super::super::Flow;
     use oer_tools_analysis_riscv_model::{

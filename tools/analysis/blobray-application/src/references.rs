@@ -325,6 +325,14 @@ impl StoredScan {
                 let Some(elf) = object.executable() else {
                     continue;
                 };
+                // An executable outside the profile refuses the scan, as the
+                // export of its data does; inside it, words are little-endian.
+                oer_tools_analysis_blobray_artifacts::profile(elf).map_err(|outside| {
+                    oer_tools_analysis_riscv_model::Error::new(
+                        oer_tools_analysis_riscv_model::ErrorCode::Incompatible,
+                        outside.to_string(),
+                    )
+                })?;
                 for section in &elf.sections {
                     c.checkpoint(1)?;
                     if !elf::SectionFlags(section.flags).allocated()
@@ -388,11 +396,7 @@ impl StoredScan {
                         c.set_position(position);
                         c.checkpoint(1)?;
                         self.summary.words += 1;
-                        let value = if elf.little_endian {
-                            u32::from_le_bytes(*bytes)
-                        } else {
-                            u32::from_be_bytes(*bytes)
-                        };
+                        let value = u32::from_le_bytes(*bytes);
                         let address = base + first as u64 + word as u64 * 4;
                         for target in targets.at(u64::from(value), c)? {
                             let mut owners = Vec::new();
