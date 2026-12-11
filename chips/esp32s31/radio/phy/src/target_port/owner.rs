@@ -399,6 +399,46 @@ where
     }
 }
 
+/// TRIAL (tasks/648, not for a PR): `count` PBUS force tests of the first
+/// baseband point, its value with bit 1 set as the RX gain's calibration
+/// forces it, then the value it held: the cycles of the `count` tests, read
+/// at their two ends.
+pub fn trial_force_loop<T, D>(open: &mut RfOpen<'_, T, D>, count: u32) -> u32
+where
+    T: oer_portable_settle::SettleCounter
+        + oer_portable_clock::Clock
+        + crate::executor::wait::WaitTally,
+    D: PhyShortDelay,
+{
+    use crate::analog::pbus::{BB_FIRST, ForceTest, force};
+    let parts = open.0.parts();
+    let timer = parts.timer;
+    let mut loan = parts.radio.phy_loan(parts.right);
+    let (registers, _grant) = loan.hardware_and_grant();
+    let mut record = crate::record::PhyRecord::Clean;
+    let site = crate::record::WaitSite::RxGain;
+    let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_FIRST);
+    let first = timer.sample();
+    for _ in 0..count {
+        let _ = force(
+            timer,
+            registers,
+            ForceTest::new(BB_FIRST, value | 2),
+            &mut record,
+            site,
+        );
+    }
+    let spent = timer.sample().wrapping_sub(first);
+    let _ = force(
+        timer,
+        registers,
+        ForceTest::new(BB_FIRST, value),
+        &mut record,
+        site,
+    );
+    spent
+}
+
 /// Enable the Wi-Fi baseband receive path: the vendor `phy_wifi_enable_set`
 /// with `true`, which ESP-IDF's `enable_phy_with_wifi_rx` runs after the PHY
 /// is enabled.
