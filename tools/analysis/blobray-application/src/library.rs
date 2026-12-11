@@ -531,7 +531,6 @@ impl FunctionSink for Records<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The gap of an object outside the profile.
 const OUTSIDE_PROFILE: &str =
     "object is not a supported ELF32 little-endian RISC-V relocatable or executable";
@@ -545,6 +544,7 @@ fn in_profile(
         .and_then(oer_tools_analysis_blobray_artifacts::profile)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn analyze_object(
     input: u64,
     member: Member<'_, '_>,
