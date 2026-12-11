@@ -271,17 +271,12 @@ fn identities(inputs: &[Executable], control: &mut Work) -> Result<Identities> {
             .map_err(|_| Error::new(ErrorCode::ResourceLimited, "too many inputs"))?;
         crate::captured::visit_members(executable, control, &mut |member, c| {
             let name = String::from_utf8_lossy(member.name.unwrap_or_default());
-            let Ok(source) = member.bytes else {
+            let Ok(bytes) = member.bytes else {
                 return Ok(());
             };
-            let length = usize::try_from(source.len())
-                .map_err(|_| Error::new(ErrorCode::ResourceLimited, "member size overflow"))?;
-            // The copy is released when the member's functions are read.
-            let mut bytes = vec![0; length];
-            source.read_at(0, &mut bytes, c)?;
             // A member of either kind: its functions at their places. What
             // does not read as one gives no fingerprint, as before.
-            let file = oer_tools_analysis_elf::File::read(&bytes);
+            let file = oer_tools_analysis_elf::File::read(bytes);
             let contents = match &file {
                 Ok(oer_tools_analysis_elf::File::Object(object)) => object.contents(),
                 Ok(oer_tools_analysis_elf::File::Executable(image)) => image.contents(),

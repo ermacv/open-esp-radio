@@ -60,7 +60,7 @@ pub fn refuse_absent(inputs: &[Executable], options: &[Named], control: &mut Wor
             sink.diagnosed = false;
             match member.bytes {
                 Ok(bytes) => {
-                    inspect_source(bytes, &member.id, c, &mut sink)?;
+                    inspect_source(&bytes, &member.id, c, &mut sink)?;
                     if sink.diagnosed {
                         sink.unread += 1;
                     }

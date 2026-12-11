@@ -236,38 +236,6 @@ fn long_symbol_name_is_interruptible_inside_the_scan() {
     assert!(inside >= 8, "{inside} stops inside the entry");
 }
 #[test]
-fn stopping_member_enumeration_never_returns_partial_success() {
-    let mut bytes = b"!<arch>\n".to_vec();
-    for name in ["one/", "two/"] {
-        bytes.extend_from_slice(
-            format!(
-                "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-                "0", "0", "0", "644", "0"
-            )
-            .as_bytes(),
-        );
-    }
-    let source = bytes.as_slice();
-    // The work of opening the archive and reading its first member.
-    let mut measured = Work::new(u64::MAX);
-    let mut cursor =
-        oer_tools_analysis_blobray_artifacts::MemberCursor::new(&source, &mut measured).unwrap();
-    assert!(cursor.next(&mut measured).unwrap().is_some());
-    let mut control = Work::new(measured.spent());
-    let mut cursor =
-        oer_tools_analysis_blobray_artifacts::MemberCursor::new(&source, &mut control).unwrap();
-    assert!(cursor.next(&mut control).unwrap().is_some());
-    assert!(matches!(
-        cursor.next(&mut control),
-        Err(oer_tools_analysis_riscv_model::Error {
-            code: oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited,
-            ..
-        })
-    ));
-    assert_eq!(control.position().member, Some(1));
-}
-
-#[test]
 fn stream_consumer_failure_is_not_malformed_elf_coverage() {
     use oer_tools_analysis_blobray_domain::*;
     use oer_tools_analysis_riscv_model::*;

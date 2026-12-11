@@ -6,13 +6,14 @@ use crate::*;
 #[cfg(test)]
 mod tests;
 
-/// One object of a captured executable, borrowed for a visit.
-pub(crate) struct Member<'a> {
+/// One object of a captured executable, borrowed for a visit: its name for
+/// the visit, its bytes for as long as the executable's.
+pub(crate) struct Member<'n, 'e> {
     pub id: ObjectId,
-    pub name: Option<&'a [u8]>,
+    pub name: Option<&'n [u8]>,
     /// The object's bytes, or why the container holds none: a thin archive
-    /// member names an external file, and a member range may be malformed.
-    pub bytes: std::result::Result<&'a dyn ByteSource, Diagnostic>,
+    /// member names an external file.
+    pub bytes: std::result::Result<&'e [u8], Diagnostic>,
 }
 
 /// Container framing of a captured executable.
@@ -22,105 +23,117 @@ pub(crate) struct Container {
     pub framing: Option<Diagnostic>,
 }
 
-type MemberVisit<'v> = dyn FnMut(Member<'_>, &mut Work) -> Result<()> + 'v;
+type MemberVisit<'v, 'e> = dyn for<'n> FnMut(Member<'n, 'e>, &mut Work) -> Result<()> + 'v;
 
-/// Present every object of `executable` to `visit` in container order.
-pub(crate) fn visit_members(
-    executable: &Executable,
+/// Present every object of `executable` to `visit` in container order: an
+/// archive's members as the ELF reading walks them, or the file itself.
+pub(crate) fn visit_members<'e>(
+    executable: &'e Executable,
     control: &mut Work,
-    visit: &mut MemberVisit<'_>,
+    visit: &mut MemberVisit<'_, 'e>,
 ) -> Result<Container> {
-    let source: &[u8] = executable.bytes();
-    let mut cursor = match MemberCursor::new(&source, control) {
-        Ok(cursor) => cursor,
-        Err(error) if error.code == ErrorCode::Integrity => {
+    control.phase(RunPhase::Members)?;
+    let source: &'e [u8] = executable.bytes();
+    let kind = if source.starts_with(b"!<arch>\n") {
+        ContainerKind::Archive
+    } else if source.starts_with(b"!<thin>\n") {
+        ContainerKind::ThinArchive
+    } else if source.starts_with(b"\x7fELF") {
+        ContainerKind::Elf
+    } else {
+        ContainerKind::Unsupported
+    };
+    let framing = |context: &str, error: &dyn std::fmt::Display| Diagnostic {
+        code: DiagnosticCode::MalformedContainer,
+        context: context.into(),
+        message: error.to_string(),
+    };
+    // An archive is walked by its members; an archive the reading refuses
+    // has no known member; any other file, read or refused, is its own one
+    // member.
+    let archive = match oer_tools_analysis_elf::File::read(source) {
+        Ok(oer_tools_analysis_elf::File::Archive(archive)) => archive,
+        Err(error) if matches!(kind, ContainerKind::Archive | ContainerKind::ThinArchive) => {
             return Ok(Container {
-                kind: if source.starts_with(b"!<thin>\n") {
-                    ContainerKind::ThinArchive
-                } else {
-                    ContainerKind::Archive
-                },
-                framing: Some(Diagnostic {
-                    code: DiagnosticCode::MalformedContainer,
-                    context: "archive header; membership unknown".into(),
-                    message: error.message,
-                }),
+                kind,
+                framing: Some(framing("archive header; membership unknown", &error)),
             });
         }
-        Err(error) => return Err(error),
-    };
-    let kind = cursor.kind;
-    loop {
-        let member = match cursor.next(control) {
-            Ok(Some(member)) => member,
-            Ok(None) => break,
-            Err(error) if error.code == ErrorCode::Integrity => {
-                return Ok(Container {
-                    kind,
-                    framing: Some(Diagnostic {
-                        code: DiagnosticCode::MalformedContainer,
-                        context: "archive member; remaining membership unknown".into(),
-                        message: error.message,
-                    }),
-                });
-            }
-            Err(error) => return Err(error),
-        };
-        let mut position = control.position();
-        position.member = Some(member.ordinal);
-        position.table = None;
-        position.entry = None;
-        control.set_position(position);
-        let name = member.name.as_deref();
-        let id = ObjectId {
-            artifact: executable.id().clone(),
-            location: match kind {
-                ContainerKind::Archive | ContainerKind::ThinArchive => {
-                    ObjectLocation::ArchiveMember {
-                        ordinal: member.ordinal,
-                    }
-                }
-                _ => ObjectLocation::Standalone,
-            },
-        };
-        match member.payload {
-            Some((offset, length)) => match SourceRange::new(&source, offset, length) {
-                Ok(range) => visit(
-                    Member {
-                        id,
-                        name,
-                        bytes: Ok(&range),
-                    },
-                    control,
-                )?,
-                Err(error) => visit(
-                    Member {
-                        id,
-                        name,
-                        bytes: Err(Diagnostic {
-                            code: DiagnosticCode::MalformedObject,
-                            context: "member payload".into(),
-                            message: error.message,
-                        }),
-                    },
-                    control,
-                )?,
-            },
-            None => visit(
+        Ok(
+            oer_tools_analysis_elf::File::Object(_) | oer_tools_analysis_elf::File::Executable(_),
+        )
+        | Err(_) => {
+            visit(
                 Member {
-                    id,
-                    name,
-                    bytes: Err(Diagnostic {
+                    id: ObjectId {
+                        artifact: executable.id().clone(),
+                        location: ObjectLocation::Standalone,
+                    },
+                    name: None,
+                    bytes: Ok(source),
+                },
+                control,
+            )?;
+            return Ok(Container {
+                kind,
+                framing: None,
+            });
+        }
+    };
+    for item in archive.members() {
+        control.checkpoint(1)?;
+        let (index, name, bytes) = match item {
+            Ok(member) => (member.index, member.name, Ok(member.bytes)),
+            Err(oer_tools_analysis_elf::NotObject {
+                index,
+                member,
+                reason,
+            }) => match reason {
+                oer_tools_analysis_elf::Reason::NotElf(bytes)
+                | oer_tools_analysis_elf::Reason::Bitcode(bytes)
+                | oer_tools_analysis_elf::Reason::Malformed(_, bytes)
+                | oer_tools_analysis_elf::Reason::NotRelocatable(_, bytes) => {
+                    (index, member, Ok(bytes))
+                }
+                oer_tools_analysis_elf::Reason::Thin => (
+                    index,
+                    member,
+                    Err(Diagnostic {
                         code: DiagnosticCode::MissingMember,
                         context: "thin member".into(),
                         message: "a thin archive names its member files; give the members \
                                   themselves"
                             .into(),
                     }),
+                ),
+                oer_tools_analysis_elf::Reason::Unreadable(error) => {
+                    return Ok(Container {
+                        kind,
+                        framing: Some(framing(
+                            "archive member; remaining membership unknown",
+                            &error,
+                        )),
+                    });
+                }
+            },
+        };
+        let ordinal = index as u64;
+        let mut position = control.position();
+        position.member = Some(ordinal);
+        position.table = None;
+        position.entry = None;
+        control.set_position(position);
+        visit(
+            Member {
+                id: ObjectId {
+                    artifact: executable.id().clone(),
+                    location: ObjectLocation::ArchiveMember { ordinal },
                 },
-                control,
-            )?,
-        }
+                name: Some(name.as_bytes()),
+                bytes,
+            },
+            control,
+        )?;
     }
     Ok(Container {
         kind,
@@ -152,11 +165,14 @@ impl ElfSink for Tables {
 
 /// The inventory of one object: its content identity, ELF tables and
 /// diagnostics.
-pub(crate) fn object_inventory(member: Member<'_>, control: &mut Work) -> Result<ObjectInventory> {
+pub(crate) fn object_inventory(
+    member: Member<'_, '_>,
+    control: &mut Work,
+) -> Result<ObjectInventory> {
     let mut tables = Tables::default();
     let (content, elf) = match member.bytes {
         Ok(bytes) => {
-            let (content, elf) = inspect_source(bytes, &member.id, control, &mut tables)?;
+            let (content, elf) = inspect_source(&bytes, &member.id, control, &mut tables)?;
             (Some(content), elf)
         }
         Err(diagnostic) => {

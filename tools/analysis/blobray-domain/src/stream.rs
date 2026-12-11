@@ -1,49 +1,6 @@
 //! Narrow streaming ports. Computing code receives bytes, never origin paths.
 use crate::*;
 
-pub struct SourceRange<'a> {
-    source: &'a dyn ByteSource,
-    offset: u64,
-    length: u64,
-}
-impl<'a> SourceRange<'a> {
-    pub fn new(source: &'a dyn ByteSource, offset: u64, length: u64) -> Result<Self> {
-        if offset
-            .checked_add(length)
-            .is_none_or(|end| end > source.len())
-        {
-            return Err(Error::new(
-                ErrorCode::Integrity,
-                "payload range outside captured content",
-            ));
-        }
-        Ok(Self {
-            source,
-            offset,
-            length,
-        })
-    }
-}
-impl ByteSource for SourceRange<'_> {
-    fn len(&self) -> u64 {
-        self.length
-    }
-    fn read_at(&self, offset: u64, bytes: &mut [u8], control: &mut Work) -> Result<()> {
-        // INVARIANT: every reader of a payload bounds its reads by `len`.
-        // Removed by reads that take a range this source issued.
-        if offset
-            .checked_add(bytes.len() as u64)
-            .is_none_or(|end| end > self.length)
-        {
-            return Err(Error::new(
-                ErrorCode::Invariant,
-                "read outside payload range",
-            ));
-        }
-        self.source.read_at(self.offset + offset, bytes, control)
-    }
-}
-
 pub fn read_scratch(source: &dyn ByteSource, control: &mut Work) -> Result<Vec<u8>> {
     let length = usize::try_from(source.len()).map_err(|_| {
         Error::new(

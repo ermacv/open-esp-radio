@@ -569,10 +569,11 @@ pub fn is_binary(bytes: &[u8]) -> bool {
 }
 
 /// One member of an [`Archive`] that is a relocatable object: its place in
-/// the archive, its member name and the object.
+/// the archive, its member name, its bytes and the object.
 pub struct Member<'data> {
     pub index: usize,
     pub name: String,
+    pub bytes: &'data [u8],
     pub object: Object<'data>,
 }
 
@@ -589,17 +590,17 @@ pub struct NotObject<'data> {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Reason<'data> {
     /// Neither ELF nor LLVM bitcode: a linker script, metadata, text or
-    /// another format.
-    NotElf,
+    /// another format, with its bytes.
+    NotElf(&'data [u8]),
     /// LLVM bitcode (raw or in its wrapper), with its bytes.
     Bitcode(&'data [u8]),
     /// A member of a thin archive, whose bytes live outside the archive.
     Thin,
-    /// ELF magic, but the file does not parse.
-    Malformed(Error),
+    /// ELF magic, but the file does not parse; with its bytes.
+    Malformed(Error, &'data [u8]),
     /// An ELF file of another kind than a relocatable object (`e_type`): an
-    /// executable, a shared object.
-    NotRelocatable(u16),
+    /// executable, a shared object; with its bytes.
+    NotRelocatable(u16, &'data [u8]),
     /// The archive's member header or data cannot be read; no member after
     /// it is read.
     Unreadable(Error),
@@ -608,11 +609,11 @@ pub enum Reason<'data> {
 impl fmt::Display for Reason<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotElf => f.write_str("not an ELF object"),
+            Self::NotElf(_) => f.write_str("not an ELF object"),
             Self::Bitcode(_) => f.write_str("LLVM bitcode"),
             Self::Thin => f.write_str("a thin archive's member, whose bytes live elsewhere"),
-            Self::Malformed(error) => write!(f, "malformed ELF: {error}"),
-            Self::NotRelocatable(e_type) => {
+            Self::Malformed(error, _) => write!(f, "malformed ELF: {error}"),
+            Self::NotRelocatable(e_type, _) => {
                 write!(f, "an ELF file of type {e_type}, no relocatable object")
             }
             Self::Unreadable(error) => write!(f, "unreadable member: {error}"),
@@ -774,18 +775,19 @@ fn classify<'data>(
                 return Ok(Member {
                     index,
                     name: member,
+                    bytes,
                     object: Object {
                         contents: Contents::of(reading, Addressing::Offsets),
                     },
                 });
             }
-            Ok(reading) => Reason::NotRelocatable(reading.e_type),
-            Err(error) => Reason::Malformed(error),
+            Ok(reading) => Reason::NotRelocatable(reading.e_type, bytes),
+            Err(error) => Reason::Malformed(error, bytes),
         }
     } else if is_bitcode(bytes) {
         Reason::Bitcode(bytes)
     } else {
-        Reason::NotElf
+        Reason::NotElf(bytes)
     };
     Err(NotObject {
         index,

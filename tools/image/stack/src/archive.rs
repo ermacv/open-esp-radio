@@ -441,7 +441,7 @@ pub fn read(
                         // addresses are no places in sections.
                         Err(
                             not @ oer_tools_analysis_elf::NotObject {
-                                reason: Reason::NotRelocatable(_),
+                                reason: Reason::NotRelocatable(..),
                                 ..
                             },
                         ) => {

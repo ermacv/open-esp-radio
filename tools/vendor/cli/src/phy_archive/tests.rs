@@ -142,9 +142,9 @@ fn a_bitcode_member_goes_to_llvm_nm() {
 #[test]
 fn every_other_member_that_is_no_object_is_refused_by_name() {
     for reason in [
-        Reason::NotElf,
+        Reason::NotElf(b"text"),
         Reason::Thin,
-        Reason::Malformed(error()),
+        Reason::Malformed(error(), b"\x7fELF"),
         Reason::Unreadable(error()),
     ] {
         let why = reason.to_string();

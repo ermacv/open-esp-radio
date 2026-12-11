@@ -49,7 +49,7 @@ impl Callees {
                     catalog: &mut out,
                     executable: Vec::new(),
                 };
-                let (_, elf) = inspect_source(bytes, &member.id, c, &mut symbols)?;
+                let (_, elf) = inspect_source(&bytes, &member.id, c, &mut symbols)?;
                 let Some(elf) = elf.filter(|elf| {
                     oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
                         elf.bits,
