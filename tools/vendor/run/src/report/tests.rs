@@ -137,6 +137,7 @@ fn registration_of(
         },
         vendor_view: view(vendor),
         vendor_state: Default::default(),
+        procedures: None,
     }
 }
 
@@ -318,4 +319,36 @@ fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
         ),
         "{out}"
     );
+}
+
+#[test]
+fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
+    use crate::procedures::{Procedure, Procedures, Tally};
+    let tally = |holds: &[(u64, u32)]| Tally {
+        writes: 3,
+        reads: 2,
+        polls: 1,
+        polled_word_reads: 1,
+        holds: holds.iter().copied().collect(),
+        waits: 0,
+        samples: 0,
+    };
+    let mut out = String::new();
+    procedures(
+        &mut out,
+        &Procedures::Split(vec![Procedure {
+            called: Some(CODE),
+            ours: tally(&[(1, 2), (10, 1)]),
+            vendor: tally(&[(1, 2), (10, 1)]),
+        }]),
+        &|pc| (pc == CODE).then_some("phy_set_rx_gain_table"),
+    );
+    assert!(
+        out.contains("phy_set_rx_gain_table: writes 3/3, polls ours 1, reads 2/2"),
+        "{out}"
+    );
+    assert!(out.contains("holds ours   2x1+1x10 = 12 us"), "{out}");
+    let mut out = String::new();
+    procedures(&mut out, &Procedures::WritesPart(7), &|_| None);
+    assert!(out.contains("the writes part at write 7"), "{out}");
 }
