@@ -22,6 +22,12 @@ impl FunctionSemantics for RiscvDecoder {
         ))
     }
 
+    /// `wfi` alone: the hart may wait for an interrupt, whose handler may
+    /// change memory; it changes no register.
+    fn interrupt_wait(&self, bytes: &[u8]) -> bool {
+        matches!(self.instruction(bytes), Some((Instruction::Wfi, _)))
+    }
+
     fn unfollowed_reads(&self, bytes: &[u8]) -> u32 {
         match self.instruction(bytes) {
             // A CSR access's source, and an F operation's integer operands

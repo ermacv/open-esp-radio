@@ -522,3 +522,18 @@ fn an_f_operation_outside_the_file_s_set_reads_every_register() {
         SemanticOp::Unsupported
     );
 }
+
+#[test]
+fn wfi_alone_is_an_interrupt_wait() {
+    assert!(riscv().interrupt_wait(&0x1050_0073u32.to_le_bytes()));
+    for word in [
+        0x3020_0073u32, // mret
+        0x0000_100f,    // fence.i
+        0x3405_9573,    // csrrw a0, mscratch, a1
+        0x0015_0513,    // addi a0, a0, 1
+        0x0000_0073,    // ecall
+        0x1050_00f3,    // wfi with a nonzero rd: no instruction
+    ] {
+        assert!(!riscv().interrupt_wait(&word.to_le_bytes()), "{word:#010x}");
+    }
+}
