@@ -266,6 +266,27 @@ pub(crate) fn up(reset_cause: u32, open: &mut RfOpen<'_, '_>) -> Readings {
         0,
         Value::Word(u32::from(temperature)),
     );
+    let saturation =
+        oer_chips_esp32s31_hal::radio::phy::agc::observe_saturation_control(&open.hardware());
+    // TRIAL (tasks/648): index 0 the low field (bits 0..=18), index 1 the
+    // flags: bit 19, 24, 26, 28 as bits 0..=3, bits 30..=31 as bits 4..=5.
+    push(
+        &mut readings,
+        Item::AgcSaturationControl,
+        0,
+        Value::Word(saturation.bits_0_18_opaque().get()),
+    );
+    let flags = u32::from(saturation.bit_19_opaque())
+        | u32::from(saturation.bit_24_opaque()) << 1
+        | u32::from(saturation.bit_26_opaque()) << 2
+        | u32::from(saturation.bit_28_opaque()) << 3
+        | saturation.bits_30_31_opaque().get() << 4;
+    push(
+        &mut readings,
+        Item::AgcSaturationControl,
+        1,
+        Value::Word(flags),
+    );
     match frequency {
         Some(observed) => {
             push(

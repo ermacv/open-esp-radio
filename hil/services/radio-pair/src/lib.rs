@@ -387,6 +387,9 @@ pub enum Item {
     /// [`Value::Unreadable`] when the bus is closed. The reset cause is
     /// [`Item::ResetCause`] beside it.
     AgcDisableGate,
+    /// TRIAL (tasks/648): `WIFI_BB.AGC_SATURATION_CONTROL` after the
+    /// bring-up.
+    AgcSaturationControl,
 }
 
 /// Bring the radio up: the PHY's registration, coexistence, power, clocks,

@@ -63,6 +63,17 @@ pub fn clear_pbus_work_mode_pulse(registers: &mut impl SharedPhyAccess) {
     ops::clear_pbus_work_mode_pulse(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }
 
+/// TRIAL (tasks/648 row 1, measure branch): `AGC_SATURATION_CONTROL` as
+/// the hardware holds it. Writes nothing.
+pub fn observe_saturation_control(
+    registers: &impl SharedPhyAccess,
+) -> oer_chips_esp32s31_pac::wifi_bb::agc_saturation_control::R {
+    crate::system::owner::phy_blocks(registers)
+        .phy_agc_oracle
+        .wifi_bb
+        .read_agc_saturation_control()
+}
+
 /// Apply all three fresh-read updates of complete rev0 ROM `phy_ant_init`.
 pub fn configure_antenna(registers: &mut impl SharedPhyAccess) {
     ops::configure_antenna(&mut phy_blocks_mut(registers).phy_agc_oracle);
