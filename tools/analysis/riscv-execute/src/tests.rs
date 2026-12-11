@@ -34,6 +34,8 @@ const T1: Reg = Reg::constant::<6>();
 const T2: Reg = Reg::constant::<7>();
 const S0: Reg = Reg::constant::<8>();
 
+mod description;
+
 const fn imm(value: i32) -> Imm {
     Imm::new_i32(value)
 }

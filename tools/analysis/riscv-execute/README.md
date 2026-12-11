@@ -91,3 +91,14 @@ each load's extension, each store's width, each branch both ways, the links
 of `jal`, `jalr` and their compressed forms, the bus's loads, stores and calls,
 every `Stop`, and `Repeat` on a wait loop, a counted loop, a loop with a store
 or a call, a read whose address moves, and two reads in one loop.
+
+One test checks the decoder's two descriptions of an instruction against each
+other on this machine (`src/tests/description.rs`): its effects (`flow`,
+`memory`, `value`), which the machine runs, and the registers it names
+(`reads`, `writes`). For every 16-bit parcel and every 32-bit opcode,
+`funct3` and `funct7` with five sets of register fields that the machine
+runs: on three states of the registers, a step changes no register outside
+`writes`; on the first, a register outside `reads`, changed before the step,
+changes neither a register of `writes`, nor the program counter, nor the
+bus's accesses. The families the machine does not run (A, F, Zicsr, Zba,
+Zbb, Zbs, Zcmp, Zifencei) are not checked.

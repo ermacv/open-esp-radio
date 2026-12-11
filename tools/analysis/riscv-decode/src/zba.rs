@@ -5,7 +5,7 @@
 use crate::Extension;
 use crate::integer::{Integer, text};
 use crate::value::Value;
-use crate::{Extensions, Instruction, IntegerOp, Operand, Reg};
+use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, ShiftAddScale};
 use core::fmt;
 use oer_portable_bounded::bits::U8;
 
@@ -56,9 +56,9 @@ impl Integer<AddressOp> {
     /// What the form computes: `dest = (left << N) + right`.
     pub const fn value(&self) -> Value {
         Value::One(self.computation(match self.op {
-            AddressOp::ShiftAdd1 => IntegerOp::ShiftAdd1,
-            AddressOp::ShiftAdd2 => IntegerOp::ShiftAdd2,
-            AddressOp::ShiftAdd3 => IntegerOp::ShiftAdd3,
+            AddressOp::ShiftAdd1 => IntegerOp::ShiftAdd(ShiftAddScale::One),
+            AddressOp::ShiftAdd2 => IntegerOp::ShiftAdd(ShiftAddScale::Two),
+            AddressOp::ShiftAdd3 => IntegerOp::ShiftAdd(ShiftAddScale::Three),
         }))
     }
 }

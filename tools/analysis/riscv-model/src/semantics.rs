@@ -756,6 +756,62 @@ mod tests {
     }
 
     #[test]
+    fn a_record_writes_each_operation_by_its_name_as_before() {
+        use oer_tools_analysis_riscv_decode::ShiftAddScale;
+        // The names records held before the shift-add took its scale.
+        let names = r#"["add","sub","and","or","xor","shl","shr","sar","lt","ltu","mul","mulh","mulhsu","mulhu","div","divu","rem","remu","shift-add1","shift-add2","shift-add3","and-not","or-not","xor-not","min","minu","max","maxu","rotate-left","rotate-right","count-leading-zeros","count-trailing-zeros","pop-count","sign-extend-byte","sign-extend-half","or-combine-bytes","byte-reverse","bit-set","bit-clear","bit-invert","bit-extract"]"#;
+        use IntegerOp::*;
+        let every = vec![
+            Add,
+            Sub,
+            And,
+            Or,
+            Xor,
+            Shl,
+            Shr,
+            Sar,
+            Lt,
+            Ltu,
+            Mul,
+            Mulh,
+            Mulhsu,
+            Mulhu,
+            Div,
+            Divu,
+            Rem,
+            Remu,
+            ShiftAdd(ShiftAddScale::One),
+            ShiftAdd(ShiftAddScale::Two),
+            ShiftAdd(ShiftAddScale::Three),
+            AndNot,
+            OrNot,
+            XorNot,
+            Min,
+            Minu,
+            Max,
+            Maxu,
+            RotateLeft,
+            RotateRight,
+            CountLeadingZeros,
+            CountTrailingZeros,
+            PopCount,
+            SignExtendByte,
+            SignExtendHalf,
+            OrCombineBytes,
+            ByteReverse,
+            BitSet,
+            BitClear,
+            BitInvert,
+            BitExtract,
+        ];
+        assert_eq!(serde_json::to_string(&every).unwrap(), names);
+        assert_eq!(
+            serde_json::from_str::<Vec<IntegerOp>>(names).unwrap(),
+            every
+        );
+    }
+
+    #[test]
     fn the_preserved_registers_are_the_callee_saved_and_the_unallocatable() {
         let abi = CallAbi::RiscvInteger;
         assert_eq!(

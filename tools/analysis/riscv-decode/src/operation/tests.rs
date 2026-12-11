@@ -1,4 +1,5 @@
 use super::IntegerOp::{self, *};
+use super::ShiftAddScale;
 
 /// Every operation, each once: the match fails to build for an operation
 /// added without its place here, and the place is the operation's row in
@@ -23,9 +24,9 @@ const fn place(op: IntegerOp) -> usize {
         Divu => 15,
         Rem => 16,
         Remu => 17,
-        ShiftAdd1 => 18,
-        ShiftAdd2 => 19,
-        ShiftAdd3 => 20,
+        ShiftAdd(ShiftAddScale::One) => 18,
+        ShiftAdd(ShiftAddScale::Two) => 19,
+        ShiftAdd(ShiftAddScale::Three) => 20,
         AndNot => 21,
         OrNot => 22,
         XorNot => 23,
@@ -104,12 +105,12 @@ const ROWS: &[(IntegerOp, u32, u32, u32)] = &[
     (Rem, 0xffff_fff9, 2, MAX),
     (Remu, 7, 0, 7),
     (Remu, MAX, 2, 1),
-    (ShiftAdd1, MIN, 1, 1),
-    (ShiftAdd1, 3, 4, 10),
-    (ShiftAdd2, 0x4000_0000, 0, 0),
-    (ShiftAdd2, 3, 4, 16),
-    (ShiftAdd3, 1, 2, 10),
-    (ShiftAdd3, 0x2000_0000, MAX, MAX),
+    (ShiftAdd(ShiftAddScale::One), MIN, 1, 1),
+    (ShiftAdd(ShiftAddScale::One), 3, 4, 10),
+    (ShiftAdd(ShiftAddScale::Two), 0x4000_0000, 0, 0),
+    (ShiftAdd(ShiftAddScale::Two), 3, 4, 16),
+    (ShiftAdd(ShiftAddScale::Three), 1, 2, 10),
+    (ShiftAdd(ShiftAddScale::Three), 0x2000_0000, MAX, MAX),
     (AndNot, MAX, 0x0000_ffff, 0xffff_0000),
     (OrNot, 0, 0x0000_ffff, 0xffff_0000),
     (XorNot, 0xf0, 0x0f, 0xffff_ff00),
@@ -160,4 +161,22 @@ fn every_operation_gives_the_isa_s_result_at_its_edges() {
     }
     let missing: Vec<usize> = (0..EVERY).filter(|&i| !seen[i]).collect();
     assert_eq!(missing, [0_usize; 0], "operations without a row");
+}
+
+#[test]
+fn every_operation_has_its_record_name_and_is_read_back_by_it() {
+    use serde::Deserialize;
+    use serde::de::{IntoDeserializer, value::Error};
+    // Every operation once: `place` names each, so `ALL` misses none.
+    let mut places: Vec<usize> = super::ALL.iter().map(|&op| place(op)).collect();
+    places.sort_unstable();
+    assert_eq!(places, (0..EVERY).collect::<Vec<_>>());
+    for op in super::ALL {
+        let read = IntegerOp::deserialize(op.name().into_deserializer());
+        assert_eq!(read, Ok::<_, Error>(op), "{}", op.name());
+    }
+    let unknown =
+        IntegerOp::deserialize(IntoDeserializer::<Error>::into_deserializer("shift-add4"));
+    assert!(unknown.is_err());
+    assert_eq!(ShiftAdd(ShiftAddScale::Two).name(), "shift-add2");
 }
