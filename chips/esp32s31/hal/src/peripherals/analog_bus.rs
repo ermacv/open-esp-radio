@@ -72,8 +72,7 @@ pub struct Fault<E> {
 ///
 /// # Errors
 ///
-/// The host was not idle within a wait before the start, or the command did
-/// not complete within its own.
+/// The command did not complete within its wait.
 pub fn read_byte<P: Placement, W: Wait>(
     master: Master<'_, P>,
     byte: Request,
@@ -86,7 +85,8 @@ pub fn read_byte<P: Placement, W: Wait>(
 ///
 /// # Errors
 ///
-/// As [`read_byte`].
+/// The host was not idle within a wait before the start, or the command did
+/// not complete within its own.
 pub fn write_byte<P: Placement, W: Wait>(
     master: Master<'_, P>,
     byte: Request,
@@ -149,8 +149,8 @@ pub fn load_command_memory<P: Placement>(
     }
 }
 
-/// One read: the wait for an idle host before the start, the host map, the
-/// read mask, the command, the wait for its completion, the data.
+/// One read: the host map, the read mask, the command, the wait for its
+/// completion, the data, as the ROM's leaf and its wrapper make it.
 fn read<P: Placement, W: Wait>(
     master: &mut I2cAnaMst<P>,
     byte: Request,
@@ -161,17 +161,18 @@ fn read<P: Placement, W: Wait>(
         address: byte.address(),
         exhausted,
     };
-    // The busy sample before the start is ours, not the ROM leaf's:
-    // `phy_chip_i2c_readReg_org` (rev0 ROM, 0x2f829ffa) publishes the read
-    // mask and the command without one and polls only after the start. A
-    // host busy at the start waits here, in a wait of its own.
+    // No wait before the start, as the ROM's: `phy_chip_i2c_readReg_org`
+    // (rev0 ROM, 0x2f829ffa) publishes the read mask and the command at once
+    // and polls only after the start.
     // SOURCE: BX12_S31_I2C_HOST_PUBLICATION_20261027
     // (`chips/esp32s31/registers/evidence/bx-irq-123-131.toml`): read-org
     // complete, the command published at +0x22, the busy poll at
-    // +0x24..+0x2a, the data at +0x2e..+0x32. Its wrapper's table calls are
-    // those of [`write`].
-    wait.until_idle(|| !is_busy(master, route.host))
-        .map_err(fault)?;
+    // +0x24..+0x2a, the data at +0x2e..+0x32. Its wrapper
+    // (`phy_chip_i2c_readReg`) calls `phy_i2c_enter_critical` (a single
+    // `ret`), `phy_get_i2c_read_mask_new` (a constant table) and
+    // `phy_get_i2c_hostid_new` (one read-modify-write of `ANA_CONF2`, the
+    // host map below), and waits nowhere before the start (tasks/648,
+    // the analysis line's reading, notes b951949).
     configure_host_map(master);
     publish_read_mask(master, route);
     publish_command(master, route.host, byte.address(), 0, ReadWrite::Read);
@@ -181,7 +182,7 @@ fn read<P: Placement, W: Wait>(
     Ok(data(master, route.host))
 }
 
-/// One write: the wait for an idle host before the start, the host map,
+/// One write: the host map, the wait for an idle host before the start,
 /// the command, the wait for its completion. The read mask is kept, as the
 /// vendor leaf keeps it.
 ///
@@ -209,8 +210,11 @@ fn write<P: Placement, W: Wait>(
         address: byte.address(),
         exhausted,
     };
-    wait.until_idle(|| !is_busy(master, host)).map_err(fault)?;
+    // The host map first: the wrapper (`phy_chip_i2c_writeReg`) calls
+    // `phy_get_i2c_hostid_new` before its leaf, which then waits for the
+    // host (tasks/648, the analysis line's reading, notes b951949).
     configure_host_map(master);
+    wait.until_idle(|| !is_busy(master, host)).map_err(fault)?;
     publish_command(master, host, byte.address(), value, ReadWrite::Write);
     wait.until_idle(|| !is_busy(master, host)).map_err(fault)
 }

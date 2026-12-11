@@ -463,13 +463,12 @@ fn command<S: AnalogSpace>(
 
 #[test]
 fn a_byte_read_is_the_map_the_mask_the_command_and_the_data() {
-    // ROM `phy_chip_i2c_readReg_org`: the host map, the read mask, the read
-    // command, its completion, the data; ours samples the host before.
+    // ROM `phy_chip_i2c_readReg_org` and its wrapper: the host map, the read
+    // mask, the read command, its completion, the data; no sample before.
     let read = same(
         || answers(HostIdle::AtFirstRead),
         |master, counter| read_byte(Master::new(master), BYTE, settle(counter)),
         |master, _| {
-            let _ = is_busy(master, Host::Host1);
             configure_host_map(master);
             publish_read_mask(master, BBTOP_ROUTE);
             publish_command(
@@ -488,14 +487,15 @@ fn a_byte_read_is_the_map_the_mask_the_command_and_the_data() {
 
 #[test]
 fn a_byte_write_is_the_map_and_the_command() {
-    // ROM `phy_chip_i2c_writeReg`: the host map, the write command, each
-    // with its host's sample before and after; the read mask is kept.
+    // `phy_chip_i2c_writeReg`: the host map (its wrapper's
+    // `phy_get_i2c_hostid_new`), then the ROM leaf: the host's sample
+    // before, the write command, the sample after; the read mask is kept.
     let written = same(
         || answers(HostIdle::AtFirstRead),
         |master, counter| write_byte(Master::new(master), HOST_0_BYTE, 0x5a, settle(counter)),
         |master, _| {
+            configure_host_map(master);
             command(master, Host::Host0, |master| {
-                configure_host_map(master);
                 publish_command(
                     master,
                     Host::Host0,
@@ -516,7 +516,6 @@ fn a_field_read_extracts_its_bits_from_the_byte() {
         || answers(HostIdle::AtFirstRead),
         |master, counter| read_field(Master::new(master), FIELD, settle(counter)),
         |master, _| {
-            let _ = is_busy(master, Host::Host1);
             configure_host_map(master);
             publish_read_mask(master, TXRF_ROUTE);
             publish_command(
@@ -549,7 +548,6 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
             )
         },
         |master, _| {
-            let _ = is_busy(master, Host::Host1);
             configure_host_map(master);
             publish_read_mask(master, TXRF_ROUTE);
             publish_command(
@@ -561,8 +559,8 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
             );
             let _ = is_busy(master, Host::Host1);
             let _ = master.read_i2c1_ctrl().data();
+            configure_host_map(master);
             command(master, Host::Host1, |master| {
-                configure_host_map(master);
                 publish_command(
                     master,
                     Host::Host1,
@@ -611,12 +609,30 @@ fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
     let counter = log.time();
     let written = write_byte(Master::new(&mut master), BYTE, ANSWERED, settle(counter));
     assert_eq!(written.map_err(|fault| fault.exhausted), Err(Unsettled));
-    // Nothing was published: every access is a busy sample, one an attempt,
-    // the settle's twenty and the one after the limit was seen.
+    // Nothing was published: the host map's read and write, then every
+    // access a busy sample, one an attempt, the settle's twenty and the one
+    // after the limit was seen.
     let model = log.answers();
     assert_eq!(model.commands(), 0);
     assert_eq!(model.busy_at_last_read(), Some(true));
-    assert_eq!(log.accesses().len(), 20);
+    assert_eq!(log.accesses().len(), 2 + 20);
+}
+
+#[test]
+fn a_byte_read_publishes_at_once_and_waits_only_for_its_completion() {
+    // ROM `phy_chip_i2c_readReg_org`: the command is published with no
+    // sample before it; a host never idle runs the read's one wait out
+    // after the start (the write, by its ROM leaf, waits before it).
+    let mut log = JournalLog::new(answers(HostIdle::Never));
+    let memory = memory(&mut log);
+    let log = &log;
+    let mut master = master(log, memory);
+    let counter = log.time();
+    let read = read_byte(Master::new(&mut master), BYTE, settle(counter));
+    assert_eq!(read.map_err(|fault| fault.exhausted), Err(Unsettled));
+    let model = log.answers();
+    assert_eq!(model.commands(), 1, "the read's command was published");
+    assert_eq!(model.busy_at_last_read(), Some(true));
 }
 
 #[test]

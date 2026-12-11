@@ -178,8 +178,10 @@ fn a_write_that_runs_out_leaves_the_band_and_is_recorded() {
     let mut state = state(100);
     let (result, log) = run(&mut state, HostIdle::Never);
     assert_eq!(result, Err(PhyFault::AnalogBus));
-    // The host never idle at the start: no command was published.
-    assert_eq!(log.answers().analog.commands(), 0);
+    // The host never idle: the field write's read published its command at
+    // once (as the ROM's read leaf) and ran out waiting for its completion;
+    // no write was published.
+    assert_eq!(log.answers().analog.commands(), 1);
     assert_eq!(state.wifi_i2c_band(), PhyWifiI2cTrackingBand::Nominal);
     let first = analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0;
     assert_eq!(

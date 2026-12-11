@@ -93,8 +93,9 @@ const ULP_BOD_ROUTE: Route = Route {
 #[test]
 fn the_boot_threshold_writes_the_level_over_the_byte_it_read() {
     // The level 7 in bits 2..0 of ULP_BOD's register 5: the byte read,
-    // 0b1010_0101, written back as 0b1010_0111, each command between its
-    // host's samples.
+    // 0b1010_0101, written back as 0b1010_0111: the read with its
+    // completion's sample, the write between its host's samples (the ROM's
+    // leaves).
     let difference = compare_runs(
         || answers(HostIdle::AtFirstRead),
         |log| assert_eq!(threshold(log), Ok(())),
@@ -103,14 +104,13 @@ fn the_boot_threshold_writes_the_level_over_the_byte_it_read() {
             let mut master = master(log, memory);
             let master = &mut master;
             let byte = Address::new(0x61, 5);
-            let _ = analog_bus::is_busy(master, Host::Host1);
             analog_bus::configure_host_map(master);
             analog_bus::publish_read_mask(master, ULP_BOD_ROUTE);
             analog_bus::publish_command(master, Host::Host1, byte, 0, ReadWrite::Read);
             let _ = analog_bus::is_busy(master, Host::Host1);
             assert_eq!(master.read_i2c1_ctrl().data(), ANSWERED);
-            let _ = analog_bus::is_busy(master, Host::Host1);
             analog_bus::configure_host_map(master);
+            let _ = analog_bus::is_busy(master, Host::Host1);
             analog_bus::publish_command(master, Host::Host1, byte, 0b1010_0111, ReadWrite::Write);
             let _ = analog_bus::is_busy(master, Host::Host1);
         },

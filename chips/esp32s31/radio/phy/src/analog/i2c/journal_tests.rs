@@ -838,8 +838,14 @@ fn charge_pump<S: AnalogSpace>(
 
 /// A lock read's time after the one before it, or after the pulse: its
 /// 20 µs settle, the settle's start sample and the read's command over a
-/// host idle at its first observation, 5 µs.
-const LOCK_READ_PERIOD: u64 = 25;
+/// host idle at its first observation, 3 µs (the read publishes its
+/// command at once, as the ROM's leaf: no sample before it).
+const LOCK_READ_PERIOD: u64 = 23;
+
+/// The run's time at which lock read `n`, from 1, observes the status.
+const fn lock_read_at(n: u64) -> u64 {
+    n * LOCK_READ_PERIOD
+}
 
 #[test]
 fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
@@ -847,11 +853,11 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
     // time on is seen by it, a lock a microsecond later by the next.
     for (lock, observed, lock_reads) in [
         (Lock::After(micros(0)), true, 1),
-        (Lock::After(micros(LOCK_READ_PERIOD)), true, 1),
-        (Lock::After(micros(LOCK_READ_PERIOD + 1)), true, 2),
-        (Lock::After(micros(5 * LOCK_READ_PERIOD)), true, 5),
-        (Lock::After(micros(100 * LOCK_READ_PERIOD)), true, 100),
-        (Lock::After(micros(100 * LOCK_READ_PERIOD + 1)), false, 100),
+        (Lock::After(micros(lock_read_at(1))), true, 1),
+        (Lock::After(micros(lock_read_at(1) + 1)), true, 2),
+        (Lock::After(micros(lock_read_at(5))), true, 5),
+        (Lock::After(micros(lock_read_at(100))), true, 100),
+        (Lock::After(micros(lock_read_at(100) + 1)), false, 100),
         (Lock::Never, false, 100),
     ] {
         let run = charge_pump(devices(
@@ -899,7 +905,7 @@ fn the_charge_pump_runs_the_rom_s_order() {
         || {
             devices(
                 HostScript::Idle(HostIdle::AtFirstRead),
-                pump(Lock::After(micros(3 * LOCK_READ_PERIOD)), 3),
+                pump(Lock::After(micros(lock_read_at(3))), 3),
             )
         },
         |counter, hardware| {
@@ -956,7 +962,7 @@ fn the_charge_pump_stops_at_each_command_and_records_it() {
         charge_pump(devices(
             HostScript::StuckFrom(command),
             // Seen at its second read.
-            pump(Lock::After(micros(2 * LOCK_READ_PERIOD)), 3),
+            pump(Lock::After(micros(lock_read_at(2))), 3),
         ))
         .ends_at_the_bus(command + 1, PUMP_SITE);
     }
@@ -1038,16 +1044,17 @@ fn opening<S: AnalogSpace>(devices: Devices<S>, opening: Opening) -> Run<SdmStab
 
 /// A sample's time after the one before it: the 20 µs hold, the hold's
 /// start sample and the sample's command over a host idle at its first
-/// observation, 5 µs.
-const SAMPLE_PERIOD: u64 = 25;
+/// observation, 3 µs (no sample before the command, as the ROM's leaf).
+const SAMPLE_PERIOD: u64 = 23;
 
 /// The run's time of the opening's sample `n`, from 1: the whole opening's
 /// first sample follows 100 µs of its earlier steps, the power's at once;
-/// each sample's command observes the host 2 µs after its write.
+/// each sample's command observes the host as it is written (the read
+/// publishes its command at once, as the ROM's leaf).
 const fn sample_at(kind: Opening, n: u64) -> u64 {
     let first = match kind {
-        Opening::Whole => 102,
-        Opening::Power => 2,
+        Opening::Whole => 100,
+        Opening::Power => 0,
     };
     first + (n - 1) * SAMPLE_PERIOD
 }
