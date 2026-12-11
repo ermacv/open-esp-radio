@@ -93,10 +93,7 @@ pub(crate) fn reset_ckgen<K: SettleCounter + crate::executor::wait::WaitTally + 
 /// [`PhyFault::FrequencyReady`]: a channel's frequency was not ready;
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out. The record
 /// keeps `site`.
-pub(crate) fn dcode<
-    D: PhyShortDelay,
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
->(
+pub fn dcode<D: PhyShortDelay, K: SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
