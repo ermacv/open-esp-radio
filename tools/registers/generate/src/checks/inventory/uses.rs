@@ -79,6 +79,9 @@ pub struct AddressLimit {
 pub struct Input {
     pub role: String,
     pub sha256: ArtifactId,
+    /// The ISA string its record reads it by where it declares no
+    /// architecture.
+    pub isa: Option<String>,
 }
 
 /// The inputs and assumptions of the same in-process analysis as its summary.
@@ -88,8 +91,6 @@ pub struct Corpus {
     pub abi: Option<CallAbi>,
     pub call_summaries: bool,
     pub read_only: Vec<ReadOnlyWindow>,
-    /// The ISA string an input that declares no architecture is read by.
-    pub isa: Option<String>,
     pub summary: RegisterAccessSummary,
 }
 
@@ -272,9 +273,6 @@ impl Report {
         if self.corpus.call_summaries {
             command.push_str(" --call-summaries");
         }
-        if let Some(isa) = &self.corpus.isa {
-            command.push_str(&format!(" --isa {isa}"));
-        }
         for window in &self.corpus.read_only {
             command.push_str(&format!(
                 " --read-only {:#x}:{:#x}",
@@ -286,6 +284,9 @@ impl Report {
                 " --input {}=pin:{chip}/{}",
                 input.role, input.role
             ));
+            if let Some(isa) = &input.isa {
+                command.push_str(&format!(" --isa {}={isa}", input.role));
+            }
         }
         for range in &summary.ranges {
             command.push_str(&format!(" --range {:#x}:{:#x}", range.start, range.length));
@@ -637,13 +638,6 @@ impl<'a> Accumulator<'a> {
                 abi: self.assumptions.abi,
                 call_summaries: self.assumptions.call_summaries,
                 read_only: self.assumptions.read_only.to_vec(),
-                isa: match self.assumptions.undeclared {
-                    oer_tools_analysis_blobray_application::sets::Undeclared::ReadAs {
-                        written,
-                        ..
-                    } => Some(written.to_owned()),
-                    oer_tools_analysis_blobray_application::sets::Undeclared::Refused => None,
-                },
                 summary,
             },
             words: self.words.into_values().collect(),

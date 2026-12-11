@@ -271,34 +271,6 @@ pub struct Pinned {
     pub isa: Option<String>,
 }
 
-/// The one ISA string the records of `pinned` read an artifact that
-/// declares no architecture by: none when no record names one.
-///
-/// # Errors
-///
-/// Two records name different strings: a run reads every such input by
-/// one set.
-pub fn undeclared_isa<'p>(pinned: impl IntoIterator<Item = &'p Pinned>) -> Result<Option<&'p str>> {
-    let mut found: Option<(&str, &str)> = None;
-    for pin in pinned {
-        let Some(isa) = pin.isa.as_deref() else {
-            continue;
-        };
-        match found {
-            Some((_, first)) if first == isa => {}
-            Some((id, first)) => {
-                return Err(format!(
-                    "{id} is read as {first} and {} as {isa}: a run reads every input that declares no architecture by one set",
-                    pin.id
-                )
-                .into());
-            }
-            None => found = Some((&pin.id, isa)),
-        }
-    }
-    Ok(found.map(|(_, isa)| isa))
-}
-
 /// Every pinned artifact of `chip` at its verified path; fails when one is
 /// missing or differs, naming `cargo pins fetch` for fetched ones.
 /// Firmware outputs are skipped when unbuilt: they are not vendor sources.
@@ -582,31 +554,6 @@ mod tests {
         assert_eq!(
             fetched_as_pinned(&fs, path.to_owned(), "esp32s31", "libphy", &pin).unwrap(),
             path
-        );
-    }
-
-    #[test]
-    fn a_run_reads_its_undeclared_inputs_by_their_records_one_set() {
-        let pin = |id: &str, isa: Option<&str>| Pinned {
-            id: id.to_owned(),
-            source: "s".to_owned(),
-            path: PathBuf::from(id),
-            firmware: false,
-            isa: isa.map(str::to_owned),
-        };
-        let none = [pin("rom", None), pin("pp", None)];
-        assert_eq!(undeclared_isa(&none).unwrap(), None);
-        let one = [
-            pin("rom", None),
-            pin("phy", Some("rv32imc")),
-            pin("rf", Some("rv32imc")),
-        ];
-        assert_eq!(undeclared_isa(&one).unwrap(), Some("rv32imc"));
-        let two = [pin("phy", Some("rv32imc")), pin("bt", Some("rv32imac"))];
-        let error = undeclared_isa(&two).unwrap_err().to_string();
-        assert!(
-            error.contains("phy is read as rv32imc and bt as rv32imac"),
-            "{error}"
         );
     }
 

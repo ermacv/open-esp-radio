@@ -19,21 +19,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Every pinned vendor binary of `chip`, in pin order. Firmware outputs are
-/// applications linked from these binaries, and sources are not code.
-/// The pinned vendor binaries of a chip, and the ISA string their records
-/// read one that declares no architecture by.
+/// The pinned vendor binaries of a chip: each as the report names it and
+/// as the analysis reads it.
 struct Binaries {
     inputs: Vec<inventory::uses::Input>,
     executables: Vec<Executable>,
-    isa: Option<String>,
 }
 
-/// The pinned vendor binaries of `chip`.
+/// Every pinned vendor binary of `chip`, in pin order, each read by its
+/// record's set where it declares none. Firmware outputs are applications
+/// linked from these binaries, and sources are not code.
 fn inputs(ctx: &Checkout, chip: &str) -> Result<Binaries> {
     let mut inputs = Vec::new();
     let mut executables = Vec::new();
-    let mut kept = Vec::new();
     for pinned in oer_tools_pins_artifacts::artifacts::pinned(&ctx.root, chip)? {
         if pinned.firmware {
             continue;
@@ -42,22 +40,23 @@ fn inputs(ctx: &Checkout, chip: &str) -> Result<Binaries> {
         if !oer_tools_analysis_elf::is_binary(&bytes) {
             continue;
         }
-        let executable = Executable::new(bytes);
+        let executable = Executable::reading(
+            bytes,
+            oer_tools_analysis_blobray_application::sets::undeclared(pinned.isa.as_deref())?,
+        );
         inputs.push(inventory::uses::Input {
-            role: pinned.id.clone(),
+            role: pinned.id,
             sha256: executable.id().clone(),
+            isa: pinned.isa,
         });
         executables.push(executable);
-        kept.push(pinned);
     }
     if inputs.is_empty() {
         return Err(format!("no pinned vendor binary for {chip}").into());
     }
-    let isa = oer_tools_pins_artifacts::artifacts::undeclared_isa(&kept)?.map(str::to_owned);
     Ok(Binaries {
         inputs,
         executables,
-        isa,
     })
 }
 
@@ -73,7 +72,6 @@ fn accesses(
     let Binaries {
         inputs,
         executables,
-        isa,
     } = binaries;
     eprintln!(
         "register-inventory: analyzing every function of {} vendor binaries",
@@ -81,7 +79,7 @@ fn accesses(
     );
     // The same assumptions and resource bounds as the CLI invocation the
     // report prints: the register-inventory profile, the chip's signatures,
-    // --abi riscv-integer --call-summaries, and the --isa of the records.
+    // --abi riscv-integer --call-summaries, and each record's --isa.
     let assumptions = Assumptions {
         functions: &[],
         symbolic_stores: false,
@@ -92,7 +90,6 @@ fn accesses(
         read_only: &[],
         declarations: &[],
         call_results: &[],
-        undeclared: oer_tools_analysis_blobray_application::sets::undeclared(isa.as_deref())?,
     };
     let ranges: Vec<_> = regions
         .iter()
