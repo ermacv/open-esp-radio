@@ -1,5 +1,7 @@
 use super::*;
-use oer_tools_image_checks::sizes::{Hole, SectionClass, StackBound, TYPE_MIN_BYTES};
+use oer_tools_image_checks::sizes::{
+    Hole, Memory as Storage, SectionClass, StackBound, TYPE_MIN_BYTES,
+};
 use oer_tools_os_durable::Memory;
 
 fn summary() -> Summary {
@@ -35,7 +37,7 @@ fn summary() -> Summary {
                     (
                         ".text".into(),
                         Section {
-                            memory: "flash".into(),
+                            memory: Storage::Flash,
                             class: SectionClass::Code,
                             filler: vec![],
                             nobits: false,
@@ -69,7 +71,7 @@ fn summary() -> Summary {
 }
 fn ram(bytes: u64) -> Section {
     Section {
-        memory: "sram".into(),
+        memory: Storage::Sram,
         class: SectionClass::Writable,
         filler: vec![],
         nobits: false,
@@ -300,7 +302,7 @@ fn stack_allocation_flags_are_reported_by_the_allocation_rule() {
 
 fn psram_contents(bytes: u64, executable: bool) -> Section {
     Section {
-        memory: "psram".into(),
+        memory: Storage::Psram,
         class: if executable {
             SectionClass::Code
         } else {
@@ -374,7 +376,7 @@ fn executable_and_read_only_sram_are_also_ram() {
     for executable in [true, false] {
         let mut a = summary();
         let mut s = psram_contents(64, executable);
-        s.memory = "sram".into();
+        s.memory = Storage::Sram;
         runtime(&mut a)
             .sections
             .insert(".critical.rodata".into(), s);
@@ -393,11 +395,11 @@ fn executable_and_read_only_sram_are_also_ram() {
 #[test]
 fn moving_code_to_sram_has_zero_net_code_and_the_ram_growth_is_reported() {
     let mut a = summary();
-    runtime(&mut a).sections.get_mut(".text").unwrap().memory = "psram".into();
+    runtime(&mut a).sections.get_mut(".text").unwrap().memory = Storage::Psram;
     let mut b = a.clone();
     runtime(&mut b).sections.get_mut(".text").unwrap().bytes -= 512;
     let mut hot = psram_contents(512, true);
-    hot.memory = "sram".into();
+    hot.memory = Storage::Sram;
     runtime(&mut b).sections.insert(".hot.text".into(), hot);
     let (verdict, code, shown) = compare(&a, &b).unwrap();
     assert_eq!((verdict, code), (Verdict::Report, 0));
@@ -725,7 +727,7 @@ fn empty_composition_placeholders_do_not_change_storage_class_or_budget() {
     let mut b = a.clone();
     let placeholder = runtime(&mut b).sections.get_mut(".data").unwrap();
     placeholder.bytes = 0;
-    placeholder.memory = "psram".into();
+    placeholder.memory = Storage::Psram;
     placeholder.class = SectionClass::ReadOnly;
     let head = a.clone();
     assert_eq!(
