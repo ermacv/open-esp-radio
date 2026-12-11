@@ -9,13 +9,6 @@ use core::cell::Cell;
 use oer_hil_services_radio_pair::{ReadinessPoll, ReadinessPolls, Wait, Waits};
 
 /// What a counted wait was, by how it ran (the PHY's `Waited`).
-#[cfg_attr(
-    not(target_arch = "riscv32"),
-    expect(
-        dead_code,
-        reason = "the radio makes every kind on the chip; the host tests some"
-    )
-)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WaitKind {
     SettleSpun,
@@ -26,13 +19,6 @@ pub(crate) enum WaitKind {
 }
 
 /// Which readiness a poll observed (the PHY's `Polled`).
-#[cfg_attr(
-    not(target_arch = "riscv32"),
-    expect(
-        dead_code,
-        reason = "the radio makes every kind on the chip; the host tests some"
-    )
-)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PollKind {
     DcIqReadiness,
@@ -261,6 +247,69 @@ mod tests {
         book.waited(WaitKind::Yield, 0, 0);
         let _ = book.take();
         assert_eq!(book.take(), Waits::default());
+    }
+
+    #[test]
+    fn every_kind_counts_in_counters_of_its_own() {
+        let book = Book::default();
+        for kind in [
+            WaitKind::SettleSpun,
+            WaitKind::SettleTimed,
+            WaitKind::Completion,
+            WaitKind::BusBusy,
+            WaitKind::Yield,
+        ] {
+            book.waited(kind, 1, 1);
+        }
+        for kind in [
+            PollKind::DcIqReadiness,
+            PollKind::ToneSarReady,
+            PollKind::PwdetReady,
+            PollKind::TxDcReady,
+            PollKind::FrequencyReady,
+            PollKind::RfpllLock,
+            PollKind::BusCommand,
+            PollKind::PbusForceTest,
+            PollKind::SdmStable,
+            PollKind::ChargePumpLock,
+        ] {
+            book.polled(kind, 1, Seen::Ready, 1);
+        }
+        let one_wait = Wait {
+            count: 1,
+            asked_micros: 1,
+            taken_micros: 1,
+        };
+        let one_poll = ReadinessPoll {
+            count: 1,
+            reads: 1,
+            ready: 1,
+            taken_micros: 1,
+            most_reads: 1,
+            longest_micros: 1,
+        };
+        assert_eq!(
+            book.take(),
+            Waits {
+                settle_spun: one_wait,
+                settle_timed: one_wait,
+                completion: one_wait,
+                bus_busy: one_wait,
+                yields: one_wait,
+                polls: ReadinessPolls {
+                    dc_iq_readiness: one_poll,
+                    tone_sar_ready: one_poll,
+                    pwdet_ready: one_poll,
+                    tx_dc_ready: one_poll,
+                    frequency_ready: one_poll,
+                    rfpll_lock: one_poll,
+                    bus_command: one_poll,
+                    pbus_force_test: one_poll,
+                    sdm_stable: one_poll,
+                    charge_pump_lock: one_poll,
+                },
+            }
+        );
     }
 
     #[test]
