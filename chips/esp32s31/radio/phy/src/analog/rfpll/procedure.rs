@@ -119,6 +119,27 @@ pub(crate) const SET_FREQUENCY_BOUND: Duration = Duration::from_micros(
         + SET_FREQUENCY_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
 );
 
+/// The bus's waits of the tracking's search at most, each an observation
+/// settle: field writes, four waits each (the search's enable, the code's
+/// bit 8 a sample in both directions and once for the final code); byte
+/// writes, two waits each (the code's low byte a sample and once for the
+/// final code); reads, two waits each (the two capacitor reads and a
+/// status a sample).
+#[cfg(test)]
+const TRACK_CAP_WAITS: u64 = {
+    let samples = 2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64;
+    (1 + samples + 1) * crate::analog::i2c::FIELD_WRITE_WAITS
+        + ((samples + 1) + (2 + samples)) * crate::analog::i2c::COMMAND_WAITS
+};
+
+/// The longest the tracking's search waits: a capacitor settle a sample,
+/// none after the final code, and every wait of the bus.
+#[cfg(test)]
+pub(crate) const TRACK_CAP_BOUND: Duration = Duration::from_micros(
+    2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 * CAP_SETTLE_MICROS
+        + TRACK_CAP_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
+);
+
 /// The longest a table run waits: the switch's two settles and a settle
 /// between each two ready samples.
 #[cfg(test)]

@@ -18,9 +18,45 @@ use crate::{
 };
 use oer_chips_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
 
+/// The light pass's longest stretch: the RFPLL's correction, the band's
+/// two writes, the TX power and the temperature, each at its bound; no
+/// calibration branch.
+#[cfg(test)]
+pub(crate) const PASS_LIGHT_STRETCH: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        super::tracking::RFPLL_BOUND.as_micros()
+            + crate::tracking::i2c::WIFI_I2C_BAND_BOUND.as_micros()
+            + super::tracking::TX_POWER_TRACKING_BOUND.as_micros()
+            + crate::analog::temperature::TEMPERATURE_BOUND.as_micros(),
+    );
+
+/// The pass's longest stretch with the common branch alone.
+#[cfg(test)]
+pub(crate) const PASS_COMMON_STRETCH: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        PASS_LIGHT_STRETCH.as_micros() + super::tracking::COMMON_BRANCH_BOUND.as_micros(),
+    );
+
+/// The pass's longest stretch with the transmit branch alone.
+#[cfg(test)]
+pub(crate) const PASS_TRANSMIT_STRETCH: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        PASS_LIGHT_STRETCH.as_micros() + super::tracking::TRANSMIT_BRANCH_BOUND.as_micros(),
+    );
+
+/// The pass's longest stretch, both branches due: the longest of all.
+#[cfg(test)]
+pub(crate) const PASS_LONGEST_STRETCH: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        PASS_COMMON_STRETCH.as_micros() + super::tracking::TRANSMIT_BRANCH_BOUND.as_micros(),
+    );
+
 /// One pass over `state` under `policy`: what each child committed. Every
 /// child is a plain function and no wait leaves through the timer, so the
-/// pass is one too.
+/// pass is one too: its longest stretch is the whole pass,
+/// [`PASS_LONGEST_STRETCH`] of settles and samples at their bounds with
+/// both calibration branches due ([`PASS_LIGHT_STRETCH`] with none), held
+/// by `journal_tests::tracking`'s stretch tests.
 ///
 /// # Errors
 ///
