@@ -1741,13 +1741,15 @@ impl PhyTargetObserver for &mut ConversionTally<'_> {
     }
 }
 
-/// A tracking pass now, with the calibration threshold at zero so that the
-/// common and the transmit branches are due, then the vendor's threshold
-/// again: the pass's conversions and its time in microseconds.
+/// A tracking pass now at `threshold`: at zero the common and the transmit
+/// branches are due, and the vendor's threshold is set again after it; at
+/// the vendor's a branch runs only where the temperature moved by it. The
+/// pass's conversions and its time in microseconds.
 async fn track_now<'a, 't>(
     mut open: RfOpen<'a, 't>,
     timer: &CooperativeTimer<'_>,
     dac: &FirstDac,
+    threshold: service::PassThreshold,
 ) -> Result<
     (
         RfOpen<'a, 't>,
@@ -1758,7 +1760,10 @@ async fn track_now<'a, 't>(
     Failure,
 > {
     let mut tally = ConversionTally(service::Conversions::default(), dac);
-    open.set_calibration_threshold(CalibrationThreshold::Diagnostic(0));
+    open.set_calibration_threshold(match threshold {
+        service::PassThreshold::Zero => CalibrationThreshold::Diagnostic(0),
+        service::PassThreshold::Vendor => CalibrationThreshold::Vendor,
+    });
     let began = timer.now();
     let tracked = crate::radio::track(open, &mut tally);
     let track_micros = crate::radio::micros_between(began, timer.now());
@@ -2736,11 +2741,11 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                                     Err(failure) => Err(failure),
                                 }
                             }
-                            service::TurnKind::CloseWakeAndTrack => {
+                            service::TurnKind::CloseWakeAndTrack(threshold) => {
                                 match apart!(close_and_wake(open, timer, platform)) {
                                     Ok((open, close_micros, wake_micros, woken)) => {
                                         record.woken = Some(woken);
-                                        apart!(track_now(open, timer, &dac)).map(
+                                        apart!(track_now(open, timer, &dac, threshold)).map(
                                             |(open, track_micros, conversions, pass)| {
                                                 (
                                                     open,

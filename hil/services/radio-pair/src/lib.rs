@@ -1289,15 +1289,25 @@ pub enum TurnKind {
     Restart,
     /// The PHY closes RF and wakes it, with the tracking pass when one is due.
     CloseAndWake,
-    /// The PHY closes RF, wakes it and runs a tracking pass with the
-    /// calibration threshold at zero, so that the common and the transmit
-    /// branches are due; then the vendor's threshold again.
-    CloseWakeAndTrack,
+    /// The PHY closes RF, wakes it and runs a tracking pass at the
+    /// calibration threshold named.
+    CloseWakeAndTrack(PassThreshold),
     /// A turn of power: RF closed, Wi-Fi's clocks released, coexistence
     /// left and Wi-Fi powered down; then Wi-Fi powered up, its clocks,
     /// coexistence, RF woken with the registration kept, the tracking pass
     /// when due and the MAC's first reset.
     PowerTurn,
+}
+
+/// The calibration threshold of a turn's tracking pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PassThreshold {
+    /// Zero, so that the common and the transmit branches are due (the
+    /// vendor's debug policy's forcing); then the vendor's threshold again.
+    Zero,
+    /// The vendor's: a branch runs only when the temperature moved by it
+    /// since the branch's reference; the light pass, the references fresh.
+    Vendor,
 }
 
 /// What became of RF in a turn.
