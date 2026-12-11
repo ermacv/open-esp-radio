@@ -4,8 +4,8 @@ use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
-    Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, StackAccess, TableJump, Target,
-    Trap, Undecoded, decode, list_registers,
+    Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,
+    TableJump, Target, Trap, Undecoded, decode, list_registers,
 };
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -267,7 +267,11 @@ fn fact(
         // Zba `sh2add`: the index, rs1, scaled by a word, plus the base, rs2.
         // Only the shifted operand is an index; the compiler-table case of
         // `add`, with the table in either operand, is not admitted.
-        (IntegerOp::ShiftAdd2, Input::Register(left), Input::Register(right)) => {
+        (
+            IntegerOp::ShiftAdd(ShiftAddScale::Two),
+            Input::Register(left),
+            Input::Register(right),
+        ) => {
             let entries = match get(left) {
                 Some(Fact::Bounded { entries }) => Some(entries),
                 _ => None,

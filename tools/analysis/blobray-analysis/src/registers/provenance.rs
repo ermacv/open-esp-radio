@@ -113,8 +113,8 @@ impl ProvenanceValue {
                 let low = amount.unwrap_or(0).trailing_zeros() as usize;
                 a.wire(|i| (i < low).then_some(i), Tag::UNKNOWN)
             }
-            ShiftAdd1 | ShiftAdd2 | ShiftAdd3 => {
-                let by = op.shift_add_scale().map_or(0, |scale| scale as usize);
+            ShiftAdd(scale) => {
+                let by = usize::from(scale.bits());
                 Self::integer(Add, a.wire(|i| i.checked_sub(by), Tag::ZERO), b, amount)
             }
             Shl | Shr | Sar | RotateLeft | RotateRight | BitExtract if amount.is_some() => {
@@ -889,9 +889,18 @@ mod tests {
                 }
             }
             for (op, shift) in [
-                (IntegerOp::ShiftAdd1, 1),
-                (IntegerOp::ShiftAdd2, 2),
-                (IntegerOp::ShiftAdd3, 3),
+                (
+                    IntegerOp::ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::One),
+                    1,
+                ),
+                (
+                    IntegerOp::ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Two),
+                    2,
+                ),
+                (
+                    IntegerOp::ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Three),
+                    3,
+                ),
             ] {
                 let result = ProvenanceValue::integer(
                     op,

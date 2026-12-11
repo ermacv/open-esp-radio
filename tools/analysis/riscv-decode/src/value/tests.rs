@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EVERY_FORM, Extension, Instruction, decode};
+use crate::{EVERY_FORM, Extension, Instruction, ShiftAddScale, decode};
 
 fn instruction(bytes: &[u8]) -> Instruction {
     decode(bytes, EVERY_FORM).unwrap().instruction()
@@ -62,7 +62,7 @@ fn each_extension_answers_its_computation() {
     );
     assert_eq!(
         word(0x20c5_a533).value(),
-        one(IntegerOp::ShiftAdd1, 10, r(11), r(12))
+        one(IntegerOp::ShiftAdd(ShiftAddScale::One), 10, r(11), r(12))
     );
     assert_eq!(
         word(0x29f5_9513).value(),

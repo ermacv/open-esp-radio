@@ -7,12 +7,34 @@
 //! Multiplication and Division" (the division-by-zero and overflow results
 //! of its table), and "B Extension for Bit Manipulation" (Zba, Zbb, Zbs).
 use oer_portable_bounded::bits::{U8, U16, U32};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// The shift of the left operand of a Zba shift-and-add, `shNadd`:
+/// `(left << N) + right`.
+///
+/// SOURCE: RISC-V Bit-Manipulation ISA-extensions, Zba: `sh1add`, `sh2add`
+/// and `sh3add` shift `rs1` left by 1, 2 and 3 bits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum ShiftAddScale {
+    One,
+    Two,
+    Three,
+}
+
+impl ShiftAddScale {
+    /// The bits the left operand is shifted by.
+    pub const fn bits(self) -> u8 {
+        match self {
+            Self::One => 1,
+            Self::Two => 2,
+            Self::Three => 3,
+        }
+    }
+}
 
 /// An integer operation over two words. A unary operation ignores its
 /// right operand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum IntegerOp {
     Add,
     Sub,
@@ -33,9 +55,7 @@ pub enum IntegerOp {
     Rem,
     Remu,
     /// Zba `shNadd`: the left operand shifted by N, plus the right.
-    ShiftAdd1,
-    ShiftAdd2,
-    ShiftAdd3,
+    ShiftAdd(ShiftAddScale),
     /// Zbb logic with an inverted right operand.
     AndNot,
     OrNot,
@@ -67,20 +87,6 @@ const fn high(product: u64) -> u32 {
 }
 
 impl IntegerOp {
-    /// The shift of the left operand of a Zba shift-and-add, `shNadd`:
-    /// `(left << N) + right`. None for every other operation.
-    ///
-    /// SOURCE: RISC-V Bit-Manipulation ISA-extensions, Zba: `sh1add`,
-    /// `sh2add` and `sh3add` shift `rs1` left by 1, 2 and 3 bits.
-    pub const fn shift_add_scale(self) -> Option<u32> {
-        match self {
-            Self::ShiftAdd1 => Some(1),
-            Self::ShiftAdd2 => Some(2),
-            Self::ShiftAdd3 => Some(3),
-            _ => None,
-        }
-    }
-
     /// The RV32 result of this operation on two words.
     pub fn evaluate(self, a: u32, b: u32) -> u32 {
         use IntegerOp::*;
@@ -120,10 +126,7 @@ impl IntegerOp {
                 None => 0,
             },
             Remu => a.checked_rem(b).unwrap_or(a),
-            ShiftAdd1 | ShiftAdd2 | ShiftAdd3 => self
-                .shift_add_scale()
-                .map_or(a, |scale| a.wrapping_shl(scale))
-                .wrapping_add(b),
+            ShiftAdd(scale) => a.wrapping_shl(u32::from(scale.bits())).wrapping_add(b),
             AndNot => a & !b,
             OrNot => a | !b,
             XorNot => !(a ^ b),
@@ -160,33 +163,130 @@ impl IntegerOp {
     }
 }
 
-#[cfg(test)]
-mod tests;
+/// Every operation, each once, for reading a name back.
+pub(crate) const ALL: [IntegerOp; 41] = [
+    IntegerOp::Add,
+    IntegerOp::Sub,
+    IntegerOp::And,
+    IntegerOp::Or,
+    IntegerOp::Xor,
+    IntegerOp::Shl,
+    IntegerOp::Shr,
+    IntegerOp::Sar,
+    IntegerOp::Lt,
+    IntegerOp::Ltu,
+    IntegerOp::Mul,
+    IntegerOp::Mulh,
+    IntegerOp::Mulhsu,
+    IntegerOp::Mulhu,
+    IntegerOp::Div,
+    IntegerOp::Divu,
+    IntegerOp::Rem,
+    IntegerOp::Remu,
+    IntegerOp::ShiftAdd(ShiftAddScale::One),
+    IntegerOp::ShiftAdd(ShiftAddScale::Two),
+    IntegerOp::ShiftAdd(ShiftAddScale::Three),
+    IntegerOp::AndNot,
+    IntegerOp::OrNot,
+    IntegerOp::XorNot,
+    IntegerOp::Min,
+    IntegerOp::Minu,
+    IntegerOp::Max,
+    IntegerOp::Maxu,
+    IntegerOp::RotateLeft,
+    IntegerOp::RotateRight,
+    IntegerOp::CountLeadingZeros,
+    IntegerOp::CountTrailingZeros,
+    IntegerOp::PopCount,
+    IntegerOp::SignExtendByte,
+    IntegerOp::SignExtendHalf,
+    IntegerOp::OrCombineBytes,
+    IntegerOp::ByteReverse,
+    IntegerOp::BitSet,
+    IntegerOp::BitClear,
+    IntegerOp::BitInvert,
+    IntegerOp::BitExtract,
+];
 
-#[cfg(test)]
-mod shift_add_tests {
-    use super::IntegerOp;
-
-    #[test]
-    fn a_shift_add_shifts_its_left_operand_by_its_scale_and_no_other_operation_has_one() {
-        for (op, scale) in [
-            (IntegerOp::ShiftAdd1, 1),
-            (IntegerOp::ShiftAdd2, 2),
-            (IntegerOp::ShiftAdd3, 3),
-        ] {
-            assert_eq!(op.shift_add_scale(), Some(scale));
-            assert_eq!(
-                op.evaluate(0x8000_0003, 5),
-                (0x8000_0003_u32 << scale).wrapping_add(5)
-            );
-        }
-        for op in [
-            IntegerOp::Add,
-            IntegerOp::Shl,
-            IntegerOp::Mul,
-            IntegerOp::Sub,
-        ] {
-            assert_eq!(op.shift_add_scale(), None);
+impl IntegerOp {
+    /// Its name in a record, as records have written it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Sub => "sub",
+            Self::And => "and",
+            Self::Or => "or",
+            Self::Xor => "xor",
+            Self::Shl => "shl",
+            Self::Shr => "shr",
+            Self::Sar => "sar",
+            Self::Lt => "lt",
+            Self::Ltu => "ltu",
+            Self::Mul => "mul",
+            Self::Mulh => "mulh",
+            Self::Mulhsu => "mulhsu",
+            Self::Mulhu => "mulhu",
+            Self::Div => "div",
+            Self::Divu => "divu",
+            Self::Rem => "rem",
+            Self::Remu => "remu",
+            Self::ShiftAdd(scale) => match scale {
+                ShiftAddScale::One => "shift-add1",
+                ShiftAddScale::Two => "shift-add2",
+                ShiftAddScale::Three => "shift-add3",
+            },
+            Self::AndNot => "and-not",
+            Self::OrNot => "or-not",
+            Self::XorNot => "xor-not",
+            Self::Min => "min",
+            Self::Minu => "minu",
+            Self::Max => "max",
+            Self::Maxu => "maxu",
+            Self::RotateLeft => "rotate-left",
+            Self::RotateRight => "rotate-right",
+            Self::CountLeadingZeros => "count-leading-zeros",
+            Self::CountTrailingZeros => "count-trailing-zeros",
+            Self::PopCount => "pop-count",
+            Self::SignExtendByte => "sign-extend-byte",
+            Self::SignExtendHalf => "sign-extend-half",
+            Self::OrCombineBytes => "or-combine-bytes",
+            Self::ByteReverse => "byte-reverse",
+            Self::BitSet => "bit-set",
+            Self::BitClear => "bit-clear",
+            Self::BitInvert => "bit-invert",
+            Self::BitExtract => "bit-extract",
         }
     }
 }
+
+impl Serialize for IntegerOp {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for IntegerOp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(Named)
+    }
+}
+
+/// Reads an operation by its record name.
+struct Named;
+
+impl serde::de::Visitor<'_> for Named {
+    type Value = IntegerOp;
+
+    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("an integer operation's name")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<IntegerOp, E> {
+        ALL.into_iter()
+            .find(|op| op.name() == name)
+            .ok_or_else(|| E::unknown_variant(name, &[]))
+    }
+}
+
+#[cfg(test)]
+mod tests;

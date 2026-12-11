@@ -287,9 +287,27 @@ fn integer_forms_lift_to_their_operations() {
     use Operand::{Immediate as I, Register as R};
     // (LLVM encoding, operation, destination, left, right)
     let words: &[(u32, IntegerOp, u8, u8, Operand)] = &[
-        (0x20c5a533, ShiftAdd1, 10, 11, R(12)),
-        (0x20c5c533, ShiftAdd2, 10, 11, R(12)),
-        (0x20f4e2b3, ShiftAdd3, 5, 9, R(15)),
+        (
+            0x20c5a533,
+            ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::One),
+            10,
+            11,
+            R(12),
+        ),
+        (
+            0x20c5c533,
+            ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Two),
+            10,
+            11,
+            R(12),
+        ),
+        (
+            0x20f4e2b3,
+            ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Three),
+            5,
+            9,
+            R(15),
+        ),
         (0x40c5f533, AndNot, 10, 11, R(12)),
         (0x40c5e533, OrNot, 10, 11, R(12)),
         (0x40c5c533, XorNot, 10, 11, R(12)),
@@ -386,7 +404,12 @@ fn zcb_memory_forms_lift_to_loads_and_stores() {
 fn operations_follow_the_extension_definitions() {
     use IntegerOp::*;
     for (op, a, b, expected) in [
-        (ShiftAdd3, 1, 2, 10),
+        (
+            ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Three),
+            1,
+            2,
+            10,
+        ),
         (XorNot, 0xf0, 0x0f, 0xffff_ff00),
         (Min, u32::MAX, 1, u32::MAX),
         (Maxu, u32::MAX, 1, u32::MAX),

@@ -86,7 +86,7 @@ pub use float::{Float, Register, Rounding};
 pub use flow::{Comparison, Flow, Link, Target, Trap};
 pub use integer::Integer;
 pub use multiply::Multiply;
-pub use operation::IntegerOp;
+pub use operation::{IntegerOp, ShiftAddScale};
 pub use privileged::TrapReturn;
 pub use reg::register_name;
 pub use reg::{FReg, Reg};

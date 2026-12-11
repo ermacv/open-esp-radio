@@ -1747,8 +1747,8 @@ fn read_operation(
                 *out = bits;
             }
         }
-        ShiftAdd1 | ShiftAdd2 | ShiftAdd3 => {
-            let by = op.shift_add_scale().map_or(0, |scale| scale as usize);
+        ShiftAdd(scale) => {
+            let by = usize::from(scale.bits());
             out = read_operation(
                 Add,
                 ReadKnown::default(),
@@ -1890,8 +1890,8 @@ fn linear<'a>(
                 (Some(by), _) => operand(right, memo, c)?.map(|r| r.map(|r| r.scale(by))),
                 _ => Some(Some(term)),
             },
-            IntegerOp::ShiftAdd1 | IntegerOp::ShiftAdd2 | IntegerOp::ShiftAdd3 => {
-                let by = op.shift_add_scale().map_or(1, |scale| 1 << scale);
+            IntegerOp::ShiftAdd(scale) => {
+                let by = 1_u32 << scale.bits();
                 match (operand(left, memo, c)?, operand(right, memo, c)?) {
                     (Some(l), Some(r)) => Some(match (l, r) {
                         (Some(l), Some(r)) => l.scale(by).add(r),
@@ -2169,7 +2169,11 @@ mod tests {
             indexed(vec![
                 argument(10),
                 integer(IntegerOp::And, value(0), number(7)),
-                integer(IntegerOp::ShiftAdd2, value(1), number(0x2010_4000)),
+                integer(
+                    IntegerOp::ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Two),
+                    value(1),
+                    number(0x2010_4000)
+                ),
                 integer(IntegerOp::Sub, value(2), number(8)),
             ]),
             Some(IndexedAddress {
