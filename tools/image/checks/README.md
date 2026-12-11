@@ -238,9 +238,11 @@ the resolutions of the others. A function on the way with an indirect
 jump the analysis did not follow makes the mark "unknown" where no loop
 is found nearer. **Hot**: the site's function or such a caller lies in
 the hot code, the sections `.hot.text` and `.hot.<N>.text` by their
-addresses. The repeated and hot sites of a constant size of at least
-64 bytes, and the variable ones, are listed one by one; the JSON carries
-both marks on every site. How often a site runs is not known statically:
+addresses. The sites of a constant size of at least 64 bytes
+(`copies::MARKED_BYTES`), and the variable ones, whose nearest loop or hot
+function lies at most one call above them (`copies::NEAREST_CALLS`) are
+listed one by one, the largest first and the variable ones last; the JSON
+carries both marks on every site. How often a site runs is not known statically:
 a mark says where it may repeat. The report decides nothing and fails no
 build.
 

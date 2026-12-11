@@ -21,7 +21,8 @@
 //! such loop; and whether its function or such a caller lies in the hot
 //! code, the sections `.hot.text` and `.hot.<N>.text` by their addresses.
 //! The sites of a constant size of at least [`MARKED_BYTES`], and the
-//! variable ones, that are repeated or hot are listed one by one. How often
+//! variable ones, whose nearest loop or hot function lies at most
+//! [`NEAREST_CALLS`] calls above them are listed one by one. How often
 //! a site runs is not known statically: a mark says where it may repeat,
 //! never how often. The report decides nothing: it is not a check and fails
 //! no build.
@@ -53,6 +54,10 @@ pub const REPORT_BYTES: u32 = 512;
 /// Sites of a constant size of at least this many bytes, and variable ones,
 /// are listed one by one when they are [`Repeated`] or [`Hot`].
 pub const MARKED_BYTES: u32 = 64;
+
+/// Sites are listed one by one when their nearest loop, or their nearest
+/// hot function, lies at most this many calls above them.
+pub const NEAREST_CALLS: u32 = 1;
 
 /// Inline frames printed for each listed site.
 const FRAMES: usize = 4;
@@ -89,6 +94,18 @@ pub struct Site {
     pub tail: bool,
     pub repeated: Repeated,
     pub hot: Option<Hot>,
+}
+
+impl Site {
+    /// Whether its nearest loop, or its nearest hot function, lies at most
+    /// [`NEAREST_CALLS`] calls above it.
+    fn near(&self) -> bool {
+        let repeated = match self.repeated {
+            Repeated::Yes { calls, .. } | Repeated::Unknown { calls, .. } => calls <= NEAREST_CALLS,
+            Repeated::No => false,
+        };
+        repeated || self.hot.is_some_and(|hot| hot.calls <= NEAREST_CALLS)
+    }
 }
 
 /// Whether a site lies on a path that repeats.
@@ -525,7 +542,7 @@ pub fn render(
     let mut marked: Vec<&Site> = sites
         .iter()
         .filter(|site| site.bytes.is_none_or(|bytes| bytes >= MARKED_BYTES))
-        .filter(|site| site.repeated != Repeated::No || site.hot.is_some())
+        .filter(|site| site.near())
         .collect();
     // Largest first, the variable ones last.
     marked.sort_by(|a, b| {
@@ -537,7 +554,7 @@ pub fn render(
     });
     let _ = writeln!(
         out,
-        "\nrepeated or hot, constant >= {MARKED_BYTES} B or variable (bytes, site, caller, nearest loop and calls above, hot function and calls above, roots, source innermost first):"
+        "\nrepeated or hot at most {NEAREST_CALLS} calls above, constant >= {MARKED_BYTES} B or variable (bytes, site, caller, nearest loop and calls above, hot function and calls above, roots, source innermost first):"
     );
     for site in marked {
         let repeated = match site.repeated {

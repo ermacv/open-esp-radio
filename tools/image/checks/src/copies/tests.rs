@@ -437,7 +437,7 @@ fn a_way_through_a_jump_not_followed_is_unknown_not_no() {
 }
 
 #[test]
-fn the_report_lists_repeated_and_hot_copies_whatever_their_size_from_64_bytes() {
+fn the_report_lists_the_copies_one_call_below_a_loop_whatever_their_size_from_64_bytes() {
     const WAIT: u32 = TEXT;
     const SMALL_BOOK: u32 = WAIT + 28;
     const MEMCPY: u32 = SMALL_BOOK + 28;
@@ -461,6 +461,38 @@ fn the_report_lists_repeated_and_hot_copies_whatever_their_size_from_64_bytes() 
             &serde_json::json!({ "kind": "yes", "function": WAIT, "head": WAIT + 8, "calls": 1 }),
             &serde_json::Value::Null
         )
+    );
+}
+
+#[test]
+fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
+    const WAIT: u32 = TEXT;
+    const POLL: u32 = WAIT + 28;
+    const BOOK: u32 = POLL + 24;
+    const MEMCPY: u32 = BOOK + 28;
+    let program = [
+        looping("wait", WAIT, POLL),
+        root_code("poll", POLL, BOOK),
+        caller("book", BOOK, li_a2(300), MEMCPY),
+        memcpy(),
+    ];
+    let image = image(&program, &[]);
+    let cold = sites(&image, &[], None);
+    assert!(matches!(
+        cold[..],
+        [Site {
+            repeated: Repeated::Yes { calls: 2, .. },
+            ..
+        }]
+    ));
+    let report = render(&cold, &image.names, &Nowhere, Path::new("/root"), None);
+    assert!(!report.contains("\tbook\tloop"), "{report}");
+    // Hot one call above: listed.
+    let hot = sites(&image, &[(POLL, BOOK)], None);
+    let report = render(&hot, &image.names, &Nowhere, Path::new("/root"), None);
+    assert!(
+        report.contains("\tbook\tloop wait@0x00001008 +2\thot poll +1\t"),
+        "{report}"
     );
 }
 
