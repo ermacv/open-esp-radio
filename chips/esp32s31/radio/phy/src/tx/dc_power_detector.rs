@@ -157,6 +157,9 @@ pub(crate) const TX_DC_PWDET_BOUND: oer_portable_time::Duration = {
     )
 };
 
+/// TRIAL (tasks/657): the measurements of the found word's leakage.
+const LEAK_REPEATS: u8 = 10;
+
 /// The two places of a DCO word the search moves: its last two entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Component {
@@ -308,7 +311,16 @@ fn search_within<
     for component in [Component::First, Component::Second] {
         let searched = crate::tx::dc_parabola::search(component.of(request.initial), |code| {
             component.set(&mut working, code);
-            measure(&mut *registers, &mut *record, working)
+            let sar = measure(&mut *registers, &mut *record, working)?;
+            // TRIAL (tasks/657): each measured point, as the vendor scan's
+            // "up" points are recorded (direction 2).
+            counter.scan(crate::executor::wait::ScanEvent::TxPoint {
+                component: component.index(),
+                direction: 2,
+                code,
+                sar,
+            });
+            Ok(sar)
         })?;
         measurements = measurements.saturating_add(searched.measurements);
         let vertex = searched.vertex;
@@ -319,6 +331,19 @@ fn search_within<
                 component: component.index(),
                 fits: searched.fits,
                 code,
+            });
+        }
+    }
+    // TRIAL (tasks/657): the leakage left by the found word, measured
+    // LEAK_REPEATS times while the journal records; then committed below.
+    if counter.trial_leak() {
+        for _ in 0..LEAK_REPEATS {
+            let sar = measure(&mut *registers, &mut *record, working)?;
+            counter.scan(crate::executor::wait::ScanEvent::TxLeak {
+                candidate: 0,
+                first: Component::First.of(working),
+                second: Component::Second.of(working),
+                sar,
             });
         }
     }
@@ -469,6 +494,10 @@ pub(crate) fn tx_dc_pwdet<
                 ] {
                     force(counter, registers, command, record, site)?;
                 }
+                counter.scan(crate::executor::wait::ScanEvent::TxRow {
+                    row: row.to_u8(),
+                    gain: row.read(&TX_BB_GAIN),
+                });
                 let outcome = tx_dc_pwdet_search::<D, K, W>(
                     counter,
                     registers,

@@ -422,6 +422,11 @@ pub(crate) fn rx_dc_minimum<
             record,
             site,
         )?;
+        counter.scan(crate::executor::wait::ScanEvent::RxAttempt {
+            i: outcome.estimate.i,
+            q: outcome.estimate.q,
+            power: outcome.estimate.power,
+        });
         if let PhyRxDcMinimumDecision::Complete(outcome) = policy.accept(request, outcome) {
             return Ok(outcome);
         }

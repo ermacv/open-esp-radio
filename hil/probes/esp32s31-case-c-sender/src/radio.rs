@@ -128,6 +128,115 @@ impl WaitTally for WaitBook {
         self.running
             .polled(kind, reads, seen, saturated(taken_micros));
     }
+    fn scan(&self, event: oer_chips_esp32s31_radio_phy::executor::wait::ScanEvent) {
+        scan_journal::push(event);
+    }
+}
+
+/// TRIAL (tasks/648): the scans' points of the last pass that asked for
+/// them, two words a point, in order.
+pub(crate) mod scan_journal {
+    use core::cell::Cell;
+    use oer_chips_esp32s31_radio_phy::executor::wait::ScanEvent;
+
+    const WORDS: usize = 2048;
+
+    pub(crate) struct Journal {
+        words: [Cell<u32>; WORDS],
+        length: Cell<usize>,
+        dropped: Cell<u32>,
+        on: Cell<bool>,
+    }
+    // SAFETY: trial; only the radio's task touches it.
+    #[expect(unsafe_code, reason = "tasks/648 trial")]
+    unsafe impl Sync for Journal {}
+    static JOURNAL: Journal = Journal {
+        words: [const { Cell::new(0) }; WORDS],
+        length: Cell::new(0),
+        dropped: Cell::new(0),
+        on: Cell::new(false),
+    };
+
+    /// Begin a pass's journal, empty, recording when `on`.
+    pub(crate) fn begin(on: bool) {
+        JOURNAL.length.set(0);
+        JOURNAL.dropped.set(0);
+        JOURNAL.on.set(on);
+    }
+
+    /// Stop recording.
+    pub(crate) fn end() {
+        JOURNAL.on.set(false);
+    }
+
+    fn clamp(value: i32) -> u32 {
+        u32::from(value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16 as u16)
+    }
+
+    fn write(first: u32, second: u32) {
+        let at = JOURNAL.length.get();
+        match (JOURNAL.words.get(at), JOURNAL.words.get(at.wrapping_add(1))) {
+            (Some(a), Some(b)) => {
+                a.set(first);
+                b.set(second);
+                JOURNAL.length.set(at.wrapping_add(2));
+            }
+            _ => JOURNAL.dropped.set(JOURNAL.dropped.get().saturating_add(1)),
+        }
+    }
+
+    pub(crate) fn push(event: ScanEvent) {
+        if !JOURNAL.on.get() {
+            return;
+        }
+        match event {
+            ScanEvent::TxRow { row, gain } => write(1 | u32::from(row) << 8, u32::from(gain)),
+            ScanEvent::TxPoint {
+                component,
+                direction,
+                code,
+                sar,
+            } => write(
+                2 | u32::from(component) << 8 | u32::from(direction) << 16,
+                u32::from(code) | u32::from(sar) << 16,
+            ),
+            ScanEvent::RxSearch { bank, index, radio } => write(
+                3 | u32::from(bank) << 8 | u32::from(index) << 16 | u32::from(radio) << 24,
+                0,
+            ),
+            ScanEvent::RxCodes { i, q } => write(4, u32::from(i) | u32::from(q) << 16),
+            ScanEvent::RxAttempt { i, q, power } => {
+                write(5 | clamp(power) << 16, clamp(i) | clamp(q) << 16);
+            }
+            ScanEvent::RxEnd { converged, i, q } => write(
+                6 | u32::from(converged) << 8,
+                u32::from(i) | u32::from(q) << 16,
+            ),
+        }
+    }
+
+    pub(crate) fn page(page: u16) -> oer_hil_services_radio_pair::DcPaged {
+        use oer_hil_services_radio_pair::{DC_PAGE_WORDS, DcPaged, Refusal};
+        let length = JOURNAL.length.get();
+        let pages = length.div_ceil(DC_PAGE_WORDS).max(1);
+        let start = usize::from(page).saturating_mul(DC_PAGE_WORDS);
+        if usize::from(page) >= pages {
+            return DcPaged::Refused(Refusal::NoSuchPage);
+        }
+        DcPaged::Page {
+            page,
+            pages: u16::try_from(pages).unwrap_or(u16::MAX),
+            dropped: JOURNAL.dropped.get(),
+            words: JOURNAL
+                .words
+                .get(start..length)
+                .unwrap_or_default()
+                .iter()
+                .take(DC_PAGE_WORDS)
+                .map(Cell::get)
+                .collect(),
+        }
+    }
 }
 
 /// The DAC the first temperature read of an operation found on the bus:
