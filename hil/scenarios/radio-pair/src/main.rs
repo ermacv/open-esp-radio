@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 15] = [
+const CASES: [Case; 16] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -76,6 +76,12 @@ const CASES: [Case; 15] = [
     Case {
         name: "case-c",
         run: case_c,
+    },
+    // TRIAL (tasks/648): ten forced passes recording their scans' points, then
+    // five without, each right after its registration.
+    Case {
+        name: "scan-points",
+        run: scan_points,
     },
     // TRIAL (tasks/648): the harness's cost: a light pass after the bring-up
     // and 1 000 PBUS force tests, three lives.
@@ -671,6 +677,77 @@ fn turns(
     counters(cx, RECEIVER, &format!("counters-{name}"))
 }
 
+/// TRIAL (tasks/648): the scan journal of the receiver's last recorded
+/// pass, every page; its last word the points dropped.
+fn scan_journal(cx: &mut Cx<'_>) -> Result<Vec<u32>, Failure> {
+    let mut words = Vec::new();
+    let mut next = 0_u16;
+    loop {
+        match cx
+            .device(RECEIVER)?
+            .call(service::DcJournal { page: next }, STEP)?
+        {
+            service::DcPaged::Page {
+                pages,
+                dropped,
+                words: these,
+                ..
+            } => {
+                words.extend(these);
+                next = next.saturating_add(1);
+                if next >= pages {
+                    words.push(dropped);
+                    return Ok(words);
+                }
+            }
+            service::DcPaged::Refused(refusal) => {
+                return Err(Failure::Fail(format!(
+                    "scan journal page {next}: {refusal:?}"
+                )));
+            }
+        }
+    }
+}
+
+/// TRIAL (tasks/648): fifteen lives, each a bring-up with one forced pass
+/// and the take-down: ten recording the scans' points (read after the
+/// pass), five not, for the recording's cost.
+fn scan_points(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut passes = Vec::new();
+    let mut journals = Vec::new();
+    for life in 0..15 {
+        let journal = if life < 10 {
+            service::Journal::On
+        } else {
+            service::Journal::Off
+        };
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Zero,
+                journal,
+            },
+            BRING_UP,
+        )?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push((journal, up));
+        if !ok {
+            break;
+        }
+        if journal == service::Journal::On {
+            journals.push(scan_journal(cx)?);
+        }
+        cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?;
+    }
+    keep(cx, RECEIVER, "scan-passes", &passes);
+    keep(cx, RECEIVER, "scan-journals", &journals);
+    Ok(())
+}
+
 /// TRIAL (tasks/648): three lives, each a bring-up with one light pass
 /// (the vendor's threshold), 1 000 PBUS force tests, and the take-down.
 fn harness_cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -680,6 +757,7 @@ fn harness_cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let up = cx.device(RECEIVER)?.call(
             service::BringUpTracked {
                 threshold: PassThreshold::Vendor,
+                journal: service::Journal::Off,
             },
             BRING_UP,
         )?;
@@ -713,6 +791,7 @@ fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let up = cx.device(RECEIVER)?.call(
             service::BringUpTracked {
                 threshold: PassThreshold::Zero,
+                journal: service::Journal::Off,
             },
             BRING_UP,
         )?;

@@ -310,25 +310,35 @@ pub(crate) fn tx_dc_pwdet_search<
 ) -> Result<PhyTxDcPwdetSearchOutcome, crate::fault::PhyFault> {
     let arm = crate::tx::calibration::TONE_ARM;
     let mut measurements = 0_u8;
-    let mut measure = |registers: &mut _, record: &mut _, word| {
-        force_dco(counter, registers, word, record, site)?;
-        D::settle(counter, SEARCH_SETTLE);
-        let mut sum = 0_u32;
-        for _ in 0..2 {
-            let value = crate::tx::sar::convert::<D, K, W>(
-                counter,
-                registers,
-                crate::tx::sar::ReadyPoll::Tone,
-                arm,
-                watch,
-                record,
-                site,
-            )?;
-            sum = sum.wrapping_add(u32::from(value));
-        }
-        measurements = measurements.wrapping_add(1);
-        Ok::<u16, crate::fault::PhyFault>((sum / 2) as u16)
-    };
+    let mut measure =
+        |registers: &mut _, record: &mut _, word: [u16; 4], component: Component, direction: u8| {
+            force_dco(counter, registers, word, record, site)?;
+            D::settle(counter, SEARCH_SETTLE);
+            let mut sum = 0_u32;
+            for _ in 0..2 {
+                let value = crate::tx::sar::convert::<D, K, W>(
+                    counter,
+                    registers,
+                    crate::tx::sar::ReadyPoll::Tone,
+                    arm,
+                    watch,
+                    record,
+                    site,
+                )?;
+                sum = sum.wrapping_add(u32::from(value));
+            }
+            measurements = measurements.wrapping_add(1);
+            counter.scan(crate::executor::wait::ScanEvent::TxPoint {
+                component: match component {
+                    Component::First => 0,
+                    Component::Second => 1,
+                },
+                direction,
+                code: component.of(word),
+                sar: (sum / 2) as u16,
+            });
+            Ok::<u16, crate::fault::PhyFault>((sum / 2) as u16)
+        };
     let mut working = request.initial;
     for component in [Component::First, Component::Second] {
         let base = component.of(request.initial);
@@ -336,9 +346,9 @@ pub(crate) fn tx_dc_pwdet_search<
         let mut negative_step = 10_u8;
         for _ in 0..PRECHECK_LIMIT {
             component.set(&mut working, base.wrapping_add(u16::from(positive_step)));
-            let positive = measure(registers, record, working)?;
+            let positive = measure(registers, record, working, component, 0)?;
             component.set(&mut working, base.wrapping_sub(u16::from(negative_step)));
-            let negative = measure(registers, record, working)?;
+            let negative = measure(registers, record, working, component, 1)?;
             if negative.wrapping_add(15) < positive {
                 positive_step = positive_step.wrapping_sub(5);
             } else if negative > positive.wrapping_add(15) {
@@ -362,7 +372,16 @@ pub(crate) fn tx_dc_pwdet_search<
                         .wrapping_neg(),
                 };
                 component.set(&mut working, base.wrapping_add(delta as u16));
-                let sample = measure(registers, record, working)?;
+                let sample = measure(
+                    registers,
+                    record,
+                    working,
+                    component,
+                    match direction {
+                        Direction::Up => 2,
+                        Direction::Down => 3,
+                    },
+                )?;
                 if let Some(place) = samples.get_mut(usize::from(count)) {
                     *place = sample;
                 }
@@ -539,6 +558,10 @@ pub(crate) fn tx_dc_pwdet<
                 ] {
                     force(counter, registers, command, record, site)?;
                 }
+                counter.scan(crate::executor::wait::ScanEvent::TxRow {
+                    row: row.to_u8(),
+                    gain: row.read(&TX_BB_GAIN),
+                });
                 let outcome = tx_dc_pwdet_search::<D, K, W>(
                     counter,
                     registers,

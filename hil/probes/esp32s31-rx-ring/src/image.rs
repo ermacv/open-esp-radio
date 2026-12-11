@@ -1168,6 +1168,13 @@ pub(crate) enum Answer {
     LastPassed(service::LastPassed),
     TrackedUp(service::TrackedUp),
     PbusLooped(service::PbusLooped),
+    DcPaged(service::DcPaged),
+}
+
+impl From<service::DcPaged> for Answer {
+    fn from(answer: service::DcPaged) -> Self {
+        Self::DcPaged(answer)
+    }
 }
 
 impl From<service::PbusLooped> for Answer {
@@ -1324,6 +1331,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LastPassed(answer) => frame.write(answer),
             Self::TrackedUp(answer) => frame.write(answer),
             Self::PbusLooped(answer) => frame.write(answer),
+            Self::DcPaged(answer) => frame.write(answer),
         }
     }
 }
@@ -1870,6 +1878,7 @@ fn refuse(
             answer(identity, service::TrackedUp::Refused(refusal));
         }
         ReceiverCommand::PbusLoop(_) => answer(identity, service::PbusLooped::Refused(refusal)),
+        ReceiverCommand::DcJournal(_) => answer(identity, service::DcPaged::Refused(refusal)),
     }
 }
 
@@ -2211,7 +2220,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         let (request, id) = inbox.next().await;
         match request {
             ReceiverCommand::BringUp(_) => break (id, None),
-            ReceiverCommand::BringUpTracked(request) => break (id, Some(request.threshold)),
+            ReceiverCommand::BringUpTracked(request) => {
+                break (id, Some((request.threshold, request.journal)));
+            }
             ReceiverCommand::LevelWait(request) => {
                 answer(id, level_wait(timer, cycles, request).await);
             }
@@ -2264,11 +2275,13 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         } = brought;
         // TRIAL (tasks/648): one forced pass with RF open before the MAC's
         // preparation and the ring's start, its cycles at its two ends.
-        let (open, alone) = if let Some(threshold) = tracked {
+        let (open, alone) = if let Some((threshold, journal)) = tracked {
+            crate::radio::scan_journal::begin(journal == service::Journal::On);
             let dac = crate::radio::FirstDac::default();
             let first = cycles.sample();
             let ran = apart!(track_now(open, timer, &dac, threshold));
             let spent = cycles.sample().wrapping_sub(first);
+            crate::radio::scan_journal::end();
             let (open, _micros, _conversions, pass) = ran?;
             (open, Some((spent, pass)))
         } else {
@@ -2636,6 +2649,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             }
             ReceiverCommand::BringUpTracked(_) => {
                 answer(id, service::TrackedUp::Refused(Refusal::AlreadyUp));
+            }
+            ReceiverCommand::DcJournal(request) => {
+                answer(id, crate::radio::scan_journal::page(request.page));
             }
             ReceiverCommand::PbusLoop(request) => {
                 let looped = match &mut receiving {
@@ -3051,7 +3067,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::RestoreFields(_)
                     | ReceiverCommand::LastPass(_)
                     | ReceiverCommand::BringUpTracked(_)
-                    | ReceiverCommand::PbusLoop(_) => {}
+                    | ReceiverCommand::PbusLoop(_)
+                    | ReceiverCommand::DcJournal(_) => {}
                 }
             }
         }

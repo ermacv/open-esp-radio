@@ -99,6 +99,34 @@ pub trait WaitTally {
     /// before it is no part of it. Only a tally that places a poll's start
     /// (a journal's) does anything here.
     fn poll_began(&self) {}
+    /// Trial (tasks/648, not for a PR): one point of a calibration's scan.
+    fn scan(&self, _event: ScanEvent) {}
+}
+
+/// Trial (tasks/648, not for a PR): the points of the TX DC power
+/// detector's search and of the RX gain's DC searches.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScanEvent {
+    /// A TX DC row begins: its index and the baseband gain forced for it.
+    TxRow { row: u8, gain: u16 },
+    /// One TX DC measurement: the component (0, 1), the direction (0 trial
+    /// up, 1 trial down, 2 up, 3 down), the component's code, the SAR's
+    /// average.
+    TxPoint {
+        component: u8,
+        direction: u8,
+        code: u16,
+        sar: u16,
+    },
+    /// An RX DC search begins: bank (0 shared, 1 Wi-Fi), its gain's index
+    /// or fine code, whether it is a radio (fine) search.
+    RxSearch { bank: u8, index: u8, radio: bool },
+    /// A round of an RX DC search forces these codes.
+    RxCodes { i: u16, q: u16 },
+    /// One estimate of an RX DC minimum search.
+    RxAttempt { i: i32, q: i32, power: i32 },
+    /// The RX DC search ended with these codes.
+    RxEnd { converged: bool, i: u16, q: u16 },
 }
 
 /// A tally that counts nothing.
@@ -146,6 +174,9 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     }
     fn poll_began(&self) {
         (**self).poll_began();
+    }
+    fn scan(&self, event: ScanEvent) {
+        (**self).scan(event);
     }
 }
 
@@ -200,6 +231,9 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn poll_began(&self) {
         self.tally.poll_began();
+    }
+    fn scan(&self, event: ScanEvent) {
+        self.tally.scan(event);
     }
 }
 

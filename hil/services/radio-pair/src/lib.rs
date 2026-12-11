@@ -81,6 +81,8 @@ oer_protocols_hil_protocol::messages! {
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     endpoint BringUpTracked = "radio-pair/bring-up-tracked" => TrackedUp;
     endpoint PbusLoop = "radio-pair/pbus-loop" => PbusLooped;
+    endpoint DcJournal = "radio-pair/dc-journal" => DcPaged;
+    topic DcPaged = "radio-pair/dc-paged";
     topic PbusLooped = "radio-pair/pbus-looped";
     topic TrackedUp = "radio-pair/tracked-up";
     topic LastPassed = "radio-pair/last-passed";
@@ -920,6 +922,36 @@ pub struct CaseEnds {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct BringUpTracked {
     pub threshold: PassThreshold,
+    pub journal: Journal,
+}
+
+/// TRIAL (tasks/648): whether the pass records its scans' points.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Journal {
+    On,
+    Off,
+}
+
+/// TRIAL (tasks/648): a page of the last recorded pass's scan points, two
+/// words a point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct DcJournal {
+    pub page: u16,
+}
+
+/// The words a [`DcPaged`] page carries.
+pub const DC_PAGE_WORDS: usize = 80;
+
+/// The answer to [`DcJournal`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum DcPaged {
+    Page {
+        page: u16,
+        pages: u16,
+        dropped: u32,
+        words: heapless::Vec<u32, DC_PAGE_WORDS>,
+    },
+    Refused(Refusal),
 }
 
 /// TRIAL (tasks/648, measure branch): `count` PBUS force tests while up,
@@ -1630,6 +1662,7 @@ oer_protocols_hil_agent::service! {
         LastPass(LastPass) => command last_pass,
         BringUpTracked(BringUpTracked) => command bring_up_tracked,
         PbusLoop(PbusLoop) => command pbus_loop,
+        DcJournal(DcJournal) => command dc_journal,
     }
 }
 
