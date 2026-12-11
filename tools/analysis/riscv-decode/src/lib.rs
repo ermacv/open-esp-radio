@@ -77,7 +77,7 @@ mod zifencei;
 
 pub use atomic::{AmoOp, AmoOrdering, Atomic};
 pub use base::{Base, Fence, FenceSet, ShiftAmount};
-pub use declared::{Declared, DeclaredError, FileSet, NotDecoded};
+pub use declared::{Declared, DeclaredError, FileSet, IsaString, NotDecoded};
 pub use effects::{
     Access, AccessKind, Direction, Extend, LoadWidth, Memory, Registers, StackAccess, Width,
 };

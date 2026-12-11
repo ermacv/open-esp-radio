@@ -95,9 +95,10 @@ id = "libphy"
 source = "esp-phy-lib"
 path = "esp32s31/libphy.a"
 sha256 = "116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2"
-# Its 21 objects declare no architecture (`Tag_RISCV_arch`); every tool
-# reads them by this set. SOURCE: tasks/645's measurement of the
-# instructions of all 21 objects: RV32IMC alone.
+# Its 21 objects declare no architecture (`Tag_RISCV_arch`); every
+# tool reads them by this set. SOURCE: the census of `blobray
+# instruction-sets` (2026-12-11), encodings by extension: m 21, c 4490;
+# none undefined.
 isa = "rv32imc"
 
 [[artifact]]
@@ -105,9 +106,10 @@ id = "librftest"
 source = "esp-phy-lib"
 path = "esp32s31/librftest.a"
 sha256 = "c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a"
-# Its 8 objects declare no architecture (`Tag_RISCV_arch`); every tool
-# reads them by this set. SOURCE: tasks/610's measurement with
-# `blobray instruction-sets`: 1 encoding outside rv32imc (F, in `run_rftest_case`).
+# Its 8 objects declare no architecture (`Tag_RISCV_arch`); every
+# tool reads them by this set. SOURCE: the census of `blobray
+# instruction-sets` (2026-12-11), encodings by extension: m 98, f 1 (`get_rx_tone_pwr`), c 7851;
+# one undefined: `wfi` in `run_rftest_case`.
 isa = "rv32imfc"
 
 [[artifact]]
@@ -115,9 +117,10 @@ id = "libbtbb"
 source = "esp-phy-lib"
 path = "esp32s31/libbtbb.a"
 sha256 = "9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895"
-# Its 2 objects declare no architecture (`Tag_RISCV_arch`); every tool
-# reads them by this set. SOURCE: tasks/610's measurement with
-# `blobray instruction-sets`: no encoding outside rv32imc.
+# Its 2 objects declare no architecture (`Tag_RISCV_arch`); every
+# tool reads them by this set. SOURCE: the census of `blobray
+# instruction-sets` (2026-12-11), encodings by extension: m 4, c 1231;
+# none undefined.
 isa = "rv32imc"
 
 [[artifact]]
@@ -125,9 +128,10 @@ id = "libbttestmode"
 source = "esp-phy-lib"
 path = "esp32s31/libbttestmode.a"
 sha256 = "2d8151fd417b34cf8de716f503d212223f652b06f2defae439f915ccdf661118"
-# Its 13 objects declare no architecture (`Tag_RISCV_arch`); every tool
-# reads them by this set. SOURCE: tasks/610's measurement with
-# `blobray instruction-sets`: no encoding outside rv32imc.
+# Its 13 objects declare no architecture (`Tag_RISCV_arch`); every
+# tool reads them by this set. SOURCE: the census of `blobray
+# instruction-sets` (2026-12-11), encodings by extension: m 14, c 7066;
+# none undefined.
 isa = "rv32imc"
 
 [[artifact]]
@@ -183,9 +187,10 @@ id = "libble_app"
 source = "esp32s31-bt-lib"
 path = "libble_app.a"
 sha256 = "e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6"
-# Its 214 objects declare no architecture (`Tag_RISCV_arch`); every tool
-# reads them by this set. SOURCE: tasks/610's measurement with
-# `blobray instruction-sets`: 20 encodings outside rv32imc, all F.
+# Its 214 objects declare no architecture (`Tag_RISCV_arch`); every
+# tool reads them by this set. SOURCE: the census of `blobray
+# instruction-sets` (2026-12-11), encodings by extension: m 895, f 20, c 96983;
+# none undefined.
 isa = "rv32imfc"
 
 [[artifact]]
@@ -199,9 +204,10 @@ id = "libbtdm_common"
 source = "esp32s31-bt-lib"
 path = "libbtdm_common.a"
 sha256 = "838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0"
-# Its 36 objects declare no architecture (`Tag_RISCV_arch`); every tool
-# reads them by this set. SOURCE: tasks/610's measurement with
-# `blobray instruction-sets`: no encoding outside rv32imc.
+# Its 36 objects declare no architecture (`Tag_RISCV_arch`); every
+# tool reads them by this set. SOURCE: the census of `blobray
+# instruction-sets` (2026-12-11), encodings by extension: m 42, c 6425;
+# none undefined.
 isa = "rv32imc"
 
 [[artifact]]

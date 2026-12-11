@@ -2,7 +2,7 @@
 //! over this repository's inputs. It has the general command's grammar and
 //! output. What it adds is the binding: an input is `ROLE=PATH` or
 //! `ROLE=pin:CHIP/ID`, the pinned artifact `ID` of `CHIP`, fetched and
-//! verified. A file of the pins' store is named by its pin, never by its
+//! verified, and read by the set its record names where it declares none. A file of the pins' store is named by its pin, never by its
 //! path.
 #![expect(
     clippy::print_stderr,
@@ -96,29 +96,33 @@ impl Files for HostInputs {
 }
 
 impl Inputs<Pinned> for HostInputs {
-    /// A pin fetched and verified against its SHA-256; a path that does
-    /// not lie in the pins' store, which a pinned artifact is read by its
-    /// pin instead.
+    /// A pin fetched and verified against its SHA-256, read by the set its
+    /// record names where it declares none; a path that does not lie in the
+    /// pins' store, which a pinned artifact is read by its pin instead.
     fn resolve(&mut self, Pinned { role, location }: Pinned) -> Result<Input> {
-        let path = match location {
+        let (path, isa) = match location {
             Location::Pin { chip, id } => {
                 let root = root()?;
                 chip_facts::check(&oer_tools_os_durable::Host, &root, &chip)?;
-                oer_tools_pins_artifacts::artifacts::ensure(
+                let path = oer_tools_pins_artifacts::artifacts::ensure(
                     self.parent,
                     &oer_tools_os_durable::Host,
                     &root,
                     &chip,
                     &id,
                 )
-                .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?
+                .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?;
+                let isa = oer_tools_pins_artifacts::Manifest::load(&root, &chip)
+                    .and_then(|manifest| Ok(manifest.artifact(&id)?.isa.clone()))
+                    .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?;
+                (path, isa)
             }
             Location::Path(path) => {
                 refuse_store_path(&path)?;
-                path
+                (path, None)
             }
         };
-        Ok(Input { role, path })
+        Ok(Input { role, path, isa })
     }
 }
 

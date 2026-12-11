@@ -1152,6 +1152,10 @@ fn instruction_sets(
                     )
                     .map_err(io_error)?;
                 }
+                if let Some(census) = &set.census {
+                    out.write_all(census_human(&input.role, census).as_bytes())
+                        .map_err(io_error)?;
+                }
             }
         }
     }
@@ -1172,19 +1176,35 @@ fn instruction_sets_human(
         Some(member) => format!("{role}[{member}]: "),
         None => format!("{role}: "),
     };
-    match (&file.declared, undeclared) {
-        (Some(declared), _) => text.push_str(&format!("declared {declared}\n")),
-        (None, app::sets::Undeclared::ReadAs { written, .. }) => {
-            text.push_str(&format!("undeclared, read as {written}\n"));
+    let outside = match (&file.declared, undeclared, &file.read) {
+        (Some(declared), _, app::instruction_sets::Read::Set { outside }) => {
+            text.push_str(&format!("declared {declared}\n"));
+            outside.as_slice()
         }
-        // A file that declares none is refused without `--isa`: no answer
-        // holds it.
-        (None, app::sets::Undeclared::Refused) => text.push_str("undeclared\n"),
-    }
+        (
+            None,
+            app::sets::Undeclared::ReadAs { written, .. },
+            app::instruction_sets::Read::Set { outside },
+        ) => {
+            text.push_str(&format!("undeclared, read as {written}\n"));
+            outside.as_slice()
+        }
+        // Counted: its encodings are in its input's census.
+        (_, _, app::instruction_sets::Read::Census) => {
+            text.push_str("undeclared, counted\n");
+            &[]
+        }
+        // The application reads a file by a set exactly where it declares
+        // one or its input is given one.
+        (None, app::sets::Undeclared::Refused, app::instruction_sets::Read::Set { outside }) => {
+            text.push_str("undeclared\n");
+            outside.as_slice()
+        }
+    };
     if !file.not_decoded.is_empty() {
         text.push_str(&format!("  not decoded: {}\n", file.not_decoded.join(", ")));
     }
-    for outside in &file.outside {
+    for outside in outside {
         let needs = match &outside.needs {
             app::instruction_sets::Needs::Extensions { names } => {
                 format!("needs {}", names.join(", "))
@@ -1199,6 +1219,36 @@ fn instruction_sets_human(
             outside.encoding,
             w = width + 2,
         ));
+    }
+    text
+}
+
+/// The census of the input `role` as `instruction-sets` prints it: the
+/// smallest set in the form `--isa` takes, each extension with its count
+/// and first sites, and each undefined encoding.
+fn census_human(role: &str, census: &app::instruction_sets::Census) -> String {
+    let site = |site: &app::instruction_sets::Site| {
+        let width = usize::from(site.length) * 2 + 2;
+        let place = match &site.member {
+            Some(member) => format!("{role}[{member}]::{}", site.function),
+            None => format!("{role}::{}", site.function),
+        };
+        format!("{place} {:#010x} {:#0width$x}", site.address, site.encoding)
+    };
+    let mut text = format!(
+        "{role}: census, the smallest set: --isa {role}={}\n",
+        census.smallest
+    );
+    for need in &census.extensions {
+        text.push_str(&format!(
+            "  {}: {} encodings; first: {}\n",
+            need.extension,
+            need.encodings,
+            need.first.iter().map(site).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    for undefined in &census.undefined {
+        text.push_str(&format!("  undefined: {}\n", site(undefined)));
     }
     text
 }
@@ -1281,6 +1331,10 @@ fn invalid(message: &str) -> Error {
 pub struct Input {
     pub role: String,
     pub path: PathBuf,
+    /// The ISA string the binding itself names for the input's files that
+    /// declare no architecture (a pinned artifact's record); none where it
+    /// names none, and `--isa ROLE=ISA` may.
+    pub isa: Option<String>,
 }
 
 /// What one `--input` names, as the grammar parses it: `ROLE=` and the
@@ -1438,13 +1492,14 @@ fn every_role_named(isa: &[RoleIsa], inputs: &[&[Given]]) -> Result<()> {
     }
 }
 
-/// The inputs `bindings` name, each with the `--isa` of its role among
-/// `isa`, or refused without one.
+/// The inputs `bindings` name, each read by the set its binding names or
+/// the `--isa` of its role among `isa`, or refused without one.
 ///
 /// # Errors
 ///
 /// A binding does not resolve; `InvalidRequest`: an `--isa` names a role
-/// twice, or a string that is no RV32I ISA string.
+/// twice, names another string than the input's binding, or a string that
+/// is no RV32I ISA string.
 fn given<B>(files: &mut impl Inputs<B>, bindings: Vec<B>, isa: &[RoleIsa]) -> Result<Vec<Given>> {
     for (index, named) in isa.iter().enumerate() {
         if isa[..index]
@@ -1457,10 +1512,26 @@ fn given<B>(files: &mut impl Inputs<B>, bindings: Vec<B>, isa: &[RoleIsa]) -> Re
     bindings
         .into_iter()
         .map(|binding| {
-            let Input { role, path } = files.resolve(binding)?;
-            let read_as = isa.iter().find(|named| named.role == role);
+            let Input {
+                role,
+                path,
+                isa: bound,
+            } = files.resolve(binding)?;
+            let given = isa
+                .iter()
+                .find(|named| named.role == role)
+                .map(|named| named.isa.as_str());
+            let read_as = match (bound.as_deref(), given) {
+                (Some(bound), Some(given)) if bound != given => {
+                    return Err(invalid(&format!(
+                        "--isa {role}={given}: the input's binding reads it as {bound}"
+                    )));
+                }
+                (Some(isa), _) | (None, Some(isa)) => Some(isa),
+                (None, None) => None,
+            };
             Ok(Given {
-                undeclared: app::sets::undeclared(read_as.map(|named| named.isa.as_str()))?,
+                undeclared: app::sets::undeclared(read_as)?,
                 role,
                 path,
             })

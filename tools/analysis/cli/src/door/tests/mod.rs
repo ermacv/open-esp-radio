@@ -18,18 +18,26 @@ mod flags;
 mod sets;
 
 /// Inputs held in memory by path: a path that holds none is refused as the
-/// host refuses it (`ENOENT`).
-struct Memory(BTreeMap<PathBuf, Vec<u8>>);
+/// host refuses it (`ENOENT`). A role among its bound ones is read by the set
+/// its binding names, as a pinned artifact's record names one.
+struct Memory {
+    files: BTreeMap<PathBuf, Vec<u8>>,
+    bound: BTreeMap<String, String>,
+}
 
 impl Inputs<PathBinding> for Memory {
     fn resolve(&mut self, PathBinding { role, path }: PathBinding) -> Result<Input> {
-        Ok(Input { role, path })
+        Ok(Input {
+            isa: self.bound.get(&role).cloned(),
+            role,
+            path,
+        })
     }
 }
 
 impl Files for Memory {
     fn read(&mut self, path: &std::path::Path) -> Result<Vec<u8>> {
-        self.0
+        self.files
             .get(path)
             .cloned()
             .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))
@@ -55,7 +63,7 @@ fn blobray(arguments: &[&str], files: &[(&str, &[u8])]) -> Output {
     match Cli::<PathBinding>::try_parse_from(
         std::iter::once("blobray").chain(arguments.iter().copied()),
     ) {
-        Ok(cli) => answer(cli, files),
+        Ok(cli) => answer_bound(cli, files, &[]),
         Err(error) => Output {
             status: error.exit_code() as u8,
             stdout: Vec::new(),
@@ -66,12 +74,31 @@ fn blobray(arguments: &[&str], files: &[(&str, &[u8])]) -> Output {
 
 /// The parsed command line `cli` run over `files`, each held at its path.
 fn answer(cli: Cli<PathBinding>, files: &[(&str, &[u8])]) -> Output {
-    let mut inputs = Memory(
-        files
+    answer_bound(cli, files, &[])
+}
+
+/// `blobray ARGUMENTS` over `files`, the input of each role of `bound` read
+/// by the set its binding names.
+fn blobray_bound(arguments: &[&str], files: &[(&str, &[u8])], bound: &[(&str, &str)]) -> Output {
+    let cli = Cli::<PathBinding>::try_parse_from(
+        std::iter::once("blobray").chain(arguments.iter().copied()),
+    )
+    .expect("the command line parses");
+    answer_bound(cli, files, bound)
+}
+
+/// [`answer`] with the roles of `bound` read by the set their binding names.
+fn answer_bound(cli: Cli<PathBinding>, files: &[(&str, &[u8])], bound: &[(&str, &str)]) -> Output {
+    let mut inputs = Memory {
+        files: files
             .iter()
             .map(|(path, bytes)| (PathBuf::from(path), bytes.to_vec()))
             .collect(),
-    );
+        bound: bound
+            .iter()
+            .map(|(role, isa)| ((*role).to_owned(), (*isa).to_owned()))
+            .collect(),
+    };
     let mut stdout = Vec::new();
     let result = run(
         cli.command,

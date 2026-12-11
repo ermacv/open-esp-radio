@@ -121,7 +121,12 @@ fn an_encoding_outside_the_declared_set_is_named_with_its_place_and_function() {
     assert_eq!(file.member, None);
     assert_eq!(file.declared.as_deref(), Some("rv32imc"));
     assert_eq!(file.not_decoded, Vec::<String>::new());
-    assert_eq!(file.outside, [fcvt_at(8)]);
+    assert_eq!(
+        file.read,
+        Read::Set {
+            outside: vec![fcvt_at(8)]
+        }
+    );
 }
 
 #[test]
@@ -130,20 +135,22 @@ fn a_file_that_declares_the_extension_has_none_outside() {
         object(&[ADDI, MUL, FCVT, RET], Some("rv32imafc")),
         Undeclared::Refused,
     );
-    assert_eq!(file.outside, []);
+    assert_eq!(file.read, Read::Set { outside: vec![] });
 }
 
 #[test]
-fn an_undeclared_file_is_refused_or_read_as_the_caller_names() {
-    let error = sets(object(&[ADDI, RET], None), Undeclared::Refused).unwrap_err();
-    assert_eq!(error.code, ErrorCode::Incompatible);
-    assert!(error.message.contains("--isa"), "{error}");
+fn an_undeclared_file_given_a_set_is_read_by_it() {
     let file = one(
         object(&[ADDI, FCVT, RET], None),
         crate::sets::undeclared(Some("rv32imc")).unwrap(),
     );
     assert_eq!(file.declared, None);
-    assert_eq!(file.outside, [fcvt_at(4)]);
+    assert_eq!(
+        file.read,
+        Read::Set {
+            outside: vec![fcvt_at(4)]
+        }
+    );
 }
 
 #[test]
@@ -152,7 +159,7 @@ fn a_declared_file_is_read_by_its_own_set_whatever_the_caller_names() {
         object(&[FCVT, RET], Some("rv32imafc")),
         crate::sets::undeclared(Some("rv32imc")).unwrap(),
     );
-    assert_eq!(file.outside, []);
+    assert_eq!(file.read, Read::Set { outside: vec![] });
 }
 
 #[test]
@@ -166,11 +173,16 @@ fn each_archive_member_is_read_by_its_own_declaration() {
     assert_eq!(
         files
             .iter()
-            .map(|file| (file.member.as_deref(), file.outside.clone()))
+            .map(|file| (file.member.as_deref(), file.read.clone()))
             .collect::<Vec<_>>(),
         [
-            (Some("float.o"), Vec::new()),
-            (Some("plain.o"), vec![fcvt_at(0)]),
+            (Some("float.o"), Read::Set { outside: vec![] }),
+            (
+                Some("plain.o"),
+                Read::Set {
+                    outside: vec![fcvt_at(0)]
+                }
+            ),
         ]
     );
 }
@@ -179,14 +191,16 @@ fn each_archive_member_is_read_by_its_own_declaration() {
 fn an_encoding_no_extension_defines_is_undefined() {
     let file = one(object(&[CUSTOM, RET], Some("rv32imc")), Undeclared::Refused);
     assert_eq!(
-        file.outside,
-        [Outside {
-            function: "f".into(),
-            address: 0,
-            encoding: CUSTOM,
-            length: 4,
-            needs: Needs::Undefined,
-        }]
+        file.read,
+        Read::Set {
+            outside: vec![Outside {
+                function: "f".into(),
+                address: 0,
+                encoding: CUSTOM,
+                length: 4,
+                needs: Needs::Undefined,
+            }]
+        }
     );
 }
 
@@ -216,29 +230,119 @@ fn two_undeclared_inputs_are_each_read_by_their_own_set_in_one_run() {
     .unwrap();
     let outside: Vec<_> = inputs
         .iter()
-        .map(|input| (input.input, input.files[0].outside.clone()))
+        .map(|input| (input.input, input.files[0].read.clone()))
         .collect();
-    assert_eq!(outside, [(0, vec![fcvt_at(4)]), (1, vec![]), (2, vec![])]);
+    assert_eq!(
+        outside,
+        [
+            (
+                0,
+                Read::Set {
+                    outside: vec![fcvt_at(4)]
+                }
+            ),
+            (1, Read::Set { outside: vec![] }),
+            (2, Read::Set { outside: vec![] }),
+        ]
+    );
+}
+
+fn site(member: Option<&str>, address: u64, encoding: u32) -> Site {
+    Site {
+        member: member.map(str::to_owned),
+        function: "f".into(),
+        address,
+        encoding,
+        length: 4,
+    }
 }
 
 #[test]
-fn an_undeclared_input_beside_one_read_as_a_set_is_refused_naming_it() {
-    let error = instruction_sets(
-        &[
-            Executable::reading(
-                object(&[ADDI, RET], None),
-                crate::sets::undeclared(Some("rv32imc")).unwrap(),
-            ),
-            Executable::new(object(&[ADDI, RET], None)),
-        ],
-        &mut Work::new(u64::MAX),
+fn an_undeclared_file_given_no_set_is_counted_by_the_base() {
+    let mut inputs = sets(
+        object(&[ADDI, MUL, FCVT, MUL, CUSTOM, RET], None),
+        Undeclared::Refused,
     )
-    .unwrap_err();
-    assert_eq!(error.code, ErrorCode::Incompatible);
-    assert!(
-        error
-            .message
-            .starts_with("input 1 declares no architecture"),
-        "{error}"
+    .unwrap();
+    let input = inputs.remove(0);
+    assert_eq!(input.files[0].read, Read::Census);
+    assert_eq!(
+        input.census,
+        Some(Census {
+            smallest: "rv32imf".into(),
+            extensions: vec![
+                Need {
+                    extension: "m".into(),
+                    encodings: 2,
+                    first: vec![site(None, 4, MUL), site(None, 12, MUL)],
+                },
+                Need {
+                    extension: "f".into(),
+                    encodings: 1,
+                    first: vec![site(None, 8, FCVT)],
+                },
+            ],
+            undefined: vec![site(None, 16, CUSTOM)],
+        })
+    );
+}
+
+#[test]
+fn a_need_lists_its_first_sites_alone_and_counts_every_one() {
+    let input = sets(
+        object(&[MUL, MUL, MUL, MUL, RET], None),
+        Undeclared::Refused,
+    )
+    .unwrap()
+    .remove(0);
+    let census = input.census.unwrap();
+    assert_eq!(census.extensions[0].encodings, 4);
+    assert_eq!(
+        census.extensions[0].first,
+        [site(None, 0, MUL), site(None, 4, MUL), site(None, 8, MUL)]
+    );
+}
+
+#[test]
+fn a_census_sums_the_counted_members_and_names_each_site_s_member() {
+    let input = archive(&[
+        ("declared.o", object(&[FCVT, RET], Some("rv32imafc"))),
+        ("one.o", object(&[MUL, RET], None)),
+        ("two.o", object(&[ADDI, FCVT, RET], None)),
+    ]);
+    let input = sets(input, Undeclared::Refused).unwrap().remove(0);
+    assert_eq!(
+        input
+            .files
+            .iter()
+            .map(|file| file.read == Read::Census)
+            .collect::<Vec<_>>(),
+        [false, true, true]
+    );
+    let census = input.census.unwrap();
+    assert_eq!(census.smallest, "rv32imf");
+    assert_eq!(census.extensions[0].first, [site(Some("one.o"), 0, MUL)]);
+    assert_eq!(census.extensions[1].first, [site(Some("two.o"), 4, FCVT)]);
+}
+
+#[test]
+fn an_input_with_no_counted_file_has_no_census() {
+    let declared = sets(object(&[MUL, RET], Some("rv32im")), Undeclared::Refused).unwrap();
+    assert_eq!(declared[0].census, None);
+    let given = sets(
+        object(&[MUL, RET], None),
+        crate::sets::undeclared(Some("rv32im")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(given[0].census, None);
+    // A counted file of the base alone needs nothing.
+    let base = sets(object(&[ADDI, RET], None), Undeclared::Refused).unwrap();
+    assert_eq!(
+        base[0].census,
+        Some(Census {
+            smallest: "rv32i".into(),
+            extensions: vec![],
+            undefined: vec![],
+        })
     );
 }

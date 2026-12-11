@@ -102,7 +102,7 @@ pub fn set_of(
         (FileSet::Undeclared, Undeclared::Refused) => Err(Error::new(
             ErrorCode::Incompatible,
             format!(
-                "{} declares no architecture (`Tag_RISCV_arch`): name the set its input is read by (--isa ROLE=ISA)",
+                "{} declares no architecture (`Tag_RISCV_arch`): name the set its input is read by (--isa ROLE=ISA); `blobray instruction-sets` without it prints the set its code needs",
                 file_name()
             ),
         )),
