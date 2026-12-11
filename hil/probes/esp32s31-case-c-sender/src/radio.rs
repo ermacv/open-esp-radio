@@ -377,7 +377,7 @@ pub(crate) async fn register<'a, 't>(
 
 /// The PHY's tracking pass, when one is due, its temperature read's DAC
 /// told to `dac`.
-pub(crate) async fn track_if_due<'a, 't>(
+pub(crate) fn track_if_due<'a, 't>(
     open: RfOpen<'a, 't>,
     timer: &CooperativeTimer<'_>,
     dac: &FirstDac,
@@ -385,19 +385,17 @@ pub(crate) async fn track_if_due<'a, 't>(
     if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
         return Ok((open, None));
     }
-    track(open, dac)
-        .await
-        .map(|(open, pass)| (open, Some(pass)))
+    track(open, dac).map(|(open, pass)| (open, Some(pass)))
 }
 
 /// The PHY's tracking pass, observed by `observer`: RF's proof, and the
 /// pass as the PHY answered it with the temperature it left in the state.
-pub(crate) async fn track<'a, 't>(
+pub(crate) fn track<'a, 't>(
     open: RfOpen<'a, 't>,
     observer: impl PhyTargetObserver,
 ) -> Result<(RfOpen<'a, 't>, service::TrackingPass), Failure> {
-    let (open, outcome) = apart!(oer_chips_esp32s31_radio_phy::track(open, observer))
-        .map_err(|_| (phase::MAINTAIN, 0))?;
+    let (open, outcome) =
+        oer_chips_esp32s31_radio_phy::track(open, observer).map_err(|_| (phase::MAINTAIN, 0))?;
     let child = |updated: bool| {
         if updated {
             service::Child::Updated
@@ -621,7 +619,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
         crate::pair::power_words(observed, platform)
     };
     let dac = FirstDac::default();
-    let (mut open, _pass) = track_if_due(open, timer, &dac).await?;
+    let (mut open, _pass) = track_if_due(open, timer, &dac)?;
     enable_wifi_rx(&mut open);
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;

@@ -357,13 +357,16 @@ where
 /// serializes the radio, and the tracking graph brackets its RF-sensitive
 /// regions with the grant-protect request. The pass's instant is the
 /// state's last tracking.
-pub async fn track<'a, T, D, O>(
+///
+/// A plain function: every child of the pass is one, and no wait leaves
+/// through the timer; the caller's level is held off for the pass's
+/// length.
+pub fn track<'a, T, D, O>(
     mut open: RfOpen<'a, T, D>,
     mut observer: O,
 ) -> Result<(RfOpen<'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where
-    T: oer_portable_cooperate::CooperativeTimer
-        + oer_portable_settle::SettleCounter
+    T: oer_portable_settle::SettleCounter
         + oer_portable_clock::Clock
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
