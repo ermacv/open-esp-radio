@@ -48,6 +48,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut collected = None;
+    let mut failed = None;
     let status = bridge::run(&arguments, |generated| {
         let report = configuration
             .output
@@ -60,29 +61,77 @@ fn main() -> ExitCode {
         // A link's list is written after its own crate's sidecar, in the
         // same session, or not at all: an earlier list is removed first.
         let taken = taken::Collection::collect(generated);
-        if let Some(output) = &configuration.binary
-            && let Err(error) = taken::remove_link(output)
-        {
-            eprintln!("warning: taken link list: {error}");
-        }
-        match taken::write(taken, generated.crate_hash.clone(), &configuration) {
-            Err(error) => eprintln!("warning: taken report: {error}"),
-            Ok(()) => {
-                if let Some(output) = &configuration.binary
-                    && let Err(error) = taken::write_link(generated, output, &configuration)
-                {
-                    eprintln!("warning: taken link list: {error}");
-                }
+        match facts(&Host, taken, generated, &configuration) {
+            Ok(()) => std::ops::ControlFlow::Continue(()),
+            // The crate is not compiled without its facts: Cargo records it
+            // as stale, and the next build compiles it again.
+            Err(error) => {
+                failed = Some(error.to_string());
+                std::ops::ControlFlow::Break(())
             }
         }
     });
-    if status == ExitCode::SUCCESS
-        && let Some(mut report) = collected
-        && let Err(error) = report.write(&configuration)
-    {
-        eprintln!("warning: large-values report: {error}");
+    let written = match failed {
+        Some(error) => Err(error.into()),
+        None if status == ExitCode::SUCCESS => collected
+            .as_mut()
+            .map_or(Ok(()), |report| report.write(&Host, &configuration)),
+        None => Ok(()),
+    };
+    exit(status, written)
+}
+
+/// The file system the driver writes its facts through.
+trait Files {
+    fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>>;
+    fn write(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>;
+    fn remove(&self, path: &std::path::Path) -> std::io::Result<()>;
+}
+
+/// The host's file system.
+struct Host;
+
+impl Files for Host {
+    fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        std::fs::read(path)
     }
-    status
+    fn write(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::write(path, bytes)
+    }
+    fn remove(&self, path: &std::path::Path) -> std::io::Result<()> {
+        std::fs::remove_file(path)
+    }
+}
+
+/// The crate's taken facts and, for a binary, its link's list, written
+/// through `files`: a link's list after its own crate's sidecar, in the same
+/// session, or not at all, an earlier list removed first.
+fn facts(
+    files: &impl Files,
+    taken: oer_tools_image_taken::Taken,
+    generated: &bridge::Generated<'_>,
+    configuration: &report::Configuration,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(output) = &configuration.binary {
+        taken::remove_link(files, output)?;
+    }
+    taken::write(files, taken, generated.crate_hash.clone(), configuration)?;
+    if let Some(output) = &configuration.binary {
+        taken::write_link(files, generated, output, configuration)?;
+    }
+    Ok(())
+}
+
+/// The driver's exit: the compiler's, unless a fact it was to write was
+/// not, which fails it.
+fn exit(status: ExitCode, written: Result<(), Box<dyn std::error::Error>>) -> ExitCode {
+    match written {
+        Ok(()) => status,
+        Err(error) => {
+            eprintln!("error: compiler facts not written: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn argument(arguments: &[OsString], name: &str) -> Option<String> {
@@ -121,4 +170,53 @@ fn codegen_argument(arguments: &[OsString], name: &str) -> Option<String> {
                 .or_else(|| text.strip_prefix(&format!("-C{name}=")))
                 .map(str::to_owned)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Files, exit, report::Configuration, taken};
+    use std::{path::Path, process::ExitCode};
+
+    /// A file system that holds nothing and refuses every write.
+    struct Refusing;
+
+    impl Files for Refusing {
+        fn read(&self, _: &Path) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+        fn write(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+        fn remove(&self, _: &Path) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    }
+
+    fn configuration() -> Configuration {
+        Configuration {
+            limit: 4096,
+            output: Some("deps/waker-0123.large-values.json".into()),
+            taken: "deps/waker-0123.taken.json".into(),
+            manifest: "Cargo.toml".into(),
+            metadata_hash: "0123".into(),
+            driver_id: "driver".into(),
+            binary: None,
+        }
+    }
+
+    #[test]
+    fn a_crate_whose_facts_are_not_written_fails_the_driver() {
+        let configuration = configuration();
+        let written = taken::write(
+            &Refusing,
+            oer_tools_image_taken::Taken::default(),
+            None,
+            &configuration,
+        );
+        assert!(written.is_err());
+        assert_eq!(exit(ExitCode::SUCCESS, written), ExitCode::FAILURE);
+        // A list that is not there is removed already.
+        assert!(taken::remove_link(&Refusing, Path::new("deps/waker-0123")).is_ok());
+        assert_eq!(exit(ExitCode::SUCCESS, Ok(())), ExitCode::SUCCESS);
+    }
 }

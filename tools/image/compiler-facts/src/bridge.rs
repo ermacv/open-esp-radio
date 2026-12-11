@@ -93,7 +93,12 @@ pub enum Shape {
     CoroutineClosure { upvars: Ty },
 }
 
-pub fn run(arguments: &[String], collect: impl FnMut(&Generated<'_>) + Send) -> ExitCode {
+/// Run the compiler on `arguments`, giving `collect` what it generates
+/// after the analysis; a `Break` from `collect` stops the compile there.
+pub fn run(
+    arguments: &[String],
+    collect: impl FnMut(&Generated<'_>) -> std::ops::ControlFlow<()> + Send,
+) -> ExitCode {
     rustc_driver::catch_with_exit_code(|| {
         rustc_driver::run_compiler(arguments, &mut Reporter(collect));
     })
@@ -101,13 +106,13 @@ pub fn run(arguments: &[String], collect: impl FnMut(&Generated<'_>) + Send) -> 
 
 struct Reporter<F>(F);
 
-impl<F: FnMut(&Generated<'_>)> Callbacks for Reporter<F> {
+impl<F: FnMut(&Generated<'_>) -> std::ops::ControlFlow<()>> Callbacks for Reporter<F> {
     fn after_analysis<'tcx>(
         &mut self,
         _: &rustc_interface::interface::Compiler,
         tcx: TyCtxt<'tcx>,
     ) -> Compilation {
-        rustc_public::rustc_internal::run(tcx, || {
+        let flow = rustc_public::rustc_internal::run(tcx, || {
             // An instance shared between codegen units is visited once, told
             // by its symbol, which names it alone in its crate.
             let mut seen = BTreeSet::new();
@@ -184,10 +189,13 @@ impl<F: FnMut(&Generated<'_>)> Callbacks for Reporter<F> {
                 statics: &statics,
                 source_span: &source_span,
                 classes: &Compiler(tcx),
-            });
+            })
         })
         .expect("the compiler callback owns the public MIR context");
-        Compilation::Continue
+        match flow {
+            std::ops::ControlFlow::Continue(()) => Compilation::Continue,
+            std::ops::ControlFlow::Break(()) => Compilation::Stop,
+        }
     }
 }
 
