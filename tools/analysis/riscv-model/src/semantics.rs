@@ -440,7 +440,7 @@ impl CallAbi {
 }
 /// Flat DAG. References must point to earlier records in the same function.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Hash)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Expression {
     EntryRegister {
         register: u8,
