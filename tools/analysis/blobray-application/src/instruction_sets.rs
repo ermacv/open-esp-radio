@@ -1,15 +1,21 @@
 //! The set each input's code is read by, and what of its code lies outside
 //! it: for each file (each archive member), the architecture it declares,
 //! the names it declares that the decoder does not decode, and each
-//! encoding of its functions that the set it is read by does not hold.
+//! encoding of its functions that the set it is read by does not hold. A
+//! file that declares no set and is given none is counted instead: its
+//! code read by the base alone, each encoding of another extension
+//! counted, and the input's census names the smallest set that reads them.
 
 use crate::in_process::Executable;
 use crate::sets::Undeclared;
 use oer_tools_analysis_elf::{Contents, File, Place, SymbolKind};
-use oer_tools_analysis_riscv_decode::{Extensions, FileSet, NotDecoded, Undecoded, decode};
+use oer_tools_analysis_riscv_decode::{
+    Extension, Extensions, FileSet, IsaString, NotDecoded, Undecoded, decode,
+};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::attributes::{Architecture, architecture};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// One input's files.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -17,7 +23,51 @@ pub struct InputSets {
     /// The input's position among those given.
     pub input: u64,
     pub files: Vec<FileSets>,
+    /// The census of its files that declare no set and are given none;
+    /// none where it has no such file.
+    pub census: Option<Census>,
 }
+
+/// What the code of an input's undeclared files needs, read by the base
+/// set alone.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Census {
+    /// The smallest set that reads every counted encoding, as `--isa` and
+    /// a pin's record write it.
+    pub smallest: String,
+    /// Each extension an encoding needs, in the decoder's order.
+    pub extensions: Vec<Need>,
+    /// Each encoding no extension the decoder decodes defines.
+    pub undefined: Vec<Site>,
+}
+
+/// One extension the counted code needs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Need {
+    /// Its name, as an ISA string writes it.
+    pub extension: String,
+    /// The encodings that need it.
+    pub encodings: u64,
+    /// The first of them, at most [`FIRST_SITES`], in the order read.
+    pub first: Vec<Site>,
+}
+
+/// Where one counted encoding lies.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Site {
+    /// The archive member; none for an input that is one file.
+    pub member: Option<String>,
+    pub function: String,
+    /// Its place: the offset in its section in an object, the address in
+    /// an executable.
+    pub address: u64,
+    /// The encoding, of `length` bytes, little-endian.
+    pub encoding: u32,
+    pub length: u8,
+}
+
+/// The sites a need lists.
+pub const FIRST_SITES: usize = 3;
 
 /// One file: an input that is one ELF file, or an archive's member.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -30,8 +80,18 @@ pub struct FileSets {
     /// The names it declares that the decoder does not decode, each as the
     /// file writes it.
     pub not_decoded: Vec<String>,
-    /// Each encoding of its functions outside the set it is read by.
-    pub outside: Vec<Outside>,
+    pub read: Read,
+}
+
+/// How a file's code was read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Read {
+    /// By the set it declares or its input is given: each encoding of its
+    /// functions outside it.
+    Set { outside: Vec<Outside> },
+    /// It declares none and is given none: counted in its input's census.
+    Census,
 }
 
 /// An encoding of a function that the set the file is read by does not
@@ -60,12 +120,13 @@ pub enum Needs {
 }
 
 /// The sets of `inputs`' files, a file that declares none read as its
-/// input says ([`Executable::undeclared`]).
+/// input says ([`Executable::undeclared`]), or counted where its input
+/// gives no set.
 ///
 /// # Errors
 ///
-/// A file does not read, its declaration does not read, or it declares
-/// none and its input refuses it; the work is spent.
+/// A file does not read or its declaration does not read; the work is
+/// spent.
 pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec<InputSets>> {
     let mut sets = Vec::with_capacity(inputs.len());
     for (index, executable) in inputs.iter().enumerate() {
@@ -73,6 +134,7 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
         let file = File::read(executable.bytes())
             .map_err(|error| Error::new(ErrorCode::Integrity, format!("input {input}: {error}")))?;
         let mut files = Vec::new();
+        let mut book = Book::default();
         match file {
             File::Archive(archive) => {
                 for member in archive.members() {
@@ -86,6 +148,7 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
                         &|_, offset| Ok(offset),
                         executable.undeclared(),
                         &name,
+                        &mut book,
                         control,
                     )?);
                 }
@@ -98,6 +161,7 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
                     &|_, offset| Ok(offset),
                     executable.undeclared(),
                     &name,
+                    &mut book,
                     control,
                 )?);
             }
@@ -115,11 +179,18 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
                     &address,
                     executable.undeclared(),
                     &name,
+                    &mut book,
                     control,
                 )?);
             }
         }
-        sets.push(InputSets { input, files });
+        // A census of an input none of whose files was counted is none.
+        let counted = files.iter().any(|file| file.read == Read::Census);
+        sets.push(InputSets {
+            input,
+            files,
+            census: counted.then(|| book.census()),
+        });
     }
     Ok(sets)
 }
@@ -132,6 +203,7 @@ fn file_sets(
     address: &dyn Fn(usize, u64) -> Result<u64>,
     undeclared: &Undeclared,
     file_name: &dyn Fn() -> String,
+    book: &mut Book,
     control: &mut Work,
 ) -> Result<FileSets> {
     let declared = match architecture(file) {
@@ -144,23 +216,27 @@ fn file_sets(
             ));
         }
     };
-    let not_decoded = match FileSet::read(declared) {
-        Ok(FileSet::Declared(declared)) => declared
-            .not_decoded()
-            .map(|name| match name {
-                NotDecoded::Name(name) => name.text().to_owned(),
-                NotDecoded::Written(written) => written.to_owned(),
-            })
-            .collect(),
-        Ok(FileSet::Undeclared) => Vec::new(),
-        Err(error) => {
+    // The set its code is read by, or none for a file counted.
+    let (not_decoded, set) = match (FileSet::read(declared), undeclared) {
+        (Ok(FileSet::Declared(declared)), _) => (
+            declared
+                .not_decoded()
+                .map(|name| match name {
+                    NotDecoded::Name(name) => name.text().to_owned(),
+                    NotDecoded::Written(written) => written.to_owned(),
+                })
+                .collect(),
+            Some(declared.set),
+        ),
+        (Ok(FileSet::Undeclared), Undeclared::ReadAs { set, .. }) => (Vec::new(), Some(*set)),
+        (Ok(FileSet::Undeclared), Undeclared::Refused) => (Vec::new(), None),
+        (Err(error), _) => {
             return Err(Error::new(
                 ErrorCode::Integrity,
                 format!("{}: its architecture: {error:?}", file_name()),
             ));
         }
     };
-    let set = crate::sets::set_of(file, undeclared, file_name)?;
     let mut outside = Vec::new();
     for symbol in file.symbols() {
         let Place::InSection { section, offset } = symbol.place else {
@@ -182,16 +258,34 @@ fn file_sets(
         };
         sweep(
             code,
-            set,
+            set.unwrap_or(Extensions::EMPTY),
             &mut |at, encoding, length, needs, c| {
                 c.checkpoint(1)?;
-                outside.push(Outside {
-                    function: symbol.name.to_owned(),
-                    address: address(section, offset.wrapping_add(at as u64))?,
-                    encoding,
-                    length,
-                    needs,
-                });
+                let address = address(section, offset.wrapping_add(at as u64))?;
+                match set {
+                    Some(_) => outside.push(Outside {
+                        function: symbol.name.to_owned(),
+                        address,
+                        encoding,
+                        length,
+                        needs: match needs {
+                            Found::Needs(needs) => Needs::Extensions {
+                                names: names(needs),
+                            },
+                            Found::Undefined => Needs::Undefined,
+                        },
+                    }),
+                    None => book.count(
+                        needs,
+                        Site {
+                            member: member.clone(),
+                            function: symbol.name.to_owned(),
+                            address,
+                            encoding,
+                            length,
+                        },
+                    ),
+                }
                 Ok(())
             },
             control,
@@ -201,31 +295,84 @@ fn file_sets(
         member,
         declared: declared.map(str::to_owned),
         not_decoded,
-        outside,
+        read: match set {
+            Some(_) => Read::Set { outside },
+            None => Read::Census,
+        },
     })
+}
+
+/// What an encoding outside the set it is read by needs.
+#[derive(Clone, Copy, Debug)]
+enum Found {
+    /// Extensions the decoder decodes.
+    Needs(Extensions),
+    /// No extension the decoder decodes defines it.
+    Undefined,
+}
+
+/// The census of an input being counted.
+#[derive(Default)]
+struct Book {
+    /// Each extension needed: its encodings and their first sites.
+    needs: BTreeMap<Extension, (u64, Vec<Site>)>,
+    undefined: Vec<Site>,
+}
+
+impl Book {
+    fn count(&mut self, found: Found, site: Site) {
+        match found {
+            Found::Needs(needs) => {
+                for extension in needs.members() {
+                    let (encodings, first) = self.needs.entry(extension).or_default();
+                    *encodings = encodings.saturating_add(1);
+                    if first.len() < FIRST_SITES {
+                        first.push(site.clone());
+                    }
+                }
+            }
+            Found::Undefined => self.undefined.push(site),
+        }
+    }
+
+    fn census(self) -> Census {
+        let smallest = self.needs.keys().fold(Extensions::EMPTY, |set, extension| {
+            set.union(extension.set())
+        });
+        Census {
+            smallest: IsaString(smallest).to_string(),
+            extensions: self
+                .needs
+                .into_iter()
+                .map(|(extension, (encodings, first))| Need {
+                    extension: names(extension.set()).concat(),
+                    encodings,
+                    first,
+                })
+                .collect(),
+            undefined: self.undefined,
+        }
+    }
 }
 
 /// What a sweep gives each encoding outside the set: its offset, the
 /// encoding, its length in bytes and what it needs.
-type Found<'f> = dyn FnMut(usize, u32, u8, Needs, &mut Work) -> Result<()> + 'f;
+type Sink<'f> = dyn FnMut(usize, u32, u8, Found, &mut Work) -> Result<()> + 'f;
 
 /// Decode `code` from its start, one instruction after another, within
 /// `set`, and give `found` each encoding outside it: its offset, the
 /// encoding, its length in bytes and what it needs. An encoding whose
 /// length the code does not hold ends the sweep.
-fn sweep(code: &[u8], set: Extensions, found: &mut Found<'_>, control: &mut Work) -> Result<()> {
+fn sweep(code: &[u8], set: Extensions, found: &mut Sink<'_>, control: &mut Work) -> Result<()> {
     let mut at = 0;
     while let Some(bytes) = code.get(at..).filter(|bytes| !bytes.is_empty()) {
         control.checkpoint(1)?;
         let (length, needs) = match decode(bytes, set) {
             Ok(decoded) => (decoded.length().bytes(), None),
-            Err(Undecoded::NotSelected { length, needs }) => (
-                length.bytes(),
-                Some(Needs::Extensions {
-                    names: names(needs),
-                }),
-            ),
-            Err(Undecoded::Outside { length }) => (length.bytes(), Some(Needs::Undefined)),
+            Err(Undecoded::NotSelected { length, needs }) => {
+                (length.bytes(), Some(Found::Needs(needs)))
+            }
+            Err(Undecoded::Outside { length }) => (length.bytes(), Some(Found::Undefined)),
             // A table jump is named by a set that holds Zcmt: in the set,
             // and not decoded, which its declaration reports.
             Err(Undecoded::TableJump(_)) => (2, None),
@@ -235,7 +382,7 @@ fn sweep(code: &[u8], set: Extensions, found: &mut Found<'_>, control: &mut Work
                     at,
                     word(bytes, width),
                     width as u8,
-                    Needs::Undefined,
+                    Found::Undefined,
                     control,
                 )?;
                 return Ok(());

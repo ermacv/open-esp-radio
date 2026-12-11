@@ -71,30 +71,58 @@ fn an_undeclared_file_is_read_as_the_isa_given_and_its_float_named() {
                 "member": null,
                 "declared": null,
                 "not_decoded": [],
-                "outside": [{
+                "read": {"kind": "set", "outside": [{
                     "function": "f",
                     "address": 4,
                     "encoding": 0xd005_7553u32,
                     "length": 4,
                     "needs": {"kind": "extensions", "names": ["f"]},
-                }],
+                }]},
             }],
+            "census": null,
         }])
     );
     assert_eq!(document["inputs"][0]["role"], "phy");
 }
 
 #[test]
-fn an_undeclared_file_without_isa_is_refused_naming_the_option() {
+fn an_undeclared_file_without_isa_is_counted() {
     let bytes = undeclared_float();
     let output = blobray(
         &["instruction-sets", "--input", "phy=phy.o"],
         &[("phy.o", &bytes)],
     );
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "phy: undeclared, counted\n\
+         phy: census, the smallest set: --isa phy=rv32if\n  \
+         f: 1 encodings; first: phy::f 0x00000004 0xd0057553\n"
+    );
+}
+
+#[test]
+fn an_analysis_of_an_undeclared_file_without_isa_names_the_census() {
+    let bytes = undeclared_float();
+    let output = blobray(
+        &[
+            "function-records",
+            "--input",
+            "phy=phy.o",
+            "--function",
+            "f",
+        ],
+        &[("phy.o", &bytes)],
+    );
     assert!(!output.success());
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.contains("declares no architecture"), "{error}");
-    assert!(error.contains("--isa"), "{error}");
+    assert!(error.contains("--isa ROLE=ISA"), "{error}");
+    assert!(error.contains("`blobray instruction-sets`"), "{error}");
 }
 
 #[test]
@@ -103,13 +131,15 @@ fn a_declared_file_prints_its_declaration_and_names_the_decoder_does_not_decode(
         member: Some("m.o".into()),
         declared: Some("rv32imc_zcmt1p0".into()),
         not_decoded: vec!["zcmt".into()],
-        outside: vec![app::instruction_sets::Outside {
-            function: "g".into(),
-            address: 0x40,
-            encoding: 0x000b,
-            length: 2,
-            needs: app::instruction_sets::Needs::Undefined,
-        }],
+        read: app::instruction_sets::Read::Set {
+            outside: vec![app::instruction_sets::Outside {
+                function: "g".into(),
+                address: 0x40,
+                encoding: 0x000b,
+                length: 2,
+                needs: app::instruction_sets::Needs::Undefined,
+            }],
+        },
     };
     assert_eq!(
         instruction_sets_human(

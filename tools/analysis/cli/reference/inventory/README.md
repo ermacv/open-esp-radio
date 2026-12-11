@@ -56,9 +56,9 @@ Every operation that decodes code reads each file by its own set: an ELF
 file, and each archive member apart, by the architecture it declares
 (`Tag_RISCV_arch`). A file of an input that declares none is read as that
 input's `--isa ROLE=ISA` names (`--isa phy=rv32imc`), one per input, so
-inputs of different sets share a run; without it the run is refused, naming
-the file. An `--isa` whose role no input has, or that names a role twice,
-is refused. An encoding outside a file's set is no instruction of it. A
+inputs of different sets share a run; without it an analysis is refused,
+naming the file and the census below. An `--isa` whose role no input has,
+or that names a role twice, is refused. No value means "any set". An encoding outside a file's set is no instruction of it. A
 project command passes each pinned artifact's record's set to that
 artifact's input.
 
@@ -67,10 +67,21 @@ blobray instruction-sets --input lib=/path/to/lib.a --isa lib=rv32imc
 ```
 
 `instruction-sets` prints, for each file, the architecture it declares, or
-`undeclared, read as` its input's `--isa` string; the declared names the decoder
-does not decode; and each encoding of its functions outside its set, with
-its place (the offset in its section in an object, the address in an
-executable), its function, the encoding and the extensions it needs, or
-`undefined` where no extension the decoder decodes defines it. The JSON
-document (`{"analysis_resources":{...},"inputs":[...],"sets":[...]}`) gives
-the same per file, with `declared` null for a file that declares none.
+`undeclared, read as` its input's `--isa` string; the declared names the
+decoder does not decode; and each encoding of its functions outside its
+set, with its place (the offset in its section in an object, the address in
+an executable), its function, the encoding and the extensions it needs, or
+`undefined` where no extension the decoder decodes defines it.
+
+A file that declares no set and is given none is not refused here: it is
+`undeclared, counted`. Its code is read by the base alone, and each encoding
+the decoder knows of another extension is counted for the extensions it
+needs. The input's census prints the smallest set that reads every counted
+encoding, as `--isa` and a pin's record take it; each extension with its
+number of encodings and its first sites (member, function, place,
+encoding); and each undefined encoding apart. The census draws no
+conclusion: an extension a few encodings need, in a function where data may
+lie, is the reader's to judge by its count. The JSON document
+(`{"analysis_resources":{...},"inputs":[...],"sets":[...]}`) gives the same:
+`declared` null for a file that declares none, `read` either the set's
+encodings outside it or `census`, and each input's `census` or null.

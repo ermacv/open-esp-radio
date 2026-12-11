@@ -2,7 +2,8 @@
 //! `oer_portable_riscv_isa` reads, turned into what this crate decodes.
 
 use crate::Extension;
-use oer_portable_bounded::Set;
+use core::fmt;
+use oer_portable_bounded::{Member, Set};
 use oer_portable_riscv_isa::{BaseIsa, Isa, IsaError, Name, Xlen};
 
 use crate::Extensions;
@@ -129,6 +130,34 @@ fn set(held: Set<Name>) -> Extensions {
         })
 }
 
+/// The ISA string of the RV32I base with the extensions of a set, as a
+/// file declares one and `--isa` takes it: the names in the reader's
+/// order, single letters first, with no versions. [`FileSet::read`] reads
+/// it back to a set that holds this one (and what its names imply).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IsaString(pub Extensions);
+
+impl fmt::Display for IsaString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("rv32i")?;
+        for name in <Name as Member>::ALL.iter().copied() {
+            let extension = match decoding(name) {
+                Decoding::Member(extension) | Decoding::Named(extension) => extension,
+                Decoding::Parts | Decoding::Not => continue,
+            };
+            if !self.0.contains(extension) {
+                continue;
+            }
+            let text = name.text();
+            if text.len() > 1 {
+                f.write_str("_")?;
+            }
+            f.write_str(text)?;
+        }
+        Ok(())
+    }
+}
+
 /// Why a declared architecture gives no set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeclaredError {
@@ -167,6 +196,44 @@ mod tests {
         match FileSet::read(Some(string)).unwrap() {
             FileSet::Declared(declared) => declared,
             FileSet::Undeclared => panic!("{string} is declared"),
+        }
+    }
+
+    #[test]
+    fn a_set_is_written_as_the_string_that_reads_it_back() {
+        let set = |extensions: &[Extension]| {
+            extensions
+                .iter()
+                .fold(Extensions::EMPTY, |set, extension| set.union(extension.set()))
+        };
+        assert_eq!(IsaString(Extensions::EMPTY).to_string(), "rv32i");
+        assert_eq!(
+            IsaString(set(&[Extension::M, Extension::C])).to_string(),
+            "rv32imc"
+        );
+        assert_eq!(
+            IsaString(set(&[Extension::C, Extension::F, Extension::M])).to_string(),
+            "rv32imfc"
+        );
+        assert_eq!(
+            IsaString(set(&[Extension::Zbb, Extension::C, Extension::Zicsr, Extension::Zcmt]))
+                .to_string(),
+            "rv32ic_zicsr_zcmt_zbb"
+        );
+        // Every set reads back to one that holds it.
+        for bits in 0..1u32 << Extension::ALL.len() {
+            let written = Extension::ALL
+                .iter()
+                .enumerate()
+                .filter(|(place, _)| bits & 1 << place != 0)
+                .fold(Extensions::EMPTY, |set, (_, extension)| set.union(extension.set()));
+            let string = IsaString(written).to_string();
+            match FileSet::read(Some(&string)) {
+                Ok(FileSet::Declared(declared)) => {
+                    assert!(declared.set.includes(written), "{string}");
+                }
+                other => panic!("{string}: {other:?}"),
+            }
         }
     }
 
