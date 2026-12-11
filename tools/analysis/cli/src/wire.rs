@@ -24,7 +24,7 @@ pub struct RegisterAccessInput {
 }
 
 /// Every register access of the analyzed inputs; see `REGISTER_ACCESSES_SCHEMA`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegisterAccessDocument {
     pub schema: u32,
@@ -113,7 +113,7 @@ pub struct FieldAccessesDocument {
 
 /// The complete analysis of every function the request names, in input,
 /// object and symbol order.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FunctionRecordsDocument {
     pub schema: u32,
@@ -133,7 +133,7 @@ pub struct FunctionRecordsDocument {
 }
 
 /// One function a `function-records` request names.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum NamedFunction {
     /// Its records: every fact, expression and value the analysis derived.
@@ -234,7 +234,7 @@ pub struct CallArgumentsDocument {
 pub const PARAMETER_ORIGINS_SCHEMA: u32 = 4;
 
 /// Every origin of one parameter of one function.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParameterOriginsDocument {
     pub schema: u32,

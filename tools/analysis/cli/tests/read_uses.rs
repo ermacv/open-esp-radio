@@ -204,6 +204,25 @@ const FIXTURES: &[(&str, &[u8])] = &[
     ),
 ];
 
+/// The JSON a record is written as, without the fixture's symbol identities
+/// (its object's hash and its table index): they are the assembler's, not
+/// what a record says.
+fn written(record: &RegisterAccess) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.remove("symbol");
+                fields.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(record).expect("a record is written");
+    strip(&mut value);
+    value
+}
+
 /// The committed object assembled from `source`.
 fn fixture(source: &str) -> Vec<u8> {
     FIXTURES
@@ -215,6 +234,7 @@ fn fixture(source: &str) -> Vec<u8> {
 
 #[test]
 fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
+    let mut branch_read = None;
     let mut by_name: BTreeMap<Vec<u8>, Vec<(u64, ReadUses)>> = BTreeMap::new();
     let mut functions = BTreeMap::new();
     let mut observations = Vec::new();
@@ -255,12 +275,9 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
                 {
                     let reads = reads.as_ref().expect("every load has reads");
                     partition(reads, *width);
-                    let wire = serde_json::to_value(observation).expect("serialize reads");
-                    assert_eq!(
-                        serde_json::from_value::<RegisterAccess>(wire)
-                            .expect("read uses roundtrip"),
-                        *observation
-                    );
+                    if function.name.as_deref() == Some(b"branch_read") {
+                        branch_read = Some(written(observation));
+                    }
                     by_name
                         .entry(function.name.clone().expect("named fixture"))
                         .or_default()
@@ -275,6 +292,23 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
     .expect("register-accesses");
     stored_property::assert_preserved_stores(&observations, &[]);
     assert_eq!(summary.blocked_functions, 0);
+    assert_eq!(
+        branch_read.expect("branch_read's load"),
+        serde_json::json!({
+            "kind": "observation", "record": 36, "address": 0x2010_7000_u32,
+            "alternative": null, "mask": null,
+            "function": { "input": 0, "name": "branch_read" },
+            "fact": {
+                "kind": "memory-access", "access": "load", "width": 4, "offset": 4,
+                "address": { "kind": "constant", "value": 0x2010_7000_u32 },
+                "relocation": null, "value": null,
+            },
+            "reads": {
+                "uses": [{ "bits": u32::MAX, "precision": "exact", "sink": { "kind": "branch", "site": 8 } }],
+                "unknown": [], "preserved": 0, "unused": 0,
+            },
+        })
+    );
     let read = |name: &str| &by_name.get(name.as_bytes()).expect("fixture load")[0].1;
     assert_eq!(read("unused_read").unused, u32::MAX);
     assert_eq!(
@@ -2069,6 +2103,7 @@ source = "synthetic"
     );
     let records = run(&names, Some(CallAbi::RiscvInteger));
     let mut results: BTreeMap<Vec<u8>, Vec<(u64, u8, ReadUses)>> = BTreeMap::new();
+    let mut shifted_result = None;
     for record in &records {
         if let RegisterAccess::CallResult {
             function,
@@ -2102,17 +2137,44 @@ source = "synthetic"
                     ]
                 );
             }
-            let wire = serde_json::to_value(record).expect("serialize call result");
-            assert_eq!(
-                serde_json::from_value::<RegisterAccess>(wire).expect("decode call result"),
-                *record
-            );
+            if function.name.as_deref() == Some(b"shifted_result") {
+                shifted_result = Some(written(record));
+            }
             results
                 .entry(function.name.clone().expect("fixture function"))
                 .or_default()
                 .push((*site, *register, reads.clone()));
         }
     }
+    let callee =
+        |name: &str| serde_json::json!({ "address": null, "function": null, "name": name });
+    let argument = |index: u8| serde_json::json!({ "kind": "entry-argument", "index": index });
+    let constant = |value: u32| serde_json::json!({ "kind": "constant", "value": value });
+    assert_eq!(
+        shifted_result.expect("shifted_result's call result"),
+        serde_json::json!({
+            "kind": "call-result", "site": 24, "register": 10,
+            "function": { "input": 0, "name": "shifted_result" },
+            "callee": callee("read_word"),
+            "arguments": [
+                constant(7), constant(1), constant(3),
+                argument(3), argument(4), argument(5), argument(6), argument(7),
+            ],
+            "reads": {
+                "uses": [{
+                    "bits": 0x0fff_ffff, "precision": "exact",
+                    "sink": {
+                        "kind": "call-argument", "site": 36, "register": 13, "shift": 4,
+                        "callee": {
+                            "address": null, "name": "write_word",
+                            "function": { "input": 0, "name": "write_word" },
+                        },
+                    },
+                }],
+                "unknown": [], "preserved": 0, "unused": 0xf000_0000_u32,
+            },
+        })
+    );
     let read = |name: &str| &results.get(name.as_bytes()).expect("selected result")[0].2;
     assert!(
         read("branch_result")

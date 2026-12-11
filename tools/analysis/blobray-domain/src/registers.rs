@@ -381,7 +381,7 @@ pub enum UnknownCause {
 
 /// One outcome of analyzing every function of captured libraries for the
 /// memory addresses they access, in input, object and symbol order.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum RegisterAccess {
     /// One selected call's result word, tracked by the same flow as loads.

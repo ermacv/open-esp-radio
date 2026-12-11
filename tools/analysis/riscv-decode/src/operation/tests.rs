@@ -164,19 +164,10 @@ fn every_operation_gives_the_isa_s_result_at_its_edges() {
 }
 
 #[test]
-fn every_operation_has_its_record_name_and_is_read_back_by_it() {
-    use serde::Deserialize;
-    use serde::de::{IntoDeserializer, value::Error};
-    // Every operation once: `place` names each, so `ALL` misses none.
-    let mut places: Vec<usize> = super::ALL.iter().map(|&op| place(op)).collect();
-    places.sort_unstable();
-    assert_eq!(places, (0..EVERY).collect::<Vec<_>>());
-    for op in super::ALL {
-        let read = IntegerOp::deserialize(op.name().into_deserializer());
-        assert_eq!(read, Ok::<_, Error>(op), "{}", op.name());
-    }
-    let unknown =
-        IntegerOp::deserialize(IntoDeserializer::<Error>::into_deserializer("shift-add4"));
-    assert!(unknown.is_err());
+fn every_operation_has_a_record_name_of_its_own() {
+    // `ROWS` holds every operation (the test above): as many names as
+    // operations means no two share one.
+    let names: std::collections::BTreeSet<&str> = ROWS.iter().map(|&(op, ..)| op.name()).collect();
+    assert_eq!(names.len(), EVERY, "two operations share a name");
     assert_eq!(ShiftAdd(ShiftAddScale::Two).name(), "shift-add2");
 }

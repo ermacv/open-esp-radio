@@ -81,12 +81,14 @@ fn all_contract_conflicts_are_retained_before_the_cli_reports_failure() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let document: crate::wire::RegisterAccessDocument =
-        serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(document.summary.functions, 3);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["summary"]["functions"], 3);
     assert_eq!(
-        document.summary.signature_conflicts,
-        summary.signature_conflicts
+        document["summary"]["signature_conflicts"],
+        serde_json::to_value(&summary.signature_conflicts).unwrap()
     );
-    assert_eq!(document.records, observations);
+    assert_eq!(
+        document["records"],
+        serde_json::to_value(&observations).unwrap()
+    );
 }

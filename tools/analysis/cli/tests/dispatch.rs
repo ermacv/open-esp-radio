@@ -183,28 +183,7 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
             .find(|record| record["kind"] == "dispatch")
             .unwrap();
         assert_eq!(dispatch["displacement"], displacement);
-        let mut old = dispatch.clone();
-        old.as_object_mut().unwrap().remove("displacement");
-        assert!(
-            serde_json::from_value::<oer_tools_analysis_riscv_model::FunctionRecord>(old).is_err()
-        );
-        let mut ambiguous = json.clone();
-        let extra = if alternative { "entries" } else { "targets" };
-        ambiguous["jump_tables"][0][extra] = serde_json::json!([0x40, 0x50, 0x58]);
-        assert!(
-            serde_json::from_value::<NamedFunction>(ambiguous).is_err(),
-            "JSON must not mix table entries with a target set"
-        );
-        let mut legacy = json.clone();
-        legacy["jump_tables"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("kind");
-        assert!(serde_json::from_value::<NamedFunction>(legacy).is_err());
         if alternative {
-            let mut mixed_case = json.clone();
-            mixed_case["jump_tables"][0]["first_case"] = serde_json::json!(0);
-            assert!(serde_json::from_value::<NamedFunction>(mixed_case).is_err());
             assert_eq!(text, "jump targets +2c: +40, +50, +58");
             assert_eq!(
                 json["jump_tables"][0],
@@ -221,15 +200,6 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
                 })
             );
         }
-        let decoded: NamedFunction = serde_json::from_value(json).expect("decode function outcome");
-        let NamedFunction::Analyzed {
-            jump_tables: decoded,
-            ..
-        } = decoded
-        else {
-            panic!("analyzed roundtrip")
-        };
-        assert_eq!(&decoded, jump_tables);
     }
 }
 

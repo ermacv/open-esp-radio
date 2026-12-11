@@ -7,7 +7,7 @@
 //! Multiplication and Division" (the division-by-zero and overflow results
 //! of its table), and "B Extension for Bit Manipulation" (Zba, Zbb, Zbs).
 use oer_portable_bounded::bits::{U8, U16, U32};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 
 /// The shift of the left operand of a Zba shift-and-add, `shNadd`:
 /// `(left << N) + right`.
@@ -163,51 +163,6 @@ impl IntegerOp {
     }
 }
 
-/// Every operation, each once, for reading a name back.
-pub(crate) const ALL: [IntegerOp; 41] = [
-    IntegerOp::Add,
-    IntegerOp::Sub,
-    IntegerOp::And,
-    IntegerOp::Or,
-    IntegerOp::Xor,
-    IntegerOp::Shl,
-    IntegerOp::Shr,
-    IntegerOp::Sar,
-    IntegerOp::Lt,
-    IntegerOp::Ltu,
-    IntegerOp::Mul,
-    IntegerOp::Mulh,
-    IntegerOp::Mulhsu,
-    IntegerOp::Mulhu,
-    IntegerOp::Div,
-    IntegerOp::Divu,
-    IntegerOp::Rem,
-    IntegerOp::Remu,
-    IntegerOp::ShiftAdd(ShiftAddScale::One),
-    IntegerOp::ShiftAdd(ShiftAddScale::Two),
-    IntegerOp::ShiftAdd(ShiftAddScale::Three),
-    IntegerOp::AndNot,
-    IntegerOp::OrNot,
-    IntegerOp::XorNot,
-    IntegerOp::Min,
-    IntegerOp::Minu,
-    IntegerOp::Max,
-    IntegerOp::Maxu,
-    IntegerOp::RotateLeft,
-    IntegerOp::RotateRight,
-    IntegerOp::CountLeadingZeros,
-    IntegerOp::CountTrailingZeros,
-    IntegerOp::PopCount,
-    IntegerOp::SignExtendByte,
-    IntegerOp::SignExtendHalf,
-    IntegerOp::OrCombineBytes,
-    IntegerOp::ByteReverse,
-    IntegerOp::BitSet,
-    IntegerOp::BitClear,
-    IntegerOp::BitInvert,
-    IntegerOp::BitExtract,
-];
-
 impl IntegerOp {
     /// Its name in a record, as records have written it.
     pub const fn name(self) -> &'static str {
@@ -262,29 +217,6 @@ impl IntegerOp {
 impl Serialize for IntegerOp {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.name())
-    }
-}
-
-impl<'de> Deserialize<'de> for IntegerOp {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_str(Named)
-    }
-}
-
-/// Reads an operation by its record name.
-struct Named;
-
-impl serde::de::Visitor<'_> for Named {
-    type Value = IntegerOp;
-
-    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("an integer operation's name")
-    }
-
-    fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<IntegerOp, E> {
-        ALL.into_iter()
-            .find(|op| op.name() == name)
-            .ok_or_else(|| E::unknown_variant(name, &[]))
     }
 }
 
