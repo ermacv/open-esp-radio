@@ -570,7 +570,7 @@ impl PhyState {
     /// Write the tracking's new gain base, with the temperature it was
     /// recomputed at as the tracking's reference: the vendor's writes of
     /// `phy_param+0x4`, `+0x122` and Wi-Fi's `+0x123` in
-    /// `phy_txpwr_cal_track_new`, before the gain's publication.
+    /// `phy_txpwr_cal_track_new`, here after the gain's publication.
     pub(crate) fn set_tx_power_tracking(&mut self, gain_base: i8) {
         self.common
             .references

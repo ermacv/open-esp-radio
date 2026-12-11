@@ -265,12 +265,17 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
 /// `phy_wifi_track_tx_power_new` → `phy_txpwr_cal_track_new` for Wi-Fi as
 /// one plain function: whether the gain base changed and was published.
 ///
-/// The decision is `tracking::power`'s. On a change the tracking's
-/// temperature and gain base are written into the state, at the vendor's
-/// point (after its BBPLL calibration is on, before the publication), then
-/// the levels, each taken down once on every way out:
-/// the BBPLL calibration ⊃ the grant protect ⊃ the forced TX/RX ⊃ the 32
-/// gain records of Wi-Fi's bank from the table memory's base.
+/// The decision is `tracking::power`'s. On a change the levels, each
+/// taken down once on every way out: the BBPLL calibration ⊃ the grant
+/// protect ⊃ the forced TX/RX ⊃ the 32 gain records of Wi-Fi's bank from
+/// the table memory's base. After the take-downs the tracking's temperature
+/// and gain base are written into the state. The vendor writes them
+/// before the publication, which cannot fail there; ours can (the grant's
+/// request), and a state written first would then hold a base the
+/// hardware does not have, which no later pass mends until the
+/// temperature moves again. The records do not depend on the order: the
+/// generator takes the base as its argument and reads Wi-Fi's TX results
+/// alone.
 ///
 /// SOURCE: libphy `phy_txpwr_cal_track_new` (`phy_bbpll_cal(1)`, the
 /// state's writes, `phy_wifi_set_tx_gain_new`, `phy_bbpll_cal(0)` as its
@@ -286,7 +291,11 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
 ///
 /// The grant's request, or a generated record whose seed row neither
 /// pinned profile selects (`UnexpectedBinding`, as before), after the
-/// take-downs of the levels it had opened.
+/// take-downs of the levels it had opened; the state keeps the base and
+/// the reference it had. A failure in the middle of the publication
+/// leaves Wi-Fi's bank half-written: the pass ends with it and its caller
+/// (`owner::track`) is left no PHY, so the bank is written whole again
+/// only by a new registration.
 pub(crate) fn tx_power<D, K, R, G>(
     counter: &K,
     registers: &mut R,
@@ -310,7 +319,6 @@ where
     if !decision.update_required {
         return Ok(false);
     }
-    state.set_tx_power_tracking(decision.gain_base);
     within(
         BbpllCalibration { registers },
         |calibration: &mut BbpllCalibration<'_, R>| {
@@ -334,6 +342,7 @@ where
             )
         },
     )?;
+    state.set_tx_power_tracking(decision.gain_base);
     Ok(true)
 }
 

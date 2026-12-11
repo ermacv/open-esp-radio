@@ -1356,7 +1356,8 @@ fn an_unchanged_gain_base_touches_no_hardware() {
 /// A refused grant ends the TX power with its error after the take-downs:
 /// the grant's own, which releases all the same (a level's stop writes
 /// known values, `scope::within`), then the BBPLL calibration's, on and
-/// then off; the force and the gain are never reached.
+/// then off; the force and the gain are never reached, and the state
+/// keeps the gain base and the reference it had.
 #[test]
 fn a_refused_grant_takes_down_the_bbpll_calibration() {
     use oer_chips_esp32s31_hal::{
@@ -1393,4 +1394,15 @@ fn a_refused_grant_takes_down_the_bbpll_calibration() {
     let [(false, _)] = ours.edges[..] else {
         panic!("the grant's take-down alone: {:?}", ours.edges)
     };
+    let mut before = PhyState::new(PhyConfig::production());
+    power_due(&mut before);
+    assert_eq!(
+        ours.state.tx_power_tracking_parameters(),
+        before.tx_power_tracking_parameters()
+    );
+    assert_ne!(
+        power_gain_base(&ours.state),
+        ours.state.tx_power_tracking_parameters().wifi_gain_base,
+        "the decision still asks for the change"
+    );
 }
