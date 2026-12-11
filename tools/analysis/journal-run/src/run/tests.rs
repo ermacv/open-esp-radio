@@ -274,3 +274,75 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
         .collect();
     assert_eq!(marks, expected);
 }
+
+#[test]
+fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
+    use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
+
+    const DATA: u32 = 0x3000_0200;
+    const SECOND: u32 = CODE + 0x40;
+    const OUT: Region = Region::new("out", 0x6100_0000, 0x10);
+    // `sw a1, offset(a2)`.
+    let store_at_a2 = |offset: u32| (offset << 7) | (11 << 20) | (12 << 15) | (0b010 << 12) | 0x23;
+    // `lw a1, 0(a0)`.
+    let load_a1 = (10 << 15) | (0b010 << 12) | (11 << 7) | 0x03;
+    const RET: u32 = 0x0000_8067;
+    // The first keeps `a1` in RAM and tells the block; the second reads
+    // it back from RAM and tells the block again.
+    let first = [store_at_a0(Reg::A1, 0), store_at_a2(0), RET];
+    let mut code: Vec<u32> = first.to_vec();
+    code.resize(0x10, 0);
+    code.extend([load_a1, store_at_a2(4), RET]);
+    let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let memory = Memory::new(vec![
+        Segment::new(CODE, Contents::Code(bytes)),
+        Segment::stack(0x3000_0000, 0x100),
+        Segment::new(DATA, Contents::Data(vec![0; 4])),
+    ])
+    .unwrap();
+    let image = Image::of(memory, 0x3000_0100);
+    let mut log = JournalLog::marked(AsWritten);
+    log.block(OUT, 0);
+    let a2 = (Reg::constant::<12>(), 0x6100_0000);
+    let (ran, second) = run_after(
+        &image,
+        (CODE, &[(Reg::A0, DATA), (Reg::A1, 0x1234), a2]),
+        (SECOND, &[(Reg::A0, DATA), a2]),
+        NOTHING,
+        &log,
+    );
+    assert!(
+        matches!(ran.ended, Ended::Returned { .. }),
+        "{:?}",
+        ran.ended
+    );
+    let second = second.expect("the first returned");
+    assert!(
+        matches!(second.run.ended, Ended::Returned { .. }),
+        "{:?}",
+        second.run.ended
+    );
+    // The second read what the first left in RAM.
+    assert_eq!(log.word(OUT, 4), Some(0x1234));
+    // The first made one entry; the second's begin after it.
+    assert_eq!(second.begins, 1);
+    assert_eq!(log.entries().len(), 2);
+    // The image's own memory is as it was: each chain starts from it.
+    assert_eq!(image.memory.read(DATA, 4), Some(vec![0; 4]));
+
+    // A first entry that stops runs no second.
+    let stopped = JournalLog::marked(AsWritten);
+    let (ran, second) = run_after(
+        &image,
+        (CODE, &[(Reg::A0, 0x7000_0000), (Reg::A1, 1), a2]),
+        (SECOND, &[(Reg::A0, DATA), a2]),
+        NOTHING,
+        &stopped,
+    );
+    assert!(
+        matches!(ran.ended, Ended::Stopped { .. }),
+        "{:?}",
+        ran.ended
+    );
+    assert!(second.is_none());
+}
