@@ -95,7 +95,7 @@ fn blobray(arguments: &[&str]) -> super::Output {
         "--input",
         "fixture=fixture.o",
         "--isa",
-        "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
+        "fixture=rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
     ];
     words.extend(rest);
     super::blobray(&words, &[("fixture.o", &fixture())])

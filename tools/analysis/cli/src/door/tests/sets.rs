@@ -35,7 +35,7 @@ fn an_undeclared_file_is_read_as_the_isa_given_and_its_float_named() {
             "--input",
             "phy=phy.o",
             "--isa",
-            "rv32imc",
+            "phy=rv32imc",
         ],
         &[("phy.o", &bytes)],
     );
@@ -56,7 +56,7 @@ fn an_undeclared_file_is_read_as_the_isa_given_and_its_float_named() {
             "--input",
             "phy=phy.o",
             "--isa",
-            "rv32imc",
+            "phy=rv32imc",
         ],
         &[("phy.o", &bytes)],
     );
@@ -112,7 +112,65 @@ fn a_declared_file_prints_its_declaration_and_names_the_decoder_does_not_decode(
         }],
     };
     assert_eq!(
-        instruction_sets_human("lib", Some("rv32imc"), &file),
+        instruction_sets_human(
+            "lib",
+            &app::sets::undeclared(Some("rv32imc")).unwrap(),
+            &file
+        ),
         "lib[m.o]: declared rv32imc_zcmt1p0\n  not decoded: zcmt\n  outside: 0x00000040 g: 0x000b undefined\n"
     );
+}
+
+#[test]
+fn two_undeclared_inputs_are_read_by_their_own_sets_in_one_run() {
+    let bytes = undeclared_float();
+    let output = blobray(
+        &[
+            "instruction-sets",
+            "--input",
+            "phy=phy.o",
+            "--input",
+            "ble=ble.o",
+            "--isa",
+            "phy=rv32imc",
+            "--isa",
+            "ble=rv32imfc",
+        ],
+        &[("phy.o", &bytes), ("ble.o", &bytes)],
+    );
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "phy: undeclared, read as rv32imc\n  outside: 0x00000004 f: 0xd0057553 needs f\n\
+         ble: undeclared, read as rv32imfc\n"
+    );
+}
+
+#[test]
+fn an_isa_is_refused_for_a_role_no_input_has_or_named_twice() {
+    let bytes = undeclared_float();
+    for (isa, expected) in [
+        (["phy=rv32imc", "pyh=rv32imc"], "no input has the role pyh"),
+        (["phy=rv32imc", "phy=rv32imfc"], "--isa names phy twice"),
+    ] {
+        let output = blobray(
+            &[
+                "instruction-sets",
+                "--input",
+                "phy=phy.o",
+                "--isa",
+                isa[0],
+                "--isa",
+                isa[1],
+            ],
+            &[("phy.o", &bytes)],
+        );
+        assert!(!output.success());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(expected), "{error}");
+    }
 }

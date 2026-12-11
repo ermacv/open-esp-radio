@@ -173,7 +173,7 @@ fn strings_object() -> Vec<u8> {
 /// A library of the call-results fixture, an object of register accesses
 /// and the strings object.
 fn library() -> Executable {
-    Executable::new(support::archive(
+    support::synthetic(support::archive(
         &[
             (
                 b"calls.o",
@@ -192,7 +192,7 @@ fn library() -> Executable {
 /// The same library without the register accesses: what `mmio-diff`
 /// compares the library with.
 fn older_library() -> Executable {
-    Executable::new(support::archive(
+    support::synthetic(support::archive(
         &[
             (
                 b"calls.o",
@@ -206,7 +206,7 @@ fn older_library() -> Executable {
 
 /// A linked image.
 fn image() -> Executable {
-    Executable::new(include_bytes!("fixtures/linked_rom.elf").as_slice())
+    support::synthetic(include_bytes!("fixtures/linked_rom.elf").as_slice())
 }
 
 /// Call summaries over the libraries, whose synthetic members declare no
@@ -215,7 +215,6 @@ fn summaries() -> Assumptions<'static> {
     Assumptions {
         symbolic_stores: true,
         call_summaries: true,
-        undeclared: support::read_as_every(),
         ..Assumptions::default()
     }
 }
@@ -358,7 +357,6 @@ fn a_library_analysis_is_refused_below_its_cost_and_whole_from_it() {
             budget::analyze_library(
                 &libraries,
                 Assumptions {
-                    undeclared: support::read_as_every(),
                     ..Assumptions::default()
                 },
                 limit,

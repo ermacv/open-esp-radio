@@ -107,17 +107,16 @@ fn object(alternative: bool, displacement: i32, between: Option<u32>) -> Vec<u8>
     object.write().expect("fixture ELF")
 }
 
-/// The assumptions of an analysis of the synthetic objects, which declare
-/// no architecture: they are read as declaring every name the decoder
-/// decodes.
-fn synthetic() -> Assumptions<'static> {
-    Assumptions {
-        undeclared: oer_tools_analysis_blobray_application::sets::undeclared(Some(
+/// An input of the synthetic objects, which declare no architecture: they
+/// are read as declaring every name the decoder decodes.
+fn synthetic(bytes: Vec<u8>) -> Executable {
+    Executable::reading(
+        bytes,
+        oer_tools_analysis_blobray_application::sets::undeclared(Some(
             "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
         ))
         .expect("the string declares a set"),
-        ..Assumptions::default()
-    }
+    )
 }
 
 #[test]
@@ -126,8 +125,8 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
     {
         let mut outcomes = Vec::new();
         analyze_library(
-            &[Executable::new(object(alternative, displacement, None))],
-            synthetic(),
+            &[synthetic(object(alternative, displacement, None))],
+            Assumptions::default(),
             &oer_tools_analysis_blobray_application::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |outcome, _| {
@@ -238,8 +237,8 @@ fn blobray_and_both_cli_formats_preserve_the_dispatch_kind() {
 fn dispatches(between: u32) -> (Vec<JumpDispatch>, usize) {
     let mut found = None;
     analyze_library(
-        &[Executable::new(object(false, 0, Some(between)))],
-        synthetic(),
+        &[synthetic(object(false, 0, Some(between)))],
+        Assumptions::default(),
         &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut Work::new(u64::MAX),
         &mut |outcome, _| {

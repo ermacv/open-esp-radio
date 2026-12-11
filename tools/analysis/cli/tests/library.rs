@@ -94,10 +94,7 @@ fn accesses_with(
     let mut records = Vec::new();
     let (summary, _) = register_accesses(
         inputs,
-        Assumptions {
-            undeclared: support::read_as_every(),
-            ..assumptions
-        },
+        Assumptions { ..assumptions },
         ranges,
         &oer_tools_analysis_blobray_application::sets::Riscv,
         &mut control,
@@ -111,7 +108,7 @@ fn accesses_with(
 
 fn library() -> Executable {
     let code = object(&REGISTERS, 36);
-    Executable::new(support::archive(
+    support::synthetic(support::archive(
         &[(b"first.o", &code), (b"second.o", &code)],
         false,
     ))
@@ -253,14 +250,14 @@ fn ranges_select_resolved_addresses_and_bad_ranges_are_rejected() {
 fn unanalyzable_functions_and_foreign_objects_are_reported_not_skipped() {
     let without_size = object(&REGISTERS, 0);
     let inputs = [
-        Executable::new(support::archive(
+        support::synthetic(support::archive(
             &[
                 (b"unsized.o", &without_size),
                 (b"notes.txt", b"not an object"),
             ],
             false,
         )),
-        Executable::new(b"neither an archive nor an ELF".to_vec()),
+        support::synthetic(b"neither an archive nor an ELF".to_vec()),
     ];
     let (summary, records) = accesses(&inputs, &[]).unwrap();
     assert_eq!(summary.functions, 0);
@@ -496,7 +493,7 @@ fn orphan_relocation_object() -> Vec<u8> {
 #[test]
 fn partial_functions_are_counted_once_per_cause() {
     let causes = |name: &[u8], object: Vec<u8>| {
-        let library = Executable::new(support::archive(&[(name, &object)], false));
+        let library = support::synthetic(support::archive(&[(name, &object)], false));
         let (summary, _) = accesses(&[library], &[]).unwrap();
         assert_eq!(summary.partial_functions, 1);
         summary.partial_causes
@@ -527,7 +524,7 @@ fn partial_functions_are_counted_once_per_cause() {
         },
     );
     // Together, each function counts once in the total and once per cause.
-    let library = Executable::new(support::archive(
+    let library = support::synthetic(support::archive(
         &[
             (b"call.o", &calling_object()),
             (b"switch.o", &switch_object(false, 3)),
@@ -591,7 +588,7 @@ fn a_call_takes_the_constants_its_callee_returns() {
     );
     let observed = |call_summaries: bool, name: &str| -> Vec<u32> {
         let (_, records) = accesses_with(
-            &[Executable::new(image.clone())],
+            &[support::synthetic(image.clone())],
             &[ImageRegion {
                 start: 0x2010_0000,
                 length: 0x2000,
@@ -606,7 +603,6 @@ fn a_call_takes_the_constants_its_callee_returns() {
                 call_results: &[],
                 read_only: &[],
                 declarations: &[],
-                undeclared: support::read_as_every(),
             },
         )
         .unwrap();
@@ -705,7 +701,6 @@ fn returned_addresses(inputs: &[Executable], name: &str) -> Vec<u32> {
             call_results: &[],
             read_only: &[],
             declarations: &[],
-            undeclared: support::read_as_every(),
         },
     )
     .unwrap();
@@ -744,7 +739,7 @@ fn an_object_call_takes_its_global_callees_returned_constants() {
             (12, "helper", object::elf::R_RISCV_CALL_PLT.0),
         ],
     );
-    let library = Executable::new(support::archive(
+    let library = support::synthetic(support::archive(
         &[(b"helper.o", &helper), (b"caller.o", &caller)],
         false,
     ));
@@ -773,7 +768,7 @@ fn an_object_call_bypassing_its_upper_does_not_take_the_relocated_callees_result
                 &[("caller", 0, 24)],
                 &[(8, "helper", relocation.0)],
             );
-            let library = Executable::new(support::archive(
+            let library = support::synthetic(support::archive(
                 &[(b"helper.o", &helper), (b"caller.o", &caller)],
                 false,
             ));
@@ -803,7 +798,7 @@ fn a_symbol_defined_with_other_results_answers_nothing() {
         &[("by_jal", 0, 12)],
         &[(0, "helper", object::elf::R_RISCV_JAL.0)],
     );
-    let library = Executable::new(support::archive(
+    let library = support::synthetic(support::archive(
         &[
             (b"helper.o", &helper),
             (b"branching.o", &branching),
@@ -839,7 +834,7 @@ fn a_callee_that_branches_out_returns_nothing() {
         ],
     );
     assert_eq!(
-        returned_addresses(&[Executable::new(image)], "caller"),
+        returned_addresses(&[support::synthetic(image)], "caller"),
         Vec::<u32>::new()
     );
 }
@@ -848,7 +843,7 @@ fn a_callee_that_branches_out_returns_nothing() {
 fn summary_order_preserves_valid_functions_before_a_malformed_archive_suffix() {
     let mut bytes = library().bytes().to_vec();
     bytes.extend_from_slice(b"broken member header");
-    let inputs = [Executable::new(bytes)];
+    let inputs = [support::synthetic(bytes)];
     for call_summaries in [false, true] {
         let (summary, records) = accesses_with(
             &inputs,
@@ -895,7 +890,7 @@ fn independent_inputs_merge_typed_local_exhaustion_without_reanalysis() {
                 | 0x0005_1063, // bne a0,zero,cycle
         );
         code.push(0x0000_8067);
-        Executable::new(object(&code, (code.len() * 4) as u64))
+        support::synthetic(object(&code, (code.len() * 4) as u64))
     };
     let inputs = [executable(false), executable(true)];
     let ranges = [ImageRegion {
@@ -906,7 +901,6 @@ fn independent_inputs_merge_typed_local_exhaustion_without_reanalysis() {
         register_accesses(
             inputs,
             Assumptions {
-                undeclared: support::read_as_every(),
                 ..Assumptions::default()
             },
             &ranges,

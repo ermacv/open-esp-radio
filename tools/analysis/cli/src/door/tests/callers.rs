@@ -110,7 +110,12 @@ fn invoke(command: &str, inputs: &[Vec<u8>], extra: &[&str]) -> super::Output {
         words.extend(["--input", binding.as_str()]);
     }
     // The synthetic objects declare no architecture.
-    words.extend(["--isa", "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"]);
+    let isa: Vec<String> = (0..inputs.len())
+        .map(|i| format!("input{i}=rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"))
+        .collect();
+    for read_as in &isa {
+        words.extend(["--isa", read_as.as_str()]);
+    }
     words.extend(extra);
     let files: Vec<(&str, &[u8])> = names
         .iter()
