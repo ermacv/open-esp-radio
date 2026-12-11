@@ -130,6 +130,9 @@ impl WaitTally for WaitBook {
         poll.longest_micros = poll.longest_micros.max(taken);
         self.running.set(waits);
     }
+    fn dc(&self, event: oer_chips_esp32s31_radio_phy::executor::wait::DcEvent, cycles: u32) {
+        dc_journal::push(event, cycles);
+    }
 }
 
 /// TRIAL (tasks/648, measure branch, not for a PR): the last tracking
@@ -230,6 +233,93 @@ pub(crate) mod pass_segments {
 
     pub(crate) fn last() -> Option<[Segment; PASS_SEGMENTS]> {
         SLOT.passed.get().then(|| SLOT.segments.get())
+    }
+}
+
+/// TRIAL (tasks/648): the DC searches of the last RX gain, two words an
+/// event.
+pub(crate) mod dc_journal {
+    use core::cell::Cell;
+    use oer_chips_esp32s31_radio_phy::executor::wait::DcEvent;
+
+    const WORDS: usize = 6144;
+
+    pub(crate) struct Journal {
+        words: [Cell<u32>; WORDS],
+        length: Cell<usize>,
+        dropped: Cell<u32>,
+    }
+    // SAFETY: trial; only the radio's task touches it.
+    #[expect(unsafe_code, reason = "tasks/648 trial")]
+    unsafe impl Sync for Journal {}
+    static JOURNAL: Journal = Journal {
+        words: [const { Cell::new(0) }; WORDS],
+        length: Cell::new(0),
+        dropped: Cell::new(0),
+    };
+
+    fn clamp(value: i32) -> u32 {
+        u32::from(value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16 as u16)
+    }
+
+    fn write(first: u32, second: u32) {
+        let at = JOURNAL.length.get();
+        match (JOURNAL.words.get(at), JOURNAL.words.get(at.wrapping_add(1))) {
+            (Some(a), Some(b)) => {
+                a.set(first);
+                b.set(second);
+                JOURNAL.length.set(at.wrapping_add(2));
+            }
+            _ => JOURNAL.dropped.set(JOURNAL.dropped.get().saturating_add(1)),
+        }
+    }
+
+    pub(crate) fn push(event: DcEvent, cycles: u32) {
+        match event {
+            DcEvent::Search { bank, index, radio } => {
+                if bank == 0 && index == 0 && !radio {
+                    JOURNAL.length.set(0);
+                    JOURNAL.dropped.set(0);
+                }
+                write(
+                    1 | u32::from(bank) << 8 | u32::from(index) << 16 | u32::from(radio) << 24,
+                    cycles,
+                );
+            }
+            DcEvent::Codes { i, q } => write(2, u32::from(i) | u32::from(q) << 16),
+            DcEvent::Level { high } => write(3 | u32::from(high) << 8, cycles),
+            DcEvent::Attempt { i, q, power, edges } => write(
+                4 | u32::from(edges.min(255)) << 8 | clamp(power) << 16,
+                clamp(i) | clamp(q) << 16,
+            ),
+            DcEvent::End { converged, i, q } => {
+                write(5 | u32::from(converged) << 8, cycles);
+                write(6, u32::from(i) | u32::from(q) << 16);
+            }
+        }
+    }
+
+    pub(crate) fn page(page: u16) -> oer_hil_services_radio_pair::DcPaged {
+        use oer_hil_services_radio_pair::{DC_PAGE_WORDS, DcPaged, Refusal};
+        let length = JOURNAL.length.get();
+        let pages = length.div_ceil(DC_PAGE_WORDS).max(1);
+        let start = usize::from(page).saturating_mul(DC_PAGE_WORDS);
+        if usize::from(page) >= pages {
+            return DcPaged::Refused(Refusal::NoSuchPage);
+        }
+        DcPaged::Page {
+            page,
+            pages: u16::try_from(pages).unwrap_or(u16::MAX),
+            dropped: JOURNAL.dropped.get(),
+            words: JOURNAL
+                .words
+                .get(start..length)
+                .unwrap_or_default()
+                .iter()
+                .take(DC_PAGE_WORDS)
+                .map(Cell::get)
+                .collect(),
+        }
     }
 }
 

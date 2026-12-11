@@ -1167,6 +1167,13 @@ pub(crate) enum Answer {
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
     PassSegmented(service::PassSegmented),
+    DcPaged(service::DcPaged),
+}
+
+impl From<service::DcPaged> for Answer {
+    fn from(answer: service::DcPaged) -> Self {
+        Self::DcPaged(answer)
+    }
 }
 
 impl From<service::PassSegmented> for Answer {
@@ -1315,6 +1322,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
+            Self::DcPaged(answer) => frame.write(answer),
             Self::PassSegmented(answer) => frame.write(answer),
         }
     }
@@ -1868,6 +1876,10 @@ fn refuse(
         ReceiverCommand::PassSegments(_) => {
             answer(identity, service::PassSegmented::Refused(refusal));
         }
+        ReceiverCommand::DcJournal(_) => answer(identity, service::DcPaged::Refused(refusal)),
+        ReceiverCommand::BringUpTracked(_) => {
+            answer(identity, service::BroughtUp::Refused(refusal));
+        }
     }
 }
 
@@ -2205,10 +2217,11 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         fields,
     } = session;
     let hart = own.hart();
-    let bring = loop {
+    let (bring, tracked) = loop {
         let (request, id) = inbox.next().await;
         match request {
-            ReceiverCommand::BringUp(_) => break id,
+            ReceiverCommand::BringUp(_) => break (id, false),
+            ReceiverCommand::BringUpTracked(_) => break (id, true),
             ReceiverCommand::LevelWait(request) => {
                 answer(id, level_wait(timer, cycles, request).await);
             }
@@ -2259,6 +2272,17 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             station,
             held,
         } = brought;
+        let open = open;
+        // TRIAL (tasks/648): condition 3, a forced pass with RF open
+        // before the MAC's preparation and the ring's start.
+        let (open, alone) = if tracked {
+            let dac = crate::radio::FirstDac::default();
+            let (open, _micros, _conversions, pass) =
+                apart!(track_now(open, timer, &dac, service::PassThreshold::Zero))?;
+            (open, Some(pass))
+        } else {
+            (open, None)
+        };
         let mut open = open;
         let reset =
             open.radio()
@@ -2299,6 +2323,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 register_polls,
                 channel_micros,
                 temperature_dac,
+                alone,
             ),
             access,
             clocks_on,
@@ -2314,7 +2339,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         ))
     };
     let (
-        (mut open, register_micros, register_polls, channel_micros, temperature_dac),
+        (mut open, register_micros, register_polls, channel_micros, temperature_dac, alone),
         access,
         clocks_on,
         ring,
@@ -2371,7 +2396,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     let mut sender = None;
     let mut record = PowerRecord::default();
     // The last turn's tracking pass: absent when it ran none.
-    let mut last_pass: Option<service::TrackingPass> = None;
+    let mut last_pass: Option<service::TrackingPass> = alone;
     let mut receiving = Receiving::Up {
         running,
         open,
@@ -2606,6 +2631,12 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         keeper: at,
                     },
                 }));
+            }
+            ReceiverCommand::DcJournal(request) => {
+                answer(id, crate::radio::dc_journal::page(request.page));
+            }
+            ReceiverCommand::BringUpTracked(_) => {
+                answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
             ReceiverCommand::PassSegments(_) => answer(
                 id,
@@ -3018,6 +3049,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::LevelRestart(_)
                     | ReceiverCommand::RestoreFields(_)
                     | ReceiverCommand::LastPass(_)
+                    | ReceiverCommand::DcJournal(_)
+                    | ReceiverCommand::BringUpTracked(_)
                     | ReceiverCommand::PassSegments(_) => {}
                 }
             }

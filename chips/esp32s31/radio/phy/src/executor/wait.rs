@@ -99,6 +99,31 @@ pub trait WaitTally {
     /// before it is no part of it. Only a tally that places a poll's start
     /// (a journal's) does anything here.
     fn poll_began(&self) {}
+    /// Trial (tasks/648, not for a PR): one event of the RX gain's DC
+    /// searches, at `cycles`.
+    fn dc(&self, _event: DcEvent, _cycles: u32) {}
+}
+
+/// Trial (tasks/648, not for a PR): the RX gain's DC searches by their
+/// events.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DcEvent {
+    /// A search begins: the bank (0 shared, 1 Wi-Fi), its gain's index or
+    /// fine code, and whether it is a radio (fine) search.
+    Search { bank: u8, index: u8, radio: bool },
+    /// A round forces these codes.
+    Codes { i: u16, q: u16 },
+    /// A round's level: the minimum search that follows is the high one.
+    Level { high: bool },
+    /// One estimate of a minimum search.
+    Attempt {
+        i: i32,
+        q: i32,
+        power: i32,
+        edges: u16,
+    },
+    /// The search ended with these codes.
+    End { converged: bool, i: u16, q: u16 },
 }
 
 /// A tally that counts nothing.
@@ -146,6 +171,9 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     }
     fn poll_began(&self) {
         (**self).poll_began();
+    }
+    fn dc(&self, event: DcEvent, cycles: u32) {
+        (**self).dc(event, cycles);
     }
 }
 
@@ -200,6 +228,9 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn poll_began(&self) {
         self.tally.poll_began();
+    }
+    fn dc(&self, event: DcEvent, cycles: u32) {
+        self.tally.dc(event, cycles);
     }
 }
 

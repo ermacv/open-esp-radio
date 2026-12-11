@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 15] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -76,6 +76,18 @@ const CASES: [Case; 13] = [
     Case {
         name: "case-c",
         run: case_c,
+    },
+    // TRIAL (tasks/648): R6's turns with the sender up and silent.
+    Case {
+        name: "r6-quiet",
+        run: r6_quiet,
+    },
+    // TRIAL (tasks/648): run alone, the receiver not brought up before it
+    // and the sender never: ten forced passes, each right after its
+    // registration, before the MAC's preparation and the ring's start.
+    Case {
+        name: "r6-alone",
+        run: r6_alone,
     },
     Case {
         name: "stop",
@@ -597,6 +609,7 @@ fn turns(
     // Each turn's tracking pass: its temperature and what each child did.
     let mut passes = Vec::new();
     let mut segments = Vec::new();
+    let mut journals = Vec::new();
     for turn in 0..count {
         let began = timeline.now();
         let turned = cx.device(RECEIVER)?.call(
@@ -655,11 +668,101 @@ fn turns(
         }
         passes.push(cx.device(RECEIVER)?.call(LastPass, STEP)?);
         segments.push(cx.device(RECEIVER)?.call(PassSegments, STEP)?);
+        if kind == TurnKind::CloseWakeAndTrack(PassThreshold::Zero) {
+            journals.push(dc_journal(cx)?);
+        }
     }
+    keep(cx, RECEIVER, &format!("{name}-dc"), &journals);
     keep(cx, RECEIVER, &format!("{name}-turns"), &turns);
     keep(cx, RECEIVER, &format!("{name}-passes"), &passes);
     keep(cx, RECEIVER, &format!("{name}-segments"), &segments);
     counters(cx, RECEIVER, &format!("counters-{name}"))
+}
+
+/// TRIAL (tasks/648): the DC searches' journal of the receiver's last RX
+/// gain, every page: two words an event.
+fn dc_journal(cx: &mut Cx<'_>) -> Result<Vec<u32>, Failure> {
+    let mut words = Vec::new();
+    let mut next = 0_u16;
+    loop {
+        match cx
+            .device(RECEIVER)?
+            .call(service::DcJournal { page: next }, STEP)?
+        {
+            service::DcPaged::Page {
+                pages,
+                dropped,
+                words: these,
+                ..
+            } => {
+                words.extend(these);
+                next = next.saturating_add(1);
+                if next >= pages {
+                    words.push(dropped);
+                    return Ok(words);
+                }
+            }
+            service::DcPaged::Refused(refusal) => {
+                return Err(Failure::Fail(format!(
+                    "dc journal page {next}: {refusal:?}"
+                )));
+            }
+        }
+    }
+}
+
+/// TRIAL (tasks/648): condition 2, R6's turns with the sender up and
+/// silent (no rounds posted). Its verdict is kept, not a failure.
+fn r6_quiet(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut timeline = Timeline::new();
+    let mut failed = Vec::new();
+    turns(
+        cx,
+        &mut timeline,
+        &mut failed,
+        TurnKind::CloseWakeAndTrack(PassThreshold::Zero),
+        TRACKED_TURNS,
+        "r6-quiet",
+    )?;
+    keep(cx, RECEIVER, "r6-quiet-verdicts", &failed);
+    keep(cx, RECEIVER, "r6-quiet-steps", &timeline.steps);
+    Ok(())
+}
+
+/// TRIAL (tasks/648): condition 3, alone. Each of ten lives: a bring-up
+/// with one forced pass before the MAC's preparation, its pass, steps and
+/// journal, then the take-down from RF open.
+fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut brought = Vec::new();
+    let mut passes = Vec::new();
+    let mut segments = Vec::new();
+    let mut journals = Vec::new();
+    let mut downs = Vec::new();
+    for _ in 0..TRACKED_TURNS {
+        let up = cx
+            .device(RECEIVER)?
+            .call(service::BringUpTracked, BRING_UP)?;
+        let ok = matches!(up, BroughtUp::Up { .. });
+        brought.push(up);
+        if !ok {
+            break;
+        }
+        passes.push(cx.device(RECEIVER)?.call(LastPass, STEP)?);
+        segments.push(cx.device(RECEIVER)?.call(PassSegments, STEP)?);
+        journals.push(dc_journal(cx)?);
+        downs.push(cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?);
+    }
+    keep(cx, RECEIVER, "r6-alone-brought", &brought);
+    keep(cx, RECEIVER, "r6-alone-passes", &passes);
+    keep(cx, RECEIVER, "r6-alone-segments", &segments);
+    keep(cx, RECEIVER, "r6-alone-dc", &journals);
+    keep(cx, RECEIVER, "r6-alone-downs", &downs);
+    Ok(())
 }
 
 /// Case C's rounds on the sender while the receiver serves R1 to R6; each
