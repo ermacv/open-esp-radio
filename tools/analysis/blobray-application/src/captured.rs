@@ -48,10 +48,17 @@ pub(crate) fn visit_members<'e>(
         context: context.into(),
         message: error.to_string(),
     };
-    // An archive is walked by its members; any other file, read or refused,
-    // is its own one member.
+    // An archive is walked by its members; an archive the reading refuses
+    // has no known member; any other file, read or refused, is its own one
+    // member.
     let archive = match oer_tools_analysis_elf::File::read(source) {
         Ok(oer_tools_analysis_elf::File::Archive(archive)) => archive,
+        Err(error) if matches!(kind, ContainerKind::Archive | ContainerKind::ThinArchive) => {
+            return Ok(Container {
+                kind,
+                framing: Some(framing("archive header; membership unknown", &error)),
+            });
+        }
         Ok(
             oer_tools_analysis_elf::File::Object(_) | oer_tools_analysis_elf::File::Executable(_),
         )

@@ -130,14 +130,13 @@ fn thin_members_and_broken_framing_stay_visible_as_incomplete() {
     );
     assert!(!short.complete());
 
-    // An archive the reading refuses is the file itself, one member that
-    // reads as no ELF.
+    // Broken member framing leaves the remaining membership unknown.
     let (_, header) = inventory_of(b"!<arch>\nnot a member header".to_vec());
-    assert_eq!(header.objects.len(), 1);
-    assert_eq!(header.objects[0].id.location, ObjectLocation::Standalone);
+    assert!(!header.members_complete);
+    assert!(header.objects.is_empty());
     assert_eq!(
-        header.objects[0].diagnostics[0].code,
-        DiagnosticCode::UnsupportedFormat
+        header.diagnostics[0].code,
+        DiagnosticCode::MalformedContainer
     );
     assert!(!header.complete());
 }
