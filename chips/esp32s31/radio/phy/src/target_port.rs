@@ -15,8 +15,8 @@ use core::marker::PhantomData;
 mod baseband;
 pub mod calibration;
 pub(crate) mod channel;
-mod pass;
-mod tracking;
+pub(crate) mod pass;
+pub(crate) mod tracking;
 
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyRegisterRunError,

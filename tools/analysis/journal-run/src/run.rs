@@ -223,13 +223,15 @@ pub struct Second {
 
 /// Run `first` of `image` (its address and its arguments), then, once it
 /// returned, `second` from the memory it left, on the one `log`, whose
-/// models keep what the first wrote; each entry starts with the stack's
-/// top and the callee-saved registers as [`run`] gives them. No second run
-/// where the first did not return.
+/// models keep what the first wrote: the second's address, and its
+/// arguments as `arguments` reads them from that memory (an argument it
+/// cannot read is left unset). Each entry starts with the stack's top and
+/// the callee-saved registers as [`run`] gives them. No second run where
+/// the first did not return.
 pub fn run_after<A: Answers>(
     image: &Image,
     first: (u32, &[(Reg, u32)]),
-    second: (u32, &[(Reg, u32)]),
+    (second, arguments): (u32, impl FnOnce(&Memory) -> Vec<(Reg, u32)>),
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
 ) -> (Run, Option<Second>) {
@@ -238,7 +240,8 @@ pub fn run_after<A: Answers>(
         return (ran, None);
     };
     let begins = log.entries().len();
-    let (then, _) = run_on(image, memory, second, calls, log);
+    let arguments = arguments(&memory);
+    let (then, _) = run_on(image, memory, (second, &arguments), calls, log);
     (ran, Some(Second { run: then, begins }))
 }
 

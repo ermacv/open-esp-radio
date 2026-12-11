@@ -1,7 +1,7 @@
 //! Periodic calibration and power-tracking state machines.
 
 pub(crate) mod calibration;
-pub(crate) mod i2c;
+pub mod i2c;
 pub(crate) mod parameters;
 pub(crate) mod power;
 pub(crate) mod rfpll;
@@ -13,7 +13,9 @@ pub mod fail_stop;
 
 // Value results of the tracking graph that protocol owners report. The
 // graph's transitions and bindings stay crate-private.
-pub use parameters::{CalibrationProgress, PhyParamTrackingOutcome, TxPowerProgress};
+pub use parameters::{
+    CalibrationProgress, PhyParamTrackingOutcome, PhyParamTrackingPolicy, TxPowerProgress,
+};
 pub use temperature::{
     Acquisition as TemperatureAcquisition, Observation as TemperatureObservation,
 };

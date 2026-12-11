@@ -54,7 +54,7 @@ use crate::{
 /// record, or the port's (the grant's request, the power detector's
 /// restore slot).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Stop {
+pub enum Stop {
     Failure(Failure),
     Port(PhyTargetPortError),
 }
@@ -322,7 +322,7 @@ pub(crate) const TRANSMIT_BRANCH_BOUND: oer_portable_time::Duration =
 /// The grant's request, or the bus's fault on a wait that ran out (its
 /// site in the record), after the take-downs of the levels it had opened;
 /// the reference stays the one before.
-pub(crate) fn rfpll<D, K, R, G>(
+pub fn rfpll<D, K, R, G>(
     counter: &K,
     registers: &mut R,
     grant: &mut G,
@@ -412,7 +412,7 @@ where
 /// leaves Wi-Fi's bank half-written: the pass ends with it and its caller
 /// (`owner::track`) is left no PHY, so the bank is written whole again
 /// only by a new registration.
-pub(crate) fn tx_power<D, K, R, G>(
+pub fn tx_power<D, K, R, G>(
     counter: &K,
     registers: &mut R,
     grant: &mut G,
@@ -505,7 +505,7 @@ fn publish_wifi_gain<R: SharedPhyContext>(
 /// The branch's failure, its site in the record, after the take-downs of
 /// the scopes it had opened; the transmit branch does not run after a
 /// failed common branch.
-pub(crate) fn calibration<D, K, R, G, O>(
+pub fn calibration<D, K, R, G, O>(
     counter: &K,
     registers: &mut R,
     grant: &mut G,

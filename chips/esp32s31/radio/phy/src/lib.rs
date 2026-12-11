@@ -157,8 +157,13 @@ mod journal_runs;
 // it. Each takes `&mut impl SharedPhyContext`, which only the holder of the
 // PHY's state right (or the HAL's journal in a test) is lent.
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
+pub use analog::pbus::PhyForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
+pub use target_port::channel::channel;
+pub use target_port::pass::pass;
+pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
 pub use target_port::{Registration, execute_rf_close_with_hal, register_state};
+pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 // Value results of registration children that protocol reports and hardware
 // evidence carry. The transitions that produce them stay crate-private.
 #[cfg(oer_trace)]

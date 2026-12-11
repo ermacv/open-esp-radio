@@ -161,11 +161,16 @@ const fn unmapped(address: u32) -> run::Ended {
 #[test]
 fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
     let both = [write(1), Entry::Mark(Mark::Hold(2))];
-    let (out, verdict) = registered(&registration_of(Ok(Some(Ok(()))), &both, &both, returned()));
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &both,
+        &both,
+        returned(),
+    ));
     assert_eq!(verdict, Verdict::Same, "{out}");
     assert!(
         out.starts_with(
-            "  ends     ours   ended\n\
+            "  ends     ours   returned registered\n\
              \x20          vendor returned in 10 steps, sp and s0-s11 as given\n\
              \x20 counts   ours   1 accesses, 1 places of time, 0 samples\n\
              \x20          vendor 1 accesses, 1 places of time, 0 samples\n"
@@ -173,7 +178,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         "{out}"
     );
     let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok(()))),
+        Ok(Some(Ok("registered".to_owned()))),
         &both,
         &[write(2), Entry::Mark(Mark::Hold(2))],
         returned(),
@@ -199,7 +204,7 @@ fn a_side_that_did_not_end_stops_the_registration_s_verdict() {
         assert!(out.contains(text), "{out}");
     }
     let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok(()))),
+        Ok(Some(Ok("registered".to_owned()))),
         &both,
         &both,
         stopped(Stop::Budget),
@@ -214,7 +219,12 @@ fn a_side_that_did_not_end_stops_the_registration_s_verdict() {
 #[test]
 fn a_stop_s_address_is_printed_as_what_owns_it() {
     let reads = |ended: run::Ended| {
-        let (out, verdict) = registered(&registration_of(Ok(Some(Ok(()))), &[], &[], ended));
+        let (out, verdict) = registered(&registration_of(
+            Ok(Some(Ok("registered".to_owned()))),
+            &[],
+            &[],
+            ended,
+        ));
         assert_eq!(verdict, Verdict::Stopped);
         out.lines().find_map(|line| {
             line.split_once("; it read ")

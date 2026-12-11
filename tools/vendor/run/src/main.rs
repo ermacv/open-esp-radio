@@ -88,6 +88,26 @@ enum Comparison {
     /// left, against our `execute_rf_close_with_hal` after our
     /// registration.
     Close,
+    /// The library's `phy_chip_set_chan` from the registration's memory,
+    /// against our `channel` after our registration.
+    Channel,
+    /// The library's `phy_param_track_tot` from the registration's memory,
+    /// against our `pass` after our registration.
+    Pass,
+    /// The library's `phy_txdc_cal_init` from the registration's memory,
+    /// against our `tx_dc` after our registration.
+    TxDc,
+    /// The library's `phy_rfpll_cap_track_new` from the registration's
+    /// memory, against our `track_rfpll` after our registration.
+    TrackRfpll,
+    /// The library's `phy_tx_i2c_track`, against our `track_wifi_i2c`.
+    TrackWifiI2c,
+    /// The library's `phy_wifi_track_tx_power_new`, against our
+    /// `track_tx_power`.
+    TrackTxPower,
+    /// The library's `phy_cal_param_track`, against our
+    /// `track_calibration`.
+    TrackCalibration,
 }
 
 impl Comparison {
@@ -96,6 +116,13 @@ impl Comparison {
         match self {
             Self::PbusClear | Self::Registration => None,
             Self::Close => Some(after::Family::Close),
+            Self::Channel => Some(after::Family::Channel),
+            Self::Pass => Some(after::Family::Pass),
+            Self::TxDc => Some(after::Family::TxDc),
+            Self::TrackRfpll => Some(after::Family::TrackRfpll),
+            Self::TrackWifiI2c => Some(after::Family::TrackWifiI2c),
+            Self::TrackTxPower => Some(after::Family::TrackTxPower),
+            Self::TrackCalibration => Some(after::Family::TrackCalibration),
         }
     }
 }
@@ -138,6 +165,13 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             Comparison::PbusClear => "pbus-clear",
             Comparison::Registration => "registration",
             Comparison::Close => "close",
+            Comparison::Channel => "channel",
+            Comparison::Pass => "pass",
+            Comparison::TxDc => "tx-dc",
+            Comparison::TrackRfpll => "track-rfpll",
+            Comparison::TrackWifiI2c => "track-wifi-i2c",
+            Comparison::TrackTxPower => "track-tx-power",
+            Comparison::TrackCalibration => "track-calibration",
         },
     ));
     match cli.comparison {
@@ -166,7 +200,15 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             out.push_str(&format!("verdict {verdict:?}\n"));
             Ok((out, report::code(verdict)))
         }
-        Comparison::Registration | Comparison::Close => {
+        Comparison::Registration
+        | Comparison::Close
+        | Comparison::Channel
+        | Comparison::Pass
+        | Comparison::TxDc
+        | Comparison::TrackRfpll
+        | Comparison::TrackWifiI2c
+        | Comparison::TrackTxPower
+        | Comparison::TrackCalibration => {
             let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
             out.push_str(&library_pin);
             let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)

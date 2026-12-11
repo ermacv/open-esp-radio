@@ -172,7 +172,7 @@ impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
 /// The request names no channel of the profile (nothing written), or a
 /// procedure stopped it (its site in the record), after the take-downs of
 /// the scopes it had opened.
-pub(crate) fn channel<D, K, R, O>(
+pub fn channel<D, K, R, O>(
     counter: &K,
     registers: &mut R,
     observer: &mut O,

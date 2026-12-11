@@ -16,7 +16,7 @@
 /// PHY epoch; the type is crate-private so integration cannot manufacture a
 /// second parameter-image model.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct PhyParamTrackingPolicy {
+pub struct PhyParamTrackingPolicy {
     pub(crate) tracking_inhibited: bool,
     pub(crate) rfpll_cap_tracking_enabled: bool,
     pub(crate) rfpll_cap_tracking_threshold: Option<u8>,
@@ -35,7 +35,7 @@ impl PhyParamTrackingPolicy {
     /// current measured search and frequency-control envelope. Runtime service
     /// selection separately requires a fresh dated temperature observation.
     /// Runtime setters publish the remaining choices into `PhyState`.
-    pub(crate) const fn for_registered_state(state: &crate::state::PhyState) -> Self {
+    pub const fn for_registered_state(state: &crate::state::PhyState) -> Self {
         let debug = state.temperature_tracking_debug();
         Self {
             tracking_inhibited: false,

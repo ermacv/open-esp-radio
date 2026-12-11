@@ -195,7 +195,7 @@ const fn bluetooth_tx_path_transaction() -> ForceTest {
 
 /// Which graph of `phy_txdc_cal` runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PhyTxDcMode {
+pub enum PhyTxDcMode {
     /// `phy_txdc_cal_init`'s: five gains.
     Wifi,
     /// `phy_bt_txdc_cal_new`'s: three gains, after the Bluetooth path's
@@ -510,7 +510,7 @@ fn await_ready<
 /// [`crate::fault::PhyFault::Pbus`]: a force test ran out, the record
 /// keeping its command and `site`; [`crate::fault::PhyFault::TxDcReady`]:
 /// the comparators never reported ready, the record keeping `site`.
-pub(crate) fn tx_dc<
+pub fn tx_dc<
     'a,
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,

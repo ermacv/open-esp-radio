@@ -7,17 +7,91 @@ use oer_chips_esp32s31_hal::radio::{
     domain::PhyHardware,
     phy::registers::journal::{JournalPlacement, with_hardware},
 };
-use oer_chips_esp32s31_radio_phy::{PhyConfig, PhyState, RomShortDelay, execute_rf_close_with_hal};
+use oer_chips_esp32s31_radio_phy::{
+    ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
+    PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop, TxDc, calibration, channel,
+    execute_rf_close_with_hal, pass,
+    record::{PhyRecord, WaitSite},
+    rfpll,
+    tracking::{PhyParamTrackingPolicy, i2c},
+    tx_dc, tx_power,
+};
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Mark},
     run,
 };
-use oer_tools_analysis_riscv_execute::Reg;
+use oer_tools_analysis_riscv_execute::{Memory, Reg};
 
 use crate::{
     ours::{Counting, to_end},
     registration::{self, Compared, Devices, POLLS},
+};
+
+/// An argument of a second entry, as the vendor's own call gives it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Argument {
+    /// A constant.
+    Value(u32),
+    /// The address of a data object of the image, plus an offset.
+    Address { object: &'static str, offset: u32 },
+    /// The byte at a data object's offset, as the registration left it.
+    Byte { object: &'static str, offset: u32 },
+}
+
+/// `arguments` resolved over the image's data objects (`object`, an
+/// object's address by its name) and the `memory` the registration left;
+/// one that does not resolve is left unset, and the run stops at its first
+/// read.
+pub fn resolve(
+    object: impl Fn(&str) -> Option<u32>,
+    memory: &Memory,
+    arguments: &[(Reg, Argument)],
+) -> Vec<(Reg, u32)> {
+    arguments
+        .iter()
+        .filter_map(|&(register, argument)| {
+            let value = match argument {
+                Argument::Value(value) => Some(value),
+                Argument::Address {
+                    object: name,
+                    offset,
+                } => object(name).and_then(|at| at.checked_add(offset)),
+                Argument::Byte {
+                    object: name,
+                    offset,
+                } => object(name)
+                    .and_then(|at| at.checked_add(offset))
+                    .and_then(|at| memory.read(at, 1))
+                    .and_then(|bytes| bytes.first().copied())
+                    .map(u32::from),
+            };
+            value.map(|value| (register, value))
+        })
+        .collect()
+}
+
+/// The vendor's own call of `phy_chip_set_chan` in `phy_bb_init`: channel
+/// 11, bandwidth image 0.
+///
+/// SOURCE: the pinned `libphy.a`, `phy_bb_init`: `li a1, 0x0; li a0, 0xb`
+/// before its call of `phy_chip_set_chan`.
+const CHANNEL: ChannelRequest = ChannelRequest {
+    channel_or_frequency: 11,
+    cbw: 0,
+};
+
+/// The third and fourth argument registers.
+const A2: Reg = Reg::constant::<12>();
+const A3: Reg = Reg::constant::<13>();
+
+/// The library's state, which its entries' callers point into.
+const PHY_PARAM: &str = "phy_param";
+
+/// `phy_param`'s byte 9, which `phy_param_track_tot` passes its children.
+const PHY_PARAM_9: Argument = Argument::Byte {
+    object: PHY_PARAM,
+    offset: 9,
 };
 
 /// A family whose entry runs after the registration.
@@ -25,6 +99,21 @@ use crate::{
 pub enum Family {
     /// `phy_close_rf` against `execute_rf_close_with_hal`.
     Close,
+    /// `phy_chip_set_chan` against `channel`.
+    Channel,
+    /// `phy_param_track_tot` against `pass`.
+    Pass,
+    /// `phy_txdc_cal_init` against `tx_dc`, Wi-Fi's graph.
+    TxDc,
+    /// The tracking's children, as `phy_param_track_tot` calls them:
+    /// `phy_rfpll_cap_track_new` against `rfpll`.
+    TrackRfpll,
+    /// `phy_tx_i2c_track` against `tracking::i2c::track`.
+    TrackWifiI2c,
+    /// `phy_wifi_track_tx_power_new` against `tx_power`.
+    TrackTxPower,
+    /// `phy_cal_param_track` against `calibration`.
+    TrackCalibration,
 }
 
 impl Family {
@@ -32,6 +121,13 @@ impl Family {
     pub const fn function(self) -> &'static str {
         match self {
             Self::Close => "phy_close_rf",
+            Self::Channel => "phy_chip_set_chan",
+            Self::Pass => "phy_param_track_tot",
+            Self::TxDc => "phy_txdc_cal_init",
+            Self::TrackRfpll => "phy_rfpll_cap_track_new",
+            Self::TrackWifiI2c => "phy_tx_i2c_track",
+            Self::TrackTxPower => "phy_wifi_track_tx_power_new",
+            Self::TrackCalibration => "phy_cal_param_track",
         }
     }
 
@@ -39,16 +135,68 @@ impl Family {
     pub const fn procedure(self) -> &'static str {
         match self {
             Self::Close => "oer_chips_esp32s31_radio_phy::execute_rf_close_with_hal",
+            Self::Channel => "oer_chips_esp32s31_radio_phy::channel",
+            Self::Pass => "oer_chips_esp32s31_radio_phy::pass",
+            Self::TxDc => "oer_chips_esp32s31_radio_phy::tx_dc",
+            Self::TrackRfpll => "oer_chips_esp32s31_radio_phy::rfpll",
+            Self::TrackWifiI2c => "oer_chips_esp32s31_radio_phy::tracking::i2c::track",
+            Self::TrackTxPower => "oer_chips_esp32s31_radio_phy::tx_power",
+            Self::TrackCalibration => "oer_chips_esp32s31_radio_phy::calibration",
         }
     }
 
-    /// The vendor's arguments.
+    /// The vendor's arguments, as its own callers give them.
     ///
     /// - `phy_close_rf`: none. SOURCE: ESP-IDF
     ///   `components/esp_phy/src/phy_init.c`, `phy_close_rf();`.
-    pub const fn arguments(self) -> &'static [(Reg, u32)] {
+    /// - `phy_chip_set_chan`: [`CHANNEL`].
+    /// - `phy_param_track_tot`: Wi-Fi's tracking on, Bluetooth LE's and
+    ///   IEEE 802.15.4's off. SOURCE: ESP-IDF
+    ///   `components/esp_phy/src/phy_common.c`,
+    ///   `phy_param_track_tot(wifi_track_pll, ble_154_track_pll)`, the
+    ///   Wi-Fi-only build's values.
+    /// - `phy_txdc_cal_init`: `phy_param + 0xa8`, `0xf`, `0`, `0`. SOURCE:
+    ///   the pinned `libphy.a`, `phy_bb_init`: `addi a0, s0, 0xa8` with `s0`
+    ///   `phy_param`, `li a1, 0xf; li a2, 0x0; li a3, 0x0` before its call
+    ///   of `phy_txdc_cal_init`.
+    /// - The tracking's children, as `phy_param_track_tot(1, 0)` calls
+    ///   them, `s0` `phy_param`. SOURCE: the pinned `libphy.a`,
+    ///   `phy_param_track_tot`: `lbu a0, 0x9(s0)` before
+    ///   `phy_rfpll_cap_track_new`; no argument to `phy_tx_i2c_track`;
+    ///   `li a0, 0x1; lbu a1, 0x9(s0)` before
+    ///   `phy_wifi_track_tx_power_new`; `lbu a0, 0x9(s0)`, `a1` and `a2` its
+    ///   own two arguments before `phy_cal_param_track`.
+    pub const fn arguments(self) -> &'static [(Reg, Argument)] {
         match self {
             Self::Close => &[],
+            Self::Channel => &[
+                (
+                    Reg::A0,
+                    Argument::Value(CHANNEL.channel_or_frequency as u32),
+                ),
+                (Reg::A1, Argument::Value(CHANNEL.cbw as u32)),
+            ],
+            Self::Pass => &[(Reg::A0, Argument::Value(1)), (Reg::A1, Argument::Value(0))],
+            Self::TxDc => &[
+                (
+                    Reg::A0,
+                    Argument::Address {
+                        object: PHY_PARAM,
+                        offset: 0xa8,
+                    },
+                ),
+                (Reg::A1, Argument::Value(0xf)),
+                (A2, Argument::Value(0)),
+                (A3, Argument::Value(0)),
+            ],
+            Self::TrackRfpll => &[(Reg::A0, PHY_PARAM_9)],
+            Self::TrackWifiI2c => &[],
+            Self::TrackTxPower => &[(Reg::A0, Argument::Value(1)), (Reg::A1, PHY_PARAM_9)],
+            Self::TrackCalibration => &[
+                (Reg::A0, PHY_PARAM_9),
+                (Reg::A1, Argument::Value(1)),
+                (A2, Argument::Value(0)),
+            ],
         }
     }
 
@@ -58,14 +206,125 @@ impl Family {
         self,
         counter: &Counting<'_, Devices>,
         hardware: &mut PhyHardware<'_, JournalPlacement<'_, Devices, Mark>>,
-        _state: &mut PhyState,
-    ) -> Option<Result<(), String>> {
+        state: &mut PhyState,
+    ) -> Option<Result<String, String>> {
+        let mut grant = Grant::default();
         match self {
             Self::Close => Some(
                 execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware)
+                    .map(|()| "()".to_owned())
                     .map_err(|error| format!("{error:?}")),
             ),
+            // The vendor's force count after the registration: no caller
+            // holds a force level.
+            Self::Channel => Some(
+                channel::<RomShortDelay, _, _, _>(
+                    counter,
+                    hardware,
+                    &mut NoopPhyTargetObserver,
+                    state,
+                    PhyForceTxRxDepth::OUTERMOST,
+                    CHANNEL,
+                )
+                .map(|tuned| format!("{tuned:?}"))
+                .map_err(|error| format!("{error:?}")),
+            ),
+            // A place before its calibration, as the registration's own.
+            Self::TxDc => {
+                let mut place = TxDc::UNMEASURED;
+                let mut record = PhyRecord::Clean;
+                Some(
+                    tx_dc::<RomShortDelay, _>(
+                        counter,
+                        hardware,
+                        PhyTxDcMode::Wifi,
+                        &mut place,
+                        &mut record,
+                        WaitSite::TxDcOffset,
+                    )
+                    .map(|written| format!("{written:?}"))
+                    .map_err(|fault| format!("{fault:?}, record {record:?}")),
+                )
+            }
+            Self::TrackRfpll => {
+                let threshold = state
+                    .temperature_tracking_debug()
+                    .rfpll_threshold_override();
+                Some(
+                    rfpll::<RomShortDelay, _, _, _>(
+                        counter, hardware, &mut grant, state, threshold,
+                    )
+                    .map(|corrected| {
+                        format!("corrected {corrected}, grant edges {:?}", grant.edges)
+                    })
+                    .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
+                )
+            }
+            Self::TrackWifiI2c => Some(
+                i2c::track(counter, hardware, state)
+                    .map(|changed| format!("changed {changed}"))
+                    .map_err(|fault| format!("{fault:?}")),
+            ),
+            Self::TrackTxPower => Some(
+                tx_power::<RomShortDelay, _, _, _>(counter, hardware, &mut grant, state)
+                    .map(|tracked| format!("tracked {tracked}, grant edges {:?}", grant.edges))
+                    .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
+            ),
+            Self::TrackCalibration => {
+                let threshold = state
+                    .temperature_tracking_debug()
+                    .calibration_threshold_override();
+                Some(
+                    calibration::<RomShortDelay, _, _, _, _>(
+                        counter,
+                        hardware,
+                        &mut grant,
+                        &mut NoopPhyTargetObserver,
+                        state,
+                        threshold,
+                    )
+                    .map(|progress| format!("{progress:?}, grant edges {:?}", grant.edges))
+                    .map_err(|stop: Stop| format!("{stop:?}, grant edges {:?}", grant.edges)),
+                )
+            }
+            Self::Pass => {
+                let policy = PhyParamTrackingPolicy::for_registered_state(state);
+                Some(
+                    pass::<RomShortDelay, _, _, _, _>(
+                        counter,
+                        hardware,
+                        &mut grant,
+                        &mut NoopPhyTargetObserver,
+                        state,
+                        policy,
+                    )
+                    .map(|outcome| format!("{outcome:?}, grant edges {:?}", grant.edges))
+                    .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
+                )
+            }
         }
+    }
+}
+
+/// Our side's grant protect: it keeps each edge it is asked for, and
+/// refuses an edge to the state it is in, as the HAL's port does. The
+/// vendor's `phy_acquire_grant_protect` and `phy_release_grant_protect`
+/// write the coexistence block, which no model holds: those writes are a
+/// known difference of the access plane.
+#[derive(Debug, Default)]
+struct Grant {
+    held: bool,
+    edges: Vec<bool>,
+}
+
+impl PhyGrantProtectPort for Grant {
+    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
+        if self.held == enabled {
+            return Err(PhyTargetPortError::HardwareInvariant);
+        }
+        self.held = enabled;
+        self.edges.push(enabled);
+        Ok(())
     }
 }
 
@@ -102,7 +361,9 @@ pub fn compare(
     let (first, second) = run::run_after(
         image,
         (registration, &registration::ARGUMENTS),
-        (entry, family.arguments()),
+        (entry, |memory: &Memory| {
+            resolve(|name| image.object(name), memory, family.arguments())
+        }),
         registration::calls(hold),
         &vendor_log,
     );
@@ -118,5 +379,71 @@ pub fn compare(
         ours_view: after(ours_log.entries(), begins),
         vendor,
         vendor_view: after(vendor_log.entries(), vendor_begins),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_tools_analysis_riscv_execute::{Contents, Segment};
+
+    #[test]
+    fn an_argument_is_a_value_an_object_s_address_or_its_byte_as_the_memory_holds_it() {
+        let memory =
+            Memory::new(vec![Segment::new(0x100, Contents::Data(vec![0, 0, 7, 0]))]).unwrap();
+        let object = |name: &str| (name == "state").then_some(0x100);
+        let arguments = [
+            (Reg::A0, Argument::Value(5)),
+            (
+                Reg::A1,
+                Argument::Address {
+                    object: "state",
+                    offset: 0xa8,
+                },
+            ),
+            (
+                A2,
+                Argument::Byte {
+                    object: "state",
+                    offset: 2,
+                },
+            ),
+            // An object the image does not have, and a byte no segment
+            // holds: both left unset.
+            (
+                A3,
+                Argument::Address {
+                    object: "other",
+                    offset: 0,
+                },
+            ),
+            (
+                Reg::constant::<14>(),
+                Argument::Byte {
+                    object: "state",
+                    offset: 4,
+                },
+            ),
+        ];
+        assert_eq!(
+            resolve(object, &memory, &arguments),
+            [(Reg::A0, 5), (Reg::A1, 0x1a8), (A2, 7)]
+        );
+    }
+
+    #[test]
+    fn the_grant_keeps_each_edge_and_refuses_one_to_its_own_state() {
+        let mut grant = Grant::default();
+        assert_eq!(
+            grant.set_grant_protect(false),
+            Err(PhyTargetPortError::HardwareInvariant)
+        );
+        assert_eq!(grant.set_grant_protect(true), Ok(()));
+        assert_eq!(
+            grant.set_grant_protect(true),
+            Err(PhyTargetPortError::HardwareInvariant)
+        );
+        assert_eq!(grant.set_grant_protect(false), Ok(()));
+        assert_eq!(grant.edges, [true, false]);
     }
 }

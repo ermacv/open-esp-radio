@@ -68,9 +68,7 @@ pub(crate) const WIFI_I2C_BAND_BOUND: oer_portable_time::Duration =
 /// The bus's fault on a write that ran out, its site in the record; the
 /// band in the state stays the one before, as the vendor's, which writes
 /// its range byte after both writes.
-pub(crate) fn track<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
->(
+pub fn track<K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     state: &mut crate::state::PhyState,

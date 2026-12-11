@@ -148,7 +148,7 @@ pub fn registration<'n>(
     names: &impl Fn(u32) -> Option<&'n str>,
 ) -> Verdict {
     let (ours, ours_ran) = match &compared.ours {
-        Ok(Some(Ok(()))) => ("ended".to_owned(), true),
+        Ok(Some(Ok(returned))) => (format!("returned {returned}"), true),
         Ok(Some(Err(failed))) => (format!("failed: {failed:?}"), false),
         Ok(None) => (
             format!("did not end within {} polls", registration::POLLS),

@@ -304,10 +304,15 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     let mut log = JournalLog::marked(AsWritten);
     log.block(OUT, 0);
     let a2 = (Reg::constant::<12>(), 0x6100_0000);
+    let given = core::cell::Cell::new(None);
     let (ran, second) = run_after(
         &image,
         (CODE, &[(Reg::A0, DATA), (Reg::A1, 0x1234), a2]),
-        (SECOND, &[(Reg::A0, DATA), a2]),
+        (SECOND, |memory: &Memory| {
+            // The arguments are read from the memory the first left.
+            given.set(memory.read(DATA, 4));
+            vec![(Reg::A0, DATA), a2]
+        }),
         NOTHING,
         &log,
     );
@@ -322,8 +327,9 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
         "{:?}",
         second.run.ended
     );
-    // The second read what the first left in RAM.
+    // The second read what the first left in RAM, and was given it.
     assert_eq!(log.word(OUT, 4), Some(0x1234));
+    assert_eq!(given.take(), Some(0x1234_u32.to_le_bytes().to_vec()));
     // The first made one entry; the second's begin after it.
     assert_eq!(second.begins, 1);
     assert_eq!(log.entries().len(), 2);
@@ -335,7 +341,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     let (ran, second) = run_after(
         &image,
         (CODE, &[(Reg::A0, 0x7000_0000), (Reg::A1, 1), a2]),
-        (SECOND, &[(Reg::A0, DATA), a2]),
+        (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
         NOTHING,
         &stopped,
     );

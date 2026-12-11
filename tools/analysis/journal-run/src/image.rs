@@ -136,6 +136,8 @@ pub struct Image {
     pub stack_top: u32,
     /// Each function by its first address.
     functions: BTreeMap<u32, Function>,
+    /// Each data object's first address, by its name.
+    objects: BTreeMap<String, u32>,
     /// The sections not placed, by name.
     pub skipped: Vec<String>,
 }
@@ -178,13 +180,15 @@ struct Placed {
 }
 
 /// Lay out `file`'s sections, its RAM within `ram`; its functions go to
-/// `functions`, its sections not placed to `skipped`.
+/// `functions`, its data objects to `objects`, its sections not placed to
+/// `skipped`.
 fn lay_out(
     file: File,
     bytes: &[u8],
     ram: (u32, u32),
     ram_families: &[&str],
     functions: &mut BTreeMap<u32, Function>,
+    objects: &mut BTreeMap<String, u32>,
     skipped: &mut Vec<String>,
 ) -> Result<Placed, LoadError> {
     let elf = oer_tools_analysis_riscv_program::rv32::executable(bytes)
@@ -250,6 +254,13 @@ fn lay_out(
                 ))
             }),
     );
+    objects.extend(
+        elf.symbols()
+            .filter(|symbol| symbol.kind == SymbolKind::Data && symbol.defined && symbol.size > 0)
+            .filter_map(|symbol| {
+                Some((symbol.name.to_owned(), u32::try_from(symbol.address).ok()?))
+            }),
+    );
     Ok(Placed {
         segments,
         ram: (ram_base, ram_end),
@@ -272,6 +283,7 @@ impl Image {
         ram_families: &[&str],
     ) -> Result<Self, LoadError> {
         let mut functions = BTreeMap::new();
+        let mut objects = BTreeMap::new();
         let mut skipped = Vec::new();
         let placed = lay_out(
             File::Base,
@@ -279,6 +291,7 @@ impl Image {
             ram,
             ram_families,
             &mut functions,
+            &mut objects,
             &mut skipped,
         )?;
         let mut segments = placed.segments;
@@ -296,6 +309,7 @@ impl Image {
                     ram,
                     ram_families,
                     &mut functions,
+                    &mut objects,
                     &mut skipped,
                 )?
                 .segments,
@@ -306,6 +320,7 @@ impl Image {
             memory,
             stack_top: ram_base,
             functions,
+            objects,
             skipped,
         })
     }
@@ -332,8 +347,14 @@ impl Image {
             memory,
             stack_top,
             functions: BTreeMap::new(),
+            objects: BTreeMap::new(),
             skipped: Vec::new(),
         }
+    }
+
+    /// The data object named `name`'s first address.
+    pub fn object(&self, name: &str) -> Option<u32> {
+        self.objects.get(name).copied()
     }
 
     /// The function named `name`'s first address.

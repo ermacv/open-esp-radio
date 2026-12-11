@@ -190,9 +190,9 @@ pub fn owner(address: u32) -> Owner {
         .map_or(Owner::Nothing, |&(name, _)| Owner::Outside(name))
 }
 
-/// Our side's end: its procedure's success or its failure as the report
-/// prints it, or none where it did not end within its polls.
-pub type OursEnded = Option<Result<(), String>>;
+/// Our side's end: what its procedure returned or its failure, each as
+/// the report prints it, or none where it did not end within its polls.
+pub type OursEnded = Option<Result<String, String>>;
 
 /// What the two sides left: of a second entry, what it made after the
 /// registration.
@@ -251,8 +251,11 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
         with_hardware(&ours_log, memories, |hardware| {
-            to_end(ours(&counter, hardware, &mut state), POLLS)
-                .map(|ended| ended.map_err(|failed| format!("{failed:?}")))
+            to_end(ours(&counter, hardware, &mut state), POLLS).map(|ended| {
+                ended
+                    .map(|()| "registered".to_owned())
+                    .map_err(|failed| format!("{failed:?}"))
+            })
         })
     };
     let (vendor_log, _memories) = journal();
