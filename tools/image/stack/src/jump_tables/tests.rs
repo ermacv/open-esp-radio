@@ -231,3 +231,15 @@ fn a_table_its_function_never_dispatches_through_is_refused() {
     };
     assert!(refused(&arms(), &analysis(elsewhere)).is_some());
 }
+
+#[test]
+fn an_address_one_word_past_the_table_is_not_the_table_s() {
+    // Data right after the table, made by another function and by data: it
+    // is no word of the table.
+    let past = TABLE + 4 * ARMS.len() as u32;
+    let made = vec![(MADE, TABLE), (OTHER + 4, past), (0x3000, past)];
+    assert_eq!(
+        refused(&view(Some(ARMS.to_vec()), made), &analysis(linear())),
+        None
+    );
+}
