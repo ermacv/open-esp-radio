@@ -5,8 +5,11 @@
 //!   memory's access, a word or a byte; a half-word is refused (the
 //!   journal has none), and the run stops there.
 //! - A load the machine names a repeat that changed nothing is a sample of
-//!   a wait: it moves the run's time one microsecond before it reads, and
-//!   is marked [`Mark::Repeat`] (`tasks/603`, "Q2 narrowed").
+//!   a wait (`tasks/603`, "Q2 narrowed"): it moves the run's time one
+//!   microsecond before it reads, the models answer it, and the journal
+//!   does not record it. The samples are counted, and their count is
+//!   marked once, [`Mark::Samples`], before the next entry or at the run's
+//!   end.
 //! - A call to the hold the caller names, `a0` = n, is taken: it is marked
 //!   [`Mark::Hold`] and moves the run's time n microseconds. Its own code
 //!   may read what no instruction of the set reads, such as the CPU's
@@ -100,6 +103,12 @@ struct JournalBus<'l, A: Answers> {
     calls: Calls<'l>,
     /// The entries the run made.
     entries: usize,
+    /// The samples counted since the last entry: reads that repeated a load
+    /// that changed nothing, answered and not recorded.
+    samples: u32,
+    /// The address of the last read recorded, while no other entry
+    /// followed it: the word a sample must read to be that read's.
+    waited: Option<u32>,
     /// The address each run of entries was made from, with the index of
     /// the entry it begins at; the report names its function.
     labels: Vec<(usize, u32)>,
@@ -112,7 +121,18 @@ impl<'l, A: Answers> JournalBus<'l, A> {
             log,
             calls,
             entries: 0,
+            samples: 0,
+            waited: None,
             labels: Vec::new(),
+        }
+    }
+
+    /// The samples counted since the last entry, marked as one entry
+    /// before the next.
+    fn flush(&mut self) {
+        if self.samples > 0 {
+            let samples = core::mem::take(&mut self.samples);
+            self.mark(Mark::Samples(samples));
         }
     }
 
@@ -140,11 +160,20 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
         if width == Width::Half {
             return Loaded::Refused;
         }
-        self.label(pc);
-        if repeat == Repeat::Unchanged {
+        if repeat == Repeat::Unchanged && self.waited == Some(address) {
+            // A sample of a wait: its time moves, the models answer it, and
+            // it is counted, not recorded.
             self.log.time().advance(1);
-            self.mark(Mark::Repeat);
+            self.samples = self.samples.saturating_add(1);
+            let width = match width {
+                Width::Byte => oer_tools_test_journal::Width::Byte,
+                Width::Half | Width::Word => oer_tools_test_journal::Width::Word,
+            };
+            return Loaded::Value(self.log.sample(memory, offset, width));
         }
+        self.flush();
+        self.label(pc);
+        self.waited = Some(address);
         let value = match width {
             Width::Byte => self.log.load_byte(memory, offset),
             Width::Half | Width::Word => self.log.load(memory, offset),
@@ -163,6 +192,8 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
         if width == Width::Half {
             return Stored::Refused;
         }
+        self.flush();
+        self.waited = None;
         self.label(pc);
         match width {
             Width::Byte => self.log.store_byte(memory, offset, value),
@@ -184,6 +215,8 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
             // Its argument unset: its own code runs, and stops at the read.
             return Called::NotTaken;
         };
+        self.flush();
+        self.waited = None;
         if let Some(caller) = registers.get(Reg::RA) {
             self.label(caller.wrapping_sub(2));
         }
@@ -278,7 +311,10 @@ fn run_on<A: Answers>(
     for &(register, value) in arguments {
         machine.registers_mut().set(register, value);
     }
-    let ended = match machine.run(&mut bus, BUDGET) {
+    let end = machine.run(&mut bus, BUDGET);
+    // The samples of a wait the run ended in.
+    bus.flush();
+    let ended = match end {
         End::Returned { registers, steps } => {
             let clobbered: Vec<Clobbered> = SAVED
                 .iter()

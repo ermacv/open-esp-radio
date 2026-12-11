@@ -37,9 +37,11 @@ exactly is what they ask of it.
   counter marks each settle the code begins, each poll that begins
   (`WaitTally::poll_began`) and each poll that ends (`WaitTally::polled`).
 - **The vendor's:** a load the machine names a repeat of one that changed
-  nothing (`Repeat::Unchanged`) is a sample of a wait and moves the time
-  one microsecond before it reads; `ets_delay_us(n)` moves it n. Other code
-  takes no time.
+  nothing (`Repeat::Unchanged`), of the word the last read recorded, is a
+  sample of a wait: it moves the time one microsecond before it reads, the
+  models answer it, and the journal does not record it. The samples are
+  counted, and their count is one entry. `ets_delay_us(n)` moves the time
+  n. Other code takes no time.
 
 ## The two planes
 

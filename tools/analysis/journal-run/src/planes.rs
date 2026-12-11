@@ -20,9 +20,10 @@
 //!   whose poll then ends ([`Mark::Polled`]) bounds a wait, and the reads
 //!   between them of the word its first read reads are its samples; a
 //!   settle no poll ends is a hold;
-//! - a run on the machine: a read the machine names a repeat of a load that
-//!   changed nothing ([`Mark::Repeat`]) is a sample of the wait its earlier
-//!   read of the same word began; a taken call is a hold ([`Mark::Hold`]).
+//! - a run on the machine: the reads the machine names repeats of a load
+//!   that changed nothing are counted, not recorded ([`Mark::Samples`]),
+//!   right after the read they repeat: the samples of the wait that read
+//!   began; a taken call is a hold ([`Mark::Hold`]).
 
 use std::collections::BTreeMap;
 
@@ -47,8 +48,10 @@ pub enum Mark {
     PollBegan,
     /// The machine: a taken call held for these microseconds.
     Hold(u32),
-    /// The machine: the next read repeats a load that changed nothing.
-    Repeat,
+    /// The machine: the reads after the last one, each a repeat of a load
+    /// that changed nothing, answered and counted, not recorded: the
+    /// samples of a wait.
+    Samples(u32),
 }
 
 /// How a wait ended.
@@ -123,7 +126,7 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             // A poll found ready at its first read with no settle before
             // it shows no wait, as a machine's read no repeat follows.
             Entry::Mark(Mark::Polled { reads, ready: true }) if reads <= 1 => at.saturating_add(1),
-            Entry::Mark(mark @ (Mark::Polled { .. } | Mark::Repeat)) => {
+            Entry::Mark(mark @ (Mark::Polled { .. } | Mark::Samples(_))) => {
                 viewed.push(time(at, Time::Unplaced(mark)));
                 at.saturating_add(1)
             }
@@ -172,27 +175,19 @@ fn access_and_repeats(
     let Some(word) = read_word(first) else {
         return next;
     };
-    let mut repeats = 0_u32;
-    let mut cursor = next;
-    while let (Some(Entry::Mark(Mark::Repeat)), Some(Entry::Access(read))) =
-        (entries.get(cursor), entries.get(cursor.saturating_add(1)))
-        && read_word(*read) == Some(word)
-    {
-        repeats = repeats.saturating_add(1);
-        cursor = cursor.saturating_add(2);
-    }
-    if repeats > 0 {
-        viewed.push(Viewed {
-            at,
-            entry: Planed::Time(Time::Wait {
-                word,
-                bound: None,
-                ended: Ended::Ready,
-            }),
-            samples: repeats.saturating_add(1),
-        });
-    }
-    cursor
+    let Some(&Entry::Mark(Mark::Samples(repeats))) = entries.get(next) else {
+        return next;
+    };
+    viewed.push(Viewed {
+        at,
+        entry: Planed::Time(Time::Wait {
+            word,
+            bound: None,
+            ended: Ended::Ready,
+        }),
+        samples: repeats.saturating_add(1),
+    });
+    next.saturating_add(1)
 }
 
 /// A settle at `at` of `micros`: a wait when a poll ends before the next

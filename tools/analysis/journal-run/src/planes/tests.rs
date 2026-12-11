@@ -124,10 +124,8 @@ fn the_machine_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
     let record = [
         write(4, 1),
         read(8, 0x8000_0000),
-        Entry::Mark(Mark::Repeat),
-        read(8, 0x8000_0000),
-        Entry::Mark(Mark::Repeat),
-        read(8, 0),
+        // Two repeats, answered and counted, not recorded.
+        Entry::Mark(Mark::Samples(2)),
         read(8, 0),
     ];
     let view = view(&record);
@@ -146,26 +144,22 @@ fn the_machine_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
         ]
     );
     assert_eq!((view[2].at, view[2].samples), (1, 3));
-    assert_eq!(view[3].at, 6);
+    assert_eq!(view[3].at, 3);
 }
 
 #[test]
-fn a_repeat_followed_by_a_read_of_another_word_is_no_sample() {
+fn samples_that_follow_no_read_are_kept_as_themselves() {
     let record = [
-        read(8, 1),
-        Entry::Mark(Mark::Repeat),
-        read(12, 1),
-        Entry::Mark(Mark::Repeat),
         write(8, 1),
+        Entry::Mark(Mark::Samples(3)),
+        Entry::Mark(Mark::Samples(1)),
     ];
     assert_eq!(
         entries(&view(&record)),
         [
-            accessed(read(8, 1)),
-            Planed::Time(Time::Unplaced(Mark::Repeat)),
-            accessed(read(12, 1)),
-            Planed::Time(Time::Unplaced(Mark::Repeat)),
             accessed(write(8, 1)),
+            Planed::Time(Time::Unplaced(Mark::Samples(3))),
+            Planed::Time(Time::Unplaced(Mark::Samples(1))),
         ]
     );
 }
@@ -209,7 +203,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
         ready: false,
     };
     let record = [
-        Entry::Mark(Mark::Repeat),
+        Entry::Mark(Mark::Samples(1)),
         write(0, 0),
         Entry::Mark(polled),
         Entry::Mark(Mark::Settle(20)),
@@ -219,7 +213,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
     assert_eq!(
         entries(&view(&record)),
         [
-            Planed::Time(Time::Unplaced(Mark::Repeat)),
+            Planed::Time(Time::Unplaced(Mark::Samples(1))),
             accessed(write(0, 0)),
             Planed::Time(Time::Unplaced(polled)),
             accessed(write(0, 1)),
@@ -244,8 +238,7 @@ fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
     let second = view(&[
         write(4, 1),
         read(8, 0),
-        Entry::Mark(Mark::Repeat),
-        read(8, 0),
+        Entry::Mark(Mark::Samples(1)),
         write(4, 3),
     ]);
     let parting = first_parting(&first, &second).expect("the last writes differ");
