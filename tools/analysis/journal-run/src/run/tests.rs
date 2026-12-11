@@ -7,6 +7,18 @@ const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
 /// The held function's address in these tests.
 const HOLD: u32 = 0x4000_1000;
 const CODE: u32 = 0x4000_0100;
+/// The calls of these tests: the hold alone.
+const HELD: Calls<'static> = Calls {
+    hold: Some(HOLD),
+    answered: &[],
+};
+/// No call taken.
+const NOTHING: Calls<'static> = Calls {
+    hold: None,
+    answered: &[],
+};
+/// An answered function's address in these tests, and its answer.
+const ANSWERED: (u32, u32) = (0x4000_2000, 40);
 
 fn log() -> JournalLog<AsWritten, Mark> {
     let mut log = JournalLog::marked(AsWritten);
@@ -27,7 +39,7 @@ fn read(offset: usize) -> Entry<Mark> {
 #[test]
 fn a_half_word_is_refused_and_leaves_nothing() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(HOLD));
+    let mut bus = JournalBus::new(&log, HELD);
     assert_eq!(
         bus.load(0x6000_0004, Width::Half, CODE, Repeat::Changed),
         Loaded::Refused
@@ -43,7 +55,7 @@ fn a_half_word_is_refused_and_leaves_nothing() {
 #[test]
 fn an_address_no_memory_holds_is_not_the_bus_s() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(HOLD));
+    let mut bus = JournalBus::new(&log, HELD);
     for address in [0x5fff_fffc, 0x6000_0010, 0x7000_0000] {
         assert_eq!(
             bus.load(address, Width::Word, CODE, Repeat::Changed),
@@ -57,7 +69,7 @@ fn an_address_no_memory_holds_is_not_the_bus_s() {
 #[test]
 fn a_repeat_moves_one_microsecond_and_is_marked_before_its_read() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(HOLD));
+    let mut bus = JournalBus::new(&log, HELD);
     assert_eq!(
         bus.load(0x6000_0008, Width::Word, CODE, Repeat::Changed),
         Loaded::Value(0x55)
@@ -76,7 +88,7 @@ fn a_repeat_moves_one_microsecond_and_is_marked_before_its_read() {
 #[test]
 fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(HOLD));
+    let mut bus = JournalBus::new(&log, HELD);
     let mut registers = Registers::new();
     registers.set(Reg::A0, 7);
     // A `jal` of four bytes at CODE + 2 links CODE + 6; the label is the
@@ -100,7 +112,7 @@ fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
 #[test]
 fn a_hold_whose_argument_is_unset_and_another_call_are_not_taken() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(HOLD));
+    let mut bus = JournalBus::new(&log, HELD);
     let mut registers = Registers::new();
     registers.set(Reg::RA, CODE);
     assert_eq!(bus.call(HOLD, &mut registers), Called::NotTaken);
@@ -110,16 +122,42 @@ fn a_hold_whose_argument_is_unset_and_another_call_are_not_taken() {
         Called::NotTaken
     );
     // A run without a held function takes no call.
-    let mut without = JournalBus::new(&log, None);
+    let mut without = JournalBus::new(&log, NOTHING);
     assert_eq!(without.call(HOLD, &mut registers), Called::NotTaken);
     assert_eq!(log.time().now(), 0);
     assert_eq!(log.entries(), []);
 }
 
 #[test]
+fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
+    let log = log();
+    let mut bus = JournalBus::new(
+        &log,
+        Calls {
+            hold: Some(HOLD),
+            answered: &[ANSWERED],
+        },
+    );
+    let mut registers = Registers::new();
+    registers.set(Reg::RA, CODE);
+    assert_eq!(bus.call(ANSWERED.0, &mut registers), Called::Taken);
+    assert_eq!(registers.get(Reg::A0), Some(ANSWERED.1));
+    assert_eq!(log.time().now(), 0);
+    assert_eq!(log.entries(), []);
+    assert_eq!(bus.labels, []);
+    // Another address is not answered, and the hold is still a hold.
+    assert_eq!(
+        bus.call(ANSWERED.0.wrapping_add(4), &mut registers),
+        Called::NotTaken
+    );
+    assert_eq!(bus.call(HOLD, &mut registers), Called::Taken);
+    assert_eq!(log.entries(), [Entry::Mark(Mark::Hold(ANSWERED.1))]);
+}
+
+#[test]
 fn a_byte_is_read_and_written_in_its_place_and_the_rest_of_its_word_is_kept() {
     let log = log();
-    let mut bus = JournalBus::new(&log, Some(HOLD));
+    let mut bus = JournalBus::new(&log, HELD);
     assert_eq!(
         bus.store(0x6000_0004, Width::Word, 0x1122_3344, CODE),
         Stored::Done
@@ -165,7 +203,7 @@ fn each_argument_is_given_in_its_register() {
         (Reg::A1, 0x7100_0000),
         (Reg::constant::<12>(), 0x7200_0000),
     ];
-    let run = run(&image, CODE, &arguments, None, &log());
+    let run = run(&image, CODE, &arguments, NOTHING, &log());
     assert!(
         matches!(
             run.ended,
@@ -216,7 +254,7 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
     let image = Image::of(memory, STACK_TOP);
     let mut log = JournalLog::marked(AsWritten);
     log.block(SAVED_AT, 0);
-    let run = run(&image, CODE, &[(Reg::A0, 0x6100_0000)], None, &log);
+    let run = run(&image, CODE, &[(Reg::A0, 0x6100_0000)], NOTHING, &log);
     assert!(
         matches!(run.ended, Ended::Returned { .. }),
         "{:?}",

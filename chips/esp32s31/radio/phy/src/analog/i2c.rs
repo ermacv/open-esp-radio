@@ -41,7 +41,11 @@ pub(crate) use procedure::{
     rc_calibration, rfpll_charge_pump,
 };
 
-pub(crate) const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
+/// The SDM sample's value once the analog supply has settled.
+///
+/// SOURCE: rev0 ROM `phy_wait_i2c_sdm_stable` samples the byte until it
+/// reads `0x5b`.
+pub const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
 
 /// Program the complete PHY-I2C command RAM from Rust-owned cold state.
 ///

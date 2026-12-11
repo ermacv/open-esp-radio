@@ -20,10 +20,11 @@ trace, a record in full, a listing, a dump) enters git or the notes.
 | Hop | Owner |
 | --- | --- |
 | The pinned ROM ELF, verified by its SHA-256 in the host-wide store | `oer-tools-pins-artifacts` (`cargo pins fetch --chip esp32s31 rom` writes it) |
-| The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the library's sections from the internal SRAM's origin, ESP-IDF's `.iram1` and `.dram1` beside the toolchain's; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | `journal-run`'s `link`; the names and families this crate's |
+| The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the last answered, the library's sections from the internal SRAM's origin, ESP-IDF's `.iram1` and `.dram1` beside the toolchain's; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | `journal-run`'s `link`; the names and families this crate's |
 | The ROM laid out as the evaluator's memory, by sections: code, constants, its RAM (each `.data` section's bytes, the rest zero), and the tool's 64 KiB stack below the ROM's RAM, all within the chip facts' internal SRAM, the ROM's `.stack*` as RAM; the linked library laid out the same way beside it | `journal-run`'s `image` |
 | The vendor's function run: entry by symbol, `ra` the sentinel, `sp` and `s0`–`s11` given named values and checked after the return; every other register unset | `oer-tools-analysis-riscv-execute`, `Runs::base().with(M).with(C)` |
-| The vendor's bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a call to the ROM's `ets_delay_us(n)` is taken as a hold | `journal-run`'s `run`; the hold's name this crate's |
+| The vendor's bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a call to the ROM's `ets_delay_us(n)` is taken as a hold; a call to an answered name returns its answer in `a0` (`rtc_clk_xtal_freq_get`: the crystal's frequency in MHz, from the HAL's `XTAL_HZ`) | `journal-run`'s `run`; the names and the answer this crate's |
+| `registration`'s arguments: `init_data` read from the pinned `esp_phy/esp32s31/phy_init_data.c` (each entry a literal or `LIMIT` over `CONFIG_ESP_PHY_MAX_TX_POWER`'s Kconfig default), laid as constants; `cal_data` zeroed, as data; both beside the image | this crate's `init_data` and `registration`; the segments `journal-run`'s `Image::give` |
 | Our procedure, called by its real signature over `with_hardware`, its counter marking what it asks of time | `oer-chips-esp32s31-radio-phy` (the procedure made public by its comparison); the counter this crate's (`ours.rs`) |
 | The two planes and their printer | `journal-run`'s `planes` and `report`; the ends and the verdict's exit code this crate's (`report.rs`) |
 
@@ -76,22 +77,35 @@ of the time plane where they differ.
 | Comparison | Vendor | Ours | Models |
 | --- | --- | --- | --- |
 | `pbus-clear` | `phy_pbus_clear_reg`, complete rev0 ROM | `oer_chips_esp32s31_radio_phy::pbus_clear` | `PhyDevices`, both basebands, PBUS idle at its first read and 5 µs after each command |
-| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | none: the run until its first stop | `PhyDevices`, the Wi-Fi baseband enabled, PBUS idle at its first read |
+| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | none: the run to its return | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero |
 
-`registration` gives `init_data` and `cal_data` addresses no segment holds
-and `cal_mode` `PHY_RF_CAL_FULL`: a read of either table stops the run
-at its offset. Its report names the function the run stopped in, the
-address it read and what that address is (a table's offset, a name
-outside the library and the ROM, or nothing the run was given), the
-accesses it made on the models, its delays and its waits' samples. It has
-no second side and no verdict: its result is how the run ended, with its
-own exit code.
+`registration` gives `init_data` (ESP-IDF's default table), a zeroed
+`cal_data` and `cal_mode` `PHY_RF_CAL_FULL`. Three of its waits have no
+bound the models can end, and the models answer each as the hardware
+reads once ready:
+
+| Wait | The vendor's end | The answer | It rests on |
+| --- | --- | --- | --- |
+| The analog supply's SDM sample (`phy_wait_i2c_sdm_stable`) | the sample reads `0x5b`, or the MAC's microsecond counter moves 9 999 µs, which no model moves | the sample reads `PHY_I2C_SDM_STABLE_VALUE` | the PHY crate's constant (rev0 ROM's comparison) |
+| The RFPLL charge pump's lock (`phy_rfpll_chgp_cal`) | the lock status reads set, or 100 reads 20 µs apart, then a print | the status reads locked, its other bits as written | the PHY crate's `rfpll_charge_pump` (rev0 ROM) and the register model's field |
+| The frequency synthesizer's software start (`phy_set_chan_freq_sw_start`) | the frequency-ready field reads ready, no bound | ready at the first read after each start | the HAL's `FrequencySynthesizer` (`FrequencyReadiness::After(0)`) |
+
+`phy_get_mac_addr` reads the station's MAC address from the eFuse block,
+a per-chip value: the run reads zero, a block never programmed, and
+compares nothing that follows from it.
+
+Its report names how the run ended (its return, or the function it
+stopped in, the address it read and what that address is: a table's
+offset, a name outside the library and the ROM, or nothing the run was
+given), the accesses it made on the models, its delays and its waits'
+samples. It has no second side and no verdict: its result is how the
+run ended, with its own exit code.
 
 | Exit | `registration` |
 | --- | --- |
-| 0 | the run stopped: its result, named in the report |
-| 1 | it returned, with or without callee-saved registers changed |
-| 2 | it could not be run |
+| 0 | it returned, every callee-saved register as given |
+| 1 | it returned with callee-saved registers changed |
+| 2 | it stopped before its return, or could not be run |
 
 A comparison opens its own procedure in the PHY crate (`pub`, re-exported at
 the crate's root), whose argument `&mut impl SharedPhyContext` only the

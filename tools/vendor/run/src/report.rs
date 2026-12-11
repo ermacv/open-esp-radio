@@ -114,10 +114,11 @@ pub fn registration<'n>(
 ) -> Ending {
     let name = |pc: u32| names(pc).map_or_else(|| format!("{pc:#010x}"), str::to_owned);
     out.push_str(&format!(
-        "  models {} accesses on the journal, the last made in {}; delays {:?} µs; {} samples of a wait\n",
+        "  models {} accesses on the journal, the last made in {}; {} delays, {} µs in all; {} samples of a wait\n",
         ran.accesses,
         made_in(names, &ran.run.labels, usize::MAX),
-        ran.delays,
+        ran.delays.len(),
+        ran.delays.iter().map(|&micros| u64::from(micros)).sum::<u64>(),
         ran.samples,
     ));
     match &ran.run.ended {

@@ -11,6 +11,9 @@
 //!   [`Mark::Hold`] and moves the run's time n microseconds. Its own code
 //!   may read what no instruction of the set reads, such as the CPU's
 //!   counter.
+//! - A call to an answered address the caller names is taken: `a0` is
+//!   given its answer, nothing is marked and no time moves. It stands for
+//!   a function neither file defines, whose answer is a fact of the chip.
 //! - Every other call runs as the image's code.
 
 use oer_portable_mmio::hook::Hook;
@@ -81,11 +84,19 @@ pub enum Ended {
     Unmade,
 }
 
+/// The calls a run takes instead of running them.
+#[derive(Clone, Copy, Debug)]
+pub struct Calls<'c> {
+    /// The first address of the function whose calls are holds.
+    pub hold: Option<u32>,
+    /// Each address whose call returns, with the value it gives in `a0`.
+    pub answered: &'c [(u32, u32)],
+}
+
 /// The run's bus onto a journal.
 struct JournalBus<'l, A: Answers> {
     log: &'l JournalLog<A, Mark>,
-    /// The first address of the function whose calls are holds.
-    hold: Option<u32>,
+    calls: Calls<'l>,
     /// The entries the run made.
     entries: usize,
     /// The address each run of entries was made from, with the index of
@@ -94,11 +105,11 @@ struct JournalBus<'l, A: Answers> {
 }
 
 impl<'l, A: Answers> JournalBus<'l, A> {
-    /// The bus onto `log`, taking each call to `hold` as a hold.
-    const fn new(log: &'l JournalLog<A, Mark>, hold: Option<u32>) -> Self {
+    /// The bus onto `log`, taking `calls`.
+    const fn new(log: &'l JournalLog<A, Mark>, calls: Calls<'l>) -> Self {
         Self {
             log,
-            hold,
+            calls,
             entries: 0,
             labels: Vec::new(),
         }
@@ -161,7 +172,11 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
     }
 
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
-        if Some(target) != self.hold {
+        if let Some(&(_, answer)) = self.calls.answered.iter().find(|&&(at, _)| at == target) {
+            registers.set(Reg::A0, answer);
+            return Called::Taken;
+        }
+        if Some(target) != self.calls.hold {
             return Called::NotTaken;
         }
         let Some(micros) = registers.get(Reg::A0) else {
@@ -185,16 +200,17 @@ pub struct Run {
 }
 
 /// Run the function at `entry` of `image` with `arguments` in its
-/// argument registers on `log`, whose memories the caller placed; each
-/// call to `hold` is taken as a hold of `a0` microseconds.
+/// argument registers on `log`, whose memories the caller placed, taking
+/// `calls`: each call to the hold is a hold of `a0` microseconds, each
+/// answered call returns its answer.
 pub fn run<A: Answers>(
     image: &Image,
     entry: u32,
     arguments: &[(Reg, u32)],
-    hold: Option<u32>,
+    calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
 ) -> Run {
-    let mut bus = JournalBus::new(log, hold);
+    let mut bus = JournalBus::new(log, calls);
     let Ok(mut machine) = Machine::new(image.memory.clone(), entry, SENTINEL, RUNS) else {
         return Run {
             ended: Ended::Unmade,
