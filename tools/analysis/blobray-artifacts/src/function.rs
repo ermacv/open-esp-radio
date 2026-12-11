@@ -4,7 +4,6 @@ use oer_tools_analysis_elf::{Place, RawSymbol, SectionKind, Target};
 use oer_tools_analysis_riscv_model::*;
 
 pub struct FunctionView<'a> {
-    pub abi: RiscvAbi,
     pub address_space: CodeAddressSpace,
     pub image: Option<&'a dyn ImageMemory>,
     pub section: u32,
@@ -39,7 +38,6 @@ pub struct PreparedObject<'a> {
     bytes: &'a [u8],
     read: Read<'a>,
     occurrence: Option<ObjectId>,
-    abi: RiscvAbi,
     targets: Vec<Option<std::sync::Arc<ReferenceTarget>>>,
     sections: Vec<Option<PreparedSection>>,
 }
@@ -196,10 +194,9 @@ pub fn prepare_captured<'a>(
         oer_tools_analysis_elf::File::Archive(_) => return Ok(Err(OutsideProfile::NotRv32Object)),
     };
     let contents = file.contents();
-    let abi = match oer_tools_analysis_riscv_program::abi(contents) {
-        Ok(abi) => abi,
-        Err(outside) => return Ok(Err(outside)),
-    };
+    if let Err(outside) = oer_tools_analysis_riscv_program::abi(contents) {
+        return Ok(Err(outside));
+    }
     let symbols = contents.symbol_count();
     let mut targets = reserved(symbols)?;
     targets.resize_with(symbols, || None);
@@ -209,7 +206,6 @@ pub fn prepare_captured<'a>(
         bytes,
         read: file,
         occurrence: None,
-        abi,
         targets,
         sections,
     }))
@@ -505,7 +501,6 @@ impl<'data> PreparedObject<'data> {
         control.phase(RunPhase::AnalyzeFunction)?;
         consume(
             FunctionView {
-                abi: self.abi,
                 address_space: match &self.read {
                     Read::Executable { .. } => CodeAddressSpace::Image,
                     Read::Object(_) => CodeAddressSpace::Section,

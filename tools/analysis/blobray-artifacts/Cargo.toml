@@ -13,10 +13,9 @@ oer-tools-analysis-blobray-domain = { path = "../blobray-domain" }
 oer-tools-analysis-elf = { path = "../elf" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 oer-tools-analysis-riscv-program = { path = "../riscv-program" }
-object = { workspace = true, features = ["archive", "elf", "read", "std"] }
 
 [dev-dependencies]
-object = { workspace = true, features = ["elf", "std", "write"] }
+object = { workspace = true, features = ["archive", "elf", "read", "std", "write"] }
 
 [lints]
 workspace = true

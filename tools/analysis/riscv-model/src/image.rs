@@ -1,16 +1,6 @@
-//! Static RV32 image values: the ELF ABI, load segments and executable
-//! mappings. No loading or relocation.
+//! Static RV32 image values: load segments and executable mappings. No
+//! loading or relocation.
 use serde::{Deserialize, Serialize};
-
-/// ELF-declared floating-point calling convention, separate from instruction
-/// coverage and from the integer analysis profile. No execution support implied.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RiscvAbi {
-    Ilp32,
-    Ilp32f,
-    Ilp32d,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -50,9 +50,8 @@ resets at non-base instructions or control transfers. Reaching producers
 accept a broader instruction set but explicitly abandon the proof on
 `Unsupported` before querying the destination.
 
-[Image values](src/image.rs) record the ELF floating-point calling
-convention (`RiscvAbi`) separately from the RV32 integer-analysis target,
-load segments (`ImageSegment`) and the windows a caller
+[Image values](src/image.rs) record load segments (`ImageSegment`) and
+the windows a caller
 asserts read-only at run time whatever an image's section flags say
 (`ReadOnlyWindow`). The
 [byte-source port](src/source.rs) `ByteSource` gives stable positional,
