@@ -307,17 +307,8 @@ pub(super) fn analyze(
             if payload.is_none() {
                 gap("object payload unavailable", c)?;
             }
-            if !elf.as_ref().is_some_and(|e| {
-                oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
-                    e.bits,
-                    e.little_endian,
-                    e.machine,
-                ) && matches!(e.kind, ElfKind::Object | ElfKind::Executable)
-            }) {
-                gap(
-                    "object is not a supported ELF32 little-endian RISC-V relocatable or executable",
-                    c,
-                )?;
+            if super::in_profile(elf.as_ref()).is_err() {
+                gap(super::OUTSIDE_PROFILE, c)?;
             }
             for d in &selection.diagnostics {
                 gap(&format!("{:?}: {}: {}", d.code, d.context, d.message), c)?;

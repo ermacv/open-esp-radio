@@ -4,6 +4,21 @@ use super::*;
 use crate::meter::Meter;
 use oer_tools_analysis_elf::{Contents, Place, SymbolTable};
 
+/// The profile of an inspected file, by the header its inventory keeps.
+///
+/// # Errors
+///
+/// [`OutsideProfile::NotRv32Object`]: another class, byte order or machine.
+pub fn profile(
+    elf: &ElfInventory,
+) -> std::result::Result<oer_tools_analysis_riscv_program::rv32::Rv32, OutsideProfile> {
+    oer_tools_analysis_riscv_program::rv32::profile(&oer_tools_analysis_elf::Header {
+        bits: elf.bits,
+        little_endian: elf.little_endian,
+        machine: elf.machine,
+    })
+}
+
 /// Unknown payloads only need a prefix and streaming hash. An ELF payload
 /// is read whole, once, by the ELF reading.
 pub fn inspect_source(

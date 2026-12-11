@@ -28,6 +28,7 @@ pub use object::elf::{
 };
 
 use object::elf::{FileFlags, RelocationType};
+use oer_tools_analysis_riscv_model::OutsideProfile;
 
 /// The bits of the location a relocation patches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -271,10 +272,22 @@ pub fn header_flags(e_flags: u32) -> HeaderFlags {
     }
 }
 
-/// Whether a header is an RV32 little-endian file's, whether it is
-/// relocatable or executable.
-pub fn is_riscv32_little_endian(bits: u8, little_endian: bool, machine: u16) -> bool {
-    bits == 32 && little_endian && machine == object::elf::EM_RISCV.0
+/// The proof that a file's header is an RV32 little-endian one, whether
+/// the file is relocatable or executable: its words are read little-endian.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rv32(());
+
+/// The header's profile: RV32 little-endian, or outside the profile.
+///
+/// # Errors
+///
+/// [`OutsideProfile::NotRv32Object`]: another class, byte order or machine.
+pub fn profile(header: &oer_tools_analysis_elf::Header) -> Result<Rv32, OutsideProfile> {
+    if header.bits == 32 && header.little_endian && header.machine == object::elf::EM_RISCV.0 {
+        Ok(Rv32(()))
+    } else {
+        Err(OutsideProfile::NotRv32Object)
+    }
 }
 
 /// A static little-endian RV32 executable, read from `bytes`: the ELF
@@ -288,8 +301,7 @@ pub fn executable(
     bytes: &[u8],
 ) -> oer_tools_analysis_elf::Result<oer_tools_analysis_elf::Executable<'_>> {
     let elf = oer_tools_analysis_elf::Executable::read(bytes)?;
-    let header = elf.header();
-    if !is_riscv32_little_endian(header.bits, header.little_endian, header.machine) {
+    if profile(&elf.header()).is_err() {
         return Err(oer_tools_analysis_elf::Error::new(
             "not a static little-endian RV32 executable",
         ));

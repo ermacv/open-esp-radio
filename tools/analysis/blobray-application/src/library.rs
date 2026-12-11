@@ -531,6 +531,19 @@ impl FunctionSink for Records<'_> {
     }
 }
 
+/// The gap of an object outside the profile.
+const OUTSIDE_PROFILE: &str =
+    "object is not a supported ELF32 little-endian RISC-V relocatable or executable";
+
+/// The profile of an inspected member: none without an ELF inventory (its
+/// bytes are no ELF file), else its header's.
+fn in_profile(
+    elf: Option<&ElfInventory>,
+) -> std::result::Result<oer_tools_analysis_riscv_program::rv32::Rv32, OutsideProfile> {
+    elf.ok_or(OutsideProfile::NotRv32Object)
+        .and_then(oer_tools_analysis_blobray_artifacts::profile)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_object(
     input: u64,
@@ -571,17 +584,8 @@ fn analyze_object(
     if payload.is_none() {
         gap("object payload unavailable", control)?;
     }
-    if !elf.as_ref().is_some_and(|e| {
-        oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
-            e.bits,
-            e.little_endian,
-            e.machine,
-        ) && matches!(e.kind, ElfKind::Object | ElfKind::Executable)
-    }) {
-        gap(
-            "object is not a supported ELF32 little-endian RISC-V relocatable or executable",
-            control,
-        )?;
+    if in_profile(elf.as_ref()).is_err() {
+        gap(OUTSIDE_PROFILE, control)?;
     }
     for d in &selection.diagnostics {
         gap(

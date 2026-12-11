@@ -32,7 +32,7 @@ use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 mod meter;
 mod stream;
-pub use stream::{inspect_payload, inspect_source};
+pub use stream::{inspect_payload, inspect_source, profile};
 
 fn diagnostic(
     code: DiagnosticCode,

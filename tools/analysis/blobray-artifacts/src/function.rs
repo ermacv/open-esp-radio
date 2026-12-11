@@ -151,13 +151,8 @@ pub fn prepare_captured<'a>(
         oer_tools_analysis_elf::File::Executable(executable) => executable.contents(),
         oer_tools_analysis_elf::File::Archive(_) => return Ok(Err(OutsideProfile::NotRv32Object)),
     };
-    let header = contents.header();
-    if !oer_tools_analysis_riscv_program::rv32::is_riscv32_little_endian(
-        header.bits,
-        header.little_endian,
-        header.machine,
-    ) {
-        return Ok(Err(OutsideProfile::NotRv32Object));
+    if let Err(outside) = oer_tools_analysis_riscv_program::rv32::profile(&contents.header()) {
+        return Ok(Err(outside));
     }
     let mut static_tables = 0;
     let mut dynamic_tables = 0;
