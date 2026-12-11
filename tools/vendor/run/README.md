@@ -92,9 +92,12 @@ Each side's view holds what it made after its registration. The vendor's
 arguments are its own callers' (the source at each, `after.rs`): a
 constant, the address of a data object of the image plus an offset, or a
 byte of one as the registration left it. Our grant protect is a port that
-keeps its edges; the pinned library's `phy_acquire_grant_protect` and
-`phy_release_grant_protect` return 0 and write nothing (ESP-IDF's
-coexistence component defines them in a whole image).
+keeps its edges. In the pinned `libphy.a`, `phy_acquire_grant_protect`
+and `phy_release_grant_protect` are weak stubs (`phy_track.o`); the
+global ones, which write the coexistence block, are `libcoexist.a`'s
+(`coexist_api.o`). The run links only `libphy.a` over the ROM, so the
+stubs run: a whole vendor image writes the coexistence block there, the
+run does not.
 
 `registration` gives `init_data` (ESP-IDF's default table), a zeroed
 `cal_data` and `cal_mode` `PHY_RF_CAL_FULL`. Three of its waits have no

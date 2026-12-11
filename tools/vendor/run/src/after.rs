@@ -309,8 +309,11 @@ impl Family {
 /// Our side's grant protect: it keeps each edge it is asked for, and
 /// refuses an edge to the state it is in, as the HAL's port does. The
 /// vendor's `phy_acquire_grant_protect` and `phy_release_grant_protect`
-/// write the coexistence block, which no model holds: those writes are a
-/// known difference of the access plane.
+/// in the pinned `libphy.a` are weak stubs (`phy_track.o`, 4 bytes each);
+/// the global ones that write the coexistence block are `libcoexist.a`'s
+/// (`coexist_api.o`). The run links only `libphy.a` over the ROM, so the
+/// stubs run and the vendor's side has no coexistence write that a whole
+/// image has.
 #[derive(Debug, Default)]
 struct Grant {
     held: bool,
