@@ -122,7 +122,29 @@ impl<'o, O> ObserverSlot<'o, O> {
     }
 }
 
+/// TRIAL (tasks/648, measure branch, not for a PR): a point inside the
+/// tracking pass, after the named step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PassMark {
+    Begin,
+    Rfpll,
+    WifiI2c,
+    TxPower,
+    CommonPbusClear,
+    CommonDcode,
+    CommonRxGain,
+    CommonChannel,
+    CommonEnd,
+    TransmitPbusClear,
+    TransmitTxDcAndGain,
+    TransmitEnd,
+    Temperature,
+}
+
 pub trait PhyTargetObserver {
+    /// TRIAL (tasks/648): the pass reached `_mark` at the counter's
+    /// `_cycles`.
+    fn pass_mark(&mut self, _mark: PassMark, _cycles: u32) {}
     /// One completed or expired readiness wait, measured after the 2-us settle.
     fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: bool) {}
     /// Emitted only after the sensor child commits its observed temperature.

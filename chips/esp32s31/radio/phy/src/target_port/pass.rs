@@ -89,6 +89,10 @@ where
     if policy.tracking_inhibited {
         return Ok(outcome);
     }
+    let mark = |observer: &mut O, at: super::PassMark| {
+        observer.pass_mark(at, oer_portable_settle::SettleCounter::sample(timer));
+    };
+    mark(observer, super::PassMark::Begin);
     if policy.rfpll_cap_tracking_enabled {
         outcome.rfpll_corrected = super::tracking::rfpll::<D, _, _, _>(
             timer,
@@ -98,10 +102,13 @@ where
             policy.rfpll_cap_tracking_threshold,
         )?;
     }
+    mark(observer, super::PassMark::Rfpll);
     outcome.wifi_i2c_changed = crate::tracking::i2c::track(timer, registers, state)
         .map_err(|fault| TargetPhyParamTrackingError::Step(fault.into()))?;
+    mark(observer, super::PassMark::WifiI2c);
     outcome.tx_power.wifi =
         super::tracking::tx_power::<D, _, _, _>(timer, registers, grant, state)?;
+    mark(observer, super::PassMark::TxPower);
     if policy.calibration_tracking_enabled {
         outcome.calibration = super::tracking::calibration::<D, _, _, _, _>(
             timer,
@@ -132,5 +139,6 @@ where
         Some(oer_portable_clock::Clock::now(timer).as_micros()),
     );
     observer.temperature_completed(temperature);
+    mark(observer, super::PassMark::Temperature);
     Ok(outcome)
 }

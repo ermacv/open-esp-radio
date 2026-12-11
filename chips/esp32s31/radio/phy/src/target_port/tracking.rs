@@ -528,6 +528,7 @@ where
         .is_due()
     {
         common::<D, _, _, _, _>(counter, registers, grant, observer, state)?;
+        observer.pass_mark(super::PassMark::CommonEnd, counter.sample());
         state.commit_common_reference();
         progress.common = true;
     }
@@ -540,6 +541,7 @@ where
         .is_due()
     {
         transmit::<D, _, _, _, _>(counter, registers, grant, observer, state)?;
+        observer.pass_mark(super::PassMark::TransmitEnd, counter.sample());
         state.commit_transmit_reference();
         progress.transmit = true;
     }
@@ -573,6 +575,7 @@ where
                 },
                 |forced: &mut Forced<'_, '_, D, K, R>| {
                     pbus_clear::<D, _, _>(counter, forced.registers, state)?;
+                    observer.pass_mark(super::PassMark::CommonPbusClear, counter.sample());
                     let codes = crate::analog::dcode::dcode::<D, _>(
                         counter,
                         forced.registers,
@@ -581,12 +584,14 @@ where
                     )
                     .map_err(|fault| Stop::Failure(Failure::Dcode(fault)))?;
                     state.apply_dcode_outcome(codes);
+                    observer.pass_mark(super::PassMark::CommonDcode, counter.sample());
                     within(
                         BasebandOff {
                             registers: &mut *forced.registers,
                         },
                         |off: &mut BasebandOff<'_, R>| {
                             rx_gain::<D, _, _>(counter, off.registers, state)?;
+                            observer.pass_mark(super::PassMark::CommonRxGain, counter.sample());
                             let request = ChannelRequest {
                                 channel_or_frequency: state.current_wifi_channel(),
                                 cbw: state.current_wifi_channel_bandwidth(),
@@ -601,7 +606,10 @@ where
                                 PhyForceTxRxDepth::OUTERMOST.nested(),
                                 request,
                             )
-                            .map(|_| ())
+                            .map(|_| {
+                                observer
+                                    .pass_mark(super::PassMark::CommonChannel, counter.sample());
+                            })
                             .map_err(|failure| Stop::Failure(Failure::Channel(failure)))
                         },
                     )
@@ -656,6 +664,10 @@ where
                                 },
                                 |gain: &mut DigitalGain<'_, R>| {
                                     pbus_clear::<D, _, _>(counter, gain.registers, state)?;
+                                    observer.pass_mark(
+                                        super::PassMark::TransmitPbusClear,
+                                        counter.sample(),
+                                    );
                                     within(
                                         BasebandOff {
                                             registers: &mut *gain.registers,
@@ -673,6 +685,13 @@ where
                                                         observer,
                                                         state,
                                                     )
+                                                    .map(|done| {
+                                                        observer.pass_mark(
+                                                            super::PassMark::TransmitTxDcAndGain,
+                                                            counter.sample(),
+                                                        );
+                                                        done
+                                                    })
                                                 },
                                             )
                                         },

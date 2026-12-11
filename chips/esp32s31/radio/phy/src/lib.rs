@@ -160,6 +160,7 @@ pub use analog::dcode::dcode;
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::pbus::PhyForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
+pub use target_port::PassMark;
 pub use target_port::channel::channel;
 pub use target_port::pass::pass;
 pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};

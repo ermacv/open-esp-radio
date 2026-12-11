@@ -1166,6 +1166,13 @@ pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
+    PassSegmented(service::PassSegmented),
+}
+
+impl From<service::PassSegmented> for Answer {
+    fn from(answer: service::PassSegmented) -> Self {
+        Self::PassSegmented(answer)
+    }
 }
 
 impl From<service::LastPassed> for Answer {
@@ -1308,6 +1315,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
+            Self::PassSegmented(answer) => frame.write(answer),
         }
     }
 }
@@ -1709,7 +1717,11 @@ async fn power_turn<'a, 't>(
 /// close's and the wake's times in microseconds.
 /// The power detector's conversions a tracking pass reads, and its
 /// temperature read's DAC told to the turn's.
-struct ConversionTally<'d>(service::Conversions, &'d FirstDac);
+struct ConversionTally<'d>(
+    service::Conversions,
+    &'d FirstDac,
+    &'d crate::radio::WaitBook,
+);
 
 impl ConversionTally<'_> {
     const fn conversions(&self) -> service::Conversions {
@@ -1718,6 +1730,9 @@ impl ConversionTally<'_> {
 }
 
 impl PhyTargetObserver for &mut ConversionTally<'_> {
+    fn pass_mark(&mut self, mark: oer_chips_esp32s31_radio_phy::PassMark, cycles: u32) {
+        crate::radio::pass_segments::mark(self.2, mark, cycles);
+    }
     fn temperature_completed(&mut self, outcome: PhyTemperatureOutcome) {
         let mut dac = self.1;
         dac.temperature_completed(outcome);
@@ -1759,7 +1774,7 @@ async fn track_now<'a, 't>(
     ),
     Failure,
 > {
-    let mut tally = ConversionTally(service::Conversions::default(), dac);
+    let mut tally = ConversionTally(service::Conversions::default(), dac, timer.tally());
     open.set_calibration_threshold(match threshold {
         service::PassThreshold::Zero => CalibrationThreshold::Diagnostic(0),
         service::PassThreshold::Vendor => CalibrationThreshold::Vendor,
@@ -1850,6 +1865,9 @@ fn refuse(
             answer(identity, service::RestoreTable::Refused(refusal));
         }
         ReceiverCommand::LastPass(_) => answer(identity, service::LastPassed::Refused(refusal)),
+        ReceiverCommand::PassSegments(_) => {
+            answer(identity, service::PassSegmented::Refused(refusal));
+        }
     }
 }
 
@@ -2589,6 +2607,13 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     },
                 }));
             }
+            ReceiverCommand::PassSegments(_) => answer(
+                id,
+                match crate::radio::pass_segments::last() {
+                    Some(segments) => service::PassSegmented::Segments(segments),
+                    None => service::PassSegmented::NoPass,
+                },
+            ),
             ReceiverCommand::LastPass(_) => answer(
                 id,
                 match last_pass {
@@ -2992,7 +3017,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::LevelWait(_)
                     | ReceiverCommand::LevelRestart(_)
                     | ReceiverCommand::RestoreFields(_)
-                    | ReceiverCommand::LastPass(_) => {}
+                    | ReceiverCommand::LastPass(_)
+                    | ReceiverCommand::PassSegments(_) => {}
                 }
             }
         }
