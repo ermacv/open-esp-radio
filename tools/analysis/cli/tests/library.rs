@@ -94,9 +94,12 @@ fn accesses_with(
     let mut records = Vec::new();
     let (summary, _) = register_accesses(
         inputs,
-        assumptions,
+        Assumptions {
+            undeclared: support::read_as_every(),
+            ..assumptions
+        },
         ranges,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &support::Riscv,
         &mut control,
         &mut |record, _| {
             records.push(record.clone());
@@ -603,6 +606,7 @@ fn a_call_takes_the_constants_its_callee_returns() {
                 call_results: &[],
                 read_only: &[],
                 declarations: &[],
+                undeclared: support::read_as_every(),
             },
         )
         .unwrap();
@@ -701,6 +705,7 @@ fn returned_addresses(inputs: &[Executable], name: &str) -> Vec<u32> {
             call_results: &[],
             read_only: &[],
             declarations: &[],
+            undeclared: support::read_as_every(),
         },
     )
     .unwrap();
@@ -900,9 +905,12 @@ fn independent_inputs_merge_typed_local_exhaustion_without_reanalysis() {
     let analyze = |inputs: &[Executable]| {
         register_accesses(
             inputs,
-            Assumptions::default(),
+            Assumptions {
+                undeclared: support::read_as_every(),
+                ..Assumptions::default()
+            },
             &ranges,
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &support::Riscv,
             &mut Work::new(WORK_UNITS),
             &mut |_, _| Ok(()),
         )

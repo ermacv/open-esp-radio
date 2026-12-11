@@ -55,11 +55,22 @@ struct Assumptions {
     /// stay symbolic, so the analysis takes more memory and work.
     #[arg(long)]
     pointer_chains: bool,
+    /// Read an input that declares no architecture (`Tag_RISCV_arch`) as
+    /// this ISA string declares (`rv32imc`); an input that declares one,
+    /// and each archive member that does, is read by its own. Without it,
+    /// an input that declares none is refused.
+    #[arg(long, value_name = "ISA")]
+    isa: Option<String>,
 }
 
 impl Assumptions {
-    fn analysis(&self) -> app::library::Assumptions<'_> {
-        app::library::Assumptions {
+    /// The application's assumptions.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidRequest`: `--isa` is no RV32I ISA string.
+    fn analysis(&self) -> Result<app::library::Assumptions<'_>> {
+        Ok(app::library::Assumptions {
             functions: &[],
             symbolic_stores: false,
             pointer_chains: self.pointer_chains,
@@ -69,7 +80,40 @@ impl Assumptions {
             call_results: &[],
             read_only: &self.read_only,
             declarations: &[],
+            undeclared: undeclared(self.isa.as_deref())?,
+        })
+    }
+}
+
+/// How an input that declares no architecture is read: as `isa` declares,
+/// or refused without it.
+///
+/// # Errors
+///
+/// `InvalidRequest`: `isa` is no RV32I ISA string.
+fn undeclared(isa: Option<&str>) -> Result<app::sets::Undeclared<'_>> {
+    let Some(isa) = isa else {
+        return Ok(app::sets::Undeclared::Refused);
+    };
+    match oer_tools_analysis_riscv_decode::FileSet::read(Some(isa)) {
+        Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) => {
+            Ok(app::sets::Undeclared::ReadAs(declared))
         }
+        Ok(oer_tools_analysis_riscv_decode::FileSet::Undeclared) | Err(_) => {
+            Err(invalid(&format!("--isa {isa}: no RV32I ISA string")))
+        }
+    }
+}
+
+/// The RISC-V decoder of each file, made for the set the file is read by.
+struct Riscv;
+
+impl app::sets::Decoders for Riscv {
+    fn decoder(
+        &self,
+        set: oer_tools_analysis_riscv_decode::Extensions,
+    ) -> Box<dyn oer_tools_analysis_riscv_model::FunctionSemantics + '_> {
+        Box::new(oer_tools_analysis_riscv_lift::RiscvDecoder::new(set))
     }
 }
 
@@ -521,7 +565,7 @@ fn run<B: Binding>(
                     functions: &analyzed,
                     call_results: &call_results,
                     symbolic_stores,
-                    ..assumptions.analysis()
+                    ..assumptions.analysis()?
                 },
                 limits,
                 files,
@@ -537,7 +581,7 @@ fn run<B: Binding>(
             parse_inputs(files, inputs)?,
             &named,
             functions,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -552,7 +596,7 @@ fn run<B: Binding>(
             parse_inputs(files, inputs)?,
             offset,
             width,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -566,7 +610,7 @@ fn run<B: Binding>(
             parse_inputs(files, inputs)?,
             &named,
             symbols,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -580,7 +624,7 @@ fn run<B: Binding>(
             parse_inputs(files, inputs)?,
             &named,
             symbols,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -599,7 +643,7 @@ fn run<B: Binding>(
                 constant_words.into_iter().chain(constant_bytes).collect();
             let analysis = app::library::Assumptions {
                 declarations: &declarations,
-                ..assumptions.analysis()
+                ..assumptions.analysis()?
             };
             parameter_origins(
                 parse_inputs(files, inputs)?,
@@ -625,7 +669,7 @@ fn run<B: Binding>(
             parse_inputs(files, old)?,
             parse_inputs(files, new)?,
             ranges,
-            assumptions.analysis(),
+            assumptions.analysis()?,
             limits,
             files,
             Answer { format, sink },
@@ -685,7 +729,7 @@ fn field_accesses(
         assumptions,
         offset,
         width,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -836,7 +880,7 @@ fn function_records(
             functions: &names,
             ..assumptions
         },
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &Riscv,
         &mut control,
         &mut |outcome, _| {
             match outcome {
@@ -974,14 +1018,8 @@ fn mmio_diff(
     let (old_inputs, old) = read(old)?;
     let (new_inputs, new) = read(new)?;
     let mut control = limits.control();
-    let (diff, limited) = app::mmio_diff::mmio_diff(
-        &old,
-        &new,
-        assumptions,
-        &ranges,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
-        &mut control,
-    )?;
+    let (diff, limited) =
+        app::mmio_diff::mmio_diff(&old, &new, assumptions, &ranges, &Riscv, &mut control)?;
     let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
@@ -1443,7 +1481,7 @@ fn register_accesses_document(
         executables,
         assumptions,
         &ranges,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &Riscv,
         &mut control,
         &mut |record, _| {
             if !filter.keeps(record) {
@@ -1608,7 +1646,7 @@ fn call_arguments(
         &executables,
         assumptions,
         &symbols,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -1748,7 +1786,7 @@ fn parameter_origins(
             parameter,
             stores: with_stores,
         },
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &Riscv,
         &mut control,
     )?;
     let mut out = std::io::BufWriter::new(sink);
@@ -1849,7 +1887,7 @@ fn callers(
         &executables,
         assumptions,
         &symbols,
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        &Riscv,
         &mut control,
         &mut |result, _| {
             match result {
@@ -2195,6 +2233,9 @@ mod cli_tests {
             "register-accesses",
             "--input",
             "library=a.elf",
+            // The synthetic object declares no architecture.
+            "--isa",
+            "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
             "--max-work-units",
             &work.to_string(),
         ])
@@ -2217,7 +2258,7 @@ mod cli_tests {
                 filter: app::access_groups::AccessFilter::default(),
                 group_by: None,
             },
-            assumptions.analysis(),
+            assumptions.analysis().expect("an RV32I --isa"),
             &limits,
             Answer {
                 format,
@@ -2248,9 +2289,13 @@ mod cli_tests {
         let mut records = 0;
         let error = app::library::register_accesses(
             &[two_loads()],
-            app::library::Assumptions::default(),
+            app::library::Assumptions {
+                undeclared: undeclared(Some("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"))
+                    .expect("an RV32I string"),
+                ..app::library::Assumptions::default()
+            },
             &[],
-            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &Riscv,
             &mut oer_tools_analysis_riscv_model::Work::new(low),
             &mut |_, _| {
                 records += 1;

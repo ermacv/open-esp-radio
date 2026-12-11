@@ -109,6 +109,8 @@ fn invoke(command: &str, inputs: &[Vec<u8>], extra: &[&str]) -> super::Output {
     for binding in &bindings {
         words.extend(["--input", binding.as_str()]);
     }
+    // The synthetic objects declare no architecture.
+    words.extend(["--isa", "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp"]);
     words.extend(extra);
     let files: Vec<(&str, &[u8])> = names
         .iter()

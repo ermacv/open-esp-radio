@@ -1,6 +1,7 @@
 #![no_std]
 
 core::arch::global_asm!(r#"
+.attribute arch, "rv32i2p1_m2p0_a2p1_c2p0_zicsr2p0"
 .option norvc
 .option norelax
 .macro function name

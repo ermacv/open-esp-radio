@@ -34,6 +34,7 @@
       "--signatures",
       "--read-only",
       "--pointer-chains",
+      "--isa",
       "--analysis-profile",
       "--max-work-units"
     ],
@@ -53,6 +54,7 @@
       "--signatures",
       "--read-only",
       "--pointer-chains",
+      "--isa",
       "--analysis-profile",
       "--max-work-units"
     ],
@@ -73,6 +75,7 @@
       "--signatures",
       "--read-only",
       "--pointer-chains",
+      "--isa",
       "--analysis-profile",
       "--max-work-units"
     ],
@@ -92,6 +95,7 @@
       "--signatures",
       "--read-only",
       "--pointer-chains",
+      "--isa",
       "--analysis-profile",
       "--max-work-units"
     ],
@@ -112,6 +116,7 @@
       "--signatures",
       "--read-only",
       "--pointer-chains",
+      "--isa",
       "--analysis-profile",
       "--max-work-units"
     ],
@@ -160,6 +165,7 @@
       "--signatures",
       "--read-only",
       "--pointer-chains",
+      "--isa",
       "--analysis-profile",
       "--max-work-units"
     ],
@@ -183,6 +189,7 @@
       "--signatures",
       "--read-only",
       "--pointer-chains",
+      "--isa",
       "--analysis-profile",
       "--max-work-units"
     ],

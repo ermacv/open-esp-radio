@@ -131,8 +131,12 @@ fn analyze_with(object: Vec<u8>, control: &mut Work) -> Result<Analysis> {
     let mut found = None;
     analyze_library(
         &[library],
-        Assumptions::default(),
-        &oer_tools_analysis_riscv_lift::RiscvDecoder,
+        // The synthetic objects declare no architecture.
+        Assumptions {
+            undeclared: support::read_as_every(),
+            ..Assumptions::default()
+        },
+        &support::Riscv,
         control,
         &mut |outcome, _| {
             match outcome {

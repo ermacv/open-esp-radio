@@ -34,9 +34,20 @@ fn ran<T>(limit: u64, operation: impl FnOnce(&mut Work) -> Result<T, Error>) -> 
     }
 }
 
-/// The decoder every library operation is given.
-const DECODER: &oer_tools_analysis_riscv_lift::RiscvDecoder =
-    &oer_tools_analysis_riscv_lift::RiscvDecoder;
+/// The decoders every library operation is given: each file's for the
+/// set it is read by.
+struct Riscv;
+
+impl oer_tools_analysis_blobray_application::sets::Decoders for Riscv {
+    fn decoder(
+        &self,
+        set: oer_tools_analysis_riscv_decode::Extensions,
+    ) -> Box<dyn oer_tools_analysis_riscv_model::FunctionSemantics + '_> {
+        Box::new(oer_tools_analysis_riscv_lift::RiscvDecoder::new(set))
+    }
+}
+
+const DECODER: &Riscv = &Riscv;
 
 pub fn inventory(executable: &Executable, limit: u64) -> Ran<ArtifactInventory> {
     ran(limit, |control| captured::inventory(executable, control))
