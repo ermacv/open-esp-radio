@@ -3,6 +3,7 @@
 //! shows our models' register accesses and nothing of the vendor's bytes.
 
 use oer_tools_analysis_journal_run::{
+    planes::{Planed, Viewed},
     report::{self as planes_report, Side, Verdict, made_in},
     run,
 };
@@ -10,7 +11,7 @@ use oer_tools_analysis_riscv_execute::Stop;
 
 use crate::{
     pbus_clear::Compared,
-    registration::{self, Ending, Owner},
+    registration::{self, Owner},
 };
 
 #[cfg(test)]
@@ -34,7 +35,17 @@ fn ends<'n>(
         Ok((cleared, record)) => format!("{cleared:?}, record {record:?}"),
         Err(error) => format!("not run: {error:?}"),
     };
-    let (vendor, ran) = match &compared.vendor.ended {
+    let (vendor, ran) = vendor_end(&compared.vendor, names);
+    out.push_str(&format!(
+        "  ends     ours   {ours}\n           vendor {vendor}\n"
+    ));
+    ran && compared.ours.is_ok()
+}
+
+/// How the vendor's `run` ended, its functions named by `names`, and
+/// whether it returned as the ABI asks.
+fn vendor_end<'n>(run: &run::Run, names: &impl Fn(u32) -> Option<&'n str>) -> (String, bool) {
+    match &run.ended {
         run::Ended::Returned { steps } => (
             format!("returned in {steps} steps, sp and s0-s11 as given"),
             true,
@@ -43,19 +54,43 @@ fn ends<'n>(
             format!("returned in {steps} steps with callee-saved registers changed: {registers:?}"),
             false,
         ),
-        run::Ended::Stopped { pc, stop, steps } => (
-            format!(
+        run::Ended::Stopped { pc, stop, steps } => {
+            let mut text = format!(
                 "stopped at {pc:#010x} in {} after {steps} steps: {stop:?}",
-                made_in(names, &compared.vendor.labels, usize::MAX)
-            ),
-            false,
-        ),
+                made_in(names, &run.labels, usize::MAX)
+            );
+            if let Some(address) = stopped_at(*stop) {
+                let what = match registration::owner(address) {
+                    Owner::InitData(offset) => format!("init_data + {offset:#x}"),
+                    Owner::CalData(offset) => format!("cal_data + {offset:#x}"),
+                    Owner::Outside(outside) => {
+                        format!("`{outside}`, outside the library and the ROM")
+                    }
+                    Owner::Nothing => names(address).map_or_else(
+                        || "nothing the run was given: no segment, no model".to_owned(),
+                        |function| format!("in {function}"),
+                    ),
+                };
+                text.push_str(&format!("; it read {address:#010x}: {what}"));
+            }
+            (text, false)
+        }
         run::Ended::Unmade => ("not run: the sentinel lies in a segment".to_owned(), false),
-    };
-    out.push_str(&format!(
-        "  ends     ours   {ours}\n           vendor {vendor}\n"
-    ));
-    ran && compared.ours.is_ok()
+    }
+}
+
+/// A side's counts: its accesses, its places of time, and its waits'
+/// samples, which are not compared.
+fn counts(view: &[Viewed]) -> String {
+    let accesses = view
+        .iter()
+        .filter(|viewed| matches!(viewed.entry, Planed::Access(_)))
+        .count();
+    let samples: u64 = view.iter().map(|viewed| u64::from(viewed.samples)).sum();
+    format!(
+        "{accesses} accesses, {} places of time, {samples} samples",
+        view.len().saturating_sub(accesses)
+    )
 }
 
 /// Write `compared`'s report to `out`, the vendor's functions named by
@@ -104,60 +139,46 @@ const fn stopped_at(stop: Stop) -> Option<u32> {
     }
 }
 
-/// Write the registration's run to `out`, its functions named by
-/// `names`: how it ended, the function it was in, and what the address
-/// of its stop is; how the run ended. A stop is this comparison's result.
+/// Write the two sides of a registration, or of a second entry after it,
+/// to `out`, the vendor's functions named by `names`, and give its
+/// verdict.
 pub fn registration<'n>(
     out: &mut String,
-    ran: &registration::Ran,
+    compared: &registration::Compared,
     names: &impl Fn(u32) -> Option<&'n str>,
-) -> Ending {
-    let name = |pc: u32| names(pc).map_or_else(|| format!("{pc:#010x}"), str::to_owned);
+) -> Verdict {
+    let (ours, ours_ran) = match &compared.ours {
+        Ok(Some(Ok(()))) => ("ended".to_owned(), true),
+        Ok(Some(Err(failed))) => (format!("failed: {failed:?}"), false),
+        Ok(None) => (
+            format!("did not end within {} polls", registration::POLLS),
+            false,
+        ),
+        Err(error) => (format!("not run: {error:?}"), false),
+    };
+    let (vendor, vendor_ran) = vendor_end(&compared.vendor, names);
     out.push_str(&format!(
-        "  models {} accesses on the journal, the last made in {}; {} delays, {} µs in all; {} samples of a wait\n",
-        ran.accesses,
-        made_in(names, &ran.run.labels, usize::MAX),
-        ran.delays.len(),
-        ran.delays.iter().map(|&micros| u64::from(micros)).sum::<u64>(),
-        ran.samples,
+        "  ends     ours   {ours}\n           vendor {vendor}\n  counts   ours   {}\n           vendor {}\n",
+        counts(&compared.ours_view),
+        counts(&compared.vendor_view),
     ));
-    match &ran.run.ended {
-        run::Ended::Returned { steps } => {
-            out.push_str(&format!(
-                "  ends   returned in {steps} steps, sp and s0-s11 as given\n"
-            ));
-            Ending::Returned
-        }
-        run::Ended::Clobbered { steps, registers } => {
-            out.push_str(&format!(
-                "  ends   returned in {steps} steps with callee-saved registers changed: {registers:?}\n"
-            ));
-            Ending::Clobbered
-        }
-        run::Ended::Stopped { pc, stop, steps } => {
-            out.push_str(&format!(
-                "  ends   stopped at {pc:#010x} in {} after {steps} steps: {stop:?}\n",
-                name(*pc)
-            ));
-            if let Some(address) = stopped_at(*stop) {
-                let what = match registration::owner(address) {
-                    Owner::InitData(offset) => format!("init_data + {offset:#x}"),
-                    Owner::CalData(offset) => format!("cal_data + {offset:#x}"),
-                    Owner::Outside(outside) => {
-                        format!("`{outside}`, outside the library and the ROM")
-                    }
-                    Owner::Nothing => names(address).map_or_else(
-                        || "nothing the run was given: no segment, no model".to_owned(),
-                        |function| format!("in {function}"),
-                    ),
-                };
-                out.push_str(&format!("  reads  {address:#010x}: {what}\n"));
-            }
-            Ending::Stopped
-        }
-        run::Ended::Unmade => {
-            out.push_str("  ends   not run: the sentinel lies in a segment\n");
-            Ending::Unmade
-        }
+    let planes = planes_report::planes(
+        out,
+        Side {
+            label: "ours",
+            view: &compared.ours_view,
+            functions: None,
+        },
+        Side {
+            label: "vendor",
+            view: &compared.vendor_view,
+            functions: Some(&compared.vendor.labels),
+        },
+        names,
+    );
+    if ours_ran && vendor_ran {
+        planes
+    } else {
+        Verdict::Stopped
     }
 }

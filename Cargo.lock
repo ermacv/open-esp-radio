@@ -3350,6 +3350,8 @@ dependencies = [
  "clap",
  "oer-chips-esp32s31-hal",
  "oer-chips-esp32s31-radio-phy",
+ "oer-portable-clock",
+ "oer-portable-cooperate",
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",

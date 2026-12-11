@@ -15,7 +15,7 @@ use super::{
 /// The domain carries the target-issued registration proof and an empty
 /// client set. It does not retain the borrowed platform or registers.
 /// What a completed registration gives beside its filled place.
-pub(super) struct Registration {
+pub struct Registration {
     pub(super) outcome: PhyRegisterOutcome,
     pub(super) counters: PhyTargetPortCounters,
     pub(super) witness: TargetRegistrationWitness,
@@ -61,7 +61,7 @@ where
 
 /// Run the registration over `state`, which its owner's place holds.
 #[must_use = "PHY registration must be driven to a terminal result"]
-pub(super) async fn register_state<P, R, D, O>(
+pub async fn register_state<P, R, D, O>(
     timer: &(
          impl oer_portable_cooperate::CooperativeTimer
          + oer_portable_settle::SettleCounter

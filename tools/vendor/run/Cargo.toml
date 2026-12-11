@@ -12,6 +12,8 @@ description = "cargo vendor-run: the vendor's procedure executed from its pinned
 oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal", features = ["test-support"] }
 oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
+oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-cooperate = { path = "../../../portable/cooperate" }
 oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
 oer-portable-settle = { path = "../../../portable/settle" }
 oer-portable-time = { path = "../../../portable/time" }

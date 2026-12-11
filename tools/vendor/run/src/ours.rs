@@ -61,6 +61,41 @@ impl<A: Answers> WaitTally for Counting<'_, A> {
     }
 }
 
+impl<A: Answers> oer_portable_clock::Clock for Counting<'_, A> {
+    fn now(&self) -> oer_portable_time::Instant {
+        oer_portable_time::Instant::from_micros(u64::from(self.log.time().now()))
+    }
+}
+
+impl<A: Answers> oer_portable_clock::Timer for Counting<'_, A> {
+    /// Moves the journal's time to `at` and ends the wait at once.
+    fn wait_until(&self, at: oer_portable_time::Instant) -> impl Future<Output = ()> {
+        let now = u64::from(self.log.time().now());
+        let length = at.as_micros().saturating_sub(now);
+        self.log
+            .time()
+            .advance(u32::try_from(length).unwrap_or(u32::MAX));
+        core::future::ready(())
+    }
+}
+
+impl<A: Answers> oer_portable_cooperate::CooperativeTimer for Counting<'_, A> {
+    /// A run on the journal never gives the CPU up.
+    fn should_yield(&self) -> bool {
+        false
+    }
+}
+
+/// `future` polled to its end; none if it does not end within `polls`.
+pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
+    let mut future = core::pin::pin!(future);
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    (0..polls).find_map(|_| match future.as_mut().poll(&mut context) {
+        core::task::Poll::Ready(output) => Some(output),
+        core::task::Poll::Pending => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +147,40 @@ mod tests {
                 ready: true
             })]
         );
+    }
+
+    #[test]
+    fn a_timer_s_wait_moves_the_time_to_its_instant_and_marks_nothing() {
+        use oer_portable_clock::{Clock, Timer};
+        let log = JournalLog::marked(AsWritten);
+        let counter = Counting::new(&log);
+        log.time().advance(3);
+        assert_eq!(
+            to_end(
+                counter.wait_until(oer_portable_time::Instant::from_micros(10)),
+                1
+            ),
+            Some(())
+        );
+        assert_eq!(counter.now(), oer_portable_time::Instant::from_micros(10));
+        // An instant passed moves nothing.
+        assert_eq!(
+            to_end(
+                counter.wait_until(oer_portable_time::Instant::from_micros(4)),
+                1
+            ),
+            Some(())
+        );
+        assert_eq!(log.time().now(), 10);
+        assert_eq!(log.entries(), []);
+        assert!(!oer_portable_cooperate::CooperativeTimer::should_yield(
+            &counter
+        ));
+    }
+
+    #[test]
+    fn a_future_that_never_ends_is_none_within_its_polls() {
+        assert_eq!(to_end(core::future::pending::<()>(), 3), None);
+        assert_eq!(to_end(core::future::ready(7), 1), Some(7));
     }
 }

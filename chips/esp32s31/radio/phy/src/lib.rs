@@ -158,6 +158,7 @@ mod journal_runs;
 // PHY's state right (or the HAL's journal in a test) is lent.
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::pbus::pbus_clear;
+pub use target_port::{Registration, execute_rf_close_with_hal, register_state};
 // Value results of registration children that protocol reports and hardware
 // evidence carry. The transitions that produce them stay crate-private.
 #[cfg(oer_trace)]
