@@ -743,8 +743,9 @@ impl crate::target_port::MacChannelSwitch for Mac {
         }
     }
 
-    fn restart_mac(&mut self) {
+    fn restart_mac(&mut self) -> u8 {
         self.steps.push(Step::Restart);
+        0
     }
 }
 

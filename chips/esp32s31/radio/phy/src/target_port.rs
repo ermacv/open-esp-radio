@@ -228,8 +228,8 @@ pub(crate) trait MacChannelSwitch {
     fn request_mac_stop(&mut self);
     /// The MAC's activity; zero once it is idle.
     fn mac_active_state(&mut self) -> u8;
-    /// Restart the MAC after the switch.
-    fn restart_mac(&mut self);
+    /// Restart the MAC after the switch; the MAC's status word.
+    fn restart_mac(&mut self) -> u8;
 }
 
 impl<P> MacChannelSwitch
@@ -243,8 +243,8 @@ impl<P> MacChannelSwitch
         Self::mac_active_state(self)
     }
 
-    fn restart_mac(&mut self) {
-        let _status = Self::restart_mac(self);
+    fn restart_mac(&mut self) -> u8 {
+        Self::restart_mac(self)
     }
 }
 
