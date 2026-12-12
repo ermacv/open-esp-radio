@@ -142,10 +142,26 @@ pub struct Health {
     pub notes_lost: u64,
 }
 
+/// How many times [`Link::boot`] asks `base::GetHello` within its
+/// timeout when no Hello came: frames are lost around a reset, and a boot
+/// that answered only a later ask is counted, not hidden
+/// ([`BootStats::hello_asks`]).
+pub const HELLO_ASKS: u32 = 4;
+
+/// The spacing of [`Link::boot`]'s asks within `timeout`: the timeout in
+/// [`HELLO_ASKS`] + 1 equal steps, the first ask after the first step and
+/// the last one step before the deadline.
+pub fn hello_ask_spacing(timeout: Duration) -> Duration {
+    timeout / (HELLO_ASKS + 1)
+}
+
 /// One boot's message counters.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BootStats {
     pub boot_id: u64,
+    /// The `base::GetHello` asks [`Link::boot`] made before this boot's
+    /// Hello reached it; 0 when the boot's own Hello did.
+    pub hello_asks: u32,
     /// Device messages missing from the boot's sequence.
     pub missing: u64,
     /// Device messages no request waited for, dropped: a late answer to a
@@ -271,40 +287,47 @@ impl Link {
     }
 
     /// The running boot: its own Hello, or, when the link missed it, the
-    /// answer to `base::GetHello`, asked once after `timeout / 2`.
+    /// answer to `base::GetHello`, asked [`HELLO_ASKS`] times at
+    /// [`hello_ask_spacing`]. The asks it took are counted in the boot's
+    /// [`BootStats::hello_asks`]; no answer to any gives
+    /// [`LinkError::NoHello`] once, at the deadline after the last.
     pub fn boot(&self, timeout: Duration) -> Result<Boot, LinkError> {
         let waiting = self.waiting();
         let start = waiting.clock.now();
         let deadline = start.saturating_add(span(timeout));
-        let ask_at = start.saturating_add(span(timeout / 2));
-        let mut asked = false;
+        let spacing = hello_ask_spacing(timeout);
+        let mut asks = 0_u32;
         let mut state = self.shared.lock();
         loop {
             if let Some(error) = state.failure() {
                 return Err(error.clone());
             }
             if let Some(boot) = state.hello() {
+                state.count_hello_asks(asks);
                 return Ok(boot);
             }
             let now = waiting.clock.now();
             if now >= deadline {
                 return Err(LinkError::NoHello);
             }
-            if !asked && now >= ask_at {
+            let next_ask = (asks < HELLO_ASKS).then(|| {
+                start.saturating_add(span(spacing.saturating_mul(asks.saturating_add(1))))
+            });
+            if next_ask.is_some_and(|ask_at| now >= ask_at) {
                 drop(state);
                 // Discovery names no boot: any running boot answers it.
                 let request_id = self.next_request.fetch_add(1, Ordering::Relaxed);
                 self.send(0, request_id, GetHello).map_err(|error| {
                     LinkError::Transport(format!("GetHello was not sent: {error}"))
                 })?;
-                asked = true;
+                asks = asks.saturating_add(1);
                 state = self.shared.lock();
                 continue;
             }
             state = self.wait_for(
                 &waiting,
                 state,
-                deadline.min(if asked { deadline } else { ask_at }),
+                next_ask.map_or(deadline, |ask_at| deadline.min(ask_at)),
             )?;
         }
     }

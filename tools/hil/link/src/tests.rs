@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::test_support::{Device, HELLO};
 use crate::{CallError, LinkError, NOTES_CAPACITY, NotSent, OUTBOUND_CAPACITY};
+use oer_portable_time::Instant;
 use oer_portable_time_virtual::START;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
@@ -80,6 +81,13 @@ fn a_call_returns_its_typed_response_and_a_refusal_returns_its_reason() {
     assert_eq!(link.health().running.unwrap().missing, 0);
 }
 
+/// The link's time after `steps` of the asks' spacing.
+fn after_asks(steps: u32) -> Instant {
+    START.saturating_add(oer_tools_os_clock::span(
+        crate::hello_ask_spacing(TIMEOUT).saturating_mul(steps),
+    ))
+}
+
 #[test]
 fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
     let (mut device, link) = Device::new(9);
@@ -89,7 +97,6 @@ fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
         device.unanswered();
         let request = device.request().unwrap();
         assert_eq!((request.boot_id, request.key), (0, GetHello::KEY));
-        // Asked at half the timeout, once.
         let asked = device.now();
         device.send(request.request_id, HELLO);
         (device, asked)
@@ -97,9 +104,63 @@ fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
     let boot = link.boot(TIMEOUT).unwrap();
     assert_eq!(boot.boot_id, 9);
     let (_device, asked) = server.join().unwrap();
+    // The first ask, after the first step.
+    assert_eq!(asked, after_asks(1));
+    assert_eq!(link.health().running.unwrap().hello_asks, 1);
+}
+
+/// The first ask's answer is lost too; the second is answered, and the
+/// boot is counted with the two asks it needed.
+#[test]
+fn a_hello_lost_and_the_second_ask_answered_counts_two_asks() {
+    let (mut device, link) = Device::new(8);
+    device.sequence = 2;
+    let server = thread::spawn(move || {
+        device.unanswered();
+        let first = device.request().unwrap();
+        assert_eq!((first.boot_id, first.key), (0, GetHello::KEY));
+        let first_at = device.now();
+        device.unanswered();
+        let second = device.request().unwrap();
+        assert_eq!((second.boot_id, second.key), (0, GetHello::KEY));
+        assert_ne!(second.request_id, first.request_id);
+        let second_at = device.now();
+        device.send(second.request_id, HELLO);
+        (device, first_at, second_at)
+    });
+    let boot = link.boot(TIMEOUT).unwrap();
+    assert_eq!(boot.boot_id, 8);
+    let (_device, first_at, second_at) = server.join().unwrap();
+    assert_eq!((first_at, second_at), (after_asks(1), after_asks(2)));
+    assert_eq!(link.health().running.unwrap().hello_asks, 2);
+}
+
+/// No answer to any ask: every ask goes out at its step, and `NoHello`
+/// comes once, at the deadline after the last.
+#[test]
+fn no_answer_to_any_ask_gives_no_hello_once_after_the_last() {
+    let (mut device, link) = Device::new(6);
+    device.sequence = 1;
+    let server = thread::spawn(move || {
+        let mut asked = Vec::new();
+        for _ in 0..crate::HELLO_ASKS {
+            device.unanswered();
+            let request = device.request().unwrap();
+            assert_eq!((request.boot_id, request.key), (0, GetHello::KEY));
+            asked.push(device.now());
+        }
+        device.unanswered();
+        (device, asked)
+    });
+    assert_eq!(link.boot(TIMEOUT), Err(LinkError::NoHello));
+    let (device, asked) = server.join().unwrap();
     assert_eq!(
         asked,
-        START.saturating_add(oer_tools_os_clock::span(TIMEOUT / 2))
+        (1..=crate::HELLO_ASKS).map(after_asks).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        device.now(),
+        START.saturating_add(oer_tools_os_clock::span(TIMEOUT))
     );
 }
 
@@ -113,9 +174,14 @@ fn a_boot_shown_before_its_waits_go_unanswered_is_the_one_they_end_on() {
     device.unanswered();
     assert_eq!(link.running_boot_id(), Some(4));
     let server = thread::spawn(move || {
-        // The GetHello asked at half the timeout goes unanswered too.
-        let request = device.request().unwrap();
-        assert_eq!(request.key, GetHello::KEY);
+        // Every GetHello goes unanswered too.
+        for ask in 1..=crate::HELLO_ASKS {
+            let request = device.request().unwrap();
+            assert_eq!(request.key, GetHello::KEY);
+            if ask < crate::HELLO_ASKS {
+                device.unanswered();
+            }
+        }
         device.unanswered();
         device
     });

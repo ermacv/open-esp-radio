@@ -9,7 +9,7 @@ that a call decodes as its request's response type. It stores nothing.
 | Item | Owns |
 | --- | --- |
 | `Link::start` | The worker thread that owns the serial line the stand opened, and the clock every wait of a caller is bounded by (`oer-tools-os-clock`'s `HostClock` in production) |
-| `Link::boot`, `Link::running_boot_id` | The running boot: its own Hello, or the answer to `base::GetHello` asked once at half the timeout; the boot of the frames seen so far, without asking |
+| `Link::boot`, `Link::running_boot_id` | The running boot: its own Hello, or the answer to `base::GetHello` asked `HELLO_ASKS` times at `hello_ask_spacing` (the timeout in `HELLO_ASKS` + 1 steps), the asks a boot needed counted in its `BootStats::hello_asks`; the boot of the frames seen so far, without asking |
 | `Link::call` | One request and its typed response or `Rejected`, in a slot reserved before the request leaves; `NotSent` when it did not leave the host, `Unconfirmed` without a response, `Rebooted` when another boot's frame arrives |
 | `Health` | Decoder counters, boots seen, the running boot's and the last ended boots' missing and unawaited messages, lost diagnostic lines |
 | `Link::take_notes` | The device's `OER-DIAG` lines rendered as text and how many were lost; a garbled one stays visible as `OER-DIAG-ERROR` |

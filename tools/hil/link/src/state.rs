@@ -80,6 +80,14 @@ impl State {
         self.running.as_ref().map(|running| running.stats.boot_id)
     }
 
+    /// Count `asks` of `base::GetHello` against the running boot, whose
+    /// Hello they waited for.
+    pub(crate) fn count_hello_asks(&mut self, asks: u32) {
+        if let Some(running) = self.running.as_mut() {
+            running.stats.hello_asks = running.stats.hello_asks.saturating_add(asks);
+        }
+    }
+
     /// The running boot, once its Hello arrived.
     pub(crate) fn hello(&self) -> Option<Boot> {
         let running = self.running.as_ref()?;
