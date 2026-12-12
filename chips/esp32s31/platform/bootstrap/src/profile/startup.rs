@@ -48,7 +48,7 @@ impl BootProfile for S31 {
         oer_portable_bounded::bits::U32<9>,
     > = super::ENTROPY;
     const CPU: boot::CpuClockProfile<boot::CpuRoot, boot::BusDividers, boot::CpllDividers> =
-        boot::CpuProfile::DEFAULT.clock();
+        boot::CpuProfile::Mhz160.clock();
     const CLOCK_WAITS: boot::ClockWaits = boot::CLOCK_WAITS;
     const PSRAM_WAITS: boot::PsramWaits = boot::PSRAM_WAITS;
     const CACHE: boot::CacheGeometry<boot::CacheMap> = boot::CACHE_GEOMETRY;
