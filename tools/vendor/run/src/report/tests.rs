@@ -33,7 +33,7 @@ const fn returned() -> run::Ended {
 fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> Compared {
     Compared {
         case: CASES[0],
-        ours: Ok((Ok(()), PhyRecord::Clean)),
+        ours: Ok((Ok(()), PhyRecord::CLEAN)),
         ours_view: view(ours),
         ours_state: Default::default(),
         vendor: run::Run {

@@ -300,7 +300,7 @@ impl Family {
             // A place before its calibration, as the registration's own.
             Self::TxDc => {
                 let mut place = TxDc::UNMEASURED;
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 Some(
                     tx_dc::<RomShortDelay, _>(
                         counter,
@@ -329,7 +329,7 @@ impl Family {
                 )
             }
             Self::Dcode => {
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 Some(
                     dcode::<RomShortDelay, _>(
                         counter,
@@ -426,8 +426,9 @@ pub fn compare(
     entry: u32,
     family: Family,
     hold: Option<u32>,
+    detector: registration::Detector,
 ) -> Compared {
-    let (ours_log, memories) = registration::journal();
+    let (ours_log, memories) = registration::journal(detector);
     let mut begins = 0;
     let mut ours_start = State::default();
     let ours = {
@@ -447,7 +448,7 @@ pub fn compare(
             }
         })
     };
-    let (vendor_log, _memories) = registration::journal();
+    let (vendor_log, _memories) = registration::journal(detector);
     let mut vendor_start = State::default();
     let (first, second) = run::run_after(
         image,

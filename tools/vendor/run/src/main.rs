@@ -83,8 +83,12 @@ enum Comparison {
     PbusClear,
     /// The library's `register_chipv7_phy` (pinned `libphy.a` linked over
     /// the ROM) run to its return, given ESP-IDF's default `init_data` and
-    /// a zeroed `cal_data`.
-    Registration,
+    /// a zeroed `cal_data`. The power detector reads a parabola over the
+    /// forced DCO codes, its least as `detector` says.
+    Registration {
+        #[arg(long, value_enum, default_value_t = registration::Detector::Near)]
+        detector: registration::Detector,
+    },
     /// The ROM's `phy_dcode_cal_init` from the registration's memory,
     /// against our `dcode` after our registration.
     Dcode,
@@ -100,8 +104,12 @@ enum Comparison {
     Pass,
     /// The library's `phy_param_track_tot` after `phy_track_temp_debug(2,
     /// 0)`, against our `pass` with the same debug policy: both calibration
-    /// branches due.
-    PassForced,
+    /// branches due. The power detector reads a parabola over the forced
+    /// DCO codes, its least as `detector` says.
+    PassForced {
+        #[arg(long, value_enum, default_value_t = registration::Detector::Near)]
+        detector: registration::Detector,
+    },
     /// The library's `phy_txdc_cal_init` from the registration's memory,
     /// against our `tx_dc` after our registration.
     TxDc,
@@ -119,15 +127,24 @@ enum Comparison {
 }
 
 impl Comparison {
+    /// What the power detector reads: a parabola where the TX DC search
+    /// through it is compared, every sample zero elsewhere.
+    const fn detector(&self) -> registration::Detector {
+        match self {
+            Self::Registration { detector } | Self::PassForced { detector } => *detector,
+            _ => registration::Detector::Quiet,
+        }
+    }
+
     /// The family a second entry compares; none for the first entries.
     const fn family(&self) -> Option<after::Family> {
         match self {
-            Self::PbusClear | Self::Registration => None,
+            Self::PbusClear | Self::Registration { .. } => None,
             Self::Dcode => Some(after::Family::Dcode),
             Self::Close => Some(after::Family::Close),
             Self::Channel => Some(after::Family::Channel),
             Self::Pass => Some(after::Family::Pass),
-            Self::PassForced => Some(after::Family::PassForced),
+            Self::PassForced { .. } => Some(after::Family::PassForced),
             Self::TxDc => Some(after::Family::TxDc),
             Self::TrackRfpll => Some(after::Family::TrackRfpll),
             Self::TrackWifiI2c => Some(after::Family::TrackWifiI2c),
@@ -173,12 +190,12 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
         "vendor-run {}\n{rom_pin}",
         match cli.comparison {
             Comparison::PbusClear => "pbus-clear",
-            Comparison::Registration => "registration",
+            Comparison::Registration { .. } => "registration",
             Comparison::Dcode => "dcode",
             Comparison::Close => "close",
             Comparison::Channel => "channel",
             Comparison::Pass => "pass",
-            Comparison::PassForced => "pass-forced",
+            Comparison::PassForced { .. } => "pass-forced",
             Comparison::TxDc => "tx-dc",
             Comparison::TrackRfpll => "track-rfpll",
             Comparison::TrackWifiI2c => "track-wifi-i2c",
@@ -212,12 +229,12 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             out.push_str(&format!("verdict {verdict:?}\n"));
             Ok((out, report::code(verdict)))
         }
-        Comparison::Registration
+        Comparison::Registration { .. }
         | Comparison::Dcode
         | Comparison::Close
         | Comparison::Channel
         | Comparison::Pass
-        | Comparison::PassForced
+        | Comparison::PassForced { .. }
         | Comparison::TxDc
         | Comparison::TrackRfpll
         | Comparison::TrackWifiI2c
@@ -264,11 +281,20 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                 registration::CAL_DATA,
                 registration::PHY_RF_CAL_FULL
             ));
+            out.push_str(&format!(
+                "  power detector {:?}\n",
+                cli.comparison.detector()
+            ));
             let names = |pc| image.function_at(pc).map(|function| function.name.as_str());
             let compared = match cli.comparison.family() {
                 None => {
                     out.push_str(&format!("  ours   {}\n", registration::PROCEDURE));
-                    registration::compare(&image, entry, image.function(HOLD))
+                    registration::compare(
+                        &image,
+                        entry,
+                        image.function(HOLD),
+                        cli.comparison.detector(),
+                    )
                 }
                 Some(family) => {
                     let mut between = Vec::new();
@@ -291,7 +317,15 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                         registration::PROCEDURE,
                         family.procedure()
                     ));
-                    after::compare(&image, entry, &between, then, family, image.function(HOLD))
+                    after::compare(
+                        &image,
+                        entry,
+                        &between,
+                        then,
+                        family,
+                        image.function(HOLD),
+                        cli.comparison.detector(),
+                    )
                 }
             };
             let verdict = report::registration(&mut out, &compared, &names);
