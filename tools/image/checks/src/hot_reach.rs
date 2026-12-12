@@ -190,7 +190,9 @@ pub(crate) fn render(
         )
     }) {
         if image.analysis.functions.contains_key(&root.address) {
-            let bound = image.analysis.bound_with(root.address, &image.resolutions)?;
+            let bound = image
+                .analysis
+                .bound_with(root.address, &image.resolutions)?;
             interrupt_reached.extend(bound.reached);
         }
     }
