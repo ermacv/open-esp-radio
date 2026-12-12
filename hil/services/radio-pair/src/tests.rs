@@ -391,6 +391,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,
                 acknowledged: u16::MAX,
+                reclaimed: u16::MAX,
             }),
         ),
     ] {

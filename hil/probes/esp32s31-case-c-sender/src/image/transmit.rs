@@ -230,27 +230,82 @@ pub(super) struct Ended {
     pub(super) status: u32,
 }
 
+/// Where a frame stands after its failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Frame {
+    /// The queue was aborted and the descriptor taken back: the next frame
+    /// goes.
+    Reclaimed,
+    /// The frame may still be the hardware's: no frame goes again.
+    Held,
+}
+
+/// The failure of a completion that did not come within its bound, its
+/// frame reclaimed by the queue's abort.
+pub(super) const RECLAIMED: Failure = (tx_phase::COMPLETION, 1);
+
+/// Where a frame stands after `failure`.
+pub(super) fn frame_after(failure: Failure) -> Frame {
+    if failure == RECLAIMED {
+        Frame::Reclaimed
+    } else {
+        Frame::Held
+    }
+}
+
 /// Await the queue's completion for at most [`COMPLETION_MS`]; the
 /// descriptor is free again and its lease back in the pool.
+///
+/// Past the bound the queue is aborted ([`MacTxAbortCause::Forced`]: the
+/// medium may hold a frame past the queue's own timeout without its edge)
+/// and the descriptor released, answering [`RECLAIMED`]. When the MAC had
+/// already taken the frame ([`MacTxAbortOutcome::OnAir`]), its completion
+/// is awaited once more for the same bound.
 pub(super) async fn await_completion(
     access: &mut RadioAccess,
     descriptor: &mut Descriptor,
-    timer: &impl Timer,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
 ) -> Result<Ended, Failure> {
+    use oer_chips_esp32s31_hal::types::{MacTxAbortCause, MacTxAbortOutcome};
+    if let Some(observation) = completion_within(access, timer).await? {
+        return complete(access, descriptor, observation);
+    }
+    match access
+        .wifi_mac_hal()
+        .abort_tx_queue(QUEUE, MacTxAbortCause::Forced, timer, |aborted| {
+            descriptor.release_aborted(aborted)
+        }) {
+        MacTxAbortOutcome::Aborted(Ok(())) => {
+            let _lease = descriptor.detach();
+            Err(RECLAIMED)
+        }
+        MacTxAbortOutcome::Aborted(Err(_)) => Err((tx_phase::RELEASE, 5)),
+        MacTxAbortOutcome::NoEdge => Err((tx_phase::COMPLETION, 3)),
+        MacTxAbortOutcome::OnAir => match completion_within(access, timer).await? {
+            Some(observation) => complete(access, descriptor, observation),
+            None => Err((tx_phase::COMPLETION, 2)),
+        },
+    }
+}
+
+/// The queue's completion if it comes within [`COMPLETION_MS`].
+async fn completion_within(
+    access: &mut RadioAccess,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
+) -> Result<Option<oer_chips_esp32s31_hal::types::MacTxCompletionObservation>, Failure> {
     let end = timer
         .now()
         .checked_add(Duration::from_millis(COMPLETION_MS))
         .ok_or((tx_phase::COMPLETION, 0))?;
-    let observation = loop {
+    loop {
         if let Some(observation) = access.wifi_mac_hal().take_tx_completion(QUEUE) {
-            break observation;
+            return Ok(Some(observation));
         }
         if timer.now() >= end {
-            return Err((tx_phase::COMPLETION, 1));
+            return Ok(None);
         }
         wait_micros(timer, 50).await;
-    };
-    complete(access, descriptor, observation)
+    }
 }
 
 /// A completion taken: the descriptor released by the queue's detach.
@@ -305,7 +360,7 @@ pub(super) async fn single(
     ordinary: &mut Descriptor,
     access: &mut RadioAccess,
     data: Data,
-    timer: &impl Timer,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
 ) -> Result<Ended, Failure> {
     let Data {
         addresses,
@@ -403,7 +458,7 @@ pub(super) async fn probe_request(
     station: [u8; 6],
     length: usize,
     sequence: u16,
-    timer: &impl Timer,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
 ) -> Result<Ended, Failure> {
     #[expect(
         clippy::manual_clamp,

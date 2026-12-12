@@ -891,11 +891,18 @@ pub enum To {
 /// wildcard.
 pub const PROBE_SSID: &[u8] = b"oer-444-no-such-network";
 
-/// The answer to [`Burst`]: how many frames ended, and how many of them
-/// acknowledged (status 0).
+/// The answer to [`Burst`]: how many frames ended, how many of them
+/// acknowledged (status 0), and how many the sender took back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Bursted {
-    Sent { ended: u16, acknowledged: u16 },
+    Sent {
+        ended: u16,
+        acknowledged: u16,
+        /// Frames whose completion did not come within its bound: the
+        /// sender aborted its queue and took each back, and the burst went
+        /// on with the next.
+        reclaimed: u16,
+    },
     Failed(Failure),
     Refused(Refusal),
 }
