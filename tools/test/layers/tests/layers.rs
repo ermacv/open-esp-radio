@@ -9674,7 +9674,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "chips/family/platform/executor/src/executor.rs",
         "unsafe_code",
         6,
-        "board linker owns this exported executor core-state section / the executor's signal context contract / zero wake flags are zero bytes",
+        "the executor's core state lies in critical SRAM, where its interrupt context reads it / the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
         "chips/family/platform/executor/src/fault.rs",

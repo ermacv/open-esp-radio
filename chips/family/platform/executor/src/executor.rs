@@ -37,27 +37,24 @@ struct WorkPending([AtomicU8; SOFTWARE_INTERRUPT_COUNT]);
 unsafe impl bytemuck::Zeroable for WorkPending {}
 
 oer_portable_memory::zeroed_static! {
-    /// Placement: the board linker owns this exported wake-state section.
-    #[used]
+    /// Placement: critical SRAM, where the executor's interrupt context reads it.
     static WORK_PENDING: WorkPending = zeroed in ".critical.bss.executor";
 }
 
 /// The registered hart in geometry-derived low bits, plus the current task
 /// poll timestamp in the remaining bits. All low bits set mean unassigned.
-#[used]
 #[expect(
     unsafe_code,
-    reason = "board linker owns this exported executor core-state section"
+    reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
 #[unsafe(link_section = ".critical.data.executor")]
 static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
     [const { AtomicUsize::new(UNASSIGNED_CORE) }; SOFTWARE_INTERRUPT_COUNT];
 
 /// Each executor's ready tasks, one bit each.
-#[used]
 #[expect(
     unsafe_code,
-    reason = "board linker owns this exported executor core-state section"
+    reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
 #[unsafe(link_section = ".critical.data.executor")]
 static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
@@ -68,10 +65,9 @@ static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
 /// executor sets it for its run and restores the context it preempted; a
 /// hardware interrupt that preempts it runs at a higher level, which is no
 /// executor's context ([`crate::context`]).
-#[used]
 #[expect(
     unsafe_code,
-    reason = "board linker owns this exported executor core-state section"
+    reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
 #[unsafe(link_section = ".critical.data.executor")]
 static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS];
@@ -79,7 +75,6 @@ static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS];
 oer_portable_memory::zeroed_static! {
     /// Composition-owned urgent sources, published before an executor can poll.
     /// Placement: interrupt executors read this list reference from critical SRAM.
-    #[used]
     static URGENT: [OnceValue<&'static [u16]>; SOFTWARE_INTERRUPT_COUNT] =
         zeroed in ".critical.bss.executor";
 }

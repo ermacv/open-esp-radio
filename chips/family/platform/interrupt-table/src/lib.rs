@@ -846,6 +846,10 @@ macro_rules! interrupt_table {
             /// The image's interrupt table. `#[used]` keeps the exported slice
             /// in the image: reads of an immutable static are folded into their
             /// uses, which would leave the tools no symbol to find it by.
+            // USED-BY: the image linker's interrupt tables
+            // (`tools/image/stack/src/interrupts.rs`, `slice`) and the image
+            // checks (`tools/image/checks/src/interrupts.rs`,
+            // `tools/image/checks/src/placement.rs`) read it from the ELF.
             #[used]
             pub static INTERRUPT_TABLE: &[$crate::Binding] = &__OER_BINDINGS;
         }
@@ -854,6 +858,8 @@ macro_rules! interrupt_table {
             task_table $crate::__private::TableSlot<$crate::TaskBinding> =>
             /// The image's level tasks, for the tools as the interrupt table
             /// is; empty in an image without one.
+            // USED-BY: the image linker and the image checks read it from
+            // the ELF, as `INTERRUPT_TABLE`.
             #[used]
             pub static LEVEL_TASK_TABLE: &[$crate::TaskBinding] = __OER_TASKS;
         }
@@ -978,6 +984,9 @@ macro_rules! __exemption {
         const REASON: &str = $reason;
         $crate::link_fn! {
             exemption $crate::__private::ExemptionSlot<$hart, $line, { REASON.len() }>, hart $hart, line $line =>
+            // USED-BY: the image gate reads the reason's bytes from the ELF
+            // (`tools/image/checks/src/interrupts.rs`, `exemption_reasons`);
+            // no code references it.
             #[used]
             static EXEMPTION: [u8; REASON.len()] = $crate::__private::bytes(REASON);
         }
