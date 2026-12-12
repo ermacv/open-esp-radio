@@ -890,18 +890,18 @@ mod tests {
 
     #[test]
     fn this_client_is_refused_by_a_service_of_protocol_5_before_any_operation() {
-        assert_eq!(PROTOCOL, 6);
+        assert_eq!(PROTOCOL, 7);
         let (client_end, service_end) = UnixStream::pair().unwrap();
         let service = old_service(service_end);
         let error = Client::connect(client_end, "beacon-stamp").err().unwrap();
         assert!(
-            error.contains("protocol 6") && error.contains("cargo stand install"),
+            error.contains("protocol 7") && error.contains("cargo stand install"),
             "{error}"
         );
         // The hello was the only request: no lease, no operation.
         let received = service.join().unwrap();
         assert_eq!(received.len(), 1);
-        assert!(matches!(received[0], Request::Hello { protocol: 6, .. }));
+        assert!(matches!(received[0], Request::Hello { protocol: 7, .. }));
     }
 
     #[test]

@@ -167,6 +167,7 @@
     ],
     "subcommands": [
       "reset",
+      "examine",
       "check",
       "console",
       "send",
@@ -381,6 +382,16 @@
       "--output",
       "--in-place"
     ],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "board",
+      "examine"
+    ],
+    "subcommands": [],
+    "flags": [],
     "forwards": false
   }
 ]
