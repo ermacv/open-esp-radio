@@ -128,6 +128,11 @@ pub const IRQ_STACK_GUARD_ENV: &str = "OPEN_RADIO_IRQ_STACK_GUARD";
 /// [`StackGuard`] to the runtime's build script.
 pub const TASK_STACK_GUARD_ENV: &str = "OPEN_RADIO_TASK_STACK_GUARD";
 
+/// The variable that carries the harts an image runs, one bit a hart, to
+/// the runtime's build script: it generates line entries, vector tables and
+/// secondary entries for these harts alone.
+pub const USED_HARTS_ENV: &str = "OPEN_RADIO_USED_HARTS";
+
 /// A frame exception applies to exactly one implementation in its ELF.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -922,6 +927,7 @@ impl StackPolicy {
                 TASK_STACK_GUARD_ENV.to_owned(),
                 self.task_stack_guard.name().to_owned(),
             ));
+            variables.push((USED_HARTS_ENV.to_owned(), self.used_harts().to_string()));
         }
         for (&hart, stacks) in &self.core {
             for (kind, allocation) in [
@@ -980,15 +986,26 @@ impl StackPolicy {
             .interrupts
             .as_mut()
             .ok_or("stacks require interrupt facts")?;
+        // Nothing of a hart the image does not run is placed: every per-hart
+        // rule of such a hart leaves, with the code generated for it.
         let unused = self.unused_task_cores();
-        placement.range.retain(|rule| {
-            !unused.iter().any(|hart| {
-                ["task", "irq"]
-                    .iter()
-                    .any(|kind| rule.range[0] == format!("__runtime_cpu{hart}_{kind}_stack_bottom"))
-            })
-        });
+        let runs = |hart: Option<u32>| hart.is_none_or(|hart| !unused.contains(&hart));
+        placement.range.retain(|rule| runs(rule.hart));
+        placement.symbol.retain(|rule| runs(rule.hart));
+        placement.stack_swap.retain(|family| runs(family.hart));
         interrupts.harts.retain(|hart| !unused.contains(hart));
+        // The vector table holds one table a hart up to the highest the image
+        // runs, as the runtime's build generates it.
+        let tabled = interrupts.harts.iter().max().map_or(0, |hart| hart + 1);
+        let table_bytes = u64::from(interrupts.vector_table_hart_slots)
+            .checked_mul(4 * u64::from(tabled))
+            .ok_or("the vector table's size overflows")?;
+        placement
+            .symbol
+            .iter_mut()
+            .find(|rule| rule.name == interrupts.vector_table_symbol)
+            .ok_or("the placement names no rule for the vector table")?
+            .bytes = table_bytes;
         // The guards are the policy's and the image's choice, not the chip's.
         interrupts.irq_stack_guard_bytes = interrupts
             .harts
@@ -1056,6 +1073,7 @@ fn parent(path: &Path) -> &Path {
 mod tests {
     use super::*;
     use oer_tools_os_durable::Memory;
+    use std::collections::BTreeSet;
 
     /// The directory the tests' policies lie in, in their `Memory`.
     const POLICIES: &str = "/policies";
@@ -1206,6 +1224,76 @@ mod tests {
                     || key == "OPEN_RADIO_IRQ_STACK_HART0_BYTES")
         );
     }
+    #[test]
+    fn an_image_that_runs_one_hart_places_nothing_of_the_other() {
+        let base = profile();
+        let placement = |profile: &crate::Profile| profile.facts.placement.clone().unwrap();
+        let chip = placement(&base);
+        let harts = |rules: &mut dyn Iterator<Item = Option<u32>>| -> BTreeSet<Option<u32>> {
+            rules.collect()
+        };
+        assert_eq!(
+            harts(&mut chip.symbol.iter().map(|rule| rule.hart)),
+            BTreeSet::from([None, Some(0), Some(1)])
+        );
+        let image = placement(&policy().runtime_profile(&base).unwrap());
+        for found in [
+            harts(&mut image.symbol.iter().map(|rule| rule.hart)),
+            harts(&mut image.range.iter().map(|rule| rule.hart)),
+            harts(&mut image.stack_swap.iter().map(|family| family.hart)),
+        ] {
+            assert!(!found.contains(&Some(1)), "{found:?}");
+            assert!(found.contains(&Some(0)), "{found:?}");
+        }
+        assert!(
+            image
+                .symbol
+                .iter()
+                .any(|rule| rule.name == "_runtime_irq_h0_l{n}")
+        );
+        assert!(
+            !image
+                .symbol
+                .iter()
+                .any(|rule| rule.name.starts_with("_runtime_irq_h1_"))
+        );
+        assert!(
+            policy()
+                .runtime_environment()
+                .contains(&(USED_HARTS_ENV.into(), "1".into()))
+        );
+        let table = |placement: &oer_chips_family_facts::Placement| {
+            placement
+                .symbol
+                .iter()
+                .find(|rule| rule.name == "_runtime_mtvt")
+                .unwrap()
+                .bytes
+        };
+        assert_eq!((table(&chip), table(&image)), (512, 256));
+        // The stack analysis's roots: nothing of hart 1.
+        use oer_chips_family_facts::generate::{RootKind, Stage, roots};
+        let hart = |kind: RootKind| match kind {
+            RootKind::VectorEntry { hart, .. }
+            | RootKind::Handler { hart, .. }
+            | RootKind::SecondaryEntry { hart }
+            | RootKind::SecondaryFault { hart } => Some(hart),
+            RootKind::StageEntry | RootKind::ExceptionEntry => None,
+        };
+        let of = |profile: &crate::Profile| -> BTreeSet<Option<u32>> {
+            roots(&profile.facts, Stage::Runtime)
+                .unwrap()
+                .into_iter()
+                .map(|root| hart(root.kind))
+                .collect()
+        };
+        assert_eq!(of(&base), BTreeSet::from([None, Some(0), Some(1)]));
+        assert_eq!(
+            of(&policy().runtime_profile(&base).unwrap()),
+            BTreeSet::from([None, Some(0)])
+        );
+    }
+
     #[test]
     fn a_stack_is_its_bound_with_the_margin_aligned_up() {
         assert_eq!(with_margin(880, 10).unwrap(), 976);
@@ -1623,6 +1711,7 @@ mod geometry_tests {
                         format!("__runtime_cpu{hart}_{kind}_stack_bottom"),
                         format!("__runtime_cpu{hart}_{kind}_stack_top"),
                     ];
+                    rule.hart = Some(hart);
                     placement.range.push(rule);
                 }
             }

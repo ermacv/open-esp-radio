@@ -666,8 +666,14 @@ fn expand_rules(table: &mut Table) -> Result<()> {
             match per_hart {
                 None => expanded.push(rule),
                 Some(Value::Boolean(true)) => {
-                    for hart in harts {
-                        expanded.push(with_hart(&rule, &format!("{hart}")));
+                    for &hart in harts {
+                        let mut each = with_hart(&rule, &format!("{hart}"));
+                        // The rule names its hart: an image that does not run
+                        // it drops the rule with the hart's code.
+                        if let Some(fields) = each.as_table_mut() {
+                            fields.insert("hart".to_string(), Value::Integer(hart));
+                        }
+                        expanded.push(each);
                     }
                 }
                 Some(_) => {

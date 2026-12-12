@@ -969,6 +969,9 @@ pub struct Entry {
 pub struct RangeRule {
     pub range: [String; 2],
     pub region: RegionName,
+    /// The hart a per-hart rule stands for; `None` for an image-wide one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hart: Option<u32>,
     /// The range's exact size, where the chip's stack policy or the image
     /// gives one: no facts file states it. A range sized at link time has
     /// none, and its region limits it.
@@ -986,6 +989,9 @@ pub struct SymbolRule {
     pub bytes: u64,
     pub region: RegionName,
     pub presence: Presence,
+    /// The hart a per-hart rule stands for; `None` for an image-wide one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hart: Option<u32>,
 }
 
 /// Whether an image may lack a symbol.
@@ -1011,6 +1017,7 @@ impl SymbolRule {
         Symbols {
             name: self.name.clone(),
             numbers: self.numbers,
+            hart: self.hart,
         }
     }
 }
@@ -1022,6 +1029,9 @@ impl SymbolRule {
 pub struct Symbols {
     pub name: String,
     pub numbers: Option<[u32; 2]>,
+    /// The hart a per-hart family stands for; `None` for an image-wide one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hart: Option<u32>,
 }
 
 impl Symbols {

@@ -108,7 +108,7 @@ it writes is in git:
   (`chips/<id>/facts/stack.toml`), which its layout crate's build writes
   and every `--defsym` of the linker scripts comes from;
 - `Vectors`: the staged runtime's typed Rust vector-table rows and opaque
-  entry-address declarations, every hart's assembly line entries
+  entry-address declarations, every used hart's assembly line entries
   (`RUNTIME_IRQ_ENTRIES` around the hand-written entry and exit of `vectors.s`),
   every secondary hart's entry instantiation (`SECONDARY_ENTRY`, after the
   `[hart-entry] pma` program `Pma` renders over the family's `[pma]` CSRs:
@@ -117,7 +117,9 @@ it writes is in git:
   image's, `secondary_entry!`), the used-hart word `__runtime_used_harts` of the
   stack fragment, every line's default handler (the linker
   fragment `oer-staged-runtime-vectors.x`) and the interrupt table's
-  `LINES`, from the chip's harts and CLIC lines. The same geometry generates
+  `LINES`, from the chip's harts and CLIC lines; `Vectors::used_by` narrows
+  the entries, the tables and the secondaries to the harts an image runs
+  (`USED_HARTS`). The same geometry generates
   `oer-staged-runtime-stacks.x`, runtime marker tables and exact vector coverage;
   handwritten ABI reviews live in `platform-layout/stack-coverage-reviews.toml`.
 - `rom_script`: the ROM linker assignments from `[[rom.functions]]`, each

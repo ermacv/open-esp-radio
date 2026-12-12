@@ -100,8 +100,10 @@ level-writers = []
 # DMA data and the panic entry and hook in SRAM; the interrupt table's
 # handlers in SRAM or ROM.
 # A rule with `per-hart = true` stands once for each of the chip's harts,
-# `{hart}` replaced by its number; `bytes-per-hart` sizes a rule by the
-# number of harts; `per-line = true` numbers `{n}` by every vector-entry
+# `{hart}` replaced by its number, and names its hart: an image's profile
+# drops the rules of a hart it does not run; `bytes-per-hart` sizes a rule by
+# the number of harts (the image's profile sizes the vector table by the
+# tables it holds); `per-line = true` numbers `{n}` by every vector-entry
 # line (1 to `[interrupts] lines` less one).
 [placement]
 name = "psram-code-psram-data"
