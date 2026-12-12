@@ -75,6 +75,32 @@ its value at the end; what neither entry changed, the state each inherited
 (a second entry's registration), is not. A state that differs makes the
 verdict differ.
 
+## Spans of kind "same result"
+
+A procedure of ours that departs from the vendor's order but not from its
+result is a span: `registration` and `pass-forced` name one, the TX DC
+search through the power detector, our `tx_dc_pwdet_search` against the
+vendor's `phy_txdc_cal_pwdet_new`. Our counter marks its two edges as the
+PHY tells them (`WaitTally::span`: `Mark::SpanBegan` before its first
+access, `Mark::SpanEnded` after its last on any way out); the vendor's
+run marks a call of the function and that call's return
+(`Calls::span`). The nth span of ours pairs with the nth of the vendor's.
+
+- Inside a pair neither plane is compared: each side's writes, reads,
+  waits with their samples, and holds are counted and printed.
+- At a pair's end, each word either side wrote inside it is compared by
+  its last value there, read from the side's own record; a word one side
+  wrote and the other did not parts the pair, and every word that parts
+  it is printed.
+- Outside the spans both planes are compared as before.
+- Where the two sides mark unequal counts of spans, nothing pairs, the
+  planes are compared whole and the verdict differs.
+
+The verdict is the same only where every pair's state at its end is the
+same as well. Nothing names a register or a range exempt: what a span
+leaves out is what its procedure does. A case that names no span is
+compared as before.
+
 ## The report and its exit code
 
 Each case prints both ends (ours: the result and the record; the vendor's:

@@ -25,7 +25,10 @@ use oer_tools_analysis_journal_run::{
 use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_tools_test_journal::{AsWritten, JournalLog, Region};
 
-use crate::ours::{Counting, to_end};
+use crate::{
+    ours::{Counting, to_end},
+    span::Spans,
+};
 
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
@@ -209,6 +212,8 @@ pub struct Compared {
     /// The entry by the procedures its parent calls, where the comparison
     /// splits it.
     pub procedures: Option<crate::procedures::Procedures>,
+    /// The spans of kind "same result", where the case names them.
+    pub spans: Option<Spans>,
 }
 
 /// What a side's models hold at its end: each journal memory's words (the
@@ -267,18 +272,21 @@ pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers
     .map(|_registered| ())
 }
 
-/// The vendor's calls taken: the hold, and the answered names.
-pub const fn calls(hold: Option<u32>) -> run::Calls<'static> {
+/// The vendor's calls taken: the hold, the answered names, and the
+/// function whose calls are spans, where the case names one.
+pub const fn calls(hold: Option<u32>, span: Option<u32>) -> run::Calls<'static> {
     run::Calls {
         hold,
         answered: &ANSWERED,
         marked: None,
+        span,
     }
 }
 
 /// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
-/// each call to `hold` taken as `ets_delay_us`.
-pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
+/// each call to `hold` taken as `ets_delay_us`, each call to `span`, where
+/// the case names one, a span of kind "same result".
+pub fn compare(image: &Image, entry: u32, hold: Option<u32>, span: Option<u32>) -> Compared {
     let (ours_log, memories) = journal();
     let ours_start = state(&ours_log);
     let ours = {
@@ -294,15 +302,19 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
     };
     let (vendor_log, _memories) = journal();
     let vendor_start = state(&vendor_log);
-    let vendor = run::run(image, entry, &ARGUMENTS, calls(hold), &vendor_log);
+    let vendor = run::run(image, entry, &ARGUMENTS, calls(hold, span), &vendor_log);
+    let (ours_entries, vendor_entries) = (ours_log.entries(), vendor_log.entries());
+    let (ours_view, vendor_view) = (planes::view(&ours_entries), planes::view(&vendor_entries));
     Compared {
         ours,
-        ours_view: planes::view(&ours_log.entries()),
         ours_state: (ours_start, state(&ours_log)),
         vendor,
-        vendor_view: planes::view(&vendor_log.entries()),
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,
+        spans: span
+            .map(|_| Spans::of((&ours_entries, &ours_view), (&vendor_entries, &vendor_view))),
+        ours_view,
+        vendor_view,
     }
 }
 

@@ -4,7 +4,7 @@
 
 use core::cell::Cell;
 
-use oer_chips_esp32s31_radio_phy::executor::wait::{Polled, WaitTally, Waited};
+use oer_chips_esp32s31_radio_phy::executor::wait::{Edge, Polled, Span, WaitTally, Waited};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
@@ -69,6 +69,15 @@ impl<A: Answers> WaitTally for Counting<'_, A> {
     fn polled(&self, _kind: Polled, reads: u32, ready: bool, _taken_micros: u64) {
         self.asked.set(None);
         self.log.mark(Mark::Polled { reads, ready });
+    }
+
+    /// Each edge of a procedure of the kind "same result" is marked; the
+    /// one span the PHY names is the one the machine's run marks.
+    fn span(&self, span: Span, edge: Edge) {
+        match (span, edge) {
+            (Span::TxDcPowerDetector, Edge::Began) => self.log.mark(Mark::SpanBegan),
+            (Span::TxDcPowerDetector, Edge::Ended) => self.log.mark(Mark::SpanEnded),
+        }
     }
 }
 
@@ -145,6 +154,23 @@ mod tests {
         );
         // The hold's samples moved the time past its limit.
         assert!(log.time().now() >= 2);
+    }
+
+    #[test]
+    fn each_edge_of_the_span_is_marked_in_its_order() {
+        let log = JournalLog::marked(AsWritten);
+        let counter = Counting::new(&log);
+        counter.span(Span::TxDcPowerDetector, Edge::Began);
+        counter.poll_began();
+        counter.span(Span::TxDcPowerDetector, Edge::Ended);
+        assert_eq!(
+            log.entries(),
+            [
+                Entry::Mark(Mark::SpanBegan),
+                Entry::Mark(Mark::PollBegan),
+                Entry::Mark(Mark::SpanEnded),
+            ]
+        );
     }
 
     #[test]

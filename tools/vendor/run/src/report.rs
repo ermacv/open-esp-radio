@@ -13,6 +13,7 @@ use crate::procedures::{Procedures, Tally};
 use crate::{
     pbus_clear::Compared,
     registration::{self, Owner},
+    span,
 };
 
 #[cfg(test)]
@@ -224,31 +225,116 @@ pub fn registration<'n>(
         counts(&compared.ours_view),
         counts(&compared.vendor_view),
     ));
+    // Outside the spans, where the case names them, the planes are
+    // compared as before; inside them, not at all.
+    let outside = compared.spans.as_ref().map(|spans| {
+        (
+            spans.outside(&compared.ours_view, |pair| &pair.ours),
+            spans.outside(&compared.vendor_view, |pair| &pair.vendor),
+        )
+    });
+    let (ours_view, vendor_view) = outside.as_ref().map_or(
+        (
+            compared.ours_view.as_slice(),
+            compared.vendor_view.as_slice(),
+        ),
+        |(ours, vendor)| (ours.as_slice(), vendor.as_slice()),
+    );
     let planes = planes_report::planes(
         out,
         Side {
             label: "ours",
-            view: &compared.ours_view,
+            view: ours_view,
             functions: None,
         },
         Side {
             label: "vendor",
-            view: &compared.vendor_view,
+            view: vendor_view,
             functions: Some(&compared.vendor.labels),
         },
         names,
     );
+    let same_spans = compared
+        .spans
+        .as_ref()
+        .is_none_or(|compared| spans(out, compared));
     let same_state = state(out, &compared.ours_state, &compared.vendor_state);
     if let Some(split) = &compared.procedures {
         procedures(out, split, names);
     }
     if !(ours_ran && vendor_ran) {
         Verdict::Stopped
-    } else if same_state {
+    } else if same_state && same_spans {
         planes
     } else {
         Verdict::Differs
     }
+}
+
+/// A span's counts.
+fn span_counts(counts: &span::Counts) -> String {
+    format!(
+        "{} writes, {} reads, {} waits ({} samples), {} holds",
+        counts.writes, counts.reads, counts.waits, counts.samples, counts.holds
+    )
+}
+
+/// Write each span pair to `out`: both sides' counts and how their states
+/// at its end compare, every word that parts them named; or that the
+/// counts of spans differ. Whether every pair's state is the same.
+fn spans(out: &mut String, spans: &span::Spans) -> bool {
+    let pairs = match spans {
+        span::Spans::Paired(pairs) => pairs,
+        span::Spans::Unpaired { ours, vendor } => {
+            out.push_str(&format!(
+                "  spans    {} unpaired: ours {ours}, vendor {vendor}; the planes compared whole\n",
+                span::NAME
+            ));
+            return false;
+        }
+    };
+    let value = |word: Option<u32>| {
+        word.map_or_else(|| "not written".to_owned(), |word| format!("{word:#010x}"))
+    };
+    for (index, pair) in pairs.iter().enumerate() {
+        out.push_str(&format!(
+            "  span     {} = {}, call {} of {}:\n           ours   {}\n           vendor {}\n",
+            span::NAME,
+            span::FUNCTION,
+            index.saturating_add(1),
+            pairs.len(),
+            span_counts(&pair.ours.counts),
+            span_counts(&pair.vendor.counts),
+        ));
+        if pair.parted.is_empty() {
+            out.push_str(&format!(
+                "           state at its end: same ({} words written)\n",
+                pair.words
+            ));
+            continue;
+        }
+        out.push_str(&format!(
+            "           state at its end: parts at {} of {} words written\n",
+            pair.parted.len(),
+            pair.words
+        ));
+        for parted in &pair.parted {
+            out.push_str(&format!(
+                "             {}+{:#05x}: ours {}, vendor {}\n",
+                parted.region.name(),
+                parted.offset,
+                value(parted.ours),
+                value(parted.vendor)
+            ));
+        }
+    }
+    let same = spans.same();
+    out.push_str(&format!(
+        "  spans    {} compared by state, {}\n",
+        pairs.len(),
+        if same { "all the same" } else { "some differ" }
+    ));
+    same
 }
 
 /// Write how the two sides' states compare to `out`: each word and each

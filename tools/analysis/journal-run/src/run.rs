@@ -93,6 +93,10 @@ pub struct Calls<'c> {
     /// function whose own calls are marked ([`Mark::Called`]): a call whose
     /// return address lies in it.
     pub marked: Option<(u32, u32)>,
+    /// The first address of the function whose calls are spans of the kind
+    /// "same result": a call to it is marked [`Mark::SpanBegan`], its return
+    /// [`Mark::SpanEnded`].
+    pub span: Option<u32>,
 }
 
 /// The run's bus onto a journal.
@@ -113,6 +117,8 @@ struct JournalBus<'l, A: Answers> {
     /// The return into the marked function of the call last marked, while
     /// no transfer went back into that function.
     marked_return: Option<u32>,
+    /// The return address of the span's call, while it runs.
+    span_return: Option<u32>,
 }
 
 impl<'l, A: Answers> JournalBus<'l, A> {
@@ -126,6 +132,7 @@ impl<'l, A: Answers> JournalBus<'l, A> {
             waited: None,
             labels: Vec::new(),
             marked_return: None,
+            span_return: None,
         }
     }
 
@@ -206,6 +213,26 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
     }
 
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
+        // A span is a call of its function to that call's return: the bus
+        // sees every transfer, the call's link written, and the return is
+        // the transfer back to that link.
+        match (self.calls.span, self.span_return) {
+            (Some(entry), None) if target == entry => {
+                if let Some(back) = registers.get(Reg::RA) {
+                    self.span_return = Some(back);
+                    self.flush();
+                    self.waited = None;
+                    self.mark(Mark::SpanBegan);
+                }
+            }
+            (Some(_), Some(back)) if target == back => {
+                self.span_return = None;
+                self.flush();
+                self.waited = None;
+                self.mark(Mark::SpanEnded);
+            }
+            _ => {}
+        }
         if let Some((start, end)) = self.calls.marked {
             // The bus sees every transfer, its link written: a call of the
             // marked function links a return into it and leaves it; the

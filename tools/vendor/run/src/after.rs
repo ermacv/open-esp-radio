@@ -28,6 +28,7 @@ use crate::{
     ours::{Counting, to_end},
     procedures,
     registration::{self, Compared, Devices, POLLS, State},
+    span::{self, Spans},
 };
 
 /// An argument of a second entry, as the vendor's own call gives it.
@@ -255,6 +256,24 @@ impl Family {
         }
     }
 
+    /// The vendor's function whose calls are this family's spans of kind
+    /// "same result", where it names one: the forced pass, whose
+    /// calibration runs the TX DC search through the power detector.
+    pub const fn span(self) -> Option<&'static str> {
+        match self {
+            Self::PassForced => Some(span::FUNCTION),
+            Self::Close
+            | Self::Channel
+            | Self::Pass
+            | Self::TxDc
+            | Self::Dcode
+            | Self::TrackRfpll
+            | Self::TrackWifiI2c
+            | Self::TrackTxPower
+            | Self::TrackCalibration => None,
+        }
+    }
+
     /// Our procedure over `hardware` and the `state` our registration
     /// left, its waits on `counter`.
     fn ours(
@@ -418,7 +437,8 @@ impl PhyGrantProtectPort for Grant {
 /// Both sides of `family`: ours, our registration then our procedure;
 /// the vendor's, `register_chipv7_phy` at `registration` of `image`, then
 /// the family's function at `entry`, each call to `hold` taken as
-/// `ets_delay_us`.
+/// `ets_delay_us`, each call to `span`, where the family names one, a span
+/// of kind "same result".
 pub fn compare(
     image: &Image,
     registration: u32,
@@ -426,6 +446,7 @@ pub fn compare(
     entry: u32,
     family: Family,
     hold: Option<u32>,
+    span: Option<u32>,
 ) -> Compared {
     let (ours_log, memories) = registration::journal();
     let mut begins = 0;
@@ -466,7 +487,7 @@ pub fn compare(
                     .function_at(start)
                     .map(|function| (start, function.end))
             }),
-            ..registration::calls(hold)
+            ..registration::calls(hold, span)
         },
         &vendor_log,
     );
@@ -479,16 +500,18 @@ pub fn compare(
     let ours_entries = ours_entries.get(begins..).unwrap_or_default();
     let vendor_entries = vendor_log.entries();
     let vendor_entries = vendor_entries.get(vendor_begins..).unwrap_or_default();
+    let (ours_view, vendor_view) = (planes::view(ours_entries), planes::view(vendor_entries));
     Compared {
         ours,
-        ours_view: planes::view(ours_entries),
         ours_state: (ours_start, registration::state(&ours_log)),
         vendor,
-        vendor_view: planes::view(vendor_entries),
         vendor_state: (vendor_start, registration::state(&vendor_log)),
         procedures: family
             .parent()
             .map(|_| procedures::split(ours_entries, vendor_entries)),
+        spans: span.map(|_| Spans::of((ours_entries, &ours_view), (vendor_entries, &vendor_view))),
+        ours_view,
+        vendor_view,
     }
 }
 

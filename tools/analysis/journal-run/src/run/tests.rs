@@ -12,12 +12,14 @@ const HELD: Calls<'static> = Calls {
     hold: Some(HOLD),
     answered: &[],
     marked: None,
+    span: None,
 };
 /// No call taken.
 const NOTHING: Calls<'static> = Calls {
     hold: None,
     answered: &[],
     marked: None,
+    span: None,
 };
 /// An answered function's address in these tests, and its answer.
 const ANSWERED: (u32, u32) = (0x4000_2000, 40);
@@ -206,6 +208,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
             hold: Some(HOLD),
             answered: &[ANSWERED],
             marked: None,
+            span: None,
         },
     );
     let mut registers = Registers::new();
@@ -517,6 +520,7 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
             hold: Some(HOLD),
             answered: &[],
             marked: Some(PARENT),
+            span: None,
         },
     );
     let mut registers = Registers::new();
@@ -542,6 +546,46 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
         [
             Entry::Mark(Mark::Called(CHILD)),
             Entry::Mark(Mark::Called(CHILD))
+        ]
+    );
+}
+
+#[test]
+fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
+    const SPAN: u32 = 0x4000_6000;
+    const INNER: u32 = 0x4000_7000;
+    const BACK: u32 = CODE + 0x40;
+    let log = log();
+    let mut bus = JournalBus::new(
+        &log,
+        Calls {
+            hold: None,
+            answered: &[],
+            marked: None,
+            span: Some(SPAN),
+        },
+    );
+    let mut registers = Registers::new();
+    // The caller calls the span's function: the link its return.
+    registers.set(Reg::RA, BACK);
+    assert_eq!(bus.call(SPAN, &mut registers), Called::NotTaken);
+    // Inside, a call and its return: neither ends the span.
+    registers.set(Reg::RA, SPAN + 0x10);
+    assert_eq!(bus.call(INNER, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(SPAN + 0x10, &mut registers), Called::NotTaken);
+    // The function returns to its caller: the span ends.
+    assert_eq!(bus.call(BACK, &mut registers), Called::NotTaken);
+    // A second call is a second span.
+    registers.set(Reg::RA, BACK);
+    assert_eq!(bus.call(SPAN, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(BACK, &mut registers), Called::NotTaken);
+    assert_eq!(
+        log.entries(),
+        [
+            Entry::Mark(Mark::SpanBegan),
+            Entry::Mark(Mark::SpanEnded),
+            Entry::Mark(Mark::SpanBegan),
+            Entry::Mark(Mark::SpanEnded),
         ]
     );
 }
