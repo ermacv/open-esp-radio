@@ -102,6 +102,7 @@ pub mod placement;
 pub mod roots;
 pub mod sizes;
 pub mod stack;
+pub mod stretches;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
@@ -461,16 +462,50 @@ impl Gates {
                         input.output.join(crate::stack::cores::REPORT),
                         cores,
                     )?;
+                    let masks = crate::interrupt_masks::sites(&image)?;
+                    // A report beside the masks; it decides nothing.
+                    let stretch_roots: Vec<(String, u32)> = interrupt_stacks
+                        .harts
+                        .iter()
+                        .flat_map(|hart| {
+                            hart.levels
+                                .iter()
+                                .map(move |level| {
+                                    (
+                                        format!("hart{}-P{}", hart.core, level.level),
+                                        level.bound.root,
+                                    )
+                                })
+                                .chain([(
+                                    format!("hart{}-exception", hart.core),
+                                    hart.exception.bound.root,
+                                )])
+                        })
+                        .chain(
+                            image
+                                .resolutions
+                                .task_roots()
+                                .iter()
+                                .enumerate()
+                                .map(|(index, &root)| (format!("T{index}"), root)),
+                        )
+                        .collect();
+                    crate::write_over(
+                        input.fs,
+                        input.output.join(crate::stretches::REPORT),
+                        crate::stretches::render(&image, &stretch_roots, &masks),
+                    )?;
                     crate::write_over(
                         input.fs,
                         input.output.join(crate::interrupt_masks::REPORT),
-                        crate::interrupt_masks::report(&image)?,
+                        crate::interrupt_masks::render(&masks),
                     )?;
                     outcome.reports.extend(
                         [
                             crate::critical_section::REPORT,
                             crate::stack::cores::REPORT,
                             crate::interrupt_masks::REPORT,
+                            crate::stretches::REPORT,
                         ]
                         .map(str::to_owned),
                     );

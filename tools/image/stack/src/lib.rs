@@ -102,6 +102,7 @@ mod recursion;
 mod relocations;
 mod resolutions;
 pub mod set;
+pub mod stretch;
 mod summaries;
 mod sweep;
 pub mod taken;

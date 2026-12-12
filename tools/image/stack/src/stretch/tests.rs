@@ -1,0 +1,140 @@
+use std::collections::BTreeSet;
+
+use super::{End, Loop, Stretch};
+use crate::Resolutions;
+use crate::tests::{
+    LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, Symbol, TEXT, analyze, call, executable,
+};
+
+const NOP: u32 = 0x0000_0013;
+
+/// A branch of type B: `funct3` comparing `a0` with `zero`, at `from` to
+/// `to`.
+fn branch_a0(funct3: u32, from: u32, to: u32) -> u32 {
+    let offset = to.wrapping_sub(from);
+    let bit = |n: u32| (offset >> n) & 1;
+    (bit(12) << 31)
+        | (((offset >> 5) & 0x3f) << 25)
+        | (10 << 15)
+        | (funct3 << 12)
+        | (((offset >> 1) & 0xf) << 8)
+        | (bit(11) << 7)
+        | 0x63
+}
+
+/// `csrrci`/`csrrsi zero, mstatus, 8`: clear or set `MIE`.
+const MASK: u32 = (0x300 << 20) | (8 << 15) | (7 << 12) | 0x73;
+const UNMASK: u32 = (0x300 << 20) | (8 << 15) | (6 << 12) | 0x73;
+
+fn stretch_of(symbols: &[Symbol]) -> Stretch {
+    let analysis = analyze(&executable(symbols), &[], &[]).unwrap();
+    analysis.stretch(TEXT, &Resolutions::new())
+}
+
+fn plain(name: &'static str, words: Vec<u32>) -> Symbol {
+    Symbol {
+        name,
+        words,
+        frame: Some(0),
+    }
+}
+
+#[test]
+fn a_straight_path_counts_each_instruction() {
+    let stretch = stretch_of(&[plain("straight", vec![NOP, NOP, NOP, RET])]);
+    assert_eq!(stretch.instructions, 4);
+    assert!(!stretch.at_least());
+}
+
+#[test]
+fn a_branch_counts_its_longer_way() {
+    // beq a0, zero to the return, past two nops.
+    let stretch = stretch_of(&[plain(
+        "branching",
+        vec![branch_a0(0, TEXT, TEXT + 12), NOP, NOP, RET],
+    )]);
+    assert_eq!(stretch.instructions, 4);
+    assert!(stretch.loops.is_empty());
+}
+
+#[test]
+fn a_loop_is_passed_once_named_and_makes_the_count_a_lower_bound() {
+    // nop; bne a0, zero back to the nop; ret.
+    let stretch = stretch_of(&[plain(
+        "looping",
+        vec![NOP, NOP, branch_a0(1, TEXT + 8, TEXT + 4), RET],
+    )]);
+    assert_eq!(stretch.instructions, 4);
+    assert_eq!(
+        stretch.loops,
+        [Loop {
+            function: TEXT,
+            head: TEXT + 4,
+            instructions: 2,
+            calls: false,
+        }]
+    );
+    assert!(stretch.at_least());
+}
+
+#[test]
+fn a_call_adds_its_callee_s_longest() {
+    const LEAF: u32 = TEXT + 24;
+    let stretch = stretch_of(&[
+        Symbol {
+            name: "root",
+            words: vec![
+                SP_DOWN_16,
+                SAVE_RA,
+                call(TEXT + 8, LEAF),
+                LOAD_RA,
+                SP_UP_16,
+                RET,
+            ],
+            frame: Some(16),
+        },
+        plain("leaf", vec![NOP, NOP, RET]),
+    ]);
+    assert_eq!(stretch.instructions, 9);
+    assert_eq!(stretch.functions.get(&LEAF), Some(&(3, 1)));
+    assert_eq!(stretch.functions.get(&TEXT), Some(&(6, 1)));
+}
+
+#[test]
+fn a_masked_stretch_runs_from_the_mask_across_a_call_to_the_unmask() {
+    const LEAF: u32 = TEXT + 32;
+    let analysis = analyze(
+        &executable(&[
+            Symbol {
+                name: "masked",
+                words: vec![
+                    SP_DOWN_16,
+                    SAVE_RA,
+                    MASK,
+                    call(TEXT + 12, LEAF),
+                    UNMASK,
+                    LOAD_RA,
+                    SP_UP_16,
+                    RET,
+                ],
+                frame: Some(16),
+            },
+            plain("leaf", vec![NOP, NOP, RET]),
+        ]),
+        &[],
+        &[],
+    )
+    .unwrap();
+    let ends = BTreeSet::from([TEXT + 16]);
+    let stretch = analysis.stretch_from(TEXT, TEXT + 8, End::At(&ends), &Resolutions::new());
+    // The mask, the call and the leaf's three: the unmask ends it.
+    assert_eq!(stretch.instructions, 5);
+    assert!(!stretch.at_least());
+}
+
+#[test]
+fn a_start_from_which_no_path_ends_counts_nothing() {
+    // nop; then a jump to itself, forever.
+    let stretch = stretch_of(&[plain("forever", vec![NOP, 0x0000_006f])]);
+    assert_eq!(stretch.instructions, 0);
+}
