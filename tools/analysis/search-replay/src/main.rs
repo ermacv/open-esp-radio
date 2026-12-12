@@ -1,4 +1,6 @@
 //! `search-replay synthetic`: every search over synthetic curves.
+//! `search-replay codes <record.json>`: each scan's candidate codes, the
+//! reference's and each parabola's, for the leakage left after each.
 //! `search-replay board <record.json> [<conversion ns>]`: every search over
 //! a board's recorded scans, after the step scan replayed in their order
 //! asked every recorded point; with the cost of one conversion, each
@@ -15,14 +17,14 @@ use oer_tools_analysis_search_replay::{board, record};
 /// Runs per row.
 const RUNS: u32 = 400;
 
-const USAGE: &str =
-    "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>]";
+const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json>";
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let table = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["synthetic"] => Ok(synthetic()),
         ["board", path] => recorded(path, None),
+        ["codes", path] => candidate_codes(path),
         ["board", path, nanos] => match nanos.parse() {
             Ok(nanos) => recorded(path, Some(nanos)),
             Err(error) => Err(format!("{nanos}: {error}")),
@@ -54,6 +56,15 @@ fn synthetic() -> String {
         }
     }
     render(&rows)
+}
+
+/// The candidate codes of the record at `path`.
+fn candidate_codes(path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let scans = record::scans(&bytes).map_err(|refusal| format!("{path}: {refusal:?}"))?;
+    let codes = board::codes(&scans)
+        .map_err(|mismatch| format!("{path}: the reference does not replay: {mismatch:?}"))?;
+    Ok(board::render_codes(&codes))
 }
 
 /// The thin line to the file system: the record's bytes.

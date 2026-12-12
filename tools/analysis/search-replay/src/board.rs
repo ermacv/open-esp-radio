@@ -254,3 +254,68 @@ pub fn render(board: &Board, conversion_nanos: Option<u64>) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// One scan's candidate codes: the reference's result and each
+/// parabola's, run once without added noise over the recorded curve.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Codes {
+    pub pass: u32,
+    pub row: u32,
+    pub start: Word,
+    pub reference: Word,
+    pub parabola_three: Word,
+    pub parabola_five: Word,
+}
+
+/// The candidate codes of every scan of `scans`, for the leakage left
+/// after each to be measured.
+///
+/// # Errors
+///
+/// [`Mismatch`]: the step scan replayed in a scan's order does not ask
+/// its points.
+pub fn codes(scans: &[Scan]) -> Result<Vec<Codes>, Mismatch> {
+    let mut found = Vec::new();
+    for scan in scans {
+        let reference = replay::check(scan)?;
+        let Some(start) = scan.start() else {
+            continue;
+        };
+        let curves = [
+            Curve::of(scan.of(crate::Component::First)),
+            Curve::of(scan.of(crate::Component::Second)),
+        ];
+        let run = |points| {
+            let mut lookup = Lookup::new(&curves, 0, 1);
+            Search::Parabola { points }.run(&mut lookup, start)
+        };
+        found.push(Codes {
+            pass: scan.pass,
+            row: scan.row,
+            start,
+            reference,
+            parabola_three: run(crate::parabola::Points::Three),
+            parabola_five: run(crate::parabola::Points::Five),
+        });
+    }
+    Ok(found)
+}
+
+/// The codes as a table, one scan a line: its pass, row, start, and each
+/// candidate's two components.
+pub fn render_codes(codes: &[Codes]) -> String {
+    let mut out = String::from("pass\trow\tstart\treference\tparabola 3\tparabola 5\n");
+    let word = |[first, second]: Word| format!("{first},{second}");
+    for found in codes {
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            found.pass,
+            found.row,
+            word(found.start),
+            word(found.reference),
+            word(found.parabola_three),
+            word(found.parabola_five),
+        ));
+    }
+    out
+}
