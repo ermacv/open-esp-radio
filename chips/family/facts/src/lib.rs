@@ -1093,6 +1093,17 @@ pub(crate) mod tests {
         // A region the chip does not map: this chip fits no PSRAM.
         let error = facts(&memory("sram", "psram")).expect_err("no PSRAM mapped");
         assert!(error.to_string().contains("`psram`"), "{error}");
+        // The fact alone, without a placement, names a region the chip maps.
+        let without_placement = |task_stacks: &str| {
+            memory(task_stacks, "sram")
+                .split("[placement]")
+                .next()
+                .map(String::from)
+                .unwrap_or_default()
+        };
+        assert!(facts(&without_placement("sram")).is_ok());
+        let error = facts(&without_placement("psram")).expect_err("no PSRAM mapped");
+        assert!(error.to_string().contains("`task-stacks`"), "{error}");
         // The task stacks' fact and their rule are one fact.
         let error = facts(&memory("psram", "task-stacks")).expect_err("no PSRAM mapped");
         assert!(error.to_string().contains("`psram`"), "{error}");
