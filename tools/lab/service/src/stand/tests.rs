@@ -426,3 +426,34 @@ fn a_stand_file_that_cannot_be_looked_at_refuses_the_resources() {
     assert!(refusal.contains(STAND_FILE), "{refusal}");
     assert!(refusal.contains("ermission denied"), "{refusal}");
 }
+
+#[test]
+fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
+    use oer_tools_lab_board::openocd::{HartState, HartView};
+    let examination = oer_tools_lab_board::stand::BoardExamination {
+        harts: vec![
+            HartView {
+                target: String::from("chip.cpu0"),
+                state: HartState::Examined(vec![
+                    (String::from("pc"), Some(0x2f81_f5a2)),
+                    (String::from("mtval"), None),
+                ]),
+            },
+            HartView {
+                target: String::from("chip.cpu1"),
+                state: HartState::Unexamined(String::from("Target not examined yet")),
+            },
+        ],
+        reset_cause: Some(3),
+    };
+    assert_eq!(
+        super::examination_json(&examination),
+        serde_json::json!({
+            "harts": [
+                {"target": "chip.cpu0", "registers": {"pc": 0x2f81_f5a2_u32, "mtval": null}},
+                {"target": "chip.cpu1", "unexamined": "Target not examined yet"},
+            ],
+            "reset_cause": 3,
+        })
+    );
+}

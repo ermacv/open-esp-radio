@@ -61,6 +61,16 @@ pub struct Board {
     power: BoardPower,
 }
 
+/// What [`ProfiledBoard::examine`] read of a board that stopped answering.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BoardExamination {
+    /// Each hart, read or with why it was not.
+    pub harts: Vec<crate::openocd::HartView>,
+    /// The code of the reset cause, when the profile names its field and
+    /// the word was read.
+    pub reset_cause: Option<u32>,
+}
+
 /// A board whose chip has a profile: the operations of its [`Board`] and
 /// those that depend on its chip.
 #[derive(Clone, Debug)]
@@ -543,6 +553,33 @@ impl ProfiledBoard {
         let mut console = self.open_console()?;
         console.reset_into_image()?;
         Ok(console)
+    }
+
+    /// Examine the board by its JTAG without a reset and without a power
+    /// cycle: each hart's registers ([`crate::openocd::EXAMINED`]) or why it
+    /// could not be read, and the word of its reset cause, decoded, when
+    /// its profile names one. The chip runs on after it. For a board that
+    /// stopped answering, before anything resets it.
+    pub fn examine(&self) -> crate::stand::Result<BoardExamination> {
+        let openocd = Openocd::locate(self.parent)?;
+        let words = self
+            .reset_cause
+            .as_ref()
+            .map(|field| vec![field.address])
+            .unwrap_or_default();
+        let examination =
+            openocd.examine(self.chip(), self.mac().as_ref(), &words, RESET_CAUSE_READ)?;
+        let reset_cause = self.reset_cause.as_ref().and_then(|field| {
+            examination
+                .words
+                .iter()
+                .find(|(address, _)| *address == field.address)
+                .and_then(|(_, word)| word.map(|word| field.cause(word).code))
+        });
+        Ok(BoardExamination {
+            harts: examination.harts,
+            reset_cause,
+        })
     }
 
     /// Power the board off and on, watching it leave USB and return, then

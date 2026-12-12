@@ -159,6 +159,15 @@ impl Device {
         self.stream.write_all(bytes).expect("the host reads");
     }
 
+    /// The next request the host wrote, as the case expects it: a request
+    /// that has not come when the host closes the line fails the case with
+    /// that statement. A case closes the line once the host's call it
+    /// serves returned (it lets its link go), so this read ends by itself.
+    pub fn expect_request(&mut self) -> Request {
+        self.request()
+            .expect("the host's request did not come: the line closed without it")
+    }
+
     /// The next request the host wrote; `None` once the host closed.
     /// Requests that arrive in one read are taken one a call, in order.
     pub fn request(&mut self) -> Option<Request> {

@@ -42,6 +42,13 @@ pub(crate) enum BoardCommand {
         #[arg(long, value_enum, default_value = "rts")]
         via: Via,
     },
+    /// Examine a board by its JTAG without a reset and without a power
+    /// cycle: each hart's pc and cause registers, or why it could not be
+    /// read, and its reset cause. The chip runs on after it.
+    Examine {
+        #[arg(value_name = "NAME|MAC")]
+        board: String,
+    },
     /// Report whether a board is attached and answers, what it runs and how
     /// the stand reaches it, without resetting it.
     Check {
@@ -181,6 +188,17 @@ pub(crate) fn board(
                 line.as_deref()
                     .unwrap_or("no ROM reset line on its console")
             );
+        }
+        BoardCommand::Examine { board } => {
+            let target = target(&board)?;
+            let mut lease = lease(&target, owner, format!("board examine {board}"))?;
+            let examination = crate::service::run(
+                &mut lease,
+                Operation::Examine {
+                    board: target.board.mac.clone(),
+                },
+            )?;
+            println!("{}", serde_json::to_string_pretty(&examination)?);
         }
         BoardCommand::Check { board } => {
             let target = target(&board)?;

@@ -514,6 +514,11 @@ impl Drivers for StandDrivers {
                     .map_err(text)?
                 ))
             }
+            Operation::Examine { board } => {
+                let (board, _turn) = self.board(board, claims, &stop)?;
+                let examination = self.profiled(board)?.examine().map_err(text)?;
+                Ok(examination_json(&examination))
+            }
             Operation::Console { board, reset } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 // A start resets into the image, which needs the chip profile.
@@ -795,3 +800,29 @@ fn inventory(
 
 #[cfg(test)]
 mod tests;
+
+/// The result of `Operation::Examine`: each hart's registers or why it was
+/// not read, and the reset cause's code.
+fn examination_json(
+    examination: &oer_tools_lab_board::stand::BoardExamination,
+) -> serde_json::Value {
+    use oer_tools_lab_board::openocd::HartState;
+    let harts = examination
+        .harts
+        .iter()
+        .map(|hart| match &hart.state {
+            HartState::Examined(registers) => serde_json::json!({
+                "target": hart.target,
+                "registers": registers
+                    .iter()
+                    .map(|(name, value)| (name.clone(), serde_json::json!(value)))
+                    .collect::<serde_json::Map<_, _>>(),
+            }),
+            HartState::Unexamined(reason) => serde_json::json!({
+                "target": hart.target,
+                "unexamined": reason,
+            }),
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({ "harts": harts, "reset_cause": examination.reset_cause })
+}

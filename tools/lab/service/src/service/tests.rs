@@ -375,7 +375,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
     // greets with protocol 5 and sends its requests at once: the service
     // refuses the hello and ends the connection, so nothing after it is
     // served.
-    assert_eq!(PROTOCOL, 6);
+    assert_eq!(PROTOCOL, 7);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -406,7 +406,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 5") && reason.contains("service 6"),
+        reason.contains("protocol 5") && reason.contains("service 7"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the
@@ -423,7 +423,7 @@ fn a_flash_of_this_protocol_reaches_the_drivers_as_its_client_sent_it() {
     // A flash names no way to the board: the service hands the request of a
     // client of this protocol to its drivers unchanged, which write over
     // USB, and answers what they answered.
-    assert_eq!(PROTOCOL, 6);
+    assert_eq!(PROTOCOL, 7);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);

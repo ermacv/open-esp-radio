@@ -51,7 +51,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// Answer the next request with a `Pong`: on the line after everything the
 /// device wrote before, so its answer is the mark that the link read it.
 fn pong(device: &mut Device) {
-    let request = device.request().unwrap();
+    let request = device.expect_request();
     device.send(request.request_id, Pong(0));
 }
 
@@ -62,13 +62,13 @@ fn a_call_returns_its_typed_response_and_a_refusal_returns_its_reason() {
     let boot = link.boot(TIMEOUT).unwrap();
     assert_eq!((boot.boot_id, boot.hello), (7, HELLO));
     let server = thread::spawn(move || {
-        let request = device.request().unwrap();
+        let request = device.expect_request();
         assert_eq!((request.boot_id, request.key), (7, Ping::KEY));
         let Ping(value) = postcard::from_bytes(&request.payload).unwrap();
         // An unrelated message first: it does not answer the request.
         device.send(0, Pong(0));
         device.send(request.request_id, Pong(value + 1));
-        let request = device.request().unwrap();
+        let request = device.expect_request();
         device.send(request.request_id, Rejected(RejectReason::Busy));
         device
     });
@@ -95,7 +95,7 @@ fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
     device.sequence = 3;
     let server = thread::spawn(move || {
         device.unanswered();
-        let request = device.request().unwrap();
+        let request = device.expect_request();
         assert_eq!((request.boot_id, request.key), (0, GetHello::KEY));
         let asked = device.now();
         device.send(request.request_id, HELLO);
@@ -103,10 +103,12 @@ fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
     });
     let boot = link.boot(TIMEOUT).unwrap();
     assert_eq!(boot.boot_id, 9);
+    assert_eq!(link.health().running.unwrap().hello_asks, 1);
+    // The host's call returned: the line closes, so the device's read ends.
+    drop(link);
     let (_device, asked) = server.join().unwrap();
     // The first ask, after the first step.
     assert_eq!(asked, after_asks(1));
-    assert_eq!(link.health().running.unwrap().hello_asks, 1);
 }
 
 /// The first ask's answer is lost too; the second is answered, and the
@@ -117,11 +119,11 @@ fn a_hello_lost_and_the_second_ask_answered_counts_two_asks() {
     device.sequence = 2;
     let server = thread::spawn(move || {
         device.unanswered();
-        let first = device.request().unwrap();
+        let first = device.expect_request();
         assert_eq!((first.boot_id, first.key), (0, GetHello::KEY));
         let first_at = device.now();
         device.unanswered();
-        let second = device.request().unwrap();
+        let second = device.expect_request();
         assert_eq!((second.boot_id, second.key), (0, GetHello::KEY));
         assert_ne!(second.request_id, first.request_id);
         let second_at = device.now();
@@ -130,9 +132,10 @@ fn a_hello_lost_and_the_second_ask_answered_counts_two_asks() {
     });
     let boot = link.boot(TIMEOUT).unwrap();
     assert_eq!(boot.boot_id, 8);
+    assert_eq!(link.health().running.unwrap().hello_asks, 2);
+    drop(link);
     let (_device, first_at, second_at) = server.join().unwrap();
     assert_eq!((first_at, second_at), (after_asks(1), after_asks(2)));
-    assert_eq!(link.health().running.unwrap().hello_asks, 2);
 }
 
 /// No answer to any ask: every ask goes out at its step, and `NoHello`
@@ -145,7 +148,7 @@ fn no_answer_to_any_ask_gives_no_hello_once_after_the_last() {
         let mut asked = Vec::new();
         for _ in 0..crate::HELLO_ASKS {
             device.unanswered();
-            let request = device.request().unwrap();
+            let request = device.expect_request();
             assert_eq!((request.boot_id, request.key), (0, GetHello::KEY));
             asked.push(device.now());
         }
@@ -153,6 +156,9 @@ fn no_answer_to_any_ask_gives_no_hello_once_after_the_last() {
         (device, asked)
     });
     assert_eq!(link.boot(TIMEOUT), Err(LinkError::NoHello));
+    // The host's call returned: the line closes, and an ask that did not
+    // come fails the device's expectation instead of waiting on.
+    drop(link);
     let (device, asked) = server.join().unwrap();
     assert_eq!(
         asked,
@@ -176,7 +182,7 @@ fn a_boot_shown_before_its_waits_go_unanswered_is_the_one_they_end_on() {
     let server = thread::spawn(move || {
         // Every GetHello goes unanswered too.
         for ask in 1..=crate::HELLO_ASKS {
-            let request = device.request().unwrap();
+            let request = device.expect_request();
             assert_eq!(request.key, GetHello::KEY);
             if ask < crate::HELLO_ASKS {
                 device.unanswered();
@@ -187,6 +193,7 @@ fn a_boot_shown_before_its_waits_go_unanswered_is_the_one_they_end_on() {
     });
     assert_eq!(link.boot(TIMEOUT), Err(LinkError::NoHello));
     assert_eq!(link.running_boot_id(), Some(4));
+    drop(link);
     let device = server.join().unwrap();
     assert_eq!(
         device.now(),
@@ -201,7 +208,7 @@ fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_els
     let boot = link.boot(TIMEOUT).unwrap();
     let (first, late) = thread::scope(|scope| {
         let call = scope.spawn(|| link.call(&boot, Ping(1), TIMEOUT));
-        let late = device.request().unwrap();
+        let late = device.expect_request();
         device.unanswered();
         (call.join().unwrap(), late)
     });
@@ -215,7 +222,7 @@ fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_els
     );
     device.send(request_id, Pong(100));
     let server = thread::spawn(move || {
-        let request = device.request().unwrap();
+        let request = device.expect_request();
         device.send(request.request_id, Pong(2));
         device
     });
@@ -229,7 +236,7 @@ fn a_hello_that_answers_get_hello_reaches_its_request() {
     device.send(0, HELLO);
     let boot = link.boot(TIMEOUT).unwrap();
     let server = thread::spawn(move || {
-        let request = device.request().unwrap();
+        let request = device.expect_request();
         assert_eq!(request.key, GetHello::KEY);
         device.send(request.request_id, HELLO);
         device
@@ -245,7 +252,7 @@ fn another_boot_ends_the_requests_of_the_earlier_one() {
     device.send(0, HELLO);
     let boot = link.boot(TIMEOUT).unwrap();
     let server = thread::spawn(move || {
-        let _request = device.request().unwrap();
+        let _request = device.expect_request();
         device.reboot(6, HELLO);
         device
     });
@@ -269,7 +276,7 @@ fn a_new_boot_keeps_the_ended_boot_s_counters_and_starts_its_own() {
     }
     let server = thread::spawn(move || {
         // The request of boot 1 ends with it.
-        let _request = device.request().unwrap();
+        let _request = device.expect_request();
         device.reboot(2, HELLO);
         device.send(0, Pong(50));
         pong(&mut device);
@@ -399,7 +406,7 @@ fn a_posted_request_s_response_waits_while_other_messages_arrive() {
     device.send(0, HELLO);
     let boot = link.boot(TIMEOUT).unwrap();
     let server = thread::spawn(move || {
-        let request = device.request().unwrap();
+        let request = device.expect_request();
         let Ping(value) = postcard::from_bytes(&request.payload).unwrap();
         // A message while the posted request runs, then its answer, then
         // the answer to the call made meanwhile.

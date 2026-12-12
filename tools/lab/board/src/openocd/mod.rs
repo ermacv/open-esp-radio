@@ -188,6 +188,64 @@ impl Openocd {
         })
     }
 
+    /// The arguments that halt the chip, read each hart's [`EXAMINED`]
+    /// registers and each word of `words`, and let every hart run on, with
+    /// no reset and no debugger server listening. A hart that cannot be
+    /// halted or read is named with OpenOCD's error, not skipped.
+    pub fn examine_arguments(&self, chip: &str, mac: &str, words: &[u32]) -> Vec<String> {
+        let registers = EXAMINED.join(" ");
+        let mut commands = format!(
+            "init; foreach t [target names] {{ targets $t; \
+             if {{[catch {{halt}} e]}} {{ echo \"{HART} $t {UNEXAMINED} [string map {{\\n {{ }}}} $e]\"; continue }}; \
+             set line \"{HART} $t\"; \
+             foreach r {{{registers}}} {{ if {{[catch {{reg $r}} v]}} {{ append line \" $r=?\" }} else {{ append line \" $r=[lindex $v end]\" }} }}; \
+             echo $line }}"
+        );
+        for address in words {
+            commands.push_str(&format!(
+                "; if {{[catch {{mdw {address:#010x}}} v]}} {{ echo \"{WORD} {address:#010x}: ?\" }} else {{ echo \"{WORD} $v\" }}"
+            ));
+        }
+        commands.push_str("; foreach t [target names] { targets $t; catch resume }; shutdown");
+        let mut arguments = vec![
+            String::from("-s"),
+            self.scripts.display().to_string(),
+            String::from("-c"),
+            String::from("gdb_port disabled; telnet_port disabled; tcl_port disabled"),
+        ];
+        arguments.extend(self.board(chip, mac).into_iter().skip(2));
+        arguments.extend([String::from("-c"), commands]);
+        arguments
+    }
+
+    /// Halt the chip without a reset, read every hart's [`EXAMINED`]
+    /// registers and the words at `words`, and let it run on: what a board
+    /// that stopped answering was doing. An OpenOCD that did not run is an
+    /// error; a hart or a word it could not read is in the answer.
+    pub fn examine(
+        &self,
+        chip: &str,
+        mac: &str,
+        words: &[u32],
+        timeout: Duration,
+    ) -> crate::Result<Examination> {
+        let mut command = oer_tools_os_process::Program::new(&self.program);
+        command.args(self.examine_arguments(chip, mac, words));
+        let output = oer_tools_os_process::output(self.parent, &mut command, timeout)?;
+        let log = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        let examination = parse_examination(&log, words);
+        if examination.harts.is_empty() {
+            return Err(format!(
+                "OpenOCD named no hart ({}):\n{}",
+                output.status,
+                tail(&log, 12)
+            )
+            .into());
+        }
+        Ok(examination)
+    }
+
     /// Run OpenOCD with `arguments`, terminating it after `timeout`: a debug
     /// session on a wedged target can block forever, even against `SIGTERM`.
     /// Its log is shown only when it fails.
@@ -222,6 +280,75 @@ fn tail(log: &str, lines: usize) -> String {
     let mut tail = log.lines().rev().take(lines).collect::<Vec<_>>();
     tail.reverse();
     tail.join("\n")
+}
+
+/// The registers [`Openocd::examine`] reads of each hart.
+pub const EXAMINED: [&str; 4] = ["pc", "mcause", "mepc", "mtval"];
+
+/// The label of a hart's line [`Openocd::examine_arguments`] echoes.
+const HART: &str = "hart";
+/// The word of a hart's line that OpenOCD could not halt or read.
+const UNEXAMINED: &str = "unexamined";
+
+/// What [`Openocd::examine`] read: each hart, then each word asked.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Examination {
+    pub harts: Vec<HartView>,
+    /// Each word asked, with its value when it was read.
+    pub words: Vec<(u32, Option<u32>)>,
+}
+
+/// One hart as the debugger saw it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HartView {
+    /// OpenOCD's name of the hart's target.
+    pub target: String,
+    pub state: HartState,
+}
+
+/// Whether a hart could be examined, and what it held.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HartState {
+    /// Halted and read: each of [`EXAMINED`], with its value when it was
+    /// read.
+    Examined(Vec<(String, Option<u32>)>),
+    /// Not halted or not read: OpenOCD's error, a finding of its own.
+    Unexamined(String),
+}
+
+/// The harts and words of an [`Openocd::examine`] log.
+fn parse_examination(log: &str, words: &[u32]) -> Examination {
+    let harts = log
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix(&format!("{HART} ")))
+        .filter_map(|line| {
+            let (target, rest) = line.split_once(' ')?;
+            let state = match rest.strip_prefix(&format!("{UNEXAMINED} ")) {
+                Some(reason) => HartState::Unexamined(reason.trim().to_owned()),
+                None => HartState::Examined(
+                    EXAMINED
+                        .iter()
+                        .map(|register| {
+                            let value = rest.split_whitespace().find_map(|pair| {
+                                let value = pair.strip_prefix(&format!("{register}="))?;
+                                u32::from_str_radix(value.strip_prefix("0x")?, 16).ok()
+                            });
+                            ((*register).to_owned(), value)
+                        })
+                        .collect(),
+                ),
+            };
+            Some(HartView {
+                target: target.to_owned(),
+                state,
+            })
+        })
+        .collect();
+    let words = words
+        .iter()
+        .map(|address| (*address, parse_word(log, *address)))
+        .collect();
+    Examination { harts, words }
 }
 
 /// The label of the line [`Openocd::word_arguments`] echoes.
@@ -316,6 +443,47 @@ mod tests {
         // It reads without resetting and leaves the chip running.
         assert!(commands.contains("halt") && commands.ends_with("resume; shutdown"));
         assert!(!commands.contains("reset"));
+    }
+
+    #[test]
+    fn an_examination_names_each_hart_read_or_not_and_each_word() {
+        let log = "Info : [esp32s31.cpu0] Target halted, PC=0x2f81f5a2\n\
+                   hart esp32s31.cpu0 pc=0x2f81f5a2 mcause=0x00000007 mepc=0x2f81f590 mtval=?\n\
+                   hart esp32s31.cpu1 unexamined Target not examined yet\n\
+                   word 0x20701030: 00000003 \n\
+                   word 0x50000000: ?\n";
+        let examination = parse_examination(log, &[0x2070_1030, 0x5000_0000]);
+        assert_eq!(
+            examination.harts,
+            [
+                HartView {
+                    target: String::from("esp32s31.cpu0"),
+                    state: HartState::Examined(vec![
+                        (String::from("pc"), Some(0x2f81_f5a2)),
+                        (String::from("mcause"), Some(7)),
+                        (String::from("mepc"), Some(0x2f81_f590)),
+                        (String::from("mtval"), None),
+                    ]),
+                },
+                HartView {
+                    target: String::from("esp32s31.cpu1"),
+                    state: HartState::Unexamined(String::from("Target not examined yet")),
+                },
+            ]
+        );
+        assert_eq!(
+            examination.words,
+            [(0x2070_1030, Some(3)), (0x5000_0000, None)]
+        );
+        let arguments = openocd().examine_arguments("chip-b", "02:00:00:00:25:64", &[0x2070_1030]);
+        assert!(arguments.contains(&String::from("adapter serial 02:00:00:00:25:64")));
+        let commands = arguments.last().unwrap();
+        // Every hart, every register, the word; no reset; every hart runs on.
+        assert!(commands.contains("foreach t [target names]"));
+        assert!(EXAMINED.iter().all(|register| commands.contains(register)));
+        assert!(commands.contains("mdw 0x20701030"));
+        assert!(!commands.contains("reset"));
+        assert!(commands.ends_with("catch resume }; shutdown"));
     }
 
     #[test]
