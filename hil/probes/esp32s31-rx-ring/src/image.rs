@@ -3209,8 +3209,8 @@ const MTIME_HIGH: usize = 0x1000_BFFC;
 /// TRIAL (tasks/659): one word of the CLINT read.
 #[expect(unsafe_code, reason = "tasks/659 trial: a read of the CLINT")]
 fn trial_read(address: usize) -> u32 {
-    // SAFETY: a word-aligned read of a device word the board's debugger
-    // read without a fault on s31-a (research/659, step 1); the read has
+    // SAFETY: a word-aligned read of a device word hart 0 read without a
+    // fault on s31-a (research/659, steps 1 and 2's first run); the read has
     // no side effect in the CLINT's default sampling mode, and nothing
     // else of this image touches the block.
     unsafe { core::ptr::read_volatile(address as *const u32) }
@@ -3228,8 +3228,10 @@ fn trial_mtime(
         0x1000_4004,
         MTIME_LOW,
         MTIME_HIGH,
-        0x1001_4010,
-        0x1001_BFF8,
+        // The other core's view (`0x1001_4010`, `0x1001_BFF8`) faults on
+        // hart 0 (mcause 5, the first run): not read here.
+        MTIME_LOW,
+        MTIME_HIGH,
     ]
     .map(trial_read);
     let point = || {
