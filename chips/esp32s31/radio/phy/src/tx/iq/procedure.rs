@@ -64,9 +64,14 @@ const SELECTOR: u16 = 0x80;
 /// `phy_txiq_cal_init`.
 const LOOPBACK_ATTENUATION_STEP: u8 = 0x28;
 
-/// The frequency code both phases calibrate at. SOURCE: libphy
-/// `phy_txiq_cal_init`'s `phy_set_rf_freq_offset_new(0x985, 0)`.
-const FREQUENCY_CODE: u16 = 0x985;
+/// The frequency both phases calibrate at: 2 437 MHz, a frequency of the
+/// table. SOURCE: libphy `phy_txiq_cal_init`'s
+/// `phy_set_channel_rfpll_freq_new(0x985, …, 0)`, which for a frequency of
+/// 2 400 to 2 484 MHz starts the table's switch
+/// (`phy_set_chan_freq_sw_start`) and makes no capacitor search
+/// (tasks/648 row 5).
+const FREQUENCY: crate::analog::rfpll::TableFrequency =
+    crate::analog::rfpll::table_frequency!(0x985);
 
 /// The TX capacitance's byte both IQ calibrations write first.
 pub(crate) const TX_CAP_BYTE: Byte = routed_byte!(analog_i2c::txrf::tx_capacitor_low::ADDRESS);
@@ -777,13 +782,10 @@ pub(crate) fn tx_iq_init<
         0x78,
         0,
     ) as u8;
-    crate::analog::rfpll::set_frequency::<D, K>(
+    crate::analog::rfpll::set_table_frequency::<D, K>(
         counter,
         registers,
-        crate::analog::rfpll::RfpllFrequencyRequest {
-            frequency_code: FREQUENCY_CODE,
-            offset: 0,
-        },
+        FREQUENCY,
         record,
         WaitSite::TxIqInitFrequency,
     )?;

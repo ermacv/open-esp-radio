@@ -58,9 +58,14 @@ const POWER_CONTROL: u16 = 0x3ff;
 const RX_ON_FORCES: u8 = 7;
 const TX_OFF_FORCES: u8 = 5;
 
-/// The frequency code the calibration runs at. SOURCE: libphy
-/// `phy_rxiq_cal_init`'s `phy_set_rf_freq_offset_new(0x985, 0)`.
-const FREQUENCY_CODE: u16 = 0x985;
+/// The frequency both phases calibrate at: 2 437 MHz, a frequency of the
+/// table. SOURCE: libphy `phy_rxiq_cal_init`'s
+/// `phy_set_channel_rfpll_freq_new(0x985, …, 0)`, which for a frequency of
+/// 2 400 to 2 484 MHz starts the table's switch
+/// (`phy_set_chan_freq_sw_start`) and makes no capacitor search
+/// (tasks/648 row 5).
+const FREQUENCY: crate::analog::rfpll::TableFrequency =
+    crate::analog::rfpll::table_frequency!(0x985);
 
 /// The longest one estimate spins: the estimator's two settles and its
 /// readiness poll.
@@ -729,13 +734,10 @@ pub(crate) fn rx_iq_init<
     parameters: &PhyRxIqInitParameters,
     record: &mut PhyRecord,
 ) -> Result<u16, PhyFault> {
-    crate::analog::rfpll::set_frequency::<D, K>(
+    crate::analog::rfpll::set_table_frequency::<D, K>(
         counter,
         registers,
-        crate::analog::rfpll::RfpllFrequencyRequest {
-            frequency_code: FREQUENCY_CODE,
-            offset: 0,
-        },
+        FREQUENCY,
         record,
         WaitSite::RxIqInitFrequency,
     )?;

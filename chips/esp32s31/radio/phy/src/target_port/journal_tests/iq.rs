@@ -408,8 +408,9 @@ const TX_OFF: [(Selector, PbusPath, u16); 5] = [
     (Rfrx, First, 0),
 ];
 
-/// The vendor's root (`phy_rxiq_cal_init(0, …, 0)`): the direct frequency
-/// 0x985; the TX capacitance's byte `capacitance`; the root's status, PBUS
+/// The vendor's root (`phy_rxiq_cal_init(0, …, 0)`): the table frequency
+/// 2 437 MHz (`phy_set_channel_rfpll_freq_new(0x985, …, 0)`, no capacitor
+/// search); the TX capacitance's byte `capacitance`; the root's status, PBUS
 /// in its debug mode, the receive path's seven forces, the loopback on;
 /// the correction mode's begin, the search as `search` says, its end;
 /// then, whatever came before, the loopback off, the transmit path's five
@@ -426,13 +427,10 @@ fn vendor_root<A: Answers>(
     ready: bool,
 ) {
     let mut record = PhyRecord::Clean;
-    if crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+    if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
         counter,
         hardware,
-        crate::analog::rfpll::RfpllFrequencyRequest {
-            frequency_code: 0x985,
-            offset: 0,
-        },
+        crate::analog::rfpll::table_frequency!(0x985),
         &mut record,
         WaitSite::RxIqInitFrequency,
     )
@@ -1048,13 +1046,10 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     );
     let mut log = oer_tools_test_journal::JournalLog::marked(clean());
     let _frequency = runs::marked(&mut log, |counter, hardware, record| {
-        crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+        crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
             counter,
             hardware,
-            crate::analog::rfpll::RfpllFrequencyRequest {
-                frequency_code: 0x985,
-                offset: 0,
-            },
+            crate::analog::rfpll::table_frequency!(0x985),
             record,
             WaitSite::RxIqInitFrequency,
         )
