@@ -1196,18 +1196,20 @@ pub(crate) fn terminal_and_hardware_data(
             reached.extend(context.strict.iter().copied());
         }
     }
-    reached.extend(panic_reached(&image.analysis, &image.names, &image.resolutions)?);
+    reached.extend(panic_reached(
+        &image.analysis,
+        &image.names,
+        &image.resolutions,
+    )?);
     if let Some(hook) = panic_hook(&image.names) {
-        reached.extend(
-            image
-                .analysis
-                .bound_with(hook, &image.resolutions)?
-                .reached,
-        );
+        reached.extend(image.analysis.bound_with(hook, &image.resolutions)?.reached);
     }
     let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
     let facts = ImageFacts::new(&image.elf, &[], &mut crate::stack::budget::of_image())?;
-    let code: Vec<_> = elf.sections().filter(|section| section.executable).collect();
+    let code: Vec<_> = elf
+        .sections()
+        .filter(|section| section.executable)
+        .collect();
     Ok(cached_hook_references(
         &elf,
         &image.functions,

@@ -346,7 +346,9 @@ fn link(
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
     // A previous build's fragments must never affect the first pass. The
     // hot levels the image takes are its choice, the same in both passes.
-    crate::write_over(fs, directory.join(strict::FRAGMENT), b"")?;
+    for fragment in strict::FRAGMENTS {
+        crate::write_over(fs, directory.join(fragment), b"")?;
+    }
     crate::write_over(
         fs,
         directory.join(hot::FRAGMENT),
@@ -358,16 +360,24 @@ fn link(
     if code != 0 {
         return Ok(code);
     }
-    let placement = strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
+    let mut placement = strict::analyze(
+        parent,
+        fs,
+        &spec,
+        directory,
+        &output,
+        sections,
+        data,
+        &mut inputs,
+    )?;
     if !placement.functions.is_empty()
+        || !placement.objects.is_empty()
         || !placement.irq_stacks.is_empty()
         || !placement.task_stacks.is_empty()
     {
-        crate::write_over(
-            fs,
-            directory.join(strict::FRAGMENT),
-            placement.fragment().as_bytes(),
-        )?;
+        for (fragment, text) in strict::FRAGMENTS.into_iter().zip(placement.fragments()) {
+            crate::write_over(fs, directory.join(fragment), text.as_bytes())?;
+        }
         for allocation in &placement.irq_stacks {
             set_defsym(
                 arguments,
@@ -405,7 +415,15 @@ fn link(
             return Ok(code);
         }
     }
-    strict::verify(parent, fs, &spec, &output, &placement, &mut inputs)?;
+    strict::verify(
+        parent,
+        fs,
+        &spec,
+        &output,
+        &mut placement,
+        data,
+        &mut inputs,
+    )?;
     strict::save(fs, placement, directory, &output, inputs)?;
     Ok(0)
 }
@@ -780,6 +798,9 @@ fn check_relocatable(
     check_object(shown, selector, contents, zeroed, inspection)
 }
 
+/// `SHF_MERGE`: the link may keep each piece of the section once.
+const SHF_MERGE: u64 = 0x10;
+
 fn check_object(
     name: &str,
     selector: &str,
@@ -794,12 +815,31 @@ fn check_object(
                 index: section.index,
                 name: section.name.to_owned(),
                 size: section.size,
-                zero_filled: section.nobits,
+                fill: if section.nobits {
+                    strict::Fill::Zero
+                } else {
+                    strict::Fill::Bytes
+                },
+                pieces: if section.flags & SHF_MERGE == 0 {
+                    strict::Pieces::Whole
+                } else {
+                    strict::Pieces::Merged
+                },
                 symbols: file
                     .symbols()
-                    .filter(|symbol| symbol.section() == Some(section.index))
-                    .map(|symbol| symbol.name.to_owned())
-                    .filter(|name| !name.is_empty() && !is_mapping_symbol(name.as_bytes()))
+                    .filter(|symbol| !symbol.name.is_empty())
+                    .filter(|symbol| !is_mapping_symbol(symbol.name.as_bytes()))
+                    .filter_map(|symbol| match symbol.place {
+                        oer_tools_analysis_elf::Place::InSection {
+                            section: index,
+                            offset,
+                        } if index == section.index => Some(strict::InputSymbol {
+                            name: symbol.name.to_owned(),
+                            offset,
+                            size: symbol.size,
+                        }),
+                        _ => None,
+                    })
                     .collect(),
             };
             if section.executable {

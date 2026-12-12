@@ -128,6 +128,10 @@ SECTIONS
     *(.data.critical .data.critical.*);
     *(.critical.data .critical.data.*);
     *(.flash.critical.data .flash.critical.data.*);
+    /* The data the strict code of hardware handlers and of the terminal
+       path reaches, by whole input sections: the image linker writes
+       strict-data.x from its analysis of the first link. */
+    INCLUDE strict-data.x
     . = ALIGN(4);
     __runtime_critical_data_end = ABSOLUTE(.);
   } > INTERNAL_LOW
@@ -140,6 +144,8 @@ SECTIONS
     __runtime_critical_bss_start = ABSOLUTE(.);
     *(.critical.bss .critical.bss.*);
     *(.flash.critical.bss .flash.critical.bss.*);
+    /* Their zero-filled sections (strict-bss.x). */
+    INCLUDE strict-bss.x
     . = ALIGN(64);
     __runtime_critical_bss_end = ABSOLUTE(.);
   } > INTERNAL_LOW

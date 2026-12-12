@@ -40,6 +40,45 @@ pub fn inspect_inputs(
         .collect())
 }
 
+/// The data input sections of the link `arguments` name, read in `fs`,
+/// each object held against the harts' ISA `isa`.
+pub fn inspect_data(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    arguments: &[OsString],
+    isa: &str,
+) -> Result<Vec<InputSection>, String> {
+    let harts = crate::linker::Harts::read(isa)?;
+    Ok(crate::linker::inspect_inputs(fs, arguments, &[], harts)?
+        .data
+        .into_iter()
+        .map(InputSection)
+        .collect())
+}
+
+/// The placement of the data `sections` hold at each address of `reached`
+/// (with the function that reaches it) in the linked `elf`.
+pub fn select_data(
+    reached: &[(u64, &str)],
+    elf: &[u8],
+    sections: &[InputSection],
+) -> crate::Result<Placement> {
+    use crate::linker::strict::data;
+    let reached: Vec<_> = reached
+        .iter()
+        .map(|&(address, function)| data::Reached {
+            address,
+            functions: [function.to_owned()].into(),
+        })
+        .collect();
+    let sections: Vec<_> = sections.iter().map(|section| section.0.clone()).collect();
+    let selection = data::select(&reached, &data::linked_symbols(elf)?, &sections)?;
+    Ok(Placement {
+        objects: selection.objects,
+        unplaced: selection.unplaced,
+        ..Placement::default()
+    })
+}
+
 /// The placement of `requested` from `sections` within `free` bytes of
 /// SRAM.
 pub fn select(

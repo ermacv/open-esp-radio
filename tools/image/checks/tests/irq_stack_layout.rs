@@ -107,6 +107,8 @@ fn link_guarded(
     vectors.boot_hart = 0;
     let stacks = held("stacks", vectors.stack_linker().as_bytes());
     let strict = held("strict-text", b"");
+    let strict_data = held("strict-data", b"");
+    let strict_bss = held("strict-bss", b"");
     let window = held("dma-window", b"");
     // The image takes hot level 1: the fixture's level-2 function stays
     // with ordinary code.
@@ -120,6 +122,8 @@ fn link_guarded(
             .to_owned();
     for (fragment, held) in [
         ("strict-text.x", &strict),
+        ("strict-data.x", &strict_data),
+        ("strict-bss.x", &strict_bss),
         (hot::FRAGMENT, &hot),
         ("dma-window.x", &window),
     ] {

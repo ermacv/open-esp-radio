@@ -249,6 +249,22 @@ function with more than one defining input section is refused: it rests on no
 two functions being one body, held by `-Zmerge-functions=disabled` (refused
 without it by `codegen::rustflags` at the build) and by the refusal of LLD's
 `--icf` (`codegen::linker_arguments` at the link).
+The same analysis of the first link names the data that the strict code of
+each hardware level and of the terminal path (the exception entry, the panic
+entry and hook and what they reach, `fatal::reset_*` among it) touches in
+cached memory: each address an access reaches, by the value analysis, and
+each address made and passed on. The input section that holds each address
+is found by a symbol of the linked ELF and the offset its object gives the
+symbol in its section (a mergeable section by the symbol's own extent), and
+moves whole: a block of statics the compiler merged moves with all its
+members, an anonymous constant by its own section. The image linker writes
+the carried ones into `strict-data.x`, included in `.critical.data`, and the
+zero-filled ones into `strict-bss.x`, included in `.critical.bss`; an address
+two sections hold is refused, and one no section holds stays where it is and
+is listed. The moved code and data together must fit the free SRAM. The
+second link is the placement's fixed point or the link fails: no strict
+function lies in cached memory and its data is held by the same input
+sections.
 The same second link sizes the IRQ stacks independently by hart; see the
 [image linker](../linker/README.md). Even with an empty strict fragment, a
 proven bound selects its bound plus the image's margin, rounded up to 16
@@ -296,9 +312,13 @@ ranges. Code sizes come from the existing analysis. SRAM usage counts the
 union of allocated sections and placement ranges, including overlapping
 NOLOAD stacks and DMA; the usable contract already excludes the ROM tail.
 Data without sized symbols remains visible without an invented size.
-Both reports include `strict code placed by the image linker: N functions, B bytes`.
+Both reports include `strict code placed by the image linker: N functions, B bytes`
+and `strict data placed by the image linker: N input sections, B bytes; M addresses
+no input section holds`.
 The placement inventory also lists each selected function's actual input section,
-final size and the other symbols moved with that section. `strict-placement.toml`
+final size and the other symbols moved with that section, each moved data
+section with its bytes, symbols and the functions that reach it, and the
+addresses no section holds. `strict-placement.toml`
 and the generated fragment remain in the bundle.
 
 The existing checks of floating-point instructions, interrupt entry points,
