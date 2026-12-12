@@ -10,7 +10,10 @@
 //! `search-replay board <record.json> [<conversion ns>]`: every search over
 //! a board's recorded scans, after the step scan replayed in their order
 //! asked every recorded point; with the cost of one conversion, each
-//! search's time a pass. Each prints its table on standard output; a
+//! search's time a pass.
+//! `search-replay rx <label>=<record.json>...`: the receive DC search of
+//! each record: what it is made of, each gain's line, and the candidates
+//! replayed. Each prints its table on standard output; a
 //! refusal is printed there too, and the exit code is 2.
 
 #![forbid(unsafe_code)]
@@ -23,7 +26,7 @@ use oer_tools_analysis_search_replay::{board, record};
 /// Runs per row.
 const RUNS: u32 = 400;
 
-const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json>";
+const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json> | search-replay rx <label>=<record.json>...";
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -33,6 +36,7 @@ fn main() -> std::process::ExitCode {
         ["codes", path] => candidate_codes(path),
         ["dense", points, leaks] => dense_scan(points, leaks),
         ["spacing", points] => spacing(points),
+        ["rx", ref records @ ..] if !records.is_empty() => rx(records),
         ["board", path, nanos] => match nanos.parse() {
             Ok(nanos) => recorded(path, Some(nanos)),
             Err(error) => Err(format!("{nanos}: {error}")),
@@ -105,6 +109,24 @@ fn candidate_codes(path: &str) -> Result<String, String> {
     let codes = board::codes(&scans)
         .map_err(|mismatch| format!("{path}: the reference does not replay: {mismatch:?}"))?;
     Ok(board::render_codes(&codes))
+}
+
+/// Each record, `<label>=<path>`, read and reported.
+fn rx(records: &[&str]) -> Result<String, String> {
+    let mut out = String::new();
+    for record in records {
+        let (label, path) = record
+            .split_once('=')
+            .ok_or_else(|| format!("{record}: not <label>=<record.json>"))?;
+        let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+        let searches = oer_tools_analysis_search_replay::rx::searches(&bytes)
+            .map_err(|refusal| format!("{path}: {refusal:?}"))?;
+        out.push_str(&oer_tools_analysis_search_replay::rx::report::report(
+            label, &searches,
+        ));
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 /// The thin line to the file system: the record's bytes.

@@ -16,7 +16,8 @@
 //!
 //! Each starts from a word: the bounds' middle, cold, or the last pass's
 //! result, warm. [`synthetic`] gives quadratic curves with noise, and
-//! [`compare`] runs every search over them many times. The crate names no
+//! [`compare`] runs every search over them many times. [`rx`] replays the
+//! receive DC search from a board's record. The crate names no
 //! chip and no source of the curves: a curve is what [`Measure`] answers.
 
 #![forbid(unsafe_code)]
@@ -35,6 +36,7 @@ pub mod golden;
 pub mod parabola;
 pub mod record;
 pub mod replay;
+pub mod rx;
 pub mod spacing;
 pub mod step;
 pub mod synthetic;
