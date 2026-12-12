@@ -138,3 +138,79 @@ fn a_start_from_which_no_path_ends_counts_nothing() {
     let stretch = stretch_of(&[plain("forever", vec![NOP, 0x0000_006f])]);
     assert_eq!(stretch.instructions, 0);
 }
+
+#[test]
+fn a_loop_s_pass_is_its_body_s_longer_branch() {
+    // A loop from +4 to +20: at +4 a branch skips the three nops of the
+    // long branch to the latch at +20, which goes back to +4.
+    let stretch = stretch_of(&[plain(
+        "branching_body",
+        vec![
+            NOP,
+            branch_a0(0, TEXT + 4, TEXT + 20),
+            NOP,
+            NOP,
+            NOP,
+            branch_a0(1, TEXT + 20, TEXT + 4),
+            RET,
+        ],
+    )]);
+    assert_eq!(
+        stretch.loops,
+        [Loop {
+            function: TEXT,
+            head: TEXT + 4,
+            instructions: 5,
+            calls: false,
+        }]
+    );
+    assert_eq!(stretch.instructions, 7);
+}
+
+#[test]
+fn an_inner_loop_s_back_edge_is_no_way_through_the_outer_pass() {
+    // Outer loop +4..=+16 (back from +16 to +4), inner +8..=+12 (back from
+    // +12 to +8): one pass of the outer goes +4, +8, +12, +16.
+    let stretch = stretch_of(&[plain(
+        "nested",
+        vec![
+            NOP,
+            NOP,
+            NOP,
+            branch_a0(1, TEXT + 12, TEXT + 8),
+            branch_a0(1, TEXT + 16, TEXT + 4),
+            RET,
+        ],
+    )]);
+    let outer = stretch
+        .loops
+        .iter()
+        .find(|found| found.head == TEXT + 4)
+        .unwrap();
+    assert_eq!(outer.instructions, 4);
+    assert_eq!(stretch.instructions, 6);
+}
+
+#[test]
+fn of_two_ways_the_one_whose_call_runs_longer_is_taken() {
+    // At +0 a branch to the call at +16; falling through, two nops and the
+    // return: four of its own. The call's way is three of its own and the
+    // leaf's six.
+    const LEAF: u32 = TEXT + 24;
+    let stretch = stretch_of(&[
+        plain(
+            "choosing",
+            vec![
+                branch_a0(0, TEXT, TEXT + 16),
+                NOP,
+                NOP,
+                RET,
+                call(TEXT + 16, LEAF),
+                RET,
+            ],
+        ),
+        plain("leaf", vec![NOP, NOP, NOP, NOP, NOP, RET]),
+    ]);
+    assert_eq!(stretch.instructions, 9);
+    assert_eq!(stretch.functions.get(&LEAF), Some(&(6, 1)));
+}

@@ -131,8 +131,14 @@ impl Graph {
     }
 
     /// The instructions of the longest pass through a loop: from its head,
-    /// within its `members`, its back edges not taken.
-    fn pass(&self, head: u32, members: &[u32], back: &BTreeSet<(u32, u32)>) -> u64 {
+    /// within its `members`, no back edge taken.
+    ///
+    /// The nodes are taken in the order a depth-first search from the head
+    /// finishes them: a node's back edges lead to an ancestor still on the
+    /// search's stack (the head among them), which finishes after it, so no
+    /// length is known there yet and none is read. A back edge is not
+    /// taken without being named.
+    fn pass(&self, head: u32, members: &[u32]) -> u64 {
         let inside: BTreeSet<u32> = members.iter().copied().collect();
         let (_, order) = self.search(head);
         let mut longest: BTreeMap<u32, u64> = BTreeMap::new();
@@ -140,9 +146,7 @@ impl Graph {
             let further = self
                 .next(node)
                 .iter()
-                .filter(|&&next| {
-                    inside.contains(&next) && !back.contains(&(node, next)) && next != head
-                })
+                .filter(|next| inside.contains(next))
                 .filter_map(|next| longest.get(next).copied())
                 .max()
                 .unwrap_or(0);
@@ -322,15 +326,9 @@ impl Analysis {
         // at most once on a path. Its finishing order puts each node after
         // what it reaches.
         let (back, order) = graph.search(first);
-        let back = &back;
-        let forward = |node: u32| {
-            graph
-                .next(node)
-                .iter()
-                .copied()
-                .filter(move |&next| !back.contains(&(node, next)))
-                .collect::<Vec<u32>>()
-        };
+        // Nodes in finishing order: a back edge leads to an ancestor that
+        // finishes later, whose length is not yet known when the node's is
+        // taken, so no path closes a loop (as in `Graph::pass`).
         // Where a path may end: an instruction with no successor (a return,
         // a tail transfer, a trap), or one before an end.
         let exit = |node: u32| {
@@ -347,7 +345,7 @@ impl Analysis {
                 continue;
             }
             let mut best: Option<(u64, Option<u32>)> = exit(node).then_some((0, None));
-            for next in forward(node) {
+            for &next in graph.next(node) {
                 if ends_at(next) {
                     continue;
                 }
@@ -393,7 +391,7 @@ impl Analysis {
             let found = Loop {
                 function,
                 head,
-                instructions: graph.pass(head, members, back),
+                instructions: graph.pass(head, members),
                 calls: members.iter().any(|member| calls.contains_key(member)),
             };
             if !stretch.loops.contains(&found) {

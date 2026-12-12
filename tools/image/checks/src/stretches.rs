@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use oer_tools_image_stack::stretch::{End, Open, Stretch};
 
-use crate::interrupt_masks::{Found, Site};
+use crate::interrupt_masks::{Found, Mask, Site};
 use crate::stack::Image;
 
 pub const REPORT: &str = "runtime-stretches.txt";
@@ -42,8 +42,24 @@ pub(crate) fn render(image: &Image, roots: &[(String, u32)], sites: &[(Site, Str
     let _ = writeln!(
         out,
         "\nmasked: from a masking instruction to the next in its function, an unmask, or the \
-         return"
+         return; where a function the path calls may unmask, that is said instead of a length"
     );
+    // The functions that set `mstatus` or write it or the threshold whole:
+    // where an unmask may lie.
+    let unmasking: BTreeSet<u32> = sites
+        .iter()
+        .filter(|(site, _)| {
+            matches!(
+                site.found,
+                Found::Unmask
+                    | Found::Mask {
+                        mask: Mask::WritesMstatus | Mask::WritesThreshold,
+                        ..
+                    }
+            )
+        })
+        .map(|(site, _)| site.function)
+        .collect();
     for (site, function_name) in sites {
         let Found::Mask { instruction, .. } = &site.found else {
             continue;
@@ -59,6 +75,20 @@ pub(crate) fn render(image: &Image, roots: &[(String, u32)], sites: &[(Site, Str
             End::At(&ends),
             &image.resolutions,
         );
+        let callees = unmasking_callees(&stretch, site.function, &unmasking);
+        if !callees.is_empty() {
+            let names: Vec<String> = callees
+                .iter()
+                .map(|&callee| image.function_at(callee))
+                .collect();
+            let _ = writeln!(
+                out,
+                "{:#010x} {instruction} in {function_name}: unmasked in a callee, not followed: {}",
+                site.address,
+                names.join(", ")
+            );
+            continue;
+        }
         let _ = writeln!(
             out,
             "{:#010x} {instruction} in {function_name}: {}",
@@ -68,6 +98,17 @@ pub(crate) fn render(image: &Image, roots: &[(String, u32)], sites: &[(Site, Str
         details(&mut out, image, &stretch);
     }
     out
+}
+
+/// The functions `stretch`'s path calls, `start` aside, that are among
+/// `unmasking`.
+fn unmasking_callees(stretch: &Stretch, start: u32, unmasking: &BTreeSet<u32>) -> Vec<u32> {
+    stretch
+        .functions
+        .keys()
+        .copied()
+        .filter(|&function| function != start && unmasking.contains(&function))
+        .collect()
 }
 
 fn count(stretch: &Stretch) -> String {
