@@ -164,6 +164,14 @@ pub(crate) const TX_DC_PWDET_BOUND: oer_portable_time::Duration = {
     )
 };
 
+/// TRIAL (tasks/653): the dense scan's reach around the search's start.
+const DENSE_REACH: i16 = 12;
+/// TRIAL (tasks/653): the measurements of each candidate's leakage.
+const LEAK_REPEATS: u8 = 10;
+/// TRIAL (tasks/653): the candidates' codes (first, second) for each row,
+/// beside the vendor's result; given by the analysis line's replay.
+const LEAK_CANDIDATES: [&[[u16; 2]]; 3] = [&[], &[], &[]];
+
 /// The two places of a DCO word the search moves: its last two entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Component {
@@ -354,7 +362,11 @@ fn search_within<
                 )?;
                 sum = sum.wrapping_add(u32::from(value));
             }
-            measurements = measurements.wrapping_add(1);
+            // TRIAL (tasks/653): the dense scan's points (4, 5) and the
+            // leakage's (6) are no part of the search's count.
+            if direction < 4 {
+                measurements = measurements.wrapping_add(1);
+            }
             counter.scan(crate::executor::wait::ScanEvent::TxPoint {
                 component: match component {
                     Component::First => 0,
@@ -366,6 +378,20 @@ fn search_within<
             });
             Ok::<u16, crate::fault::PhyFault>((sum / 2) as u16)
         };
+    // TRIAL (tasks/653): the dense scan, before the vendor's search in the
+    // row's state: for each component, every code within DENSE_REACH of the
+    // search's start, the other component at its start, twice, in a fixed
+    // order (each repeat upward), by the search's own measurement.
+    for component in [Component::First, Component::Second] {
+        let base = component.of(request.initial);
+        let mut word = request.initial;
+        for repeat in 0..2_u8 {
+            for delta in -DENSE_REACH..=DENSE_REACH {
+                component.set(&mut word, base.wrapping_add(delta as u16));
+                measure(registers, record, word, component, 4 + repeat)?;
+            }
+        }
+    }
     let mut working = request.initial;
     for component in [Component::First, Component::Second] {
         let base = component.of(request.initial);
@@ -437,6 +463,42 @@ fn search_within<
                 negative_step,
             ),
         );
+    }
+    // TRIAL (tasks/653): the leakage left by the vendor's result and by
+    // each given candidate of this row, each forced and measured
+    // LEAK_REPEATS times; the vendor's result is forced again last.
+    let given = LEAK_CANDIDATES
+        .get(usize::from(request.identity))
+        .copied()
+        .unwrap_or(&[]);
+    let vendor = [Component::First.of(working), Component::Second.of(working)];
+    for (candidate, codes) in core::iter::once(&vendor).chain(given.iter()).enumerate() {
+        let mut word = working;
+        Component::First.set(&mut word, codes[0]);
+        Component::Second.set(&mut word, codes[1]);
+        for _ in 0..LEAK_REPEATS {
+            force_dco(counter, registers, word, record, site)?;
+            D::settle(counter, SEARCH_SETTLE);
+            let mut sum = 0_u32;
+            for _ in 0..2 {
+                let value = crate::tx::sar::convert::<D, K, W>(
+                    counter,
+                    registers,
+                    crate::tx::sar::ReadyPoll::Tone,
+                    arm,
+                    watch,
+                    record,
+                    site,
+                )?;
+                sum = sum.wrapping_add(u32::from(value));
+            }
+            counter.scan(crate::executor::wait::ScanEvent::TxLeak {
+                candidate: candidate as u8,
+                first: codes[0],
+                second: codes[1],
+                sar: (sum / 2) as u16,
+            });
+        }
     }
     force_dco(counter, registers, working, record, site)?;
     Ok(PhyTxDcPwdetSearchOutcome {
