@@ -2,13 +2,15 @@
 //! hardware on the journal, its counter the journal's time, marking what
 //! the procedure asks of time.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
 use oer_chips_esp32s31_radio_phy::executor::wait::{Edge, Polled, Span, WaitTally, Waited};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
 use oer_tools_analysis_journal_run::planes::Mark;
+
+use crate::{registration::Models, span::Analog};
 
 /// Our run's counter: it samples and advances the journal's time, and
 /// marks each settle the code begins and each poll that ends.
@@ -21,6 +23,9 @@ pub struct Counting<'a, A: Answers> {
     log: &'a JournalLog<A, Mark>,
     /// The limit whose cycles were asked and no sample has followed yet.
     asked: Cell<Option<u32>>,
+    /// The models' analog registers at each span's edge, in the edges'
+    /// order.
+    edges: RefCell<Vec<Analog>>,
 }
 
 impl<'a, A: Answers> Counting<'a, A> {
@@ -29,7 +34,13 @@ impl<'a, A: Answers> Counting<'a, A> {
         Self {
             log,
             asked: Cell::new(None),
+            edges: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The models' analog registers at each span's edge marked so far.
+    pub fn edges(&self) -> Vec<Analog> {
+        self.edges.borrow().clone()
     }
 }
 
@@ -47,7 +58,7 @@ impl<A: Answers> SettleCounter for Counting<'_, A> {
     }
 }
 
-impl<A: Answers> WaitTally for Counting<'_, A> {
+impl<A: Answers + Models> WaitTally for Counting<'_, A> {
     /// It counts, so that each poll's end is told.
     const COUNTS: bool = true;
 
@@ -71,13 +82,15 @@ impl<A: Answers> WaitTally for Counting<'_, A> {
         self.log.mark(Mark::Polled { reads, ready });
     }
 
-    /// Each edge of a procedure of the kind "same result" is marked; the
-    /// one span the PHY names is the one the machine's run marks.
+    /// Each edge of a procedure of the kind "same result" is marked, and
+    /// the models' analog registers are taken there; the one span the PHY
+    /// names is the one the machine's run marks.
     fn span(&self, span: Span, edge: Edge) {
         match (span, edge) {
             (Span::TxDcPowerDetector, Edge::Began) => self.log.mark(Mark::SpanBegan),
             (Span::TxDcPowerDetector, Edge::Ended) => self.log.mark(Mark::SpanEnded),
         }
+        self.edges.borrow_mut().push(self.log.answers().analog());
     }
 }
 
@@ -119,8 +132,9 @@ pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_chips_esp32s31_hal::radio::phy::{devices::AnalogSpace, i2c::analog_i2c};
     use oer_portable_time::Duration;
-    use oer_tools_test_journal::{AsWritten, Entry};
+    use oer_tools_test_journal::Entry;
 
     fn limit(micros: u64) -> SettleLimit {
         SettleLimit::new(Duration::from_micros(micros)).unwrap()
@@ -128,7 +142,7 @@ mod tests {
 
     #[test]
     fn a_settle_is_marked_at_its_first_sample_and_a_conversion_is_not() {
-        let log = JournalLog::marked(AsWritten);
+        let log = JournalLog::marked(crate::registration::devices());
         let counter = Counting::new(&log);
         // A hold: its cycles, then its samples.
         oer_portable_settle::hold(oer_portable_settle::Settle::new(limit(2), &counter));
@@ -157,12 +171,16 @@ mod tests {
     }
 
     #[test]
-    fn each_edge_of_the_span_is_marked_in_its_order() {
-        let log = JournalLog::marked(AsWritten);
+    fn each_edge_of_the_span_is_marked_in_its_order_with_the_analog_registers_there() {
+        let log = JournalLog::marked(crate::registration::devices());
         let counter = Counting::new(&log);
         counter.span(Span::TxDcPowerDetector, Edge::Began);
         counter.poll_began();
+        // An analog register written inside the span.
+        let address = analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS;
+        log.answers().analog.space().written(address, 0x2a, 0);
         counter.span(Span::TxDcPowerDetector, Edge::Ended);
+        assert_eq!(counter.edges(), [vec![], vec![(address, 0x2a)]]);
         assert_eq!(
             log.entries(),
             [
@@ -175,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_poll_s_end_forgets_the_conversion_asked_before_it() {
-        let log = JournalLog::marked(AsWritten);
+        let log = JournalLog::marked(crate::registration::devices());
         let counter = Counting::new(&log);
         // A tally's conversion, the poll's end, then a sample of another
         // reader: no settle began.
@@ -194,7 +212,7 @@ mod tests {
     #[test]
     fn a_timer_s_wait_moves_the_time_to_its_instant_and_marks_nothing() {
         use oer_portable_clock::{Clock, Timer};
-        let log = JournalLog::marked(AsWritten);
+        let log = JournalLog::marked(crate::registration::devices());
         let counter = Counting::new(&log);
         log.time().advance(3);
         assert_eq!(

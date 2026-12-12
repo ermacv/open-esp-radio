@@ -27,8 +27,37 @@ fn read(offset: usize, value: u32) -> Entry<Mark> {
 const BEGAN: Entry<Mark> = Entry::Mark(Mark::SpanBegan);
 const ENDED: Entry<Mark> = Entry::Mark(Mark::SpanEnded);
 
+/// Two records whose models' analog registers are the same at every edge.
 fn spans(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> Spans {
-    Spans::of((ours, &view(ours)), (vendor, &view(vendor)))
+    let quiet = |entries: &[Entry<Mark>]| vec![Analog::new(); edges_in(entries)];
+    spans_with((ours, &quiet(ours)), (vendor, &quiet(vendor)))
+}
+
+fn spans_with(
+    (ours, ours_edges): (&[Entry<Mark>], &[Analog]),
+    (vendor, vendor_edges): (&[Entry<Mark>], &[Analog]),
+) -> Spans {
+    Spans::of(
+        Record {
+            entries: ours,
+            view: &view(ours),
+            edges: ours_edges,
+        },
+        Record {
+            entries: vendor,
+            view: &view(vendor),
+            edges: vendor_edges,
+        },
+    )
+}
+
+/// Two analog registers.
+fn registers() -> (Address, Address) {
+    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c::rfpll;
+    (
+        rfpll::charge_pump_calibration_enable::ADDRESS,
+        rfpll::charge_pump_lock_status::ADDRESS,
+    )
 }
 
 #[test]
@@ -42,9 +71,30 @@ fn a_span_runs_from_its_beginning_to_its_end_or_to_the_record_s_end() {
         BEGAN,
         read(8, 0),
     ];
-    assert_eq!(ranges(&entries), [1..4, 5..7]);
-    // An end with no beginning before it marks nothing.
-    assert_eq!(ranges(&[ENDED, write(0, 1)]), []);
+    assert_eq!(
+        ranges(&entries),
+        [
+            Found {
+                entries: 1..4,
+                began: 0,
+                ended: Some(1)
+            },
+            Found {
+                entries: 5..7,
+                began: 2,
+                ended: None
+            },
+        ]
+    );
+    // An end with no beginning before it marks no span, and is an edge.
+    assert_eq!(
+        ranges(&[ENDED, write(0, 1), BEGAN, ENDED]),
+        [Found {
+            entries: 2..4,
+            began: 1,
+            ended: Some(2)
+        }]
+    );
 }
 
 #[test]
@@ -63,7 +113,12 @@ fn inside_a_span_the_accesses_and_the_time_are_counted_and_each_word_keeps_its_l
         ENDED,
         write(4, 5),
     ];
-    let sides = sides(&entries, &view(&entries));
+    let edges = [Analog::new(), Analog::new()];
+    let sides = sides(Record {
+        entries: &entries,
+        view: &view(&entries),
+        edges: &edges,
+    });
     assert_eq!(sides.len(), 1);
     let side = &sides[0];
     assert_eq!(
@@ -167,7 +222,7 @@ fn the_view_outside_the_spans_leaves_out_what_they_cover_or_nothing_where_unpair
         write(0, 3),
     ];
     let (ours_view, vendor_view) = (view(&ours), view(&vendor));
-    let spans = Spans::of((&ours, &ours_view), (&vendor, &vendor_view));
+    let spans = spans(&ours, &vendor);
     let values = |view: Vec<Viewed>| -> Vec<u32> {
         view.iter()
             .filter_map(|viewed| match viewed.entry {
@@ -183,4 +238,73 @@ fn the_view_outside_the_spans_leaves_out_what_they_cover_or_nothing_where_unpair
     );
     let unpaired = Spans::Unpaired { ours: 1, vendor: 0 };
     assert_eq!(unpaired.outside(&ours_view, |pair| &pair.ours), ours_view);
+}
+
+#[test]
+fn the_analog_registers_changed_between_the_edges_are_compared_by_their_bytes_at_the_end() {
+    let (one, other) = registers();
+    let records = [BEGAN, ENDED];
+    // Both sides change `one` to the same byte and leave `other` as it was.
+    let ours = [vec![(one, 1), (other, 7)], vec![(one, 2), (other, 7)]];
+    let vendor = [vec![(one, 1), (other, 7)], vec![(one, 2), (other, 7)]];
+    let same = spans_with((&records, &ours), (&records, &vendor));
+    assert!(same.same());
+    let Spans::Paired(pairs) = &same else {
+        panic!("one span a side pairs");
+    };
+    assert_eq!(
+        pairs[0].analog,
+        AnalogEnd::Compared {
+            changed: 1,
+            parted: vec![]
+        }
+    );
+    // The vendor's models write `one` inside the span and ours do not;
+    // both change `other`, to different bytes.
+    let ours = [vec![], vec![(other, 3)]];
+    let vendor = [vec![], vec![(one, 4), (other, 5)]];
+    let parted = spans_with((&records, &ours), (&records, &vendor));
+    assert!(!parted.same());
+    let Spans::Paired(pairs) = &parted else {
+        panic!("one span a side pairs");
+    };
+    let AnalogEnd::Compared { changed, parted } = &pairs[0].analog else {
+        panic!("both edges taken");
+    };
+    assert_eq!(*changed, 2);
+    assert_eq!(parted.len(), 2);
+    assert!(parted.contains(&AnalogParted {
+        address: one,
+        ours: None,
+        vendor: Some(4)
+    }));
+    assert!(parted.contains(&AnalogParted {
+        address: other,
+        ours: Some(3),
+        vendor: Some(5)
+    }));
+}
+
+#[test]
+fn a_span_without_both_edges_taken_is_not_the_same() {
+    let records = [BEGAN, write(4, 1), ENDED];
+    // The vendor's run took no state at its end.
+    let spans_one = spans_with(
+        (&records, &[Analog::new(), Analog::new()]),
+        (&records, &[Analog::new()]),
+    );
+    assert!(!spans_one.same());
+    let Spans::Paired(pairs) = &spans_one else {
+        panic!("one span a side pairs");
+    };
+    assert_eq!(pairs[0].analog, AnalogEnd::Missing);
+    // A span the record ends inside has no end to take.
+    let unended = spans(&[BEGAN, write(4, 1)], &[BEGAN, write(4, 1)]);
+    assert!(!unended.same());
+}
+
+#[test]
+fn the_edges_of_a_record_are_its_span_marks() {
+    assert_eq!(edges_in(&[BEGAN, write(0, 1), ENDED, read(4, 0), BEGAN]), 3);
+    assert_eq!(edges_in(&[write(0, 1)]), 0);
 }

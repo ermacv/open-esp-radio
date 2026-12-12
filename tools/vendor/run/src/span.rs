@@ -2,16 +2,41 @@
 //! that departs from the vendor's order but not from its result, marked on
 //! each side ([`Mark::SpanBegan`], [`Mark::SpanEnded`]). Inside a span
 //! neither plane is compared: each side's are counted. At its end the
-//! words written inside it are compared by their last values there. The
-//! planes outside the spans are compared as before.
+//! words written inside it are compared by their last values there, and
+//! the analog registers its device models changed between its edges by
+//! their values at its end. The planes outside the spans are compared as
+//! before.
 //!
 //! The nth span of ours pairs with the nth of the vendor's. Where the
 //! counts differ, nothing pairs, and the planes are compared whole.
 
 use core::ops::Range;
 
+use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
 use oer_tools_analysis_journal_run::planes::{Mark, Planed, Time, Viewed};
 use oer_tools_test_journal::{Direction, Entry, Region};
+
+/// The device models' analog registers written behind the bus, each with
+/// its last byte, as a span's edge takes them.
+pub type Analog = Vec<(Address, u8)>;
+
+/// One side's record: its entries, their view, and the models' analog
+/// registers at each span's edge, in the edges' order.
+#[derive(Clone, Copy)]
+pub struct Record<'r> {
+    pub entries: &'r [Entry<Mark>],
+    pub view: &'r [Viewed],
+    pub edges: &'r [Analog],
+}
+
+/// The edges of spans marked in `entries`: the state taken at an edge
+/// is the edge's by this count.
+pub fn edges_in(entries: &[Entry<Mark>]) -> usize {
+    entries
+        .iter()
+        .filter(|entry| matches!(entry, Entry::Mark(Mark::SpanBegan | Mark::SpanEnded)))
+        .count()
+}
 
 /// The vendor's function whose calls are the spans: the TX DC search
 /// through the power detector, in whose place ours runs
@@ -41,14 +66,48 @@ pub struct Written {
     pub value: u32,
 }
 
-/// One side's span: the record's entries it covers, its counts, and the
+/// The models' analog registers at a span's two edges.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Edges {
+    Taken {
+        began: Analog,
+        ended: Analog,
+    },
+    /// The record ends inside the span, or no state was taken at an edge.
+    Missing,
+}
+
+/// One side's span: the record's entries it covers, its counts, the
 /// words written in it, each once, by its last value, in the order of
-/// their first write.
+/// their first write, and the analog registers at its edges.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Side {
     pub entries: Range<usize>,
     pub counts: Counts,
     pub written: Vec<Written>,
+    pub edges: Edges,
+}
+
+/// An analog register whose bytes at a pair's end differ: none where a
+/// side's models hold no byte of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AnalogParted {
+    pub address: Address,
+    pub ours: Option<u8>,
+    pub vendor: Option<u8>,
+}
+
+/// How a pair's analog registers at its end compare.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AnalogEnd {
+    /// The registers either side's models changed between the span's
+    /// edges, and those whose bytes at the end differ.
+    Compared {
+        changed: usize,
+        parted: Vec<AnalogParted>,
+    },
+    /// A side's edges were not both taken: nothing to compare.
+    Missing,
 }
 
 /// A word whose values at a pair's end differ: none where a side did not
@@ -71,6 +130,16 @@ pub struct Pair {
     /// The words whose values differ, in the order of the vendor's first
     /// writes, then ours.
     pub parted: Vec<Parted>,
+    pub analog: AnalogEnd,
+}
+
+impl Pair {
+    /// Whether its state at its end is the same: every word and every
+    /// analog register.
+    pub fn same(&self) -> bool {
+        self.parted.is_empty()
+            && matches!(&self.analog, AnalogEnd::Compared { parted, .. } if parted.is_empty())
+    }
 }
 
 /// A case's spans.
@@ -83,13 +152,10 @@ pub enum Spans {
 }
 
 impl Spans {
-    /// The spans of two sides' records and their views.
-    pub fn of(
-        (ours, ours_view): (&[Entry<Mark>], &[Viewed]),
-        (vendor, vendor_view): (&[Entry<Mark>], &[Viewed]),
-    ) -> Self {
-        let ours = sides(ours, ours_view);
-        let vendor = sides(vendor, vendor_view);
+    /// The spans of two sides' records.
+    pub fn of(ours: Record<'_>, vendor: Record<'_>) -> Self {
+        let ours = sides(ours);
+        let vendor = sides(vendor);
         if ours.len() != vendor.len() {
             return Self::Unpaired {
                 ours: ours.len(),
@@ -125,40 +191,68 @@ impl Spans {
     /// paired.
     pub fn same(&self) -> bool {
         match self {
-            Self::Paired(pairs) => pairs.iter().all(|pair| pair.parted.is_empty()),
+            Self::Paired(pairs) => pairs.iter().all(Pair::same),
             Self::Unpaired { .. } => false,
         }
     }
 }
 
-/// The entries each span of `entries` covers, from its beginning mark to
-/// its ending one, or to the record's end where none ends it. Neither
-/// side nests a span: the machine marks a call's return before the next
-/// call, and ours is marked by one procedure that does not call itself.
-fn ranges(entries: &[Entry<Mark>]) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
+/// A span found in a record: the entries it covers, and the count of
+/// edges before each of its marks (none where the record ends inside it).
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Found {
+    entries: Range<usize>,
+    began: usize,
+    ended: Option<usize>,
+}
+
+/// Each span of `entries`, from its beginning mark to its ending one, or
+/// to the record's end where none ends it. Neither side nests a span: the
+/// machine marks a call's return before the next call, and ours is marked
+/// by one procedure that does not call itself.
+fn ranges(entries: &[Entry<Mark>]) -> Vec<Found> {
+    let mut found = Vec::new();
     let mut began = None;
+    let mut edges: usize = 0;
     for (at, entry) in entries.iter().enumerate() {
+        let edge = edges;
         match (entry, began) {
-            (Entry::Mark(Mark::SpanBegan), None) => began = Some(at),
-            (Entry::Mark(Mark::SpanEnded), Some(start)) => {
-                ranges.push(start..at.saturating_add(1));
+            (Entry::Mark(Mark::SpanBegan), None) => began = Some((at, edge)),
+            (Entry::Mark(Mark::SpanEnded), Some((start, first))) => {
+                found.push(Found {
+                    entries: start..at.saturating_add(1),
+                    began: first,
+                    ended: Some(edge),
+                });
                 began = None;
             }
             _ => {}
         }
+        if matches!(entry, Entry::Mark(Mark::SpanBegan | Mark::SpanEnded)) {
+            edges = edges.saturating_add(1);
+        }
     }
-    if let Some(start) = began {
-        ranges.push(start..entries.len());
+    if let Some((start, first)) = began {
+        found.push(Found {
+            entries: start..entries.len(),
+            began: first,
+            ended: None,
+        });
     }
-    ranges
+    found
 }
 
-/// Each span of a side's record `entries` with `view`, the view of it.
-fn sides(entries: &[Entry<Mark>], view: &[Viewed]) -> Vec<Side> {
+/// Each span of a side's `record`.
+fn sides(record: Record<'_>) -> Vec<Side> {
+    let Record {
+        entries,
+        view,
+        edges,
+    } = record;
     ranges(entries)
         .into_iter()
-        .map(|range| {
+        .map(|found| {
+            let range = found.entries;
             let mut written: Vec<Written> = Vec::new();
             for entry in entries.get(range.clone()).unwrap_or_default() {
                 let Entry::Access(access) = entry else {
@@ -196,10 +290,17 @@ fn sides(entries: &[Entry<Mark>], view: &[Viewed]) -> Vec<Side> {
                     Planed::Time(Time::Unplaced(_)) => {}
                 }
             }
+            let taken = found
+                .ended
+                .and_then(|ended| Some((edges.get(found.began)?, edges.get(ended)?)));
             Side {
                 entries: range,
                 counts,
                 written,
+                edges: taken.map_or(Edges::Missing, |(began, ended)| Edges::Taken {
+                    began: began.clone(),
+                    ended: ended.clone(),
+                }),
             }
         })
         .collect()
@@ -234,10 +335,61 @@ fn pair(ours: Side, vendor: Side) -> Pair {
             });
         }
     }
+    let analog = analog(&ours.edges, &vendor.edges);
     Pair {
         ours,
         vendor,
         words,
+        parted,
+        analog,
+    }
+}
+
+/// The byte `analog` holds at `address`.
+fn byte(analog: &Analog, address: Address) -> Option<u8> {
+    analog
+        .iter()
+        .find(|&&(at, _)| at == address)
+        .map(|&(_, byte)| byte)
+}
+
+/// The analog registers either side's models changed between its span's
+/// edges, compared by their bytes at the end.
+fn analog(ours: &Edges, vendor: &Edges) -> AnalogEnd {
+    let (
+        Edges::Taken {
+            began: ours_began,
+            ended: ours_ended,
+        },
+        Edges::Taken {
+            began: vendor_began,
+            ended: vendor_ended,
+        },
+    ) = (ours, vendor)
+    else {
+        return AnalogEnd::Missing;
+    };
+    let mut changed: Vec<Address> = Vec::new();
+    for (began, ended) in [(vendor_began, vendor_ended), (ours_began, ours_ended)] {
+        for &(address, _) in ended.iter().chain(began.iter()) {
+            if byte(began, address) != byte(ended, address) && !changed.contains(&address) {
+                changed.push(address);
+            }
+        }
+    }
+    let parted = changed
+        .iter()
+        .filter_map(|&address| {
+            let (one, other) = (byte(ours_ended, address), byte(vendor_ended, address));
+            (one != other).then_some(AnalogParted {
+                address,
+                ours: one,
+                vendor: other,
+            })
+        })
+        .collect();
+    AnalogEnd::Compared {
+        changed: changed.len(),
         parted,
     }
 }

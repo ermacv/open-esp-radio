@@ -306,15 +306,25 @@ fn spans(out: &mut String, spans: &span::Spans) -> bool {
             span_counts(&pair.ours.counts),
             span_counts(&pair.vendor.counts),
         ));
-        if pair.parted.is_empty() {
+        let (analog_parted, analog) = match &pair.analog {
+            span::AnalogEnd::Compared { changed, parted } => (
+                parted.len().to_string(),
+                format!("{changed} analog registers changed"),
+            ),
+            span::AnalogEnd::Missing => (
+                "all".to_owned(),
+                "analog registers not taken at both edges".to_owned(),
+            ),
+        };
+        if pair.same() {
             out.push_str(&format!(
-                "           state at its end: same ({} words written)\n",
+                "           state at its end: same ({} words written, {analog})\n",
                 pair.words
             ));
             continue;
         }
         out.push_str(&format!(
-            "           state at its end: parts at {} of {} words written\n",
+            "           state at its end: parts at {} of {} words written and {analog_parted} of {analog}\n",
             pair.parted.len(),
             pair.words
         ));
@@ -326,6 +336,19 @@ fn spans(out: &mut String, spans: &span::Spans) -> bool {
                 value(parted.ours),
                 value(parted.vendor)
             ));
+        }
+        if let span::AnalogEnd::Compared { parted, .. } = &pair.analog {
+            for parted in parted {
+                let byte = |byte: Option<u8>| {
+                    byte.map_or_else(|| "not written".to_owned(), |byte| format!("{byte:#04x}"))
+                };
+                out.push_str(&format!(
+                    "             analog {:?}: ours {}, vendor {}\n",
+                    parted.address,
+                    byte(parted.ours),
+                    byte(parted.vendor)
+                ));
+            }
         }
     }
     let same = spans.same();

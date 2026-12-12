@@ -27,8 +27,8 @@ use oer_tools_analysis_riscv_execute::{Memory, Reg};
 use crate::{
     ours::{Counting, to_end},
     procedures,
-    registration::{self, Compared, Devices, POLLS, State},
-    span::{self, Spans},
+    registration::{self, Compared, Devices, Models, POLLS, State},
+    span::{self, Record, Spans},
 };
 
 /// An argument of a second entry, as the vendor's own call gives it.
@@ -451,10 +451,10 @@ pub fn compare(
     let (ours_log, memories) = registration::journal();
     let mut begins = 0;
     let mut ours_start = State::default();
-    let ours = {
+    let (ours, ours_edges) = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
-        with_hardware(&ours_log, memories, |hardware| {
+        let ended = with_hardware(&ours_log, memories, |hardware| {
             match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
                 Some(Ok(())) => {
                     begins = ours_log.entries().len();
@@ -466,10 +466,12 @@ pub fn compare(
                     "our registration did not end within {POLLS} polls"
                 ))),
             }
-        })
+        });
+        (ended, counter.edges())
     };
     let (vendor_log, _memories) = registration::journal();
     let mut vendor_start = State::default();
+    let mut vendor_edges = Vec::new();
     let (first, second) = run::run_after(
         image,
         (registration, &registration::ARGUMENTS),
@@ -490,16 +492,19 @@ pub fn compare(
             ..registration::calls(hold, span)
         },
         &vendor_log,
+        &mut |_, models: &Devices| vendor_edges.push(models.analog()),
     );
     let (vendor, vendor_begins) = match second {
         Some(second) => (second.run, second.begins),
         // The registration's own end stands for the vendor's side.
         None => (first, 0),
     };
-    let ours_entries = ours_log.entries();
-    let ours_entries = ours_entries.get(begins..).unwrap_or_default();
-    let vendor_entries = vendor_log.entries();
-    let vendor_entries = vendor_entries.get(vendor_begins..).unwrap_or_default();
+    let ours_all = ours_log.entries();
+    let (ours_before, ours_entries) = ours_all.split_at_checked(begins).unwrap_or((&[], &[]));
+    let vendor_all = vendor_log.entries();
+    let (vendor_before, vendor_entries) = vendor_all
+        .split_at_checked(vendor_begins)
+        .unwrap_or((&[], &[]));
     let (ours_view, vendor_view) = (planes::view(ours_entries), planes::view(vendor_entries));
     Compared {
         ours,
@@ -509,7 +514,25 @@ pub fn compare(
         procedures: family
             .parent()
             .map(|_| procedures::split(ours_entries, vendor_entries)),
-        spans: span.map(|_| Spans::of((ours_entries, &ours_view), (vendor_entries, &vendor_view))),
+        // The edges each registration marked are before the entry's.
+        spans: span.map(|_| {
+            Spans::of(
+                Record {
+                    entries: ours_entries,
+                    view: &ours_view,
+                    edges: ours_edges
+                        .get(span::edges_in(ours_before)..)
+                        .unwrap_or_default(),
+                },
+                Record {
+                    entries: vendor_entries,
+                    view: &vendor_view,
+                    edges: vendor_edges
+                        .get(span::edges_in(vendor_before)..)
+                        .unwrap_or_default(),
+                },
+            )
+        }),
         ours_view,
         vendor_view,
     }

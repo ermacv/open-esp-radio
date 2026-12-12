@@ -116,6 +116,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Comp
             span: None,
         },
         &vendor_log,
+        &mut |_, _| {},
     );
     Compared {
         case,

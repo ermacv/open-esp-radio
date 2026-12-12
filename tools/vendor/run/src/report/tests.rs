@@ -362,9 +362,18 @@ fn spanned(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> registration::Compar
         vendor,
         returned(),
     );
+    let quiet = |entries: &[Entry<Mark>]| vec![Vec::new(); crate::span::edges_in(entries)];
     compared.spans = Some(crate::span::Spans::of(
-        (ours, &compared.ours_view),
-        (vendor, &compared.vendor_view),
+        crate::span::Record {
+            entries: ours,
+            view: &compared.ours_view,
+            edges: &quiet(ours),
+        },
+        crate::span::Record {
+            entries: vendor,
+            view: &compared.vendor_view,
+            edges: &quiet(vendor),
+        },
     ));
     compared
 }
@@ -406,7 +415,7 @@ fn a_span_s_accesses_part_nothing_and_its_state_at_its_end_is_compared() {
     assert!(out.contains("ours   3 writes"), "{out}");
     assert!(out.contains("vendor 2 writes"), "{out}");
     assert!(
-        out.contains("state at its end: same (2 words written)"),
+        out.contains("state at its end: same (2 words written, 0 analog registers changed)"),
         "{out}"
     );
     // Without the spans named, the same records part.
@@ -434,7 +443,10 @@ fn a_word_parted_at_a_span_s_end_or_unpaired_spans_differ() {
     ];
     let (out, verdict) = registered(&spanned(&ours, &vendor));
     assert_eq!(verdict, Verdict::Differs, "{out}");
-    assert!(out.contains("parts at 2 of 2 words written"), "{out}");
+    assert!(
+        out.contains("parts at 2 of 2 words written and 0 of 0 analog registers changed"),
+        "{out}"
+    );
     assert!(
         out.contains("status+0x008: ours 0x00000005, vendor 0x00000004"),
         "{out}"
