@@ -71,7 +71,22 @@ pub struct BoardExamination {
     pub reset_cause: Option<u32>,
     /// The boot's stage word, when the chip has one and it was read.
     pub boot_stage: Option<BootStageRead>,
+    /// TRIAL (tasks/659): the machine timer's words, each read or not.
+    pub trial_words: Vec<(u32, Option<u32>)>,
 }
+
+/// TRIAL (tasks/659, not for a PR): the CLINT words by the P4's decoding:
+/// `mtimectl`, `mtimecmp` low and high, `mtime` low and high, then the
+/// other core's view of `mtimectl` and `mtime`.
+const TRIAL_TIMER_WORDS: [u32; 7] = [
+    0x1000_4010,
+    0x1000_4000,
+    0x1000_4004,
+    0x1000_BFF8,
+    0x1000_BFFC,
+    0x1001_4010,
+    0x1001_BFF8,
+];
 
 /// The boot's stage word as read by the board's JTAG: the raw word and the
 /// stage it records, none when it records no stage
@@ -582,6 +597,7 @@ impl ProfiledBoard {
             .map(|field| field.address)
             .into_iter()
             .chain(self.boot_stage_word)
+            .chain(TRIAL_TIMER_WORDS)
             .collect::<Vec<_>>();
         let examination =
             openocd.examine(self.chip(), self.mac().as_ref(), &words, RESET_CAUSE_READ)?;
@@ -595,7 +611,21 @@ impl ProfiledBoard {
         let boot_stage = self
             .boot_stage_word
             .and_then(|address| boot_stage_at(&examination.words, address));
+        let trial_words = TRIAL_TIMER_WORDS
+            .iter()
+            .map(|address| {
+                (
+                    *address,
+                    examination
+                        .words
+                        .iter()
+                        .find(|(read, _)| read == address)
+                        .and_then(|(_, word)| *word),
+                )
+            })
+            .collect();
         Ok(BoardExamination {
+            trial_words,
             harts: examination.harts,
             reset_cause,
             boot_stage,

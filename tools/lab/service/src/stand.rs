@@ -832,7 +832,18 @@ fn examination_json(
             "stage": read.stage.map(|stage| stage.name()),
         })
     });
+    let trial_words = examination
+        .trial_words
+        .iter()
+        .map(|(address, word)| {
+            serde_json::json!({
+                "address": format!("{address:#010x}"),
+                "word": word.map(|word| format!("{word:#010x}")),
+            })
+        })
+        .collect::<Vec<_>>();
     serde_json::json!({
+        "trial_words": trial_words,
         "harts": harts,
         "reset_cause": examination.reset_cause,
         "boot_stage": boot_stage,
