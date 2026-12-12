@@ -65,6 +65,12 @@ SECTIONS {
     *(.rtc_fast.persistent .rtc_fast.persistent.*);
   } > RETAINED
 
+  /* The boot's stage word, at the chip's fixed address: the bootstrap
+     writes it stage by stage, the runtime after it has entered. */
+  .rtc_fast.boot_stage BOOT_STAGE_WORD (NOLOAD) : {
+    KEEP(*(.rtc_fast.boot_stage));
+  } > RETAINED
+
   .psram.unsupported (NOLOAD) : {
     *(.psram.text .psram.text.* .psram.rodata .psram.rodata.*);
     *(.psram.data .psram.data.* .psram.bss .psram.bss.* .psram.noinit .psram.noinit.*);
@@ -87,4 +93,6 @@ ASSERT(SIZEOF(.psram.unsupported) == 0,
 ASSERT(ADDR(.data.wifi) + SIZEOF(.data.wifi) <= SECOND_STAGE_LOADER_START,
        "a loaded bootstrap SRAM segment reaches the second-stage loader");
 ASSERT(_stack_start > _stack_end, "the bootstrap has no stack space");
-ASSERT(SIZEOF(.rtc_fast.persistent) <= LENGTH(RETAINED), "retained memory overflow");
+ASSERT(ADDR(.rtc_fast.persistent) + SIZEOF(.rtc_fast.persistent) <= BOOT_STAGE_WORD,
+       "the bootstrap's retained records reach the boot's stage word");
+ASSERT(SIZEOF(.rtc_fast.boot_stage) <= 4, "the boot's stage word is one word");

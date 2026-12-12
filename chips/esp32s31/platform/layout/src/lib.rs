@@ -91,6 +91,26 @@ mod tests {
     extern crate std;
 
     #[test]
+    fn the_boot_stage_word_is_the_last_retained_word_below_the_tail_and_nowhere_else() {
+        use oer_chips_family_platform_layout::{Layout, LayoutFault};
+        let layout = super::LAYOUT;
+        assert_eq!(layout.boot_stage_word, 0x2e00_7fe4);
+        assert_eq!(layout.fault(), None);
+        for word in [
+            layout.boot_stage_word + 2,
+            layout.boot_stage_word + 4,
+            layout.retained.origin() - 4,
+            layout.retained.end(),
+        ] {
+            let moved = Layout {
+                boot_stage_word: word,
+                ..layout
+            };
+            assert_eq!(moved.fault(), Some(LayoutFault::BootStageWord), "{word:#x}");
+        }
+    }
+
+    #[test]
     fn the_linker_inputs_are_generated_from_the_tracked_facts() {
         let (facts, _) = oer_chips_family_facts::generate::tracked("esp32s31").expect("chip facts");
         let rom = facts.rom.as_ref().expect("ROM facts");

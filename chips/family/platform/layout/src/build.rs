@@ -108,6 +108,7 @@ fn link(
         out.arguments.push(argument.into());
     }
     out.defsym("MMU_PAGE_BYTES", layout.mmu_page_bytes);
+    out.defsym("BOOT_STAGE_WORD", layout.boot_stage_word);
     for (name, region) in [
         ("SRAM", layout.sram),
         ("BOOTSTRAP_SRAM", layout.bootstrap_sram),

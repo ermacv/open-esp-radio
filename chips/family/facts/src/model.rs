@@ -455,11 +455,17 @@ impl Memory {
             ) {
                 return Err("the second-stage loader must start in SRAM".into());
             }
-            if self
-                .retained
-                .is_none_or(|retained| chain.retained_reserved_tail > retained.length())
-            {
-                return Err("the boot chain's retained tail needs the retained memory".into());
+            if self.retained.is_none_or(|retained| {
+                chain
+                    .retained_reserved_tail
+                    .saturating_add(crate::BOOT_STAGE_WORD_BYTES)
+                    > retained.length()
+            }) {
+                return Err(
+                    "the boot chain's retained tail and the boot's stage word below it need \
+                     the retained memory"
+                        .into(),
+                );
             }
         }
         let mut below = self.internal_sram.origin();

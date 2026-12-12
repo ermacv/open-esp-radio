@@ -7,6 +7,8 @@
 
 use core::mem::size_of;
 
+#[cfg(target_arch = "riscv32")]
+use oer_chips_family_platform_layout::boot_stage::BootStage;
 use oer_chips_family_platform_layout::{
     Layout,
     stage_two::{Header as RuntimeHeader, PayloadCrc},
@@ -29,15 +31,40 @@ macro_rules! panic_handler {
     };
 }
 
-/// Report the bootstrap's start on the USB Serial/JTAG console. Call first.
-/// Any hart but [`oer_chips_family_platform_layout::boot::BOOT_HART`] stops here.
+/// Begin the bootstrap: any hart but
+/// [`oer_chips_family_platform_layout::boot::BOOT_HART`] stops here; the
+/// boot hart reads the stage the previous boot left in the boot's stage
+/// word, then records [`BootStage::Start`] over it. Call first. The console
+/// is not installed yet, so the previous stage is returned for
+/// [`started`] to print once it is.
 #[cfg(target_arch = "riscv32")]
-pub fn start<C: EarlyText>() {
+pub fn start<C: EarlyText>() -> crate::stage_word::Previous {
     let hart = oer_portable_riscv::hart_id();
     if !oer_chips_family_platform_layout::boot::may_boot(hart) {
         fail::<C>("OER_BOOT bootstrap=FAIL reason=not-boot-hart\r\n");
     }
-    print::<C>("OER_BOOT bootstrap=START\r\n");
+    // The previous boot's word is read before this boot's first write.
+    let previous = crate::stage_word::previous();
+    crate::stage_word::reached(BootStage::Start);
+    previous
+}
+
+/// Print `OER_BOOT bootstrap=START previous=<stage>`, the stage the previous
+/// boot reached last as [`start`] read it, once the console is installed.
+#[cfg(target_arch = "riscv32")]
+pub fn started<C: EarlyText>(previous: crate::stage_word::Previous) {
+    print::<C>("OER_BOOT bootstrap=START previous=");
+    print::<C>(previous.name());
+    print::<C>("\r\n");
+}
+
+/// Record `stage` in the boot's stage word, then print its `OER_BOOT` line.
+#[cfg(target_arch = "riscv32")]
+pub fn reached<C: EarlyText>(stage: BootStage) {
+    crate::stage_word::reached(stage);
+    print::<C>("OER_BOOT bootstrap=");
+    print::<C>(stage.name());
+    print::<C>("\r\n");
 }
 
 /// The entry word of the packed runtime `payload`, for [`hand_off`]'s
@@ -225,6 +252,7 @@ pub fn hand_off<C: EarlyText, const ENTRY: usize>(
     {
         fail::<C>("OER_BOOT bootstrap=FAIL reason=entry-mismatch\r\n");
     }
+    crate::stage_word::reached(BootStage::Handoff);
     print::<C>("OER_BOOT bootstrap=PASS handoff=stage2\r\n");
     finish_boot();
     // SAFETY: the entry equals the build's constant and lies in the checked

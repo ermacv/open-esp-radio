@@ -57,6 +57,9 @@ pub const SCHEMA: u32 = 2;
 /// table before [`Facts::from_table`].
 pub const REGISTRY: &[&str] = &["packages"];
 
+/// The bytes of the boot's stage word ([`Facts::boot_stage_word`]).
+const BOOT_STAGE_WORD_BYTES: u32 = 4;
+
 /// Why the facts are refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error(String);
@@ -272,6 +275,21 @@ struct StatedMemory {
 }
 
 impl Facts {
+    /// The address of the boot's stage word
+    /// (`oer_chips_family_platform_layout::boot_stage`): the last word of the
+    /// retained memory below the boot chain's reserved tail. None for a chip
+    /// without retained memory or a boot chain; [`Memory::validate`] admits
+    /// no tail that leaves no room for it.
+    pub fn boot_stage_word(&self) -> Option<u32> {
+        let retained = self.memory.as_ref()?.retained?;
+        let tail = self.boot_chain.as_ref()?.retained_reserved_tail;
+        retained
+            .end()
+            .checked_sub(tail)?
+            .checked_sub(BOOT_STAGE_WORD_BYTES)
+            .filter(|word| *word >= retained.origin())
+    }
+
     /// The facts of chip `id` from its resolved `table` (whose top layer is
     /// `origin`, for messages): every fact key, and no other.
     pub fn from_table(id: &str, origin: &str, mut table: Table) -> Result<Self> {
@@ -1027,6 +1045,21 @@ pub(crate) mod tests {
         let mut chain = s31.boot_chain.clone().expect("boot chain");
         chain.retained_reserved_tail = 0x1_0000;
         assert!(memory.validate(Some(&chain), None).is_err());
+        // The tail leaves the boot's stage word below it, or is refused.
+        let mut chain = s31.boot_chain.clone().expect("boot chain");
+        chain.retained_reserved_tail = memory.retained.expect("retained").length() - 4;
+        assert!(memory.validate(Some(&chain), None).is_ok());
+        chain.retained_reserved_tail += 1;
+        assert!(memory.validate(Some(&chain), None).is_err());
+    }
+
+    #[test]
+    fn the_boot_stage_word_is_the_last_word_below_the_retained_tail() {
+        let s31 = tracked("esp32s31");
+        assert_eq!(s31.boot_stage_word(), Some(0x2e00_7fe4));
+        let mut without = s31.clone();
+        without.boot_chain = None;
+        assert_eq!(without.boot_stage_word(), None);
     }
 
     #[test]

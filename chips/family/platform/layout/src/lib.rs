@@ -29,13 +29,15 @@
 //! and the host image packer share these definitions; each chip's platform
 //! (`chips/<chip>/platform/layout`) states its address map as a [`Layout`].
 //!
-//! [`boot`] names the one hart that boots; [`memory`] owns the address map
+//! [`boot`] names the one hart that boots; [`boot_stage`] the word that
+//! keeps the last stage a boot reached; [`memory`] owns the address map
 //! type; [`stage_two`] the image header and payload checksum that the
 //! bootstrap validates before handoff; [`zeroed`] the input sections the boot
 //! zeroes. With the `build` feature, [`build`] binds a chip's layout to the
 //! linker scripts.
 
 pub mod boot;
+pub mod boot_stage;
 pub mod handoff;
 pub mod memory;
 pub mod stage_two;

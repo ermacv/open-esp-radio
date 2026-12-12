@@ -212,6 +212,7 @@ pub fn layout(
          \x20   image_segment_header_bytes: {header:#x},\n\
          \x20   retained: {retained},\n\
          \x20   retained_reserved_tail: {tail},\n\
+         \x20   boot_stage_word: {boot_stage:#010x},\n\
          \x20   task_stack_bytes: &{task:?},\n\
          \x20   analysis_irq_stack_bytes: {irq:#x},\n\
          \x20   harts: {harts},\n\
@@ -236,6 +237,9 @@ pub fn layout(
         header = staged.image_segment_header_bytes,
         retained = region(retained),
         tail = chain.retained_reserved_tail,
+        boot_stage = facts
+            .boot_stage_word()
+            .ok_or_else(|| missing("room for the boot's stage word below the retained tail"))?,
         task = task_stack_bytes,
         boot_hart = interrupts.boot_hart,
         irq = analysis_irq_stack_bytes,
@@ -879,6 +883,7 @@ mod tests {
             "psram: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
             "retained: const { oer_chips_family_platform_layout::Region::new(0x2e000000, 0x00008000).expect(\"region end fits u32\") },",
             "retained_reserved_tail: 24,",
+            "boot_stage_word: 0x2e007fe4,",
             "analysis_irq_stack_bytes: 0x8000,",
             "flash_tuning_reference_bytes: 0x10000,",
             "mmu_page_bytes: 0x10000,",
