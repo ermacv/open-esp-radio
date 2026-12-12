@@ -10,7 +10,7 @@ The kind of a row:
   --workspace --all-targets`, `cargo test`) run in CI's `host` job on every
   pull request and on every push to `main`. Image
   checks (`cargo fw build`, the HIL image builds) and the chip target's
-  Clippy run in CI's `chip` job started by hand. The
+  Clippy run in CI's `chip` job once a day on `main` and by hand. The
   workspace's lint table denies every warning, so a lint at its default
   level is denied too.
 - **stand**: a HIL scenario fails on a stand run. Nothing runs it on its own.
