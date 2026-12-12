@@ -166,6 +166,14 @@ pub struct InterruptPlacement {
 }
 
 impl InterruptPlacement {
+    /// The handler code's references into cached memory, by relocation:
+    /// the reading function and the address it names.
+    pub(crate) fn cached_references(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.references
+            .iter()
+            .map(|reference| (reference.function, reference.target))
+    }
+
     /// Unoccupied bytes in the SRAM contract, counting the union of placed ranges.
     pub fn free_sram(&self) -> u64 {
         self.sram.free()

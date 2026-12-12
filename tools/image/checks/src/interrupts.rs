@@ -24,7 +24,7 @@ mod placement;
 pub use placement::{INTERRUPT_PLACEMENT_REPORT, InterruptPlacement};
 mod classes;
 pub use classes::{Breach, CachedData, Finding};
-mod code;
+pub(crate) mod code;
 pub use code::CodePlacement;
 pub(crate) mod allocation;
 /// The synthetic analyses of the unit tests and of `test_support`.
@@ -1103,7 +1103,7 @@ fn exemption_reasons(
 /// globals. The hook only receives metadata already safe for its context;
 /// unlike task-only metadata extraction in the platform handler, none of its
 /// own static references may depend on the cache.
-fn cached_hook_references(
+pub(crate) fn cached_hook_references(
     elf: &oer_tools_analysis_elf::Executable<'_>,
     functions: &[oer_tools_image_stack::Function],
     reached: &BTreeSet<u32>,

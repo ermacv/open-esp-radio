@@ -94,12 +94,14 @@
 pub mod codegen;
 pub mod copies;
 pub mod critical_section;
+pub mod hot_reach;
 pub mod interrupt_masks;
 pub mod interrupts;
 pub mod linker;
 pub mod panics;
 pub mod placement;
 pub mod roots;
+pub mod sections;
 pub mod sizes;
 pub mod stack;
 pub mod stretches;
@@ -628,6 +630,20 @@ impl Gates {
                             let placement = crate::interrupts::InterruptPlacement::of(
                                 &image, &stacks, profile,
                             )?;
+                            // A report beside the placement; it decides nothing.
+                            match crate::hot_reach::render(&image, &stacks, &placement) {
+                                Ok(report) => {
+                                    crate::write_over(
+                                        input.fs,
+                                        input.output.join(crate::hot_reach::REPORT),
+                                        report,
+                                    )?;
+                                    outcome.reports.push(crate::hot_reach::REPORT.to_owned());
+                                }
+                                Err(error) => outcome
+                                    .warnings
+                                    .push(format!("{}: {error}", crate::hot_reach::REPORT)),
+                            }
                             let linked =
                                 crate::linker::strict::Placement::read(input.fs, input.output)?;
                             crate::write_over(
