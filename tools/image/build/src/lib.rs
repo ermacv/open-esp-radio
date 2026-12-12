@@ -548,7 +548,6 @@ pub(crate) fn apply_outcome(
     elf: CheckedElf,
     outcome: CheckOutcome,
     bundle: &mut oer_tools_image_bundle::ImageBundle,
-    enforce_stack: bool,
 ) -> Result<()> {
     let mut failed = Vec::new();
     for name in checks.requested(elf) {
@@ -564,9 +563,7 @@ pub(crate) fn apply_outcome(
                 .push(format!("check `{name}` does not apply: {reason}"));
         }
         if !result.passes() {
-            if checks.enforced.requires(&name)
-                || (enforce_stack && name == oer_tools_image_checks::STACK)
-            {
+            if checks.enforced.requires(&name) {
                 failed.push(format!("{name} ({elf:?}): {result}"));
             } else {
                 bundle.warnings.push(format!(

@@ -209,7 +209,6 @@ pub(crate) fn build<H: Hold>(
             crate::CheckedElf::Bootstrap,
             outcome,
             &mut bundle,
-            false,
         )?;
     }
 

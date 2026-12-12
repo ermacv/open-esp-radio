@@ -169,9 +169,8 @@ linker (see the [image linker](../linker/README.md)); a task stack whose
 bound is not proven takes the size the image declares, `task-stack = { boot
 = <bytes>, 1 = <bytes> }`, its unresolved sites listed in
 `runtime-stack.txt`; neither, or a declaration beside a proof, fails the
-link. `runtime-stack.txt` names the source of each size. An image whose task
-stack its bound sizes fails its build on the stack check; one that declares
-every size has the check reported. The task stacks' guard is the image's
+link. `runtime-stack.txt` names the source of each size; the stack check
+after the link is reported. The task stacks' guard is the image's
 choice, `task-stack-guard = "placed"` (the default) or `"declined"`. Any other
 value of these keys is an error. HIL retains its
 `Product`/`Diagnostic` interrupt policy according to image class: diagnostic

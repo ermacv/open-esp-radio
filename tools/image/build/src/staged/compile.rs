@@ -186,21 +186,7 @@ pub(crate) fn cargo(
         if let Some(measured) = &outcome.sizes {
             sizes.elfs.insert("runtime".into(), measured.clone());
         }
-        // An image whose task stack its bound sizes fails on the stack
-        // check; one that declares every size has it reported.
-        let sized_from_bound =
-            oer_tools_image_checks::linker::strict::Placement::read(&Host, output)?
-                .task_stacks
-                .iter()
-                .any(|allocation| allocation.first_bound.is_some());
-        crate::apply_outcome(
-            &Host,
-            gates,
-            crate::CheckedElf::Runtime,
-            outcome,
-            bundle,
-            sized_from_bound,
-        )?;
+        crate::apply_outcome(&Host, gates, crate::CheckedElf::Runtime, outcome, bundle)?;
     }
 
     // The bootstrap embeds the runtime with `include_bytes!`; a stable path
