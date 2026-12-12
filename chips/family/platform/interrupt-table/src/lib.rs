@@ -530,7 +530,7 @@ pub struct Lines {
 ///     contexts { radio_executor: 2; }
 ///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
 ///     // A hardware handler never shares its hart's executor level.
-///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 0, Hardware;
+///     timer: TimerToken = TimerIrq => on_timer, line 18, context radio_executor, hart 0, Hardware;
 /// }
 /// ```
 ///
