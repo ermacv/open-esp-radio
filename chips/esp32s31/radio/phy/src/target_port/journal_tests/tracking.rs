@@ -1540,7 +1540,7 @@ fn the_rfpll_corrects_in_the_vendor_order() {
             .reference_temperature,
         40
     );
-    assert_eq!(*ours.state.record(), crate::record::PhyRecord::Clean);
+    assert_eq!(*ours.state.record(), crate::record::PhyRecord::CLEAN);
 }
 
 /// A temperature within the threshold of the reference is no work: the

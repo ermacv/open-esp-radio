@@ -55,7 +55,7 @@ fn the_codes_are_measured_between_their_controls_in_the_environment() {
     for ready in [0, 1] {
         assert_eq!(
             run(|| sampled(Conversion::After(ready), SAMPLES, IDLE)),
-            (Ok([0x122, 0x162]), PhyRecord::Clean),
+            (Ok([0x122, 0x162]), PhyRecord::CLEAN),
             "{ready}"
         );
     }

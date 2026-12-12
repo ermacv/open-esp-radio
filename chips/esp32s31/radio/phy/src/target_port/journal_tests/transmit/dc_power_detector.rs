@@ -10,9 +10,8 @@ use crate::tx::dc_power_detector::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-use core::ops::RangeInclusive;
 use oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus;
-use std::vec::Vec;
+use std::{vec, vec::Vec};
 
 const INITIAL: [u16; 4] = [0x100; 4];
 const BLUETOOTH: PhyTxDcPwdetMode = PhyTxDcPwdetMode::Bluetooth;
@@ -45,23 +44,10 @@ const TX_ON: [(Selector, PbusPath, u16); 11] = [
     (RftxB, First, 0x1cf),
 ];
 
-/// The codes one component measures: its prechecks, then its scan up
-/// through `up` and down from the top of `down` to its bottom.
-fn scan(prechecks: &[u16], up: RangeInclusive<u16>, down: RangeInclusive<u16>) -> Vec<u16> {
-    let mut codes = prechecks.to_vec();
-    codes.extend(up);
-    codes.extend(down.rev());
-    codes
-}
-
-/// The codes of a component whose power is flat about `base`: one
-/// precheck, then fifty points each way from ten off.
+/// The codes of a component whose power is flat about `base`: one fit's
+/// three points a spacing apart, which have no vertex.
 fn flat(base: u16) -> Vec<u16> {
-    scan(
-        &[base + 10, base - 10],
-        base + 10..=base + 59,
-        base - 59..=base - 10,
-    )
+    vec![base - 12, base, base + 12]
 }
 
 /// The vendor's force tests of `forces` in order, ending at the first that
@@ -94,13 +80,12 @@ fn forced_word<A: Answers>(
     )
 }
 
-/// `phy_txdc_cal_pwdet_new` as its measured codes say: each measurement
-/// the word's four force tests, 10 µs and two tone conversions with the
-/// arm cleared; the first component's codes over `initial`, the second's
-/// over the first's `found`, then the found word forced. Whether it ended.
-///
-/// SOURCE: rev0 ROM `phy_txdc_cal_pwdet_new`.
-fn vendor_search<A: Answers>(
+/// The search as its measured codes say: each measurement the word's
+/// four force tests, 10 µs and two tone conversions with the arm cleared,
+/// as the vendor's `phy_txdc_cal_pwdet_new` measures; the first
+/// component's codes over `initial`, the second's over the first's
+/// `found`, then the found word forced. Whether it ended.
+fn measured_search<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     initial: [u16; 4],
@@ -158,7 +143,7 @@ fn searched(
             )
         },
         |counter, hardware| {
-            let _ended = vendor_search(counter, hardware, INITIAL, &codes, found);
+            let _ended = measured_search(counter, hardware, INITIAL, &codes, found);
             ran_out.set(counter.waits_run_out());
         },
     );
@@ -180,232 +165,74 @@ const fn outcome(dco: [u16; 4], measurements: u8) -> PhyTxDcPwdetSearchOutcome {
     }
 }
 
-/// A conversion's result of a power whose minimum lies at the codes 0x108
-/// and 0xf9: four a code away from each.
-fn valley([a, b]: [u16; 2]) -> u16 {
-    100 + 4 * a.abs_diff(0x108) + 4 * b.abs_diff(0xf9)
+/// A bowl whose least lies at the codes 0x104 and 0xfb: within a
+/// spacing of the start, an exact parabola in each component.
+fn bowl([a, b]: [u16; 2]) -> u16 {
+    let rise = |code: u16, least: u16| code.abs_diff(least).pow(2);
+    100 + rise(a, 0x104) + rise(b, 0xfb)
 }
 
-/// `phy_txdc_cal_pwdet_new` over a valley: for each component, the
-/// prechecks at ten above and below narrow the side whose power is lower
-/// than the other's by more than 15, by five a time, twice at most; the
-/// scan goes up from the upper step until, from its seventh point on, a
-/// power lies 30 above the least, then down the same way; the component's
-/// result is the middle of the codes near the least. The second moves
-/// over the first's result, and the found word is forced last.
+/// Each component's least is found by one fit of three points twelve
+/// codes apart, the second's over the first's result; the found word is
+/// forced last and the record stays clean.
 #[test]
 fn the_search_finds_each_component_s_least_power_in_turn() {
-    let result = searched(
-        || powered(valley),
-        [
-            // Below lies higher: its step 10, 5, then 0; up from 0x10a to
-            // 0x112, down from 0x100 to 0xf8.
-            scan(&[0x10a, 0xf6, 0x10a, 0xfb], 0x10a..=0x112, 0xf8..=0x100),
-            // Above lies higher: up from 0x100 to 0x108, down from 0xf6 to
-            // 0xee.
-            scan(&[0x10a, 0xf6, 0x105, 0xf6], 0x100..=0x108, 0xee..=0xf6),
-        ],
-        [0x108, 0xf9],
-    );
     assert_eq!(
-        result,
+        searched(|| powered(bowl), [flat(0x100), flat(0x100)], [0x104, 0xfb],),
         (
-            Ok(outcome([0x100, 0x100, 0x108, 0xf9], 44)),
-            PhyRecord::Clean,
+            Ok(outcome([0x100, 0x100, 0x104, 0xfb], 6)),
+            PhyRecord::CLEAN,
             0
         )
     );
 }
 
-/// A flat power: the first precheck ends the prechecks, each scan runs its
-/// fifty points, and the middle is the initial code.
+/// A flat power has no vertex: each component keeps its least reading's
+/// code, the centre's of three equal ones, after one fit, and the record
+/// keeps each miss, the last with its row and component.
 #[test]
-fn a_flat_power_scans_fifty_points_each_way_and_keeps_the_initial_word() {
+fn a_flat_power_keeps_the_initial_word_and_records_each_miss() {
+    let (result, record, ran_out) =
+        searched(|| powered(|_| 100), [flat(0x100), flat(0x100)], [0x100; 2]);
+    assert_eq!((result, ran_out), (Ok(outcome(INITIAL, 6)), 0));
+    assert_eq!(record.count(), 0);
     assert_eq!(
-        searched(|| powered(|_| 100), [flat(0x100), flat(0x100)], [0x100; 2]),
-        (Ok(outcome(INITIAL, 204)), PhyRecord::Clean, 0)
+        record.vertices(),
+        crate::record::Vertices::Missed {
+            last: crate::record::MissedVertex {
+                row: 1,
+                component: 1,
+                fits: 1,
+                code: 0x100,
+            },
+            count: core::num::NonZeroU16::new(2).unwrap(),
+        }
     );
 }
 
-/// A precheck narrows a step only past 15: a power 15 above on the upper
-/// side of the first component, or on the lower side of the second, ends
-/// the prechecks at their first, as a flat power does.
+/// A least forty codes from the start: each fit without a vertex moves a
+/// spacing towards the lower readings and measures the one code it adds,
+/// until the vertex lies within the points.
 #[test]
-fn a_precheck_difference_of_fifteen_narrows_no_step() {
+fn a_far_least_is_reached_a_spacing_a_fit() {
     assert_eq!(
         searched(
-            || powered(|[a, b]| 100 + 15 * u16::from(a == 0x10a) + 15 * u16::from(b == 0xf6)),
-            [flat(0x100), flat(0x100)],
-            [0x100; 2],
-        ),
-        (Ok(outcome(INITIAL, 204)), PhyRecord::Clean, 0)
-    );
-}
-
-/// A precheck difference of 16 narrows its side's step: above on the
-/// upper side of the first component, or on the lower side of the second,
-/// a second precheck follows at the step of five, and the scan of that
-/// side starts five off.
-#[test]
-fn a_precheck_difference_of_sixteen_narrows_its_side() {
-    assert_eq!(
-        searched(
-            || powered(|[a, _]| 100 + 16 * u16::from(a == 0x10a)),
-            [
-                scan(&[0x10a, 0xf6, 0x105, 0xf6], 0x105..=0x136, 0xc5..=0xf6),
-                flat(0x100),
-            ],
-            [0xfe, 0x100],
+            || powered(|[a, _]| 100 + a.abs_diff(0x128).pow(2) / 4),
+            [vec![0xf4, 0x100, 0x10c, 0x118, 0x124, 0x130], flat(0x100),],
+            [0x128, 0x100],
         ),
         (
-            Ok(outcome([0x100, 0x100, 0xfe, 0x100], 206)),
-            PhyRecord::Clean,
-            0
-        )
-    );
-    assert_eq!(
-        searched(
-            || powered(|[_, b]| 100 + 16 * u16::from(b == 0xf6)),
-            [
-                flat(0x100),
-                scan(&[0x10a, 0xf6, 0x10a, 0xfb], 0x10a..=0x13b, 0xca..=0xfb),
-            ],
-            [0x100, 0x103],
-        ),
-        (
-            Ok(outcome([0x100, 0x100, 0x100, 0x103], 206)),
-            PhyRecord::Clean,
-            0
-        )
-    );
-}
-
-/// A scan ends at a power more than 30 above its least, from its seventh
-/// point on; 30 above goes on. The boundary is the upward scan's last
-/// point, its result the middle of the codes within 20 of the least.
-#[test]
-fn a_scan_ends_past_thirty_above_its_least_and_its_upward_end_is_the_boundary() {
-    // Up from 0x10a: six at the least, then 30 above, then 31; down from
-    // 0xf6: three at the least, three 25 above, then 31.
-    let result = searched(
-        || {
-            powered(|[a, _]| match a {
-                0x110 => 130,
-                0x111 | 0xf0 => 131,
-                0xf1..=0xf3 => 125,
-                _ => 100,
-            })
-        },
-        [
-            scan(&[0x10a, 0xf6], 0x10a..=0x111, 0xf0..=0xf6),
-            flat(0x100),
-        ],
-        [0x102, 0x100],
-    );
-    // The first: eight up, seven down; the codes within the band reach
-    // 0x10f up and 0xf4 down, their middle 0x102. The second is flat.
-    assert_eq!(
-        result,
-        (
-            Ok(outcome([0x100, 0x100, 0x102, 0x100], 2 + 8 + 7 + 2 + 100)),
-            PhyRecord::Clean,
-            0
-        )
-    );
-}
-
-/// A scan ends no earlier than its seventh point: a power more than 30
-/// above the least at the sixth goes on.
-#[test]
-fn a_scan_goes_on_to_its_seventh_point() {
-    // Up from 0x10a: 31 above at 0x10f, the sixth, and at 0x111, the
-    // eighth; the scan down is flat.
-    let result = searched(
-        || powered(|[a, _]| if a == 0x10f || a == 0x111 { 131 } else { 100 }),
-        [
-            scan(&[0x10a, 0xf6], 0x10a..=0x111, 0xc5..=0xf6),
-            flat(0x100),
-        ],
-        [0xea, 0x100],
-    );
-    assert_eq!(
-        result,
-        (
-            Ok(outcome([0x100, 0x100, 0xea, 0x100], 2 + 8 + 50 + 102)),
-            PhyRecord::Clean,
-            0
-        )
-    );
-}
-
-/// The band reaches 20 above the least when the scans' first points
-/// differ by less: a power 20 above lies within it, 21 above outside.
-#[test]
-fn the_band_reaches_twenty_above_the_least() {
-    // As the scan's end above, with the three points before the downward
-    // end at `above` over the least.
-    let scanned = |power: fn([u16; 2]) -> u16, found| {
-        searched(
-            || powered(power),
-            [
-                scan(&[0x10a, 0xf6], 0x10a..=0x111, 0xf0..=0xf6),
-                flat(0x100),
-            ],
-            [found, 0x100],
-        )
-        .0
-        .map(|outcome| outcome.dco)
-    };
-    let within = |[a, _]: [u16; 2]| match a {
-        0x110 => 130,
-        0x111 | 0xf0 => 131,
-        0xf1..=0xf3 => 120,
-        _ => 100,
-    };
-    let outside = |[a, _]: [u16; 2]| match a {
-        0x110 => 130,
-        0x111 | 0xf0 => 131,
-        0xf1..=0xf3 => 121,
-        _ => 100,
-    };
-    // Within, the codes reach 0xf1 down, their middle 0x100; outside,
-    // 0xf4, their middle 0x102.
-    assert_eq!(scanned(within, 0x100), Ok([0x100, 0x100, 0x100, 0x100]));
-    assert_eq!(scanned(outside, 0x102), Ok([0x100, 0x100, 0x102, 0x100]));
-}
-
-/// The band is the scans' first points' difference where that is more
-/// than 20: first points 40 apart let in what lies up to 40 above the
-/// least, where a band of 20 would let in the least alone.
-#[test]
-fn the_band_is_the_first_points_difference_past_twenty() {
-    // The prechecks narrow the upper step twice (171 above 100 at 0x10a,
-    // then at 0x105): up from 0x100 at 140, 40 above the least, to 0x106,
-    // 31 above it; down from 0xf6 at 100, then 30 above to 0xf1 and 31
-    // above at 0xf0, the seventh. Within 40 the codes reach 0x100 up and
-    // 0xf0 down, their middle 0xf8; within 20, 0xf6 alone, its middle
-    // with the upper step 0xfb.
-    let result = searched(
-        || {
-            powered(|[a, _]| match a {
-                0x100 => 140,
-                0x101..=u16::MAX => 171,
-                0xf1..=0xf5 => 130,
-                0xf0 => 131,
-                _ => 100,
-            })
-        },
-        [
-            scan(&[0x10a, 0xf6, 0x105, 0xf6], 0x100..=0x106, 0xf0..=0xf6),
-            flat(0x100),
-        ],
-        [0xf8, 0x100],
-    );
-    assert_eq!(
-        result,
-        (
-            Ok(outcome([0x100, 0x100, 0xf8, 0x100], 4 + 7 + 7 + 102)),
-            PhyRecord::Clean,
+            Ok(outcome([0x100, 0x100, 0x128, 0x100], 9)),
+            {
+                let mut record = PhyRecord::CLEAN;
+                record.missed_vertex(crate::record::MissedVertex {
+                    row: 1,
+                    component: 1,
+                    fits: 1,
+                    code: 0x100,
+                });
+                record
+            },
             0
         )
     );
@@ -506,7 +333,7 @@ fn vendor_tx_dc_pwdet<A: Answers>(
                 counter,
                 hardware,
                 &[(RftxB, First, path), (Bb, Second, gain)],
-            ) || !vendor_search(counter, hardware, row.word, &row.codes, row.found)
+            ) || !measured_search(counter, hardware, row.word, &row.codes, row.found)
             {
                 return;
             }
@@ -565,6 +392,21 @@ fn run(
     (result, record, ran_out.get())
 }
 
+/// The record of three rows over a flat power: each component missed its
+/// vertex, the last the third row's second, keeping `code`.
+fn six_missed(code: u16) -> PhyRecord {
+    let mut record = PhyRecord::CLEAN;
+    for _ in 0..6 {
+        record.missed_vertex(crate::record::MissedVertex {
+            row: 2,
+            component: 1,
+            fits: 1,
+            code,
+        });
+    }
+    record
+}
+
 /// A row over a flat power from `word`: each component flat about its own
 /// code, which it keeps.
 fn flat_row(word: [u16; 4]) -> Row {
@@ -595,12 +437,12 @@ fn the_rows_are_searched_in_their_path() {
             mode,
             [flat_row(INITIAL), flat_row(INITIAL), flat_row(INITIAL)],
         );
-        assert_eq!(record, PhyRecord::Clean, "{mode:?} {first:#x}");
+        assert_eq!(record, six_missed(0x100), "{mode:?} {first:#x}");
         assert_eq!(
             result,
             Ok(PhyTxDcPwdetOutcome {
                 dco: [INITIAL; 3],
-                total_measurements: 612,
+                total_measurements: 18,
             }),
             "{mode:?} {first:#x}"
         );
@@ -621,12 +463,12 @@ fn each_row_is_searched_from_its_own_word() {
         PhyTxDcPwdetMode::Wifi,
         words.map(flat_row),
     );
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, six_missed(0x107));
     assert_eq!(
         result,
         Ok(PhyTxDcPwdetOutcome {
             dco: words,
-            total_measurements: 612,
+            total_measurements: 18,
         })
     );
 }
@@ -737,7 +579,7 @@ fn the_search_is_one_span_from_its_first_access_to_its_last() {
     ] {
         let mut log = JournalLog::new(devices);
         let memories = RadioMemories::new(&mut log, 0);
-        let mut record = PhyRecord::Clean;
+        let mut record = PhyRecord::CLEAN;
         let log = &log;
         let counter = Spanned {
             log,

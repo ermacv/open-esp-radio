@@ -71,7 +71,7 @@ mod power_control_point {
                     assert!(vendor_point(counter, hardware, 0x80, tones, true));
                 },
             );
-            assert_eq!(record, PhyRecord::Clean);
+            assert_eq!(record, PhyRecord::CLEAN);
             result
         }
     }
@@ -241,7 +241,7 @@ mod tx_power {
         attenuations: [u8; 3],
     ) {
         let graph = |counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>| {
-            let mut record = PhyRecord::Clean;
+            let mut record = PhyRecord::CLEAN;
             let selector = match mode {
                 PhyTxPowerMode::Wifi => 0x80,
                 PhyTxPowerMode::Bluetooth => {
@@ -367,7 +367,7 @@ mod tx_power {
             || models(PhyTxPowerMode::Wifi, Conversion::After(0), IDLE),
             PhyTxPowerMode::Wifi,
         );
-        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(record, PhyRecord::CLEAN);
         // The points: -12 at 40; -12 at 40, +2 on the second; -10 at 42.
         // The first lies below 0..=16: every point shifts by its
         // distance from 12, -24.
@@ -390,7 +390,7 @@ mod tx_power {
     #[test]
     fn bluetooth_s_graph_writes_channel_six_s_capacitance_then_its_points() {
         let (result, record) = run(|| models(BLUETOOTH, Conversion::After(0), IDLE), BLUETOOTH);
-        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(record, PhyRecord::CLEAN);
         // The points: 32 at 40; 32 at 40, +2; 34 at 42. The first lies
         // above 0..=22: every point shifts by its distance from 10, 22.
         assert_eq!(
@@ -423,7 +423,7 @@ mod tx_power {
         };
         assert_eq!(
             capacitance(&|| devices(Conversion::After(0), IDLE)),
-            (Ok(()), PhyRecord::Clean)
+            (Ok(()), PhyRecord::CLEAN)
         );
         let (result, record) = capacitance(&|| {
             let mut models = devices(Conversion::After(0), IDLE);

@@ -625,7 +625,7 @@ fn the_whole_graph_is_the_vendor_s() {
             },
         );
         let outcome = result.expect("the procedure ends");
-        assert_eq!(record, PhyRecord::Clean, "{receiver:?}");
+        assert_eq!(record, PhyRecord::CLEAN, "{receiver:?}");
         assert_eq!(left, UNSET, "{receiver:?}");
         let _ = outcome;
     }
@@ -649,7 +649,7 @@ fn the_whole_graph_is_the_vendor_s_with_either_saturation() {
             },
         );
         assert!(result.is_ok(), "{rx_saturation:?}");
-        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(record, PhyRecord::CLEAN);
         assert_eq!(left, UNSET, "{rx_saturation:?}");
     }
 }
@@ -739,7 +739,7 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
             }
             None => {
                 assert!(result.is_ok(), "{fault:?}: {result:?}");
-                assert_eq!(record, PhyRecord::Clean, "{fault:?}");
+                assert_eq!(record, PhyRecord::CLEAN, "{fault:?}");
                 assert_eq!(left, UNSET, "{fault:?}");
             }
         }
@@ -769,7 +769,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         );
         assert_eq!(
             (result, record),
-            (body(fails), PhyRecord::Clean),
+            (body(fails), PhyRecord::CLEAN),
             "fails: {fails}"
         );
 
@@ -787,7 +787,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         );
         assert_eq!(
             (result, record),
-            (body(fails), PhyRecord::Clean),
+            (body(fails), PhyRecord::CLEAN),
             "fails: {fails}"
         );
 
@@ -813,7 +813,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         );
         assert_eq!(
             (result, record),
-            (body(fails), PhyRecord::Clean),
+            (body(fails), PhyRecord::CLEAN),
             "fails: {fails}"
         );
     }
@@ -870,7 +870,7 @@ fn quality(
     PhyRxGainTables,
 ) {
     let (result, left, record, _) = alone(devices);
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
     (result.expect("the procedure ends").dc, left)
 }
 
@@ -976,7 +976,7 @@ fn the_tables_hold_the_codes_each_search_found() {
     let (result, left, record, _) = alone(plant());
     let outcome = result.expect("the procedure ends");
     assert!(outcome.dc.all_converged());
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
     assert_eq!(left.wifi_index_dc, [CANCEL_FIRST; 8]);
     assert_eq!(left.wifi_fine_dc, [CANCEL_SECOND; 5]);
     let shared = left.shared_index_dc[0];

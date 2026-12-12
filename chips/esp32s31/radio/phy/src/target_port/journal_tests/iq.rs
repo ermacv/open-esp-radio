@@ -20,7 +20,7 @@ use crate::{
     RomShortDelay,
     analog::pbus::{PbusPath, PbusPoint, Selector},
     fault::PhyFault,
-    record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
+    record::{PhyRecord, Transaction, WaitSite},
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
@@ -426,7 +426,7 @@ fn vendor_root<A: Answers>(
     search: Search,
     ready: bool,
 ) {
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
         counter,
         hardware,
@@ -486,13 +486,9 @@ fn rooted<A: Answers>(
 
 /// The record of one estimate that never read ready, at `site`.
 fn never_ready(site: WaitSite) -> PhyRecord {
-    PhyRecord::Exhausted {
-        last: ExhaustedWait {
-            site,
-            transaction: Transaction::EstimatorReady,
-        },
-        count: core::num::NonZeroU16::MIN,
-    }
+    let mut record = PhyRecord::CLEAN;
+    record.exhausted(site, Transaction::EstimatorReady);
+    record
 }
 
 /// `phy_iq_est_enable`, the poll, the read and `phy_iq_est_disable`: the
@@ -521,7 +517,7 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
     for (power, expected) in [(0x0123_4580, 0x0002_468b), (-0x100, -2), (0x7f, 0)] {
         assert_eq!(
             total(estimating(power, Signal::Constant([0; 4])), true),
-            (Ok(expected), PhyRecord::Clean),
+            (Ok(expected), PhyRecord::CLEAN),
             "{power:#x}"
         );
     }
@@ -615,7 +611,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
                 gain,
                 phase,
             }),
-            PhyRecord::Clean,
+            PhyRecord::CLEAN,
         )
     };
     // The field holds the low fifteen bits: `1 << 15` writes zero. The
@@ -798,7 +794,7 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
                     attempts,
                     converged,
                 }),
-                PhyRecord::Clean
+                PhyRecord::CLEAN
             ),
             "{signal:?}"
         );
@@ -889,7 +885,7 @@ fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
                     ..ONE_PASS
                 },
             ),
-            (Ok(found(attenuation, baseband, DCO)), PhyRecord::Clean),
+            (Ok(found(attenuation, baseband, DCO)), PhyRecord::CLEAN),
             "{accumulator:#x}"
         );
     }
@@ -904,7 +900,7 @@ fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
                 ..ONE_PASS
             },
         ),
-        (Ok(found(0x30, 0x20, DCO)), PhyRecord::Clean)
+        (Ok(found(0x30, 0x20, DCO)), PhyRecord::CLEAN)
     );
 }
 
@@ -928,7 +924,7 @@ fn the_gain_search_writes_the_loopback_word_and_reads_no_d_code() {
             },
         );
         assert!(result.is_ok(), "{word:#x}");
-        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(record, PhyRecord::CLEAN);
     }
 }
 
@@ -981,7 +977,7 @@ fn the_gain_search_carries_its_dc_offset_into_its_second_pass() {
         result.map(|outcome| (outcome.attenuation, outcome.rf_attempts)),
         Ok((0, 2))
     );
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
 }
 
 /// `phy_rxiq_cal_init(0, …, 0)`: the frequency 0x985, the TX
@@ -1000,7 +996,7 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
         true,
     );
     assert_eq!(result, Ok(0x037c));
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
 }
 
 /// The RX root's TX capacitance byte carries its two top bits set,

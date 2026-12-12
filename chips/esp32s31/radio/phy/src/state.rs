@@ -308,7 +308,7 @@ impl PhyState {
                 rx_gain_tables: PhyRxGainTables::CLEARED,
             },
             tracked_at: None,
-            record: crate::record::PhyRecord::Clean,
+            record: crate::record::PhyRecord::CLEAN,
         }
     }
 

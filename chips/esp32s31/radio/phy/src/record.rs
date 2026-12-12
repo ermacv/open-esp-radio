@@ -1,5 +1,6 @@
 //! The PHY's one diagnostic record: the last wait of its hardware that ran
-//! out, and how many ran out since the registration began.
+//! out, and how many ran out since the registration began; and the last
+//! TX DC search that found no vertex, and how many did not.
 //!
 //! A procedure that waits for its hardware is lent the record beside the
 //! registers and writes it where its wait runs out, before it returns its
@@ -162,10 +163,10 @@ pub struct ExhaustedWait {
     pub transaction: Transaction,
 }
 
-/// The record: no wait ran out, or the last that did and how many did,
-/// the count saturating.
+/// The waits of the record: none ran out, or the last that did and how
+/// many did, the count saturating.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRecord {
+pub enum Waits {
     /// No wait ran out since the registration began.
     Clean,
     /// At least one did.
@@ -175,31 +176,89 @@ pub enum PhyRecord {
     },
 }
 
+/// A TX DC search through the power detector that found no vertex within
+/// its points ([`crate::tx::dc_parabola`]): its row, its component (0, 1),
+/// the fits it took and the code it kept, its least reading's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MissedVertex {
+    pub row: u8,
+    pub component: u8,
+    pub fits: u8,
+    pub code: u16,
+}
+
+/// The searches of the record: every one found its vertex, or the last
+/// that did not and how many did not, the count saturating.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Vertices {
+    /// Every search since the registration began found its vertex.
+    Found,
+    /// At least one did not.
+    Missed {
+        last: MissedVertex,
+        count: NonZeroU16,
+    },
+}
+
+/// The record: its waits and its searches, two facts apart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PhyRecord {
+    waits: Waits,
+    vertices: Vertices,
+}
+
 impl PhyRecord {
+    /// No wait ran out and every search found its vertex.
+    pub const CLEAN: Self = Self {
+        waits: Waits::Clean,
+        vertices: Vertices::Found,
+    };
+
     /// The waits that ran out, saturating.
     pub const fn count(&self) -> u16 {
-        match self {
-            Self::Clean => 0,
-            Self::Exhausted { count, .. } => count.get(),
+        match self.waits {
+            Waits::Clean => 0,
+            Waits::Exhausted { count, .. } => count.get(),
         }
     }
 
     /// The last wait that ran out, if one did.
     pub const fn last(&self) -> Option<ExhaustedWait> {
-        match self {
-            Self::Clean => None,
-            Self::Exhausted { last, .. } => Some(*last),
+        match self.waits {
+            Waits::Clean => None,
+            Waits::Exhausted { last, .. } => Some(last),
         }
+    }
+
+    /// The waits, as a sum.
+    pub const fn waits(&self) -> Waits {
+        self.waits
+    }
+
+    /// The searches, as a sum.
+    pub const fn vertices(&self) -> Vertices {
+        self.vertices
     }
 
     /// Record that the wait of `transaction` at `site` ran out.
     pub(crate) fn exhausted(&mut self, site: WaitSite, transaction: Transaction) {
         let last = ExhaustedWait { site, transaction };
-        *self = Self::Exhausted {
+        self.waits = Waits::Exhausted {
             last,
-            count: match self {
-                Self::Clean => NonZeroU16::MIN,
-                Self::Exhausted { count, .. } => count.saturating_add(1),
+            count: match self.waits {
+                Waits::Clean => NonZeroU16::MIN,
+                Waits::Exhausted { count, .. } => count.saturating_add(1),
+            },
+        };
+    }
+
+    /// Record that a search found no vertex.
+    pub(crate) fn missed_vertex(&mut self, last: MissedVertex) {
+        self.vertices = Vertices::Missed {
+            last,
+            count: match self.vertices {
+                Vertices::Found => NonZeroU16::MIN,
+                Vertices::Missed { count, .. } => count.saturating_add(1),
             },
         };
     }
@@ -209,13 +268,13 @@ impl PhyRecord {
 mod tests {
     use oer_chips_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 
-    use super::{PhyRecord, Transaction, WaitSite};
+    use super::{MissedVertex, PhyRecord, Transaction, Vertices, WaitSite, Waits};
 
     const COMMAND: ForceTest = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
 
     #[test]
     fn the_record_keeps_the_last_exhausted_wait_and_a_saturating_count() {
-        let mut record = PhyRecord::Clean;
+        let mut record = PhyRecord::CLEAN;
         assert_eq!((record.count(), record.last()), (0, None));
         record.exhausted(WaitSite::WakePbusClear, Transaction::Pbus(COMMAND));
         record.exhausted(WaitSite::RxGain, Transaction::Pbus(COMMAND));
@@ -226,5 +285,35 @@ mod tests {
         }
         assert_eq!(record.count(), u16::MAX);
         assert_eq!(record.last().map(|last| last.site), Some(WaitSite::TxIq));
+    }
+
+    #[test]
+    fn a_missed_vertex_is_kept_apart_from_the_waits() {
+        let mut record = PhyRecord::CLEAN;
+        let first = MissedVertex {
+            row: 1,
+            component: 0,
+            fits: 1,
+            code: 256,
+        };
+        record.missed_vertex(first);
+        assert_eq!((record.waits(), record.count()), (Waits::Clean, 0));
+        record.exhausted(WaitSite::TxIq, Transaction::Pbus(COMMAND));
+        let second = MissedVertex {
+            row: 2,
+            component: 1,
+            fits: 6,
+            code: 316,
+        };
+        record.missed_vertex(second);
+        assert_eq!(record.count(), 1);
+        assert_eq!(
+            record.vertices(),
+            Vertices::Missed {
+                last: second,
+                count: core::num::NonZeroU16::new(2).unwrap(),
+            }
+        );
+        assert_ne!(record, PhyRecord::CLEAN);
     }
 }

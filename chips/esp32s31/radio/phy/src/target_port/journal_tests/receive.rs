@@ -67,7 +67,7 @@ fn on<A: Answers, T>(
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = Ticking(log.time());
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = with_hardware(log, memories, |hardware| {
         // TSENS is held from the cold RF-init's acquisition on, as the
         // leaves run under it.
@@ -284,7 +284,7 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
                     u32::from(outcome.readiness_activity_edges),
                     active.min(not_ready)
                 );
-                assert_eq!(record, PhyRecord::Clean);
+                assert_eq!(record, PhyRecord::CLEAN);
             } else {
                 assert_eq!(result, Err(PhyFault::EstimatorReady));
                 assert_eq!(record.count(), 1);
@@ -442,7 +442,7 @@ mod rx_dc_offset {
             assert!(outcome.converged);
             assert_eq!(outcome.iterations, 1);
             assert_eq!(outcome.configuration, configuration);
-            assert_eq!(record, PhyRecord::Clean);
+            assert_eq!(record, PhyRecord::CLEAN);
         }
     }
 
@@ -476,7 +476,7 @@ mod rx_dc_offset {
                 outcome.configuration,
                 [u32::from(i) | (u32::from(q) << 16), configuration[1]]
             );
-            assert_eq!(record, PhyRecord::Clean);
+            assert_eq!(record, PhyRecord::CLEAN);
         }
     }
 
@@ -548,7 +548,7 @@ mod rx_dc_offset {
                 outcome.configuration,
                 [u32::from(i) | (u32::from(q) << 16), configuration[1]]
             );
-            assert_eq!(record, PhyRecord::Clean);
+            assert_eq!(record, PhyRecord::CLEAN);
         }
     }
 
@@ -675,7 +675,7 @@ mod control_cleared {
                 },
             );
             assert_eq!(result, body(fails), "fails: {fails}");
-            assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+            assert_eq!(record, PhyRecord::CLEAN, "fails: {fails}");
         }
     }
 }
@@ -742,7 +742,7 @@ mod rx_saturation {
                     None => {
                         let measured = result.expect("the check ends");
                         assert_eq!(u32::from(measured.saturated_samples), active.min(100));
-                        assert_eq!(record, PhyRecord::Clean);
+                        assert_eq!(record, PhyRecord::CLEAN);
                     }
                     Some(_) => {
                         assert_eq!(result, Err(PhyFault::Pbus));
@@ -816,7 +816,7 @@ mod signal_power {
                 );
                 if readies {
                     assert_eq!(result, Ok(power(shift, WORDS)), "{shift}");
-                    assert_eq!(record, PhyRecord::Clean);
+                    assert_eq!(record, PhyRecord::CLEAN);
                 } else {
                     assert_eq!(result, Err(PhyFault::EstimatorReady));
                     assert_eq!(
@@ -1230,7 +1230,7 @@ mod crystal_duty {
                     End::Whole,
                 );
                 let outcome = result.expect("the calibration ends");
-                assert_eq!(record, PhyRecord::Clean);
+                assert_eq!(record, PhyRecord::CLEAN);
                 assert_eq!(outcome.initial_duty, initial);
                 assert_eq!(outcome.low_frequency.frequency_code, 0x988);
                 assert_eq!(outcome.low_frequency.best_candidate, first + 5);
@@ -1456,7 +1456,7 @@ mod crystal_duty {
                 },
             );
             assert_eq!(result, body(fails), "fails: {fails}");
-            assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+            assert_eq!(record, PhyRecord::CLEAN, "fails: {fails}");
         }
     }
 }

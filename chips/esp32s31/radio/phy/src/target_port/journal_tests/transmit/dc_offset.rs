@@ -241,7 +241,7 @@ fn wi_fi_s_graph_searches_its_five_gains_between_the_entry_and_the_exit() {
             found: [0, 511],
         },
     );
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
     assert_eq!(result, Ok(TxDc::from_rows([[0, 511, 256, 256]; 5])));
 }
 
@@ -275,7 +275,7 @@ fn the_found_code_averages_the_last_four_iterations_results() {
             found: [4, 509],
         },
     );
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
     // I: 2, 3, 4, 5 after the iterations 8 to 11, (14 + 2) / 4.
     // Q: 510, 509, 508, 507, (2034 + 2) / 4.
     assert_eq!(result, Ok(TxDc::from_rows([[4, 509, 256, 256]; 5])));
@@ -306,7 +306,7 @@ fn bluetooth_s_graph_prepares_its_path_and_searches_three_gains() {
                 found: [511, 0],
             },
         );
-        assert_eq!(record, PhyRecord::Clean, "{first:#x}");
+        assert_eq!(record, PhyRecord::CLEAN, "{first:#x}");
         assert_eq!(
             result,
             Ok(TxDc::from_rows([
