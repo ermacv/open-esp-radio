@@ -36,6 +36,8 @@ fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
+        } else {
+            // Not Rust: the attribute is Rust's.
         }
     }
 }
@@ -62,7 +64,7 @@ fn unnamed(file: &str, text: &str) -> Vec<String> {
             .take_while(|above| above.starts_with("//") || above.starts_with("#["))
             .any(|above| above.contains(MARKER));
         if !named {
-            found.push(format!("{file}:{}", index + 1));
+            found.push(format!("{file}:{}", index.saturating_add(1)));
         }
     }
     found
