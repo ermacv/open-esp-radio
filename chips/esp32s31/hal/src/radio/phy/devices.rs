@@ -109,6 +109,7 @@ enum Route {
     Analog,
     FrontEnd,
     Modem,
+    Pmu,
     Temperature,
 }
 
@@ -120,6 +121,7 @@ fn route(region: Region) -> Option<Route> {
         regions::i2c_ana_mst::REGION => Some(Route::Analog),
         regions::fe::REGION => Some(Route::FrontEnd),
         regions::modem_syscon::REGION => Some(Route::Modem),
+        regions::pmu::REGION => Some(Route::Pmu),
         regions::lp_tsens::REGION => Some(Route::Temperature),
         _ => None,
     }
@@ -152,7 +154,24 @@ impl<A, S: AnalogSpace> PhyDevices<A, S> {
     }
 }
 
+/// The PMU's immediate clock-power ties, `IMM_HP_CK_POWER_0`: every field
+/// a write trigger, so the word holds nothing written and reads zero.
+/// SOURCE: HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212 (a stand run read the
+/// word as zero after a write of bit 28 and after the vendor's clearing
+/// write).
+fn pmu_kept(write: &Write) -> Option<u32> {
+    (write.offset / 4 == oer_chips_esp32s31_pac::pmu::imm_hp_ck_power_0::OFFSET / 4).then_some(0)
+}
+
 impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
+    fn kept(&self, write: &Write) -> u32 {
+        match route(write.region) {
+            Some(Route::Pmu) => pmu_kept(write).unwrap_or_else(|| self.rest.kept(write)),
+            Some(Route::Analog | Route::FrontEnd | Route::Modem | Route::Temperature) => write.word,
+            None => self.rest.kept(write),
+        }
+    }
+
     fn written(&self, write: &Write) {
         match route(write.region) {
             Some(Route::Analog) => self.analog.written(write),
@@ -160,7 +179,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             Some(Route::Modem) => self.modem.written(write),
             // The sensor's output is read-only: it keeps nothing written.
             Some(Route::Temperature) => {}
-            None => self.rest.written(write),
+            Some(Route::Pmu) | None => self.rest.written(write),
         }
     }
 
@@ -170,7 +189,7 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
             Some(Route::FrontEnd) => self.fe.answer(read),
             Some(Route::Modem) => self.modem.answer(read),
             Some(Route::Temperature) => self.temperature.answer(read),
-            None => None,
+            Some(Route::Pmu) | None => None,
         }
         .unwrap_or_else(|| self.rest.answer(read))
     }
@@ -180,7 +199,9 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
 mod tests {
     use core::cell::Cell;
 
-    use oer_chips_esp32s31_pac::{fe::estimator_control, modem_syscon::wifi_bb_cfg};
+    use oer_chips_esp32s31_pac::{
+        fe::estimator_control, modem_syscon::wifi_bb_cfg, pmu::imm_hp_ck_power_0,
+    };
     use oer_tools_test_journal::{Answers, Read, Region, Width, Write};
 
     use super::{PbusScript, PhyDevices, WifiBaseband};
@@ -237,5 +258,24 @@ mod tests {
         assert_eq!(elsewhere.fe.estimator.enables(), (false, false));
         assert_eq!(elsewhere.modem.wifi_baseband(), WifiBaseband::Disabled);
         assert_eq!(elsewhere.rest.0.get(), 1);
+    }
+
+    /// The PMU's tie word keeps nothing written; the PMU's other words and
+    /// the same offset elsewhere keep the word as written.
+    #[test]
+    fn the_pmu_tie_word_keeps_nothing_written() {
+        let routed = devices();
+        assert_eq!(
+            routed.kept(&ones(regions::pmu::REGION, imm_hp_ck_power_0::OFFSET)),
+            0
+        );
+        assert_eq!(
+            routed.kept(&ones(regions::pmu::REGION, imm_hp_ck_power_0::OFFSET + 4)),
+            u32::MAX
+        );
+        assert_eq!(
+            routed.kept(&ones(regions::fe::REGION, imm_hp_ck_power_0::OFFSET)),
+            u32::MAX
+        );
     }
 }

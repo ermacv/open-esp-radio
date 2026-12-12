@@ -188,6 +188,41 @@ impl Answers for Counter {
     }
 }
 
+/// A device whose word at offset 4 holds nothing written: it reads zero.
+struct TriggerAtFour;
+
+impl Answers for TriggerAtFour {
+    fn kept(&self, write: &Write) -> u32 {
+        if write.offset / 4 == 1 { 0 } else { write.word }
+    }
+
+    fn written(&self, _: &Write) {}
+
+    fn answer(&self, read: &Read) -> u32 {
+        read.written()
+    }
+}
+
+#[test]
+fn a_word_keeps_what_its_model_says_it_holds_after_a_write() {
+    let (log, memory) = log(TriggerAtFour, 0x55);
+    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
+    block.write::<4>(0x1000_0000);
+    block.write::<0>(0x1234_5678);
+    let (trigger, plain) = (block.read::<4>(), block.read::<0>());
+    assert_eq!((trigger, plain), (0, 0x1234_5678));
+    assert_eq!(log.word(REGION, 4), Some(0));
+    assert_eq!(log.word(REGION, 0), Some(0x1234_5678));
+    // The record keeps the value written, not the word kept.
+    assert!(log.accesses().contains(&Access {
+        region: REGION,
+        offset: 4,
+        width: Width::Word,
+        direction: Direction::Write,
+        value: 0x1000_0000,
+    }));
+}
+
 #[test]
 fn a_model_is_told_of_each_write_after_the_memory_holds_it() {
     let (log, memory) = log(Counter::default(), 0x55);

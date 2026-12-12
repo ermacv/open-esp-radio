@@ -471,13 +471,13 @@ pub(crate) fn power_off_rf_circuits<P: Placement>(
 
 /// Tie the baseband analog-I2C power high, or release the tie.
 ///
-/// Releasing writes nothing. The header classes `TIE_HIGH_XPD_BB_I2C`
-/// (bit 28 of `IMM_HP_CK_POWER_0`) write-trigger, so no write clears it and
-/// a write of zero starts no action; the vendor's read-modify-write
-/// clearing bit 28 has no counterpart in that access class, and what a
-/// read of the bit returns is not established.
+/// Releasing writes nothing. `TIE_HIGH_XPD_BB_I2C` (bit 28 of
+/// `IMM_HP_CK_POWER_0`) is a write trigger: the header classes it so, and a
+/// stand run read the word as zero after a write of the bit and after the
+/// vendor's clearing write, so the word holds nothing written.
 ///
-/// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
+/// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS,
+/// HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212.
 pub(crate) fn tie_baseband_i2c_power<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
 ) {
