@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 16] = [
+const CASES: [Case; 17] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -82,6 +82,11 @@ const CASES: [Case; 16] = [
     Case {
         name: "scan-points",
         run: scan_points,
+    },
+    // TRIAL (tasks/653): the leakage of the dense scan's candidates.
+    Case {
+        name: "scan-leak",
+        run: scan_leak,
     },
     // TRIAL (tasks/648): the harness's cost: a light pass after the bring-up
     // and 1 000 PBUS force tests, three lives.
@@ -726,6 +731,7 @@ fn scan_points(cx: &mut Cx<'_>) -> Result<(), Failure> {
             service::BringUpTracked {
                 threshold: PassThreshold::Zero,
                 journal,
+                scan: service::ScanMode::Dense,
             },
             BRING_UP,
         )?;
@@ -749,6 +755,72 @@ fn scan_points(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// TRIAL (tasks/653): the candidates of `codes`'s output (`search-replay
+/// codes`, a tab-separated table: pass, row, start, reference, parabola 3,
+/// parabola 5, each code `first,second`), each row's six codes by pass.
+fn leak_codes(text: &str) -> Result<Vec<[[u16; 6]; 3]>, Failure> {
+    let bad = |line: &str| Failure::Fail(format!("candidate codes: unreadable line `{line}`"));
+    let mut passes: Vec<[[u16; 6]; 3]> = Vec::new();
+    for line in text.lines().skip(1).filter(|line| !line.trim().is_empty()) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [pass, row, _start, reference, three, five] = fields[..] else {
+            return Err(bad(line));
+        };
+        let pass: usize = pass.parse().map_err(|_| bad(line))?;
+        let row: usize = row.parse().map_err(|_| bad(line))?;
+        let mut codes = [0_u16; 6];
+        for (at, word) in [reference, three, five].into_iter().enumerate() {
+            let (first, second) = word.split_once(',').ok_or_else(|| bad(line))?;
+            codes[2 * at] = first.parse().map_err(|_| bad(line))?;
+            codes[2 * at + 1] = second.parse().map_err(|_| bad(line))?;
+        }
+        if passes.len() <= pass {
+            passes.resize(pass + 1, [[0; 6]; 3]);
+        }
+        *passes[pass].get_mut(row).ok_or_else(|| bad(line))? = codes;
+    }
+    Ok(passes)
+}
+
+/// TRIAL (tasks/653): for each pass of the dense scan's record, a life
+/// whose forced pass, after the vendor's search, forces that pass's three
+/// candidates of each row (`OER_TRIAL_LEAK_CODES` names `codes`'s output)
+/// and measures each ten times.
+fn scan_leak(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let path = std::env::var("OER_TRIAL_LEAK_CODES")
+        .map_err(|_| Failure::Fail("OER_TRIAL_LEAK_CODES names no file".to_owned()))?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| Failure::Fail(format!("{path}: {error}")))?;
+    let codes = leak_codes(&text)?;
+    let mut passes = Vec::new();
+    let mut journals = Vec::new();
+    for rows in codes {
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Zero,
+                journal: service::Journal::On,
+                scan: service::ScanMode::Leak { rows },
+            },
+            BRING_UP,
+        )?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push((rows, up));
+        if !ok {
+            break;
+        }
+        journals.push(scan_journal(cx)?);
+        cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?;
+    }
+    keep(cx, RECEIVER, "leak-passes", &passes);
+    keep(cx, RECEIVER, "leak-journals", &journals);
+    Ok(())
+}
+
 /// TRIAL (tasks/648): three lives, each a bring-up with one light pass
 /// (the vendor's threshold), 1 000 PBUS force tests, and the take-down.
 fn harness_cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -759,6 +831,7 @@ fn harness_cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
             service::BringUpTracked {
                 threshold: PassThreshold::Vendor,
                 journal: service::Journal::Off,
+                scan: service::ScanMode::Plain,
             },
             BRING_UP,
         )?;
@@ -793,6 +866,7 @@ fn r6_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
             service::BringUpTracked {
                 threshold: PassThreshold::Zero,
                 journal: service::Journal::Off,
+                scan: service::ScanMode::Plain,
             },
             BRING_UP,
         )?;
