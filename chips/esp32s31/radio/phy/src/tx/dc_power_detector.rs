@@ -291,12 +291,39 @@ fn component_result(
 ///
 /// SOURCE: pinned esp-phy-lib `phy_txdc_cal_pwdet_new`, size 948.
 ///
+/// The search is the span [`crate::executor::wait::Span::TxDcPowerDetector`]:
+/// `counter` is told its edges before its first access and after its
+/// last, on every way out.
+///
 /// # Errors
 ///
 /// [`crate::fault::PhyFault::Pbus`]: a force test ran out, the record
 /// keeping its command and `site`; [`crate::fault::PhyFault::SarReady`]: a
 /// conversion's poll never saw ready, the record keeping `site`.
 pub(crate) fn tx_dc_pwdet_search<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    W: crate::tx::sar::Watch,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    request: PhyTxDcPwdetSearchRequest,
+    watch: &mut W,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyTxDcPwdetSearchOutcome, crate::fault::PhyFault> {
+    use crate::executor::wait::{Edge, Span};
+    counter.span(Span::TxDcPowerDetector, Edge::Began);
+    let searched = search_within::<D, K, W>(counter, registers, request, watch, record, site);
+    counter.span(Span::TxDcPowerDetector, Edge::Ended);
+    searched
+}
+
+/// [`tx_dc_pwdet_search`] between its span's edges.
+// INLINE: the span adds no code where its tally marks nothing; one body,
+// as before the span, keeps the image's text unchanged (tasks/657).
+#[inline(always)]
+fn search_within<
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,

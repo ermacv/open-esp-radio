@@ -99,6 +99,34 @@ pub trait WaitTally {
     /// before it is no part of it. Only a tally that places a poll's start
     /// (a journal's) does anything here.
     fn poll_began(&self) {}
+    /// A procedure whose departure from the vendor is of the kind "same
+    /// result" begins or ends ([`Span`]): between its two edges a
+    /// comparison with the vendor's run compares the result, not the
+    /// accesses. Only a tally that marks a journal does anything here.
+    fn span(&self, _span: Span, _edge: Edge) {}
+}
+
+/// A procedure that departs from the vendor's order but not from its
+/// result: the kind "same result" of the departures. Each names the
+/// vendor's function whose place it takes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Span {
+    /// The TX DC search through the power detector,
+    /// `crate::tx::dc_power_detector::tx_dc_pwdet_search`, in the place of
+    /// the vendor's `phy_txdc_cal_pwdet_new`. SOURCE: tasks/657 and the
+    /// stand record of tasks/653 (oer-notes
+    /// `research/653-dense-scan-2026-12-12.md`): the leakage left by the
+    /// vendor's code and by a parabola's is the same within the noise.
+    TxDcPowerDetector,
+}
+
+/// An edge of a [`Span`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Edge {
+    /// Its first access follows.
+    Began,
+    /// Its last access is made; it answers next, with a result or a fault.
+    Ended,
 }
 
 /// A tally that counts nothing.
@@ -146,6 +174,9 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     }
     fn poll_began(&self) {
         (**self).poll_began();
+    }
+    fn span(&self, span: Span, edge: Edge) {
+        (**self).span(span, edge);
     }
 }
 
@@ -200,6 +231,9 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn poll_began(&self) {
         self.tally.poll_began();
+    }
+    fn span(&self, span: Span, edge: Edge) {
+        self.tally.span(span, edge);
     }
 }
 
