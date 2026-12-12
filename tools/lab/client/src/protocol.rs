@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 /// The protocol version; another one is refused at the hello, before any
 /// operation.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -254,6 +254,13 @@ pub enum Operation {
         board: String,
         path: Option<oer_tools_lab_model::rom::ResetPath>,
     },
+    /// Examine `board` by its JTAG without a reset and without a power
+    /// cycle, for a board that stopped answering: each hart's `pc`,
+    /// `mcause`, `mepc` and `mtval`, or why it could not be read, and the
+    /// code of its reset cause. The chip runs on after it. Result:
+    /// `{harts: [{target, registers: {NAME: value or null}} or {target,
+    /// unexamined}], reset_cause: code or null}`.
+    Examine { board: String },
     /// `board`'s console as the operation's stream, opened without a reset,
     /// or with a reset into its application when `reset`, until the client
     /// cancels it. With `reset`, `Reply::Ready` follows the reset's edge,
