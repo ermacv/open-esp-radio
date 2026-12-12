@@ -31,6 +31,7 @@ extern crate std;
 mod app_descriptor;
 pub use app_descriptor::{AppDescriptor, DescriptorError};
 mod runtime;
+pub mod stage_word;
 pub mod startup;
 pub use runtime::*;
 #[cfg(target_arch = "riscv32")]

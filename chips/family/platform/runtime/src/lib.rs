@@ -63,6 +63,8 @@
 //! the chip HAL's fatal-path proof); the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 pub mod adoption;
+#[doc(hidden)]
+pub mod boot_stage;
 #[cfg_attr(
     target_arch = "riscv32",
     expect(unsafe_code, reason = "the critical-section implementation contract")
@@ -407,6 +409,7 @@ macro_rules! entry {
             // after initializing the SRAM sections, with interrupts disabled
             // and the bootstrap's mapping intact; this is its first statement.
             let proof = unsafe { $crate::__StageTwoHandoff::new() };
+            $crate::boot_stage::entered();
             let handoff = $crate::Handoff::<$platform>::from_proof(proof);
             $main(handoff)
         }

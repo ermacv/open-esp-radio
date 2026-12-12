@@ -148,6 +148,7 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
         "--defsym=IMAGE_SEGMENT_HEADER_BYTES=32",
         "--defsym=FLASH_TUNING_REFERENCE_BYTES=32",
         "--defsym=RETAINED_ORIGIN=0x21000000",
+        "--defsym=BOOT_STAGE_WORD=0x210000fc",
     ])
     .arg(format!("--defsym=SECOND_STAGE_LOADER_START={}", SRAM.end()))
     .arg(&entry.1)

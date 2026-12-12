@@ -43,6 +43,9 @@ invalid-hart = "HW_PANIC_SOURCE: chips/esp32s31/facts/chip.toml [interrupts], SO
 "chips/family/platform/bootstrap/src/runtime.rs:crate::runtime::fail:terminal-entry:fail:1" = { owner = "chips/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"] }
 "chips/family/platform/bootstrap/src/runtime.rs:crate::runtime::halt:terminal-entry:halt:1" = { owner = "chips/family/platform/bootstrap", classes = ["configuration-boot", "rust-panic"] }
 
+# chips/family/platform/bootstrap/src/stage_word.rs
+"chips/family/platform/bootstrap/src/stage_word.rs:crate::stage_word:retained-slot:__retained_static:1" = { owner = "chips/family/platform/bootstrap", classes = ["configuration-boot"] }
+
 # chips/family/platform/bootstrap/src/startup.rs
 "chips/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-entry:run:1" = { owner = "chips/family/platform/bootstrap", classes = ["configuration-boot"] }
 
@@ -79,6 +82,9 @@ invalid-hart = "HW_PANIC_SOURCE: chips/esp32s31/facts/chip.toml [interrupts], SO
 "chips/family/platform/runtime/src/lib.rs:crate::entry:terminal-reference:handle:2" = { owner = "chips/family/platform/runtime", classes = ["rust-panic"] }
 "chips/family/platform/runtime/src/lib.rs:crate::entry:terminal-binding:__exception_handler:1" = { owner = "chips/family/platform/runtime", classes = ["cpu-exception"] }
 "chips/family/platform/runtime/src/lib.rs:crate::entry:terminal-binding:__exception_handler:2" = { owner = "chips/family/platform/runtime", classes = ["cpu-exception"] }
+
+# chips/family/platform/runtime/src/boot_stage.rs
+"chips/family/platform/runtime/src/boot_stage.rs:crate::boot_stage:retained-slot:__retained_static:1" = { owner = "chips/family/platform/runtime", classes = ["configuration-boot"] }
 
 # chips/family/platform/runtime/src/retained_fault.rs
 "chips/family/platform/runtime/src/retained_fault.rs:crate::retained_fault:retained-slot:retained_static:1" = { owner = "chips/family/platform/runtime", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart" }

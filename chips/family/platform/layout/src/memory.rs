@@ -123,6 +123,11 @@ pub struct Layout {
     /// Bytes at the end of [`Self::retained`] that ESP-IDF's bootloader and
     /// RTC timer keep.
     pub retained_reserved_tail: u32,
+    /// The boot's stage word ([`crate::boot_stage`]): the last word of
+    /// [`Self::retained`] below its reserved tail, from the chip's facts.
+    /// The bootstrap and the runtime place their one cell of it here, and
+    /// the runtime's other retained records end below it.
+    pub boot_stage_word: u32,
     /// Default task allocations indexed by hart; contained harts have zero bytes.
     pub task_stack_bytes: &'static [u32],
     /// What the first, analysis-only link places for every used interrupt
@@ -190,6 +195,14 @@ impl Layout {
             LayoutFault::BootTaskStack
         } else if self.retained_reserved_tail > self.retained.length {
             LayoutFault::RetainedTail
+        } else if !self.boot_stage_word.is_multiple_of(4)
+            || !self
+                .retained
+                .contains_range(self.boot_stage_word as u64, self.boot_stage_word as u64 + 4)
+            || self.boot_stage_word as u64 + 4
+                > self.retained.end() as u64 - self.retained_reserved_tail as u64
+        {
+            LayoutFault::BootStageWord
         // Per-hart guards belong to chip.toml and are checked by the image
         // linker; this chip-neutral layout only constrains the placeholder.
         } else if self.analysis_irq_stack_bytes < 16
@@ -275,6 +288,9 @@ pub enum LayoutFault {
     BootTaskStack,
     /// The retained memory's reserved tail is longer than the memory.
     RetainedTail,
+    /// The boot's stage word is not an aligned word of the retained memory
+    /// below its reserved tail.
+    BootStageWord,
     /// The analysis placeholder of an interrupt stack is not 16-byte sized.
     AnalysisIrqStack,
     /// A task stack is not a multiple of 16 bytes.
@@ -297,6 +313,9 @@ impl LayoutFault {
             Self::TaskStackCount => "not one task stack a hart",
             Self::BootTaskStack => "the boot hart has no task stack",
             Self::RetainedTail => "the retained memory's reserved tail is too long",
+            Self::BootStageWord => {
+                "the boot's stage word is not an aligned word of the retained memory below its tail"
+            }
             Self::AnalysisIrqStack => "the interrupt-stack placeholder is not 16-byte sized",
             Self::TaskStackAlignment => "a task stack is not a multiple of 16 bytes",
         }

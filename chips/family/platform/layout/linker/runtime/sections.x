@@ -43,6 +43,13 @@ SECTIONS
     _rtc_fast_persistent_end = ABSOLUTE(.);
   } > RTC_FAST
 
+  /* The boot's stage word, at the chip's fixed address: the bootstrap
+     writes it stage by stage, the runtime after it has entered. */
+  .rtc_fast.boot_stage BOOT_STAGE_WORD (NOLOAD) :
+  {
+    KEEP(*(.rtc_fast.boot_stage));
+  } > RTC_FAST
+
   .runtime.header ORIGIN(PSRAM_RUNTIME) : ALIGN(4)
   {
     __runtime_image_start = ABSOLUTE(.);
@@ -284,9 +291,12 @@ ASSERT(SIZEOF(.rtc_fast.bss) == 0,
 /* ESP-IDF keeps the tail of the retained memory as lp_reserved_seg
  * (RESERVE_RTC_MEM); the chip layout states its size for the bootloader
  * this platform boots through. Runtime RTC-fast data grows up from ORIGIN
- * and must stay below it. */
-ASSERT(_rtc_fast_persistent_end <= ORIGIN(RTC_FAST) + LENGTH(RTC_FAST) - RETAINED_RESERVED_TAIL,
-       "runtime RTC-fast data reaches ESP-IDF's reserved LP RAM tail");
+ * and must stay below the boot's stage word, which lies just below it. */
+ASSERT(_rtc_fast_persistent_end <= BOOT_STAGE_WORD,
+       "runtime RTC-fast data reaches the boot's stage word");
+ASSERT(BOOT_STAGE_WORD + 4 <= ORIGIN(RTC_FAST) + LENGTH(RTC_FAST) - RETAINED_RESERVED_TAIL,
+       "the boot's stage word reaches ESP-IDF's reserved LP RAM tail");
+ASSERT(SIZEOF(.rtc_fast.boot_stage) <= 4, "the boot's stage word is one word");
 ASSERT(__runtime_psram_noinit_end <= ORIGIN(PSRAM_RUNTIME) + LENGTH(PSRAM_RUNTIME),
        "runtime explicit no-init storage does not fit");
 ASSERT(__runtime_data_bss_end <= ORIGIN(PSRAM_RUNTIME) + LENGTH(PSRAM_RUNTIME),

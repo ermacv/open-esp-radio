@@ -25,7 +25,7 @@ facts at build time; the host checks read the same facts.
 | PSRAM | Ordinary runtime code, data and the per-hart task stacks: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
 | Flash XIP | Explicit bootstrap metadata, stage-two payload and tuning-reference data: [bootstrap sections](../chips/family/platform/layout/linker/bootstrap/sections.x). |
 | ROM | Chip routines available to the images: [S31 ROM facts](../chips/esp32s31/facts/rom-rev0.toml) generate its ROM script in the layout build directory. |
-| RTC retained | Reset-retained records in `.rtc_fast.persistent`, below the reserved tail: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
+| RTC retained | Reset-retained records in `.rtc_fast.persistent`, below the boot's stage word; the stage word (`.rtc_fast.boot_stage`, [`boot_stage`](../chips/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
 
 ## Code placement
 

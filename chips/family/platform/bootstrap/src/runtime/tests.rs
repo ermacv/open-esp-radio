@@ -13,6 +13,7 @@ const LAYOUT: Layout = Layout {
     image_segment_header_bytes: 16,
     retained: Region::new(0x2000, 16).expect("fixture region"),
     retained_reserved_tail: 0,
+    boot_stage_word: 0x200c,
     task_stack_bytes: &[16],
     analysis_irq_stack_bytes: 16,
     harts: 1,

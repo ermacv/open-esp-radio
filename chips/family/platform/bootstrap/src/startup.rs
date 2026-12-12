@@ -122,8 +122,9 @@ where
     <B::Flash as flash::FlashTimingRegisters>::Timing: 'static,
 {
     use crate::{fail, print};
+    use oer_chips_family_platform_layout::boot_stage::BootStage;
     let root = B::claim();
-    crate::start::<B::Port>();
+    let previous = crate::start::<B::Port>();
     let root =
         root.unwrap_or_else(|| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=root-taken\r\n"));
     let Owners {
@@ -145,6 +146,7 @@ where
         print::<B::Port>(reason);
         fail::<B::Port>("\r\n")
     });
+    crate::started::<B::Port>(previous);
     let monotonic = B::start_timer(timer).unwrap_or_else(|_| {
         print::<B::Port>("OER_BOOT bootstrap=FAIL reason=");
         print::<B::Port>("monotonic");
@@ -161,7 +163,7 @@ where
     let watchdogs = B::take_watchdogs(watchdogs);
     B::brownout(&mut brownout, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
-    print::<B::Port>("OER_BOOT bootstrap=BROWNOUT\r\n");
+    crate::reached::<B::Port>(BootStage::Brownout);
     let _rates = checked::<B, _>(clock::bring_up(
         &mut clock,
         &mut active,
@@ -169,7 +171,7 @@ where
         B::CLOCK_WAITS,
         &deadline,
     ));
-    print::<B::Port>("OER_BOOT bootstrap=INIT\r\n");
+    crate::reached::<B::Port>(BootStage::Init);
     let mapped = psram::bring_up(
         psram::PsramOwners {
             clock: &mut clock,
@@ -193,7 +195,7 @@ where
         memory,
         |progress| match progress {
             crate::StageProgress::Psram => {
-                print::<B::Port>("OER_BOOT bootstrap=PSRAM\r\n");
+                crate::reached::<B::Port>(BootStage::Psram);
                 let source_address = resources.payload.as_ptr() as usize;
                 let source_end = source_address
                     .checked_add(resources.payload.len())
@@ -207,11 +209,9 @@ where
                     fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=source-not-xip\r\n");
                 }
             }
-            crate::StageProgress::SourceCrc => {
-                print::<B::Port>("OER_BOOT bootstrap=SOURCE_CRC\r\n")
-            }
+            crate::StageProgress::SourceCrc => crate::reached::<B::Port>(BootStage::SourceCrc),
             crate::StageProgress::DestinationCrc => {
-                print::<B::Port>("OER_BOOT bootstrap=DESTINATION_CRC\r\n")
+                crate::reached::<B::Port>(BootStage::DestinationCrc)
             }
         },
     )
@@ -243,7 +243,7 @@ where
         B::TUNING_WAITS,
         &deadline,
     ));
-    print::<B::Port>("OER_BOOT bootstrap=FLASH_TUNED\r\n");
+    crate::reached::<B::Port>(BootStage::FlashTuned);
     let published = checked::<B, _>(cache::publish_code(
         &mut cache,
         B::CACHE,

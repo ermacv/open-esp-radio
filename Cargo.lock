@@ -1569,6 +1569,7 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-chips-family-platform-port",
  "oer-portable-clock",
+ "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
