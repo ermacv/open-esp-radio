@@ -2,7 +2,8 @@
 //! boards and their service, owners, preemption, the stand file against the
 //! host, the host fixtures and the pinned builds of their daemons. HIL test
 //! commands are `cargo hil`, which builds on the stand's libraries; this
-//! binary links none of HIL.
+//! library links none of HIL, and none of the LAB service: it asks the
+//! service through its protocol. The entry `oer-tools-lab-stand` runs it.
 #![expect(
     clippy::use_debug,
     reason = "host tool: the rule covers the code an image reaches"
@@ -13,10 +14,6 @@
 )]
 #![expect(
     clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::string_slice,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -61,6 +58,7 @@ mod init;
 mod install;
 mod local_fixtures;
 mod router;
+mod run_dir;
 mod service;
 mod stand_file;
 
@@ -115,6 +113,10 @@ enum StandCommand {
     Discovery(discover::StandCli),
     Init(init::InitCli),
     Install,
+    /// Make the LAB service this tree's run: a service of another run or
+    /// protocol that holds nothing ends, and this tree's is published and
+    /// started. `cargo hil` and `cargo fw` run it before they connect.
+    Follow,
     Fixtures,
     #[command(subcommand)]
     Fixture(FixtureCli),
@@ -189,6 +191,10 @@ fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
             discover::stand(parent, &ctx, || options.owner(parent, &ctx), cli)
         }
         Some(StandCommand::Init(cli)) => init::init(&ctx.root, cli),
+        Some(StandCommand::Follow) => {
+            drop(service::client()?);
+            Ok(ExitCode::SUCCESS)
+        }
         Some(StandCommand::Install) => {
             install::run(parent, &ctx)?;
             Ok(ExitCode::SUCCESS)
@@ -256,11 +262,9 @@ fn usage_status(error: &clap::Error, args: &[std::ffi::OsString]) -> u8 {
     }
 }
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
-    oer_tools_os_process::route(stand)
-}
-
-fn stand(parent: oer_tools_os_process::Parent) -> ExitCode {
+/// `cargo stand`'s client commands, from the process's arguments: what
+/// the entry (`oer-tools-lab-stand`) runs for every command but `serve`.
+pub fn stand(parent: oer_tools_os_process::Parent) -> ExitCode {
     match run(parent) {
         Ok(status) => status,
         Err(error) => {

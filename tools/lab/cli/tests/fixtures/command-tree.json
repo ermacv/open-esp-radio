@@ -16,6 +16,7 @@
       "doctor",
       "init",
       "install",
+      "follow",
       "fixtures",
       "fixture",
       "stand-file"
@@ -314,6 +315,15 @@
     "path": [
       "stand",
       "install"
+    ],
+    "subcommands": [],
+    "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "follow"
     ],
     "subcommands": [],
     "flags": [],

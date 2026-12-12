@@ -352,9 +352,9 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
                     },
                 );
             }
-            Command::Monitor { board, start } => command::monitor(&board, start)?,
-            Command::Boards => command::list_boards()?,
-            Command::PowerCycle { board } => return command::power_cycle(&board),
+            Command::Monitor { board, start } => command::monitor(parent, &board, start)?,
+            Command::Boards => command::list_boards(parent)?,
+            Command::PowerCycle { board } => return command::power_cycle(parent, &board),
             Command::Idf {
                 command: IdfCommand::List,
             } => idf::list(&root)?,

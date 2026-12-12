@@ -6,8 +6,18 @@
 //! operation's stream (its output from the service, its input from the
 //! client) after the operation's big-endian `u64` identity. A frame longer
 //! than [`MAX_FRAME`] ends the connection. The first request is
-//! [`Request::Hello`]: a client of another [`PROTOCOL`] gets
-//! [`Reply::Refused`] with the reason, and the connection ends.
+//! [`Request::Hello`], with the client's protocol and, from `cargo stand`,
+//! the run of the service its tree publishes. The hello and its three
+//! answers keep their bytes across every protocol version (the test
+//! `the_hello_and_its_answers_keep_their_bytes`), so that a client and a
+//! service of different versions still understand each other's first
+//! exchange:
+//! - [`Reply::Welcome`]: the client is served, by this run;
+//! - [`Reply::Retiring`]: the client asked for another run or protocol and
+//!   the service held no lease and no queue: it ends now, and the client
+//!   publishes its own run and connects again;
+//! - [`Reply::Busy`]: the client's protocol differs and the service holds a
+//!   lease or a queue: the client waits for `holder`.
 //!
 //! An operation's input flows by credit: a client sends at most
 //! [`INPUT_WINDOW`] input frames ahead of the operation, and
@@ -23,8 +33,8 @@ use oer_tools_lab_records::router::RouterOperation;
 use serde::{Deserialize, Serialize};
 
 /// The protocol version; another one is refused at the hello, before any
-/// operation.
-pub const PROTOCOL: u32 = 7;
+/// operation. A change of the service's state schema changes it too.
+pub const PROTOCOL: u32 = 8;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -140,8 +150,14 @@ pub struct LeaseRequest {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "request", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
-    /// The first request: the client's protocol and a description of it.
-    Hello { protocol: u32, client: String },
+    /// The first request: the client's protocol, a description of it, and
+    /// the run of the service its tree publishes (`cargo stand`'s; none
+    /// from a client that cannot publish one). Its bytes never change.
+    Hello {
+        protocol: u32,
+        client: String,
+        run: Option<String>,
+    },
     /// Queue for a lease; [`Reply::Granted`] follows.
     Acquire { lease: LeaseRequest },
     /// Join the lease `token` belongs to, for `claims` the token allows: a
@@ -179,10 +195,6 @@ pub enum Request {
     MergeOwner { old: String, new: String },
     /// Drop `name`'s balance.
     ForgetOwner { name: String },
-    /// Grant nothing more and answer once no lease is held and no driver
-    /// runs a recovery, one past its deadline included: the service may
-    /// then be replaced.
-    Drain,
     /// Journal a flash of board `mac` that a command under a lease made.
     RecordFlash {
         owner: String,
@@ -303,8 +315,22 @@ pub enum Operation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "reply", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Reply {
+    /// The client is served by run `run`; `holder` names whose lease or
+    /// queue kept a service of another run from ending.
     Welcome {
         protocol: u32,
+        run: String,
+        holder: Option<String>,
+    },
+    /// The service ends: it held no lease and no queue, and the client asked
+    /// for another run or protocol. Its bytes never change.
+    Retiring,
+    /// The client's protocol differs and the service of `run` holds a lease
+    /// or a queue: the client waits for `holder`. Its bytes never change.
+    Busy {
+        protocol: u32,
+        run: String,
+        holder: String,
     },
     /// The request is refused; after a refused `Hello` the connection ends.
     Refused {

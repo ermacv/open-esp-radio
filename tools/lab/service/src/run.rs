@@ -71,11 +71,13 @@ fn time_or_cause(
     read.map_err(|error| format!("lab-service: {error}"))
 }
 
-/// Serve the stand until the process ends. `root` is the repository the
-/// service was built from: its chip profiles describe the boards. Call it
-/// first in `main`, before any thread starts: it takes the socket systemd
-/// handed over.
-pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> {
+/// Serve the stand until the process ends, as run `run`. `root` holds the
+/// files the service reads (`oer_tools_chip_profile::service_inputs`): its
+/// chip profiles describe the boards. Call it first in `main`, before any
+/// thread starts: it takes the socket systemd handed over. It ends with
+/// the process: on a stop, or when a client of another run or protocol
+/// found it holding nothing ([`Service::retired`]), for that run to start.
+pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf, run: String) -> Result<()> {
     let handed = activated()?;
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let arbiter = Arbiter::open(Arc::new(oer_tools_os_durable::Host))?;
@@ -119,6 +121,7 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> 
     // Records name the wall time; a recovery's deadline is a span of the
     // host's monotonic time.
     let service = Service::open(
+        run.clone(),
         arbiter,
         resources,
         drivers,
@@ -126,14 +129,24 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> 
         Arc::new(oer_tools_os_clock::HostClock::new()),
         crate::service::AfterConfirmation::Returns,
     )?;
-    eprintln!("lab-service: serving {}", socket.display());
+    eprintln!("lab-service: run {run} serving {}", socket.display());
     // A stop (SIGTERM from systemd) ends the service at once: its state is
-    // persisted with every change, and the unit stops what it started.
-    std::thread::spawn(|| {
-        while !oer_tools_os_process::cancellation_requested() {
+    // persisted with every change, and the unit stops what it started. A
+    // retired service ends the same way, holding nothing, and the socket
+    // starts the run its client published.
+    let watched = service.clone();
+    std::thread::spawn(move || {
+        loop {
+            if oer_tools_os_process::cancellation_requested() {
+                eprintln!("lab-service: stopping");
+                break;
+            }
+            if watched.retired() {
+                eprintln!("lab-service: run {run} retiring for a client of another run");
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        eprintln!("lab-service: stopping");
         std::process::exit(0);
     });
     service.serve(listener)?;

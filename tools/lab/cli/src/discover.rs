@@ -75,9 +75,10 @@ pub(crate) fn stand(
         StandCli::Doctor => {
             let mut failed = false;
             for check in doctor::doctor(parent, &ctx.root, &path) {
-                match &check.failure {
-                    None => println!("PASS {}", check.name),
-                    Some(failure) => {
+                match &check.outcome {
+                    doctor::Outcome::Pass => println!("PASS {}", check.name),
+                    doctor::Outcome::Note(note) => println!("NOTE {}: {note}", check.name),
+                    doctor::Outcome::Fail(failure) => {
                         failed = true;
                         println!("FAIL {}: {failure}", check.name);
                     }

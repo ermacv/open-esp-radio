@@ -5,7 +5,10 @@
 //! its protocol and client (`oer-tools-lab-client`), never against the service,
 //! the board drivers or the router's SSH, directly or through another crate.
 //! The records they exchange (`oer-tools-lab-records`) lie below every one
-//! of their writers and readers.
+//! of their writers and readers. One package, named here, holds both the
+//! service and the client commands: `cargo stand`'s executable
+//! (`oer-tools-lab-stand`), whose `serve` runs the service from the tree
+//! the client is run from. No other package reaches the service.
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The service's implementation and the drivers only it runs.
@@ -14,6 +17,10 @@ const IMPLEMENTATION: [&str; 3] = [
     "oer-tools-lab-board",
     "oer-tools-lab-router",
 ];
+/// The one package that reaches both the service and a client: `cargo
+/// stand`'s executable.
+const ENTRY: &str = "oer-tools-lab-stand";
+
 /// The service's clients.
 const CLIENTS: [&str; 5] = [
     "oer-tools-lab-client",
@@ -96,6 +103,26 @@ fn clients_reach_the_hardware_only_through_the_lab_service() {
         );
     }
     assert!(closure(&lock, "oer-tools-lab-service").contains("oer-tools-lab-board"));
+}
+
+#[test]
+fn only_the_named_entry_holds_the_service_beside_a_client() {
+    let lock = lock();
+    let entry = closure(&lock, ENTRY);
+    assert!(entry.contains("oer-tools-lab-service") && entry.contains("oer-tools-lab-cli"));
+    let reaching = lock
+        .keys()
+        .filter(|package| {
+            !IMPLEMENTATION.contains(&package.as_str())
+                && closure(&lock, package).contains("oer-tools-lab-service")
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reaching,
+        [ENTRY],
+        "only {ENTRY} may build against oer-tools-lab-service"
+    );
 }
 
 #[test]

@@ -73,11 +73,17 @@ Daemons of a run from before this setup (root `hostapd`, `dnsmasq` or
 `wpa_supplicant`, with pid files in `/run`) are not reached by the
 operator's `stop`: reboot once before the first run.
 
-`cargo stand doctor` checks each of them and names the command that is
-missing. NetworkManager leaves `wlan0` to the helper through the stand's
-permanent `keyfile.unmanaged-devices`
-(`tools/lab/router/stand/networkmanager/oer-unmanaged.conf`), which the
-doctor checks too.
+`cargo stand doctor` checks each of them by the right it gives, not by
+the file: `/dev/rfkill` and every attached board's USB node open to the
+user for reading and writing (access(2); another rule may grant them), the
+launcher's capabilities, the journal group and the linger. A stand file that
+declares the host's station (`[local_station]`) needs the helper, and a
+missing part fails naming its command; any other stand gets a note that
+scenarios with the host's own adapter are not available. NetworkManager
+leaves `wlan0` to the helper through the stand's permanent
+`keyfile.unmanaged-devices`
+(`tools/lab/router/stand/networkmanager/oer-unmanaged.conf`); the doctor
+checks its effect, `wlan0` unmanaged.
 
 The probe's packet socket needs `CAP_NET_RAW`; it runs through the same
 launcher:

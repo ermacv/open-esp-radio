@@ -343,6 +343,9 @@ struct Shared {
     history_path: PathBuf,
     /// The directory of the stand's records, and its stand file.
     arbiter: oer_tools_lab_arbiter::Arbiter,
+    /// The run of the service this process is (`cargo stand`'s run
+    /// directory), which a client's hello asks for.
+    run: String,
     /// The time a recovery's wait for its confirmation is bounded by: a
     /// monotonic span, which a change of the wall clock neither cuts nor
     /// stretches, and which a test moves itself.
@@ -397,12 +400,80 @@ struct Inner {
 /// Whether the service grants.
 enum Mode {
     Serving,
-    /// No more grants: the service is being replaced. The connections
-    /// that asked for the drain hear it once no lease is held and no
-    /// driver works.
-    Draining {
-        answer: Vec<u64>,
+    /// No more grants and no more clients: a client of another run or
+    /// protocol found the service holding nothing, and it ends once its
+    /// answer is written (`flushed`), for the client's own run to start.
+    Retiring {
+        flushed: bool,
     },
+}
+
+/// What a hello came to.
+enum Greeted {
+    Served,
+    /// Refused, or told to wait: the connection ends.
+    Ended,
+    /// The service retires: its reader writes the answer.
+    Retiring,
+}
+
+/// What the service answers a client's hello.
+#[derive(Debug, Eq, PartialEq)]
+enum Answer {
+    /// Served by this run; `holder` kept a service of another run from
+    /// ending.
+    Welcome {
+        holder: Option<String>,
+    },
+    /// End, for the client's own run.
+    Retire,
+    /// Wait for `holder`: the protocols differ.
+    Busy {
+        holder: String,
+    },
+    Refuse(String),
+}
+
+/// The answer to a hello of `protocol` asking for `run` (any run of the
+/// protocol when `None`), from the service of run `own` that holds what
+/// `holding` names, or nothing. A service ends only holding nothing, and
+/// only for a client that brings a run of its own to start.
+fn answer(protocol: u32, run: Option<&str>, own: &str, holding: Option<String>) -> Answer {
+    let same_run = run.is_none_or(|run| run == own);
+    match (protocol == PROTOCOL, same_run, run.is_some(), holding) {
+        (true, true, _, _) => Answer::Welcome { holder: None },
+        (true, false, _, None) | (false, _, true, None) => Answer::Retire,
+        (true, false, _, Some(holder)) => Answer::Welcome {
+            holder: Some(holder),
+        },
+        (false, _, _, Some(holder)) => Answer::Busy { holder },
+        (false, _, false, None) => Answer::Refuse(format!(
+            "this client speaks protocol {protocol}, the service {PROTOCOL}: run `cargo stand \
+             follow` from the client's tree"
+        )),
+    }
+}
+
+/// What the service holds that keeps it from ending: a lease's owner, a
+/// maintenance or queued request, a recovery (also one past its deadline,
+/// which still uses what the next run would); none when idle.
+fn holding(inner: &Inner) -> Option<String> {
+    if let Some(lease) = inner.leases.values().next() {
+        return Some(lease.owner.clone());
+    }
+    if let Some((owner, _)) = inner.maintenance.values().next() {
+        return Some(owner.clone());
+    }
+    if !inner.tickets.is_empty() {
+        return Some(format!("{} queued request(s)", inner.tickets.len()));
+    }
+    if let Some(resource) = inner.recovering.iter().next() {
+        return Some(format!("the recovery of {resource}"));
+    }
+    match inner.mode {
+        Mode::Serving => None,
+        Mode::Retiring { .. } => Some("its own end".to_owned()),
+    }
 }
 
 struct Lease {
@@ -450,6 +521,7 @@ impl Service {
     /// `after_confirmation` is what each recovery's worker does once it
     /// published its confirmation.
     pub fn open(
+        run: String,
         arbiter: oer_tools_lab_arbiter::Arbiter,
         stand: Vec<String>,
         drivers: Arc<dyn Drivers>,
@@ -486,6 +558,7 @@ impl Service {
                 state_path,
                 history_path,
                 arbiter,
+                run,
                 wait_clock,
                 after_confirmation,
             }),
@@ -546,6 +619,15 @@ impl Service {
         Ok(())
     }
 
+    /// Whether the service ended for another run: its last answer is
+    /// written, and its process ends.
+    pub fn retired(&self) -> bool {
+        matches!(
+            lock(&self.shared.inner).mode,
+            Mode::Retiring { flushed: true }
+        )
+    }
+
     /// The service's state.
     pub fn status(&self) -> Status {
         status(&lock(&self.shared.inner))
@@ -592,26 +674,31 @@ impl Service {
                         }
                     };
                     if !greeted {
-                        match request {
-                            Request::Hello { protocol, .. } if protocol == PROTOCOL => {
+                        let Request::Hello { protocol, run, .. } = request else {
+                            outbox.push(&Reply::Refused {
+                                reason: "the first request must be hello".to_owned(),
+                            });
+                            break;
+                        };
+                        match self.greet(protocol, run.as_deref(), outbox) {
+                            Greeted::Served => {
                                 greeted = true;
-                                outbox.push(&Reply::Welcome { protocol: PROTOCOL });
                                 continue;
                             }
-                            Request::Hello { protocol, .. } => {
-                                outbox.push(&Reply::Refused {
-                                    reason: format!(
-                                        "this client speaks protocol {protocol}, the installed \
-                                         service {PROTOCOL}: update the client or reinstall the \
-                                         service (`cargo stand install`)"
-                                    ),
-                                });
+                            Greeted::Ended => break,
+                            Greeted::Retiring => {
+                                // The answer goes out before the service is
+                                // retired, and the connection ends after:
+                                // its client sees the end only once the
+                                // service's process may end.
+                                if let Ok(frame) = Frame::message(&Reply::Retiring) {
+                                    let _ = frame.write(&mut stream);
+                                }
+                                lock(&self.shared.inner).mode = Mode::Retiring { flushed: true };
+                                self.shared.changed.notify_all();
+                                break;
                             }
-                            _ => outbox.push(&Reply::Refused {
-                                reason: "the first request must be hello".to_owned(),
-                            }),
                         }
-                        break;
                     }
                     self.handle(id, request, outbox);
                 }
@@ -619,6 +706,46 @@ impl Service {
         }
         self.disconnected(id);
         outbox.close();
+    }
+
+    /// Answer a hello of `protocol` asking for `run` on `outbox`, but the
+    /// answer of a service that retires, which its reader writes itself.
+    fn greet(&self, protocol: u32, run: Option<&str>, outbox: &Outbox) -> Greeted {
+        let own = self.shared.run.clone();
+        let mut inner = lock(&self.shared.inner);
+        if let Mode::Retiring { .. } = inner.mode {
+            // Already ending: every later client hears so, and connects
+            // again once the socket started the next run.
+            outbox.push(&Reply::Retiring);
+            return Greeted::Ended;
+        }
+        match answer(protocol, run, &own, holding(&inner)) {
+            Answer::Welcome { holder } => {
+                outbox.push(&Reply::Welcome {
+                    protocol: PROTOCOL,
+                    run: own,
+                    holder,
+                });
+                Greeted::Served
+            }
+            Answer::Busy { holder } => {
+                outbox.push(&Reply::Busy {
+                    protocol: PROTOCOL,
+                    run: own,
+                    holder,
+                });
+                Greeted::Ended
+            }
+            Answer::Refuse(reason) => {
+                outbox.push(&Reply::Refused { reason });
+                Greeted::Ended
+            }
+            Answer::Retire => {
+                // Nothing is granted from here on.
+                inner.mode = Mode::Retiring { flushed: false };
+                Greeted::Retiring
+            }
+        }
     }
 
     /// Serve one request of connection `connection`.
@@ -675,17 +802,6 @@ impl Service {
                 }
                 Err(reason) => outbox.push(&Reply::Refused { reason }),
             },
-            Request::Drain => {
-                let mut inner = lock(&self.shared.inner);
-                if let Mode::Draining { answer } = &mut inner.mode {
-                    answer.push(connection);
-                } else {
-                    inner.mode = Mode::Draining {
-                        answer: vec![connection],
-                    };
-                }
-                answer_drain(&mut inner);
-            }
             Request::Report => {
                 let inner = lock(&self.shared.inner);
                 // Boards that could not be enumerated are not reported as
@@ -1127,8 +1243,6 @@ impl Service {
             return;
         };
         let Some(ended) = inner.scheduler.end(lease, outcome, (self.shared.clock)()) else {
-            // Its lease is gone all the same: a drain may now be answered.
-            answer_drain(inner);
             return;
         };
         self.persist(inner);
@@ -1336,9 +1450,7 @@ impl Service {
     /// Grant what can be granted and tell the waiting clients.
     fn pump(&self, inner: &mut Inner) {
         let now = (self.shared.clock)();
-        if let Mode::Draining { .. } = inner.mode {
-            answer_drain(inner);
-            self.shared.changed.notify_all();
+        if let Mode::Retiring { .. } = inner.mode {
             return;
         }
         let mut next_token = inner.next_token;
@@ -1544,24 +1656,6 @@ impl Service {
                 eprintln!("lab-service: cannot persist its state: {error}");
                 false
             }
-        }
-    }
-}
-
-/// Answer the drain once no lease is held and no driver works: a recovery,
-/// even one past its deadline, still uses what an update would replace.
-/// Whoever ends the last lease or the last recovery calls it, under the
-/// lock where it ended them.
-fn answer_drain(inner: &mut Inner) {
-    let Mode::Draining { answer } = &mut inner.mode else {
-        return;
-    };
-    if !inner.leases.is_empty() || !inner.recovering.is_empty() {
-        return;
-    }
-    for connection in std::mem::take(answer) {
-        if let Some(outbox) = inner.connections.get(&connection) {
-            outbox.push(&Reply::Done { changed: true });
         }
     }
 }

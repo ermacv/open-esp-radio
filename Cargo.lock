@@ -2987,7 +2987,6 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
- "oer-tools-repository-toolchain",
  "rustix",
  "serde_json",
 ]
@@ -3089,6 +3088,15 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oer-tools-lab-stand"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-lab-cli",
+ "oer-tools-lab-service",
+ "oer-tools-os-process",
 ]
 
 [[package]]

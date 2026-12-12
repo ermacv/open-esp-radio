@@ -304,6 +304,49 @@ pub fn supported(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
     Ok(ids)
 }
 
+/// The parts of every chip directory the LAB service reads: its facts (the
+/// family's layers among them) and its register model.
+const SERVICE_PARTS: [&str; 2] = ["facts", "registers"];
+
+/// The files below `root` the LAB service reads, relative to `root` and
+/// sorted: every file of each `chips/<dir>/facts` and `chips/<dir>/registers`.
+/// The service reads its chip profiles ([`Profile::load`], [`Profile::all`])
+/// and the register models a reset cause names from them, so a copy of
+/// exactly these files serves as its repository: `cargo stand` carries one
+/// in each run of the service it publishes.
+pub fn service_inputs(fs: &dyn FileSystem, root: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for chip in fs.read_dir(&root.join(CHIPS))? {
+        for part in SERVICE_PARTS {
+            walk(
+                fs,
+                root,
+                &Path::new(CHIPS).join(&chip).join(part),
+                &mut files,
+            )?;
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Every file below `relative`, depth first; nothing when it is no
+/// directory.
+fn walk(fs: &dyn FileSystem, root: &Path, relative: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    if fs.kind(&root.join(relative))? != Some(Kind::Directory) {
+        return Ok(());
+    }
+    for name in fs.read_dir(&root.join(relative))? {
+        let child = relative.join(name);
+        match fs.kind(&root.join(&child))? {
+            Some(Kind::Directory) => walk(fs, root, &child, files)?,
+            Some(Kind::File) => files.push(child),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +375,38 @@ mod tests {
     /// The text of `path` in `fs`.
     fn text(fs: &Memory, path: &Path) -> String {
         String::from_utf8(fs.read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_service_s_inputs_hold_every_file_a_profile_reads() {
+        let fs = repository();
+        let root = Path::new(ROOT);
+        fs.put(&root.join("chips/esp32s31/registers/chip.toml"), b"")
+            .unwrap();
+        fs.put(&root.join("chips/esp32s31/pac/src/lib.rs"), b"")
+            .unwrap();
+        let inputs = service_inputs(&fs, root).unwrap();
+        assert!(inputs.contains(&PathBuf::from("chips/esp32s31/registers/chip.toml")));
+        assert!(
+            !inputs
+                .iter()
+                .any(|path| path.starts_with("chips/esp32s31/pac"))
+        );
+        let mut sorted = inputs.clone();
+        sorted.sort();
+        assert_eq!(inputs, sorted);
+        for id in supported(&fs, root).unwrap() {
+            let mut read = oer_tools_os_durable::inputs::Inputs::tracked();
+            Profile::load_with_inputs(&fs, root, &id, &mut read).unwrap();
+            for path in read.into_digests().into_keys() {
+                let relative = path.strip_prefix(root).unwrap().to_owned();
+                assert!(
+                    inputs.contains(&relative),
+                    "{} is read, not carried",
+                    relative.display()
+                );
+            }
+        }
     }
 
     #[test]

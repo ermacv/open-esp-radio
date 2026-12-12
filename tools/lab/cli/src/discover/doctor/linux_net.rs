@@ -1,17 +1,17 @@
 //! The one-time root setup of the `linux-net` helper
-//! (`tools/lab/linux-net/README.md`): the launcher's capabilities, the udev
-//! rules for `/dev/rfkill` and the boards' USB devices, the journal group
-//! and the operator's linger. Each failure names the command that sets it
-//! up.
+//! (`tools/lab/linux-net/README.md`): the launcher's capabilities, the
+//! journal group and the operator's linger. Only scenarios where the host's
+//! own adapter is the station use it: a stand file that declares the host's
+//! station (`[local_station]`) needs it, and each missing part fails naming
+//! the command that sets it up; any other stand notes what is not
+//! available. The rights the helper's udev rules give (`/dev/rfkill`, the
+//! boards' USB nodes) are the doctor's own checks.
 
 use std::path::Path;
 
 use oer_tools_lab_fixture::linux_net::{CAPABILITIES, LAUNCHER};
 
-use super::{Check, Result, check, same_file};
-
-/// Where the repository's rule file is installed.
-const UDEV_RULE: &str = "/etc/udev/rules.d/53-oer-linux-net.rules";
+use super::{Check, Outcome, Result, check};
 /// The groups whose members read the kernel's log in the journal
 /// (journalctl(1), "--dmesg": the system journal is readable by
 /// `systemd-journal`, `adm` and `wheel`).
@@ -19,23 +19,12 @@ const JOURNAL_READERS: [&str; 3] = ["systemd-journal", "adm", "wheel"];
 /// Where logind records a user's linger (loginctl(1), `enable-linger`).
 const LINGER: &str = "/var/lib/systemd/linger";
 
-/// The checks of the helper's setup for the repository at `root`.
-pub(super) fn checks(root: &Path) -> Vec<Check> {
+/// The checks of the helper's setup: failures when the stand declares the
+/// host's station (`required`), notes otherwise.
+pub(super) fn checks(required: bool) -> Vec<Check> {
     let user = operator();
-    vec![
+    [
         check("linux-net launcher", launcher()),
-        check(
-            "linux-net udev rules",
-            same_file(&root.join("tools/lab/linux-net/udev/53-oer-linux-net.rules"), Path::new(UDEV_RULE))
-                .map_err(|error| {
-                    format!(
-                        "{error}; sudo install -m 0644 tools/lab/linux-net/udev/53-oer-linux-net.rules /etc/udev/rules.d/ \
-                         && sudo udevadm control --reload \
-                         && sudo udevadm trigger --subsystem-match=misc --subsystem-match=usb"
-                    )
-                    .into()
-                }),
-        ),
         check(
             "journal group",
             std::fs::read_to_string("/etc/group")
@@ -44,11 +33,29 @@ pub(super) fn checks(root: &Path) -> Vec<Check> {
         ),
         check(
             "linger",
-            user.and_then(|user| {
-                lingers(&user, std::fs::exists(Path::new(LINGER).join(&user)))
-            }),
+            user.and_then(|user| lingers(&user, std::fs::exists(Path::new(LINGER).join(&user)))),
         ),
     ]
+    .into_iter()
+    .map(|found| unless_required(found, required))
+    .collect()
+}
+
+/// A failure of the helper's setup as a note when the stand does not need
+/// the helper.
+fn unless_required(found: Check, required: bool) -> Check {
+    match found.outcome {
+        Outcome::Fail(failure) if !required => Check {
+            name: found.name,
+            outcome: Outcome::Note(format!(
+                "scenarios with the host's own adapter are not available: {failure}"
+            )),
+        },
+        outcome => Check {
+            name: found.name,
+            outcome,
+        },
+    }
 }
 
 /// The launcher holds its three capabilities permitted: the thin line of
@@ -211,6 +218,27 @@ fn lingers(user: &str, exists: std::io::Result<bool>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_helper_s_setup_fails_only_where_the_stand_declares_the_host_s_station() {
+        let missing = || Check {
+            name: "linux-net launcher",
+            outcome: Outcome::Fail("~/x is not installed".to_owned()),
+        };
+        assert_eq!(unless_required(missing(), true).outcome, missing().outcome);
+        assert_eq!(
+            unless_required(missing(), false).outcome,
+            Outcome::Note(
+                "scenarios with the host's own adapter are not available: ~/x is not installed"
+                    .to_owned()
+            )
+        );
+        let present = Check {
+            name: "linger",
+            outcome: Outcome::Pass,
+        };
+        assert_eq!(unless_required(present, false).outcome, Outcome::Pass);
+    }
 
     const LAUNCHER_PATH: &str = "/home/operator/.local/libexec/oer-net-caps";
 

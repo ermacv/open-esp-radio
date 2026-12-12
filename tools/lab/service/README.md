@@ -14,24 +14,49 @@ needs to.
 
 ## Running it
 
-`cargo stand install` builds `oer-tools-lab-service` from
-`origin/clean-architecture` and installs two systemd user units:
+The service is a library; `cargo stand`'s executable
+([`oer-tools-lab-stand`](../stand/README.md)) runs it as `stand serve`. Each tree
+publishes its own run of the service: that executable, beside a copy of the
+tree's files the service reads (`oer_tools_chip_profile::service_inputs`: every
+chip's facts and register model), under
+`$XDG_DATA_HOME/open-esp-radio/stand-tool/runs/<id>`, `<id>` a digest of those
+bytes. `cargo stand install` installs two systemd user units, once:
 
 - `oer-lab.socket` holds the stand model's socket,
   `$XDG_RUNTIME_DIR/open-esp-radio/lab.sock`, and hands it to the service: a
   client that connects while the service restarts waits for it.
-- `oer-lab.service` runs `oer-tools-lab-service --root CLONE` from the time
-  the user logs in.
+- `oer-lab.service` starts `stand-tool/current/stand serve`, the published
+  run, from the time the user logs in; a service that ended for another run
+  stays down until the socket's next connection starts it again.
 
-Started by hand without a socket handed over, the service binds the socket
-itself (`$OER_LAB_SOCKET` moves it). A lock in the stand's directory
-(`service.lock`) keeps a second instance out. A checkout never replaces the
-service: an update builds the new version beside the installed one, asks
-the running service to drain (it grants nothing more and answers once no
-lease is held and no driver works, a recovery past its deadline included),
-and only then switches and restarts the unit. A running
-service of another protocol cannot be asked: the update stops with the
-installation unchanged.
+Every `cargo stand` command greets the service with its tree's run
+(`cargo hil` and `cargo fw` run `cargo stand follow` once first):
+
+- A service of the same run serves it.
+- A service of another run or protocol that holds no lease, no queue and no
+  recovery (one past its deadline included) answers that it ends, writes
+  that answer and ends. The client publishes its run (`current` then names
+  it, and every other run is removed), and the socket starts it.
+- A service of another run that holds something serves the client of the
+  same protocol and names whose lease kept it. A client of another protocol
+  is answered `Busy` with the holder (a lease's owner, a queued request, or
+  the recovery of a resource, such as each board's recovery right after a
+  start), whether it brings a run or not, and waits for it. Nothing is
+  preempted.
+- A client of another protocol without a run, to an idle service, is refused:
+  it cannot start a run of its own (`cargo stand follow` first).
+
+So a change of the stand's logic, of its protocol or of the facts it reads
+runs without a step by hand. Two trees in turn restart the service at each
+alternation. The hello and its three answers keep their bytes across every
+protocol version, and a change of the state's schema changes the protocol's
+number, so that an older client meets the newer service rather than an
+older service the newer state.
+
+Started by hand without a socket handed over (`stand serve --root
+REPOSITORY`), the service binds the socket itself (`$OER_LAB_SOCKET` moves
+it). A lock in the stand's directory (`service.lock`) keeps a second
+instance out.
 
 The service's state lives in `$XDG_STATE_HOME/open-esp-radio/arbiter`
 ([`oer-tools-lab-arbiter`](../arbiter/README.md)): the restrictions on the stand
@@ -45,8 +70,7 @@ One Unix stream socket ([`protocol`](../client/src/protocol.rs)). Every
 frame is a big-endian `u32` length, one kind byte and the payload: a JSON
 request or reply, or the bytes of an operation's stream after its `u64`
 identity. Frames are at most 1 MiB. The first request is `hello` with the
-client's protocol version; another version is refused with the reason and
-the connection ends.
+client's protocol version and its run (above).
 
 - A lease belongs to the connection that acquired it, with a token. A
   command the client runs under the lease (`cargo stand lease -- CMD`) is
@@ -181,7 +205,7 @@ with a lease held, stale confirmations, a slow reader and an unread
 operation, revocations, joined clients and the narrowing of their tokens,
 input by credit and beyond the window, a release that waits for its
 recoveries, a board granted and released again right after its recovery's
-confirmation, a drain that waits for them, a grant that cannot be prepared,
+confirmation, a hello of another run that waits for them, a grant that cannot be prepared,
 the first operation after a grant and an unrecordable grant; the turns of
 operations on one board, a board leased and used while the router is
 unreachable, the operations that need the air, and the router's PHY judged
