@@ -592,17 +592,9 @@ impl ProfiledBoard {
                 .find(|(address, _)| *address == field.address)
                 .and_then(|(_, word)| word.map(|word| field.cause(word).code))
         });
-        let boot_stage = self.boot_stage_word.and_then(|address| {
-            examination
-                .words
-                .iter()
-                .find(|(read, _)| *read == address)
-                .and_then(|(_, word)| *word)
-                .map(|word| BootStageRead {
-                    word,
-                    stage: oer_chips_family_platform_layout::boot_stage::BootStage::read(word),
-                })
-        });
+        let boot_stage = self
+            .boot_stage_word
+            .and_then(|address| boot_stage_at(&examination.words, address));
         Ok(BoardExamination {
             harts: examination.harts,
             reset_cause,
@@ -765,6 +757,20 @@ impl Rung for Power<'_> {
         self.0.require_power()?.cycle(self.0.parent)?;
         Ok(None)
     }
+}
+
+/// The boot's stage word among the `words` an examination read, found at
+/// its own `address`: its value and the stage it records, or none when the
+/// word was not read.
+fn boot_stage_at(words: &[(u32, Option<u32>)], address: u32) -> Option<BootStageRead> {
+    words
+        .iter()
+        .find(|(read, _)| *read == address)
+        .and_then(|(_, word)| *word)
+        .map(|word| BootStageRead {
+            word,
+            stage: oer_chips_family_platform_layout::boot_stage::BootStage::read(word),
+        })
 }
 
 #[cfg(test)]
