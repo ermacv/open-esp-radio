@@ -204,6 +204,15 @@ pub(crate) mod scan_journal {
                 3 | u32::from(bank) << 8 | u32::from(index) << 16 | u32::from(radio) << 24,
                 0,
             ),
+            ScanEvent::TxLeak {
+                candidate,
+                first,
+                second,
+                sar,
+            } => write(
+                7 | u32::from(candidate) << 8 | u32::from(first) << 16,
+                u32::from(second) | u32::from(sar) << 16,
+            ),
             ScanEvent::RxCodes { i, q } => write(4, u32::from(i) | u32::from(q) << 16),
             ScanEvent::RxAttempt { i, q, power } => {
                 write(5 | clamp(power) << 16, clamp(i) | clamp(q) << 16);
