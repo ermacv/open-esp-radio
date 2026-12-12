@@ -82,6 +82,8 @@ oer_protocols_hil_protocol::messages! {
     endpoint BringUpTracked = "radio-pair/bring-up-tracked" => TrackedUp;
     endpoint PbusLoop = "radio-pair/pbus-loop" => PbusLooped;
     endpoint DcJournal = "radio-pair/dc-journal" => DcPaged;
+    endpoint Mtime = "radio-pair/mtime" => MtimeRead;
+    topic MtimeRead = "radio-pair/mtime-read";
     topic DcPaged = "radio-pair/dc-paged";
     topic PbusLooped = "radio-pair/pbus-looped";
     topic TrackedUp = "radio-pair/tracked-up";
@@ -980,6 +982,24 @@ pub enum DcPaged {
     Refused(Refusal),
 }
 
+/// TRIAL (tasks/659): the CLINT's words and its counter across 100 ms of
+/// the SYSTIMER, at rest.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Mtime;
+
+/// The answer to [`Mtime`]: `mtimectl`, `mtimecmp` low, high, `mtime` low,
+/// high, the other core's `mtimectl` and `mtime` low; then at the start and
+/// the end of 100 ms by the SYSTIMER: `mtime` low, high, `mcycle`, the
+/// SYSTIMER's microseconds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum MtimeRead {
+    Read {
+        clint: [u32; 7],
+        interval: [(u32, u32, u32, u64); 2],
+    },
+    Refused(Refusal),
+}
+
 /// TRIAL (tasks/648, measure branch): `count` PBUS force tests while up,
 /// their cycles read at their two ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1689,6 +1709,7 @@ oer_protocols_hil_agent::service! {
         BringUpTracked(BringUpTracked) => command bring_up_tracked,
         PbusLoop(PbusLoop) => command pbus_loop,
         DcJournal(DcJournal) => command dc_journal,
+        Mtime(Mtime) => command mtime,
     }
 }
 

@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 20] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -93,6 +93,11 @@ const CASES: [Case; 19] = [
     Case {
         name: "registration-points",
         run: registration_points,
+    },
+    // TRIAL (tasks/659): the machine timer, read at rest.
+    Case {
+        name: "mtime",
+        run: mtime,
     },
     // TRIAL (tasks/653): the leakage of the dense scan's candidates.
     Case {
@@ -769,6 +774,17 @@ fn loud_wait(
                 .wait(posted, ring_full::burst_bound(LOUD_FRAMES))?,
         );
     }
+    Ok(())
+}
+
+/// TRIAL (tasks/659): the CLINT's words and its counter over 100 ms of the
+/// SYSTIMER, three times, at rest.
+fn mtime(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut reads = Vec::new();
+    for _ in 0..3 {
+        reads.push(cx.device(RECEIVER)?.call(service::Mtime, STEP)?);
+    }
+    keep(cx, RECEIVER, "mtime", &reads);
     Ok(())
 }
 

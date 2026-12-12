@@ -1169,6 +1169,13 @@ pub(crate) enum Answer {
     TrackedUp(service::TrackedUp),
     PbusLooped(service::PbusLooped),
     DcPaged(service::DcPaged),
+    MtimeRead(service::MtimeRead),
+}
+
+impl From<service::MtimeRead> for Answer {
+    fn from(answer: service::MtimeRead) -> Self {
+        Self::MtimeRead(answer)
+    }
 }
 
 impl From<service::DcPaged> for Answer {
@@ -1332,6 +1339,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::TrackedUp(answer) => frame.write(answer),
             Self::PbusLooped(answer) => frame.write(answer),
             Self::DcPaged(answer) => frame.write(answer),
+            Self::MtimeRead(answer) => frame.write(answer),
         }
     }
 }
@@ -1879,6 +1887,7 @@ fn refuse(
         }
         ReceiverCommand::PbusLoop(_) => answer(identity, service::PbusLooped::Refused(refusal)),
         ReceiverCommand::DcJournal(_) => answer(identity, service::DcPaged::Refused(refusal)),
+        ReceiverCommand::Mtime(_) => answer(identity, service::MtimeRead::Refused(refusal)),
     }
 }
 
@@ -2243,6 +2252,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 _ => answer(id, service::SnapshotPage::Refused(Refusal::NoSuchPage)),
             },
             ReceiverCommand::RestoreFields(_) => answer(id, fields.table()),
+            ReceiverCommand::Mtime(_) => answer(id, trial_mtime(timer, &cycles)),
             other => refuse(id, other, Refusal::NotUp, timer.tally()),
         }
     };
@@ -3079,7 +3089,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::LastPass(_)
                     | ReceiverCommand::BringUpTracked(_)
                     | ReceiverCommand::PbusLoop(_)
-                    | ReceiverCommand::DcJournal(_) => {}
+                    | ReceiverCommand::DcJournal(_)
+                    | ReceiverCommand::Mtime(_) => {}
                 }
             }
         }
@@ -3189,4 +3200,54 @@ enum Steps {
     /// A step failed: only the counters, the snapshots and the stop answer
     /// until the next boot.
     Failed,
+}
+
+/// TRIAL (tasks/659): `mtime` low and high by the P4's decoding.
+const MTIME_LOW: usize = 0x1000_BFF8;
+const MTIME_HIGH: usize = 0x1000_BFFC;
+
+/// TRIAL (tasks/659): one word of the CLINT read.
+#[expect(unsafe_code, reason = "tasks/659 trial: a read of the CLINT")]
+fn trial_read(address: usize) -> u32 {
+    // SAFETY: a word-aligned read of a device word the board's debugger
+    // read without a fault on s31-a (research/659, step 1); the read has
+    // no side effect in the CLINT's default sampling mode, and nothing
+    // else of this image touches the block.
+    unsafe { core::ptr::read_volatile(address as *const u32) }
+}
+
+/// TRIAL (tasks/659): the CLINT's words, then its counter, `mcycle` and the
+/// SYSTIMER at the two ends of 100 ms of the SYSTIMER.
+fn trial_mtime(
+    clock: &impl oer_portable_clock::Clock,
+    cycles: &oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+) -> service::MtimeRead {
+    let clint = [
+        0x1000_4010,
+        0x1000_4000,
+        0x1000_4004,
+        MTIME_LOW,
+        MTIME_HIGH,
+        0x1001_4010,
+        0x1001_BFF8,
+    ]
+    .map(trial_read);
+    let point = || {
+        (
+            trial_read(MTIME_LOW),
+            trial_read(MTIME_HIGH),
+            cycles.sample(),
+            clock.now().as_micros(),
+        )
+    };
+    let start = point();
+    let mut end = point();
+    // Bounded by the SYSTIMER's 100 ms.
+    while end.3 < start.3.saturating_add(100_000) {
+        end = point();
+    }
+    service::MtimeRead::Read {
+        clint,
+        interval: [start, end],
+    }
 }
