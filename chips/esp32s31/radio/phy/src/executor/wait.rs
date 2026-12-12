@@ -105,6 +105,11 @@ pub trait WaitTally {
     fn trial_dense(&self) -> bool {
         false
     }
+    /// Trial (tasks/657): whether the TX DC search measures its found
+    /// word's leakage.
+    fn trial_leak(&self) -> bool {
+        false
+    }
     /// Trial (tasks/653): the given candidates' codes (first, second) of the
     /// TX DC search's row `row`.
     fn trial_candidates(&self, _row: u8) -> [Option<[u16; 2]>; 3] {
@@ -230,6 +235,9 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     fn trial_dense(&self) -> bool {
         (**self).trial_dense()
     }
+    fn trial_leak(&self) -> bool {
+        (**self).trial_leak()
+    }
     fn trial_candidates(&self, row: u8) -> [Option<[u16; 2]>; 3] {
         (**self).trial_candidates(row)
     }
@@ -295,6 +303,9 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn trial_dense(&self) -> bool {
         self.tally.trial_dense()
+    }
+    fn trial_leak(&self) -> bool {
+        self.tally.trial_leak()
     }
     fn trial_candidates(&self, row: u8) -> [Option<[u16; 2]>; 3] {
         self.tally.trial_candidates(row)

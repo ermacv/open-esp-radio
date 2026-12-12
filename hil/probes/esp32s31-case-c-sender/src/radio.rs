@@ -134,6 +134,9 @@ impl WaitTally for WaitBook {
     fn trial_dense(&self) -> bool {
         scan_journal::dense()
     }
+    fn trial_leak(&self) -> bool {
+        scan_journal::on()
+    }
     fn trial_candidates(&self, row: u8) -> [Option<[u16; 2]>; 3] {
         scan_journal::candidates(row)
     }
@@ -176,9 +179,7 @@ pub(crate) mod scan_journal {
     /// vendor's search.
     pub(crate) fn set_mode(mode: oer_hil_services_radio_pair::ScanMode) {
         use oer_hil_services_radio_pair::ScanMode;
-        JOURNAL
-            .registration
-            .set(mode == ScanMode::Registration);
+        JOURNAL.registration.set(mode == ScanMode::Registration);
         match mode {
             ScanMode::Plain => {
                 JOURNAL.dense.set(false);
@@ -207,6 +208,11 @@ pub(crate) mod scan_journal {
     /// TRIAL (tasks/657): whether the journal records the registration.
     pub(crate) fn registration() -> bool {
         JOURNAL.registration.get()
+    }
+
+    /// TRIAL (tasks/657): whether the journal records now.
+    pub(crate) fn on() -> bool {
+        JOURNAL.on.get()
     }
 
     pub(crate) fn dense() -> bool {

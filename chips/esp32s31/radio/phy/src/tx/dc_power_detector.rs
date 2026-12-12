@@ -471,7 +471,10 @@ fn search_within<
     // LEAK_REPEATS times; the vendor's result is forced again last.
     let given = counter.trial_candidates(request.identity);
     let vendor = [Component::First.of(working), Component::Second.of(working)];
+    // TRIAL (tasks/657): only while the journal records.
+    let leak = counter.trial_leak();
     for (candidate, codes) in core::iter::once(Some(vendor))
+        .filter(|_| leak)
         .chain(given)
         .enumerate()
         .filter_map(|(candidate, codes)| Some((candidate, codes?)))
