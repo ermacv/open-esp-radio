@@ -5,8 +5,9 @@
 //! - Each function outside SRAM that the hot code (`.hot.text`,
 //!   `.hot.<N>.text`) reaches, with its chain from a hot root, and the hot
 //!   code's data in cached memory.
-//! - Each function in SRAM that no interrupt root and no hot function
-//!   reaches, `.isr.text` marked.
+//! - Each function in SRAM that no interrupt root (a level's handler, a
+//!   declared trap, vector or handler entry) and no hot function reaches,
+//!   `.isr.text` marked.
 //!
 //! Calls are the stack analysis' call graph; data are relocations: a read
 //! through a pointer the code is passed is not seen, so each list is "at
@@ -172,12 +173,27 @@ pub(crate) fn render(
             .map(|&(function, _, target)| (function, target)),
         "hot",
     );
-    let interrupt_reached: BTreeSet<u32> = stacks
+    // The interrupt roots: every level's and the exception's handler, and
+    // the entries the image declares for traps and vectors, which call them.
+    let mut interrupt_reached: BTreeSet<u32> = stacks
         .harts
         .iter()
         .flat_map(|hart| hart.levels.iter().chain([&hart.exception]))
         .flat_map(|level| level.bound.reached.iter().copied())
         .collect();
+    for root in image.roots.roots.iter().filter(|root| {
+        matches!(
+            root.kind,
+            oer_chips_family_facts::generate::RootKind::ExceptionEntry
+                | oer_chips_family_facts::generate::RootKind::VectorEntry { .. }
+                | oer_chips_family_facts::generate::RootKind::Handler { .. }
+        )
+    }) {
+        if image.analysis.functions.contains_key(&root.address) {
+            let bound = image.analysis.bound_with(root.address, &image.resolutions)?;
+            interrupt_reached.extend(bound.reached);
+        }
+    }
     let reached: BTreeSet<u32> = interrupt_reached.union(&hot_reached).copied().collect();
     let unreached = unreached_sram(
         image
