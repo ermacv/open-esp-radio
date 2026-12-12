@@ -327,11 +327,33 @@ oer_chips_family_platform_runtime::entry!(
     hook = crate::diagnostic::panic,
     exception = crate::diagnostic::exception
 );
+// TRIAL (tasks/654, not for a PR): the provoked case. A warm reset arms
+// the next boot's silence in retained memory; that boot clears it and
+// spins in `provoked_silence`, saying no Hello, so the harness examines
+// the board; the boot after it speaks again.
+oer_chips_family_platform_runtime::retained_static! { static SILENCE: u32; }
+const SILENCE_ARMED: u32 = 0x5110_0654;
+
+/// TRIAL (tasks/654): where the silent boot stays.
+#[inline(never)]
+fn provoked_silence() -> ! {
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
 fn main(
     mut handoff: oer_chips_family_platform_runtime::Handoff<
         oer_chips_esp32s31_hal::system::platform::Port,
     >,
 ) -> ! {
+    if let Some(mut armed) = SILENCE.try_lock()
+        && *armed == SILENCE_ARMED
+    {
+        *armed = 0;
+        drop(armed);
+        provoked_silence();
+    }
     let Some(root) = Root::take() else {
         fail(name!("root"; 32));
     };
@@ -3070,6 +3092,10 @@ async fn polled_at_most<F: core::future::Future>(
 /// (`LP_SYS.SYS_CTRL.SYS_SW_RST`), or the armed watchdog left unfed: this
 /// level's task keeps the CPU, so the feeding task below it never runs.
 fn warm_reset(kind: service::WarmResetKind) -> ! {
+    // TRIAL (tasks/654, not for a PR): the boot after this reset stays silent.
+    if let Some(mut armed) = SILENCE.try_lock() {
+        *armed = SILENCE_ARMED;
+    }
     match kind {
         service::WarmResetKind::Software => {
             oer_chips_family_platform_runtime::fatal::reset_recording::<
