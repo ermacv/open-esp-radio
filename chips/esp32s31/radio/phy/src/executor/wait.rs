@@ -101,6 +101,15 @@ pub trait WaitTally {
     fn poll_began(&self) {}
     /// Trial (tasks/648, not for a PR): one point of a calibration's scan.
     fn scan(&self, _event: ScanEvent) {}
+    /// Trial (tasks/653): whether the TX DC search runs its dense scan first.
+    fn trial_dense(&self) -> bool {
+        false
+    }
+    /// Trial (tasks/653): the given candidates' codes (first, second) of the
+    /// TX DC search's row `row`.
+    fn trial_candidates(&self, _row: u8) -> [Option<[u16; 2]>; 3] {
+        [None; 3]
+    }
     /// A procedure whose departure from the vendor is of the kind "same
     /// result" begins or ends ([`Span`]): between its two edges a
     /// comparison with the vendor's run compares the result, not the
@@ -218,6 +227,12 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     fn scan(&self, event: ScanEvent) {
         (**self).scan(event);
     }
+    fn trial_dense(&self) -> bool {
+        (**self).trial_dense()
+    }
+    fn trial_candidates(&self, row: u8) -> [Option<[u16; 2]>; 3] {
+        (**self).trial_candidates(row)
+    }
 }
 
 /// The PHY's timer beside its settle counter: what an executor gives the
@@ -277,6 +292,12 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn scan(&self, event: ScanEvent) {
         self.tally.scan(event);
+    }
+    fn trial_dense(&self) -> bool {
+        self.tally.trial_dense()
+    }
+    fn trial_candidates(&self, row: u8) -> [Option<[u16; 2]>; 3] {
+        self.tally.trial_candidates(row)
     }
 }
 
