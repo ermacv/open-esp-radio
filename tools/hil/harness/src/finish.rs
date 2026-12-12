@@ -16,6 +16,9 @@ use oer_tools_hil_link::{CallError, Link};
 pub(crate) trait Board {
     /// Reset the board through the first reset its stand file lists.
     fn reset(&self) -> Result<(), String>;
+    /// Examine the board by its JTAG without a reset (`Operation::Examine`):
+    /// each hart's registers or why it was not read, and the reset cause.
+    fn examine(&self) -> Result<serde_json::Value, String>;
     /// A link on the board's console, opened without a reset.
     fn connect(&self) -> Result<Link, String>;
 }

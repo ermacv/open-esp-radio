@@ -923,3 +923,43 @@ fn a_clean_run_with_a_reset_prints_no_counters_and_no_notes() {
     assert_eq!(out, "case resets: pass\n");
     assert_eq!(notes, "");
 }
+
+/// A reset whose boot says no Hello, nor on a console opened anew: the case
+/// is incomplete, and the run's result keeps the board's examination
+/// beside it, under the case's name.
+#[test]
+fn the_examination_of_a_board_that_said_no_hello_is_kept_beside_the_case() {
+    let (device, link) = Device::new(50);
+    let server = thread::spawn(move || serve(device));
+    let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(true, false)]);
+    board.image_up.set(true);
+    board.hello = hello;
+    board.serve = answer;
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
+    let case = Case {
+        name: "silent",
+        run: |cx| cx.reset().map(drop),
+    };
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
+    let run = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut notes);
+    drop(dut);
+    server.join().unwrap();
+    assert_eq!(board.examined.get(), 1);
+    assert!(
+        matches!(&run.outcomes[0].verdict, run::Verdict::Incomplete(reason) if reason.contains("record")),
+        "{:?}",
+        run.outcomes
+    );
+    let kept = run
+        .measurements
+        .iter()
+        .find(|measurement| measurement.case == "silent" && measurement.name.ends_with("/no-hello"))
+        .expect("the record beside the case");
+    assert_eq!(kept.value["examination"]["reset_cause"], 3);
+}

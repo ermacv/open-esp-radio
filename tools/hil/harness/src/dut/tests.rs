@@ -287,3 +287,77 @@ fn what_the_link_before_a_reopened_console_counted_is_kept_once_for_its_boot() {
         ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
     );
 }
+
+/// The functions a test names an examination's addresses by.
+fn images() -> Vec<crate::examine::Image> {
+    vec![crate::examine::Image {
+        label: "runtime",
+        functions: vec![crate::examine::Function {
+            start: crate::fakes::EXAMINED_PC - 4,
+            end: crate::fakes::EXAMINED_PC + 4,
+            name: String::from("app::wait"),
+        }],
+    }]
+}
+
+/// A reset whose boot says no Hello on any ask, nor on a console opened
+/// anew: the board is examined before anything resets it again, and the
+/// record names each hart's pc by the image's function.
+#[test]
+fn a_boot_that_says_no_hello_is_examined_before_anything_resets_it() {
+    let board = FakeBoard::new(vec![rts(true, false)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    let images = images();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT).with_images(&images);
+    let refused = dut.reset();
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|reason| reason.contains("no Hello") && reason.contains("record")),
+        "{refused:?}"
+    );
+    assert_eq!((board.resets.get(), board.examined.get()), (1, 1));
+    let records = dut.take_records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = &records[0];
+    assert_eq!(record["after"], "the reset");
+    assert!(record["reopened"]["error"].is_string(), "{record}");
+    assert_eq!(
+        record["examination"]["harts"][0]["functions"]["pc"],
+        serde_json::json!({"image": "runtime", "function": "app::wait"})
+    );
+    assert_eq!(
+        record["examination"]["harts"][1]["unexamined"],
+        "Target not examined yet"
+    );
+    assert_eq!(record["examination"]["reset_cause"], 3);
+    // Taken once.
+    assert!(dut.take_records().is_empty());
+}
+
+/// A reset whose boot's Hello is lost on every ask, and which answers a
+/// console opened anew: the board is alive, so it is not examined; the
+/// record keeps its link counters (what it wrote and dropped).
+#[test]
+fn a_board_that_answers_a_console_opened_anew_is_alive_and_tells_its_link_counters() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
+    board.hellos_lost.set(1);
+    assert!(dut.reset().is_err());
+    assert_eq!(board.examined.get(), 0);
+    let records = dut.take_records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["reopened"]["boot"], format!("{:016x}", 101));
+    assert_eq!(
+        records[0]["reopened"]["link_health"],
+        serde_json::json!({
+            "tx_frames": crate::fakes::LINK_HEALTH.tx_frames,
+            "tx_dropped": crate::fakes::LINK_HEALTH.tx_dropped,
+            "notes_dropped": crate::fakes::LINK_HEALTH.notes_dropped,
+            "rx_frames": crate::fakes::LINK_HEALTH.rx_frames,
+        })
+    );
+}

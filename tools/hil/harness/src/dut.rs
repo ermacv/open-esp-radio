@@ -59,7 +59,17 @@ pub(crate) struct Dut<'a> {
     /// What the run's image was built with.
     built: oer_tools_image_bundle::BuildChoice,
     reconnect: Reconnect,
+    /// The functions of the images the board runs, which name an
+    /// examination's addresses.
+    images: &'a [crate::examine::Image],
+    /// What the device was found in after a boot that said no Hello, not
+    /// taken by the runner yet.
+    records: Vec<serde_json::Value>,
 }
+
+/// How long a device that answered a console opened anew is given to
+/// answer `base::GetLinkHealth`.
+const LINK_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl<'a> Dut<'a> {
     /// The device on `link` of `board`, running the image of `image_crc32`
@@ -80,7 +90,81 @@ impl<'a> Dut<'a> {
             image_crc32,
             built,
             reconnect,
+            images: &[],
+            records: Vec::new(),
         }
+    }
+
+    /// The device, whose examination names its addresses by `images`.
+    pub(crate) fn with_images(self, images: &'a [crate::examine::Image]) -> Self {
+        Self { images, ..self }
+    }
+
+    /// What the device was found in after each boot that said no Hello
+    /// since the last call: for the run's result, beside the failure.
+    pub(crate) fn take_records(&mut self) -> Vec<serde_json::Value> {
+        std::mem::take(&mut self.records)
+    }
+
+    /// After `what` gave no Hello on any ask: before anything resets the
+    /// board, open its console anew and ask the image; a board that
+    /// answers is alive (its link's counters, `base::GetLinkHealth`, say
+    /// what it wrote and dropped); one that does not is examined by its
+    /// JTAG (`Board::examine`), its addresses named by the run's images.
+    /// The record is kept for the run's result.
+    fn record_no_hello(&mut self, what: &str) {
+        let reopened = self.board.connect().map(|link| {
+            let answered = link.boot(self.reconnect.hello);
+            (link, answered)
+        });
+        let record = match reopened {
+            Ok((link, Ok(boot))) => {
+                let health = link
+                    .call(
+                        &boot,
+                        oer_protocols_hil_protocol::base::GetLinkHealth,
+                        LINK_HEALTH_TIMEOUT,
+                    )
+                    .map(|health| {
+                        serde_json::json!({
+                            "tx_frames": health.tx_frames,
+                            "tx_dropped": health.tx_dropped,
+                            "notes_dropped": health.notes_dropped,
+                            "rx_frames": health.rx_frames,
+                        })
+                    })
+                    .unwrap_or_else(|error| serde_json::json!({ "error": format!("{error:?}") }));
+                self.let_go(link);
+                serde_json::json!({
+                    "after": what,
+                    "reopened": { "boot": format!("{:016x}", boot.boot_id), "link_health": health },
+                })
+            }
+            reopened => {
+                let reason = match reopened {
+                    Ok((link, Err(error))) => {
+                        self.let_go(link);
+                        error.to_string()
+                    }
+                    Err(error) => error,
+                    Ok((link, Ok(_))) => {
+                        self.let_go(link);
+                        String::new()
+                    }
+                };
+                let examination = self
+                    .board
+                    .examine()
+                    .map(|examination| crate::examine::named(examination, self.images))
+                    .unwrap_or_else(|error| serde_json::json!({ "error": error }));
+                serde_json::json!({
+                    "after": what,
+                    "reopened": { "error": reason },
+                    "examination": examination,
+                })
+            }
+        };
+        self.records.push(record);
     }
 
     pub(crate) fn image_crc32(&self) -> u32 {
@@ -297,6 +381,12 @@ impl Dut<'_> {
             Ok(boot) => boot,
             Err(error) => {
                 self.let_go(link);
+                if error == LinkError::NoHello {
+                    self.record_no_hello(what);
+                    return Err(format!(
+                        "after {what}: {error} (the board's record is in the run's result)"
+                    ));
+                }
                 return Err(format!("after {what}: {error}"));
             }
         };
