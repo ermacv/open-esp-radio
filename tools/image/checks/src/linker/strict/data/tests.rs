@@ -73,7 +73,7 @@ fn a_whole_section_starts_at_its_symbol_less_the_symbol_s_offset() {
         "app.o",
         ".rodata.table",
         32,
-        Fill::Bytes,
+        Fill::Initialized,
         Pieces::Whole,
         &[("table_tail", 16, 0)],
     )];
@@ -99,7 +99,7 @@ fn a_mergeable_section_is_placed_only_by_a_symbol_s_own_extent() {
         "app.o",
         ".rodata.str1.1",
         100,
-        Fill::Bytes,
+        Fill::Initialized,
         Pieces::Merged,
         &[(".L.str", 50, 4)],
     )];
@@ -125,7 +125,7 @@ fn an_address_two_sections_hold_is_refused() {
             "a.o",
             ".data.a",
             8,
-            Fill::Bytes,
+            Fill::Initialized,
             Pieces::Whole,
             &[("same", 0, 8)],
         ),
@@ -133,7 +133,7 @@ fn an_address_two_sections_hold_is_refused() {
             "b.o",
             ".data.b",
             8,
-            Fill::Bytes,
+            Fill::Initialized,
             Pieces::Whole,
             &[("same", 0, 8)],
         ),
@@ -159,7 +159,7 @@ fn one_name_s_sections_move_together_and_each_fill_has_its_fragment() {
             "app.o",
             ".data.cell",
             8,
-            Fill::Bytes,
+            Fill::Initialized,
             Pieces::Whole,
             &[("cell", 0, 8)],
         ),
@@ -167,7 +167,7 @@ fn one_name_s_sections_move_together_and_each_fill_has_its_fragment() {
             "app.o",
             ".data.cell",
             4,
-            Fill::Bytes,
+            Fill::Initialized,
             Pieces::Whole,
             &[("twin", 0, 4)],
         ),
@@ -183,7 +183,7 @@ fn one_name_s_sections_move_together_and_each_fill_has_its_fragment() {
             "app.o",
             ".data.other",
             4,
-            Fill::Bytes,
+            Fill::Initialized,
             Pieces::Whole,
             &[("other", 0, 4)],
         ),
@@ -217,12 +217,17 @@ fn one_name_s_sections_move_together_and_each_fill_has_its_fragment() {
         objects: selection.objects,
         ..Placement::default()
     };
-    let [code, bytes, zero] = placement.fragments();
+    let [code, read_only, bytes, zero] = placement.fragments();
     assert_eq!(code, "");
+    assert_eq!(read_only, "");
     assert_eq!(bytes, "\"app.o\"(\".data.cell\");\n");
     assert_eq!(zero, "\"app.o\"(\".bss.count\");\n");
     assert_eq!(placement.moved_bytes().unwrap(), 16);
-    assert!(placement.render().contains(".data.cell\tapp.o\tbytes\t12"));
+    assert!(
+        placement
+            .render()
+            .contains(".data.cell\tapp.o\tinitialized\t12")
+    );
 }
 
 #[test]
@@ -232,7 +237,7 @@ fn one_selector_over_zero_filled_and_carried_sections_is_refused() {
             "app.o",
             ".data.mixed",
             8,
-            Fill::Bytes,
+            Fill::Initialized,
             Pieces::Whole,
             &[("one", 0, 8)],
         ),
@@ -261,7 +266,7 @@ fn an_address_no_symbol_names_stays_and_is_reported() {
         "app.o",
         ".data.cell",
         8,
-        Fill::Bytes,
+        Fill::Initialized,
         Pieces::Whole,
         &[("cell", 0, 8)],
     )];

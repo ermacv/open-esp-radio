@@ -819,8 +819,10 @@ fn check_object(
                 size: section.size,
                 fill: if section.nobits {
                     strict::Fill::Zero
+                } else if section.writable {
+                    strict::Fill::Initialized
                 } else {
-                    strict::Fill::Bytes
+                    strict::Fill::ReadOnly
                 },
                 pieces: if section.flags & SHF_MERGE == 0 {
                     strict::Pieces::Whole

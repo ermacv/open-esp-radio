@@ -234,7 +234,8 @@ guard, without another link. Without the specification the linker
 fails with the bin name and instructions to use `cargo fw build`,
 `cargo fw probe` or `cargo hil`. Links using another script ignore a supplied
 specification and produce no analysis fragment or placement record.
-`strict-text.x` is included inside `.isr.text`, `strict-data.x` inside
+`strict-text.x` is included inside `.isr.text`, `strict-rodata.x` inside
+`.critical.rodata`, `strict-data.x` inside
 `.critical.data` and `strict-bss.x` inside `.critical.bss`; empty fragments preserve the first image. A cached runtime link is reused only when the SHA-256 fingerprint
 in `strict-placement.toml` matches the final ELF, image linker, specification
 and analysis inputs, and each fragment matches
@@ -248,7 +249,7 @@ always runs before encoding. The existing interrupt check remains final.
 
 `cargo fw probe <package>` supplies the same specification, with the harts
 the probe declares, and uses the same fingerprint check and single rebuild. It keeps `image-linker.toml`,
-the three fragments and `strict-placement.toml` in
+the four fragments and `strict-placement.toml` in
 `target/fw/probes/<package>/`; compilation stays in the separate
 `target/fw-probe/` cache with `cfg(oer_probe)`. Cargo's executable artifacts,
 including Fresh binaries, identify which linked ELFs carry the runtime

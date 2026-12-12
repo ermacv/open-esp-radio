@@ -21,14 +21,16 @@ pub use fingerprint::Fingerprint;
 pub const SPEC_ENV: &str = "OER_IMAGE_INTERRUPTS";
 pub const SPEC_FILE: &str = "image-linker.toml";
 pub const FRAGMENT: &str = "strict-text.x";
-/// The input sections of the data that strict code reaches and the image
-/// carries, included in `.critical.data`.
+/// The input sections of the read-only data that strict code reaches,
+/// included in `.critical.rodata`: SRAM that the image does not write.
+pub const RODATA_FRAGMENT: &str = "strict-rodata.x";
+/// The writable ones the image carries, included in `.critical.data`.
 pub const DATA_FRAGMENT: &str = "strict-data.x";
 /// The zero-filled ones, included in `.critical.bss`.
 pub const BSS_FRAGMENT: &str = "strict-bss.x";
 /// Every fragment the image linker writes from the placement, in the order
 /// of [`Placement::fragments`].
-pub const FRAGMENTS: [&str; 3] = [FRAGMENT, DATA_FRAGMENT, BSS_FRAGMENT];
+pub const FRAGMENTS: [&str; 4] = [FRAGMENT, RODATA_FRAGMENT, DATA_FRAGMENT, BSS_FRAGMENT];
 pub const PLACEMENT: &str = "strict-placement.toml";
 
 /// The same chip, stack policy and pinned ROM/summaries as the image check.
@@ -163,13 +165,17 @@ impl InputSection {
     }
 }
 
-/// The bytes of an input section, which choose the output section a data
+/// What an input section holds, which chooses the output section a data
 /// section moves into.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Fill {
-    /// Bytes the image carries (`SHT_PROGBITS`): `.critical.data`.
-    Bytes,
+    /// Bytes the image carries and never writes (no `SHF_WRITE`):
+    /// `.critical.rodata`, so that what reads them as constants (a jump
+    /// table) still finds them read-only.
+    ReadOnly,
+    /// Bytes the image carries and writes: `.critical.data`.
+    Initialized,
     /// Zero-filled (`SHT_NOBITS`): `.critical.bss`.
     Zero,
 }
@@ -338,8 +344,9 @@ impl Placement {
     }
 
     /// Each fragment of [`FRAGMENTS`], in its order: the strict code, the
-    /// data the image carries and the zero-filled data.
-    pub fn fragments(&self) -> [String; 3] {
+    /// read-only data, the writable data the image carries and the
+    /// zero-filled data.
+    pub fn fragments(&self) -> [String; 4] {
         let data = |fill: Fill| {
             selectors(
                 self.objects
@@ -348,7 +355,12 @@ impl Placement {
                     .map(|object| (&object.file, &object.section)),
             )
         };
-        [self.fragment(), data(Fill::Bytes), data(Fill::Zero)]
+        [
+            self.fragment(),
+            data(Fill::ReadOnly),
+            data(Fill::Initialized),
+            data(Fill::Zero),
+        ]
     }
 
     /// The bytes of the input sections moved: each file and section
@@ -421,7 +433,8 @@ impl Placement {
                 object.section,
                 object.file,
                 match object.fill {
-                    Fill::Bytes => "bytes",
+                    Fill::ReadOnly => "read-only",
+                    Fill::Initialized => "initialized",
                     Fill::Zero => "zero-filled",
                 },
                 object.section_bytes,

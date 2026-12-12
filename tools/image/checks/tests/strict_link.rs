@@ -127,17 +127,23 @@ fn archive(bytes: &[u8]) -> Vec<u8> {
 fn link(input: &str, fragment: &str, output: &Path) -> Vec<u8> {
     link_with(
         input,
-        &[fragment.to_owned(), String::new(), String::new()],
+        &[
+            fragment.to_owned(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ],
         output,
     )
 }
 
 /// `input` linked by the pinned lld into `output` with `fragments`, the
-/// placement's, as the selectors of the SRAM sections of code, carried
-/// data and zero-filled data; the linked bytes.
-fn link_with(input: &str, fragments: &[String; 3], output: &Path) -> Vec<u8> {
-    let [text, data, bss] = fragments;
+/// placement's, as the selectors of the SRAM sections of code, read-only
+/// data, carried data and zero-filled data; the linked bytes.
+fn link_with(input: &str, fragments: &[String; 4], output: &Path) -> Vec<u8> {
+    let [text, rodata, data, bss] = fragments;
     let text = held("strict-text", text.as_bytes());
+    let rodata = held("strict-rodata", rodata.as_bytes());
     let data = held("strict-data", data.as_bytes());
     let bss = held("strict-bss", bss.as_bytes());
     let script = held(
@@ -145,13 +151,14 @@ fn link_with(input: &str, fragments: &[String; 3], output: &Path) -> Vec<u8> {
         format!(
             "ENTRY(worst_handler)\nSECTIONS {{ \
              .isr.text 0x20000000 : {{ INCLUDE \"{}\" }} \
+             .critical.rodata 0x20000400 : {{ INCLUDE \"{}\" }} \
              .critical.data 0x20000800 : {{ INCLUDE \"{}\" }} \
              .critical.bss 0x20000c00 (NOLOAD) : {{ INCLUDE \"{}\" }} \
              .text 0x50000000 : {{ *(.text .text.*) }} \
              .rodata : {{ *(.rodata .rodata.* .srodata .srodata.*) }} \
              .data : {{ *(.data .data.* .sdata .sdata.*) }} \
              .bss (NOLOAD) : {{ *(.bss .bss.* .sbss .sbss.*) }} }}\n",
-            text.1, data.1, bss.1
+            text.1, rodata.1, data.1, bss.1
         )
         .as_bytes(),
     );
@@ -276,8 +283,9 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
         assert_eq!(plan.objects.len(), 3, "{:?}", plan.objects);
         let fragments = plan.fragments();
         assert!(fragments[0].is_empty());
-        assert!(fragments[1].contains("TABLE") && fragments[1].contains("LAST"));
-        assert!(fragments[2].contains("COUNTS"));
+        assert!(fragments[1].contains("TABLE") && !fragments[1].contains("LAST"));
+        assert!(fragments[2].contains("LAST"));
+        assert!(fragments[3].contains("COUNTS"));
         let second_bytes = link_with(input, &fragments, &output);
         let second = oer_tools_analysis_elf::Executable::read(&second_bytes).unwrap();
         for part in ["TABLE", "LAST", "COUNTS"] {

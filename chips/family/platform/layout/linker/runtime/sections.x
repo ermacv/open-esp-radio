@@ -117,12 +117,27 @@ SECTIONS
   __runtime_hot_text_load_start = LOADADDR(.hot.text);
   __runtime_hot_text_load_end = LOADADDR(.hot.text.end);
 
-  /* Explicit ISR/flash-safe constants and initialized interrupt-owned state.
-     Runtime copies this range before interrupts are enabled. */
-  .critical.data ALIGN(__runtime_hot_text_end, 64) :
+  /* The read-only data the strict code of hardware handlers and of the
+     terminal path reaches, by whole input sections: the image linker
+     writes strict-rodata.x from its analysis of the first link. Apart from
+     `.critical.data` so that it stays read-only (what reads it as a
+     constant, a jump table, needs that). It opens the critical range the
+     runtime copies before interrupts are enabled; `.critical.data` follows
+     it at the same offset in both its address and its load address. */
+  .critical.rodata ALIGN(__runtime_hot_text_end, 64) :
     AT(ALIGN(__runtime_hot_text_load_end, 64))
   {
     __runtime_critical_data_start = ABSOLUTE(.);
+    INCLUDE strict-rodata.x
+  } > INTERNAL_LOW
+
+  /* Explicit ISR/flash-safe constants and initialized interrupt-owned state.
+     Runtime copies this range before interrupts are enabled. */
+  .critical.data ALIGN(ADDR(.critical.rodata) + SIZEOF(.critical.rodata), 64) :
+    AT(LOADADDR(.critical.rodata)
+       + (ALIGN(ADDR(.critical.rodata) + SIZEOF(.critical.rodata), 64)
+          - ADDR(.critical.rodata)))
+  {
     *(.isr.rodata .isr.rodata.*);
     *(.flash.critical.rodata .flash.critical.rodata.*);
     *(.data.critical .data.critical.*);
@@ -135,7 +150,7 @@ SECTIONS
     . = ALIGN(4);
     __runtime_critical_data_end = ABSOLUTE(.);
   } > INTERNAL_LOW
-  __runtime_critical_data_load_start = LOADADDR(.critical.data);
+  __runtime_critical_data_load_start = LOADADDR(.critical.rodata);
   __runtime_critical_data_load_end = LOADADDR(.critical.data) + SIZEOF(.critical.data);
 
   .critical.bss ALIGN(ADDR(.critical.data) + SIZEOF(.critical.data), 64) (NOLOAD) :

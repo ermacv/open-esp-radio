@@ -81,7 +81,8 @@ section `.hot.<N>.text` in SRAM a level the image takes, the same in both
 links ([code placement](../../../docs/memory.md#code-placement)).
 
 One second link supplies `IRQ_STACK_HART<N>_BYTES` for each used hart
-alongside `strict-text.x`, `strict-data.x` and `strict-bss.x` (the strict
+alongside `strict-text.x`, `strict-rodata.x`, `strict-data.x` and
+`strict-bss.x` (the strict
 code and the data it reaches, [image checks](../checks/README.md)), each
 written empty before the first link. The final ELF's bound must equal the first
 link's: nothing the second link does changes a frame or an edge, so a

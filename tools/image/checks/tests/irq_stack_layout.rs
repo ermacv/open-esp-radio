@@ -107,6 +107,7 @@ fn link_guarded(
     vectors.boot_hart = 0;
     let stacks = held("stacks", vectors.stack_linker().as_bytes());
     let strict = held("strict-text", b"");
+    let strict_rodata = held("strict-rodata", b"");
     let strict_data = held("strict-data", b"");
     let strict_bss = held("strict-bss", b"");
     let window = held("dma-window", b"");
@@ -122,6 +123,7 @@ fn link_guarded(
             .to_owned();
     for (fragment, held) in [
         ("strict-text.x", &strict),
+        ("strict-rodata.x", &strict_rodata),
         ("strict-data.x", &strict_data),
         ("strict-bss.x", &strict_bss),
         (hot::FRAGMENT, &hot),

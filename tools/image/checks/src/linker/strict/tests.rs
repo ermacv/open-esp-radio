@@ -14,7 +14,7 @@ fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
         index: 1,
         name: name.into(),
         size: bytes,
-        fill: Fill::Bytes,
+        fill: Fill::ReadOnly,
         pieces: Pieces::Whole,
         symbols: symbols
             .iter()

@@ -73,7 +73,7 @@ pub(crate) fn build_with_retry(
 pub(crate) struct PreviousLink {
     placement: Vec<u8>,
     /// Each of [`FRAGMENTS`], in its order.
-    fragments: [Vec<u8>; 3],
+    fragments: Vec<Vec<u8>>,
 }
 
 /// The runtime link the last build left in `output` in `fs`; none when the
@@ -87,16 +87,20 @@ pub(crate) fn previous_link(fs: &dyn FileSystem, output: &Path) -> Result<Option
             Err(error) => Err(format!("{}: {error}", path.display()).into()),
         }
     };
-    let [text, data, bss] = FRAGMENTS;
-    Ok(
-        match (read(PLACEMENT)?, read(text)?, read(data)?, read(bss)?) {
-            (Some(placement), Some(text), Some(data), Some(bss)) => Some(PreviousLink {
-                placement,
-                fragments: [text, data, bss],
-            }),
-            _ => None,
-        },
-    )
+    let Some(placement) = read(PLACEMENT)? else {
+        return Ok(None);
+    };
+    let mut fragments = Vec::new();
+    for fragment in FRAGMENTS {
+        let Some(bytes) = read(fragment)? else {
+            return Ok(None);
+        };
+        fragments.push(bytes);
+    }
+    Ok(Some(PreviousLink {
+        placement,
+        fragments,
+    }))
 }
 
 /// Build the runtime with `build`, then validate its link in `output` in
@@ -323,7 +327,7 @@ mod tests {
         for (fragment, text) in FRAGMENTS.into_iter().zip(placed.fragments()) {
             assert_eq!(fs.read(&output.join(fragment)).unwrap(), text.as_bytes());
         }
-        assert!(placed.fragments()[2].contains(".bss.cell"));
+        assert!(placed.fragments()[3].contains(".bss.cell"));
         assert_eq!(
             Placement::read(&fs, &output).unwrap().functions[0].other_symbols,
             ["neighbour"]

@@ -258,8 +258,11 @@ is found by a symbol of the linked ELF and the offset its object gives the
 symbol in its section (a mergeable section by the symbol's own extent), and
 moves whole: a block of statics the compiler merged moves with all its
 members, an anonymous constant by its own section. The image linker writes
-the carried ones into `strict-data.x`, included in `.critical.data`, and the
-zero-filled ones into `strict-bss.x`, included in `.critical.bss`; an address
+the read-only ones into `strict-rodata.x`, included in `.critical.rodata`
+(SRAM the image does not write, so that a jump table moved there is still
+read-only words), the writable ones the image carries into `strict-data.x`,
+included in `.critical.data`, and the zero-filled ones into `strict-bss.x`,
+included in `.critical.bss`; an address
 two sections hold is refused, and one no section holds stays where it is and
 is listed. The moved code and data together must fit the free SRAM. The
 second link is the placement's fixed point or the link fails: no strict
