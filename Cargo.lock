@@ -1935,6 +1935,7 @@ dependencies = [
  "oer-hil-services-radio-pair",
  "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
+ "oer-tools-hil-link",
  "serde",
  "serde_json",
 ]
