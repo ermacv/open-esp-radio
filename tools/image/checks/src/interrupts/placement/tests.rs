@@ -190,6 +190,7 @@ fn data_elf() -> (Vec<u8>, InterruptStacks) {
 fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
     let (bytes, stacks) = data_elf();
     let elf = Executable::read(&bytes).unwrap();
+    // The fixture's text is empty: no access, every address as made.
     let references = cached_hook_references(
         &elf,
         &[Function {
@@ -200,6 +201,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
         }],
         &BTreeSet::from([0]),
         &stacks.contract.memory,
+        &mut |_| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(references.len(), 3);
@@ -217,9 +219,15 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
     assert!(data[2].object.is_none());
     assert_eq!(data[0].target, object.address + 4);
     assert!(
-        cached_hook_references(&elf, &[], &BTreeSet::new(), &stacks.contract.memory)
-            .unwrap()
-            .is_empty()
+        cached_hook_references(
+            &elf,
+            &[],
+            &BTreeSet::new(),
+            &stacks.contract.memory,
+            &mut |_| Ok(Vec::new())
+        )
+        .unwrap()
+        .is_empty()
     );
 }
 
