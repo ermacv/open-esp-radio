@@ -21,6 +21,7 @@ pub mod candidate;
 pub mod line;
 pub mod report;
 pub mod rule;
+pub mod unconverged;
 
 /// A search's stage.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -124,6 +125,19 @@ struct Open {
     rounds: Vec<Round>,
 }
 
+/// What a reading does with a pass that lost points.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Drops {
+    /// It refuses the record.
+    Refuse,
+    /// It keeps the pass's searches that end, and counts a search the
+    /// pass's end cuts off. A probe's journal loses the points past its
+    /// capacity, at the pass's end (oer-notes
+    /// `research/657-loud-series-2026-12-12.md`: the drops are counted
+    /// where the journal is full), so a search that ends lost nothing.
+    KeepEnded,
+}
+
 /// The searches of the record `json`, in its order.
 ///
 /// # Errors
@@ -131,16 +145,27 @@ struct Open {
 /// [`Refusal`]: the JSON is not a record, a pass lost points, names
 /// another bank, holds a point outside a search, or a search does not end.
 pub fn searches(json: &[u8]) -> Result<Vec<Search>, Refusal> {
+    read(json, Drops::Refuse).map(|(searches, _)| searches)
+}
+
+/// The searches of the record `json`, in its order, a pass that lost
+/// points read as `drops` says; and the searches a pass's end cut off.
+///
+/// # Errors
+///
+/// As [`searches`]; a pass that lost points only under [`Drops::Refuse`].
+pub fn read(json: &[u8], drops: Drops) -> Result<(Vec<Search>, usize), Refusal> {
     let passes: Vec<Pass> =
         serde_json::from_slice(json).map_err(|error| Refusal::Json(error.to_string()))?;
     let mut searches = Vec::new();
+    let mut cut: usize = 0;
     for Pass {
         pass,
         dropped,
         points,
     } in passes
     {
-        if dropped != 0 {
+        if dropped != 0 && drops == Drops::Refuse {
             return Err(Refusal::Dropped { pass, dropped });
         }
         let mut open: Option<Open> = None;
@@ -196,10 +221,13 @@ pub fn searches(json: &[u8]) -> Result<Vec<Search>, Refusal> {
             }
         }
         if open.is_some() {
-            return Err(Refusal::Unended { pass });
+            if dropped == 0 {
+                return Err(Refusal::Unended { pass });
+            }
+            cut = cut.saturating_add(1);
         }
     }
-    Ok(searches)
+    Ok((searches, cut))
 }
 
 /// The power an estimate ends at once below.
