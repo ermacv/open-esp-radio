@@ -782,12 +782,13 @@ fn a_torn_frame_is_printed_as_the_decoder_s_loss_and_decides_nothing() {
 }
 
 #[test]
-fn the_counts_name_every_boot_with_a_loss_once_and_only_the_decoder_s_losses() {
+fn the_counts_name_every_boot_with_a_loss_or_an_asked_hello_once_and_only_the_decoder_s_losses() {
     use oer_tools_hil_link::{BootStats, Health};
     let stats = |boot_id, missing, unawaited| BootStats {
         boot_id,
         missing,
         unawaited,
+        hello_asks: 0,
     };
     let quiet = Health {
         counters: oer_protocols_hil_protocol::DecodeCounters {
@@ -821,13 +822,26 @@ fn the_counts_name_every_boot_with_a_loss_once_and_only_the_decoder_s_losses() {
         },
         running: Some(stats(3, 2, 1)),
         past: Vec::new(),
-        ..quiet
+        ..quiet.clone()
     });
+    // Boot 4 lost nothing but its Hello: the link asked for it three
+    // times, and a second link on it once more.
+    for asks in [3, 1] {
+        counts.add(&Health {
+            running: Some(BootStats {
+                hello_asks: asks,
+                ..stats(4, 0, 0)
+            }),
+            past: Vec::new(),
+            ..quiet.clone()
+        });
+    }
     assert_eq!(
         counts.lines(),
         [
             "boot 0000000000000001: 5 messages missing, 0 unawaited",
             "boot 0000000000000003: 2 messages missing, 5 unawaited",
+            "boot 0000000000000004: 0 messages missing, 0 unawaited, Hello after 4 asks",
             "frames the decoder discarded: checksum_errors 3, overflows 1",
         ]
     );

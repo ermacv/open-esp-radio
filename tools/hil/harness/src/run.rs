@@ -100,8 +100,9 @@ pub(crate) fn cases(
 }
 
 /// What the links of a device counted that tells of a loss: each boot with a
-/// message missing from its sequence or one no request waited for, once
-/// however many links counted it, and the frames the decoders discarded.
+/// message missing from its sequence, one no request waited for, or a Hello
+/// the link had to ask for, once however many links counted it, and the
+/// frames the decoders discarded.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Counts {
     /// The boots with a loss, in the order their links saw them.
@@ -113,7 +114,7 @@ impl Counts {
     /// Add what one link counted.
     pub(crate) fn add(&mut self, health: &Health) {
         for boot in health.past.iter().chain(&health.running) {
-            if boot.missing == 0 && boot.unawaited == 0 {
+            if boot.missing == 0 && boot.unawaited == 0 && boot.hello_asks == 0 {
                 continue;
             }
             match self
@@ -124,6 +125,7 @@ impl Counts {
                 Some(kept) => {
                     kept.missing = kept.missing.saturating_add(boot.missing);
                     kept.unawaited = kept.unawaited.saturating_add(boot.unawaited);
+                    kept.hello_asks = kept.hello_asks.saturating_add(boot.hello_asks);
                 }
                 None => self.boots.push(*boot),
             }
@@ -155,10 +157,14 @@ impl Counts {
             .boots
             .iter()
             .map(|boot| {
-                format!(
+                let mut line = format!(
                     "boot {:016x}: {} messages missing, {} unawaited",
                     boot.boot_id, boot.missing, boot.unawaited
-                )
+                );
+                if boot.hello_asks > 0 {
+                    line.push_str(&format!(", Hello after {} asks", boot.hello_asks));
+                }
+                line
             })
             .collect::<Vec<_>>();
         let decoder = &self.decoder;
