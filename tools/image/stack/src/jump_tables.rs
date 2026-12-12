@@ -18,8 +18,12 @@
 //! - That function has a dispatch through the table whose base is exactly
 //!   its address: a constant of the sweep's linear facts
 //!   ([`crate::TableDispatch`]) or the value analysis's exact register at
-//!   the dispatch ([`crate::FunctionFacts::table_bases`]). A dispatch whose
-//!   base neither knows is a hole of its own.
+//!   the dispatch ([`crate::FunctionFacts::table_bases`]); or it has a
+//!   dispatch whose base neither knows, a jump through a loaded word that
+//!   stays unresolved. That jump is a hole of its own, which refuses every
+//!   bound through the function; the table is then not refused for it. A
+//!   compiler makes one where it carries the entry's address out of a loop
+//!   in a stack slot, with an index the analysis does not know.
 
 use std::collections::BTreeSet;
 
@@ -27,7 +31,7 @@ use oer_tools_analysis_riscv_model::{Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::Role;
 
-use crate::{Analysis, FunctionFacts, Reason, Refused, Resolutions};
+use crate::{Analysis, FunctionFacts, Reason, Refused, Resolutions, TargetSource, TransferKind};
 
 /// One labelled table: its start and its words, or `None` where they are
 /// not the image's read-only words.
@@ -171,10 +175,16 @@ fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
         .jump_tables
         .iter()
         .any(|dispatch| dispatch.table == table.start)
-        || facts.table_bases.values().any(|&base| base == table.start);
+        || facts.table_bases.values().any(|&base| base == table.start)
+        || facts.transfers.iter().any(|transfer| {
+            transfer.target.is_none()
+                && transfer.kind == TransferKind::Tail
+                && transfer.source == Some(TargetSource::Memory)
+        });
     (!dispatched).then(|| {
         format!(
-            "{} has no dispatch through it whose base is exactly its address",
+            "{} has no dispatch through it whose base is exactly its address, nor an \
+             unresolved jump through a loaded word",
             label(analysis, function)
         )
     })
