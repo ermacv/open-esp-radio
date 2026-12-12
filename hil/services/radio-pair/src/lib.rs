@@ -945,6 +945,10 @@ pub enum ScanMode {
     /// row's vendor code, three-point and five-point parabola codes, each
     /// (first, second).
     Leak { rows: [[u16; 6]; 3] },
+    /// TRIAL (tasks/657): the vendor's search alone, the journal recording
+    /// from the bring-up's start (the registration's searches), and not
+    /// the pass.
+    Registration,
 }
 
 /// TRIAL (tasks/648): whether the pass records its scans' points.

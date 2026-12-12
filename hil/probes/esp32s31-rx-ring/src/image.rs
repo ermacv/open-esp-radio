@@ -2222,6 +2222,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::BringUp(_) => break (id, None),
             ReceiverCommand::BringUpTracked(request) => {
                 crate::radio::scan_journal::set_mode(request.scan);
+                // TRIAL (tasks/657): the registration's searches recorded.
+                if request.scan == service::ScanMode::Registration {
+                    crate::radio::scan_journal::begin(request.journal == service::Journal::On);
+                }
                 break (id, Some((request.threshold, request.journal)));
             }
             ReceiverCommand::LevelWait(request) => {
@@ -2253,6 +2257,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         keeper: at_rest,
     } = resting;
     let (ap, seed) = (rest.ap, rest.seed);
+    let registration = crate::radio::scan_journal::registration();
     let up = async {
         let brought = apart!(bring_up(
             timer, radio, right, memory, rest, platform, fields
@@ -2277,7 +2282,12 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         // TRIAL (tasks/648): one forced pass with RF open before the MAC's
         // preparation and the ring's start, its cycles at its two ends.
         let (open, alone) = if let Some((threshold, journal)) = tracked {
-            crate::radio::scan_journal::begin(journal == service::Journal::On);
+            if registration {
+                // TRIAL (tasks/657): the registration recorded, the pass not.
+                crate::radio::scan_journal::end();
+            } else {
+                crate::radio::scan_journal::begin(journal == service::Journal::On);
+            }
             let dac = crate::radio::FirstDac::default();
             let first = cycles.sample();
             let ran = apart!(track_now(open, timer, &dac, threshold));
