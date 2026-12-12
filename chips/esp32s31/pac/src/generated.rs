@@ -88774,6 +88774,11 @@ pub mod fe {
         }
     }
 
+    /// The fixed policy image, before preservation of other lanes (`FE.TX_GAIN_COMPENSATION`).
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG.
+    pub const CLEAR_TX_GAIN_COMPENSATION_IMAGE: u32 = 0x00000000;
+
     /// The fixed policy image, before preservation of other lanes (`FE.WORD_0810_OPAQUE`).
     ///
     /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
@@ -89169,6 +89174,14 @@ pub mod fe {
             let mut value = word_0c20_opaque::W(self.0.read::<0xc20>());
             change(&mut value);
             self.0.write::<0xc20>(value.0);
+        }
+
+        /// Write the vendor's whole-word image `0x00000000`, undeclared bits included (`FE.TX_GAIN_COMPENSATION`).
+        ///
+        /// SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG.
+        #[inline]
+        pub fn clear_tx_gain_compensation(&mut self) {
+            self.0.write::<0x410>(CLEAR_TX_GAIN_COMPENSATION_IMAGE);
         }
 
         /// Write the vendor's whole-word image `0x0f0f0fff`, undeclared bits included (`FE.WORD_0810_OPAQUE`).

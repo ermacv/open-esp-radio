@@ -1834,6 +1834,15 @@ value = 0x00001302
 masks = "BT_MAC.IRQ_ENABLE_1"
 sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ", "BLOB_LIBBTDM_BASELINE_IRQ_CURRENT"]
 
+# TX-gain compensation off: phy_txgain_comp_pacfg_new(0) stores zero in the
+# word without reading it (`sw zero`), then zero in TX_GAIN_COMPENSATION_AUX.
+[[fixed-register-images]]
+name = "clear_tx_gain_compensation"
+register = "FE.TX_GAIN_COMPENSATION"
+value = 0x0
+whole-word = true
+sources = ["BLOB_LIBPHY_PHY_BASEBAND_CONFIG"]
+
 [[fixed-register-images]]
 name = "frequency_parameter_0"
 register = "FE.WORD_0024_OPAQUE"

@@ -435,12 +435,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
             fe.modify_dac_scale_control(|w| {
                 w.set_bits_8_15_opaque(0);
             });
-            fe.modify_tx_gain_compensation(|w| {
-                w.set_bits_0_7_opaque(0)
-                    .set_bits_8_15_opaque(0)
-                    .set_bits_16_23_opaque(0)
-                    .set_bits_24_31_opaque(0);
-            });
+            fe.clear_tx_gain_compensation();
             fe.write_tx_gain_compensation_aux(|w| {
                 w.set_value(0);
             });
