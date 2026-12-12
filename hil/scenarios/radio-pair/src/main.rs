@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 20] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -93,6 +93,11 @@ const CASES: [Case; 19] = [
     Case {
         name: "registration-points",
         run: registration_points,
+    },
+    // TRIAL (tasks/657): the session, one build of the TX DC search.
+    Case {
+        name: "session",
+        run: session,
     },
     // TRIAL (tasks/653): the leakage of the dense scan's candidates.
     Case {
@@ -769,6 +774,47 @@ fn loud_wait(
                 .wait(posted, ring_full::burst_bound(LOUD_FRAMES))?,
         );
     }
+    Ok(())
+}
+
+/// TRIAL (tasks/657): nine lives, each a bring-up with one forced pass and
+/// the take-down. The first (cold, after the power cycle) and every second
+/// after it record the scans' points and the found words' leakage; the
+/// others record nothing, and their pass's cycles are the product's.
+fn session(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut passes = Vec::new();
+    let mut journals = Vec::new();
+    for life in 0..9 {
+        let journal = if life % 2 == 0 {
+            service::Journal::On
+        } else {
+            service::Journal::Off
+        };
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Zero,
+                journal,
+                scan: service::ScanMode::Plain,
+            },
+            BRING_UP,
+        )?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push((journal, up));
+        if !ok {
+            break;
+        }
+        if journal == service::Journal::On {
+            journals.push(scan_journal(cx)?);
+        }
+        cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?;
+    }
+    keep(cx, RECEIVER, "scan-passes", &passes);
+    keep(cx, RECEIVER, "scan-journals", &journals);
     Ok(())
 }
 

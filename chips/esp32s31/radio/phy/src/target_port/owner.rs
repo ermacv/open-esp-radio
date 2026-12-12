@@ -415,7 +415,7 @@ where
     let timer = parts.timer;
     let mut loan = parts.radio.phy_loan(parts.right);
     let (registers, _grant) = loan.hardware_and_grant();
-    let mut record = crate::record::PhyRecord::Clean;
+    let mut record = crate::record::PhyRecord::CLEAN;
     let site = crate::record::WaitSite::RxGain;
     let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_FIRST);
     let first = timer.sample();
