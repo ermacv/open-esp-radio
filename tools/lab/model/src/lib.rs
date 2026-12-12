@@ -298,15 +298,19 @@ impl Board {
     /// Check the board's chip and radios against the chip profiles `chips`.
     pub fn validate_chip(&self, chips: &[oer_tools_chip_profile::Profile]) -> Result<()> {
         let name = &self.id;
-        let profile = chips
-            .iter()
-            .find(|profile| profile.facts.id == self.chip)
-            .ok_or_else(|| {
-                format!(
+        // Only a board under test needs its chip's profile: a peer runs its
+        // own firmware and is flashed, reset and read as a device only.
+        let Some(profile) = chips.iter().find(|profile| profile.facts.id == self.chip) else {
+            return if self.roles.contains(&BoardRole::Dut) {
+                Err(format!(
                     "board `{name}`: chip `{}` has no profile (portable/{}/platform/chip.toml)",
                     self.chip, self.chip
                 )
-            })?;
+                .into())
+            } else {
+                Ok(())
+            };
+        };
         match self
             .radios
             .iter()
@@ -994,6 +998,24 @@ client_address = "192.168.77.2/24"
             }
             assert!(error.starts_with("line "), "{error}");
         }
+    }
+
+    #[test]
+    fn only_a_board_under_test_needs_its_chip_s_profile() {
+        let chips = [oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap()];
+        let stand = Stand::parse(STAND).unwrap();
+        // A peer whose chip has no profile passes.
+        let peer = stand.board("c5-a").unwrap();
+        assert_eq!(peer.roles, [BoardRole::Peer]);
+        peer.validate_chip(&chips).unwrap();
+        // The same board under test fails, as before.
+        let mut dut = peer.clone();
+        dut.roles = vec![BoardRole::Dut];
+        assert_eq!(
+            dut.validate_chip(&chips).unwrap_err().to_string(),
+            "board `c5-a`: chip `esp32c5` has no profile (portable/esp32c5/platform/chip.toml)"
+        );
+        stand.board("s31-a").unwrap().validate_chip(&chips).unwrap();
     }
 
     #[test]

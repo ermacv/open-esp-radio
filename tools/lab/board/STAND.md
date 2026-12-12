@@ -55,7 +55,8 @@ The stand's hubs are a cascade of Realtek RTS5423/RTS5411 hubs (USB 2 and
 USB 3 halves). The rule `stand/udev/52-oer-uhubctl.rules` lets the `uucp`
 group run `uhubctl` on them and nothing else; install it as
 `/etc/udev/rules.d/52-oer-uhubctl.rules` with sudo and reload udev
-(`cargo stand doctor` compares the two):
+(`cargo stand doctor` checks the right it gives: `uhubctl` reaches every
+stand hub without sudo):
 
 ```udev
 SUBSYSTEM=="usb", DRIVER=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="5423|5411|0423|0411", MODE="0660", GROUP="uucp"

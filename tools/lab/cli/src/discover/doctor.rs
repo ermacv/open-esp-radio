@@ -1,8 +1,11 @@
-//! Whether the host is set up for the stand: the stand file and its chip
-//! profiles, the repository's udev rule that lets the stand's user switch
-//! hub ports, `uhubctl` reaching every stand hub without sudo,
+//! Whether the host is set up for the stand, by the rights the stand's user
+//! has, not by the files that grant them (another rule may grant the same):
+//! the stand file and the chip profiles of its boards under test, `uhubctl`
+//! reaching every stand hub without sudo, `/dev/rfkill` and every attached
+//! board's USB node open to this user for reading and writing,
 //! NetworkManager leaving `wlan0` to the fixtures, and the one-time root
-//! setup of the `linux-net` helper (`linux_net`).
+//! setup of the `linux-net` helper (`linux_net`), which only a stand that
+//! declares the host's own station (`[local_station]`) requires.
 
 use std::{path::Path, time::Duration};
 
@@ -12,21 +15,34 @@ use oer_tools_lab_model::Stand;
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Where the repository's host files are installed.
-const UDEV_RULE: &str = "/etc/udev/rules.d/52-oer-uhubctl.rules";
-const NETWORKMANAGER_CONF: &str = "/etc/NetworkManager/conf.d/oer-unmanaged.conf";
+/// The radio switches' device, which the host's fixtures write.
+const RFKILL: &str = "/dev/rfkill";
 
 /// One check of the stand doctor.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Check {
     pub name: &'static str,
-    pub failure: Option<String>,
+    pub outcome: Outcome,
+}
+
+/// What a check found.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Outcome {
+    Pass,
+    /// Not set up, and nothing in the stand file needs it: what is not
+    /// available.
+    Note(String),
+    /// Not set up, and the stand needs it.
+    Fail(String),
 }
 
 fn check(name: &'static str, result: Result<()>) -> Check {
     Check {
         name,
-        failure: result.err().map(|error| error.to_string()),
+        outcome: match result {
+            Ok(()) => Outcome::Pass,
+            Err(error) => Outcome::Fail(error.to_string()),
+        },
     }
 }
 
@@ -42,14 +58,6 @@ pub fn doctor(parent: oer_tools_os_process::Parent, root: &Path, path: &Path) ->
     };
     let mut checks = vec![check("stand file", stand_check)];
     checks.push(check(
-        "udev rule",
-        same_file(
-            &root.join("tools/lab/board/stand/udev/52-oer-uhubctl.rules"),
-            Path::new(UDEV_RULE),
-        )
-        .map_err(|error| format!("{error}; install it with sudo and reload udev").into()),
-    ));
-    checks.push(check(
         "uhubctl without sudo",
         match &stand {
             Ok(stand) => uhubctl_reaches(stand),
@@ -57,40 +65,91 @@ pub fn doctor(parent: oer_tools_os_process::Parent, root: &Path, path: &Path) ->
         },
     ));
     checks.push(check(
-        "NetworkManager configuration",
-        same_file(
-            &root.join("tools/lab/router/stand/networkmanager/oer-unmanaged.conf"),
-            Path::new(NETWORKMANAGER_CONF),
-        )
-        .map_err(|error| format!("{error}; install it with sudo and reload NetworkManager").into()),
+        "rfkill for writing",
+        readable_and_writable(Path::new(RFKILL), access(Path::new(RFKILL))),
+    ));
+    checks.push(check(
+        "boards' USB nodes",
+        match &stand {
+            Ok(stand) => board_nodes(stand, &serial_links()),
+            Err(_) => Err("needs the stand file's boards".into()),
+        },
     ));
     checks.push(check("wlan0 unmanaged", wlan0_unmanaged(parent)));
-    checks.extend(linux_net::checks(root));
+    let host_station = stand
+        .as_ref()
+        .is_ok_and(|stand| stand.local_station.is_some());
+    checks.extend(linux_net::checks(host_station));
     checks
 }
 
-/// Whether `installed` holds the repository's `source`.
-pub fn same_file(source: &Path, installed: &Path) -> Result<()> {
-    let wanted = std::fs::read(source)?;
-    compare(source, &wanted, installed, std::fs::read(installed))
+/// Whether this user may open `path` for reading and writing, from
+/// `allowed`, its access(2) check: the right, not the rule that grants it.
+/// Nothing is opened: opening a board's port moves its DTR and RTS, which
+/// can reset a board another lease holds.
+fn readable_and_writable(path: &Path, allowed: std::io::Result<()>) -> Result<()> {
+    allowed.map_err(|error| {
+        format!(
+            "{} cannot be opened for reading and writing by this user: {error}",
+            path.display()
+        )
+        .into()
+    })
 }
 
-/// Whether `found`, the read of `installed`, holds `wanted`, the content of
-/// `source`: a file that is not there is not installed; one that could not
-/// be read for another reason is that error, with its path.
-fn compare(
-    source: &Path,
-    wanted: &[u8],
-    installed: &Path,
-    found: std::io::Result<Vec<u8>>,
+/// access(2) for reading and writing: the thin line.
+fn access(path: &Path) -> std::io::Result<()> {
+    rustix::fs::access(
+        path,
+        rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK,
+    )
+    .map_err(Into::into)
+}
+
+/// `/dev/serial/by-id`'s links: the thin line. No directory is no link.
+fn serial_links() -> Vec<std::path::PathBuf> {
+    std::fs::read_dir("/dev/serial/by-id")
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Every attached stand board's USB node, found among `links` by the MAC
+/// its `/dev/serial/by-id` name carries, open to this user for reading and
+/// writing. A board not attached is not checked.
+fn board_nodes(stand: &Stand, links: &[std::path::PathBuf]) -> Result<()> {
+    nodes_allowed(stand, links, access)
+}
+
+fn nodes_allowed(
+    stand: &Stand,
+    links: &[std::path::PathBuf],
+    allowed: impl Fn(&Path) -> std::io::Result<()>,
 ) -> Result<()> {
-    match found {
-        Ok(found) if found == wanted => Ok(()),
-        Ok(_) => Err(format!("{} differs from {}", installed.display(), source.display()).into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(format!("{} is not installed", installed.display()).into())
-        }
-        Err(error) => Err(format!("{} could not be read: {error}", installed.display()).into()),
+    let refused = stand
+        .boards
+        .iter()
+        .filter_map(|board| {
+            let mac = board.mac.to_ascii_uppercase();
+            let link = links.iter().find(|link| {
+                link.file_name()
+                    .is_some_and(|name| name.to_string_lossy().to_ascii_uppercase().contains(&mac))
+            })?;
+            let refused = allowed(link).err()?;
+            Some(format!("{} ({}): {refused}", board.id, link.display()))
+        })
+        .collect::<Vec<_>>();
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "not open to this user for reading and writing: {}",
+            refused.join("; ")
+        )
+        .into())
     }
 }
 
@@ -149,21 +208,51 @@ mod tests {
     }
 
     #[test]
-    fn an_installed_host_file_matches_the_repository() {
-        let source = Path::new("/repository/rule.conf");
-        let installed = Path::new("/etc/rule.conf");
-        let compare =
-            |found| compare(source, b"rule\n", installed, found).map_err(|error| error.to_string());
-        let missing = compare(Err(std::io::ErrorKind::NotFound.into())).unwrap_err();
-        assert_eq!(missing, "/etc/rule.conf is not installed");
-        // A file that could not be read is no missing file.
-        let unread = compare(Err(std::io::Error::from_raw_os_error(13))).unwrap_err();
+    fn a_right_is_checked_by_access_and_its_refusal_named() {
+        let path = Path::new("/dev/rfkill");
+        readable_and_writable(path, Ok(())).unwrap();
+        let refused = readable_and_writable(path, Err(std::io::Error::from_raw_os_error(13)))
+            .unwrap_err()
+            .to_string();
         assert!(
-            unread.starts_with("/etc/rule.conf could not be read: Permission denied"),
-            "{unread}"
+            refused.starts_with(
+                "/dev/rfkill cannot be opened for reading and writing by this user: Permission denied"
+            ),
+            "{refused}"
         );
-        let differs = compare(Ok(b"old rule\n".to_vec())).unwrap_err();
-        assert_eq!(differs, "/etc/rule.conf differs from /repository/rule.conf");
-        compare(Ok(b"rule\n".to_vec())).unwrap();
+    }
+
+    #[test]
+    fn each_attached_board_s_node_is_found_by_its_mac_and_a_refused_one_named() {
+        let stand = Stand::parse(
+            "schema = 2\n[[board]]\nid = \"s31-a\"\nusb-serial = \"1C:29:04:D0:23:A6\"\n\
+             chip = \"esp32s31\"\nroles = [\"dut\"]\n[[board]]\nid = \"away\"\n\
+             usb-serial = \"02:00:00:00:00:01\"\nchip = \"esp32s31\"\nroles = [\"dut\"]\n",
+        )
+        .unwrap();
+        let links = [
+            std::path::PathBuf::from(
+                "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_1C:29:04:D0:23:A6-if00",
+            ),
+            std::path::PathBuf::from("/dev/serial/by-id/usb-other-if00"),
+        ];
+        // The board not attached is not checked; the attached one is.
+        let asked = std::cell::RefCell::new(Vec::new());
+        nodes_allowed(&stand, &links, |path| {
+            asked.borrow_mut().push(path.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(*asked.borrow(), [links[0].clone()]);
+        let refused = nodes_allowed(&stand, &links, |_| {
+            Err(std::io::Error::from_raw_os_error(13))
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains("s31-a (/dev/serial/by-id/usb-Espressif"),
+            "{refused}"
+        );
+        assert!(!refused.contains("away"), "{refused}");
     }
 }
