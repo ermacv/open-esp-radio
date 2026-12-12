@@ -860,7 +860,8 @@ struct Root {
     phases: [Measured; 2],
 }
 
-/// The vendor's root (`phy_txiq_cal_init`): the direct frequency 0x985;
+/// The vendor's root (`phy_txiq_cal_init`): the table frequency 2 437 MHz
+/// (`phy_set_channel_rfpll_freq_new(0x985, …, 0)`, no capacitor search);
 /// the TX capacitance's byte 0xd3; the D-codes' bytes as `root` says; the
 /// D-codes read back; the Initial phase; the temperature; the Loopback
 /// phase. The frequency and the temperature are children with tests of
@@ -877,13 +878,10 @@ fn vendor_root<A: Answers>(
         dcode_0_source_select::EXTERNAL_DCODE_0, dcode_1_source_select::EXTERNAL_DCODE_1,
     };
     let mut record = PhyRecord::Clean;
-    if crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+    if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
         counter,
         hardware,
-        crate::analog::rfpll::RfpllFrequencyRequest {
-            frequency_code: 0x985,
-            offset: 0,
-        },
+        crate::analog::rfpll::table_frequency!(0x985),
         &mut record,
         WaitSite::TxIqInitFrequency,
     )

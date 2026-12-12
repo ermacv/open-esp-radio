@@ -263,19 +263,14 @@ fn bluetooth_power_take_down_fault_fails_a_good_body() {
 }
 
 #[test]
-fn bluetooth_gain_parent_starts_with_the_recovered_full_frequency_rfpll() {
+fn bluetooth_gain_parent_starts_with_the_table_frequency_2437() {
     let mut transition =
         initial_transition(crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested());
 
     assert!(matches!(
         transition.step_local().unwrap(),
-        PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::Rfpll(
-            crate::analog::rfpll::RfpllFrequencyRequest {
-                frequency_code: 0x985,
-                offset: 0,
-                ..
-            }
-        ))
+        PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::Rfpll(frequency))
+            if frequency.mhz() == 2_437
     ));
     assert_eq!(
         transition.advance_external(PhyBluetoothTxGainInitCompletion::Published(

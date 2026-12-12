@@ -664,9 +664,9 @@ pub enum PhyBluetoothTxGainInitFailure {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitAction {
-    /// The direct frequency, whole: its driver runs
-    /// [`crate::analog::rfpll::set_frequency`].
-    Rfpll(crate::analog::rfpll::RfpllFrequencyRequest),
+    /// The table frequency, whole: its driver runs
+    /// [`crate::analog::rfpll::set_table_frequency`].
+    Rfpll(crate::analog::rfpll::TableFrequency),
     /// Channel six's TX capacitance, whole: its driver runs
     /// [`crate::tx::power::bluetooth_tx_cap`].
     TxCap([u8; 6]),
@@ -688,7 +688,7 @@ pub enum PhyBluetoothTxGainInitAction {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitCompletion {
-    Rfpll(Result<crate::analog::rfpll::RfpllFrequencyOutcome, crate::fault::PhyFault>),
+    Rfpll(Result<(), crate::fault::PhyFault>),
     TxCap(Result<(), crate::fault::PhyFault>),
     /// The TX DC's three Bluetooth rows (24 bytes, by value: a completion
     /// of this step's machine).
@@ -817,10 +817,11 @@ impl PhyBluetoothTxGainInitTransition {
     ) -> Result<PhyBluetoothTxGainInitLocalStep, PhyBluetoothTxGainInitTransitionError> {
         let local = match self.step {
             PhyBluetoothTxGainInitStep::Rfpll => PhyBluetoothTxGainInitLocalStep::External(
-                PhyBluetoothTxGainInitAction::Rfpll(crate::analog::rfpll::RfpllFrequencyRequest {
-                    frequency_code: 0x985,
-                    offset: 0,
-                }),
+                // SOURCE: libphy `phy_bt_tx_gain_init`'s
+                // `phy_set_channel_rfpll_freq_new(0x985, …, 0)`: a frequency
+                // of the table, its switch and no capacitor search
+                // (tasks/648 row 5).
+                PhyBluetoothTxGainInitAction::Rfpll(crate::analog::rfpll::table_frequency!(0x985)),
             ),
             PhyBluetoothTxGainInitStep::TxCap => PhyBluetoothTxGainInitLocalStep::External(
                 PhyBluetoothTxGainInitAction::TxCap(self.parameters.capacitance),
@@ -1179,7 +1180,7 @@ impl PhyBluetoothTxGainPublicationBinding {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitExternalBinding {
-    Rfpll(crate::analog::rfpll::RfpllFrequencyRequest),
+    Rfpll(crate::analog::rfpll::TableFrequency),
     TxCap([u8; 6]),
     TxDc,
     TxPower(PhyBluetoothTxPowerExternalBinding),

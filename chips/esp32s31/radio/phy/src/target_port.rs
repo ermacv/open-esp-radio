@@ -316,12 +316,12 @@ impl<
         record: &mut PhyRecord,
     ) -> Result<PhyBluetoothTxGainInitCompletion, PhyTargetPortError> {
         match binding {
-            PhyBluetoothTxGainInitExternalBinding::Rfpll(request) => {
+            PhyBluetoothTxGainInitExternalBinding::Rfpll(frequency) => {
                 Ok(PhyBluetoothTxGainInitCompletion::Rfpll(
-                    crate::analog::rfpll::set_frequency::<D, _>(
+                    crate::analog::rfpll::set_table_frequency::<D, _>(
                         self.timer,
                         registers,
-                        request,
+                        frequency,
                         record,
                         WaitSite::BluetoothTxGainFrequency,
                     ),
