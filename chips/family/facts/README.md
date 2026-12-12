@@ -103,7 +103,8 @@ wrong, each a pure function of the facts; build scripts call it, and nothing
 it writes is in git:
 
 - `tracked_layout`: a chip's `LAYOUT` (`oer-chips-family-platform-layout`), from
-  its facts and its stack policy's `default_task_stack_bytes`
+  its facts and its stack policy's analysis placeholders
+  `analysis_task_stack_bytes` and `analysis_irq_stack_bytes`
   (`chips/<id>/facts/stack.toml`), which its layout crate's build writes
   and every `--defsym` of the linker scripts comes from;
 - `Vectors`: the staged runtime's typed Rust vector-table rows and opaque

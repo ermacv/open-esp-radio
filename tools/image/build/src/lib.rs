@@ -75,17 +75,16 @@ mod hot;
 pub mod images;
 mod installed_trap;
 pub mod instrumentation;
-mod irq_stack;
 mod large_values;
 mod manifest;
 pub mod panic_budget;
 pub mod probe;
 pub mod sizes;
+mod stacks;
 pub mod staged;
 mod strict;
 mod taken;
 pub mod target_features;
-pub mod task_stack;
 mod test_support;
 
 use std::{
@@ -184,7 +183,7 @@ impl Application {
 }
 
 /// Build `spec`: the staged pipeline of its chip, with the instrumentation
-/// classes and the task-stack declaration its application makes.
+/// classes and the stack choices its application makes.
 pub fn build(
     parent: oer_tools_os_process::Parent,
     spec: &ImageSpec,
@@ -192,11 +191,10 @@ pub fn build(
     let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
-    let task_stack = task_stack::declared(parent, &spec.root, &spec.application.package)?;
     let critical_section_hart =
         critical_section::declared(parent, &spec.root, &spec.application.package, &profile)?;
     let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
-    let irq_stacks = irq_stack::declared(parent, &spec.root, &spec.application.package, &profile)?;
+    let stacks = stacks::declared(parent, &spec.root, &spec.application.package, &profile)?;
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
     let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
     let installed = installed_trap::declared(parent, &spec.root, &spec.application.package)?;
@@ -211,10 +209,9 @@ pub fn build(
         &profile,
         staged::Declared {
             instrumentation: &instrumentation,
-            task_stack,
             critical_section_hart,
             harts: &harts,
-            irq_stacks: &irq_stacks,
+            stacks: &stacks,
             installed: &installed,
             panics: &panics,
             hot,
@@ -551,7 +548,6 @@ pub(crate) fn apply_outcome(
     elf: CheckedElf,
     outcome: CheckOutcome,
     bundle: &mut oer_tools_image_bundle::ImageBundle,
-    enforce_stack: bool,
 ) -> Result<()> {
     let mut failed = Vec::new();
     for name in checks.requested(elf) {
@@ -567,9 +563,7 @@ pub(crate) fn apply_outcome(
                 .push(format!("check `{name}` does not apply: {reason}"));
         }
         if !result.passes() {
-            if checks.enforced.requires(&name)
-                || (enforce_stack && name == oer_tools_image_checks::STACK)
-            {
+            if checks.enforced.requires(&name) {
                 failed.push(format!("{name} ({elf:?}): {result}"));
             } else {
                 bundle.warnings.push(format!(

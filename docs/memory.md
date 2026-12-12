@@ -120,19 +120,20 @@ contracts: [Hardware memory](hardware-memory.md).
   generator cannot place the task stacks in are refused where the facts are
   read. Runtime linker-marker tables are generated and indexed by hart;
   empty ranges contribute no allocation.
-- An image that declares `task-stack = "proven"` sizes every used task
-  stack to `align16(bound + minimum_free_bytes)` in the final link. Other
-  images use that hart's policy `allocation_bytes`, else its
-  `default_task_stack_bytes` policy entry or chip layout default. Without
-  the declaration the boot hart's task bound may be partial: its known part
-  must fit and unresolved sites are reported. Secondary task roots require
-  complete bounds.
-  Defaults cover the entire geometry, including explicit zeroes for contained
-  harts; a declared launch template takes its `launch_bytes` before a proven
-  bound sizes it, and its interrupt stack the analysis placeholder until its
-  bound sizes it in the second link. The
-  stage-two header's used-hart word names every hart with a task stack, and
-  the image gate holds it to the policy. See the [image linker](../tools/image/linker/README.md).
+- A task stack and an interrupt stack follow one rule of size: a proven
+  bound sizes the stack, `align16(ceil(bound * (100 + margin) / 100))`, the
+  margin the image's (`stack-margin-percent`, zero included) or else the
+  stack policy's (10%); a stack whose bound is not proven takes the size
+  its image declares (`task-stack`, `irq-stack`); neither, or both, fails
+  the link. The first link places the policy's analysis placeholders; the
+  second places the sized stacks. A task stack's guard (the policy's
+  `task_stack_guard_bytes`, placed unless the image declines it with
+  `task-stack-guard = "declined"`) lies below its bottom, aligned to its
+  size, and trigger 0 watches it. The runtime's stack painting is the
+  stand's report of what a workload used against the proven bound, not a
+  gate. The stage-two header's used-hart word names every hart with a task
+  stack, and the image gate holds it to the policy. See the
+  [image linker](../tools/image/linker/README.md).
 - The staged runtime exports `_runtime_exception_frames` from its trap policy.
   The IRQ bound adds that many complete exception entry/handler bounds above
   the per-level interrupt sum. Its reset gate permits one platform reset attempt;
@@ -142,7 +143,7 @@ contracts: [Hardware memory](hardware-memory.md).
   software guarantee. The FPU remains disabled throughout the trap closure.
 - The image linker sizes each used hart's IRQ stack to
   `align16(ceil(bound * (100 + margin) / 100)) + guard`, the margin the
-  image's (`irq-stack-margin-percent`, zero included) or else the stack
+  image's (`stack-margin-percent`, zero included) or else the stack
   policy's (10%). A hart whose bound is not proven takes the size its image
   declares (`irq-stack`) plus its guard; neither, or both, fails the build.
   No maximum limits a stack: the SRAM does. The guard is the stack policy's,
@@ -152,7 +153,8 @@ contracts: [Hardware memory](hardware-memory.md).
   allocation minus the guard. Guard frame coverage, unknown frames and guard
   storage are reported, never gates. See the
   [image linker](../tools/image/linker/README.md).
-- Task-stack roots, storage and free-space reserves are policy inputs:
+- Stack roots, storage, the margin, the guards and the analysis
+  placeholders are policy inputs:
   [S31 policy](../chips/esp32s31/facts/stack.toml).
 - Static bounds and their assumptions are described in [execution in the
   architecture](architecture.md#execution) and the

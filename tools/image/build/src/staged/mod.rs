@@ -33,12 +33,9 @@ pub(crate) struct CompileInput<'a> {
     profile: &'a oer_tools_chip_profile::Profile,
     instrumentation: &'a Instrumentation,
     policy: &'a StackPolicy,
-    task_stack_proven: bool,
-    /// The task stacks' reserve the image chose under a proven bound.
-    task_stack_reserve: Option<u32>,
     critical_section_hart: u32,
     harts: &'a [u32],
-    irq_stacks: &'a crate::irq_stack::IrqStackChoices,
+    stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
     installed: &'a [oer_tools_image_checks::roots::InstalledTrap],
     panics: &'a oer_tools_image_checks::panics::Contract,
@@ -68,10 +65,9 @@ const LOADER_REPORT: &str = "bootstrap-loader.txt";
 /// What the image's manifest declares for its build.
 pub(crate) struct Declared<'a> {
     pub(crate) instrumentation: &'a Instrumentation,
-    pub(crate) task_stack: crate::task_stack::TaskStackChoices,
     pub(crate) critical_section_hart: u32,
     pub(crate) harts: &'a [u32],
-    pub(crate) irq_stacks: &'a crate::irq_stack::IrqStackChoices,
+    pub(crate) stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
     pub(crate) installed: &'a [oer_tools_image_checks::roots::InstalledTrap],
     pub(crate) panics: &'a oer_tools_image_checks::panics::Contract,
@@ -91,10 +87,9 @@ pub(crate) fn build<H: Hold>(
 ) -> Result<ImageBundle> {
     let Declared {
         instrumentation,
-        task_stack,
         critical_section_hart,
         harts,
-        irq_stacks,
+        stacks,
         installed,
         panics,
         hot,
@@ -122,18 +117,12 @@ pub(crate) fn build<H: Hold>(
     bundle.layout_seed = spec.layout_seed;
     let log = BuildLog::create(parent, fs, &output.join(files::BUILD_LOG))?;
     // The image's declared harts resolve the policy's launch templates.
-    // The image's own interrupt-stack margin, where it sets one, its choice
-    // of the guard, and its task stacks' reserve under a proven bound.
-    let task_stack_proven = task_stack.proven;
+    // The image's own stack margin, where it sets one, and its choices of
+    // the guards.
     let policy = StackPolicy::load(fs, &root.join(&spec.stack_policy))?
         .for_image(harts)?
-        .with_image_irq_stack_margin(irq_stacks.margin_percent)
-        .with_image_irq_stack_guard(irq_stacks.guard)
-        .with_image_task_stack_reserve(task_stack.reserve);
-    if task_stack_proven {
-        // One source of the size: the bound, not also the policy.
-        policy.proven_task_stacks()?;
-    }
+        .with_image_stack_margin(stacks.margin_percent)
+        .with_image_guards(stacks.irq_guard, stacks.task_guard);
     let Compiled {
         runtime_elf,
         runtime_crc32,
@@ -146,11 +135,9 @@ pub(crate) fn build<H: Hold>(
             profile,
             instrumentation,
             policy: &policy,
-            task_stack_proven,
-            task_stack_reserve: task_stack.reserve,
             critical_section_hart,
             harts,
-            irq_stacks,
+            stacks,
             installed,
             panics,
             hot,
@@ -204,7 +191,6 @@ pub(crate) fn build<H: Hold>(
                     elf: &bootstrap_elf,
                     flat: None,
                     output: &output,
-                    task_stack_proven: false,
                     critical_section_hart,
                     stage_two_elf: Some(&runtime_elf),
                     panics: Some(panics),
@@ -223,7 +209,6 @@ pub(crate) fn build<H: Hold>(
             crate::CheckedElf::Bootstrap,
             outcome,
             &mut bundle,
-            false,
         )?;
     }
 

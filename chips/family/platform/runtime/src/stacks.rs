@@ -75,7 +75,7 @@ pub use crate::vectors::VECTOR_TABLE_WORDS;
 static IRQ_PAINTED: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
 
 /// Debug trigger of the interrupt-stack guard. Trigger 0 is the task stack
-/// guard ([`watch_task_stack`]); trigger 1 stays free.
+/// guard ([`guard_task_stack`]); trigger 1 stays free.
 #[cfg(target_arch = "riscv32")]
 const IRQ_STACK_GUARD_TRIGGER: usize = 2;
 
@@ -210,15 +210,16 @@ pub(crate) fn verify_current_hart_vectors() -> Result<(), crate::BootError> {
     Ok(())
 }
 
-/// Arm trigger 0 as a store watchpoint on the word at `address`, the bottom
-/// of the task stack; a trigger a connected debugger owns stays its own.
+/// Arm trigger 0 as a store watchpoint on `guard`, the guard below the
+/// task stack; a trigger a connected debugger owns stays its own. Compiled
+/// only in an image that places its task stacks' guards
+/// (`task_stack_guard`); there the linked guard is the stack policy's.
 ///
-/// Call with local interrupts disabled and the runtime's word-aligned task
-/// stack bottom; the runtime reserves trigger 0 for this guard.
-#[cfg(target_arch = "riscv32")]
-pub(crate) fn watch_task_stack(address: usize) -> Result<(), crate::BootError> {
-    // A NAPOT region of four bytes: the word's address with one trailing one.
-    let data2 = guard::napot_guard(address, 4)?;
+/// Call with local interrupts disabled; the runtime reserves trigger 0 for
+/// this guard.
+#[cfg(all(target_arch = "riscv32", task_stack_guard))]
+pub(crate) fn guard_task_stack(guard: core::ops::Range<usize>) -> Result<(), crate::BootError> {
+    let data2 = guard::napot_guard(guard.start, guard.len())?;
     oer_portable_riscv::arm_store_trigger(TASK_STACK_GUARD_TRIGGER, data2);
     Ok(())
 }

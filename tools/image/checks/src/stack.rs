@@ -51,8 +51,6 @@ use oer_tools_image_stack::{
 use oer_tools_os_process::Parent;
 
 pub use coverage::{Coverage, CoverageCategory, CoveragePolicy, CoverageReview};
-#[cfg(test)]
-use oer_tools_chip_profile::policy::TaskStack;
 use oer_tools_chip_profile::policy::{StackPolicy, Storage};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -331,7 +329,7 @@ impl Image {
     /// The image has an interrupt contract and `policy` names no margin.
     pub fn hold_irq_stacks_to(&mut self, policy: &StackPolicy) -> Result<()> {
         if let Some(contract) = &mut self.contract {
-            contract.irq_margin_percent = policy.irq_stack_margin_percent()?;
+            contract.irq_margin_percent = policy.stack_margin_percent()?;
         }
         Ok(())
     }
@@ -391,7 +389,7 @@ impl Image {
                     &root.join(profile.stack_policy()),
                     inputs,
                 )?;
-                Contract::of(profile, policy.irq_stack_margin_percent()?, link.stage)?
+                Contract::of(profile, policy.stack_margin_percent()?, link.stage)?
             }
             _ => None,
         };
@@ -680,11 +678,8 @@ pub struct StackAudit {
     pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
     /// Independent task roots, reported without changing the stack gate.
     pub task_bounds: Vec<Bound>,
-    /// The image declares these stacks proven: [`Self::check`] fails on any
-    /// unresolved path in them.
-    pub declared_proven: bool,
     /// The boot identity from the image's chip contract, absent without a contract.
-    boot_hart: Option<u32>,
+    pub(crate) boot_hart: Option<u32>,
     /// Where the task stack's size came from, when the image's link says.
     pub size_sources: BTreeMap<u32, crate::linker::task_stack::SizeSource>,
     /// The verified jump into stage two that ends the bootstrap stack's path.
@@ -762,12 +757,11 @@ impl StackAudit {
                     return Err(format!("duplicate task root for hart {hart}").into());
                 }
                 let name = &root.name;
-                let stack = root.stack;
-                let storage = match stack.storage() {
+                let storage = match root.storage {
                     Storage::Symbol(symbol) => format!("`{symbol}`"),
                     Storage::Range { bottom, top } => format!("`{bottom}`..`{top}`"),
                 };
-                let Some(storage_bounds) = image.storage(stack.storage())? else {
+                let Some(storage_bounds) = image.storage(root.storage)? else {
                     return Err(format!("the image links no {name} ({storage})").into());
                 };
                 for &(start, end, previous) in &ranges {
@@ -776,10 +770,10 @@ impl StackAudit {
                     }
                 }
                 ranges.push((storage_bounds.start, storage_bounds.end, name));
-                let root_address = image.symbol(&stack.root).ok_or_else(|| {
+                let root_address = image.symbol(root.root).ok_or_else(|| {
                     format!(
                         "the image has no `{}`, the root the policy names for its {name}",
-                        stack.root
+                        root.root
                     )
                 })?;
                 let walked = image
@@ -799,9 +793,9 @@ impl StackAudit {
                 bounds.push(StackBound {
                     name: name.clone(),
                     hart: root.hart,
-                    root: stack.root.clone(),
+                    root: root.root.to_owned(),
                     storage,
-                    minimum_free_bytes: u64::from(stack.minimum_free_bytes),
+                    minimum_free_bytes: u64::from(root.minimum_free_bytes),
                     linked: (storage_bounds.capacity, walked),
                     path,
                     unresolved,
@@ -834,7 +828,6 @@ impl StackAudit {
             stacks: bounds,
             resources: image.resources.clone(),
             task_bounds,
-            declared_proven: false,
             boot_hart: image
                 .contract
                 .as_ref()
@@ -879,23 +872,6 @@ impl StackAudit {
                 return Err(format!(
                     "the {}'s bound assumes {assumption}, which the gate does not admit",
                     stack.name
-                )
-                .into());
-            }
-            let secondary = stack.hart.is_some() && stack.hart != self.boot_hart;
-            if (self.declared_proven || secondary)
-                && (bound.bytes.is_none() || !stack.unresolved.is_empty())
-            {
-                return Err(format!(
-                    "{}, but the {} has {} unresolved sites:\n{}",
-                    if secondary {
-                        "a secondary hart runs only with a proven bound"
-                    } else {
-                        "image declares task-stack proven"
-                    },
-                    stack.name,
-                    stack.unresolved.len(),
-                    stack.render()
                 )
                 .into());
             }
@@ -946,11 +922,6 @@ impl StackAudit {
                 ));
         }
         let mut out = budget::header(&resources);
-        if self.declared_proven {
-            out.push_str(
-                "task stacks: the image sizes them from their bound; an unresolved path fails\n",
-            );
-        }
         if self.expression_limited_functions != 0 {
             let _ = writeln!(
                 out,
@@ -1011,17 +982,10 @@ impl StackAudit {
         }
         for stack in &self.stacks {
             if let Some(source) = stack.hart.and_then(|hart| self.size_sources.get(&hart)) {
-                let source = match *source {
-                    crate::linker::task_stack::SizeSource::Bound => format!(
-                        "the {} bound plus the policy's minimum free bytes",
-                        stack.state()
-                    ),
-                    other => other.to_string(),
-                };
                 let _ = writeln!(
                     out,
-                    "{}: {} bytes allocated from {source}; minimum free {} bytes",
-                    stack.name, stack.linked.0, stack.minimum_free_bytes
+                    "{}: {} bytes allocated from {source}",
+                    stack.name, stack.linked.0
                 );
             }
         }

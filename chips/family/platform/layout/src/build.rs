@@ -137,9 +137,9 @@ pub fn configure_runtime(
     Ok(())
 }
 
-/// What linking a stage-two runtime of `layout` takes: code, data and task
-/// stacks in PSRAM, interrupt entries, stacks and DMA state in internal
-/// SRAM. The chip binding evaluates `layout.runtime_psram()` in a const
+/// What linking a stage-two runtime of `layout` takes: code and data in
+/// PSRAM, task stacks in the region the chip's facts name, interrupt
+/// entries, stacks and DMA state in internal SRAM. The chip binding evaluates `layout.runtime_psram()` in a const
 /// initializer and passes that admitted subregion as `runtime_psram`;
 /// `variable` reads the image's stack allocations and layout seed.
 pub fn runtime(
@@ -149,14 +149,21 @@ pub fn runtime(
     variable: &dyn Fn(&str) -> Option<std::string::String>,
 ) -> Result<Link, std::boxed::Box<dyn std::error::Error>> {
     let mut out = Link::default();
-    for (hart, &default_task) in layout.task_stack_bytes.iter().enumerate() {
+    for hart in 0..layout.harts as usize {
+        // Without the image's allocation the boot hart takes the analysis
+        // placeholder and every other hart none.
+        let default_task = if hart == layout.boot_hart as usize {
+            layout.analysis_task_stack_bytes
+        } else {
+            0
+        };
         let task = stack_allocation(
             &mut out,
             variable,
             "TASK",
             hart,
             default_task,
-            layout.psram.length(),
+            layout.task_stacks.length(),
         )?;
         let irq = stack_allocation(
             &mut out,

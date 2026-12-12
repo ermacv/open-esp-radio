@@ -56,12 +56,9 @@ pub(crate) fn roots(
     for root in policy.runtime_task_stacks() {
         let hart = root.hart.ok_or("runtime task root has no hart")?;
         let address = image
-            .symbol(&root.stack.root)
-            .ok_or_else(|| format!("hart {hart} has no task entry `{}`", root.stack.root))?;
-        roots.insert(
-            (hart, address),
-            format!("hart{hart}-entry:{}", root.stack.root),
-        );
+            .symbol(root.root)
+            .ok_or_else(|| format!("hart {hart} has no task entry `{}`", root.root))?;
+        roots.insert((hart, address), format!("hart{hart}-entry:{}", root.root));
     }
     for entry in table {
         if let Some(handler) = entry.handler {

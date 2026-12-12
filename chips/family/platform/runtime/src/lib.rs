@@ -273,10 +273,15 @@ impl<P: oer_chips_family_platform_port::EarlyText> Handoff<P> {
             controller,
             interrupt_table,
         )?;
-        // Interrupts are disabled and trigger 0 is the runtime's;
-        // the generated table names this checked hart's word-aligned task bottom.
-        let hart = oer_chips_family_platform_port::BOOT_HART;
-        stacks::watch_task_stack(hart.at(&layout::stack_symbols()).task.start)?;
+        // Interrupts are disabled and trigger 0 is the runtime's; the
+        // generated table names this checked hart's task-stack guard.
+        #[cfg(task_stack_guard)]
+        stacks::guard_task_stack(
+            oer_chips_family_platform_port::BOOT_HART
+                .at(&layout::stack_symbols())
+                .task_guard
+                .clone(),
+        )?;
         Ok((
             mapping,
             Adopted {

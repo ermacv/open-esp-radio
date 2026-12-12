@@ -28,10 +28,6 @@ pub struct Spec {
     pub root: PathBuf,
     pub chip: String,
     pub stack_policy: PathBuf,
-    /// The image declares its per-hart task stacks proven: the link sizes it from
-    /// the bound of the first ELF.
-    #[serde(default)]
-    pub task_stack_proven: bool,
     /// The harts the image declares: they resolve the stack policy's launch
     /// templates (`StackPolicy::for_image`).
     #[serde(default)]
@@ -40,18 +36,22 @@ pub struct Spec {
     /// is not proven (`[package.metadata.open-radio] irq-stack`).
     #[serde(default)]
     pub irq_stacks: Vec<super::irq_stacks::DeclaredIrqStack>,
-    /// The margin above a proven interrupt-stack bound the image chose
-    /// (`irq-stack-margin-percent`); absent, the stack policy's.
+    /// The task-stack sizes the image declares for harts whose bound is
+    /// not proven (`[package.metadata.open-radio] task-stack`).
     #[serde(default)]
-    pub irq_stack_margin_percent: Option<u32>,
+    pub task_stacks: Vec<super::task_stack::DeclaredTaskStack>,
+    /// The margin above a proven stack bound the image chose
+    /// (`stack-margin-percent`); absent, the stack policy's.
+    #[serde(default)]
+    pub stack_margin_percent: Option<u32>,
     /// Whether the image places its interrupt stacks' guards
     /// (`irq-stack-guard`).
     #[serde(default)]
-    pub irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard,
-    /// The task stacks' reserve the image chose under a proven bound
-    /// (`task-stack-reserve-bytes`); absent, the stack policy's.
+    pub irq_stack_guard: oer_tools_chip_profile::policy::StackGuard,
+    /// Whether the image places its task stacks' guards
+    /// (`task-stack-guard`).
     #[serde(default)]
-    pub task_stack_reserve_bytes: Option<u32>,
+    pub task_stack_guard: oer_tools_chip_profile::policy::StackGuard,
     /// The highest hot level the image takes (`hot`); absent, none.
     #[serde(default)]
     pub hot: Option<super::hot::Level>,
@@ -88,9 +88,8 @@ impl Spec {
             inputs,
         )?
         .for_image(&self.harts)?
-        .with_image_irq_stack_margin(self.irq_stack_margin_percent)
-        .with_image_irq_stack_guard(self.irq_stack_guard)
-        .with_image_task_stack_reserve(self.task_stack_reserve_bytes);
+        .with_image_stack_margin(self.stack_margin_percent)
+        .with_image_guards(self.irq_stack_guard, self.task_stack_guard);
         let profile = policy.runtime_profile(&profile)?;
         // Compiler facts are an input of the link: the list the wrapper
         // wrote beside this link's output names every crate's facts.
@@ -157,7 +156,8 @@ pub struct Placement {
     pub functions: Vec<PlacedFunction>,
     #[serde(default)]
     pub irq_stacks: Vec<super::irq_stacks::Allocation>,
-    /// The per-hart task stacks of an image that declares it proven.
+    /// The per-hart task stacks, each sized from its proven bound or the
+    /// image's declaration.
     #[serde(default)]
     pub task_stacks: Vec<super::task_stack::Allocation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -361,8 +361,8 @@ pub(super) fn analyze(
     inputs: &mut Inputs,
 ) -> Result<Placement> {
     let Some((image, profile, policy)) = spec.image(parent, fs, output, inputs)? else {
-        if spec.task_stack_proven {
-            return Err("the image declares its task stack proven, but its chip has no memory map and interrupt contract".into());
+        if !spec.task_stacks.is_empty() {
+            return Err("the image declares task-stack sizes, but its chip has no memory map and interrupt contract".into());
         }
         return Ok(Placement::default());
     };
@@ -395,11 +395,9 @@ pub(super) fn analyze(
     let free = free_after_stacks(&stacks, placement.free_sram(), &irq_stacks)?;
     let mut placement = Placement::select(&requested, sections, free)?;
     placement.irq_stacks = irq_stacks;
-    if spec.task_stack_proven {
-        let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
-        placement.task_stacks =
-            super::task_stack::report_and_select(fs, directory, &audit, &policy)?;
-    }
+    let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
+    placement.task_stacks =
+        super::task_stack::report_and_select(fs, directory, &audit, &policy, &spec.task_stacks)?;
     Ok(placement)
 }
 

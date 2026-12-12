@@ -140,9 +140,6 @@ pub struct CheckInput<'a> {
     pub flat: Option<&'a Path>,
     /// The bundle's directory, where reports go.
     pub output: &'a Path,
-    /// The image declares its task stacks proven: an unresolved path in one
-    /// fails the stack check.
-    pub task_stack_proven: bool,
     /// The only hart whose reachable code may enter the critical section.
     pub critical_section_hart: u32,
     /// The stage-two ELF the bootstrap enters, for the bootstrap's `handoff`.
@@ -371,16 +368,25 @@ impl Gates {
     ) -> Result<CheckOutcome> {
         let mut outcome = CheckOutcome::default();
         let mut image_profile = input.policy.runtime_profile(input.profile)?;
-        // The image linker sized a proven task stack; its range is exactly
-        // that size.
+        // The image linker sized each task stack; its range is exactly that
+        // size.
         let linked_task_stack =
             linker::strict::Placement::read(input.fs, input.output)?.task_stacks;
         for allocation in &linked_task_stack {
-            StackPolicy::set_task_stack_bytes(
-                &mut image_profile,
-                allocation.hart,
-                allocation.bytes,
-            )?;
+            let names = [
+                format!("__runtime_cpu{}_task_stack_bottom", allocation.hart),
+                format!("__runtime_cpu{}_task_stack_top", allocation.hart),
+            ];
+            image_profile
+                .facts
+                .placement
+                .as_mut()
+                .ok_or("task stacks require placement rules")?
+                .range
+                .iter_mut()
+                .find(|rule| rule.range == names)
+                .ok_or_else(|| format!("hart {} has no task stack rule", allocation.hart))?
+                .bytes = Some(u64::from(allocation.bytes));
         }
         let profile = &image_profile;
         let chip = |table: &str| {
@@ -692,20 +698,11 @@ impl Gates {
                                     forbidden_rom(input.profile),
                                     audit.roots(input.policy),
                                 )?;
-                                audit.declared_proven = input.task_stack_proven;
-                                for root in input.policy.runtime_task_stacks() {
-                                    if let Some(hart) = root.hart {
-                                        audit.size_sources.insert(
-                                            hart,
-                                            linker::task_stack::SizeSource::of(
-                                                input.policy,
-                                                hart,
-                                                linked_task_stack
-                                                    .iter()
-                                                    .find(|allocation| allocation.hart == hart),
-                                            ),
-                                        );
-                                    }
+                                for allocation in &linked_task_stack {
+                                    audit.size_sources.insert(
+                                        allocation.hart,
+                                        linker::task_stack::SizeSource::of(allocation),
+                                    );
                                 }
                                 if let Some(sizes) = &mut outcome.sizes {
                                     for stack in &audit.stacks {

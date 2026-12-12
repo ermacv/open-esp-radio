@@ -157,25 +157,22 @@ an image runs: each declared secondary uses its stack policy's launch template
 (`StackPolicy::for_image`), and every undeclared template stays unused. The
 image linker's analysis specification carries the same set.
 `cargo fw probe` emits reachability reports only, even for runtime-linked binaries;
-it does not run this gate. It proves no task stack and refuses a manifest that
-declares `task-stack = "proven"`, naming `cargo fw build`, which proves it.
+it does not run this gate. Its stacks are sized as an image's: a proven
+bound, else the size the probe declares.
 `cargo fw flash` uses an existing bundle without rerunning its checks.
 For app `build`, a `partial + ?` interrupt stack, an exceeded budget or an
 unadmitted assumption fails the build and CI; a bound conditional only on
-the admitted executor invariant passes with a warning. An image that declares
-`task-stack = "proven"` under its `[package.metadata.open-radio]` is held to
-more: any unresolved path in a task stack's bound fails its build, with the
-unresolved sites listed, and `runtime-stack.txt` says the image sizes the
-stacks from their bound. A task stack whose image declares it proven is sized
-at link time to its bound (proven, or conditional on an admitted assumption)
-plus its reserve, by the image linker (see the
-[image linker](../linker/README.md)); `runtime-stack.txt` names the source of
-the size. The reserve is the policy's minimum free bytes unless the image
-sets `task-stack-reserve-bytes` (a byte count, zero included) beside
-`task-stack = "proven"`; the key without it fails the build, naming why:
-under a partial bound the reserve covers the unresolved sites and stays the
-policy's. A policy that also sets `allocation_bytes` is an error. Any other
-value of `task-stack` is an error. HIL retains its
+the admitted executor invariant passes with a warning. A task stack follows
+the interrupt stacks' rule of size: a proven bound (or one conditional on an
+admitted assumption) sizes it with the margin, at link time by the image
+linker (see the [image linker](../linker/README.md)); a task stack whose
+bound is not proven takes the size the image declares, `task-stack = { boot
+= <bytes>, 1 = <bytes> }`, its unresolved sites listed in
+`runtime-stack.txt`; neither, or a declaration beside a proof, fails the
+link. `runtime-stack.txt` names the source of each size; the stack check
+after the link is reported. The task stacks' guard is the image's
+choice, `task-stack-guard = "placed"` (the default) or `"declined"`. Any other
+value of these keys is an error. HIL retains its
 `Product`/`Diagnostic` interrupt policy according to image class: diagnostic
 images report strict/executor-task code placement violations and breaches of the
 hardware class as warnings; other images
@@ -340,20 +337,21 @@ by the HIL target's policy. A secondary hart runs only in an image that
 declares it, from its launch template's root (the image's
 `secondary_entry!`), where it may run its own executor's tasks. Each stack names the function that
 runs on it from its top (its root, by symbol), its storage (a sized symbol, or a
-linker script's bottom and top symbols) and `minimum_free_bytes`: the root's
-worst-case call chain (`Analysis::bound_with`) must leave the storage that
-many bytes. The runtime's root is `runtime_main` on the boot hart's task stack, which
+linker script's bottom and top symbols); the bootstrap's stack also names
+`minimum_free_bytes`, which the root's worst-case call chain
+(`Analysis::bound_with`) must leave free. A runtime stack keeps no such
+reserve: its bound sizes it. The runtime's root is `runtime_main` on the boot hart's task stack, which
 the platform runtime's assembly enters at the stack's top; the bootstrap's is
 the staged bootstrap's `bootstrap_main`. A root the image lacks fails, as does a stack
 without storage.
-Unless the image declares `task-stack = "proven"`, the boot hart's task bound
-may be `partial + ?`: an executor's task polls and trait
-objects leave sites no fact resolves. It passes with a warning when the part
-it proves fits, and the report lists every unresolved site with its reason
-and function; runtime stack painting, with the same reserves (the build hands
-them to the firmware as `OPEN_RADIO_*_STACK_MINIMUM_FREE_BYTES`), checks the
-exercised call chains. Secondary task roots require complete bounds; unused
-harts link zero bytes for both stack kinds.
+A task bound that reaches a function without a frame record and without its
+coverage review is not proven either: its image declares the stack's size.
+A task bound of a stack the image declares may be `partial + ?`: an
+executor's task polls and trait objects leave sites no fact resolves. It
+passes with a warning when the part it proves fits the declared size, and the
+report lists every unresolved site with its reason and function; runtime
+stack painting is the stand's report of the exercised call chains against
+the bound. Unused harts link zero bytes for both stack kinds.
 The gate also fails an ELF without `.stack_sizes`
 records and every function of `oer-tools-image-stack`'s inventory without a record
 that `stack-coverage.toml` does not review exactly once (assembly, vector data,
@@ -414,9 +412,9 @@ start and one of hart 1's into the top of hart 0's stack, unreported; the
 guard table's line for each hart says so. There is no shared
 guard-size constant and no maximum. A stack with a proven bound takes
 `align16(ceil(bound * (100 + margin) / 100)) + guard`; the margin is the
-stack policy's `irq_stack_margin_percent` (10) unless the image sets
-`irq-stack-margin-percent` under `[package.metadata.open-radio]` (a whole
-number of per cent, zero included). A hart whose bound is not proven, in any
+stack policy's `stack_margin_percent` (10) unless the image sets
+`stack-margin-percent` under `[package.metadata.open-radio]` (a whole
+number of per cent, zero included, one figure for both kinds of stack). A hart whose bound is not proven, in any
 build, a probe's included, takes the size its image declares,
 `irq-stack = { boot = <bytes>, 1 = <bytes> }` (the bytes above the guard,
 harts named as `harts` names them), plus its guard; neither a proof nor a
@@ -437,9 +435,8 @@ bound of the image, since it may be taken on whatever stack is current
 (`tools/image/stack/README.md`).
 The SRAM limits the stacks. `interrupt-stack.txt` reports the bound,
 percentage margin, guard, allocated bytes and source per hart; the usable
-budget is the actual linked allocation minus that hart's guard. The task
-stack's reserve is `minimum_free_bytes`, a byte count of its own policy entry,
-not this percentage.
+budget is the actual linked allocation minus that hart's guard. A task stack
+takes the same margin; its guard lies below it, apart from its bytes.
 The debug trigger
 catches a write into the guard, not a change of `sp`: a function may lower
 `sp` by its whole frame before writing, or skip the guard with a larger frame.

@@ -530,11 +530,11 @@ const BASE: &str = r#"
 schema = 6
 coverage_policy = "coverage.toml"
 max_move_bytes = 4096
+analysis_task_stack_bytes = 1024
 
 [core.0.task_stack]
 root = "runtime_main"
 storage_symbol = "boot_stack"
-minimum_free_bytes = 512
 
 [core.0.interrupt_stack]
 
@@ -680,7 +680,6 @@ flash-xip = { access = "rx", kind = "cached" }
         elf: &directory.join("bootstrap.elf"),
         flat: None,
         output: directory,
-        task_stack_proven: false,
         critical_section_hart: 0,
         stage_two_elf: None,
         panics: None,
@@ -707,8 +706,9 @@ fn audit(
     fs: &Memory,
     policy: &StackPolicy,
     image: &Image,
-    stack: impl Fn(&StackPolicy) -> &TaskStack,
+    stack: impl Fn(&StackPolicy) -> Root<'_>,
 ) -> Result<StackAudit> {
+    let (root, storage, minimum_free_bytes) = stack(policy);
     let mut audit = StackAudit::of(
         fs,
         image,
@@ -716,12 +716,30 @@ fn audit(
         &[oer_tools_chip_profile::policy::StackRoot {
             hart: Some(0),
             name: "test stack".into(),
-            stack: stack(policy),
+            root,
+            storage,
+            minimum_free_bytes,
         }],
     )?;
     // This fixture declares hart zero as its boot hart without a chip contract.
     audit.boot_hart = Some(0);
     Ok(audit)
+}
+
+/// A stack's root, storage and reserve, as a [`StackRoot`] holds them.
+type Root<'a> = (&'a str, Storage<'a>, u32);
+
+/// Hart 0's task stack held to a reserve of 512 bytes: the gate's budget
+/// with a reserve, the bootstrap stack's rule, on the task stack's fixture.
+fn reserved_task(policy: &StackPolicy) -> Root<'_> {
+    let stack = policy.task_stack(0).unwrap();
+    (&stack.root, stack.storage(), 512)
+}
+
+/// The bootstrap stack with its own reserve.
+fn bootstrap(policy: &StackPolicy) -> Root<'_> {
+    let stack = policy.bootstrap_stack.as_ref().unwrap();
+    (&stack.root, stack.storage(), stack.minimum_free_bytes)
 }
 
 #[test]
@@ -751,8 +769,12 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
                 "placed".to_owned()
             ),
             (
-                format!("OPEN_RADIO_TASK_STACK_HART{}_MINIMUM_FREE_BYTES", 0),
-                "512".to_owned()
+                oer_tools_chip_profile::policy::TASK_STACK_GUARD_ENV.to_owned(),
+                "placed".to_owned()
+            ),
+            (
+                format!("OPEN_RADIO_TASK_STACK_HART{}_BYTES", 0),
+                "1024".to_owned()
             ),
         ]
     );
@@ -810,11 +832,11 @@ fn a_policy_out_of_its_schema_fails() {
     assert!(
         load(BASE.replace("root = \"runtime_main\"\nstorage", "root = \"\"\nstorage")).is_err()
     );
-    assert!(load(BASE.replace("minimum_free_bytes = 512", "minimum_free_bytes = 0")).is_err());
+    assert!(load(BASE.replace("minimum_free_bytes = 64", "minimum_free_bytes = 0")).is_err());
     assert!(
         load(BASE.replace(
-            "minimum_free_bytes = 512",
-            "minimum_free_bytes = 512\nunknown = true"
+            "storage_symbol = \"boot_stack\"\n",
+            "storage_symbol = \"boot_stack\"\nminimum_free_bytes = 512\n"
         ))
         .is_err()
     );
@@ -822,15 +844,18 @@ fn a_policy_out_of_its_schema_fails() {
     // A policy of the move limit alone names no stacks; one that names
     // some names all of them.
     let compiler = StackPolicy::load(&fs, {
-        fs.put(&path, b"schema = 6\nmax_move_bytes = 4096\n")
-            .unwrap();
+        fs.put(
+            &path,
+            b"schema = 6\nmax_move_bytes = 4096\nanalysis_task_stack_bytes = 1024\n",
+        )
+        .unwrap();
         &path
     })
     .unwrap();
     assert!(compiler.stacks().is_err());
     assert!(compiler.runtime_environment().is_empty());
     assert!(
-        load("schema = 6\nmax_move_bytes = 4096\ncoverage_policy = \"c.toml\"\n".into()).is_err()
+        load("schema = 6\nmax_move_bytes = 4096\nanalysis_task_stack_bytes = 1024\ncoverage_policy = \"c.toml\"\n".into()).is_err()
     );
     // An extension may not extend an extension.
     fs.put(
@@ -846,7 +871,7 @@ fn a_bound_within_its_budget_passes_with_its_headroom_reported() {
     let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     // 1024 bytes less 512 free: a 512-byte budget for a 48-byte bound.
     let image = image(&program(false), &[("boot_stack", 0, 1024)]);
-    let audit = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap()).unwrap();
+    let audit = audit(&fs, &policy, &image, reserved_task).unwrap();
     assert_eq!(audit.check().unwrap(), Vec::<String>::new());
     let report = audit.render();
     let usage = budget::header(&image.resources);
@@ -868,12 +893,12 @@ fn a_bound_within_its_budget_passes_with_its_headroom_reported() {
 fn a_bound_over_its_budget_fails() {
     let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let fits = image(&program(false), &[("boot_stack", 0, 512 + 48)]);
-    audit(&fs, &policy, &fits, |policy| policy.task_stack(0).unwrap())
+    audit(&fs, &policy, &fits, reserved_task)
         .unwrap()
         .check()
         .unwrap();
     let over = image(&program(false), &[("boot_stack", 0, 512 + 47)]);
-    let error = audit(&fs, &policy, &over, |policy| policy.task_stack(0).unwrap())
+    let error = audit(&fs, &policy, &over, reserved_task)
         .unwrap()
         .check()
         .unwrap_err()
@@ -883,7 +908,7 @@ fn a_bound_over_its_budget_fails() {
     // Storage that cannot keep its reserve fails whatever the bound.
     let small = image(&program(false), &[("boot_stack", 0, 512)]);
     assert!(
-        audit(&fs, &policy, &small, |policy| policy.task_stack(0).unwrap())
+        audit(&fs, &policy, &small, reserved_task)
             .unwrap()
             .check()
             .is_err()
@@ -899,14 +924,14 @@ fn a_frameless_root_fits_storage_that_is_exactly_its_reserve() {
         frame: Some(0),
     }];
     let exact = image(&frameless, &[("boot_stack", 0, 512)]);
-    audit(&fs, &policy, &exact, |policy| policy.task_stack(0).unwrap())
+    audit(&fs, &policy, &exact, reserved_task)
         .unwrap()
         .check()
         .unwrap();
     // Less than the reserve still fails, even for a frameless root.
     let short = image(&frameless, &[("boot_stack", 0, 496)]);
     assert!(
-        audit(&fs, &policy, &short, |policy| policy.task_stack(0).unwrap())
+        audit(&fs, &policy, &short, reserved_task)
             .unwrap()
             .check()
             .is_err()
@@ -920,7 +945,7 @@ fn a_root_the_image_lacks_fails() {
         ASM_REVIEW,
     );
     let image = image(&program(false), &[("boot_stack", 0, 1024)]);
-    let error = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap())
+    let error = audit(&fs, &policy, &image, reserved_task)
         .unwrap_err()
         .to_string();
     assert!(error.contains("has no `absent`"), "{error}");
@@ -930,11 +955,9 @@ fn a_root_the_image_lacks_fails() {
 fn a_stack_the_image_does_not_link_fails() {
     let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let unlinked = image_without_storage();
-    let error = audit(&fs, &policy, &unlinked, |policy| {
-        policy.task_stack(0).unwrap()
-    })
-    .unwrap_err()
-    .to_string();
+    let error = audit(&fs, &policy, &unlinked, reserved_task)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("links no test stack"), "{error}");
 }
 
@@ -947,7 +970,7 @@ fn a_partial_boot_hart_bound_warns_with_its_unresolved_sites_reported() {
     let policy_source = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
     let (fs, policy) = policy_with(&policy_source, ASM_REVIEW);
     let image = image(&program(false), &[("boot_stack", 0, 1024)]);
-    let audit = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap()).unwrap();
+    let audit = audit(&fs, &policy, &image, reserved_task).unwrap();
     let warnings = audit.check().unwrap();
     assert!(warnings.iter().any(|warning| warning.contains("16 + ?")));
     let report = audit.render();
@@ -972,7 +995,9 @@ fn a_partial_boot_hart_bound_warns_with_its_unresolved_sites_reported() {
 }
 
 #[test]
-fn the_fact_boot_identity_selects_which_partial_task_bound_can_pass() {
+fn a_partial_task_bound_passes_the_gate_on_every_hart_with_its_warning() {
+    // Which harts may run on a partial bound is the link's question: it
+    // sizes such a stack only from the image's declaration.
     let partial = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
     let (fs, policy) = policy_with(&partial, ASM_REVIEW);
     for harts in [3, 7] {
@@ -989,53 +1014,44 @@ fn the_fact_boot_identity_selects_which_partial_task_bound_can_pass() {
         let mut image = image_with_stack(1024);
         image.contract = Some(contract);
         for hart in 0..harts {
+            let stack = policy.task_stack(0).unwrap();
             let root = oer_tools_chip_profile::policy::StackRoot {
                 hart: Some(hart),
                 name: format!("hart {hart} task stack"),
-                stack: policy.task_stack(0).unwrap(),
+                root: &stack.root,
+                storage: stack.storage(),
+                minimum_free_bytes: 0,
             };
-            let mut audit = StackAudit::of(&fs, &image, &policy, &[root]).unwrap();
-            assert_eq!(audit.check().is_ok(), hart == boot);
-            audit.declared_proven = true;
-            assert!(audit.check().is_err());
+            let audit = StackAudit::of(&fs, &image, &policy, &[root]).unwrap();
+            let warnings = audit.check().unwrap();
+            assert!(
+                warnings
+                    .iter()
+                    .any(|warning| warning.contains("unresolved sites are in the report")),
+                "{warnings:?}"
+            );
         }
     }
 }
 
 #[test]
-fn a_stack_declared_proven_fails_on_an_unresolved_path_and_otherwise_passes() {
+fn a_partial_task_bound_is_reported_and_a_full_one_passes_silently() {
     let partial = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
     let (fs, partial_policy) = policy_with(&partial, ASM_REVIEW);
     let image = image_with_stack(1024);
-    let mut audit = audit_of(&fs, &partial_policy, &image);
-    audit.declared_proven = true;
-    let error = audit.check().unwrap_err().to_string();
-    assert!(
-        error.contains("image declares task-stack proven"),
-        "{error}"
-    );
+    let audit = audit_of(&fs, &partial_policy, &image);
+    assert!(!audit.check().unwrap().is_empty());
     let site = TEXT + 4 * (6 + 3 + 3);
     assert!(
-        error.contains(&format!("{site:#010x} in indirect+0xc")),
-        "{error}"
-    );
-    // Without the declaration, the boot hart's partial bound is reported.
-    audit.declared_proven = false;
-    assert!(!audit.check().unwrap().is_empty());
-    // A fully resolved bound passes, and the report says it is declared.
-    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
-    let mut full = audit_of(&fs, &policy, &image);
-    full.declared_proven = true;
-    assert_eq!(full.check().unwrap(), Vec::<String>::new());
-    assert!(
-        full.render()
-            .contains("the image sizes them from their bound")
-    );
-    assert!(
-        !audit_of(&fs, &policy, &image)
+        audit
             .render()
-            .contains("sizes them from their bound")
+            .contains(&format!("{site:#010x} in indirect+0xc")),
+        "{}",
+        audit.render()
     );
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
+    let full = audit_of(&fs, &policy, &image);
+    assert_eq!(full.check().unwrap(), Vec::<String>::new());
 }
 
 /// The `indirect` root of [`program`] with its stack-slot call resolved to
@@ -1062,7 +1078,7 @@ fn a_bound_is_proven_only_without_an_assumption() {
         "{report}"
     );
     assert!(
-        report.contains("allocated from the proven bound plus"),
+        report.contains("allocated from its proven bound with the margin"),
         "{report}"
     );
     let (fs, policy, image) = resolved_through(Fact::FieldType);
@@ -1076,10 +1092,10 @@ fn a_bound_is_proven_only_without_an_assumption() {
         "{report}"
     );
     assert!(
-        report.contains("allocated from the conditional (ExecutorInvariant) bound plus"),
+        report.contains("allocated from its proven bound with the margin"),
         "{report}"
     );
-    assert!(!report.contains("proven"), "{report}");
+    assert!(!report.contains(", proven;"), "{report}");
     // The gate is unchanged: the admitted assumption passes with a warning.
     assert_eq!(audit.check().unwrap().len(), 1);
 }
@@ -1160,7 +1176,7 @@ fn image_with_stack(bytes: u32) -> Image {
 }
 
 fn audit_of(fs: &Memory, policy: &StackPolicy, image: &Image) -> StackAudit {
-    audit(fs, policy, image, |policy| policy.task_stack(0).unwrap()).unwrap()
+    audit(fs, policy, image, reserved_task).unwrap()
 }
 
 #[test]
@@ -1195,10 +1211,7 @@ fn a_range_stack_takes_its_capacity_from_its_bounds() {
         &program(false),
         &[("stack_bottom", 0, 0), ("stack_top", 0x100, 0)],
     );
-    let audit = audit(&fs, &policy, &image, |policy| {
-        policy.bootstrap_stack.as_ref().unwrap()
-    })
-    .unwrap();
+    let audit = audit(&fs, &policy, &image, bootstrap).unwrap();
     audit.check().unwrap();
     assert!(
         audit
@@ -1215,9 +1228,7 @@ fn image_one_bound() -> Image {
 }
 
 fn audit_bootstrap(fs: &Memory, policy: &StackPolicy, image: &Image) -> Result<StackAudit> {
-    audit(fs, policy, image, |policy| {
-        policy.bootstrap_stack.as_ref().unwrap()
-    })
+    audit(fs, policy, image, bootstrap)
 }
 
 #[test]
@@ -1228,7 +1239,7 @@ fn an_image_without_frame_records_fails() {
         symbol.frame = None;
     }
     let image = image(&code, &[("boot_stack", 0, 1024)]);
-    let error = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap())
+    let error = audit(&fs, &policy, &image, reserved_task)
         .unwrap_err()
         .to_string();
     assert!(error.contains("-Z emit-stack-sizes"), "{error}");
@@ -1358,11 +1369,11 @@ mod cores {
 schema = 6
 coverage_policy = "coverage.toml"
 max_move_bytes = 4096
+analysis_task_stack_bytes = 1024
 
 [core.0.task_stack]
 root = "runtime_main"
 storage_symbol = "boot_stack"
-minimum_free_bytes = 16
 
 [core.0.interrupt_stack]
 
@@ -1377,18 +1388,17 @@ unused = true
 schema = 6
 coverage_policy = "coverage.toml"
 max_move_bytes = 4096
+analysis_task_stack_bytes = 1024
 
 [core.0.task_stack]
 root = "runtime_main"
 storage_symbol = "boot_stack"
-minimum_free_bytes = 16
 
 [core.0.interrupt_stack]
 
 [core.1.task_stack]
 root = "ROOT"
 storage_symbol = "secondary_stack"
-minimum_free_bytes = 16
 
 [core.1.interrupt_stack]
 "#;
@@ -1543,7 +1553,7 @@ minimum_free_bytes = 16
     }
 
     #[test]
-    fn a_used_core_runs_only_with_a_proven_bound() {
+    fn a_used_core_s_partial_bound_passes_the_gate_with_its_warning() {
         // `leaf`-rooted core 1 is proven; `indirect`-rooted is `+ ?`.
         for (root, proven) in [("leaf", true), ("indirect", false)] {
             let (fs, policy) = policy_with(&USED.replace("ROOT", root), ASM_REVIEW);
@@ -1561,15 +1571,10 @@ minimum_free_bytes = 16
             let audit =
                 StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
             assert_eq!(audit.stacks.len(), 2);
-            let result = audit.check();
-            assert_eq!(result.is_ok(), proven, "{root}: {result:?}");
-            if !proven {
-                let error = result.unwrap_err().to_string();
-                assert!(
-                    error.contains("a secondary hart runs only with a proven bound"),
-                    "{error}"
-                );
-            }
+            // The link sizes a partial bound only from the image's
+            // declaration; the gate reports it.
+            let warnings = audit.check().unwrap();
+            assert_eq!(warnings.is_empty(), proven, "{root}: {warnings:?}");
         }
     }
 
@@ -1660,10 +1665,11 @@ fn a_root_that_reaches_forbidden_rom_fails() {
 #[test]
 fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
     for harts in [1, 3, 7] {
-        let mut source =
-            String::from("schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\n");
+        let mut source = String::from(
+            "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\nanalysis_task_stack_bytes=1024\n",
+        );
         for hart in 0..harts {
-            source.push_str(&format!("[core.{hart}.task_stack]\nroot='runtime_main'\nstorage_symbol='task_{hart}'\nminimum_free_bytes=16\n[core.{hart}.interrupt_stack]\n"));
+            source.push_str(&format!("[core.{hart}.task_stack]\nroot='runtime_main'\nstorage_symbol='task_{hart}'\n[core.{hart}.interrupt_stack]\n"));
         }
         let (fs, policy) = policy_with(&source, ASM_REVIEW);
         let names: Vec<_> = (0..harts).map(|hart| format!("task_{hart}")).collect();

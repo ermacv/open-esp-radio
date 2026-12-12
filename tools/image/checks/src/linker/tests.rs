@@ -689,11 +689,11 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 chip: chip.to_owned(),
                 stack_policy: root.join("unused.toml"),
                 irq_stacks: Vec::new(),
-                irq_stack_margin_percent: None,
-                task_stack_proven: false,
+                task_stacks: Vec::new(),
+                stack_margin_percent: None,
                 harts: Vec::new(),
-                irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard::Placed,
-                task_stack_reserve_bytes: None,
+                irq_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+                task_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
                 hot: None,
                 installed_traps: Vec::new(),
             })
@@ -718,11 +718,16 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                     .filter_map(|argument| argument.to_str())
                     .filter(|argument| argument.starts_with("--defsym=__runtime_cpu"))
                     .collect();
-                assert_eq!(guards.len(), expected.len());
+                assert_eq!(guards.len(), 2 * expected.len());
                 for hart in &expected {
-                    assert!(guards.contains(
-                        &format!("--defsym=__runtime_cpu{hart}_irq_stack_guard_bytes=0").as_str()
-                    ));
+                    for kind in ["irq", "task"] {
+                        assert!(
+                            guards.contains(
+                                &format!("--defsym=__runtime_cpu{hart}_{kind}_stack_guard_bytes=0")
+                                    .as_str()
+                            )
+                        );
+                    }
                 }
                 // Stop here: this test checks the contract handoff before any
                 // analysis or output ELF is available.
@@ -753,11 +758,11 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
                 chip: chip.to_owned(),
                 stack_policy: root.join("unused.toml"),
                 irq_stacks: Vec::new(),
-                irq_stack_margin_percent: None,
-                task_stack_proven: false,
+                task_stacks: Vec::new(),
+                stack_margin_percent: None,
                 harts: Vec::new(),
-                irq_stack_guard: oer_tools_chip_profile::policy::IrqStackGuard::Placed,
-                task_stack_reserve_bytes: None,
+                irq_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+                task_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
                 hot: hot.map(|level| hot::Level::try_from(level).unwrap()),
                 installed_traps: Vec::new(),
             })

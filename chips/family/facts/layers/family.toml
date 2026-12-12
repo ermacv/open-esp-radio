@@ -112,8 +112,8 @@ range = [
     { range = ["__runtime_isr_start", "__runtime_isr_end"], region = "sram" },
     { range = ["__runtime_critical_data_start", "__runtime_critical_bss_end"], region = "sram" },
     { range = ["__runtime_dma_data_start", "__runtime_dma_bss_end"], region = "sram" },
-    # Sized by the image's policy, else by the chip's stack policy
-    # (`default_task_stack_bytes` of chips/<id>/facts/stack.toml).
+    # Sized at link time from the stack's proven bound or the image's declared
+    # size (chips/<id>/facts/stack.toml's rule).
     { range = ["__runtime_cpu{hart}_task_stack_bottom", "__runtime_cpu{hart}_task_stack_top"], region = "task-stacks", per-hart = true },
     { range = ["__runtime_cpu{hart}_irq_stack_bottom", "__runtime_cpu{hart}_irq_stack_top"], region = "sram", per-hart = true },
 ]

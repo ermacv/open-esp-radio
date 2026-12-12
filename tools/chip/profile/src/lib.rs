@@ -149,41 +149,6 @@ fn is_file(fs: &dyn FileSystem, path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.kind == Kind::File)
 }
 
-/// Bind each exact task range to the corresponding chip-policy default.
-fn default_task_stack(source: &mut dyn Source, facts: &mut Facts) -> Result<()> {
-    let Some(interrupts) = &facts.interrupts else {
-        return Ok(());
-    };
-    let policy = format!(
-        "{}/stack.toml",
-        oer_chips_family_facts::platform_dir(&facts.id)
-    );
-    let text = source.read(&policy)?;
-    let harts = u32::try_from(interrupts.harts.len())?;
-    let defaults = oer_chips_family_facts::generate::default_task_stack_bytes(&text, harts)
-        .map_err(|error| format!("{policy}: {error}"))?;
-    let placement = facts
-        .placement
-        .as_mut()
-        .ok_or("staged stacks need placement rules")?;
-    for (&hart, bytes) in interrupts.harts.iter().zip(defaults) {
-        let names = [
-            format!("__runtime_cpu{hart}_task_stack_bottom"),
-            format!("__runtime_cpu{hart}_task_stack_top"),
-        ];
-        let rule = placement
-            .range
-            .iter_mut()
-            .find(|rule| rule.range == names)
-            .ok_or("missing per-hart task stack placement rule")?;
-        if rule.bytes.is_some() {
-            return Err("task stack sizes belong to the chip stack policy".into());
-        }
-        rule.bytes = Some(u64::from(bytes));
-    }
-    Ok(())
-}
-
 impl Profile {
     /// The profile of `id` below `root` in `fs`, or an error naming the
     /// supported chips.
@@ -233,8 +198,7 @@ impl Profile {
         let registry: Registry = registry
             .try_into()
             .map_err(|error| format!("{top}: {error}"))?;
-        let mut facts = Facts::from_table(id, &top, table)?;
-        default_task_stack(source, &mut facts)?;
+        let facts = Facts::from_table(id, &top, table)?;
         Ok(Self {
             facts,
             packages: registry.packages,
@@ -438,40 +402,26 @@ mod tests {
     }
 
     #[test]
-    fn the_chip_stack_policy_sizes_the_default_task_stack() {
-        let fs = repository();
-        let root = Path::new(ROOT);
-        let bytes = || -> Result<Option<u64>> {
-            let placement = Profile::load(&fs, root, "esp32s31")?
-                .facts
-                .placement
-                .expect("placement");
-            Ok(placement
+    fn the_chip_states_no_task_stack_size_the_link_sizes_it() {
+        let placement = Profile::load(&repository(), Path::new(ROOT), "esp32s31")
+            .unwrap()
+            .facts
+            .placement
+            .expect("placement");
+        for hart in 0..2 {
+            let rule = placement
                 .range
-                .into_iter()
+                .iter()
                 .find(|rule| {
                     rule.range
                         == [
-                            format!("__runtime_cpu{}_task_stack_bottom", 0),
-                            format!("__runtime_cpu{}_task_stack_top", 0),
+                            format!("__runtime_cpu{hart}_task_stack_bottom"),
+                            format!("__runtime_cpu{hart}_task_stack_top"),
                         ]
                 })
-                .and_then(|rule| rule.bytes))
-        };
-        assert_eq!(bytes().unwrap(), Some(0x3_0000));
-        let policy = root.join("chips/esp32s31/facts/stack.toml");
-        let text = text(&fs, &policy);
-        let key = "default_task_stack_bytes = { 0 = 0x30000, 1 = 0 }";
-        assert!(text.contains(key));
-        fs.put(
-            &policy,
-            text.replace(key, "default_task_stack_bytes = { 0 = 0x40000, 1 = 0 }")
-                .as_bytes(),
-        )
-        .unwrap();
-        assert_eq!(bytes().unwrap(), Some(0x4_0000));
-        fs.put(&policy, text.replace(key, "").as_bytes()).unwrap();
-        assert!(bytes().is_err());
+                .expect("the task stack's rule");
+            assert_eq!(rule.bytes, None);
+        }
     }
 
     #[test]
@@ -487,8 +437,6 @@ mod tests {
             "chips/esp32s31/facts/rom-rev0.toml",
             "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
             "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
-            // The chip's stack policy sizes the default task stack.
-            "chips/esp32s31/facts/stack.toml",
         ]
         .iter()
         .map(|path| root.join(path))

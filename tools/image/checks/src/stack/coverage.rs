@@ -53,6 +53,9 @@ pub struct Coverage {
     pub reviewed: Vec<(u32, String, CoverageCategory)>,
     /// Each unmeasured alias without exactly one review.
     pub unreviewed: Vec<String>,
+    /// The functions [`Self::unreviewed`] names, by address: a bound that
+    /// reaches one is not proven, its frame being unknown.
+    pub unreviewed_at: BTreeMap<u32, String>,
     /// The reviewed symbols, as the review names them, that explained an
     /// unmeasured function of the image.
     pub applied: BTreeSet<String>,
@@ -137,11 +140,16 @@ impl CoveragePolicy {
                             .reviewed
                             .push((function.address, name, review.category));
                     }
-                    _ => coverage.unreviewed.push(format!(
-                        "{name} at {:#010x}: {} coverage reviews (expected one)",
-                        function.address,
-                        reviews.len()
-                    )),
+                    _ => {
+                        coverage
+                            .unreviewed_at
+                            .insert(function.address, name.clone());
+                        coverage.unreviewed.push(format!(
+                            "{name} at {:#010x}: {} coverage reviews (expected one)",
+                            function.address,
+                            reviews.len()
+                        ))
+                    }
                 }
             }
         }

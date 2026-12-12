@@ -34,8 +34,8 @@ critical-section-hart = "boot"
 # interrupt-mode executor with its own timer, holds the AES block and answers
 # the boot hart's requests and liveness beats.
 harts = ["boot", 1]
-# Every task stack of this image is fully analysed: an unresolved path fails `cargo fw build`.
-task-stack = "proven"
+# Every task stack of this image is sized from its proven bound
+# (`stack.toml`'s rule): it declares no `task-stack`.
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each only shrinks, toward 0.

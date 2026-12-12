@@ -538,19 +538,22 @@ where
         HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, boot_error_code(error), 0, 0);
         crate::halt()
     }
-    let stacks = crate::layout::stack_symbols();
-    match stacks
-        .get(usize::from(H))
-        .map(|stack| crate::stacks::watch_task_stack(stack.task.start))
+    #[cfg(task_stack_guard)]
     {
-        Some(Ok(())) => {}
-        Some(Err(error)) => {
-            HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, boot_error_code(error), 0, 0);
-            crate::halt()
-        }
-        None => {
-            HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, 0, 0, u32::from(H));
-            crate::halt()
+        let stacks = crate::layout::stack_symbols();
+        match stacks
+            .get(usize::from(H))
+            .map(|stack| crate::stacks::guard_task_stack(stack.task_guard.clone()))
+        {
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, boot_error_code(error), 0, 0);
+                crate::halt()
+            }
+            None => {
+                HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, 0, 0, u32::from(H));
+                crate::halt()
+            }
         }
     }
     HANDSHAKE.ready_sp.store(

@@ -128,8 +128,14 @@ pub struct Layout {
     /// The bootstrap and the runtime place their one cell of it here, and
     /// the runtime's other retained records end below it.
     pub boot_stage_word: u32,
-    /// Default task allocations indexed by hart; contained harts have zero bytes.
-    pub task_stack_bytes: &'static [u32],
+    /// What the first, analysis-only link places for every used task stack:
+    /// a placeholder of the stack policy, no limit. The image linker sizes
+    /// each stack in the second link from its bound or the image's declared
+    /// size.
+    pub analysis_task_stack_bytes: u32,
+    /// The region the task stacks lie in (the chip's `[memory] task-stacks`),
+    /// which limits a task stack's allocation.
+    pub task_stacks: Region,
     /// What the first, analysis-only link places for every used interrupt
     /// stack: a placeholder of the stack policy, no limit. The image linker
     /// sizes each stack in the second link from its bound or the image's
@@ -189,10 +195,6 @@ impl Layout {
             LayoutFault::SramAbovePsram
         } else if self.harts == 0 || self.boot_hart >= self.harts {
             LayoutFault::Harts
-        } else if self.task_stack_bytes.len() != self.harts as usize {
-            LayoutFault::TaskStackCount
-        } else if self.task_stack_bytes[self.boot_hart as usize] == 0 {
-            LayoutFault::BootTaskStack
         } else if self.retained_reserved_tail > self.retained.length {
             LayoutFault::RetainedTail
         } else if !self.boot_stage_word.is_multiple_of(4)
@@ -209,14 +211,11 @@ impl Layout {
             || !self.analysis_irq_stack_bytes.is_multiple_of(16)
         {
             LayoutFault::AnalysisIrqStack
+        } else if self.analysis_task_stack_bytes < 16
+            || !self.analysis_task_stack_bytes.is_multiple_of(16)
+        {
+            LayoutFault::AnalysisTaskStack
         } else {
-            let mut hart = 0;
-            while hart < self.task_stack_bytes.len() {
-                if !self.task_stack_bytes[hart].is_multiple_of(16) {
-                    return Some(LayoutFault::TaskStackAlignment);
-                }
-                hart += 1;
-            }
             return None;
         };
         Some(fault)
@@ -282,10 +281,6 @@ pub enum LayoutFault {
     SramAbovePsram,
     /// No harts, or the boot hart is not one of them.
     Harts,
-    /// Not one task stack a hart.
-    TaskStackCount,
-    /// The boot hart has no task stack.
-    BootTaskStack,
     /// The retained memory's reserved tail is longer than the memory.
     RetainedTail,
     /// The boot's stage word is not an aligned word of the retained memory
@@ -293,8 +288,8 @@ pub enum LayoutFault {
     BootStageWord,
     /// The analysis placeholder of an interrupt stack is not 16-byte sized.
     AnalysisIrqStack,
-    /// A task stack is not a multiple of 16 bytes.
-    TaskStackAlignment,
+    /// The analysis placeholder of a task stack is not 16-byte sized.
+    AnalysisTaskStack,
 }
 
 impl LayoutFault {
@@ -310,14 +305,12 @@ impl LayoutFault {
             Self::Loader => "the second-stage loader is outside the bootstrap's SRAM",
             Self::SramAbovePsram => "the SRAM ends above the PSRAM",
             Self::Harts => "the boot hart is not one of the harts",
-            Self::TaskStackCount => "not one task stack a hart",
-            Self::BootTaskStack => "the boot hart has no task stack",
             Self::RetainedTail => "the retained memory's reserved tail is too long",
             Self::BootStageWord => {
                 "the boot's stage word is not an aligned word of the retained memory below its tail"
             }
             Self::AnalysisIrqStack => "the interrupt-stack placeholder is not 16-byte sized",
-            Self::TaskStackAlignment => "a task stack is not a multiple of 16 bytes",
+            Self::AnalysisTaskStack => "the task-stack placeholder is not 16-byte sized",
         }
     }
 }

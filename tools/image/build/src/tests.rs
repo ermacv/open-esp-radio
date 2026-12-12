@@ -158,7 +158,6 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
-        false,
     )
     .unwrap();
     assert_eq!(bundle.checks.len(), 2);
@@ -199,7 +198,6 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
-        false,
     )
     .unwrap_err()
     .to_string();
@@ -243,7 +241,6 @@ fn a_reported_check_that_does_not_pass_is_a_warning() {
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
-        false,
     )
     .unwrap();
     assert_eq!(bundle.checks.len(), 2);
@@ -447,7 +444,6 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
             CheckedElf::Runtime,
             outcome(&results),
             &mut bundle,
-            false,
         )
         .unwrap_err()
         .to_string();
@@ -495,7 +491,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
             if let Some(result) = frame_result {
                 results.push(("frames", result));
             }
-            let error = apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle, false)
+            let error = apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(&format!("frames ({elf:?})")), "{error}");
@@ -509,7 +505,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
 }
 
 #[test]
-fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
+fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         for enforced in [Enforced::All, Enforced::Only([Check::Interrupts].into())] {
             let fs = bundle_fs();
@@ -531,7 +527,7 @@ fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
             let mut reported = outcome(&results);
             reported.warnings = warnings.map(str::to_owned).into();
             let mut bundle = empty_bundle();
-            apply_outcome(&fs, &checks, elf, reported, &mut bundle, true).unwrap();
+            apply_outcome(&fs, &checks, elf, reported, &mut bundle).unwrap();
             assert_eq!(bundle.warnings, warnings);
             assert!(bundle.checks.iter().all(|record| record.result.passes()));
 
@@ -542,13 +538,27 @@ fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
                 .find(|(name, _)| name == "stack")
                 .unwrap()
                 .1 = CheckResult::Failed("proven stack exceeds its allocation".into());
-            let error = apply_outcome(&fs, &checks, elf, rejected, &mut bundle, true)
-                .unwrap_err()
-                .to_string();
-            assert!(
-                error.contains("proven stack exceeds its allocation"),
-                "{error}"
-            );
+            // A failed stack check fails where the gates enforce it, and is
+            // reported otherwise: the link refuses a task stack neither
+            // proven nor declared.
+            let result = apply_outcome(&fs, &checks, elf, rejected, &mut bundle);
+            if checks.enforced.requires(oer_tools_image_checks::STACK) {
+                let error = result.unwrap_err().to_string();
+                assert!(
+                    error.contains("proven stack exceeds its allocation"),
+                    "{error}"
+                );
+            } else {
+                result.unwrap();
+                assert!(
+                    bundle
+                        .warnings
+                        .iter()
+                        .any(|warning| warning.contains("proven stack exceeds its allocation")),
+                    "{:?}",
+                    bundle.warnings
+                );
+            }
         }
     }
 }
@@ -567,7 +577,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
             ("interrupts", CheckResult::Passed),
             ("placement", CheckResult::Failed("outside SRAM".into())),
         ];
-        apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle, false).unwrap();
+        apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle).unwrap();
         assert!(
             bundle
                 .warnings
@@ -605,15 +615,7 @@ fn only_interrupts_passes_with_the_executor_invariant_warning() {
     let warning = "hart 0's interrupt stack is conditional on the executor invariant";
     let mut result = outcome(&[("interrupts", CheckResult::Passed)]);
     result.warnings.push(warning.into());
-    apply_outcome(
-        &fs,
-        &checks,
-        CheckedElf::Runtime,
-        result,
-        &mut bundle,
-        false,
-    )
-    .unwrap();
+    apply_outcome(&fs, &checks, CheckedElf::Runtime, result, &mut bundle).unwrap();
     assert_eq!(bundle.warnings, [warning]);
     assert_eq!(bundle.checks[0].result, CheckResult::Passed);
 }
@@ -640,7 +642,6 @@ fn only_all_enforces_the_callers_audit() {
             CheckedElf::Runtime,
             outcome(&results),
             &mut bundle,
-            false,
         );
         assert_eq!(result.is_err(), all);
         assert_eq!(bundle.warnings.is_empty(), all);
@@ -649,7 +650,7 @@ fn only_all_enforces_the_callers_audit() {
 }
 
 #[test]
-fn a_failed_stack_check_fails_the_build_only_when_the_image_declares_its_task_stacks_proven() {
+fn a_failed_stack_check_is_reported_unless_the_gates_enforce_it() {
     let fs = bundle_fs();
     let results = [("stack", CheckResult::Failed("unresolved sites".into()))];
     let checks = Gates {
@@ -663,7 +664,6 @@ fn a_failed_stack_check_fails_the_build_only_when_the_image_declares_its_task_st
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
-        false,
     )
     .unwrap();
     assert!(
@@ -674,16 +674,4 @@ fn a_failed_stack_check_fails_the_build_only_when_the_image_declares_its_task_st
         "{:?}",
         bundle.warnings
     );
-    let mut bundle = empty_bundle();
-    let error = apply_outcome(
-        &fs,
-        &checks,
-        CheckedElf::Runtime,
-        outcome(&results),
-        &mut bundle,
-        true,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("unresolved sites"), "{error}");
 }
