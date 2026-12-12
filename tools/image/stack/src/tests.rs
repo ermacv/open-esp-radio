@@ -161,16 +161,16 @@ fn swept(elf: &[u8]) -> Result<sweep::Swept> {
     })
 }
 
-const SP_DOWN_16: u32 = 0xff01_0113; // addi sp, sp, -16
-const SAVE_RA: u32 = 0x0011_2623; // sw ra, 12(sp)
-const LOAD_RA: u32 = 0x00c1_2083; // lw ra, 12(sp)
-const SP_UP_16: u32 = 0x0101_0113; // addi sp, sp, 16
-const SP_DOWN_32: u32 = 0xfe01_0113; // addi sp, sp, -32
-const SP_UP_32: u32 = 0x0201_0113; // addi sp, sp, 32
-const RET: u32 = 0x0000_8067; // jalr zero, 0(ra)
+pub(crate) const SP_DOWN_16: u32 = 0xff01_0113; // addi sp, sp, -16
+pub(crate) const SAVE_RA: u32 = 0x0011_2623; // sw ra, 12(sp)
+pub(crate) const LOAD_RA: u32 = 0x00c1_2083; // lw ra, 12(sp)
+pub(crate) const SP_UP_16: u32 = 0x0101_0113; // addi sp, sp, 16
+pub(crate) const SP_DOWN_32: u32 = 0xfe01_0113; // addi sp, sp, -32
+pub(crate) const SP_UP_32: u32 = 0x0201_0113; // addi sp, sp, 32
+pub(crate) const RET: u32 = 0x0000_8067; // jalr zero, 0(ra)
 const LOAD_SLOT: u32 = 0x0001_2783; // lw a5, 0(sp)
 const CALL_A5: u32 = 0x0007_80e7; // jalr ra, 0(a5)
-const TEXT: u32 = 0x1000;
+pub(crate) const TEXT: u32 = 0x1000;
 const BRANCH_NEXT: u32 = 0x0000_0263; // beq zero, zero, 4
 
 mod compiled_frames;
@@ -204,7 +204,7 @@ fn compressed_jump(funct3: u32, site: u32, target: u32) -> u32 {
 }
 
 /// `jal ra, target` at `site`.
-fn call(site: u32, target: u32) -> u32 {
+pub(crate) fn call(site: u32, target: u32) -> u32 {
     let offset = target.wrapping_sub(site);
     ((offset >> 20 & 1) << 31)
         | ((offset >> 1 & 0x3ff) << 21)

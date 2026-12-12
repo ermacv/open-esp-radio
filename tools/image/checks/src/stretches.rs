@@ -1,0 +1,118 @@
+//! The longest stretches: for each interrupt handler and level task root,
+//! the most instructions on a path from its entry to its return (where it
+//! gives its level up); for each instruction that masks interrupts or
+//! writes the threshold, the most to the next such instruction or to an
+//! unmask in its function, or to its return. Each loop on a path is passed
+//! once and named. A report: it decides nothing and fails no build.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use oer_tools_image_stack::stretch::{End, Open, Stretch};
+
+use crate::interrupt_masks::{Found, Site};
+use crate::stack::Image;
+
+pub const REPORT: &str = "runtime-stretches.txt";
+
+/// The functions of a path listed at most, the largest share first.
+const FUNCTIONS: usize = 12;
+
+/// The report over `roots` (each a label and its function) and the masking
+/// `sites` of `image`.
+pub(crate) fn render(image: &Image, roots: &[(String, u32)], sites: &[(Site, String)]) -> String {
+    let mut out = String::from(
+        "longest stretches, in instructions (not time: a read of a device's word, a wait of \
+         the hardware and a memory's speed are not in them); each loop passed once; \
+         decides nothing\n",
+    );
+    let _ = writeln!(out, "\nroots: from entry to return");
+    for (label, root) in roots {
+        let stretch = image.analysis.stretch(*root, &image.resolutions);
+        let _ = writeln!(
+            out,
+            "{label} {}: {}",
+            image.function_at(*root),
+            count(&stretch)
+        );
+        details(&mut out, image, &stretch);
+    }
+    let _ = writeln!(
+        out,
+        "\nmasked: from a masking instruction to the next in its function, an unmask, or the \
+         return"
+    );
+    for (site, function_name) in sites {
+        let Found::Mask { instruction, .. } = &site.found else {
+            continue;
+        };
+        let ends: BTreeSet<u32> = sites
+            .iter()
+            .filter(|(other, _)| other.function == site.function && other.address != site.address)
+            .map(|(other, _)| other.address)
+            .collect();
+        let stretch = image.analysis.stretch_from(
+            site.function,
+            site.address,
+            End::At(&ends),
+            &image.resolutions,
+        );
+        let _ = writeln!(
+            out,
+            "{:#010x} {instruction} in {function_name}: {}",
+            site.address,
+            count(&stretch)
+        );
+        details(&mut out, image, &stretch);
+    }
+    out
+}
+
+fn count(stretch: &Stretch) -> String {
+    if stretch.at_least() {
+        format!("at least {} instructions", stretch.instructions)
+    } else {
+        format!("{} instructions", stretch.instructions)
+    }
+}
+
+fn details(out: &mut String, image: &Image, stretch: &Stretch) {
+    let mut functions: Vec<(&u32, &(u64, u64))> = stretch.functions.iter().collect();
+    functions.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+    for (function, (own, entered)) in functions.iter().take(FUNCTIONS) {
+        let _ = writeln!(
+            out,
+            "    {own:>6} own, entered {entered}: {}",
+            image.function_at(**function)
+        );
+    }
+    if functions.len() > FUNCTIONS {
+        let _ = writeln!(
+            out,
+            "    and {} functions more",
+            functions.len() - FUNCTIONS
+        );
+    }
+    for found in &stretch.loops {
+        let calls = if found.calls { ", calls" } else { "" };
+        let _ = writeln!(
+            out,
+            "    loop at {}: {} instructions a pass{calls}; bound unknown",
+            image.function_at(found.head),
+            found.instructions
+        );
+    }
+    for open in &stretch.open {
+        let _ = match open {
+            Open::Call(site) => {
+                writeln!(out, "    call not resolved at {}", image.function_at(*site))
+            }
+            Open::Recursion(function) => {
+                writeln!(out, "    recursion into {}", image.function_at(*function))
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests;
