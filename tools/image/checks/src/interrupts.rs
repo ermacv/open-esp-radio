@@ -924,15 +924,20 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .filter(|section| section.executable)
         .collect();
     let strict_data_of = |subject: String, reached: &BTreeSet<u32>| -> Result<CachedData> {
-        let references: Vec<_> =
-            cached_hook_references(&parsed, functions, reached, &contract.memory)?
-                .into_iter()
-                .filter(|(_, _, target)| {
-                    !code_sections
-                        .iter()
-                        .any(|section| section.contains(*target))
-                })
-                .collect();
+        let references: Vec<_> = cached_hook_references(
+            &parsed,
+            functions,
+            reached,
+            &contract.memory,
+            &mut |function| value_accesses(&facts, function),
+        )?
+        .into_iter()
+        .filter(|(_, _, target)| {
+            !code_sections
+                .iter()
+                .any(|section| section.contains(*target))
+        })
+        .collect();
         Ok(classes::cached_data(subject, &parsed, &references))
     };
     let mut hardware = Vec::new();
@@ -964,6 +969,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             functions,
             &analysis.bound_with(address, resolutions)?.reached,
             &contract.memory,
+            &mut |function| value_accesses(&facts, function),
         )?,
         None => Vec::new(),
     };
@@ -999,18 +1005,51 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
     })
 }
 
-/// The retained relocations reveal compiler-created constants as well as
-/// globals. The hook only receives metadata already safe for its context;
-/// unlike task-only metadata extraction in the platform handler, none of its
-/// own static references may depend on the cache.
+/// The static references of the `reached` functions into cached memory,
+/// each as its function, its instruction site and the address it reaches.
+///
+/// An address is named by the access, not by the address the code makes:
+/// the value analysis of each function (the stack tool's
+/// [`oer_tools_image_stack::inspect_function`]) gives every load, store and
+/// atomic whose address is one exact value, the base the code made and
+/// the offset it added. A compiler that merges small statics into one block
+/// makes the block's base once and reaches each member by an offset; the
+/// member is what is touched. An address a relocation makes that no access
+/// of the same function reaches inside the relocation's own symbol is an
+/// address passed on (to a call, a copy): it is named as made. The retained
+/// relocations reveal compiler-created constants as well as globals. The
+/// hook only receives metadata already safe for its context; unlike
+/// task-only metadata extraction in the platform handler, none of its own
+/// static references may depend on the cache.
 pub(crate) fn cached_hook_references(
     elf: &oer_tools_analysis_elf::Executable<'_>,
     functions: &[oer_tools_image_stack::Function],
     reached: &BTreeSet<u32>,
     memory: &oer_chips_family_facts::Memory,
+    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(u32, u64)>>,
 ) -> Result<Vec<(u32, u32, u64)>> {
+    use oer_tools_analysis_elf::Target;
     use oer_tools_analysis_riscv_program::rv32::{Role, kind};
-    let mut references = BTreeSet::new();
+    let cached = |target: u64| {
+        target.checked_add(1).is_some_and(|end| {
+            memory
+                .cached()
+                .iter()
+                .any(|region| region.contains_range(target, end))
+        })
+    };
+    let holder = |at: u64| {
+        functions
+            .get(..functions.partition_point(|function| u64::from(function.address) <= at))
+            .and_then(|before| before.last())
+            .filter(|function| {
+                at < u64::from(function.address) + u64::from(function.size)
+                    && reached.contains(&function.address)
+            })
+    };
+    // Each reached function's made addresses: its site, the address and the
+    // extent of the symbol (or section) the relocation names.
+    let mut made: BTreeMap<u32, Vec<(u32, u64, (u64, u64))>> = BTreeMap::new();
     for section in elf.sections().filter(|section| section.executable) {
         for relocation in elf.relocations(section.index)? {
             if matches!(
@@ -1019,31 +1058,115 @@ pub(crate) fn cached_hook_references(
             ) {
                 continue;
             }
-            let Some(function) = functions
-                .get(
-                    ..functions
-                        .partition_point(|function| u64::from(function.address) <= relocation.at),
-                )
-                .and_then(|before| before.last())
-                .filter(|function| {
-                    relocation.at < u64::from(function.address) + u64::from(function.size)
-                        && reached.contains(&function.address)
-                })
-            else {
+            let Some(function) = holder(relocation.at) else {
                 continue;
             };
             let target = elf.target_address(&relocation)?;
-            if target.checked_add(1).is_some_and(|end| {
-                memory
-                    .cached()
-                    .iter()
-                    .any(|region| region.contains_range(target, end))
-            }) {
-                references.insert((function.address, u32::try_from(relocation.at)?, target));
+            if !cached(target) {
+                continue;
+            }
+            let extent = match relocation.target {
+                Target::Symbol(index) => {
+                    let symbol = elf.symbol_at(index)?;
+                    (
+                        symbol.address,
+                        symbol.address.saturating_add(symbol.size.max(1)),
+                    )
+                }
+                Target::Section(index) => {
+                    let section = elf.section(index)?;
+                    (
+                        section.address,
+                        section.address.saturating_add(section.size),
+                    )
+                }
+                Target::Absolute | Target::Other => (target, target.saturating_add(1)),
+            };
+            made.entry(function.address).or_default().push((
+                u32::try_from(relocation.at)?,
+                target,
+                extent,
+            ));
+        }
+    }
+    let mut references = BTreeSet::new();
+    for function in functions
+        .iter()
+        .filter(|function| made.contains_key(&function.address))
+    {
+        let exact = accesses(function)?;
+        let made = made.get(&function.address).map_or(&[][..], Vec::as_slice);
+        for (site, target) in named(made, &exact) {
+            if cached(target) {
+                references.insert((function.address, site, target));
             }
         }
     }
     Ok(references.into_iter().collect())
+}
+
+/// One function's references, each a site and the address it names: every
+/// exact access, and each `made` address (its site, the address, the extent
+/// of the symbol its relocation names) that no access reaches inside that
+/// extent: an address passed on, not accessed here.
+fn named(made: &[(u32, u64, (u64, u64))], exact: &[(u32, u64)]) -> Vec<(u32, u64)> {
+    let mut names: Vec<(u32, u64)> = exact.to_vec();
+    for &(site, target, (start, end)) in made {
+        if !exact
+            .iter()
+            .any(|&(_, accessed)| (start..end).contains(&accessed))
+        {
+            names.push((site, target));
+        }
+    }
+    names
+}
+
+/// The accesses of `function` whose address the value analysis of the
+/// stack tool ([`oer_tools_image_stack::inspect_function`]) holds as one
+/// exact value: the base the code made and the offset it added, by site.
+pub(crate) fn value_accesses(
+    facts: &ImageFacts<'_>,
+    function: &oer_tools_image_stack::Function,
+) -> Result<Vec<(u32, u64)>> {
+    let mut accesses = Accesses::default();
+    oer_tools_image_stack::inspect_function(
+        facts,
+        function,
+        &oer_tools_analysis_riscv_model::UnknownCallBehavior,
+        oer_tools_analysis_riscv_analysis::ResearchOptions::default(),
+        &mut crate::stack::budget::of_image(),
+        &mut accesses,
+    )?;
+    Ok(accesses.exact)
+}
+
+/// The accesses of one function whose address the value analysis holds as
+/// one exact value, by instruction site.
+#[derive(Default)]
+struct Accesses {
+    exact: Vec<(u32, u64)>,
+}
+
+impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
+    fn record(
+        &mut self,
+        record: &oer_tools_analysis_riscv_model::FunctionRecord,
+        _: &mut oer_tools_analysis_riscv_model::Work,
+    ) -> oer_tools_analysis_riscv_model::Result<()> {
+        use oer_tools_analysis_riscv_model::{AbstractValue, FunctionRecord};
+        if let FunctionRecord::MemoryAccess {
+            offset,
+            address:
+                AbstractValue::Constant { value: address } | AbstractValue::ImageAddress { address },
+            ..
+        } = record
+            && let Ok(site) = u32::try_from(*offset)
+        {
+            self.exact.push((site, u64::from(*address)));
+        }
+        Ok(())
+    }
 }
 
 /// The image's panic hook, found by any of its names: an alias that sorts
@@ -1402,6 +1525,55 @@ pub(crate) mod tests {
                 assert!(report.check(Required::Product).is_ok());
             }
         }
+    }
+
+    #[test]
+    fn a_merged_block_s_member_is_named_by_its_access_not_by_the_base_made() {
+        // A block of two 4-byte statics at 0x5000_0400 and 0x5000_0404,
+        // whose base the code makes once and whose second it touches.
+        let block = (0x5000_0400, 0x5000_0408);
+        let made = [(0x1000, 0x5000_0400, block)];
+        assert_eq!(
+            named(&made, &[(0x1008, 0x5000_0404)]),
+            [(0x1008, 0x5000_0404)]
+        );
+        // An address made and passed on, no access inside its symbol: named
+        // as made, beside an access elsewhere.
+        let constant = (0x5000_1000, 0x5000_1010);
+        let passed = [(0x1010, 0x5000_1000, constant)];
+        assert_eq!(
+            named(&passed, &[(0x1008, 0x5000_0404)]),
+            [(0x1008, 0x5000_0404), (0x1010, 0x5000_1000)]
+        );
+    }
+
+    #[test]
+    fn the_value_analysis_gives_an_access_its_base_and_its_offset() {
+        use crate::stack::tests::{Code, RET, image};
+        let image = image(
+            &[Code {
+                name: "handler",
+                words: vec![
+                    0x5005_4537, // lui a0, 0x50054
+                    0x4005_0513, // addi a0, a0, 0x400
+                    0x0045_2583, // lw a1, 4(a0)
+                    RET,
+                ],
+                frame: Some(0),
+            }],
+            &[],
+        );
+        let facts =
+            ImageFacts::new(&image.elf, &[], &mut crate::stack::budget::of_image()).unwrap();
+        let function = image
+            .functions
+            .iter()
+            .find(|function| image.symbol("handler") == Some(function.address))
+            .unwrap();
+        assert_eq!(
+            value_accesses(&facts, function).unwrap(),
+            [(function.address + 8, 0x5005_4404)]
+        );
     }
 
     #[test]

@@ -190,8 +190,18 @@ impl InterruptPlacement {
             .flat_map(|hart| &hart.levels)
             .flat_map(|level| level.bound.reached.iter().copied())
             .collect();
-        let references =
-            cached_hook_references(&elf, &image.functions, &reached, &stacks.contract.memory)?;
+        let facts = oer_tools_analysis_riscv_program::facts::ImageFacts::new(
+            &image.elf,
+            &[],
+            &mut crate::stack::budget::of_image(),
+        )?;
+        let references = cached_hook_references(
+            &elf,
+            &image.functions,
+            &reached,
+            &stacks.contract.memory,
+            &mut |function| super::value_accesses(&facts, function),
+        )?;
         let (references, objects) = cached_data(&elf, &references, stacks);
         Ok(Self {
             functions,

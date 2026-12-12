@@ -164,7 +164,18 @@ pub(crate) fn render(
         .iter()
         .flat_map(|(_, reached)| reached.iter().copied())
         .collect();
-    let references = cached_hook_references(&elf, &image.functions, &hot_reached, memory)?;
+    let facts = oer_tools_analysis_riscv_program::facts::ImageFacts::new(
+        &image.elf,
+        &[],
+        &mut crate::stack::budget::of_image(),
+    )?;
+    let references = cached_hook_references(
+        &elf,
+        &image.functions,
+        &hot_reached,
+        memory,
+        &mut |function| crate::interrupts::value_accesses(&facts, function),
+    )?;
     data(
         &mut out,
         image,

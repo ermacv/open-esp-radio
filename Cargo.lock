@@ -2832,6 +2832,7 @@ dependencies = [
  "oer-portable-riscv",
  "oer-portable-riscv-isa",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
