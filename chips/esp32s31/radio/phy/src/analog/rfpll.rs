@@ -39,19 +39,15 @@ const CAP_STATUS_DECREASE: u8 = 2;
 /// A programmable RFPLL capacitor code: nine bits, the low byte at
 /// `RFPLL_CAPACITOR_LOW` and bit 8 in `RFPLL_CAPACITOR_HIGH`.
 ///
-/// SOURCE(esp32s31): rev0 ROM `phy_write_pll_cap` clamps a negative request to
-/// zero, writes the low byte, then writes `cap >> 8` through
-/// `phy_i2c_writeReg_Mask(0x62, 0x02, 6, 6)` without masking the value, so a
-/// code above `0x1ff` leaks into bit 7 of that byte,
-/// `RFPLL_INITIAL_CONFIGURATION_HIGH`. The pinned archive search
-/// `phy_rfpll_cap_init_cal_new` does not bound its upward candidates, so an
-/// initial capacitor of `0x1e2` or more reaches that leak. The archive also
-/// averages the requested sixteen-bit candidates, including downward ones
-/// wrapped below zero that ROM programs as zero, so an initial capacitor
-/// below 30 can average far above `0x1ff`. Production never writes the
-/// neighboring field: the code is bounded here, an upward search ends at the
-/// bound as if its samples were exhausted, and both searches average the
-/// codes actually programmed.
+/// SOURCE(esp32s31): rev0 ROM `phy_write_pll_cap` clamps a negative
+/// sixteen-bit request to zero, writes the low byte, then writes `cap >> 8`
+/// through `phy_i2c_writeReg_Mask(0x62, 0x02, 6, 6)`, which ORs the value
+/// into the byte without masking it. The pinned archive's search
+/// `phy_rfpll_cap_init_cal_new` does not bound its candidates and averages
+/// them as sixteen-bit requests, downward ones wrapped below zero included,
+/// so a candidate or an average can exceed `0x1ff`. The searches here take
+/// the vendor's candidates and its sixteen-bit average; the code programmed
+/// from one is masked to nine bits ([`Self::programmed`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfpllCapacitorCode(u16);
 
@@ -68,29 +64,22 @@ impl RfpllCapacitorCode {
         }
     }
 
-    /// The code a signed search request programs: ROM clamps a negative
-    /// request to zero; a request above [`Self::MAX`] is not programmable.
-    pub const fn from_request(requested: i16) -> Option<Self> {
-        if requested < 0 {
-            Some(Self(0))
+    /// The code a search's sixteen-bit request programs: zero for a negative
+    /// one, as ROM `phy_write_pll_cap` clamps it; otherwise its low nine
+    /// bits.
+    ///
+    /// Above `0x1ff` the vendor also sets bit 7 of `RFPLL_CAPACITOR_HIGH`'s
+    /// byte, `RFPLL_INITIAL_CONFIGURATION_HIGH` (its unmasked `cap >> 8`);
+    /// this code does not, by the owner's decision of 2026-12-12. Why the
+    /// vendor writes that bit is not known, and no stand run stands behind
+    /// either: the initial codes of our boards lie mid-range, where no
+    /// search reaches above `0x1ff`.
+    pub const fn programmed(requested: u16) -> Self {
+        if (requested as i16) < 0 {
+            Self(0)
         } else {
-            Self::new(requested as u16)
+            Self(requested & Self::MAX)
         }
-    }
-
-    /// The code a search candidate programs; a downward candidate wrapped
-    /// below zero programs zero. The searches keep every candidate within
-    /// [`Self::MAX`], and the average of codes is a code.
-    pub const fn programmed(candidate: u16) -> Self {
-        match Self::from_request(candidate as i16) {
-            Some(code) => code,
-            None => Self(Self::MAX),
-        }
-    }
-
-    /// The code as a number.
-    pub const fn get(self) -> u16 {
-        self.0
     }
 
     /// The low byte, for `RFPLL_CAPACITOR_LOW`.

@@ -40,11 +40,39 @@ fn modeled_sdm_split_matches_the_old_packing() {
 
 #[test]
 fn modeled_capacitor_split_matches_the_old_packing() {
-    for code in 0..=super::RfpllCapacitorCode::MAX {
-        let code = super::RfpllCapacitorCode::new(code).expect("bounded code");
+    for value in 0..=super::RfpllCapacitorCode::MAX {
+        let code = super::RfpllCapacitorCode::new(value).expect("bounded code");
         assert_eq!(
             [code.low_byte(), code.high_bit()],
-            [code.get() as u8, (code.get() >> 8) as u8]
+            [value as u8, (value >> 8) as u8]
         );
+    }
+}
+
+/// The code a request programs at the edges: the vendor's own up to 511,
+/// zero below zero as ROM `phy_write_pll_cap` clamps it, and above 511 the
+/// low nine bits (the vendor also sets bit 7 of the byte; we do not).
+#[test]
+fn a_request_programs_the_vendor_s_code_to_511_and_nine_bits_above() {
+    let programmed = |requested: u16| {
+        let code = super::RfpllCapacitorCode::programmed(requested);
+        u16::from_le_bytes([code.low_byte(), code.high_bit()])
+    };
+    for (requested, code) in [
+        (0, 0),
+        (1, 1),
+        (0xff, 0xff),
+        (0x100, 0x100),
+        (0x1ff, 0x1ff),
+        (0x200, 0),
+        (0x201, 1),
+        (0x2ff, 0xff),
+        (0x3ff, 0x1ff),
+        (0x7fff, 0x1ff),
+        (0x8000, 0),
+        (0xffff, 0),
+        (0xffe3, 0),
+    ] {
+        assert_eq!(programmed(requested), code, "request {requested:#x}");
     }
 }
