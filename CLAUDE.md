@@ -380,7 +380,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   regular or temporary; it depends on no external program and replaces
   none; it starts nothing from outside; it touches no process-wide state,
   fixed path, network port or real time. A pipe or a socket pair the test
-  makes for itself is its own memory. A test reads committed files of the
+  makes for itself is its own memory. A test ends, also when the code it
+  checks is broken: every wait of its own (a fake device's read, a helper
+  thread's join) is bounded by the test's virtual time or by the end of
+  what it waits for, and what did not come is a failed assertion, never a
+  wait. A test reads committed files of the
   checkout only where the repository itself is the subject (the layer
   tests); any other input is in its source (`include_str!`,
   `include_bytes!`). Code that reads or writes files reaches the file
