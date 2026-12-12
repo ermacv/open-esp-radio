@@ -171,7 +171,8 @@ pub struct Write {
     pub width: Width,
     /// The value written; a byte's is zero-extended.
     pub value: u32,
-    /// The whole word at the offset as it stands now.
+    /// The whole word at the offset as it stands now: told to
+    /// [`Answers::kept`], the word with the write applied.
     pub word: u32,
     /// The run's time, in microseconds, when it was made.
     pub now: u32,
@@ -208,6 +209,12 @@ impl Read {
 /// `&mut`. A model keeps what its device holds now in cells of `Copy`
 /// values; what happened is the journal's record, not the model's.
 pub trait Answers {
+    /// What the word holds after `write`, whose `word` is the word with the
+    /// write applied: by default that word. A device whose written bits
+    /// hold nothing (a write-trigger word) keeps what it reads instead.
+    fn kept(&self, write: &Write) -> u32 {
+        write.word
+    }
     /// Told of `write` as it is made, after the memory holds it.
     fn written(&self, write: &Write);
     /// The value `read` is answered.
@@ -453,17 +460,26 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             .memories
             .get(index)
             .and_then(|memory| memory.words.get(offset / 4));
+        let region = self.region(index);
+        let mut told = Write {
+            region,
+            offset,
+            width,
+            value,
+            word: 0,
+            now: self.time.now(),
+        };
         if let Some(word) = word {
-            let stored = match width {
+            told.word = match width {
                 Width::Word => value,
                 Width::Byte => {
                     let shift = (offset % 4).wrapping_mul(8);
                     (word.value.get() & !(0xff << shift)) | (value << shift)
                 }
             };
-            word.value.set(stored);
+            told.word = self.answers.kept(&told);
+            word.value.set(told.word);
         }
-        let region = self.region(index);
         let mut accesses = self.accesses.take();
         accesses.push(Access {
             region,
@@ -473,14 +489,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
             value,
         });
         self.accesses.set(accesses);
-        self.answers.written(&Write {
-            region,
-            offset,
-            width,
-            value,
-            word: word.map_or(0, |word| word.value.get()),
-            now: self.time.now(),
-        });
+        self.answers.written(&told);
     }
 }
 

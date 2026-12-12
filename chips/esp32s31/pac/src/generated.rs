@@ -189175,7 +189175,7 @@ pub mod pmu {
 
     /// The `IMM_HP_CK_POWER_0` register.
     ///
-    /// Immediate high-power clock ties. The ESP-IDF header classes TIE_HIGH_XPD_BB_I2C, TIE_HIGH_XPD_XTALX2 and TIE_HIGH_XPD_XTAL write-trigger. The complete libphy bodies phy_open_i2c_xpd_new and phy_xpd_rf_new set or clear bit 28 in one read-modify-write of this word; what a read of these bits returns is not established.
+    /// Immediate high-power clock ties. The ESP-IDF header classes TIE_HIGH_XPD_BB_I2C, TIE_HIGH_XPD_XTALX2 and TIE_HIGH_XPD_XTAL write-trigger. The complete libphy bodies phy_open_i2c_xpd_new and phy_xpd_rf_new set or clear bit 28 in one read-modify-write of this word. A stand run read the word as zero after a write of bit 28 and after the vendor's clearing write (HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212): bit 28 is a write trigger and reads zero.
     pub mod imm_hp_ck_power_0 {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xde00006f;

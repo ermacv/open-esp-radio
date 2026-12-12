@@ -21,8 +21,15 @@ impl<T: SharedPhyAccess + ?Sized> AnalogI2cPowerAccess for PowerPort<'_, T> {
         }
     }
 
-    /// The tie is a write trigger: its release writes nothing (the vendor's
-    /// clearing RMW has no counterpart in that access class).
+    /// The tie is a write trigger: its release writes nothing.
+    // REDUNDANT: the vendor's read of `IMM_HP_CK_POWER_0` and its write of
+    // the word with bit 28 zero, at each release and each set
+    // (`phy_open_i2c_xpd_new`, `phy_xpd_rf_new`), which this code does not
+    // repeat. HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212: the word read zero
+    // after a write of bit 28 and after the vendor's clearing write. Not
+    // known: whether a write of zero in bit 28 acts on the tie it drives;
+    // no observable of the tie was read, so the release stays a write of
+    // nothing, as the trigger class gives it.
     fn set_bb_i2c_power_tie(&mut self, enabled: bool) {
         if enabled {
             SharedPhyAccess::tie_baseband_i2c_power(self.0);
