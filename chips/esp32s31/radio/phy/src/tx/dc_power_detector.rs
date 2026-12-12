@@ -17,11 +17,6 @@ use oer_portable_bounded::Index;
 
 #[cfg(test)]
 const COMPONENT_COUNT: u8 = 2;
-#[cfg(test)]
-const SCAN_DIRECTION_COUNT: u8 = 2;
-const SCAN_POINT_LIMIT: u8 = 50;
-const PRECHECK_LIMIT: u8 = 2;
-const MEASUREMENT_CAPACITY: usize = 100;
 const DEFAULT_DCO: [u16; 4] = [0x100; 4];
 const TX_BB_GAIN: [u16; 3] = [0, 0x80, 0x100];
 
@@ -125,11 +120,9 @@ const SEARCH_SETTLE: oer_portable_settle::SettleLimit =
         None => panic!("the search's settle lies within the longest a settle may wait"),
     };
 
-/// The measurements one component can take: two prechecks of two, and
-/// both directions of the scan.
+/// The measurements one component can take: its search's limit.
 #[cfg(test)]
-const COMPONENT_MEASUREMENTS: u64 =
-    2 * PRECHECK_LIMIT as u64 + SCAN_DIRECTION_COUNT as u64 * SCAN_POINT_LIMIT as u64;
+const COMPONENT_MEASUREMENTS: u64 = crate::tx::dc_parabola::MEASUREMENT_LIMIT as u64;
 
 /// The longest one measurement spins: four force tests, 10 µs and two
 /// tone conversions.
@@ -180,6 +173,14 @@ impl Component {
         }
     }
 
+    /// Its place among the two, as the record names it.
+    const fn index(self) -> u8 {
+        match self {
+            Self::First => 0,
+            Self::Second => 1,
+        }
+    }
+
     fn set(self, word: &mut [u16; 4], value: u16) {
         let [_, _, first, second] = word;
         *(match self {
@@ -187,13 +188,6 @@ impl Component {
             Self::Second => second,
         }) = value;
     }
-}
-
-/// A direction of the scan.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Direction {
-    Up,
-    Down,
 }
 
 /// The four DCO force tests of `word`, in the archive's order.
@@ -216,80 +210,34 @@ fn force_dco<K: oer_portable_settle::SettleCounter + crate::executor::wait::Wait
     Ok(())
 }
 
-/// A component's result from its scan's `count` samples, the first
-/// `boundary + 1` of them upward: each sample smoothed toward its
-/// neighbour, then the middle of the codes whose samples lie within the
-/// threshold of the minimum.
-fn component_result(
-    samples: &mut [u16; MEASUREMENT_CAPACITY],
-    count: u8,
-    boundary: u8,
-    base: u16,
-    positive_step: u8,
-    negative_step: u8,
-) -> u16 {
-    let count = usize::from(count).min(MEASUREMENT_CAPACITY);
-    let boundary = usize::from(boundary);
-    let scanned = samples.get_mut(..count).unwrap_or_default();
-    for index in 0..count {
-        let head = index == 0 || index == boundary + 1;
-        let neighbour = if head {
-            scanned.get(index.wrapping_add(1)).copied()
-        } else {
-            index
-                .checked_sub(1)
-                .and_then(|before| scanned.get(before).copied())
-        };
-        if let (Some(neighbour), Some(place)) = (neighbour, scanned.get_mut(index))
-            && (if head {
-                neighbour < *place
-            } else {
-                *place < neighbour
-            })
-        {
-            *place = neighbour;
-        }
-    }
-    let [first, ..] = *samples;
-    let first_negative = samples
-        .get(..count)
-        .and_then(|scanned| scanned.get(boundary + 1).or(scanned.last()))
-        .copied()
-        .unwrap_or(first);
-    let threshold = first.abs_diff(first_negative).max(20);
-    let minimum = first.min(first_negative);
-    let base = base as i16;
-    let mut upper = base.wrapping_add(i16::from(positive_step));
-    let low_bound = base.wrapping_sub(i16::from(negative_step));
-    let mut lower = low_bound;
-    for (index, sample) in samples.iter().take(count).enumerate() {
-        if *sample <= minimum.wrapping_add(threshold) {
-            let mut candidate = base
-                .wrapping_add(boundary as i16)
-                .wrapping_add(1)
-                .wrapping_sub(i16::from(negative_step))
-                .wrapping_sub(index as i16);
-            if index <= boundary {
-                upper = base
-                    .wrapping_add(i16::from(positive_step))
-                    .wrapping_add(index as i16);
-                candidate = low_bound;
-            }
-            lower = candidate;
-        }
-    }
-    (upper.wrapping_add(lower).wrapping_add(1) / 2) as u16
-}
-
-/// `phy_txdc_cal_pwdet_new`, whole: for each of the two components its
-/// prechecks, which narrow the steps up and down, its scan up then down
-/// until the samples leave the minimum's band, and its result; then the
-/// four DCO force tests of the found word. A measurement forces the
-/// working word, waits 10 µs and averages two tone conversions
+/// The search of `phy_txdc_cal_pwdet_new`'s place: for each of the two
+/// components, the parabola's search from the request's code
+/// ([`crate::tx::dc_parabola::search`]), the other component at its code
+/// so far; then the four DCO force tests of the found word. A measurement
+/// forces the working word, waits 10 µs and averages two tone conversions
 /// ([`crate::tx::sar::convert`] by [`crate::tx::sar::ReadyPoll::Tone`]),
-/// each told to `watch`.
+/// each told to `watch`. A component whose search found no vertex keeps
+/// the code of its least reading, and `record` keeps the fact
+/// ([`crate::record::MissedVertex`]).
 ///
-/// SOURCE: pinned esp-phy-lib `phy_txdc_cal_pwdet_new`, size 948.
+/// DEPARTURE (same result, tasks/657): the vendor scans each component
+/// code by code from two prechecks, up then down until its samples leave
+/// the least's band, and takes the band's middle, 103 to 122 measurements
+/// a pass; this search fits a parabola through three points twelve codes
+/// apart, 18 a pass from a start near the least. SOURCE: pinned esp-phy-lib
+/// `phy_txdc_cal_pwdet_new`, size 948 (the vendor's scan); the stand
+/// record of tasks/653 (oer-notes `research/653-dense-scan-2026-12-12.md`:
+/// the leakage left by the vendor's code and by the parabola's, 1 646.2
+/// and 1 646.4, sd 1.7, s31-a, channel 13); the same under another source
+/// (`research/657-loud-series-2026-12-12.md`). "Same result" is within the
+/// detector's noise: the two may part by a few codes, and three codes from
+/// the least read 0.182 · 3² ≈ 1.6 above it, against a reading's noise of
+/// about 2. The vendor-run comparison over a modelled parabola whose least
+/// lies beyond a spacing from the start (`registration --detector far`,
+/// least 276 and 239) finds the parabola's codes at the least and the
+/// vendor's at 273 and 241, three and two codes off; both are written in
+/// the gain memory's first data word, at bits 22 and 13
+/// (`PhyGainMemoryEntry::transmit`, SOURCE `ROM_REV0_PHY_WRITE_GAIN_MEM`).
 ///
 /// The search is the span [`crate::executor::wait::Span::TxDcPowerDetector`]:
 /// `counter` is told its edges before its first access and after its
@@ -336,7 +284,6 @@ fn search_within<
     site: crate::record::WaitSite,
 ) -> Result<PhyTxDcPwdetSearchOutcome, crate::fault::PhyFault> {
     let arm = crate::tx::calibration::TONE_ARM;
-    let mut measurements = 0_u8;
     let mut measure = |registers: &mut _, record: &mut _, word| {
         force_dco(counter, registers, word, record, site)?;
         D::settle(counter, SEARCH_SETTLE);
@@ -353,71 +300,27 @@ fn search_within<
             )?;
             sum = sum.wrapping_add(u32::from(value));
         }
-        measurements = measurements.wrapping_add(1);
+        // The mean of two 16-bit samples fits 16 bits.
         Ok::<u16, crate::fault::PhyFault>((sum / 2) as u16)
     };
     let mut working = request.initial;
+    let mut measurements = 0_u8;
     for component in [Component::First, Component::Second] {
-        let base = component.of(request.initial);
-        let mut positive_step = 10_u8;
-        let mut negative_step = 10_u8;
-        for _ in 0..PRECHECK_LIMIT {
-            component.set(&mut working, base.wrapping_add(u16::from(positive_step)));
-            let positive = measure(registers, record, working)?;
-            component.set(&mut working, base.wrapping_sub(u16::from(negative_step)));
-            let negative = measure(registers, record, working)?;
-            if negative.wrapping_add(15) < positive {
-                positive_step = positive_step.wrapping_sub(5);
-            } else if negative > positive.wrapping_add(15) {
-                negative_step = negative_step.wrapping_sub(5);
-            } else {
-                break;
-            }
+        let searched = crate::tx::dc_parabola::search(component.of(request.initial), |code| {
+            component.set(&mut working, code);
+            measure(&mut *registers, &mut *record, working)
+        })?;
+        measurements = measurements.saturating_add(searched.measurements);
+        let vertex = searched.vertex;
+        component.set(&mut working, vertex.code());
+        if let crate::tx::dc_parabola::Vertex::Missed { code } = vertex {
+            record.missed_vertex(crate::record::MissedVertex {
+                row: request.identity,
+                component: component.index(),
+                fits: searched.fits,
+                code,
+            });
         }
-        let mut samples = [0_u16; MEASUREMENT_CAPACITY];
-        let mut count = 0_u8;
-        let mut boundary = 0_u8;
-        for direction in [Direction::Up, Direction::Down] {
-            let mut minimum = u16::MAX;
-            let mut offset = 0_u8;
-            loop {
-                let delta = match direction {
-                    // Two bytes' sum and its negation cannot wrap in 16 bits.
-                    Direction::Up => i16::from(positive_step).wrapping_add(i16::from(offset)),
-                    Direction::Down => i16::from(negative_step)
-                        .wrapping_add(i16::from(offset))
-                        .wrapping_neg(),
-                };
-                component.set(&mut working, base.wrapping_add(delta as u16));
-                let sample = measure(registers, record, working)?;
-                if let Some(place) = samples.get_mut(usize::from(count)) {
-                    *place = sample;
-                }
-                count = count.saturating_add(1);
-                minimum = minimum.min(sample);
-                if (offset >= 6 && sample > minimum.wrapping_add(30))
-                    || offset.wrapping_add(1) == SCAN_POINT_LIMIT
-                {
-                    break;
-                }
-                // Below the scan's limit: no wrap.
-                offset = offset.wrapping_add(1);
-            }
-            if direction == Direction::Up {
-                boundary = offset;
-            }
-        }
-        component.set(
-            &mut working,
-            component_result(
-                &mut samples,
-                count,
-                boundary,
-                base,
-                positive_step,
-                negative_step,
-            ),
-        );
     }
     force_dco(counter, registers, working, record, site)?;
     Ok(PhyTxDcPwdetSearchOutcome {
@@ -584,44 +487,4 @@ pub(crate) fn tx_dc_pwdet<
             Ok(total_measurements)
         },
     )
-}
-
-#[cfg(test)]
-mod tests {
-    /// `phy_txdc_cal_pwdet_new`'s result of a component: each scan's head
-    /// takes the lesser of itself and the next point, every other point
-    /// the greater of itself and the one before; the band is the lesser
-    /// head's plus their difference, at least 20; the result is the middle
-    /// of the last codes within it each way.
-    #[test]
-    fn a_component_s_result_is_the_middle_of_its_band_over_the_smoothed_scans() {
-        let mut samples = [0_u16; super::MEASUREMENT_CAPACITY];
-        // Up from 266: 200, 100, 150, 110; down from 246: 100, 120, 300.
-        for (place, sample) in samples.iter_mut().zip([200, 100, 150, 110, 100, 120, 300]) {
-            *place = sample;
-        }
-        // Smoothed: 100, 100, 150, 150 and 100, 120, 300; the band up to
-        // 120 reaches 267 up and 245 down: their middle, rounded up, 256.
-        assert_eq!(
-            super::component_result(&mut samples, 7, 3, 256, 10, 10),
-            256
-        );
-    }
-
-    /// The band is at least 20 above the lesser head: a point 21 above,
-    /// heads alike, lies outside it.
-    #[test]
-    fn the_band_is_at_least_twenty() {
-        let mut samples = [0_u16; super::MEASUREMENT_CAPACITY];
-        // Up from 266: 100, 100, 121, 121; down from 246: 100, 100, 100.
-        for (place, sample) in samples.iter_mut().zip([100, 100, 121, 121, 100, 100, 100]) {
-            *place = sample;
-        }
-        // The band up to 120 reaches 267 up and 244 down: their middle,
-        // rounded up, 256.
-        assert_eq!(
-            super::component_result(&mut samples, 7, 3, 256, 10, 10),
-            256
-        );
-    }
 }

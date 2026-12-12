@@ -350,7 +350,7 @@ fn the_linear_power_sums_two_passes_of_the_signal_over_the_reference() {
                     assert!(vendor_linear_power(counter, hardware, cleared));
                 },
             );
-            assert_eq!(ran, (Ok(power), PhyRecord::Clean), "{codes:?} {signal}");
+            assert_eq!(ran, (Ok(power), PhyRecord::CLEAN), "{codes:?} {signal}");
         }
     }
 }
@@ -392,7 +392,7 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
             Ok((5, [256, 288])),
             "{polarity:?}"
         );
-        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(record, PhyRecord::CLEAN);
     }
 }
 
@@ -446,7 +446,7 @@ fn the_cover_moves_three_times_then_by_the_rounded_average_of_four() {
         (outcome.gain, outcome.phase, outcome.iterations),
         (-31, -60, 7)
     );
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
 }
 
 /// `phy_txiq_cover`'s average: the last four gain corrections 2, 0, 0, 0
@@ -469,7 +469,7 @@ fn the_cover_rounds_its_average_at_the_half() {
     let (result, record) = covered(samples, written);
     let outcome = result.expect("the cover ends");
     assert_eq!((outcome.gain, outcome.phase), (-1, 0));
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
 }
 
 /// `phy_loopback_mode_en`: the loopback's enable field, then the TX and
@@ -484,7 +484,7 @@ fn the_loopback_writes_its_field_then_both_clock_pairs() {
             },
             |counter, hardware| assert!(vendor_loopback(counter, hardware, state)),
         );
-        assert_eq!(ran, (Ok(()), PhyRecord::Clean), "{state:?}");
+        assert_eq!(ran, (Ok(()), PhyRecord::CLEAN), "{state:?}");
     }
 }
 
@@ -516,7 +516,7 @@ fn each_form_nests_its_levels_in_the_vendor_s_order() {
             }),
             "{variant:?}"
         );
-        assert_eq!(record, PhyRecord::Clean, "{variant:?}");
+        assert_eq!(record, PhyRecord::CLEAN, "{variant:?}");
     }
 }
 
@@ -599,7 +599,7 @@ fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
             Ok((found, 0)),
             "{power:#x}"
         );
-        assert_eq!(record, PhyRecord::Clean, "{power:#x}");
+        assert_eq!(record, PhyRecord::CLEAN, "{power:#x}");
     }
 }
 
@@ -877,7 +877,7 @@ fn vendor_root<A: Answers>(
     use crate::analog::i2c::analog_i2c::rfpll::{
         dcode_0_source_select::EXTERNAL_DCODE_0, dcode_1_source_select::EXTERNAL_DCODE_1,
     };
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
         counter,
         hardware,
@@ -1036,7 +1036,7 @@ fn the_root_writes_its_bytes_and_runs_both_phases_at_their_attenuations() {
             },
         );
         let outcome = result.expect("the root ends");
-        assert_eq!(record, PhyRecord::Clean, "{initial:#x}");
+        assert_eq!(record, PhyRecord::CLEAN, "{initial:#x}");
         assert_eq!(
             (outcome.coefficient, outcome.external_dcode),
             ([0, 0], external_dcode),
@@ -1071,7 +1071,7 @@ fn the_root_s_outcome_holds_each_phase_s_coefficients_in_order() {
         },
     );
     assert_eq!(result.map(|outcome| outcome.coefficient), Ok([0x10c4, 0]));
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
 }
 
 /// The TX capacitance's byte carries its two top bits set, whatever the
@@ -1141,7 +1141,7 @@ fn the_d_codes_are_read_from_the_source_their_select_names() {
                     external,
                     codes: if external { [0x15, 0x2a] } else { [0x0b, 0x31] },
                 }),
-                PhyRecord::Clean
+                PhyRecord::CLEAN
             ),
             "{external}"
         );

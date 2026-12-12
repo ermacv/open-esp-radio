@@ -162,7 +162,7 @@ fn a_changed_band_writes_both_fields_then_the_band() {
     assert_eq!(analog.commands(), 4);
     assert_eq!(analog.busy_at_last_read(), Some(false));
     assert_eq!(state.wifi_i2c_band(), PhyWifiI2cTrackingBand::Hot);
-    assert_eq!(*state.record(), PhyRecord::Clean);
+    assert_eq!(*state.record(), PhyRecord::CLEAN);
 }
 
 #[test]

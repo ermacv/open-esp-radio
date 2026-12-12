@@ -175,7 +175,7 @@ fn on<T, S: AnalogSpace>(
 ) -> Run<T, S> {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let (result, delays) = {
         let timer = Ticking::over(log.time());
         let result = with_hardware(&log, memories, |hardware| {
@@ -370,10 +370,10 @@ fn a_configuration_runs_its_table_s_commands_in_order_each_a_whole_transaction()
             same_order(
                 || idle(host),
                 |counter, hardware| {
-                    let mut record = PhyRecord::Clean;
+                    let mut record = PhyRecord::CLEAN;
                     i2c_configuration(counter, hardware, operation, &mut record, SITE)
                         .expect("the hosts idle");
-                    assert_eq!(record, PhyRecord::Clean);
+                    assert_eq!(record, PhyRecord::CLEAN);
                 },
                 |counter, hardware| the_table(counter, hardware, operation),
             );
@@ -430,7 +430,7 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
         same_order(
             || idle(HostIdle::AtFirstRead),
             |counter, hardware| {
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 adc_rate(counter, hardware, rate, &mut record, SITE).expect("the hosts idle");
             },
             |counter, hardware| {
@@ -446,7 +446,7 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
             same_order(
                 || stuck(command),
                 |counter, hardware| {
-                    let mut record = PhyRecord::Clean;
+                    let mut record = PhyRecord::CLEAN;
                     assert_eq!(
                         adc_rate(counter, hardware, rate, &mut record, SITE),
                         Err(PhyFault::AnalogBus)
@@ -488,7 +488,7 @@ fn the_filter_and_i2c_init1_are_their_tables_over_their_parameters() {
     same_order(
         || idle(HostIdle::AtFirstRead),
         |counter, hardware| {
-            let mut record = PhyRecord::Clean;
+            let mut record = PhyRecord::CLEAN;
             filter_dcap(counter, hardware, FILTER, &mut record, SITE).expect("the hosts idle");
         },
         |counter, hardware| the_table(counter, hardware, filter),
@@ -496,7 +496,7 @@ fn the_filter_and_i2c_init1_are_their_tables_over_their_parameters() {
     same_order(
         || idle(HostIdle::AtFirstRead),
         |counter, hardware| {
-            let mut record = PhyRecord::Clean;
+            let mut record = PhyRecord::CLEAN;
             i2c_init1(counter, hardware, SNAPSHOT, &mut record, SITE).expect("the hosts idle");
         },
         |counter, hardware| the_table(counter, hardware, init1),
@@ -527,7 +527,7 @@ fn a_prefix_read_reads_its_byte_or_its_field() {
         same_order(
             || idle(HostIdle::AtFirstRead),
             |counter, hardware| {
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 found.set(Some(prefix_read(
                     counter,
                     hardware,
@@ -629,7 +629,7 @@ fn the_rc_calibration_pulses_waits_its_delay_reads_its_result_and_ends() {
         done.result,
         Ok(crate::analog::i2c::RcCalibration::of(RC_RESULT))
     );
-    assert_eq!(done.record, PhyRecord::Clean);
+    assert_eq!(done.record, PhyRecord::CLEAN);
     assert_eq!(done.delays, [100]);
     // Six field writes and the result's read.
     assert_eq!(done.commands(), 13);
@@ -683,7 +683,7 @@ fn the_rc_calibration_runs_the_rom_s_order() {
         same_order(
             || devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(fill)),
             |counter, hardware| {
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 let result = run(rc_calibration::<RomShortDelay, _>(
                     counter,
                     hardware,
@@ -909,7 +909,7 @@ fn the_charge_pump_runs_the_rom_s_order() {
             )
         },
         |counter, hardware| {
-            let mut record = PhyRecord::Clean;
+            let mut record = PhyRecord::CLEAN;
             let outcome =
                 rfpll_charge_pump::<RomShortDelay, _>(counter, hardware, &mut record, PUMP_SITE)
                     .expect("the hosts idle");

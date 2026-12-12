@@ -35,7 +35,7 @@ fn converted(
 /// A conversion never ready: its fault, the record's one exhaustion at
 /// `site`.
 fn never_ready(site: WaitSite) -> (Result<u16, PhyFault>, PhyRecord) {
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     record.exhausted(site, Transaction::SarReady);
     (Err(PhyFault::SarReady), record)
 }
@@ -56,7 +56,7 @@ fn a_tone_conversion_arms_triggers_polls_forty_reads_and_reads_its_result() {
         for arm in [ToneArm::Kept, ToneArm::Cleared] {
             let ran = converted(ready, ReadyPoll::Tone, arm, WaitSite::TxCap);
             let expected = if in_time {
-                (Ok(0x0f0), PhyRecord::Clean)
+                (Ok(0x0f0), PhyRecord::CLEAN)
             } else {
                 never_ready(WaitSite::TxCap)
             };
@@ -110,7 +110,7 @@ fn a_reference_conversion_polls_by_one_observation_settle() {
         for arm in [ToneArm::Kept, ToneArm::Cleared] {
             assert_eq!(
                 converted(ready, ReadyPoll::Reference, arm, WaitSite::TxPowerDetector),
-                (Ok(0x0f0), PhyRecord::Clean),
+                (Ok(0x0f0), PhyRecord::CLEAN),
                 "{ready:?} {arm:?}"
             );
         }
@@ -160,7 +160,7 @@ fn the_tone_s_average_is_its_conversions_sum_over_their_count_rounded_down() {
     for (count, expected) in [(1, 0x101), (2, 0x101), (3, 0x102), (4, 0x103)] {
         assert_eq!(
             average(Conversion::After(0), count),
-            (Ok(expected), PhyRecord::Clean),
+            (Ok(expected), PhyRecord::CLEAN),
             "{count}"
         );
     }

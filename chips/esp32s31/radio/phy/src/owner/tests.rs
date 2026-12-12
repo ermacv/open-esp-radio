@@ -252,7 +252,7 @@ fn the_record_is_read_through_either_guard_and_outlives_rf_closed() {
     use oer_chips_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
     let stops = core::cell::Cell::new(0);
     let mut guard = open(&stops);
-    assert_eq!(*guard.state().record(), PhyRecord::Clean);
+    assert_eq!(*guard.state().record(), PhyRecord::CLEAN);
     let command = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
     guard
         .0

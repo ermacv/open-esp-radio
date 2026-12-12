@@ -77,7 +77,7 @@ impl Run {
 fn run(devices: Devices) -> Run {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
         with_hardware(log, memories, |hardware| {
@@ -191,7 +191,7 @@ fn the_dcode_s_order_is_the_vendor_s() {
         |log| {
             marked(log, |counter, hardware| {
                 // The outcome is the next test's subject; here the order.
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 let _outcome = dcode::<RomShortDelay, _>(
                     counter,
                     hardware,
@@ -217,7 +217,7 @@ fn each_channel_s_two_codes_are_their_six_bit_fields() {
             codes: [low, high, low, high, low, high, low, high]
         })
     );
-    assert_eq!(run.record, PhyRecord::Clean);
+    assert_eq!(run.record, PhyRecord::CLEAN);
     assert_eq!(run.analog().commands(), 4 * CHANNEL_COMMANDS);
 }
 
@@ -329,7 +329,7 @@ struct Reset {
 fn reset(script: HostScript) -> Reset {
     let mut log = JournalLog::new(devices(FrequencyReadiness::After(0), script));
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
         with_hardware(log, memories, |hardware| {
@@ -353,7 +353,7 @@ fn reset(script: HostScript) -> Reset {
 #[test]
 fn the_clock_generator_reset_s_bound_is_its_commands_with_each_wait_at_its_longest() {
     let run = reset(AT_ONCE);
-    assert_eq!((run.result, run.record), (Ok(()), PhyRecord::Clean));
+    assert_eq!((run.result, run.record), (Ok(()), PhyRecord::CLEAN));
     assert_eq!(
         run.commands as u64 * COMMAND_LONGEST,
         RESET_CKGEN_BOUND.as_micros()
@@ -373,7 +373,7 @@ fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
         );
         match run.result {
             Ok(()) => {
-                assert_eq!(run.record, PhyRecord::Clean, "{idle:?}");
+                assert_eq!(run.record, PhyRecord::CLEAN, "{idle:?}");
                 assert_eq!(run.commands, 8, "{idle:?}");
             }
             Err(fault) => {

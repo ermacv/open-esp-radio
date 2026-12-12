@@ -95,7 +95,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Comp
     let ours = {
         let log = &ours_log;
         let counter = Counting::new(log);
-        let mut record = PhyRecord::Clean;
+        let mut record = PhyRecord::CLEAN;
         with_hardware(log, memories, |hardware| {
             pbus_clear::<RomShortDelay, _>(&counter, hardware, &mut record, WaitSite::WakePbusClear)
         })

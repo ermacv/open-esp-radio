@@ -147,7 +147,7 @@ pub(crate) fn marked<A: Answers, T>(
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = Marking::new(log);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = with_hardware(log, memories, |hardware| {
         oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
             .expect("TSENS is idle");

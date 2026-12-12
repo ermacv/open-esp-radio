@@ -7016,11 +7016,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/family/platform/bootstrap/src/startup.rs",
         3,
         BY_UNOWNED_ROWS,

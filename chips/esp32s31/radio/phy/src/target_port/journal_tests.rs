@@ -259,7 +259,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
             assert!(observed.is_ok());
         },
         |log| {
-            let mut record = crate::record::PhyRecord::Clean;
+            let mut record = crate::record::PhyRecord::CLEAN;
             let observed = on(log, |timer, hardware| {
                 crate::analog::temperature::temperature(
                     timer,
@@ -905,7 +905,7 @@ mod analog_bus {
             let mut log = JournalLog::marked(answers(idle));
             let memories = RadioMemories::new(&mut log, 0);
             let timer = Marking::new(&log);
-            let mut record = PhyRecord::Clean;
+            let mut record = PhyRecord::CLEAN;
             let written = with_hardware(&log, memories, |hardware| {
                 crate::analog::i2c::write_field(
                     &timer,
@@ -918,7 +918,7 @@ mod analog_bus {
             .expect("each memory holds its block's window");
             if idle == HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(17)) {
                 assert_eq!(written, Ok(()));
-                assert_eq!(record, PhyRecord::Clean);
+                assert_eq!(record, PhyRecord::CLEAN);
             } else {
                 assert_eq!(written, Err(crate::fault::PhyFault::AnalogBus));
                 assert_eq!(
