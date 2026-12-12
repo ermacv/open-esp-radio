@@ -496,7 +496,6 @@ impl Vectors {
              if core::mem::size_of::<Option<&VectorEntry>>() != 4 {{ panic!(\"vector reference must occupy one word\"); }}\n\
              if core::mem::size_of::<VectorTable>() != VECTOR_TABLE_WORDS * 4 {{ panic!(\"vector table size disagrees with its geometry\"); }}\n\
              }};\n\
-             #[used]\n\
              #[expect(unsafe_code, reason = \"the runtime owns MTVT placement\")]\n\
              // The link section is sound: the linker reserves this immutable aligned\n\
              // table in .isr.text.\n\
