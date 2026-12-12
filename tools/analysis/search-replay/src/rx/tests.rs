@@ -170,3 +170,31 @@ fn a_baseband_round_splits_into_its_low_and_high_estimates_when_one_split_explai
         })
     );
 }
+
+#[test]
+fn a_pass_that_lost_points_is_refused_or_read_up_to_its_last_ended_search() {
+    // A pass whose journal filled: its second search cut off by its end.
+    let full = r#"[{"pass": 5, "dropped": 9, "points": [
+        {"kind": "rx_search", "bank": "wifi", "index": 0, "radio": true},
+        {"kind": "rx_codes", "i": 1, "q": 2},
+        {"kind": "rx_attempt", "i": 0, "q": 0, "power": 9},
+        {"kind": "rx_end", "converged": true, "i": 1, "q": 2},
+        {"kind": "rx_search", "bank": "wifi", "index": 1, "radio": true},
+        {"kind": "rx_codes", "i": 3, "q": 4}]}]"#;
+    assert_eq!(
+        searches(full.as_bytes()),
+        Err(Refusal::Dropped {
+            pass: 5,
+            dropped: 9
+        })
+    );
+    let (kept, cut) = read(full.as_bytes(), Drops::KeepEnded).unwrap();
+    assert_eq!((kept.len(), cut), (1, 1));
+    assert_eq!(kept[0].end, [1, 2]);
+    // A pass that lost nothing still refuses a search it does not end.
+    let whole = full.replace(r#""dropped": 9"#, r#""dropped": 0"#);
+    assert_eq!(
+        read(whole.as_bytes(), Drops::KeepEnded),
+        Err(Refusal::Unended { pass: 5 })
+    );
+}
