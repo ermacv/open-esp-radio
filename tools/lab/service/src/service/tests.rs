@@ -351,6 +351,9 @@ fn readiness(service: &Service) -> oer_tools_lab_records::readiness::Readiness {
 fn a_client_of_another_protocol_is_refused_with_the_reason() {
     let fs = Arc::new(Memory::new());
     let service = open(&fs, &Fake::new());
+    // Idle: the start's recovery returned. While it runs the answer is
+    // `Busy` (`a_service_does_not_end_for_another_run_while_a_recovery_runs`).
+    service.wait_until(ready);
     let mut stream = service.connect().unwrap();
     Frame::message(&Request::Hello {
         protocol: PROTOCOL + 1,
@@ -1260,6 +1263,22 @@ fn a_service_does_not_end_for_another_run_while_a_recovery_runs() {
     };
     assert_eq!(holder, Some(format!("the recovery of {}", board(A))));
     assert!(!service.retired());
+    // A client of another protocol, with a run or without, is told to wait
+    // for the recovery: the one answer while it runs.
+    for run in [Some("other".to_owned()), None] {
+        let mut newer = connection(
+            &service,
+            &[Request::Hello {
+                protocol: PROTOCOL + 1,
+                client: "newer".to_owned(),
+                run,
+            }],
+        );
+        let Reply::Busy { holder, .. } = reply(&mut newer) else {
+            panic!("not told to wait for the recovery");
+        };
+        assert_eq!(holder, format!("the recovery of {}", board(A)));
+    }
     drop(reopened);
     service.wait_until(|status| status.recovering.is_empty());
     // The confirmation is persisted before the service could end.

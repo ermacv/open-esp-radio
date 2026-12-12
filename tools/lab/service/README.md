@@ -38,8 +38,13 @@ Every `cargo stand` command greets the service with its tree's run
   that answer and ends. The client publishes its run (`current` then names
   it, and every other run is removed), and the socket starts it.
 - A service of another run that holds something serves the client of the
-  same protocol and names whose lease kept it; a client of another protocol
-  is told to wait for that holder. Nothing is preempted.
+  same protocol and names whose lease kept it. A client of another protocol
+  is answered `Busy` with the holder (a lease's owner, a queued request, or
+  the recovery of a resource, such as each board's recovery right after a
+  start), whether it brings a run or not, and waits for it. Nothing is
+  preempted.
+- A client of another protocol without a run, to an idle service, is refused:
+  it cannot start a run of its own (`cargo stand follow` first).
 
 So a change of the stand's logic, of its protocol or of the facts it reads
 runs without a step by hand. Two trees in turn restart the service at each
