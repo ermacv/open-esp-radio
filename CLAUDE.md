@@ -65,6 +65,19 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `SOURCE:`. A port contract and a sans-IO core name no chip's cause.
   Whether to start again, how often and after what delay is the
   application's policy value, never a constant of a core or a backend.
+- **A quantity has a type.** A value with a unit or a domain (a time, a
+  duration, a frequency, a channel, a width, a rate, a power, a
+  temperature, an index of a table, a length) crosses a function as its
+  type, never as a bare integer whose name says the unit. A time is
+  `oer-portable-time`'s instant or duration of its clock's domain; an index
+  and a length are `oer-portable-bounded`'s; a field's code is the register
+  model's generated name. A bare integer is such a value only at three
+  borders: a register's word, a field of an air or wire format, a record
+  that crosses a link; it becomes its type one step inside. A value our
+  own code has checked is not checked again by the module it is handed to:
+  its type is the proof. A number that selects behaviour is an enum of
+  names. An existing bare quantity is debt to remove, never a precedent to
+  repeat.
 - **Decisions are values.** A function another module calls to learn
   whether a transition may happen never answers `bool` or a bare variant:
   it returns the proof of the transition, or the value that names

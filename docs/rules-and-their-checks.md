@@ -38,6 +38,7 @@ fails it, and so does a stale entry.
 | | `layers.rs`: `statuses_that_hold_a_failure_are_listed_and_only_shrink`, `results_dropped_or_replaced_are_listed_and_only_shrink` (`.ok();`, `unwrap_or_default()`, `unwrap_or_else(\|_\| …)`), `named_discards_are_listed_and_only_shrink` | build |
 | | Acceptance points, temporary refusals and what they name | review |
 | An anomaly is an indication | | review |
+| A quantity has a type | The types themselves where a value is typed: a refused value does not build, and a typed value cannot be handed where another clock's or another table's is expected. That a quantity is typed at all: nothing in the build yet; the first reading of 2026-12-12 counted fields by name | review |
 | Decisions are values | Lints: `else_if_without_else`, `match_wildcard_for_single_variants` | build |
 | | `layers.rs` `contracts_answer_no_bare_yes_or_no`: a trait method of `protocols/` and `chips/` that answers `bool`, listed in `BOOL_TRAIT_METHODS` | build |
 | | A free or inherent function another module calls that answers `bool` or a bare variant | review |
