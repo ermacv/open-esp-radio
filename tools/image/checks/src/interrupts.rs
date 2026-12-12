@@ -1049,7 +1049,7 @@ pub(crate) fn cached_hook_references(
     };
     // Each reached function's made addresses: its site, the address and the
     // extent of the symbol (or section) the relocation names.
-    let mut made: BTreeMap<u32, Vec<(u32, u64, (u64, u64))>> = BTreeMap::new();
+    let mut made: BTreeMap<u32, Vec<Made>> = BTreeMap::new();
     for section in elf.sections().filter(|section| section.executable) {
         for relocation in elf.relocations(section.index)? {
             if matches!(
@@ -1105,11 +1105,15 @@ pub(crate) fn cached_hook_references(
     Ok(references.into_iter().collect())
 }
 
+/// An address a relocation makes: its site, the address, and the extent of
+/// the symbol (or section) the relocation names.
+type Made = (u32, u64, (u64, u64));
+
 /// One function's references, each a site and the address it names: every
 /// exact access, and each `made` address (its site, the address, the extent
 /// of the symbol its relocation names) that no access reaches inside that
 /// extent: an address passed on, not accessed here.
-fn named(made: &[(u32, u64, (u64, u64))], exact: &[(u32, u64)]) -> Vec<(u32, u64)> {
+fn named(made: &[Made], exact: &[(u32, u64)]) -> Vec<(u32, u64)> {
     let mut names: Vec<(u32, u64)> = exact.to_vec();
     for &(site, target, (start, end)) in made {
         if !exact
@@ -1134,7 +1138,12 @@ pub(crate) fn value_accesses(
         facts,
         function,
         &oer_tools_analysis_riscv_model::UnknownCallBehavior,
-        oer_tools_analysis_riscv_analysis::ResearchOptions::default(),
+        // The psABI preserves sp and the saved registers across calls: a base
+        // made before a call is the same base after it.
+        oer_tools_analysis_riscv_analysis::ResearchOptions {
+            abi: Some(oer_tools_analysis_riscv_model::CallAbi::RiscvInteger),
+            ..oer_tools_analysis_riscv_analysis::ResearchOptions::default()
+        },
         &mut crate::stack::budget::of_image(),
         &mut accesses,
     )?;
@@ -1573,6 +1582,51 @@ pub(crate) mod tests {
         assert_eq!(
             value_accesses(&facts, function).unwrap(),
             [(function.address + 8, 0x5005_4404)]
+        );
+    }
+
+    #[test]
+    fn a_base_made_before_a_call_is_the_same_base_after_it() {
+        use crate::stack::tests::{
+            Code, LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, TEXT, call, image,
+        };
+        let leaf = TEXT + 4 * 9;
+        let image = image(
+            &[
+                Code {
+                    name: "handler",
+                    words: vec![
+                        SP_DOWN_16,
+                        SAVE_RA,
+                        0x5005_44b7, // lui s1, 0x50054
+                        0x4004_8493, // addi s1, s1, 0x400
+                        call(TEXT + 16, leaf),
+                        0x0044_a583, // lw a1, 4(s1)
+                        LOAD_RA,
+                        SP_UP_16,
+                        RET,
+                    ],
+                    frame: Some(16),
+                },
+                Code {
+                    name: "leaf",
+                    words: vec![RET],
+                    frame: Some(0),
+                },
+            ],
+            &[],
+        );
+        let facts =
+            ImageFacts::new(&image.elf, &[], &mut crate::stack::budget::of_image()).unwrap();
+        let function = image
+            .functions
+            .iter()
+            .find(|function| image.symbol("handler") == Some(function.address))
+            .unwrap();
+        assert!(
+            value_accesses(&facts, function)
+                .unwrap()
+                .contains(&(function.address + 20, 0x5005_4404))
         );
     }
 
