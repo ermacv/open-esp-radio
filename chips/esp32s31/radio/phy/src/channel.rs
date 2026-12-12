@@ -176,6 +176,8 @@ pub(crate) struct Validated {
 pub enum PhyChipChannelFailure {
     UnsupportedChannel(u16),
     UnsupportedFrequency(u16),
+    /// Channel 14's option is on: the switch's channel-14 branch is not
+    /// written yet, so the channel refuses the option on every channel.
     Channel14MicEnabled,
     /// The temperature read; the record keeps
     /// [`crate::record::WaitSite::ChannelTemperature`].
@@ -190,21 +192,22 @@ pub enum PhyChipChannelFailure {
 
 impl ChannelRequest {
     /// The request as the profile admits it, before any write: channel
-    /// 14's mic option disabled, channels 1 to 13, a frequency of the
-    /// table.
+    /// 14's option off, channels 1 to 14, a frequency of the table. With
+    /// the option off the vendor's channel procedure does nothing for
+    /// channel 14 it does not do for any channel.
     ///
     /// # Errors
     ///
     /// What the profile refuses, the first of them.
     pub(crate) const fn validate(
         self,
-        channel_14_mic_enabled: bool,
+        mic: crate::Channel14Mic,
     ) -> Result<Validated, PhyChipChannelFailure> {
         let channel = normalized_channel(self.channel_or_frequency);
-        if channel_14_mic_enabled {
+        if matches!(mic, crate::Channel14Mic::On) {
             return Err(PhyChipChannelFailure::Channel14MicEnabled);
         }
-        if channel == 0 || channel > 13 {
+        if channel == 0 || channel > 14 {
             return Err(PhyChipChannelFailure::UnsupportedChannel(channel));
         }
         match TableFrequency::new(self.channel_or_frequency) {

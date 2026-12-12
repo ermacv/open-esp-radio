@@ -222,6 +222,62 @@ impl oer_portable_diagnostics::DiagnosticPath for TargetPhyParamTrackingError {
     }
 }
 
+/// The MAC's side of a channel switch: its stop, its state and its restart.
+pub(crate) trait MacChannelSwitch {
+    /// Ask the MAC to stop for the switch.
+    fn request_mac_stop(&mut self);
+    /// The MAC's activity; zero once it is idle.
+    fn mac_active_state(&mut self) -> u8;
+    /// Restart the MAC after the switch; the MAC's status word.
+    fn restart_mac(&mut self) -> u8;
+}
+
+impl<P> MacChannelSwitch
+    for oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>
+{
+    fn request_mac_stop(&mut self) {
+        Self::request_mac_stop(self);
+    }
+
+    fn mac_active_state(&mut self) -> u8 {
+        Self::mac_active_state(self)
+    }
+
+    fn restart_mac(&mut self) -> u8 {
+        Self::restart_mac(self)
+    }
+}
+
+/// A channel switch with the MAC stopped around it: the stop, the wait for
+/// the MAC's idle state, `select` (the channel's writes) and then the MAC's
+/// one restart. A failed `select` returns before the restart.
+///
+/// # Errors
+///
+/// A wait refused, the MAC not idle within its polls, or `select`'s error.
+pub(crate) async fn with_mac_stopped<
+    D: PhyShortDelay,
+    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    C: MacChannelSwitch,
+>(
+    timer: &T,
+    channel: &mut C,
+    select: impl AsyncFnOnce(&mut C) -> Result<(), PhyTargetPortError>,
+) -> Result<(), PhyTargetPortError> {
+    channel.request_mac_stop();
+    delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_SETTLE_US).await?;
+    for _ in 0..RF_OPERATION_LIMIT {
+        if channel.mac_active_state() == 0 {
+            delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_IDLE_SETTLE_US).await?;
+            select(channel).await?;
+            channel.restart_mac();
+            return Ok(());
+        }
+        delay::<D, _>(timer, Kind::Completion, 1).await?;
+    }
+    Err(PhyTargetPortError::HardwareEdgeTimedOut)
+}
+
 /// The leaf completer of the target ports, waiting on their timer.
 struct TargetCompleter<'t, D, T> {
     timer: &'t T,
@@ -413,19 +469,11 @@ impl<
         channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
         observer: &mut O,
     ) -> Result<(), PhyTargetPortError> {
-        channel.request_mac_stop();
-        delay::<D, _>(self.timer, Kind::Settle, MAC_CHANNEL_SETTLE_US).await?;
-        for _ in 0..RF_OPERATION_LIMIT {
-            if channel.mac_active_state() == 0 {
-                delay::<D, _>(self.timer, Kind::Settle, MAC_CHANNEL_IDLE_SETTLE_US).await?;
-                self.select_channel_hal(state, request, channel, observer)
-                    .await?;
-                channel.restart_mac();
-                return Ok(());
-            }
-            delay::<D, _>(self.timer, Kind::Completion, 1).await?;
-        }
-        Err(PhyTargetPortError::HardwareEdgeTimedOut)
+        with_mac_stopped::<D, _, _>(self.timer, channel, async |channel| {
+            self.select_channel_hal(state, request, channel, observer)
+                .await
+        })
+        .await
     }
 
     async fn complete_rf(

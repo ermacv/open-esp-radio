@@ -186,7 +186,7 @@ where
     R: SharedPhyAccess,
     O: PhyTargetObserver,
 {
-    let tuned = request.validate(state.channel_14_mic_enabled())?;
+    let tuned = request.validate(state.channel_14_mic())?;
     within(
         AgcOff {
             registers: &mut *registers,

@@ -20,7 +20,9 @@ fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
 
 #[test]
 fn a_request_the_profile_admits_names_its_channel_and_its_table_frequency() {
-    let validated = request(11).validate(false).expect("channel 11 is admitted");
+    let validated = request(11)
+        .validate(crate::Channel14Mic::Off)
+        .expect("channel 11 is admitted");
     assert_eq!(
         validated.tuned,
         Tuned {
@@ -32,26 +34,47 @@ fn a_request_the_profile_admits_names_its_channel_and_its_table_frequency() {
     // An off-grid MHz input tunes the channel it truncates to, at the MHz
     // it names.
     let off_grid = request(2_413)
-        .validate(false)
+        .validate(crate::Channel14Mic::Off)
         .expect("2 413 MHz is admitted");
     assert_eq!(off_grid.tuned.channel, 1);
     assert_eq!(off_grid.frequency.mhz(), 2_413);
 }
 
 #[test]
-fn the_profile_refuses_channel_14_s_mic_first_then_channels_outside_1_to_13() {
-    assert_eq!(
-        request(11).validate(true),
-        Err(PhyChipChannelFailure::Channel14MicEnabled)
-    );
-    assert_eq!(
-        request(14).validate(false),
-        Err(PhyChipChannelFailure::UnsupportedChannel(14))
-    );
-    assert_eq!(
-        request(0).validate(false),
-        Err(PhyChipChannelFailure::UnsupportedChannel(0))
-    );
+fn channel_14_tunes_to_the_table_s_last_frequency() {
+    for input in [14, 2_484] {
+        let validated = request(input)
+            .validate(crate::Channel14Mic::Off)
+            .expect("channel 14 is admitted");
+        assert_eq!(
+            validated.tuned,
+            Tuned {
+                channel: 14,
+                cbw: 0
+            }
+        );
+        assert_eq!(validated.frequency.mhz(), 2_484);
+    }
+}
+
+#[test]
+fn channels_outside_1_to_14_are_refused() {
+    for channel in [0, 15] {
+        assert_eq!(
+            request(channel).validate(crate::Channel14Mic::Off),
+            Err(PhyChipChannelFailure::UnsupportedChannel(channel))
+        );
+    }
+}
+
+#[test]
+fn channel_14_s_option_on_is_refused_on_every_channel() {
+    for channel in [1, 11, 14] {
+        assert_eq!(
+            request(channel).validate(crate::Channel14Mic::On),
+            Err(PhyChipChannelFailure::Channel14MicEnabled)
+        );
+    }
 }
 
 #[test]

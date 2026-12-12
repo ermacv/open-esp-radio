@@ -179,8 +179,8 @@ pub use calibration::registration::{
 };
 pub use executor::PhyRegisterRunError;
 pub use state::{
-    CalibrationThreshold, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
-    PhyWifiCalibration,
+    CalibrationThreshold, Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig,
+    PhyState, PhyWifiCalibration,
 };
 pub use tx::power::{PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
