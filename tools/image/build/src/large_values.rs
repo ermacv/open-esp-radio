@@ -96,25 +96,25 @@ struct Workspace {
     build_directory: PathBuf,
 }
 
+/// `cargo`'s `metadata` of the workspace at `root` with the target
+/// directory `cache`, given as the build that wrote it gives it: by
+/// `CARGO_TARGET_DIR`, which an inherited value of the same variable would
+/// otherwise override (Cargo ranks it above any configuration).
+fn metadata_command(mut cargo: Program, root: &Path, cache: &Path) -> Program {
+    cargo
+        .current_dir(root)
+        .args(["metadata", "--format-version=1", "--no-deps", "--locked"])
+        .env("CARGO_TARGET_DIR", cache);
+    cargo
+}
+
 /// What `cargo metadata` prints for the workspace at `root` with the target
 /// directory `cache`: a thin line, held by no test (what it prints is
 /// tested as data by [`workspace`]).
 fn metadata(parent: Parent, root: &Path, cache: &Path) -> Result<Vec<u8>> {
     let output = crate::output(
         parent,
-        crate::cargo::command(parent)
-            .current_dir(root)
-            .args(["metadata", "--format-version=1", "--no-deps", "--locked"])
-            .arg("--config")
-            .arg(format!(
-                "build.target-dir={}",
-                toml::Value::String(
-                    cache
-                        .to_str()
-                        .ok_or("non-UTF-8 Cargo target directory")?
-                        .into()
-                )
-            )),
+        &mut metadata_command(crate::cargo::command(parent), root, cache),
     )?;
     if !output.status.success() {
         return Err(format!(
