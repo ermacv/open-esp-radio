@@ -396,12 +396,7 @@ mod operations {
         bb.fe.modify_front_end_and_tone_stop_control(|w| {
             w.set_bits_0_1_opaque(U32::constant::<0x0>());
         });
-        bb.fe.modify_tx_gain_compensation(|w| {
-            w.set_bits_0_7_opaque(0x0)
-                .set_bits_8_15_opaque(0x0)
-                .set_bits_16_23_opaque(0x0)
-                .set_bits_24_31_opaque(0x0);
-        });
+        bb.fe.clear_tx_gain_compensation();
         bb.fe.write_tx_gain_compensation_aux(|w| {
             w.set_value(0);
         });

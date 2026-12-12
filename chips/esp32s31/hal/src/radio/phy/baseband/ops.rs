@@ -548,16 +548,9 @@ pub fn power_detector_sar_sample<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> 
 }
 
 fn clear_tx_gain_compensation<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
-    // The vendor stores zero without reading; every bit of the word is a
-    // field, so this update reads the word first, a side-effect-free read
-    // of a control register, and stores the same zero.
+    // The vendor stores zero in the whole word without reading it.
     // SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG.
-    bb.fe.modify_tx_gain_compensation(|w| {
-        w.set_bits_0_7_opaque(0x0)
-            .set_bits_8_15_opaque(0x0)
-            .set_bits_16_23_opaque(0x0)
-            .set_bits_24_31_opaque(0x0);
-    });
+    bb.fe.clear_tx_gain_compensation();
     bb.fe.write_tx_gain_compensation_aux(|w| {
         w.set_value(0);
     });

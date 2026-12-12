@@ -218,7 +218,7 @@ mod tests {
             .collect();
         // The capture's read, the tone's read of the word before its
         // write, and the write back's own.
-        assert_eq!(left, [0, 15, 19], "{entries:?}");
+        assert_eq!(left, [0, 14, 18], "{entries:?}");
         assert!(view.iter().all(|(at, entry)| entries[*at] == *entry));
         assert!(view.iter().any(|(_, entry)| *entry == Entry::Mark(1)));
         assert_eq!(view.len() + left.len(), entries.len());
