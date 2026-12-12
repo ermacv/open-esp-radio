@@ -121,6 +121,15 @@ pub enum ScanEvent {
     /// An RX DC search begins: bank (0 shared, 1 Wi-Fi), its gain's index
     /// or fine code, whether it is a radio (fine) search.
     RxSearch { bank: u8, index: u8, radio: bool },
+    /// Trial (tasks/653): one leakage measurement of a whole DCO word's two
+    /// components, after the search: its candidate (0 the vendor's result,
+    /// 1.. the given ones), the codes, the SAR's average.
+    TxLeak {
+        candidate: u8,
+        first: u16,
+        second: u16,
+        sar: u16,
+    },
     /// A round of an RX DC search forces these codes.
     RxCodes { i: u16, q: u16 },
     /// One estimate of an RX DC minimum search.

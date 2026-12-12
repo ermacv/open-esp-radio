@@ -715,7 +715,8 @@ fn scan_journal(cx: &mut Cx<'_>) -> Result<Vec<u32>, Failure> {
 fn scan_points(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut passes = Vec::new();
     let mut journals = Vec::new();
-    for life in 0..15 {
+    // TRIAL (tasks/653): ten lives, every one recording.
+    for life in 0..10 {
         let journal = if life < 10 {
             service::Journal::On
         } else {
