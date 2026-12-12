@@ -777,8 +777,58 @@ impl service::Commander for Owner {
 
     async fn words(&mut self, _request: service::Words) -> WordsRead {
         let (work, interrupt) = self.bench.one.enables();
-        WordsRead { work, interrupt }
+        let clint = TRIAL_CLINT.map(trial_read);
+        let point = |bench: &Bench| {
+            let ticks = bench.ticks.now().unwrap_or(0);
+            (
+                trial_read(MTIME_LOW),
+                trial_read(MTIME_HIGH),
+                bench.sample(),
+                ticks,
+            )
+        };
+        let (start, end) = oer_portable_riscv::interrupt_free(|| {
+            let start = point(&self.bench);
+            let until = start.3.wrapping_add(1_600_000);
+            let mut end = point(&self.bench);
+            // Bounded by the SYSTIMER's 100 ms; a counter that fails to
+            // read ends it at once.
+            while end.3 < until && end.3 != 0 {
+                end = point(&self.bench);
+            }
+            (start, end)
+        });
+        WordsRead {
+            work,
+            interrupt,
+            clint,
+            interval: [start, end],
+        }
     }
+}
+
+/// TRIAL (tasks/659): `mtime` low and high by the P4's decoding.
+const MTIME_LOW: usize = 0x1000_BFF8;
+const MTIME_HIGH: usize = 0x1000_BFFC;
+/// TRIAL (tasks/659): the CLINT words the debugger read on s31-a.
+const TRIAL_CLINT: [usize; 7] = [
+    0x1000_4010,
+    0x1000_4000,
+    0x1000_4004,
+    MTIME_LOW,
+    MTIME_HIGH,
+    0x1001_4010,
+    0x1001_BFF8,
+];
+
+/// TRIAL (tasks/659): one word of the CLINT read.
+#[expect(unsafe_code, reason = "tasks/659 trial: a read of the CLINT")]
+fn trial_read(address: usize) -> u32 {
+    // SAFETY: a word-aligned read of a device word the board's debugger
+    // read without a fault on s31-a (research/659, step 1); the read has
+    // no side effect in the CLINT's default sampling mode, and nothing
+    // else of this image touches the block.
+    unsafe { core::ptr::read_volatile(address as *const u32) }
 }
 
 /// What the host's link takes at boot.

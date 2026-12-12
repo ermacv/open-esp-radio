@@ -393,6 +393,13 @@ pub struct WordsRead {
     pub work: [bool; 3],
     /// `INT_ENA.TARGET0..2_INT_ENA`.
     pub interrupt: [bool; 3],
+    /// TRIAL (tasks/659): the CLINT words by the P4's decoding, each read
+    /// once: `mtimectl`, `mtimecmp` low, high, `mtime` low, high, the
+    /// other core's `mtimectl` and `mtime` low.
+    pub clint: [u32; 7],
+    /// TRIAL (tasks/659): at the start and the end of 1 600 000 SYSTIMER
+    /// ticks (100 ms): `mtime` low, high, `mcycle`, the SYSTIMER's ticks.
+    pub interval: [(u32, u32, u32, u64); 2],
 }
 
 oer_protocols_hil_agent::service! {

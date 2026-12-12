@@ -228,7 +228,16 @@ fn force_dco<K: oer_portable_settle::SettleCounter + crate::executor::wait::Wait
 /// `phy_txdc_cal_pwdet_new`, size 948 (the vendor's scan); the stand
 /// record of tasks/653 (oer-notes `research/653-dense-scan-2026-12-12.md`:
 /// the leakage left by the vendor's code and by the parabola's, 1 646.2
-/// and 1 646.4, sd 1.7, s31-a, channel 13).
+/// and 1 646.4, sd 1.7, s31-a, channel 13); the same under another source
+/// (`research/657-loud-series-2026-12-12.md`). "Same result" is within the
+/// detector's noise: the two may part by a few codes, and three codes from
+/// the least read 0.182 · 3² ≈ 1.6 above it, against a reading's noise of
+/// about 2. The vendor-run comparison over a modelled parabola whose least
+/// lies beyond a spacing from the start (`registration --detector far`,
+/// least 276 and 239) finds the parabola's codes at the least and the
+/// vendor's at 273 and 241, three and two codes off; both are written in
+/// the gain memory's first data word, at bits 22 and 13
+/// (`PhyGainMemoryEntry::transmit`, SOURCE `ROM_REV0_PHY_WRITE_GAIN_MEM`).
 ///
 /// The search is the span [`crate::executor::wait::Span::TxDcPowerDetector`]:
 /// `counter` is told its edges before its first access and after its

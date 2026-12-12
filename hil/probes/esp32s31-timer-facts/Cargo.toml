@@ -50,6 +50,9 @@ critical-section-hart = "boot"
 # Hart 1 starts during boot and loads comparator 2 for the concurrent case;
 # it runs no executor.
 harts = ["boot", 1]
+# TRIAL (tasks/659): main's image does not link without it (a jump table
+# the stack analysis does not place in `AppTasks::host`).
+irq-stack = { boot = 32768, 1 = 32768 }
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a
