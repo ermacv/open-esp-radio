@@ -678,3 +678,95 @@ fn a_search_s_fault_takes_the_path_down() {
         })
     );
 }
+
+/// A counter that keeps each span's edge between the journal's accesses:
+/// the edge and how many accesses the journal held when it came.
+struct Spanned<'l, A: Answers> {
+    log: &'l JournalLog<A>,
+    edges: core::cell::RefCell<
+        Vec<(
+            crate::executor::wait::Span,
+            crate::executor::wait::Edge,
+            usize,
+        )>,
+    >,
+}
+
+impl<A: Answers> oer_portable_settle::SettleCounter for Spanned<'_, A> {
+    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        self.log.time().cycles(limit)
+    }
+    fn sample(&self) -> u32 {
+        self.log.time().sample()
+    }
+}
+
+impl<A: Answers> crate::executor::wait::WaitTally for Spanned<'_, A> {
+    const COUNTS: bool = false;
+    fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
+    }
+    fn span(&self, span: crate::executor::wait::Span, edge: crate::executor::wait::Edge) {
+        let accesses = self.log.entries().len();
+        self.edges.borrow_mut().push((span, edge, accesses));
+    }
+}
+
+/// The search's span opens before its first access and closes after its
+/// last, also when a fault ends it.
+#[test]
+fn the_search_is_one_span_from_its_first_access_to_its_last() {
+    use crate::executor::wait::{
+        Edge::{Began, Ended},
+        Span::TxDcPowerDetector,
+    };
+    for (devices, ended) in [
+        (powered(|_| 100), true),
+        (
+            sampled(Conversion::Never, Samples::OfDcos(|_| 100), IDLE),
+            false,
+        ),
+        (
+            sampled(
+                Conversion::After(0),
+                Samples::OfDcos(|_| 100),
+                PbusScript::StuckFrom(3),
+            ),
+            false,
+        ),
+    ] {
+        let mut log = JournalLog::new(devices);
+        let memories = RadioMemories::new(&mut log, 0);
+        let mut record = PhyRecord::Clean;
+        let log = &log;
+        let counter = Spanned {
+            log,
+            edges: core::cell::RefCell::new(Vec::new()),
+        };
+        let result = with_hardware(log, memories, |hardware| {
+            crate::tx::dc_power_detector::tx_dc_pwdet_search::<RomShortDelay, _, _>(
+                &counter,
+                hardware,
+                PhyTxDcPwdetSearchRequest {
+                    identity: 1,
+                    initial: INITIAL,
+                },
+                &mut crate::tx::sar::Unwatched,
+                &mut record,
+                WaitSite::TxDcPowerDetectorSearch,
+            )
+        })
+        .expect("each memory holds its block's window");
+        assert_eq!(result.is_ok(), ended);
+        let accesses = log.entries().len();
+        assert!(accesses > 0);
+        assert_eq!(
+            counter.edges.into_inner(),
+            [
+                (TxDcPowerDetector, Began, 0),
+                (TxDcPowerDetector, Ended, accesses)
+            ],
+            "ended: {ended}"
+        );
+    }
+}

@@ -317,3 +317,52 @@ fn a_power_loss_is_proven_only_with_the_profile_s_reset_cause_and_a_port() {
     assert!(!refusal.contains("reset cause"), "{refusal}");
     assert!(refusal.contains("is protected"), "{refusal}");
 }
+
+/// The reset cause's word and the boot's stage word of one examination.
+const CAUSE: u32 = 0x2070_1030;
+const STAGE: u32 = 0x2e00_7fe4;
+
+#[test]
+fn a_stage_word_that_records_no_stage_is_kept_with_no_stage() {
+    use oer_chips_family_platform_layout::boot_stage::BootStage;
+    for word in [
+        0,
+        0xdead_beef,
+        0xb007_ffff,
+        BootStage::RuntimeEntered.word() ^ 0x0100_0000,
+    ] {
+        assert_eq!(
+            boot_stage_at(&[(CAUSE, Some(3)), (STAGE, Some(word))], STAGE),
+            Some(BootStageRead { word, stage: None }),
+            "{word:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_stage_is_read_at_its_own_address_never_at_the_reset_cause_s() {
+    use oer_chips_family_platform_layout::boot_stage::BootStage;
+    let (start, runtime) = (BootStage::Start.word(), BootStage::RuntimeEntered.word());
+    for (cause, stage, expected) in [
+        (runtime, start, BootStage::Start),
+        (start, runtime, BootStage::RuntimeEntered),
+    ] {
+        for words in [
+            [(CAUSE, Some(cause)), (STAGE, Some(stage))],
+            [(STAGE, Some(stage)), (CAUSE, Some(cause))],
+        ] {
+            assert_eq!(
+                boot_stage_at(&words, STAGE),
+                Some(BootStageRead {
+                    word: stage,
+                    stage: Some(expected),
+                })
+            );
+        }
+    }
+    assert_eq!(
+        boot_stage_at(&[(CAUSE, Some(runtime)), (STAGE, None)], STAGE),
+        None
+    );
+    assert_eq!(boot_stage_at(&[(CAUSE, Some(runtime))], STAGE), None);
+}
