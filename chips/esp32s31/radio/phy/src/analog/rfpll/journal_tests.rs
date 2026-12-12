@@ -18,7 +18,7 @@ use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
-    CAP_SEARCH_SAMPLES_PER_DIRECTION, FREQUENCY_READY_SAMPLES, LOCK_ATTEMPTS, RfpllCapacitorCode,
+    CAP_SEARCH_SAMPLES_PER_DIRECTION, FREQUENCY_READY_SAMPLES, LOCK_ATTEMPTS,
     RfpllFrequencyOutcome, RfpllFrequencyRequest, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND,
     TableFrequency, set_frequency, set_table_frequency, table_frequency, track_cap,
 };
@@ -68,8 +68,9 @@ pub(crate) struct Synthesizer {
 }
 
 impl Synthesizer {
-    /// A short run: the lock seen at once, the search two samples down and
-    /// one up.
+    /// A short run: the lock seen at once, the search two samples down (two
+    /// boundaries) and thirty up, none accepted, from 0x1fe: the up
+    /// candidates run past 0x1ff, as the vendor's.
     pub(crate) const SHORT: Self = Self {
         lock: Lock::SeenAt(0),
         calibrated: 0x1fe,
@@ -335,6 +336,15 @@ fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
     }
 }
 
+/// The candidates the vendor's search writes over [`Synthesizer::SHORT`]:
+/// 0x1fe and 0x1fd down (two boundaries), then thirty up from 0x1ff, the
+/// ninth bit of each as its programmed code holds it (0x200 on as 0 on).
+fn short_candidates() -> impl Iterator<Item = u16> {
+    [0x1fe, 0x1fd]
+        .into_iter()
+        .chain((0x1ff..0x1ff + u16::from(CAP_SEARCH_SAMPLES_PER_DIRECTION)).map(|c| c & 0x1ff))
+}
+
 fn searched(calibrated: u16, statuses: &'static [u8], then: u8) -> Direct<impl AnalogSpace> {
     direct(
         Synthesizer {
@@ -411,28 +421,39 @@ fn a_search_with_none_accepted_runs_both_directions_to_their_bound_and_keeps_the
     assert_eq!(candidates.last(), Some(&100));
 }
 
+/// The upward search runs past 0x1ff as the vendor's: its candidates are
+/// the vendor's sixteen-bit requests, each programmed as its low nine bits
+/// (0x200 as 0), and the selection is the vendor's average of the requests.
+/// No write sets a bit of the byte beside the ninth (the vendor also sets
+/// bit 7, `RFPLL_INITIAL_CONFIGURATION_HIGH`, above 0x1ff; we do not).
 #[test]
-fn the_upward_search_ends_at_the_nine_bit_bound_and_its_writes_keep_the_neighbouring_bits() {
+fn the_upward_search_runs_past_511_programming_nine_bits_and_keeps_the_neighbouring_bits() {
     use analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH;
     // Down: thirty of another status; up: every one accepted.
     let statuses: &'static [u8] = &[3; 30];
     let run = searched(0x1f0, statuses, 0);
     let outcome = run.result.expect("done");
+    let per_direction = u16::from(CAP_SEARCH_SAMPLES_PER_DIRECTION);
     let up: Vec<u16> = run
         .programmed()
         .into_iter()
-        .skip(usize::from(CAP_SEARCH_SAMPLES_PER_DIRECTION))
+        .skip(usize::from(per_direction))
         .collect();
     let (final_code, up) = up.split_last().expect("the final code");
-    assert_eq!(up.first(), Some(&0x1f1));
-    assert_eq!(up.last(), Some(&RfpllCapacitorCode::MAX));
-    assert_eq!(up.len(), usize::from(RfpllCapacitorCode::MAX - 0x1f0));
+    let requests = 0x1f1..0x1f1 + per_direction;
     assert_eq!(
-        u16::from(outcome.accepted_cap_samples),
-        RfpllCapacitorCode::MAX - 0x1f0
+        up,
+        requests
+            .clone()
+            .map(|request| request & 0x1ff)
+            .collect::<Vec<_>>()
     );
-    assert_eq!(outcome.final_cap, (0x1f1 + RfpllCapacitorCode::MAX) / 2);
-    assert_eq!(*final_code, outcome.final_cap);
+    assert_eq!(up.get(14..16), Some(&[0x1ff, 0][..]));
+    assert_eq!(u16::from(outcome.accepted_cap_samples), per_direction);
+    // The vendor's selection: the requests' sum over their count, 15 345 / 30.
+    assert_eq!(outcome.final_cap, requests.sum::<u16>() / per_direction);
+    assert_eq!(outcome.final_cap, 0x1ff);
+    assert_eq!(*final_code, 0x1ff);
     // Each ninth-bit write after a low byte's changes that bit alone in the
     // byte it read: the register holds what was last written to it (zero
     // before).
@@ -458,23 +479,60 @@ fn the_upward_search_ends_at_the_nine_bit_bound_and_its_writes_keep_the_neighbou
     assert_eq!(checked, run.programmed().len());
 }
 
+/// Every sample accepted from an initial code of 2: the vendor sums its
+/// sixteen-bit requests, those below zero wrapped (programmed as zero), and
+/// selects 150 / 60.
 #[test]
-fn the_search_averages_the_codes_it_programmed_where_a_candidate_falls_below_zero() {
-    // Every sample accepted, from an initial code of 2.
+fn the_search_averages_the_vendor_s_wrapped_requests_where_a_candidate_falls_below_zero() {
     let run = searched(2, &[], 0);
     let outcome = run.result.expect("done");
     let candidates = run.programmed();
     let per_direction = u16::from(CAP_SEARCH_SAMPLES_PER_DIRECTION);
     // Down: 2, 1, 0, then candidates below zero programmed as zero.
     assert_eq!(candidates.get(..4), Some(&[2, 1, 0, 0][..]));
-    let down: u16 = 2 + 1;
+    let down = (0..per_direction).fold(0_u16, |sum, k| sum.wrapping_add(2_u16.wrapping_sub(k)));
     let up: u16 = (3..3 + per_direction).sum();
     assert_eq!(
         outcome.accepted_cap_samples,
         2 * CAP_SEARCH_SAMPLES_PER_DIRECTION
     );
-    assert_eq!(outcome.final_cap, (down + up) / (2 * per_direction));
-    assert!(outcome.final_cap <= RfpllCapacitorCode::MAX);
+    assert_eq!(down.wrapping_add(up), 150);
+    assert_eq!(outcome.final_cap, 2);
+    assert_eq!(candidates.last(), Some(&2));
+}
+
+/// Two requests below zero accepted (-1 and -2) and nothing else: the
+/// vendor's selection is 0xfffd / 2 = 0x7ffe, which the vendor programs as
+/// 0x1fe with bit 7 of the byte beside; we program its nine bits, 0x1fe.
+#[test]
+fn a_selection_above_511_programs_its_nine_bits() {
+    // Down from 0: 0 another status, -1 and -2 accepted, two boundaries;
+    // up: thirty of another status.
+    let statuses: &'static [u8] = &[
+        3, 0, 0, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+        3, 3, 3, 3, 3,
+    ];
+    let run = searched(0, statuses, 3);
+    let outcome = run.result.expect("done");
+    assert_eq!(outcome.accepted_cap_samples, 2);
+    assert_eq!(outcome.final_cap, 0x7ffe);
+    assert_eq!(run.programmed().last(), Some(&0x1fe));
+}
+
+/// A selection of 0x8000 or more is negative as the vendor's signed
+/// request: programmed as zero.
+#[test]
+fn a_selection_negative_as_a_request_programs_zero() {
+    // Down from 0: -1 accepted alone, then two boundaries; up: none.
+    let statuses: &'static [u8] = &[
+        3, 0, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+        3, 3, 3, 3,
+    ];
+    let run = searched(0, statuses, 3);
+    let outcome = run.result.expect("done");
+    assert_eq!(outcome.accepted_cap_samples, 1);
+    assert_eq!(outcome.final_cap, 0xffff);
+    assert_eq!(run.programmed().last(), Some(&0));
 }
 
 #[test]
@@ -896,9 +954,10 @@ pub(crate) fn vendor_direct_frequency<A: oer_tools_test_journal::Answers>(
     read(hardware, CALIBRATED_CAPACITOR_HIGH);
     counter.label("phy_rfpll_cap_init_cal_new: the search");
     field(hardware, CAPACITOR_SEARCH_ENABLE, 1);
-    for low in [0xfe, 0xfd, 0xff] {
+    for candidate in short_candidates() {
+        let [low, high] = candidate.to_le_bytes();
         byte(hardware, capacitor_low::ADDRESS, low);
-        field(hardware, CAPACITOR_HIGH, 1);
+        field(hardware, CAPACITOR_HIGH, high & 1);
         settle(counter, 5);
         read(hardware, CAPACITOR_SEARCH_STATUS);
     }
@@ -1002,9 +1061,10 @@ fn vendor_track<A: oer_tools_test_journal::Answers>(
     read(hardware, CALIBRATED_CAPACITOR_HIGH);
     counter.label("phy_rfpll_cap_init_cal_track: the search");
     field(hardware, CAPACITOR_SEARCH_ENABLE, 1);
-    for candidate in [0xfe, 0xfd, 0xff] {
-        low(hardware, candidate);
-        field(hardware, CAPACITOR_HIGH, 1);
+    for candidate in short_candidates() {
+        let [candidate_low, high] = candidate.to_le_bytes();
+        low(hardware, candidate_low);
+        field(hardware, CAPACITOR_HIGH, high & 1);
         settle(counter, 5);
         read(hardware, CAPACITOR_SEARCH_STATUS);
     }

@@ -211,8 +211,9 @@ enum Direction {
     Up,
 }
 
-/// The search's sums over both directions: the accepted codes' count and
-/// their sum.
+/// The search's sums over both directions: the accepted candidates' count
+/// and their sixteen-bit sum, wrapped as the vendor's (`s4`, kept to its
+/// low halfword).
 #[derive(Clone, Copy, Debug, Default)]
 struct Accepted {
     count: u8,
@@ -342,9 +343,10 @@ pub(crate) fn set_frequency<
     })
 }
 
-/// What a capacitor search found: the code it read first, the code it wrote
-/// last (the average of the accepted codes, or the first if none was), and
-/// how many it accepted.
+/// What a capacitor search found: the code it read first, the vendor's
+/// selection (the sixteen-bit average of the accepted candidates, or the
+/// first code if none was), whose programmed code it wrote last, and how
+/// many it accepted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct CapSearch {
     pub(crate) initial_cap: u16,
@@ -421,9 +423,10 @@ pub(crate) fn track_cap<
     })
 }
 
-/// One direction of `phy_rfpll_cap_init_cal_new`: each candidate written,
-/// its settle, its status read, until 30 samples or two boundaries; an
-/// upward direction also ends past the nine-bit code.
+/// One direction of `phy_rfpll_cap_init_cal_new`: each sixteen-bit
+/// candidate written ([`RfpllCapacitorCode::programmed`]), its settle, its
+/// status read, until 30 samples or two boundaries. An accepted candidate
+/// enters the sum as the vendor's sixteen-bit request, wrapped.
 fn search<
     D: PhyShortDelay,
     K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
@@ -440,16 +443,13 @@ fn search<
             Direction::Down => initial.wrapping_sub(attempt),
             Direction::Up => initial.wrapping_add(1).wrapping_add(attempt),
         };
-        if direction == Direction::Up && candidate > RfpllCapacitorCode::MAX {
-            return Ok(());
-        }
         let code = RfpllCapacitorCode::programmed(candidate);
         bus.write_cap(code)?;
         D::settle(bus.counter, CAP_SETTLE);
         let status = bus.read_field(SEARCH_STATUS)?;
         if status == CAP_STATUS_ACCEPTED {
-            accepted.sum = accepted.sum.saturating_add(code.get());
-            accepted.count = accepted.count.saturating_add(1);
+            accepted.sum = accepted.sum.wrapping_add(candidate);
+            accepted.count = accepted.count.wrapping_add(1);
         } else if matches!(
             (direction, status),
             (Direction::Down, CAP_STATUS_INCREASE) | (Direction::Up, CAP_STATUS_DECREASE)
