@@ -178,6 +178,7 @@ fn link_stacks(
         ("RETAINED_ORIGIN", 0x2e000000),
         ("RETAINED_LENGTH", 0x8000),
         ("RETAINED_RESERVED_TAIL", 24),
+        ("BOOT_STAGE_WORD", 0x2e007fe4),
         ("RUNTIME_PSRAM_ORIGIN", 0x50010000),
         ("RUNTIME_PSRAM_LENGTH", 0x400000),
         ("STAGE_TWO_MAGIC", 0x32475453),

@@ -438,6 +438,10 @@ fn loader_fixture(
             "--defsym=SECOND_STAGE_LOADER_START={}",
             chain.second_stage_loader_start
         ))
+        .arg(format!(
+            "--defsym=BOOT_STAGE_WORD={}",
+            profile.facts.boot_stage_word().unwrap()
+        ))
         .arg(&object_path)
         .arg("-o")
         .arg(&output)
