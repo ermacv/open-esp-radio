@@ -228,7 +228,7 @@ fn corrected(
     let mut log = JournalLog::new(idle(fill));
     let request = PhyFrequencyCapMemoryRequest {
         correction: PhyFrequencyCapCorrection::from_delta(delta),
-        current_channel: 6,
+        current: crate::analog::rfpll::table_frequency!(6),
     };
     let outcome = on_journal(&mut log, |hardware| cap_memory(hardware, request));
     (outcome, log)
@@ -267,12 +267,14 @@ fn the_capacitor_correction_writes_each_entry_corrected_within_nine_bits_and_res
         assert_eq!(outcome.correction, correction);
         assert_eq!(
             outcome.restored_frequency_index,
-            phy_frequency_channel_index(6)
+            phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(6))
         );
         // The channel index restored after the last entry's write.
         assert_eq!(
             frequency.channel_index(),
-            Some(phy_frequency_channel_index(6))
+            Some(phy_frequency_channel_index(
+                crate::analog::rfpll::table_frequency!(6)
+            ))
         );
         assert_eq!(log.answers().analog.commands(), 0);
     }
@@ -297,11 +299,13 @@ fn an_entry_whose_corrected_code_leaves_nine_bits_is_not_written_and_is_counted(
         // The channel index is restored either way.
         assert_eq!(
             outcome.restored_frequency_index,
-            phy_frequency_channel_index(6)
+            phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(6))
         );
         assert_eq!(
             frequency.channel_index(),
-            Some(phy_frequency_channel_index(6))
+            Some(phy_frequency_channel_index(
+                crate::analog::rfpll::table_frequency!(6)
+            ))
         );
     }
 }

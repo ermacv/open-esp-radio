@@ -178,12 +178,11 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     use oer_chips_esp32s31_hal::radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation};
 
     let init_parameters = state.rf_init_parameter_snapshot();
-    let channel = state.current_wifi_channel();
-    let cbw = state.current_wifi_channel_bandwidth();
-    let frequency_index = crate::analog::frequency::phy_frequency_channel_index(channel);
-    let frequency_mhz = crate::channel::channel_to_frequency(channel);
+    let crate::channel::ChannelRequest { frequency, width } = state.current_wifi_request();
+    let frequency_index = crate::analog::frequency::phy_frequency_channel_index(frequency);
+    let frequency_mhz = frequency.mhz();
     let tx_cap = crate::channel::retained_tx_cap_value(
-        channel,
+        frequency,
         state.tx_results().capacitance().capacitance,
     );
     let register_parameters = crate::calibration::baseband::REGISTER_INIT;
@@ -364,7 +363,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                 }
                 PhyRfWakeOperation::RestoreChannelRegisters => {
                     oer_chips_esp32s31_hal::radio::phy::frequency::configure_bss_cbw(
-                        registers, cbw,
+                        registers, width,
                     );
                     oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_compensation(registers);
                     write_i2c_direct(
@@ -388,8 +387,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                 }
                 PhyRfWakeOperation::RestoreBasebandChannelWidth => {
                     oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
-                        registers,
-                        u32::from(cbw),
+                        registers, width,
                     );
                 }
                 PhyRfWakeOperation::EnableAgc => {

@@ -13,8 +13,6 @@ pub struct PhyCalibrationTrackingParameters {
     pub common_reference_temperature: i16,
     pub transmit_reference_temperature: i16,
     pub threshold_override: Option<u8>,
-    pub current_channel: u16,
-    pub channel_bandwidth: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -12,7 +12,7 @@ use crate::{
     analog::temperature::PhyTemperatureOutcome,
     calibration::baseband::PhyRxGainMemoryParameters,
     calibration::bluetooth::PhyBluetoothTxGainInitTransition,
-    channel::{PhyWifiTxGainImage, Tuned},
+    channel::{ChannelRequest, PhyWifiTxGainImage},
     rx::gain::PhyRxGainInitParameters,
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::PhyRxIqInitParameters,
@@ -193,8 +193,11 @@ struct WifiPhyState {
     /// RX IQ's coefficient, converted: written by the registration's RX
     /// IQ, read by RX gain's memory and the snapshot.
     rx_iq_coefficient: u16,
-    current_channel: u16,
-    channel_bandwidth: u8,
+    /// The channel the last channel tuned. Before the registration's
+    /// channel step it holds the registration's own channel
+    /// ([`crate::channel::REGISTRATION_CHANNEL`]); no reader runs before
+    /// that step (the tracking and the wake take a registration).
+    channel: ChannelRequest,
     /// RX gain's place: written whole by the registration's RX gain,
     /// cleared at its profile step; the tracking replaces it whole.
     rx_gain_tables: crate::rx::gain_calibration::PhyRxGainTables,
@@ -258,6 +261,9 @@ pub struct PhyWifiCalibration {
     pub rx_iq_coefficient: u16,
     pub external_dcode: [u8; 2],
     pub calibration_temperature: i16,
+    /// The tuned channel's number, as `phy_mhz2ieee` gives it: a word of
+    /// the diagnostic record the probes send the host, not a value any
+    /// module of ours reads.
     pub calibration_channel: u16,
     pub wifi_index_dc: [[u16; 2]; 8],
     pub wifi_fine_dc: [[u16; 2]; FINE_CODES],
@@ -323,8 +329,7 @@ impl PhyState {
                 rx_saturation: crate::rx::saturation::RxSaturation::Clear,
                 tx: TxResults::UNMEASURED,
                 rx_iq_coefficient: 0,
-                current_channel: 0,
-                channel_bandwidth: 0,
+                channel: crate::channel::REGISTRATION_CHANNEL,
                 rx_gain_tables: PhyRxGainTables::CLEARED,
             },
             tracked_at: None,
@@ -374,12 +379,12 @@ impl PhyState {
 
     pub(crate) fn tracking_gain_generator(
         &self,
-        channel: u16,
+        frequency: crate::analog::rfpll::TableFrequency,
         gain_base: i8,
     ) -> crate::tx::gain::Generator {
         crate::channel::begin_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
             &self.wifi.tx,
-            channel,
+            frequency,
             gain_base,
         ))
     }
@@ -527,7 +532,7 @@ impl PhyState {
         crate::tracking::rfpll::Request {
             current_temperature: self.common.temperature,
             reference_temperature: self.common.references.rfpll(),
-            current_channel: self.wifi.current_channel,
+            current: self.wifi.channel.frequency,
             threshold_override,
         }
     }
@@ -549,8 +554,6 @@ impl PhyState {
             common_reference_temperature: self.common.references.common(),
             transmit_reference_temperature: self.common.references.transmit(),
             threshold_override,
-            current_channel: self.wifi.current_channel,
-            channel_bandwidth: self.wifi.channel_bandwidth,
         }
     }
 
@@ -645,19 +648,23 @@ impl PhyState {
         self.wifi.tracking_gain_base as i8
     }
 
-    /// Channel the last channel tuned.
-    pub const fn current_wifi_channel(&self) -> u16 {
-        self.wifi.current_channel
+    /// The request the last channel tuned.
+    pub const fn current_wifi_request(&self) -> ChannelRequest {
+        self.wifi.channel
     }
 
-    /// Channel-width image the last channel tuned.
-    pub const fn current_wifi_channel_bandwidth(&self) -> u8 {
-        self.wifi.channel_bandwidth
+    /// The width the last channel tuned.
+    pub const fn current_wifi_channel_width(&self) -> crate::PhyChannelWidth {
+        self.wifi.channel.width
     }
 
     /// Regenerate the Wi-Fi gain bank from live calibration state.
-    pub fn wifi_tracking_gain_image(&self, channel: u16, gain_base: i8) -> PhyWifiTxGainImage {
-        crate::channel::wifi_tx_gain_image(&self.wifi.tx, channel, gain_base)
+    pub fn wifi_tracking_gain_image(
+        &self,
+        frequency: crate::analog::rfpll::TableFrequency,
+        gain_base: i8,
+    ) -> PhyWifiTxGainImage {
+        crate::channel::wifi_tx_gain_image(&self.wifi.tx, frequency, gain_base)
     }
 
     /// Regenerate the Wi-Fi calibration gain bank from a just-completed
@@ -668,18 +675,18 @@ impl PhyState {
     /// retained state seed here would therefore republish the previous DCO.
     pub fn wifi_calibration_gain_image(
         &self,
-        channel: u16,
+        frequency: crate::analog::rfpll::TableFrequency,
         tx_dc_pwdet: PhyTxDcPwdetOutcome,
     ) -> PhyWifiTxGainImage {
-        let mut image = self.wifi_tracking_gain_image(channel, self.wifi.tracking_gain_base as i8);
+        let mut image =
+            self.wifi_tracking_gain_image(frequency, self.wifi.tracking_gain_base as i8);
         image.seed = crate::channel::packed_seed(&tx_dc_pwdet.dco);
         image
     }
 
-    /// The channel a channel tuned: its number and its bandwidth image.
-    pub(crate) const fn apply_tuned(&mut self, tuned: Tuned) {
-        self.wifi.current_channel = tuned.channel;
-        self.wifi.channel_bandwidth = tuned.cbw;
+    /// The request a channel tuned.
+    pub(crate) const fn apply_tuned(&mut self, request: ChannelRequest) {
+        self.wifi.channel = request;
     }
 
     /// The saturation check's verdict: any saturated sample is a
@@ -730,7 +737,7 @@ impl PhyState {
                 rx_iq_coefficient: self.wifi.rx_iq_coefficient,
                 external_dcode: self.wifi.tx.iq().external_dcode,
                 calibration_temperature: self.wifi.tx.iq().temperature.temperature,
-                calibration_channel: self.wifi.current_channel,
+                calibration_channel: crate::channel::channel_number(self.wifi.channel.frequency),
                 wifi_index_dc: self.wifi.rx_gain_tables.wifi_index_dc,
                 wifi_fine_dc: self.wifi.rx_gain_tables.wifi_fine_dc,
                 shared_index_dc: self.wifi.rx_gain_tables.shared_index_dc,

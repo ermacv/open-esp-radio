@@ -115,7 +115,7 @@ pub(crate) fn cap_memory(
         }
         entry = current.next();
     }
-    let frequency_index = phy_frequency_channel_index(request.current_channel);
+    let frequency_index = phy_frequency_channel_index(request.current);
     frequency::restore_channel_index(registers, frequency_index);
     PhyFrequencyCapMemoryOutcome {
         entries_updated: PHY_FREQUENCY_TABLE_ENTRY_COUNT.saturating_sub(out_of_range),

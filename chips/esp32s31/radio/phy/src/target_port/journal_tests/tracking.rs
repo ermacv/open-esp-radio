@@ -171,9 +171,9 @@ const fn at(celsius: i16) -> PhyTemperatureOutcome {
 
 /// The channel the state is tuned to: 11 at the bandwidth image 1, which
 /// the transmit branch's bandwidth 0 departs from and returns to.
-const TUNED: crate::channel::Tuned = crate::channel::Tuned {
-    channel: 11,
-    cbw: 1,
+const TUNED: ChannelRequest = ChannelRequest {
+    frequency: crate::analog::rfpll::table_frequency!(11),
+    width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove,
 };
 
 /// A state whose common reference is the temperature: only the transmit
@@ -233,10 +233,7 @@ fn common_inner<A: Answers>(
     let (tables, record) = state.rx_gain_tables_and_record();
     crate::rx::gain::rx_gain::<RomShortDelay, _, _>(timer, hardware, parameters, tables, record)
         .map_err(Failure::RxGain)?;
-    let request = ChannelRequest {
-        channel_or_frequency: state.current_wifi_channel(),
-        cbw: state.current_wifi_channel_bandwidth(),
-    };
+    let request = state.current_wifi_request();
     crate::target_port::channel::channel::<RomShortDelay, _, _, _>(
         timer,
         hardware,
@@ -300,8 +297,10 @@ fn transmit_inner<A: Answers>(
     )
     .expect("the power detector's restore slot is free")
     .map_err(Failure::TxDcPwdet)?;
-    let image =
-        state.wifi_tracking_gain_image(state.current_wifi_channel(), state.wifi_tx_gain_base());
+    let image = state.wifi_tracking_gain_image(
+        state.current_wifi_request().frequency,
+        state.wifi_tx_gain_base(),
+    );
     crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
     Ok(())
@@ -324,11 +323,11 @@ fn transmit_gained<A: Answers>(
         WaitSite::TrackingPbusClear,
     )
     .map_err(|_| Failure::PbusClearTimedOut)?;
-    let cbw = state.current_wifi_channel_bandwidth();
+    let width = state.current_wifi_channel_width();
     frequency::disable_wifi(hardware);
-    frequency::configure_channel_cbw(hardware, 0);
+    frequency::configure_channel_cbw(hardware, crate::PhyChannelWidth::Mhz20);
     let inner = transmit_inner(timer, hardware, state);
-    frequency::configure_channel_cbw(hardware, cbw.into());
+    frequency::configure_channel_cbw(hardware, width);
     frequency::enable_mac_baseband(hardware);
     inner
 }
@@ -1229,10 +1228,7 @@ fn power_due(state: &mut PhyState) {
 /// The gain base the TX power's decision gives over `state`.
 fn power_gain_base(state: &PhyState) -> i8 {
     crate::tracking::power::decide_tx_power_tracking(
-        crate::tracking::power::PhyTxPowerTrackingRequest {
-            enabled: true,
-            wifi_channel: state.current_wifi_channel(),
-        },
+        crate::tracking::power::PhyTxPowerTrackingRequest { enabled: true },
         state.tx_power_tracking_parameters(),
     )
     .gain_base
@@ -1258,7 +1254,8 @@ fn vendor_tx_power<A: Answers>(
     grant.set_grant_protect(true).expect("the grant is free");
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
     let base = memory::read_table_memory_base_index(hardware);
-    let mut generator = state.tracking_gain_generator(state.current_wifi_channel(), gain_base);
+    let mut generator =
+        state.tracking_gain_generator(state.current_wifi_request().frequency, gain_base);
     for entry in 0..32u8 {
         let value = crate::channel::next_wifi_tx_gain(&mut generator);
         let (seed, config) = state
@@ -1481,7 +1478,7 @@ fn vendor_rfpll<A: Answers>(
                 correction: crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
                     search.delta(),
                 ),
-                current_channel: state.current_wifi_channel(),
+                current: state.current_wifi_request().frequency,
             },
         );
     }

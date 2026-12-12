@@ -159,26 +159,31 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
     #[derive(Debug, PartialEq)]
     enum Write {
         Reset(oer_chips_esp32s31_pac::dictionaries::Reset),
-        WriteBack(u8),
+        WriteBack(crate::radio::phy::frequency::PhyChannelWidth),
     }
     struct Port(std::vec::Vec<Write>);
     impl super::MacBlockResetPort for Port {
         fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset) {
             self.0.push(Write::Reset(reset));
         }
-        fn write_back_wifi_mac_foreign_words(&mut self, cbw: u8) {
-            self.0.push(Write::WriteBack(cbw));
+        fn write_back_wifi_mac_foreign_words(
+            &mut self,
+            width: crate::radio::phy::frequency::PhyChannelWidth,
+        ) {
+            self.0.push(Write::WriteBack(width));
         }
     }
     let mut port = Port(std::vec::Vec::new());
-    let crate::radio::ieee80211::init::MacBlockReset { .. } =
-        super::reset_wifi_mac_block(&mut port, 3);
+    let crate::radio::ieee80211::init::MacBlockReset { .. } = super::reset_wifi_mac_block(
+        &mut port,
+        crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow,
+    );
     assert_eq!(
         port.0,
         [
             Write::Reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted),
             Write::Reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released),
-            Write::WriteBack(3)
+            Write::WriteBack(crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow)
         ]
     );
 }
@@ -190,15 +195,18 @@ fn the_reset_after_a_stop_is_the_same_pulse_and_gives_the_release_proof() {
     #[derive(Debug, PartialEq)]
     enum Write {
         Reset(oer_chips_esp32s31_pac::dictionaries::Reset),
-        WriteBack(u8),
+        WriteBack(crate::radio::phy::frequency::PhyChannelWidth),
     }
     struct Port(std::vec::Vec<Write>);
     impl super::MacBlockResetPort for Port {
         fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset) {
             self.0.push(Write::Reset(reset));
         }
-        fn write_back_wifi_mac_foreign_words(&mut self, cbw: u8) {
-            self.0.push(Write::WriteBack(cbw));
+        fn write_back_wifi_mac_foreign_words(
+            &mut self,
+            width: crate::radio::phy::frequency::PhyChannelWidth,
+        ) {
+            self.0.push(Write::WriteBack(width));
         }
     }
     let mut port = Port(std::vec::Vec::new());
@@ -206,13 +214,17 @@ fn the_reset_after_a_stop_is_the_same_pulse_and_gives_the_release_proof() {
     let (
         crate::radio::ieee80211::init::MacBlockReset { .. },
         crate::radio::ieee80211::init::MacStopReset { .. },
-    ) = super::reset_stopped_wifi_mac_block(&mut port, stop, 1);
+    ) = super::reset_stopped_wifi_mac_block(
+        &mut port,
+        stop,
+        crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove,
+    );
     assert_eq!(
         port.0,
         [
             Write::Reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted),
             Write::Reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released),
-            Write::WriteBack(1)
+            Write::WriteBack(crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove)
         ]
     );
 }

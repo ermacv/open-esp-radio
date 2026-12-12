@@ -1,12 +1,5 @@
 use super::*;
 
-const fn request(channel_or_frequency: u16) -> ChannelRequest {
-    ChannelRequest {
-        channel_or_frequency,
-        cbw: 0,
-    }
-}
-
 #[test]
 fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
     assert_eq!(channel_to_frequency(1), 2_412);
@@ -19,70 +12,37 @@ fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
 }
 
 #[test]
-fn a_request_the_profile_admits_names_its_channel_and_its_table_frequency() {
-    let validated = request(11)
-        .validate(crate::Channel14Mic::Off)
-        .expect("channel 11 is admitted");
-    assert_eq!(
-        validated.tuned,
-        Tuned {
-            channel: 11,
-            cbw: 0
-        }
-    );
-    assert_eq!(validated.frequency.mhz(), 2_462);
-    // An off-grid MHz input tunes the channel it truncates to, at the MHz
-    // it names.
-    let off_grid = request(2_413)
-        .validate(crate::Channel14Mic::Off)
-        .expect("2 413 MHz is admitted");
-    assert_eq!(off_grid.tuned.channel, 1);
-    assert_eq!(off_grid.frequency.mhz(), 2_413);
+fn a_frequency_s_channel_number_is_phy_mhz2ieee_s() {
+    assert_eq!(channel_number(TableFrequency::clamped(2_462)), 11);
+    // An off-grid frequency has the number it truncates to.
+    assert_eq!(channel_number(TableFrequency::clamped(2_413)), 1);
+    assert_eq!(channel_number(TableFrequency::clamped(2_484)), 14);
 }
 
 #[test]
-fn channel_14_tunes_to_the_table_s_last_frequency() {
-    for input in [14, 2_484] {
-        let validated = request(input)
-            .validate(crate::Channel14Mic::Off)
-            .expect("channel 14 is admitted");
-        assert_eq!(
-            validated.tuned,
-            Tuned {
-                channel: 14,
-                cbw: 0
-            }
-        );
-        assert_eq!(validated.frequency.mhz(), 2_484);
-    }
+fn the_registration_s_channel_is_the_vendor_s_channel_11() {
+    assert_eq!(REGISTRATION_CHANNEL.frequency.mhz(), 2_462);
+    assert_eq!(channel_number(REGISTRATION_CHANNEL.frequency), 11);
+    assert_eq!(REGISTRATION_CHANNEL.width, crate::PhyChannelWidth::Mhz20);
 }
 
 #[test]
-fn channels_outside_1_to_14_are_refused() {
-    for channel in [0, 15] {
-        assert_eq!(
-            request(channel).validate(crate::Channel14Mic::Off),
-            Err(PhyChipChannelFailure::UnsupportedChannel(channel))
-        );
+fn a_clamped_frequency_is_its_own_inside_the_table_and_the_nearer_end_outside() {
+    for mhz in [2_400, 2_412, 2_462, 2_484] {
+        assert_eq!(TableFrequency::clamped(mhz).mhz(), mhz);
     }
-}
-
-#[test]
-fn channel_14_s_option_on_is_refused_on_every_channel() {
-    for channel in [1, 11, 14] {
-        assert_eq!(
-            request(channel).validate(crate::Channel14Mic::On),
-            Err(PhyChipChannelFailure::Channel14MicEnabled)
-        );
-    }
+    assert_eq!(TableFrequency::clamped(0).mhz(), 2_400);
+    assert_eq!(TableFrequency::clamped(2_399).mhz(), 2_400);
+    assert_eq!(TableFrequency::clamped(2_485).mhz(), 2_484);
+    assert_eq!(TableFrequency::clamped(5_180).mhz(), 2_484);
 }
 
 #[test]
 fn the_gain_request_reads_the_tx_power_s_curve_corrections_and_adjustment() {
     let tx = crate::tx::chain::TxResults::UNMEASURED;
     let power = tx.power();
-    let request = wifi_tx_gain_request(&tx, 6, -2);
-    assert_eq!(request.channel, 6);
+    let request = wifi_tx_gain_request(&tx, crate::analog::rfpll::table_frequency!(6), -2);
+    assert_eq!(channel_number(request.frequency), 6);
     assert_eq!(request.base_and_delta, -2);
     assert_eq!(request.correction, power.power_adjustment);
     assert_eq!(
@@ -117,20 +77,47 @@ fn the_seed_packs_two_halfwords_a_word_row_by_row() {
 #[test]
 fn retained_wake_tx_cap_selects_both_channel_group_nibbles() {
     let capacitance = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
-    assert_eq!(retained_tx_cap_value(1, capacitance), 0x21);
-    assert_eq!(retained_tx_cap_value(3, capacitance), 0x21);
-    assert_eq!(retained_tx_cap_value(4, capacitance), 0x43);
-    assert_eq!(retained_tx_cap_value(8, capacitance), 0x43);
-    assert_eq!(retained_tx_cap_value(9, capacitance), 0x65);
-    assert_eq!(retained_tx_cap_value(13, capacitance), 0x65);
+    assert_eq!(
+        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(1), capacitance),
+        0x21
+    );
+    assert_eq!(
+        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(3), capacitance),
+        0x21
+    );
+    assert_eq!(
+        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(4), capacitance),
+        0x43
+    );
+    assert_eq!(
+        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(8), capacitance),
+        0x43
+    );
+    assert_eq!(
+        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(9), capacitance),
+        0x65
+    );
+    assert_eq!(
+        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(13), capacitance),
+        0x65
+    );
 }
 
 #[test]
 fn the_tx_cap_command_selects_one_channel_group_s_byte() {
     let capacitance = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
-    assert_eq!(tx_cap_value(1, capacitance), 0xc1);
-    assert_eq!(tx_cap_value(4, capacitance), 0xc3);
-    assert_eq!(tx_cap_value(13, capacitance), 0xc5);
+    assert_eq!(
+        tx_cap_value(crate::analog::rfpll::table_frequency!(1), capacitance),
+        0xc1
+    );
+    assert_eq!(
+        tx_cap_value(crate::analog::rfpll::table_frequency!(4), capacitance),
+        0xc3
+    );
+    assert_eq!(
+        tx_cap_value(crate::analog::rfpll::table_frequency!(13), capacitance),
+        0xc5
+    );
 }
 
 /// `phy_set_chan_cal_interp`: channels 1 to 6 interpolate between the
@@ -140,7 +127,12 @@ fn the_tx_cap_command_selects_one_channel_group_s_byte() {
 #[test]
 fn the_curve_interpolates_in_fifths_and_adds_two_past_channel_eleven() {
     let curve = [0, 20, (-10_i8) as u8, 0, 0, 0];
-    let at = |channel| interpolate_tx_gain_curve(channel, curve);
+    let at = |channel| {
+        interpolate_tx_gain_curve(
+            crate::analog::rfpll::TableFrequency::new(channel).expect("a channel of the table"),
+            curve,
+        )
+    };
     assert_eq!(at(1), 0);
     assert_eq!(at(2), 4);
     assert_eq!(at(4), 12);
@@ -157,14 +149,14 @@ fn the_curve_interpolates_in_fifths_and_adds_two_past_channel_eleven() {
 #[test]
 fn the_gain_target_is_the_base_plus_0x54_less_the_correction() {
     let generator = begin_wifi_tx_gain(PhyWifiTxGainRequest {
-        channel: 1,
+        frequency: crate::analog::rfpll::table_frequency!(1),
         calibration_curve: [0; 6],
         correction: 3,
         base_and_delta: 10,
     });
     assert_eq!(generator.target, 91);
     let generator = begin_wifi_tx_gain(PhyWifiTxGainRequest {
-        channel: 1,
+        frequency: crate::analog::rfpll::table_frequency!(1),
         calibration_curve: [0; 6],
         correction: -5,
         base_and_delta: -20,

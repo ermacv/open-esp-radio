@@ -6,8 +6,6 @@ const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParam
     transmit_reference_temperature: 20,
 
     threshold_override: None,
-    current_channel: 13,
-    channel_bandwidth: 1,
 };
 
 #[test]

@@ -88,7 +88,7 @@ impl SharedRadioRegisters {
     ///   `phy_bb_cbw_chan_cfg`
     ///   ([`crate::radio::phy::frequency::ops::write_channel_tx_offset`],
     ///   which [`crate::radio::phy::frequency::ops::configure_channel_cbw`]
-    ///   calls), with the tuned channel's `cbw`. The channel's three
+    ///   calls), with the tuned channel's width. The channel's three
     ///   baseband fields are outside the block and are not written.
     /// - Wi-Fi's minimum transmit power (`hal_set_tx_min_pwr(-11)`) and bit
     ///   17 of the same word, which `hal_he_init` writes.
@@ -104,13 +104,16 @@ impl SharedRadioRegisters {
     /// clears); complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_init`,
     /// `libpp.a[hal_mac_tx.o]::hal_set_tx_min_pwr` and
     /// `libpp.a[hal_mac.o]::mac_txrx_init` (the constants).
-    pub(crate) fn write_back_wifi_mac_foreign_words(&mut self, cbw: u8) {
+    pub(crate) fn write_back_wifi_mac_foreign_words(
+        &mut self,
+        width: crate::radio::phy::frequency::PhyChannelWidth,
+    ) {
         let parts = &mut self.radio_phy.peripherals;
         write_back_wifi_mac_foreign_words(
             &mut parts.phy_frequency_channel_oracle.wifi_mac,
             &mut self.shared_radio.shared_radio_init_control,
             &parts.phy_agc_oracle.wifi_bb,
-            cbw,
+            width,
         );
     }
 
@@ -167,12 +170,12 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
     channel: &mut oer_chips_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac<M>,
     init: &mut oer_chips_esp32s31_pac::wifi_mac::SharedRadioInitControl<M>,
     agc: &oer_chips_esp32s31_pac::wifi_bb::PhyAgcOracleWifiBb<B>,
-    cbw: u8,
+    width: crate::radio::phy::frequency::PhyChannelWidth,
 ) {
     use crate::radio::ieee80211::registers::he::init_suffix::{
         MINIMUM_POWER_HIGH, MINIMUM_POWER_LOW,
     };
-    crate::radio::phy::frequency::ops::write_channel_tx_offset(channel, u32::from(cbw));
+    crate::radio::phy::frequency::ops::write_channel_tx_offset(channel, width);
     channel.modify_channel_tx_offset_control(|w| {
         w.set_minimum_power_low(U32::constant::<MINIMUM_POWER_LOW>())
             .set_minimum_power_high(U32::constant::<MINIMUM_POWER_HIGH>());
@@ -224,7 +227,12 @@ mod foreign_word_tests {
                         .bits_0_1_opaque(),
                 );
                 // HT40 with the secondary below, as the radio system lowers it.
-                write_back_wifi_mac_foreign_words(&mut frequency.wifi_mac, &mut init, &agc, 3);
+                write_back_wifi_mac_foreign_words(
+                    &mut frequency.wifi_mac,
+                    &mut init,
+                    &agc,
+                    crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow,
+                );
                 // The baseband's channel fields are outside the MAC's block:
                 // the write-back leaves what the channel's selection wrote.
                 assert_eq!(

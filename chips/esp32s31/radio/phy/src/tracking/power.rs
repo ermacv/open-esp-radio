@@ -37,8 +37,6 @@ pub struct PhyTxPowerTrackingParameters {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerTrackingRequest {
     pub enabled: bool,
-    /// The channel the gain publisher regenerates for.
-    pub wifi_channel: u16,
 }
 
 /// Pure decision result before any retained state or hardware is changed.

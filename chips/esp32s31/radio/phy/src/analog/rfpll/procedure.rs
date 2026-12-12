@@ -50,6 +50,22 @@ impl TableFrequency {
         }
     }
 
+    /// The table's frequency nearest `mhz`: `mhz` itself inside 2 400 to
+    /// 2 484, the table's nearer end outside. For a caller whose own type
+    /// holds only frequencies of the table, with a const check that it
+    /// does; it cannot fail.
+    pub const fn clamped(mhz: u16) -> Self {
+        Self {
+            mhz: if mhz < 2_400 {
+                2_400
+            } else if mhz > 2_484 {
+                2_484
+            } else {
+                mhz
+            },
+        }
+    }
+
     /// The frequency in MHz.
     pub const fn mhz(self) -> u16 {
         self.mhz

@@ -389,8 +389,11 @@ take-down the DC memory's clear and the AGC's enable), inside it the
 forced TX/RX its depth selects, inside that the BBPLL calibration. The
 vendor runs the same take-downs on success and on failure, so both traces
 are the vendor's. It reads the TX chain's places by reference, writes the
-temperature it reads and the channel it tunes into the state, and answers
-`Tuned` (the channel and its bandwidth). Its frequency step is
+temperature it reads and the request it tunes into the state. A request
+(`ChannelRequest`) holds a frequency of the PHY's table (`TableFrequency`)
+and a width (`PhyChannelWidth`); a caller converts its own channel kind
+where it holds it, and the PHY refuses at run time only channel 14's
+option, whose branch is not written yet. Its frequency step is
 `set_table_frequency`; its two TX-capacitance transactions are whole
 analog-bus transactions (`analog::i2c::write_byte`, `read_byte`). Every
 wait in it is a spun settle, so its longest stretch is the whole channel:

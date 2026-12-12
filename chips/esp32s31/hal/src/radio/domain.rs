@@ -431,7 +431,7 @@ impl RadioDomain {
     /// Reset the Wi-Fi MAC's block for its member, whose clocks `_clocks`
     /// proves on, for the first time since their clocking (`first`, one a
     /// clocking), and write back what the block's other owners keep in it;
-    /// `cbw` is the channel the member is tuned to, lowered for the PHY. The
+    /// `width` is the width of the channel the member is tuned to. The
     /// answer is the reset's proof, which the member's cold preparation
     /// takes. A few writes and one read, with no wait and no failure.
     ///
@@ -442,10 +442,10 @@ impl RadioDomain {
         &mut self,
         _clocks: &crate::radio::ieee80211::client::WifiClocksOn,
         first: crate::radio::ieee80211::client::MacFirstReset,
-        cbw: u8,
+        width: crate::radio::phy::frequency::PhyChannelWidth,
     ) -> crate::radio::ieee80211::init::MacBlockReset {
         let crate::radio::ieee80211::client::MacFirstReset { _private: () } = first;
-        reset_wifi_mac_block(self.registers_mut(), cbw)
+        reset_wifi_mac_block(self.registers_mut(), width)
     }
 
     /// Reset the Wi-Fi MAC's block after its member's stop: the walker's
@@ -456,12 +456,12 @@ impl RadioDomain {
         &mut self,
         _clocks: &crate::radio::ieee80211::client::WifiClocksOn,
         stop: crate::radio::ieee80211::mac::StopRequested,
-        cbw: u8,
+        width: crate::radio::phy::frequency::PhyChannelWidth,
     ) -> (
         crate::radio::ieee80211::init::MacBlockReset,
         crate::radio::ieee80211::init::MacStopReset,
     ) {
-        reset_stopped_wifi_mac_block(self.registers_mut(), stop, cbw)
+        reset_stopped_wifi_mac_block(self.registers_mut(), stop, width)
     }
 
     /// Read the three words inside the `WIFI_MAC` block that this domain
@@ -485,16 +485,22 @@ impl RadioDomain {
 pub(crate) trait MacBlockResetPort {
     /// `RST_WIFIMAC`, asserted or released.
     fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset);
-    /// What the domain keeps inside the block, for the lowered width `cbw`.
-    fn write_back_wifi_mac_foreign_words(&mut self, cbw: u8);
+    /// What the domain keeps inside the block, for the channel's width.
+    fn write_back_wifi_mac_foreign_words(
+        &mut self,
+        width: crate::radio::phy::frequency::PhyChannelWidth,
+    );
 }
 
 impl MacBlockResetPort for SharedRadioRegisters {
     fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset) {
         self.radio_phy_mut().set_wifi_mac_reset(reset);
     }
-    fn write_back_wifi_mac_foreign_words(&mut self, cbw: u8) {
-        SharedRadioRegisters::write_back_wifi_mac_foreign_words(self, cbw);
+    fn write_back_wifi_mac_foreign_words(
+        &mut self,
+        width: crate::radio::phy::frequency::PhyChannelWidth,
+    ) {
+        SharedRadioRegisters::write_back_wifi_mac_foreign_words(self, width);
     }
 }
 
@@ -502,11 +508,11 @@ impl MacBlockResetPort for SharedRadioRegisters {
 /// then the write-back; nothing before the pulse, which would clear it.
 pub(crate) fn reset_wifi_mac_block(
     port: &mut impl MacBlockResetPort,
-    cbw: u8,
+    width: crate::radio::phy::frequency::PhyChannelWidth,
 ) -> crate::radio::ieee80211::init::MacBlockReset {
     port.set_wifi_mac_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
     port.set_wifi_mac_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
-    port.write_back_wifi_mac_foreign_words(cbw);
+    port.write_back_wifi_mac_foreign_words(width);
     crate::radio::ieee80211::init::MacBlockReset::after_pulse()
 }
 
@@ -516,14 +522,14 @@ pub(crate) fn reset_wifi_mac_block(
 pub(crate) fn reset_stopped_wifi_mac_block(
     port: &mut impl MacBlockResetPort,
     stop: crate::radio::ieee80211::mac::StopRequested,
-    cbw: u8,
+    width: crate::radio::phy::frequency::PhyChannelWidth,
 ) -> (
     crate::radio::ieee80211::init::MacBlockReset,
     crate::radio::ieee80211::init::MacStopReset,
 ) {
     let crate::radio::ieee80211::mac::StopRequested { _private: () } = stop;
     (
-        reset_wifi_mac_block(port, cbw),
+        reset_wifi_mac_block(port, width),
         crate::radio::ieee80211::init::MacStopReset { _private: () },
     )
 }

@@ -274,32 +274,21 @@ const fn rate_to_target_index(rate: u8) -> Option<usize> {
 }
 
 const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
-const CHANNEL_CODES: [u16; 3] = [1, 6, 11];
-/// The table frequency of each of [`CHANNEL_CODES`].
-const CHANNEL_FREQUENCIES: [TableFrequency; CHANNEL_CODES.len()] = [
-    table_frequency!(CHANNEL_CODES[0]),
-    table_frequency!(CHANNEL_CODES[1]),
-    table_frequency!(CHANNEL_CODES[2]),
+/// The channels the power control's points are measured on: 1, 6, 11.
+const CHANNEL_FREQUENCIES: [TableFrequency; 3] = [
+    table_frequency!(1),
+    table_frequency!(6),
+    table_frequency!(11),
 ];
+/// Channel six: the TX capacitance's channel outside the points.
+const CHANNEL_SIX: TableFrequency = table_frequency!(6);
 
-type PointChannel = Index<{ CHANNEL_CODES.len() }>;
+type PointChannel = Index<{ CHANNEL_FREQUENCIES.len() }>;
 const POWER_CONTROL_MAX_ITERATIONS: u8 = 10;
 
 const fn average_measured_power(first: i16, second: i16) -> i16 {
     let average = first.wrapping_add(second).wrapping_add(4) >> 3;
     if average < 0 { 0 } else { average }
-}
-
-const fn tx_cap_value(capacitance: [u8; 6], channel_code: u16) -> u8 {
-    let [low, _, middle, _, high, _] = capacitance;
-    let value = if channel_code <= 3 {
-        low
-    } else if channel_code <= 8 {
-        middle
-    } else {
-        high
-    };
-    value | 0xc0
 }
 
 /// Channel six's TX capacitance written, whole, as vendor
@@ -321,7 +310,7 @@ pub(crate) fn bluetooth_tx_cap<
         counter,
         registers,
         TX_CAP_BYTE,
-        tx_cap_value(capacitance, 6),
+        crate::channel::tx_cap_value(CHANNEL_SIX, capacitance),
         record,
         crate::record::WaitSite::TxCalibrationField,
     )
@@ -577,7 +566,7 @@ pub(crate) const TX_POWER_BOUND: oer_portable_time::Duration = {
     oer_portable_time::Duration::from_micros(
         crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
             + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
-            + CHANNEL_CODES.len() as u64
+            + CHANNEL_FREQUENCIES.len() as u64
                 * (crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
                     + byte_write
                     + POWER_CONTROL_POINT_BOUND.as_micros())
@@ -697,7 +686,7 @@ fn calibrate<
             counter,
             registers,
             TX_CAP_BYTE,
-            tx_cap_value(parameters.capacitance, 6),
+            crate::channel::tx_cap_value(CHANNEL_SIX, parameters.capacitance),
             record,
             WaitSite::TxCalibrationField,
         )?;
@@ -716,7 +705,10 @@ fn calibrate<
                 counter,
                 registers,
                 TX_CAP_BYTE,
-                tx_cap_value(parameters.capacitance, this.read(&CHANNEL_CODES)),
+                crate::channel::tx_cap_value(
+                    this.read(&CHANNEL_FREQUENCIES),
+                    parameters.capacitance,
+                ),
                 record,
                 WaitSite::TxCalibrationField,
             )?;

@@ -208,9 +208,46 @@ pub fn set_baseband_init_control(registers: &mut impl SharedPhyAccess) {
     crate::radio::ieee80211::baseband::set_baseband_init_control(phy_pac_mut(registers));
 }
 
+/// A channel's width as the vendor's channel procedures take it: the
+/// argument `cbw` of `phy_chip_set_chan`, `phy_bb_bss_cbw40` and
+/// `phy_bb_cbw_chan_cfg`, of which each variant names one code. The channel
+/// tuned at 40 MHz is its centre, the primary's frequency moved 10 MHz
+/// toward the secondary.
+///
+/// SOURCE: pinned `libnet80211.a`, `chm_set_current_channel`: a secondary
+/// channel above (its second byte 1) with a primary of 1 to 9 passes the
+/// primary's frequency plus 10 MHz and code 2; below (2) with a primary of
+/// 5 to 13, minus 10 MHz and code 3; any other, the primary's frequency and
+/// code 0 when `g_osi_funcs_p`'s second entry (`_env_is_chip`) answers
+/// true, 1 when it answers false (an FPGA, which has no width here). Its
+/// call reaches `phy_chip_set_chan` through `chm_phy_change_channel`,
+/// `phy_change_channel` and `phy_set_chanfreq`. Codes of 16 and above,
+/// which `phy_bb_cbw_chan_cfg` reads too, no 2.4-GHz caller passes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhyChannelWidth {
+    /// 20 MHz: code 0.
+    Mhz20,
+    /// 40 MHz, the secondary channel above the primary: code 2.
+    Mhz40SecondaryAbove,
+    /// 40 MHz, the secondary channel below the primary: code 3.
+    Mhz40SecondaryBelow,
+}
+
+impl PhyChannelWidth {
+    /// The vendor's `cbw` argument this width names: the value a call of
+    /// the vendor's own code passes for it (the vendor run's arguments).
+    pub const fn vendor_code(self) -> u8 {
+        match self {
+            Self::Mhz20 => 0,
+            Self::Mhz40SecondaryAbove => 2,
+            Self::Mhz40SecondaryBelow => 3,
+        }
+    }
+}
+
 /// Apply complete rev0 ROM `phy_bb_bss_cbw40` and its finite children.
-pub fn configure_bss_cbw(registers: &mut impl SharedPhyAccess, cbw: u8) {
-    crate::radio::phy::sequence::configure_bss_cbw(phy_blocks_mut(registers), cbw);
+pub fn configure_bss_cbw(registers: &mut impl SharedPhyAccess, width: PhyChannelWidth) {
+    crate::radio::phy::sequence::configure_bss_cbw(phy_blocks_mut(registers), width);
 }
 
 /// Publish the TX-cap readback exactly as ROM `phy_i2c_master_mem_txcap`.
@@ -219,10 +256,10 @@ pub fn publish_tx_cap(registers: &mut impl SharedPhyAccess, value: u8) {
 }
 
 /// Apply complete rev0 ROM `phy_bb_cbw_chan_cfg`.
-pub fn configure_channel_cbw(registers: &mut impl SharedPhyAccess, cbw: u32) {
+pub fn configure_channel_cbw(registers: &mut impl SharedPhyAccess, width: PhyChannelWidth) {
     ops::configure_channel_cbw(
         &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
-        cbw,
+        width,
     );
 }
 

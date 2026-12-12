@@ -283,7 +283,8 @@ impl PhyFrequencyCapCorrection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyCapMemoryRequest {
     pub correction: PhyFrequencyCapCorrection,
-    pub current_channel: u16,
+    /// The tuned channel's frequency, which the memory is restored to.
+    pub current: crate::analog::rfpll::TableFrequency,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -327,9 +328,10 @@ pub fn phy_frequency_cap_adjusted_word(
     )
 }
 
-/// Exact low-byte channel image restored by `phy_pll_cap_mem_update`.
-pub const fn phy_frequency_channel_index(channel: u16) -> u8 {
-    crate::channel::channel_to_frequency(channel).wrapping_sub(0x60) as u8
+/// Exact low-byte channel image restored by `phy_pll_cap_mem_update`: the
+/// low byte of the frequency in MHz less 0x60.
+pub const fn phy_frequency_channel_index(frequency: crate::analog::rfpll::TableFrequency) -> u8 {
+    frequency.mhz().wrapping_sub(0x60) as u8
 }
 
 /// Publication policy selected by the final argument of complete rev0 ROM

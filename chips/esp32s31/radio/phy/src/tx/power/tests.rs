@@ -108,9 +108,9 @@ fn a_profile_pairs_its_target_below_its_maximum() {
 #[test]
 fn tx_cap_selection_uses_three_recovered_channel_bands() {
     let cap = [1, 2, 3, 4, 5, 6];
-    assert_eq!(tx_cap_value(cap, 1), 0xc1);
-    assert_eq!(tx_cap_value(cap, 6), 0xc3);
-    assert_eq!(tx_cap_value(cap, 11), 0xc5);
+    let at = |frequency| crate::channel::tx_cap_value(frequency, cap);
+    assert_eq!(CHANNEL_FREQUENCIES.map(at), [0xc1, 0xc3, 0xc5]);
+    assert_eq!(at(CHANNEL_SIX), 0xc3);
 }
 
 #[test]

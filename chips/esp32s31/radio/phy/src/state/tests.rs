@@ -15,7 +15,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
             current_temperature: 20,
             reference_temperature: 20,
             threshold_override: None,
-            current_channel: 0,
+            current: crate::analog::rfpll::table_frequency!(11),
         }
     );
 
@@ -122,12 +122,15 @@ fn tracking_gain_regeneration_uses_live_typed_state() {
     let state = PhyState::new(PhyConfig::production());
     let mut wifi = crate::channel::calculate_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
         state.tx_results(),
-        11,
+        crate::analog::rfpll::table_frequency!(11),
         5,
     ));
     wifi.seed = crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows());
     wifi.config = state.tx_results().iq().coefficient[0];
-    assert_eq!(state.wifi_tracking_gain_image(11, 5), wifi);
+    assert_eq!(
+        state.wifi_tracking_gain_image(crate::analog::rfpll::table_frequency!(11), 5),
+        wifi
+    );
 }
 
 #[test]
@@ -144,7 +147,9 @@ fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
         expected_seed
     );
     assert_eq!(
-        state.wifi_calibration_gain_image(11, pending).seed,
+        state
+            .wifi_calibration_gain_image(crate::analog::rfpll::table_frequency!(11), pending)
+            .seed,
         expected_seed
     );
 }
@@ -338,12 +343,18 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
 #[test]
 fn the_tracking_gain_image_takes_its_base_unadjusted() {
     let state = PhyState::new(PhyConfig::production());
-    let mut expected = crate::channel::calculate_wifi_tx_gain(
-        crate::channel::wifi_tx_gain_request(state.tx_results(), 13, 127),
-    );
+    let mut expected =
+        crate::channel::calculate_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
+            state.tx_results(),
+            crate::analog::rfpll::table_frequency!(13),
+            127,
+        ));
     expected.seed = crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows());
     expected.config = state.tx_results().iq().coefficient[0];
-    assert_eq!(state.wifi_tracking_gain_image(13, 127), expected);
+    assert_eq!(
+        state.wifi_tracking_gain_image(crate::analog::rfpll::table_frequency!(13), 127),
+        expected
+    );
 }
 
 #[test]
