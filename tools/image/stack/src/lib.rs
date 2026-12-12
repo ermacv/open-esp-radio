@@ -96,6 +96,7 @@ mod dwarf;
 mod image;
 mod interrupts;
 pub mod jump_tables;
+mod loops;
 mod recursion;
 mod relocations;
 mod resolutions;
@@ -253,6 +254,24 @@ pub struct FunctionFacts {
     /// value, so the function returns with `sp` where it found it through
     /// whichever register it returns.
     pub keeps_sp: bool,
+    /// The function's own control-flow graph, as the value analysis
+    /// followed it: each edge from an instruction to one inside the
+    /// function, by the two addresses in ascending order; fall-throughs,
+    /// both ways of a branch and every entry of a followed jump table
+    /// included, a call into the function itself excluded. An indirect jump
+    /// the analysis did not follow has no edge ([`loop_head`]).
+    pub edges: Vec<(u32, u32)>,
+}
+
+impl FunctionFacts {
+    /// The head of the innermost loop of the function's own graph
+    /// ([`Self::edges`]) around `address`, or `None` when no cycle of it
+    /// passes there. An indirect jump the analysis did not follow has no
+    /// edge: where the function has one, `None` does not say that no loop
+    /// passes there.
+    pub fn loop_head(&self, address: u32) -> Option<u32> {
+        loops::head(&self.edges, self.function.address, address)
+    }
 }
 
 /// A function's jumps through `t0` (`jr t0`) and what rule 3
@@ -1092,6 +1111,7 @@ fn function_facts(
         alternate_links: swept.alternate_links,
         alternate_return,
         keeps_sp: observation.keeps_sp,
+        edges: observation.edges,
     })
 }
 
