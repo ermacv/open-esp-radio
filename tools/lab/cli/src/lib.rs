@@ -2,7 +2,8 @@
 //! boards and their service, owners, preemption, the stand file against the
 //! host, the host fixtures and the pinned builds of their daemons. HIL test
 //! commands are `cargo hil`, which builds on the stand's libraries; this
-//! binary links none of HIL.
+//! library links none of HIL, and none of the LAB service: it asks the
+//! service through its protocol. The entry `oer-tools-lab-stand` runs it.
 #![expect(
     clippy::use_debug,
     reason = "host tool: the rule covers the code an image reaches"
@@ -256,11 +257,9 @@ fn usage_status(error: &clap::Error, args: &[std::ffi::OsString]) -> u8 {
     }
 }
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
-    oer_tools_os_process::route(stand)
-}
-
-fn stand(parent: oer_tools_os_process::Parent) -> ExitCode {
+/// `cargo stand`'s client commands, from the process's arguments: what
+/// the entry (`oer-tools-lab-stand`) runs for every command but `serve`.
+pub fn stand(parent: oer_tools_os_process::Parent) -> ExitCode {
     match run(parent) {
         Ok(status) => status,
         Err(error) => {

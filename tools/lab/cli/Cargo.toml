@@ -6,11 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "cargo stand: the shared stand's queue, leases, boards, owners, host setup and fixture software"
-
-[[bin]]
-name = "stand"
-path = "src/main.rs"
+description = "The client commands of cargo stand: the shared stand's queue, leases, boards, owners, host setup and fixture software, through the LAB service's protocol"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }

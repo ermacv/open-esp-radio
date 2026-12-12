@@ -3092,6 +3092,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-lab-stand"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-lab-cli",
+ "oer-tools-lab-service",
+ "oer-tools-os-process",
+]
+
+[[package]]
 name = "oer-tools-os-clock"
 version = "0.1.0"
 dependencies = [
