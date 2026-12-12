@@ -263,8 +263,8 @@ zero-filled ones into `strict-bss.x`, included in `.critical.bss`; an address
 two sections hold is refused, and one no section holds stays where it is and
 is listed. The moved code and data together must fit the free SRAM. The
 second link is the placement's fixed point or the link fails: no strict
-function lies in cached memory and its data is held by the same input
-sections.
+function lies in cached memory, and its strict code reaches no cached data
+that an input section holds.
 The same second link sizes the IRQ stacks independently by hart; see the
 [image linker](../linker/README.md). Even with an empty strict fragment, a
 proven bound selects its bound plus the image's margin, rounded up to 16

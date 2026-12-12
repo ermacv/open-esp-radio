@@ -619,9 +619,9 @@ fn data_selection(
 
 /// The second link is final: verify its bounds and linked allocations
 /// before fingerprinting, and that it is the fixed point of the placement:
-/// no strict function lies in cached memory, and the data its strict code
-/// reaches is held by the input sections the first link chose. What no
-/// section holds in it is the record's.
+/// no strict function lies in cached memory, and its strict code reaches
+/// no cached data that an input section holds: what it reaches there is
+/// only what no section holds, which is the record's.
 pub(super) fn verify(
     parent: oer_tools_os_process::Parent,
     fs: &dyn oer_tools_os_durable::FileSystem,
@@ -642,31 +642,21 @@ pub(super) fn verify(
         )
         .into());
     }
+    // The moved data lies in SRAM in the second link: what its strict code
+    // still reaches in cached memory is only what no input section holds.
     let second = data_selection(&image, &stacks, data)?;
-    let chosen = |objects: &[PlacedObject]| -> BTreeSet<(String, String)> {
-        objects
-            .iter()
-            .map(|object| (object.file.clone(), object.section.clone()))
-            .collect()
-    };
-    let (first, linked) = (chosen(&placement.objects), chosen(&second.objects));
-    if first != linked {
+    if !second.objects.is_empty() {
         return Err(format!(
-            "the second link's strict code reaches data in other input sections than \
-             the first's: the placement is not its own fixed point (only in the first: \
-             {:?}; only in the second: {:?})",
-            first
-                .difference(&linked)
-                .map(|(_, name)| name)
-                .collect::<Vec<_>>(),
-            linked
-                .difference(&first)
-                .map(|(_, name)| name)
+            "the second link's strict code reaches cached data in input sections the \
+             first did not move: the placement is not its own fixed point ({:?})",
+            second
+                .objects
+                .iter()
+                .map(|object| &object.section)
                 .collect::<Vec<_>>()
         )
         .into());
     }
-    placement.objects = second.objects;
     placement.unplaced = second.unplaced;
     super::irq_stacks::verify(&stacks, &placement.irq_stacks)?;
     if !placement.task_stacks.is_empty() {
