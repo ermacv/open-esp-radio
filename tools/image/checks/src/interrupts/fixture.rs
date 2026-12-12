@@ -80,9 +80,7 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
         contract: contract(),
         table: Vec::new(),
         misplaced: Vec::new(),
-        exemptions: Vec::new(),
         hardware: Vec::new(),
-        waived: Vec::new(),
         strict_data: Vec::new(),
     }
 }

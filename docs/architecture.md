@@ -711,16 +711,11 @@ to their end at each entry.
   or the raiser is a task of a lower context; thread-mode tasks are at level
   zero. `FromOwnTask<X, Entry>` admits a task of the receiving executor
   itself: it cannot preempt that executor's round, and the next round
-  services its facts. `FromExecutorLevel<Entry>` admits only an `Exempt(ExecutorLevel)`
-  handler on the receiving executor's hart and level. Equal-level handlers
-  cannot preempt the executor's round: the handler publishes atomic facts
-  and pends the executor, whose next round observes the signal and wakes its
-  task. The handler never calls the task's waker or touches task-owned state.
+  services its facts. No handler raises on its executor's level.
   `FromPeerHart<X, Entry>` admits a task of executor `X` on another hart
   than the receiving executor; no level relation holds across harts.
-  The declaration checks the executor's software source, the same-level
-  raiser's class, the directions and the common hart, or for a peer-hart
-  raiser a different one.
+  The declaration checks the executor's software source, the directions
+  and the common hart, or for a peer-hart raiser a different one.
   Doorbell construction and Wi-Fi activation check that
   the request handler is above the requesting executor on the same hart;
   the driver also checks the doorbell against the bound handler. These are
@@ -758,11 +753,9 @@ to their end at each entry.
   routes or lines disagree; they never enable interrupts on a mismatch.
 - Each interrupt table entry declares its class: `Hardware` (capture,
   acknowledge, latch, raise a signal; never on its core's executor level),
-  `Executor` (one per level and core; strict up to its task polls) or
-  `Exempt` (a hardware handler that breaks one named rule, sitting on the
-  executor's level or calling a waker, with its reason in the image report).
-  The image check applies each class's rules; the level number grants
-  nothing.
+  `Executor` (one per level and core; strict up to its task polls) or a
+  level's task (alone on its level; strict up to its poll). The image check
+  applies each class's rules; the level number grants nothing.
 - Image code introduces no new runtime panics and removes existing ones.
   The image check counts, for each root
   (the bootstrap, each used hart's task entry, each task, each interrupt

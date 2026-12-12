@@ -118,15 +118,6 @@ pub enum Class {
     /// level and hart. Its entry names a handler type ([`ExecutorHandler`]),
     /// not a function, which its token states ([`ExecutorEntry`]).
     Executor = 1,
-    /// A [`Class::Hardware`] handler on the level of its hart's
-    /// [`Class::Executor`], the one rule it breaks; declared
-    /// `Exempt(ExecutorLevel, "reason")`. The entry names its reason, which
-    /// the image gate's report prints.
-    ExemptExecutorLevel = 2,
-    /// A [`Class::Hardware`] handler that calls a waker, the one rule it
-    /// breaks; declared `Exempt(WakerCall, "reason")`, never on its hart's
-    /// executor level.
-    ExemptWakerCall = 3,
     /// A level's one task: an entry whose part has no source, on a software
     /// line of its own that its raisers pend; strict code as
     /// [`Class::Hardware`], run to its end on each entry. Alone on its level
@@ -379,11 +370,7 @@ pub struct Lines {
 /// [`ExecutorHandler<Part>`](ExecutorHandler) that the token states
 /// ([`ExecutorEntry`]), and the macro defines the token type `Token`, while
 /// `Interrupts::take` hands out every token once. `CLASS` is a [`Class`]:
-/// `Hardware`, `Executor` or `Exempt(VIOLATION, "reason")`, where
-/// `VIOLATION` names the one hardware rule the entry breaks
-/// (`ExecutorLevel` or `WakerCall`); an exempt entry's reason is exported as
-/// `__OER_INTERRUPT_EXEMPT_` followed by the handler's symbol for the image
-/// gate's report.
+/// `Hardware`, `Executor` or `Task` (a level's task).
 ///
 /// A level's task is an entry of class `LevelTask` whose part lists no
 /// source ([`InterruptSources::SOURCES`] empty): the same token, proof,
@@ -396,11 +383,10 @@ pub struct Lines {
 /// The table fails to compile when a line lies outside
 /// `lines.first..lines.count`, a declared context level outside `1..=lines.levels` or a hart
 /// outside `0..lines.harts`; when two entries share a line and hart, or
-/// two entries, or one part, list a source twice; when two `Executor` entries share a level and hart, a `Hardware`
-/// or `Exempt(WakerCall, ..)` entry sits on the level of its hart's
-/// `Executor`, or an `Exempt(ExecutorLevel, ..)` entry does not. An entry's
+/// two entries, or one part, list a source twice; when two `Executor` entries share a level and hart, or a `Hardware`
+/// entry sits on the level of its hart's `Executor`. An entry's
 /// `#[cfg(...)]` attributes, before its doc comment, leave all of it out:
-/// token, handler symbol, reason and table entry. A `LevelTask` entry's
+/// token, handler symbol and table entry. A `LevelTask` entry's
 /// part lists no source and every other entry's lists at least one; one
 /// `LevelTask` a level and hart; and no entry of another class (an
 /// `Executor` or one with a source) sits on the level of its hart's task.
@@ -537,26 +523,14 @@ pub struct Lines {
 /// ```compile_fail,E0080
 /// # oer_chips_family_platform_interrupt_table::__fake_parts!();
 /// # pub fn on_timer(_: &mut TimerIrq) {}
-/// oer_chips_family_platform_interrupt_table::interrupt_table! {
-///     lines: FAKE_LINES,
-///     handler_attributes: [];
-///     contexts { radio_executor: 2; }
-///     // Nothing to exempt: no executor shares the level.
-///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 0, Exempt(ExecutorLevel, "no executor here");
-/// }
-/// ```
-///
-/// ```compile_fail,E0080
-/// # oer_chips_family_platform_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
 /// # pub fn on_radio(_: &mut RadioIrq) {}
 /// oer_chips_family_platform_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; }
 ///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
-///     // A waker exemption does not exempt the executor's level too.
-///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 0, Exempt(WakerCall, "its driver");
+///     // A hardware handler never shares its hart's executor level.
+///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 0, Hardware;
 /// }
 /// ```
 ///
@@ -674,8 +648,7 @@ pub struct Lines {
 /// }
 /// ```
 ///
-/// The same entries on other harts, lines and levels, or an exemption
-/// beside the executor, compile:
+/// The same entries on other harts, lines and levels compile:
 ///
 /// ```
 /// # oer_chips_family_platform_interrupt_table::__fake_parts!();
@@ -690,7 +663,7 @@ pub struct Lines {
 ///     radio: RadioToken = RadioIrq => OnExecutor, line 16, context radio_executor, hart 0, Executor;
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 1, Hardware;
 ///     pair: PairToken = PairIrq => on_pair, line 17, context radio, hart 1, Hardware;
-///     absent: AbsentToken = AbsentIrq => on_absent, line 47, context radio_executor, hart 0, Exempt(ExecutorLevel, "until its port");
+///     absent: AbsentToken = AbsentIrq => on_absent, line 47, context radio, hart 0, Hardware;
 /// }
 /// ```
 #[macro_export]
@@ -704,7 +677,7 @@ macro_rules! interrupt_table {
             $(#[doc = $doc:literal])*
             $field:ident: $token:ident = $part:ty => $handler:path $(, with $here:ident)?,
                 line $line:literal, context $context:ident, hart $hart:literal,
-                $class:ident $(($violation:ident, $reason:literal))?;
+                $class:ident;
         )*
     ) => {
         /// The image's named execution levels. Entries select one by name.
@@ -731,7 +704,7 @@ macro_rules! interrupt_table {
                 const LINE: u8 = $line;
                 const LEVEL: u8 = contexts::$context;
                 const HART: u8 = $hart;
-                const CLASS: $crate::Class = $crate::__class!($class $($violation)?);
+                const CLASS: $crate::Class = $crate::__class!($class);
                 fn storage() -> &'static $crate::__private::StaticCell<$part> {
                     static STORAGE: $crate::__private::StaticCell<$part> =
                         $crate::__private::StaticCell::new();
@@ -741,11 +714,6 @@ macro_rules! interrupt_table {
 
             $(#[cfg($cfg)])*
             $crate::__executor_entry!($class, $token, $handler);
-
-            $(#[cfg($cfg)])*
-            const _: () = {
-                $crate::__exemption!($hart, $line $(, $reason)?);
-            };
 
             $(#[cfg($cfg)])*
             impl $token {
@@ -769,7 +737,7 @@ macro_rules! interrupt_table {
                     source: 0,
                     line: $line,
                     level: contexts::$context,
-                    class: $crate::__class!($class $($violation)?),
+                    class: $crate::__class!($class),
                     hart: $hart,
                     handler: {
                         #[cfg(all($($cfg),*))]
@@ -974,25 +942,6 @@ macro_rules! __executor_entry {
     ($class:ident, $token:ident, $handler:path) => {};
 }
 
-/// The exempt entry's reason, exported for the image gate's report: the
-/// bytes of `reason` named after the entry's handler symbol.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __exemption {
-    ($hart:literal, $line:literal) => {};
-    ($hart:literal, $line:literal, $reason:literal) => {
-        const REASON: &str = $reason;
-        $crate::link_fn! {
-            exemption $crate::__private::ExemptionSlot<$hart, $line, { REASON.len() }>, hart $hart, line $line =>
-            // USED-BY: the image gate reads the reason's bytes from the ELF
-            // (`tools/image/checks/src/interrupts.rs`, `exemption_reasons`);
-            // no code references it.
-            #[used]
-            static EXEMPTION: [u8; REASON.len()] = $crate::__private::bytes(REASON);
-        }
-    };
-}
-
 /// An entry's [`Class`] from its declaration.
 #[doc(hidden)]
 #[macro_export]
@@ -1002,12 +951,6 @@ macro_rules! __class {
     };
     (Executor) => {
         $crate::Class::Executor
-    };
-    (Exempt ExecutorLevel) => {
-        $crate::Class::ExemptExecutorLevel
-    };
-    (Exempt WakerCall) => {
-        $crate::Class::ExemptWakerCall
     };
     (LevelTask) => {
         $crate::Class::LevelTask
@@ -1124,23 +1067,6 @@ pub mod __private {
             crate::NamePart::Decimal(L),
         ]);
         const KIND: crate::SlotKind = crate::SlotKind::Function;
-    }
-    pub enum ExemptionSlot<const H: u8, const L: u8, const N: usize> {}
-    #[expect(
-        unsafe_code,
-        reason = "the interrupt table owns its existing exemption ABI"
-    )]
-    // SAFETY: each reason symbol is immutable bytes for its hart/line, of
-    // exactly N bytes. Its export checks the complete name and array type.
-    unsafe impl<const H: u8, const L: u8, const N: usize> crate::LinkSlot for ExemptionSlot<H, L, N> {
-        type Value = [u8; N];
-        const NAME: crate::SlotName = crate::SlotName(&[
-            crate::NamePart::Text("__OER_INTERRUPT_EXEMPT___oer_interrupt_h"),
-            crate::NamePart::Decimal(H),
-            crate::NamePart::Text("_l"),
-            crate::NamePart::Decimal(L),
-        ]);
-        const KIND: crate::SlotKind = crate::SlotKind::Static;
     }
 
     /// One entry as the table's rules and its image layout see it.
@@ -1269,8 +1195,8 @@ pub mod __private {
 
     /// The rules of a table, or the first it breaks, at compile time: declared context levels and
     /// present entries' lines and harts in range, one entry per line and hart and per source,
-    /// one `Executor` per level and hart, no `Hardware` or waker exemption
-    /// on its level, every level exemption on it; and the level tasks'
+    /// one `Executor` per level and hart, no `Hardware` entry on its level;
+    /// and the level tasks'
     /// rules ([`check_tasks`]).
     pub const fn check(
         lines: Lines,
@@ -1347,20 +1273,13 @@ pub mod __private {
                         return Err("two Executor entries share a level and hart");
                     }
                 }
-                Class::Hardware | Class::ExemptWakerCall => {
+                Class::Hardware => {
                     if executors != 0 {
                         return Err("a Hardware entry shares the level of its hart's Executor");
                     }
                 }
                 // An executor on a task's level: `check_tasks` refuses it.
                 Class::LevelTask => {}
-                Class::ExemptExecutorLevel => {
-                    if executors != 1 {
-                        return Err(
-                            "an Exempt(ExecutorLevel) entry is not on the level of its hart's Executor",
-                        );
-                    }
-                }
             }
         }
         Ok(())
@@ -1469,20 +1388,6 @@ pub mod __private {
             }
         }
         false
-    }
-
-    /// The bytes of `text`, which holds `N`: the table's exemption macro
-    /// takes `N` as the text's own length.
-    pub const fn bytes<const N: usize>(text: &str) -> [u8; N] {
-        let mut out = [0; N];
-        let mut from = text.as_bytes();
-        let mut to: &mut [u8] = &mut out;
-        while let ([byte, from_tail @ ..], [slot, to_tail @ ..]) = (from, to) {
-            *slot = *byte;
-            from = from_tail;
-            to = to_tail;
-        }
-        out
     }
 
     /// The private part of a token.

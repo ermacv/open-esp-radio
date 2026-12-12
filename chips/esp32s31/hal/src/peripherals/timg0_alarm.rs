@@ -2,18 +2,10 @@
 //! No state or lock is shared between them.
 //!
 //! Runtime startup selects/enables XTAL through the watchdog's retained
-//! clock/reset word. Adopting these parts performs no hardware writes.
-//! The host composition fixture selects P2
-//! `Exempt(ExecutorLevel)` and a lower line ID than FROM_CPU2. Its arbitration
-//! interpretation follows the family CLIC contract:
-//! SOURCE: chips/family/facts/layers/family.toml [interrupts], RISC-V CLIC
-//! specification 3f8ee744, "Specifying Interrupt Priority"; ESP-IDF 4d80c1b2
-//! components/soc/esp32s31/include/soc/clic_reg.h (NLBITS/INT_INFO geometry).
-//! SOURCE for same-level priority/ID arbitration: ESP32-C5 TRM v1.1,
-//! documentation/esp32-c5_technical_reference_manual_en.pdf, section 2.8.2.5,
-//! p.86. SOURCE: HW23_S31_P2_ARBITRATION_20261027 confirms line17 before16
-//! on S31 hart0 at P2, with TIMG0/FROM_CPU2 assigned both ways. Other line
-//! pairs and levels are not measured by that observation.
+//! clock/reset word. Adopting these parts performs no hardware writes. The
+//! level task's alarm (`oer-chips-esp32s31-platform-runtime`'s
+//! `level_alarm`) programs it, and the image binds its IRQ owner as a
+//! `Hardware` entry above the task it pends.
 
 use oer_chips_esp32s31_pac::{instances, ownership::TimerGroup0Peripherals, timg};
 use oer_chips_family_platform_interrupt_table::EventAuthority;

@@ -306,8 +306,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   handlers and the application, and work cut into steps so that they may
   share it, are debt to remove, never a precedent to repeat. A signal
   names its raisers at compile time; a raising handler sits strictly above
-  what it wakes, an executor or a level's task, with the exceptions listed
-  in [Execution](docs/architecture.md#execution). Driver code never
+  what it wakes, an executor or a level's task; the raisers that are tasks
+  are listed in [Execution](docs/architecture.md#execution). Driver code never
   blocks: a wait leaves its level through the level's timer, or yields to
   its executor. What is spun is bounded and named: a settle of up to
   20 µs, and a poll whose count and period are named. Every stretch that

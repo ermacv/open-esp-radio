@@ -240,7 +240,6 @@ fn diagnostic_warnings_group_functions_by_violation_and_context() {
     let mut other_context = ContextCode {
         hart: 1,
         level: 1,
-        root: 0,
         class: Some(Class::Hardware),
         panics: Vec::new(),
         strict: BTreeSet::from([shared]),
@@ -438,41 +437,6 @@ fn forbidden_operation_in_a_non_worst_handler_is_reported() {
         assert!(error.contains("floating point"), "{error}");
         assert!(error.contains("sample::non_worst_helper"), "{error}");
     }
-}
-
-#[test]
-fn a_non_worst_executor_root_keeps_its_task_side_after_the_poll_cut() {
-    use oer_tools_image_stack::Violation;
-    let mut fixture = MultipleHandlers::new();
-    let worst = fixture.exception + 0x100;
-    let executor = worst + 0x100;
-    let dispatch = worst + 0x200;
-    let shared = worst + 0x300;
-    let task = fixture.stacks.contract.memory.psram.unwrap().origin() + 0x2000;
-    let leaf = task + 0x100;
-    fixture.function(worst, 256, &[]);
-    fixture.function(executor, 0, &[dispatch, shared]);
-    fixture.function(dispatch, 0, &[task]);
-    fixture.function(shared, 0, &[]);
-    fixture.function(task, 0, &[leaf, shared]);
-    fixture.function(leaf, 0, &[]);
-    fixture.resolutions.add_task_poll(dispatch);
-    fixture.bind(0, 2, Class::Exempt(Violation::ExecutorLevel), worst);
-    fixture.bind(0, 2, Class::Executor, executor);
-    let (stacks, _) = fixture.finish();
-    assert_eq!(stacks.harts[0].levels[0].bound.root, worst);
-    assert!(!stacks.harts[0].levels[0].bound.reached.contains(&task));
-    let context = &stacks.code_placement.contexts[0];
-    assert_eq!(
-        context.strict,
-        BTreeSet::from([worst, executor, dispatch, shared])
-    );
-    assert_eq!(context.tasks, BTreeSet::from([task, leaf]));
-    assert_eq!(context.task_roots, BTreeSet::from([task]));
-    assert_eq!(stacks.code_placement.functions[&task].role, Role::Task);
-    assert_eq!(stacks.code_placement.functions[&shared].role, Role::Strict);
-    assert!(!context.cached_paths.contains_key(&task));
-    assert_eq!(stacks.handler_code.cached, [task, leaf]);
 }
 
 #[test]

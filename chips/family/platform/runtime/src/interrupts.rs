@@ -25,7 +25,7 @@ pub const LINES: oer_chips_family_platform_interrupt_table::Lines = crate::vecto
 /// [`oer_portable_mmio::InterruptSource`]), the handler (`fn(&mut Part)`), the CPU
 /// line ([`LINES`]: 16 to 47), a named context, the hart and the handler's class
 /// (`oer_chips_family_platform_interrupt_table::Class`: `Hardware`, `Executor` or
-/// `Exempt(VIOLATION, "reason")`), which the image gate checks. The macro
+/// `Task`), which the image gate checks. The macro
 /// checks the declared low-to-high line order at each level against the
 /// facts' tie-break rule and defines the line's handler symbol, which the line's vector calls, the
 /// token type, and `Interrupts::take` that hands out each token once.

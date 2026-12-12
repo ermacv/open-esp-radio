@@ -624,9 +624,6 @@ pub struct InterruptContract {
     pub table_class: [u32; 2],
     pub table_core: [u32; 2],
     pub table_handler: u32,
-    /// An exempt entry's reason is the bytes of the symbol named by this
-    /// prefix and the entry's handler symbol.
-    pub table_exemption_prefix: String,
     /// The image's level tasks (`oer_chips_family_platform_interrupt_table::TaskBinding`):
     /// a table of their own, with no source and no class.
     pub task_table_symbol: String,

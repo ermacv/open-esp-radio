@@ -11,8 +11,7 @@ use std::path::Path;
 
 use oer_tools_image_stack::{
     Analysis, Class, Dwarf, Field, HartStack, Stacks, TableEntry, TableLayout, TaskLayout, Vector,
-    Violation, interrupt_entry, interrupt_table, level_task_table, parse_summaries, trap_entry,
-    vector_table,
+    interrupt_entry, interrupt_table, level_task_table, parse_summaries, trap_entry, vector_table,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -83,16 +82,11 @@ pub struct InterruptStacks {
     pub table: Vec<TableEntry>,
     /// Entries whose class may not sit where they do: fail every policy.
     pub misplaced: Vec<String>,
-    /// Each exempt entry's handler slot and the reason the image names.
-    pub exemptions: Vec<(u32, String)>,
-    /// What the code of hardware levels and exempt entries does that the
-    /// hardware class forbids.
+    /// What the code of hardware levels does that the hardware class
+    /// forbids.
     pub hardware: Vec<Finding>,
-    /// Breaches of the hardware class that only an exempt entry's own
-    /// handler reaches, and which its named violation waives: reported.
-    pub waived: Vec<Finding>,
-    /// Cached data the strict code of each level and exempt entry
-    /// references: reported, not gated.
+    /// Cached data the strict code of each level references: reported, not
+    /// gated.
     pub strict_data: Vec<CachedData>,
 }
 
@@ -423,26 +417,25 @@ impl InterruptStacks {
         Ok(warnings)
     }
 
-    /// Each table entry's class, the exemptions with their reasons, the
-    /// breaches of the hardware class and the panic sites of strict code.
+    /// Each table entry's class, the breaches of the hardware class and the
+    /// panic sites of strict code.
     fn render_classes(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "classes: {} entries, {} misplaced, {} hardware-class breaches, {} waived",
+            "classes: {} entries, {} misplaced, {} hardware-class breaches",
             self.table
                 .iter()
                 .filter(|entry| entry.handler.is_some())
                 .count(),
             self.misplaced.len(),
-            self.hardware.len(),
-            self.waived.len()
+            self.hardware.len()
         );
         for entry in self.table.iter() {
             let Some(handler) = entry.handler else {
                 continue;
             };
-            let _ = write!(
+            let _ = writeln!(
                 out,
                 "  {} ({entry}): core {} level {}, {}",
                 self.name(handler),
@@ -450,27 +443,19 @@ impl InterruptStacks {
                 entry.level,
                 entry.class()
             );
-            match self.exemptions.iter().find(|(slot, _)| *slot == handler) {
-                Some((_, reason)) => {
-                    let _ = writeln!(out, ": {reason}");
-                }
-                None => out.push('\n'),
-            }
         }
         for problem in &self.misplaced {
             let _ = writeln!(out, "  misplaced: {problem}");
         }
-        for (prefix, findings) in [("", &self.hardware), ("waived: ", &self.waived)] {
-            for finding in findings {
-                let _ = writeln!(
-                    out,
-                    "  {prefix}{}: {} at {:#010x} {}",
-                    finding.subject,
-                    self.name(finding.function),
-                    finding.site,
-                    finding.breach
-                );
-            }
+        for finding in &self.hardware {
+            let _ = writeln!(
+                out,
+                "  {}: {} at {:#010x} {}",
+                finding.subject,
+                self.name(finding.function),
+                finding.site,
+                finding.breach
+            );
         }
         for data in &self.strict_data {
             if data.references == 0 {
@@ -951,7 +936,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         Ok(classes::cached_data(subject, &parsed, &references))
     };
     let mut hardware = Vec::new();
-    let mut waived = Vec::new();
     let mut strict_data = Vec::new();
     for context in &mut code_placement.contexts {
         context.panics = handler_code(analysis, &context.strict, names, &contract.memory).panics;
@@ -965,61 +949,13 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             continue;
         }
         let resolutions = inputs.resolutions_for(analysis, context.hart, context.level);
-        let found = classes::hardware_code(
+        hardware.extend(classes::hardware_code(
             &context.to_string(),
             analysis,
             &context.strict,
             &resolutions,
             waker_functions,
-        );
-        if found.is_empty() {
-            continue;
-        }
-        // Who reaches each breach: the dispatch path alone (without the
-        // table's handlers), and each entry's handler.
-        let prefix = analysis.reached_cut(context.root, inputs.resolutions, &BTreeSet::new())?;
-        let mut entries = Vec::new();
-        for entry in table
-            .iter()
-            .filter(|entry| entry.core == context.hart && entry.level == context.level)
-        {
-            if let Some(handler) = entry.handler {
-                entries.push((
-                    entry.class(),
-                    analysis.reached_cut(handler, &resolutions, &BTreeSet::new())?,
-                ));
-            }
-        }
-        let (failed, exempt) = classes::waive(found, &prefix, &entries);
-        hardware.extend(failed);
-        waived.extend(exempt);
-    }
-    let exemptions = exemption_reasons(&parsed, &table, &interrupts.table_exemption_prefix)?;
-    for entry in table.iter().filter(|entry| {
-        entry.class() == Class::Exempt(Violation::ExecutorLevel) && entry.handler.is_some()
-    }) {
-        let Some(handler) = entry.handler else {
-            continue;
-        };
-        let resolutions = inputs.resolutions_for(analysis, entry.core, entry.level);
-        let reached = analysis.reached_cut(handler, &resolutions, &BTreeSet::new())?;
-        let subject = format!(
-            "exempt {} on hart {} P{}",
-            names
-                .label(handler)
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{handler:#010x}")),
-            entry.core,
-            entry.level
-        );
-        hardware.extend(classes::hardware_code(
-            &subject,
-            analysis,
-            &reached,
-            &resolutions,
-            waker_functions,
         ));
-        strict_data.push(strict_data_of(subject, &reached)?);
     }
     let misplaced = classes::misplaced(&table);
     let panic_hook_data = match panic_hook(names) {
@@ -1058,45 +994,9 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         contract: contract.clone(),
         table,
         misplaced,
-        exemptions,
         hardware,
-        waived,
         strict_data,
     })
-}
-
-/// Each exempt entry's handler slot and its reason: the bytes of the symbol
-/// named by `prefix` and a name of the slot's symbol.
-fn exemption_reasons(
-    elf: &oer_tools_analysis_elf::Executable<'_>,
-    table: &[TableEntry],
-    prefix: &str,
-) -> Result<Vec<(u32, String)>> {
-    let mut reasons = Vec::new();
-    for entry in table
-        .iter()
-        .filter(|entry| matches!(entry.class(), Class::Exempt(_)))
-    {
-        let Some(handler) = entry.handler else {
-            continue;
-        };
-        let reason = elf
-            .symbols()
-            .filter(|symbol| symbol.defined && symbol.address == u64::from(handler))
-            .find_map(|slot| elf.symbol(&format!("{prefix}{}", slot.name)))
-            .ok_or_else(|| {
-                format!("the exempt entry of {entry} names no reason (`{prefix}<handler>`)")
-            })?;
-        let bytes = usize::try_from(reason.size)
-            .ok()
-            .and_then(|size| {
-                elf.segments()
-                    .find_map(|segment| segment.bytes(reason.address, size))
-            })
-            .ok_or_else(|| format!("`{}` has no bytes in the image", reason.name))?;
-        reasons.push((handler, String::from_utf8_lossy(bytes).into_owned()));
-    }
-    Ok(reasons)
 }
 
 /// The retained relocations reveal compiler-created constants as well as
@@ -1326,9 +1226,7 @@ pub(crate) mod tests {
             contract: contract(),
             table: Vec::new(),
             misplaced: Vec::new(),
-            exemptions: Vec::new(),
             hardware: Vec::new(),
-            waived: Vec::new(),
             strict_data: Vec::new(),
         }
     }
