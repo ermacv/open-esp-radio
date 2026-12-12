@@ -1,6 +1,6 @@
 /// NAPOT `tdata2` watching exactly `bottom..bottom + bytes`.
-/// The stack policy supplies the IRQ guard size; the task guard watches
-/// one four-byte word. Both must be aligned power-of-two regions.
+/// The stack policy supplies both guards' sizes; each must be an aligned
+/// power-of-two region.
 pub(super) const fn napot_guard(bottom: usize, bytes: usize) -> Result<usize, crate::BootError> {
     if bytes < 4 || !bytes.is_power_of_two() || bottom & (bytes - 1) != 0 {
         return Err(crate::BootError::InvalidStackGuard { bottom, bytes });

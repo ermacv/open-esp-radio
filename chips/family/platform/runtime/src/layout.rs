@@ -106,6 +106,9 @@ pub(crate) struct HartStacks {
     /// The interrupt stack's guard bytes, in an image that places them.
     #[cfg(irq_stack_guard)]
     pub guard: usize,
+    /// The guard below the task stack, in an image that places it.
+    #[cfg(task_stack_guard)]
+    pub task_guard: Range<usize>,
 }
 
 pub(crate) fn stack_symbols() -> [HartStacks; oer_chips_family_platform_port::HARTS] {

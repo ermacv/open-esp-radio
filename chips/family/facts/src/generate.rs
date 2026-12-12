@@ -127,30 +127,22 @@ pub fn analysis_irq_stack_bytes(policy: &str) -> Result<u32> {
         })
 }
 
-/// Default task allocations indexed by every hart in the chip geometry.
-/// Zero is explicit storage for a contained hart.
-pub fn default_task_stack_bytes(policy: &str, harts: u32) -> Result<Vec<u32>> {
+/// What the first, analysis-only link places for every used task stack
+/// (`analysis_task_stack_bytes` of the chip's stack policy): a placeholder
+/// to link and analyse with, no limit and no fact of the chip.
+pub fn analysis_task_stack_bytes(policy: &str) -> Result<u32> {
     let table: toml::Table =
         toml::from_str(policy).map_err(|error| format!("the chip's stack policy: {error}"))?;
-    let defaults = table
-        .get("default_task_stack_bytes")
-        .and_then(toml::Value::as_table)
-        .ok_or("the chip's stack policy needs `default_task_stack_bytes` per hart")?;
-    if defaults.len() != harts as usize {
-        return Err("task defaults must name every hart exactly once".into());
-    }
-    (0..harts)
-        .map(|hart| {
-            defaults
-                .get(&hart.to_string())
-                .and_then(toml::Value::as_integer)
-                .and_then(|bytes| u32::try_from(bytes).ok())
-                .filter(|bytes| bytes % 16 == 0)
-                .ok_or_else(|| {
-                    format!("hart {hart}'s task default must be a u32 aligned to 16 bytes").into()
-                })
+    table
+        .get("analysis_task_stack_bytes")
+        .and_then(toml::Value::as_integer)
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .filter(|bytes| *bytes >= 16 && bytes % 16 == 0)
+        .ok_or_else(|| {
+            "the chip's stack policy needs `analysis_task_stack_bytes`, a u32 of at least 16 \
+             bytes aligned to 16"
+                .into()
         })
-        .collect()
 }
 
 fn region(region: Region) -> String {
@@ -162,12 +154,11 @@ fn region(region: Region) -> String {
 }
 
 /// The Rust source of a chip's `LAYOUT` (`oer_chips_family_platform_layout::Layout`)
-/// with its compile-time check, from its facts, the default per-hart task
-/// stack of its stack policy and the policy's interrupt-stack placeholder of
-/// the analysis-only link.
+/// with its compile-time check, from its facts and the stack policy's task-
+/// and interrupt-stack placeholders of the analysis-only link.
 pub fn layout(
     facts: &Facts,
-    task_stack_bytes: &[u32],
+    analysis_task_stack_bytes: u32,
     analysis_irq_stack_bytes: u32,
 ) -> Result<String> {
     let missing = |what: &str| format!("{}: a staged layout needs {what}", facts.id);
@@ -187,13 +178,9 @@ pub fn layout(
         .ok_or_else(|| missing("`[interrupts]`"))?;
     let rom = facts.rom.as_ref().ok_or_else(|| missing("`[rom]`"))?;
     let harts = u32::try_from(interrupts.harts.len()).map_err(|_| missing("fewer harts"))?;
-    if task_stack_bytes.len() != harts as usize
-        || task_stack_bytes
-            .get(interrupts.boot_hart as usize)
-            .is_none_or(|bytes| *bytes == 0)
-    {
-        return Err("task defaults need every hart and a nonempty boot stack".into());
-    }
+    let task_stacks = memory
+        .region(memory.task_stacks.region())
+        .ok_or_else(|| missing("the region `[memory] task-stacks` names"))?;
     let mut text = String::new();
     add!(
         text,
@@ -213,7 +200,8 @@ pub fn layout(
          \x20   retained: {retained},\n\
          \x20   retained_reserved_tail: {tail},\n\
          \x20   boot_stage_word: {boot_stage:#010x},\n\
-         \x20   task_stack_bytes: &{task:?},\n\
+         \x20   analysis_task_stack_bytes: {task:#x},\n\
+         \x20   task_stacks: {task_stacks},\n\
          \x20   analysis_irq_stack_bytes: {irq:#x},\n\
          \x20   harts: {harts},\n\
          \x20   boot_hart: {boot_hart},\n\
@@ -240,7 +228,8 @@ pub fn layout(
         boot_stage = facts
             .boot_stage_word()
             .ok_or_else(|| missing("room for the boot's stage word below the retained tail"))?,
-        task = task_stack_bytes,
+        task = analysis_task_stack_bytes,
+        task_stacks = region(task_stacks),
         boot_hart = interrupts.boot_hart,
         irq = analysis_irq_stack_bytes,
         tuning = staged.flash_tuning_reference_bytes,
@@ -661,16 +650,14 @@ pub fn tracked(id: &str) -> Result<(Facts, Vec<String>)> {
 }
 
 /// The generated `LAYOUT` of the tracked chip `id`, from its facts and its
-/// stack policy's default task stack and analysis placeholder, and the files
-/// it reads.
+/// stack policy's analysis placeholders, and the files it reads.
 pub fn tracked_layout(id: &str) -> Result<(String, Vec<String>)> {
     let (facts, mut files) = tracked(id)?;
     let policy = format!("{}/stack.toml", crate::platform_dir(id));
     let text = crate::tracked::text(&policy).ok_or_else(|| format!("{policy} is not tracked"))?;
-    let harts = Vectors::of(&facts)?.harts;
     let layout = layout(
         &facts,
-        &default_task_stack_bytes(text, harts)?,
+        analysis_task_stack_bytes(text)?,
         analysis_irq_stack_bytes(text)?,
     )?;
     files.push(policy);
@@ -918,12 +905,10 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_is_the_facts_and_the_stack_policy_s_default() {
+    fn the_layout_is_the_facts_and_the_stack_policy_s_placeholders() {
         let facts = tracked("esp32s31");
-        let harts = Vectors::of(&facts).unwrap().harts;
-        let mut tasks = alloc::vec![0; harts as usize];
-        tasks[facts.interrupts.as_ref().unwrap().boot_hart as usize] = 0x30000;
-        let layout = layout(&facts, &tasks, 0x8000).expect("a staged layout");
+        let tasks = 0x4000;
+        let layout = layout(&facts, tasks, 0x8000).expect("a staged layout");
         for field in [
             "sram: const { oer_chips_family_platform_layout::Region::new(0x2f000000, 0x00080000).expect(\"region end fits u32\") },",
             "bootstrap_sram: const { oer_chips_family_platform_layout::Region::new(0x2f000000, 0x0007afc0).expect(\"region end fits u32\") },",
@@ -933,6 +918,8 @@ mod tests {
             "retained_reserved_tail: 24,",
             "boot_stage_word: 0x2e007fe4,",
             "analysis_irq_stack_bytes: 0x8000,",
+            "analysis_task_stack_bytes: 0x4000,",
+            "task_stacks: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
             "flash_tuning_reference_bytes: 0x10000,",
             "mmu_page_bytes: 0x10000,",
             "rom_script: \"rom/esp32s31-eco0.x\",",
@@ -941,28 +928,17 @@ mod tests {
         }
         assert!(layout.contains("const _: () = if let Some(fault) = LAYOUT.fault() {"));
         // The same facts give the same text.
-        assert_eq!(
-            layout,
-            super::layout(&facts, &tasks, 0x8000).expect("again")
-        );
+        assert_eq!(layout, super::layout(&facts, tasks, 0x8000).expect("again"));
         assert!(
-            super::layout(
-                &facts,
-                &{
-                    let mut larger = tasks.clone();
-                    larger[0] = 0x40000;
-                    larger
-                },
-                0x8000
-            )
-            .expect("bigger")
-            .contains("262144")
+            super::layout(&facts, 0x40000, 0x8000)
+                .expect("bigger")
+                .contains("analysis_task_stack_bytes: 0x40000,")
         );
 
         let mut bare = facts.clone();
         bare.boot_chain = None;
         assert!(
-            super::layout(&bare, &tasks, 0x8000)
+            super::layout(&bare, tasks, 0x8000)
                 .expect_err("no boot chain")
                 .to_string()
                 .contains("`[boot-chain]`")
@@ -987,31 +963,19 @@ mod tests {
     }
 
     #[test]
-    fn defaults_cover_the_entire_geometry_and_preserve_explicit_zeroes() {
+    fn the_task_placeholder_is_the_policy_s_and_refuses_a_misaligned_one() {
         for id in tracked_ids() {
             let policy =
                 crate::tracked::text(&format!("chips/{id}/facts/stack.toml")).expect("policy");
-            let harts = Vectors::of(&tracked(id)).unwrap().harts;
-            let defaults = default_task_stack_bytes(policy, harts).unwrap();
-            assert_eq!(defaults.len(), harts as usize);
-            assert_eq!(defaults[0], 0x30000);
+            assert_eq!(analysis_task_stack_bytes(policy).unwrap(), 0x4000);
         }
-        for harts in [1, 3, 7] {
-            let values = (0..harts)
-                .map(|h| format!("{h}={}", if h == 0 { 196608 } else { 0 }))
-                .collect::<Vec<_>>()
-                .join(",");
-            let policy = format!("default_task_stack_bytes={{{values}}}");
-            assert!(default_task_stack_bytes(&policy, harts).is_ok());
-            assert!(default_task_stack_bytes(&policy, harts + 1).is_err());
-        }
-        for policy in [
+        for refused in [
             "",
-            "default_task_stack_bytes={0=17}",
-            "default_task_stack_bytes={0=-16}",
-            "default_task_stack_bytes={1=16}",
+            "analysis_task_stack_bytes = 8",
+            "analysis_task_stack_bytes = 0x4008",
         ] {
-            assert!(default_task_stack_bytes(policy, 1).is_err());
+            let error = analysis_task_stack_bytes(refused).unwrap_err().to_string();
+            assert!(error.contains("analysis_task_stack_bytes"), "{error}");
         }
     }
 
@@ -1025,7 +989,7 @@ mod tests {
             .copied()
             .find(|hart| *hart != interrupts.boot_hart)
             .expect("the chip has a secondary hart");
-        let tasks = alloc::vec![16; interrupts.harts.len()];
+        let tasks = 16;
         let build = tempfile::tempdir().expect("a private compiler fixture");
         let layout_sources =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../platform/layout/src");
@@ -1053,7 +1017,7 @@ mod tests {
         };
         let admitted = compile(
             "admitted",
-            super::layout(&facts, &tasks, 0x8000).expect("layout"),
+            super::layout(&facts, tasks, 0x8000).expect("layout"),
         );
         assert!(
             admitted.status.success(),
@@ -1067,7 +1031,7 @@ mod tests {
             .boot_hart = other;
         let refused = compile(
             "refused",
-            super::layout(&facts, &tasks, 0x8000).expect("layout"),
+            super::layout(&facts, tasks, 0x8000).expect("layout"),
         );
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(!refused.status.success(), "{stderr}");

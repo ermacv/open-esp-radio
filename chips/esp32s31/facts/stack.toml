@@ -9,16 +9,15 @@ coverage_policy = "../../family/platform/layout/stack-coverage.toml"
 # selected runtime image.
 max_move_bytes = 4096
 
-# Default PSRAM task allocations, indexed by the platform hart geometry.
-# A contained hart has an explicit zero allocation.
-default_task_stack_bytes = { 0 = 0x30000, 1 = 0 }
-
-# Each used hart's SRAM interrupt stack is sized from its proven bound:
-# `align16(ceil(bound * (100 + irq_stack_margin_percent) / 100))` plus its
-# guard (`irq_stack_guard_bytes` below, unless the image declines it). An image whose bound for a hart is not proven declares that stack's
-# size itself (`[package.metadata.open-radio] irq-stack`). What limits a
-# stack is the SRAM it is placed in.
-irq_stack_margin_percent = 10
+# One rule of size for both kinds of runtime stack, a hart's task stack and
+# its interrupt stack: a proven bound sizes the stack,
+# `align16(ceil(bound * (100 + stack_margin_percent) / 100))` above its guard;
+# the image may set its own margin (`[package.metadata.open-radio]
+# stack-margin-percent`, zero included). An image whose bound for a stack is
+# not proven declares that stack's size itself (`task-stack`, `irq-stack`);
+# a declaration beside a proven bound is refused. What limits a stack is the
+# memory it is placed in.
+stack_margin_percent = 10
 # The guard below each used hart's interrupt stack, by hart: a NAPOT region
 # the runtime watches with debug trigger 2, a power of two of at least 16
 # bytes. Hart 0's stack is rounded up so that hart 1's guard above it is
@@ -27,18 +26,29 @@ irq_stack_margin_percent = 10
 # arming code; an overflow of hart 0's stack runs below the SRAM's start and
 # one of hart 1's into the top of hart 0's stack.
 irq_stack_guard_bytes = { 0 = 4096, 1 = 1024 }
+# The guard below each used hart's task stack, by hart: a NAPOT region the
+# runtime watches with debug trigger 0, a power of two of at least 16 bytes,
+# its start aligned to its size. An image declines it
+# (`[package.metadata.open-radio] task-stack-guard = "declined"`): then no
+# guard bytes and no arming code, and an overflow runs into what lies below
+# the stack. Over a proven bound an overflow is not a case; the guard is
+# reported, never a gate.
+task_stack_guard_bytes = { 0 = 1024, 1 = 1024 }
 # What the first, analysis-only link places for every used interrupt stack:
 # only large enough to link and to be analysed. No size is gated against it,
 # and the second link's allocation does not depend on it.
 analysis_irq_stack_bytes = 0x8000
+# What the first, analysis-only link places for every used task stack, as
+# for the interrupt stacks: a placeholder, no limit.
+analysis_task_stack_bytes = 0x4000
 
 # Each stack is bounded from the function that runs on it from its top: the
 # worst-case call chain of that root, from the image's machine code and the
-# pinned ROM, must leave the stack's storage `minimum_free_bytes`. A root that
-# reaches indirect sites no fact resolves (the executor's task polls, trait
-# objects) has a partial bound: it passes with its unresolved sites listed in
-# the report, and the part it proves must fit. The same reserves are the
-# absolute headroom runtime stack painting holds every exercised workload to.
+# pinned ROM. A root that reaches indirect sites no fact resolves has a
+# partial bound: the image declares that stack's size, the part the bound
+# proves must fit it, and the unresolved sites are listed in the report.
+# The runtime's stack painting is the stand's independent check: what a
+# workload used against the proven bound, a report, not a gate.
 
 # `_runtime_start` switches to the top of this stack (`_runtime_stack_bootstrap`)
 # and tail-calls `runtime_main`, which runs the boot hart's executor.
@@ -46,11 +56,9 @@ analysis_irq_stack_bytes = 0x8000
 root = "runtime_main"
 bottom_symbol = "__runtime_cpu0_task_stack_bottom"
 top_symbol = "__runtime_cpu0_task_stack_top"
-minimum_free_bytes = 16384
 
 # The dedicated SRAM interrupt stacks are sized from their bound and
-# `irq_stack_margin_percent` above; there is no separate fixed free-byte
-# reserve.
+# `stack_margin_percent` above.
 # The IRQ sum includes three complete exception entry/handler bounds, from
 # staged-runtime::trap::MAX_EXCEPTION_FRAMES and _runtime_exception_frames.
 # fatal::reset_platform_once admits one reset attempt; with intact SRAM,
@@ -62,18 +70,15 @@ minimum_free_bytes = 16384
 # harts`): its generated entry `_runtime_start_h1` switches to the top of this
 # stack and tail-calls `runtime_secondary_main_h1`, the image's root
 # (`secondary_entry!`), which installs its interrupt stack and the common
-# exception path, reports ready and runs the image's hart-1 main. Its bound
-# must be proven. The default allocation above stays zero:
-# every image that does not declare hart 1 keeps both stacks unused, and the
-# image gate proves no starter, route or storage admits it. `launch_bytes` is
-# what a declaring image links before a proven bound sizes the stack.
+# exception path, reports ready and runs the image's hart-1 main. Its stacks
+# follow the rule above, as hart 0's. Every image that does not declare
+# hart 1 keeps both stacks unused, and the image gate proves no starter,
+# route or storage admits it.
 [core.1.task_stack]
 launch = "declared"
 root = "runtime_secondary_main_h1"
 bottom_symbol = "__runtime_cpu1_task_stack_bottom"
 top_symbol = "__runtime_cpu1_task_stack_top"
-minimum_free_bytes = 2048
-launch_bytes = 0x4000
 
 [core.1.interrupt_stack]
 launch = "declared"

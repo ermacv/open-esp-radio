@@ -17,11 +17,9 @@ pub(crate) fn cargo(
         profile,
         instrumentation,
         policy,
-        task_stack_proven,
-        task_stack_reserve,
         critical_section_hart,
         harts,
-        irq_stacks,
+        stacks,
         installed,
         panics,
         hot,
@@ -54,12 +52,12 @@ pub(crate) fn cargo(
             root: spec.root.clone(),
             chip: spec.chip.clone(),
             stack_policy: spec.stack_policy.clone(),
-            task_stack_proven,
             harts: harts.to_vec(),
-            irq_stacks: irq_stacks.declared.clone(),
-            irq_stack_margin_percent: irq_stacks.margin_percent,
-            irq_stack_guard: irq_stacks.guard,
-            task_stack_reserve_bytes: task_stack_reserve,
+            irq_stacks: stacks.irq_declared.clone(),
+            task_stacks: stacks.task_declared.clone(),
+            stack_margin_percent: stacks.margin_percent,
+            irq_stack_guard: stacks.irq_guard,
+            task_stack_guard: stacks.task_guard,
             hot,
             installed_traps: installed.to_vec(),
         };
@@ -177,7 +175,6 @@ pub(crate) fn cargo(
                     elf: &runtime_elf,
                     flat: Some(&runtime_bin),
                     output,
-                    task_stack_proven,
                     critical_section_hart,
                     stage_two_elf: None,
                     panics: Some(panics),
@@ -189,13 +186,20 @@ pub(crate) fn cargo(
         if let Some(measured) = &outcome.sizes {
             sizes.elfs.insert("runtime".into(), measured.clone());
         }
+        // An image whose task stack its bound sizes fails on the stack
+        // check; one that declares every size has it reported.
+        let sized_from_bound =
+            oer_tools_image_checks::linker::strict::Placement::read(&Host, output)?
+                .task_stacks
+                .iter()
+                .any(|allocation| allocation.first_bound.is_some());
         crate::apply_outcome(
             &Host,
             gates,
             crate::CheckedElf::Runtime,
             outcome,
             bundle,
-            task_stack_proven,
+            sized_from_bound,
         )?;
     }
 

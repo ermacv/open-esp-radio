@@ -42,7 +42,7 @@ impl Vectors {
         for hart in 0..self.harts {
             add_line!(
                 text,
-                ". = TASK_STACK_HART{hart}_BYTES > 0 ? ALIGN(64) : .;\n__runtime_cpu{hart}_task_stack_bottom = ABSOLUTE(.);\n. += TASK_STACK_HART{hart}_BYTES;\n__runtime_cpu{hart}_task_stack_top = ABSOLUTE(.);"
+                ". = TASK_STACK_HART{hart}_BYTES > 0 ? ALIGN(MAX(64, __runtime_cpu{hart}_task_stack_guard_bytes)) : .;\n__runtime_cpu{hart}_task_stack_guard = ABSOLUTE(.);\n. += TASK_STACK_HART{hart}_BYTES > 0 ? __runtime_cpu{hart}_task_stack_guard_bytes : 0;\n__runtime_cpu{hart}_task_stack_bottom = ABSOLUTE(.);\n. += TASK_STACK_HART{hart}_BYTES;\n__runtime_cpu{hart}_task_stack_top = ABSOLUTE(.);"
             );
         }
         add!(
@@ -62,6 +62,12 @@ impl Vectors {
             add_line!(
                 text,
                 "ASSERT(IRQ_STACK_HART{hart}_BYTES == 0 || __runtime_cpu{hart}_irq_stack_guard_bytes == 0 ? 1 : (IRQ_STACK_HART{hart}_BYTES > __runtime_cpu{hart}_irq_stack_guard_bytes && (__runtime_cpu{hart}_irq_stack_bottom % __runtime_cpu{hart}_irq_stack_guard_bytes) == 0), \"hart {hart} IRQ stack bottom must be guard aligned with usable storage\")"
+            );
+            // The task stack's guard lies below its bottom, aligned to its
+            // size for the trigger's NAPOT match, in the same region.
+            add_line!(
+                text,
+                "ASSERT(TASK_STACK_HART{hart}_BYTES == 0 || __runtime_cpu{hart}_task_stack_guard_bytes == 0 ? 1 : ((__runtime_cpu{hart}_task_stack_guard % __runtime_cpu{hart}_task_stack_guard_bytes) == 0 && __runtime_cpu{hart}_task_stack_guard >= ORIGIN({region})), \"hart {hart} task stack guard must be aligned to its size in its region\")"
             );
             // The trap entry tells the interrupt stack from the task stack
             // by an unsigned comparison of the two stack pointers.
@@ -123,6 +129,7 @@ impl Vectors {
                 "irq_stack_bottom",
                 "irq_stack_top",
                 "irq_stack_guard_end",
+                "task_stack_guard",
                 "task_stack_bottom",
                 "task_stack_top",
             ] {
@@ -133,7 +140,7 @@ impl Vectors {
         for hart in 0..self.harts {
             add_line!(
                 text,
-                "HartStacks {{ irq: range(addr_of!(__runtime_cpu{hart}_irq_stack_bottom), addr_of!(__runtime_cpu{hart}_irq_stack_top)), task: range(addr_of!(__runtime_cpu{hart}_task_stack_bottom), addr_of!(__runtime_cpu{hart}_task_stack_top)), #[cfg(irq_stack_guard)] guard: range(addr_of!(__runtime_cpu{hart}_irq_stack_bottom), addr_of!(__runtime_cpu{hart}_irq_stack_guard_end)).len() }},"
+                "HartStacks {{ irq: range(addr_of!(__runtime_cpu{hart}_irq_stack_bottom), addr_of!(__runtime_cpu{hart}_irq_stack_top)), task: range(addr_of!(__runtime_cpu{hart}_task_stack_bottom), addr_of!(__runtime_cpu{hart}_task_stack_top)), #[cfg(irq_stack_guard)] guard: range(addr_of!(__runtime_cpu{hart}_irq_stack_bottom), addr_of!(__runtime_cpu{hart}_irq_stack_guard_end)).len(), #[cfg(task_stack_guard)] task_guard: range(addr_of!(__runtime_cpu{hart}_task_stack_guard), addr_of!(__runtime_cpu{hart}_task_stack_bottom)) }},"
             );
         }
         text.push_str("] }; }\n");

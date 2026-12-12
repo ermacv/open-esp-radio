@@ -53,8 +53,8 @@ policy's `analysis_irq_stack_bytes` with zero guards: a placeholder to link
 and analyse with, no limit. The second link sizes each used hart's stack:
 a proven bound takes `align16(ceil(bound * (100 + margin) / 100)) + guard`,
 with the image's margin (`[package.metadata.open-radio]
-irq-stack-margin-percent`, zero included) or else the policy's
-`irq_stack_margin_percent`; a hart whose bound is not proven takes the size
+stack-margin-percent`, zero included, one figure for both kinds of stack)
+or else the policy's `stack_margin_percent`; a hart whose bound is not proven takes the size
 its image declares (`irq-stack = { boot = <bytes>, 1 = <bytes> }`, harts
 named as `harts` names them) plus its guard, with no margin added. A size
 has one source: a hart with neither a proof nor a declaration fails the
@@ -91,27 +91,23 @@ The first MTVT table requires 256-byte alignment, so `.isr.text` starts on
 that boundary; the gap after `.irq_stacks` is at most 255 bytes and is not
 included in either section.
 
-An image that declares `task-stack = "proven"` also gets each used hart's task stack
-sized by the same second link: `align16(bound + minimum_free_bytes)` of the
-policy's `core.N.task_stack`, passed as `TASK_STACK_HART<N>_BYTES`. Each bottom
-is aligned to 64 bytes within the task stacks' section (`.psram.task_stacks` or
-`.sram.task_stacks`, by the chip's `[memory] task-stacks`) and carries the runtime's
-stack watchpoint, so the size has no other constraint; the 16 bytes keep the
-stack pointer aligned. The first-pass bound must be complete and rest only on
-admitted assumptions. After the second link the bound must equal the first
-link's, as an interrupt stack's must (the second link changes only the
-stacks' sizes and symbols), and bound plus reserve must fit the allocation;
-otherwise the link fails with both bounds and attempts nothing further. The
-reserve is the policy's `minimum_free_bytes` unless the image sets
-`task-stack-reserve-bytes` (zero included) beside `task-stack = "proven"`;
-the key without the proven bound fails the build, since under a partial
-bound the reserve covers the unresolved sites. A policy that also sets
-`allocation_bytes` names the size twice and is an error. The image's
-placement range for the stack is then exactly the linked size.
-A declared launch template links its `launch_bytes` in the first link. A
-proven frameless root links exactly its reserve. Images without the key keep
-`allocation_bytes`, else the chip stack policy's `default_task_stack_bytes`
-entry for that hart, else a declared template's `launch_bytes`.
+Each used hart's task stack follows the same rule in the same two links.
+The first link places it at the policy's `analysis_task_stack_bytes`, with
+zero guards. The second link passes `TASK_STACK_HART<N>_BYTES` and
+`__runtime_cpu<N>_task_stack_guard_bytes`: a proven bound takes
+`align16(ceil(bound * (100 + margin) / 100))` (at least 16 bytes); a hart
+whose bound is not proven takes the size its image declares (`task-stack =
+{ boot = <bytes>, 1 = <bytes> }`). A size has one source, as for the
+interrupt stacks: neither a proof nor a declaration fails the link naming
+the unresolved sites and the key, and a declaration beside a proof fails
+naming the proof. The guard (`task_stack_guard_bytes` of the policy, placed
+unless the image declines it with `task-stack-guard = "declined"`) lies
+below the stack's bottom, its start aligned to its size within the task
+stacks' section (`.psram.task_stacks` or `.sram.task_stacks`, by the chip's
+`[memory] task-stacks`); trigger 0 watches it. After the second link a proven
+bound must equal the first link's and fit the allocation; otherwise the link
+fails with both bounds and attempts nothing further. The image's placement
+range for the stack is then exactly the linked size.
 
 `strict-placement.toml` retains first-pass bounds, selected sizes and their
 sources, together with the final ELF/input fingerprint. `interrupt-stack.txt`

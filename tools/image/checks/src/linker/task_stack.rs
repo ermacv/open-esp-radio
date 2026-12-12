@@ -1,22 +1,54 @@
-//! The per-hart task stacks of an image that declares it proven, sized once from
-//! the first ELF's bound and verified on the final ELF without retries.
+//! Size every used hart's task stack once from the first ELF, then verify
+//! the final ELF without retries, by the interrupt stacks' rule
+//! (`irq_stacks`).
+//!
+//! A hart whose bound is proven takes `align16(ceil(bound * (100 + margin) /
+//! 100))`, the margin the stack policy's or the image's; a hart whose bound
+//! is not proven takes the size its image declares
+//! (`[package.metadata.open-radio] task-stack`). A size has one source: a
+//! declaration where the bound is proven, or neither a proof nor a
+//! declaration, fails the build. The guard below the stack is the policy's,
+//! placed unless the image declines it (`task-stack-guard`), and lies apart
+//! from the stack's bytes; what limits the allocation is the region the
+//! stacks lie in.
 
 use crate::{Result, stack::StackAudit};
-use oer_tools_chip_profile::policy::{StackPolicy, TaskStack};
+use oer_tools_chip_profile::policy::StackPolicy;
 use serde::{Deserialize, Serialize};
+
+/// The key an image declares its unproven task stacks' sizes under.
+pub const DECLARATION: &str = "task-stack";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Allocation {
     pub hart: u32,
+    /// The stack's bytes, above its guard.
     pub bytes: u32,
-    /// The first ELF's proven bound.
-    pub first_bound: u64,
-    pub minimum_free_bytes: u32,
+    /// The guard below the stack, zero where the image declines it.
+    pub guard_bytes: u32,
+    /// The first link's bound, where proven; the final link's must equal it.
+    pub first_bound: Option<u64>,
 }
 
-/// The allocation for the bound of the first ELF's task stack. The bound must
-/// be complete and rest only on admitted assumptions.
+/// The size an image declares for the task stack of a hart whose bound is
+/// not proven: the stack's bytes above its guard.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredTaskStack {
+    pub hart: u32,
+    pub bytes: u32,
+}
+
+/// How the image names `hart` in its declarations: `boot` or its number.
+fn hart_name(audit: &StackAudit, hart: u32) -> String {
+    if Some(hart) == audit.boot_hart {
+        "boot".to_owned()
+    } else {
+        hart.to_string()
+    }
+}
+
 /// Write the runtime's task-stack report into `directory`, then [`select`]:
 /// a refusal leaves the report beside it.
 pub(super) fn report_and_select(
@@ -24,34 +56,105 @@ pub(super) fn report_and_select(
     directory: &std::path::Path,
     audit: &StackAudit,
     policy: &StackPolicy,
+    declared: &[DeclaredTaskStack],
 ) -> Result<Vec<Allocation>> {
     crate::write_over(
         fs,
         directory.join(crate::stack::RUNTIME_REPORT),
         audit.render().as_bytes(),
     )?;
-    select(audit, policy)
+    select(audit, policy, declared)
 }
 
-pub(super) fn select(audit: &StackAudit, policy: &StackPolicy) -> Result<Vec<Allocation>> {
-    policy
-        .proven_task_stacks()?
+pub(super) fn select(
+    audit: &StackAudit,
+    policy: &StackPolicy,
+    declared: &[DeclaredTaskStack],
+) -> Result<Vec<Allocation>> {
+    let roots = policy.runtime_task_stacks();
+    for declaration in declared {
+        if !roots.iter().any(|root| root.hart == Some(declaration.hart)) {
+            return Err(format!(
+                "`{DECLARATION}` declares hart {}'s task stack, which the image does not use",
+                hart_name(audit, declaration.hart)
+            )
+            .into());
+        }
+    }
+    roots
         .into_iter()
         .map(|root| {
             let hart = root.hart.ok_or("runtime task root has no hart")?;
-            let first_bound = proven_bound(audit, hart, "first")?;
+            let stack = stack_of(audit, hart)?;
+            let proven = proven(stack);
+            let name = hart_name(audit, hart);
+            let declaration = declared.iter().find(|declaration| declaration.hart == hart);
+            let bytes = match (proven, declaration) {
+                (Some(bound), Some(declaration)) => {
+                    return Err(format!(
+                        "hart {name}'s task stack has a proven bound of {bound} bytes, which \
+                         sizes it; its declared size {} in `[package.metadata.open-radio] \
+                         {DECLARATION}` is a second source: remove `{name}` from it",
+                        declaration.bytes
+                    )
+                    .into());
+                }
+                (Some(bound), None) => {
+                    // A frameless root still takes the stack pointer's
+                    // aligned word: a used stack is never empty.
+                    oer_tools_chip_profile::policy::with_margin(
+                        bound,
+                        policy.stack_margin_percent()?,
+                    )?
+                    .max(16)
+                }
+                (None, Some(declaration)) => u64::from(declaration.bytes),
+                (None, None) => {
+                    return Err(format!(
+                        "hart {name}'s task stack from `{}` has no proven bound ({} + ? bytes, \
+                         {} unresolved sites); declare its size as `{DECLARATION} = {{ {name} = \
+                         <bytes> }}` under `[package.metadata.open-radio]`, or close the \
+                         sites; no further link attempted:\n{}",
+                        stack.root,
+                        stack.linked.1.partial,
+                        stack.unresolved.len(),
+                        stack.render()
+                    )
+                    .into());
+                }
+            };
             Ok(Allocation {
                 hart,
-                bytes: root.stack.proven_allocation_bytes(first_bound)?,
-                first_bound,
-                minimum_free_bytes: root.stack.minimum_free_bytes,
+                bytes: u32::try_from(bytes)
+                    .map_err(|_| format!("hart {name}'s task stack of {bytes} bytes"))?,
+                guard_bytes: policy.task_stack_guard_bytes(hart)?,
+                first_bound: proven,
             })
         })
         .collect()
 }
 
+/// The bound of `stack`, where it is proven: complete, with no unresolved
+/// site and only admitted assumptions.
+fn proven(stack: &crate::stack::StackBound) -> Option<u64> {
+    let bound = &stack.linked.1;
+    bound.bytes.filter(|_| {
+        stack.unresolved.is_empty()
+            && bound
+                .assumptions
+                .iter()
+                .all(|assumption| crate::stack::ADMITTED.contains(assumption))
+    })
+}
+
 pub(super) fn verify(audit: &StackAudit, planned: &[Allocation]) -> Result<()> {
-    if audit.stacks.len() != planned.len() {
+    if audit
+        .stacks
+        .iter()
+        .filter(|stack| stack.hart.is_some())
+        .count()
+        != planned.len()
+    {
         return Err("task hart inventory changed after relinking".into());
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -67,7 +170,9 @@ pub(super) fn verify(audit: &StackAudit, planned: &[Allocation]) -> Result<()> {
             )
             .into());
         }
-        verify_bound(allocation, proven_bound(audit, allocation.hart, "final")?)?;
+        if let Some(first) = allocation.first_bound {
+            verify_bound(allocation, first, proven(stack))?;
+        }
     }
     Ok(())
 }
@@ -83,51 +188,26 @@ fn stack_of(audit: &StackAudit, hart: u32) -> Result<&crate::stack::StackBound> 
     Ok(stack)
 }
 
-fn proven_bound(audit: &StackAudit, hart: u32, which: &str) -> Result<u64> {
-    let stack = stack_of(audit, hart)?;
-    let bound = &stack.linked.1;
-    let Some(bytes) = bound.bytes.filter(|_| stack.unresolved.is_empty()) else {
-        return Err(format!(
-            "hart {hart} {which} task bound from `{}` is {} + ? bytes with {} unresolved sites; no further link attempted:\n{}",
-            stack.root,
-            bound.partial,
-            stack.unresolved.len(),
-            stack.render()
-        )
-        .into());
-    };
-    if let Some(assumption) = bound
-        .assumptions
-        .iter()
-        .find(|assumption| !crate::stack::ADMITTED.contains(assumption))
-    {
-        return Err(format!(
-            "hart {hart} {which} task bound assumes {assumption}, which the gate does not admit"
-        )
-        .into());
-    }
-    Ok(bytes)
-}
-
 /// The final link's bound equals the first's, as for the interrupt stacks
 /// (`irq_stacks::verify_bound`): the second link changes only the stack's
 /// size and its symbols, no frame or edge, so a difference is a fault of
 /// the analysis.
-fn verify_bound(planned: &Allocation, bound: u64) -> Result<()> {
-    if planned.first_bound != bound {
+fn verify_bound(planned: &Allocation, first: u64, last: Option<u64>) -> Result<()> {
+    if last != Some(first) {
         return Err(format!(
-            "the task stack bound changed after relinking: first link {} bytes, final link \
-             {bound} bytes; the two links' bounds must be equal; allocated {} bytes; no further \
-             link attempted",
-            planned.first_bound, planned.bytes
+            "the task stack bound changed after relinking: first link {first} bytes, final \
+             link {}; the two links' bounds must be equal; allocated {} bytes; no further link \
+             attempted",
+            last.map_or_else(|| "unproven".to_owned(), |bytes| format!("{bytes} bytes")),
+            planned.bytes
         )
         .into());
     }
-    let needed = bound + u64::from(planned.minimum_free_bytes);
-    if needed > u64::from(planned.bytes) {
+    if first > u64::from(planned.bytes) {
         return Err(format!(
-            "the task stack after relinking: first bound {}, final bound {bound} + {} free bytes requires {needed} bytes; allocated {} bytes; no further link attempted",
-            planned.first_bound, planned.minimum_free_bytes, planned.bytes
+            "the task stack after relinking: bound {first} bytes; allocated {} bytes; no further \
+             link attempted",
+            planned.bytes
         )
         .into());
     }
@@ -137,26 +217,18 @@ fn verify_bound(planned: &Allocation, bound: u64) -> Result<()> {
 /// Where a task stack's size came from, for the report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SizeSource {
-    /// The image declares the stack sized from its bound: the bound plus
-    /// the reserve. The report states whether that bound is proven.
+    /// Its proven bound with the margin.
     Bound,
-    /// The policy's `allocation_bytes`.
-    PolicyAllocation,
-    /// This hart's policy/layout default.
-    PerHartDefault,
+    /// The image's declaration.
+    Declared,
 }
 
 impl SizeSource {
-    pub fn of(policy: &StackPolicy, hart: u32, linked: Option<&Allocation>) -> Self {
-        if linked.is_some() {
+    pub fn of(allocation: &Allocation) -> Self {
+        if allocation.first_bound.is_some() {
             Self::Bound
-        } else if policy
-            .task_stack(hart)
-            .is_some_and(|stack: &TaskStack| stack.allocation_bytes.is_some())
-        {
-            Self::PolicyAllocation
         } else {
-            Self::PerHartDefault
+            Self::Declared
         }
     }
 }
@@ -164,9 +236,8 @@ impl SizeSource {
 impl std::fmt::Display for SizeSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Bound => "the bound plus the policy's minimum free bytes",
-            Self::PolicyAllocation => "the policy's allocation_bytes",
-            Self::PerHartDefault => "the per-hart policy/layout default",
+            Self::Bound => "its proven bound with the margin",
+            Self::Declared => "the image's declared size",
         })
     }
 }
@@ -178,59 +249,52 @@ mod tests {
     fn planned() -> Allocation {
         Allocation {
             hart: 0,
-            bytes: 17264,
-            first_bound: 880,
-            minimum_free_bytes: 16384,
+            bytes: 976,
+            guard_bytes: 1024,
+            first_bound: Some(880),
         }
     }
 
     #[test]
     fn an_equal_bound_passes_and_one_byte_apart_fails_with_both_bounds() {
-        verify_bound(&planned(), 880).unwrap();
+        verify_bound(&planned(), 880, Some(880)).unwrap();
         for changed in [879, 881] {
-            let error = verify_bound(&planned(), changed).unwrap_err().to_string();
+            let error = verify_bound(&planned(), 880, Some(changed))
+                .unwrap_err()
+                .to_string();
             for figure in [
                 "first link 880 bytes",
                 &format!("final link {changed} bytes"),
                 "must be equal",
-                "allocated 17264 bytes",
+                "allocated 976 bytes",
             ] {
                 assert!(error.contains(figure), "{error}");
             }
         }
+        let error = verify_bound(&planned(), 880, None).unwrap_err().to_string();
+        assert!(error.contains("final link unproven"), "{error}");
     }
 
     #[test]
-    fn an_equal_bound_that_does_not_fit_its_reserve_stops_with_figures() {
+    fn an_equal_bound_that_does_not_fit_its_allocation_stops_with_figures() {
         let mut planned = planned();
-        planned.bytes = 17_000;
-        let error = verify_bound(&planned, 880).unwrap_err().to_string();
-        for figure in ["880", "16384", "17264", "17000", "no further link"] {
+        planned.bytes = 800;
+        let error = verify_bound(&planned, 880, Some(880))
+            .unwrap_err()
+            .to_string();
+        for figure in ["880", "800", "no further link"] {
             assert!(error.contains(figure), "{error}");
         }
     }
 
     #[test]
     fn the_size_source_names_where_the_size_came_from() {
-        let fs = oer_tools_os_durable::Memory::new();
-        let path = std::path::Path::new("/repository/chips/esp32s31/facts/stack.toml");
-        fs.put(
-            path,
-            include_bytes!("../../../../../chips/esp32s31/facts/stack.toml"),
-        )
-        .unwrap();
-        let policy = StackPolicy::load(&fs, path).unwrap();
-        assert_eq!(SizeSource::of(&policy, 0, None), SizeSource::PerHartDefault);
-        assert_eq!(
-            SizeSource::of(&policy, 0, Some(&planned())),
-            SizeSource::Bound
-        );
-        let mut explicit = policy.clone();
-        explicit.task_stack_mut(0).unwrap().allocation_bytes = Some(1 << 20);
-        assert_eq!(
-            SizeSource::of(&explicit, 0, None),
-            SizeSource::PolicyAllocation
-        );
+        assert_eq!(SizeSource::of(&planned()), SizeSource::Bound);
+        let declared = Allocation {
+            first_bound: None,
+            ..planned()
+        };
+        assert_eq!(SizeSource::of(&declared), SizeSource::Declared);
     }
 }
 
@@ -239,20 +303,30 @@ mod hart_tests {
     use super::*;
     use crate::stack::tests::{image, policy_with, program};
 
+    const HEAD: &str = "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\n\
+        stack_margin_percent=0\nanalysis_task_stack_bytes=1024\n\
+        task_stack_guard_bytes={0=1024,1=1024,2=1024,3=1024,4=1024,5=1024,6=1024}\n";
+
     #[test]
-    fn an_unresolved_task_bound_names_the_call_site_and_its_function() {
+    fn an_unproven_task_stack_needs_its_declared_size_and_the_refusal_names_the_site() {
         use crate::stack::tests::{TEXT, call};
 
         let (fs, policy) = policy_with(
-            "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\n\
-             [core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
-             minimum_free_bytes=16\n[core.0.interrupt_stack]\n",
+            &format!(
+                "{}\
+                 [core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
+                 [core.0.interrupt_stack]\n",
+                HEAD.replace(",1=1024,2=1024,3=1024,4=1024,5=1024,6=1024", "")
+            ),
             "",
         );
         let mut code = program(true);
         code[0].words[2] = call(TEXT + 8, TEXT + 36);
         let image = image(&code, &[("task_0", 0, 1024)]);
-        let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
+        let mut audit =
+            StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
+        // The fixture has no chip contract; its boot hart is hart 0.
+        audit.boot_hart = Some(0);
 
         // The refusal leaves the report in the output directory.
         {
@@ -260,40 +334,103 @@ mod hart_tests {
             let out = oer_tools_os_durable::Memory::new();
             let directory = std::path::Path::new("/out");
             out.create_dir(directory).unwrap();
-            let error = report_and_select(&out, directory, &audit, &policy)
+            let error = report_and_select(&out, directory, &audit, &policy, &[])
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("unresolved sites"), "{error}");
+            for detail in [
+                "runtime_main",
+                "1 unresolved sites",
+                "0x00001030",
+                "in indirect",
+                "task-stack = { boot = <bytes> }",
+                "no further link attempted",
+            ] {
+                assert!(error.contains(detail), "missing {detail}: {error}");
+            }
             let report = out
                 .read(&directory.join(crate::stack::RUNTIME_REPORT))
                 .unwrap();
             assert_eq!(String::from_utf8(report).unwrap(), audit.render());
         }
-        for which in ["first", "final"] {
-            let error = proven_bound(&audit, 0, which).unwrap_err().to_string();
-            for detail in [
-                which,
-                "runtime_main",
-                "1 unresolved sites",
-                "0x00001030",
-                "in indirect",
-                "no further link attempted",
-            ] {
-                assert!(error.contains(detail), "missing {detail}: {error}");
-            }
-        }
+        // Declared, it takes the declared size and the policy's guard.
+        let declared = [DeclaredTaskStack {
+            hart: 0,
+            bytes: 4096,
+        }];
+        assert_eq!(
+            select(&audit, &policy, &declared).unwrap(),
+            [Allocation {
+                hart: 0,
+                bytes: 4096,
+                guard_bytes: 1024,
+                first_bound: None
+            }]
+        );
+        // A declaration for a hart the image does not run is refused.
+        let error = select(
+            &audit,
+            &policy,
+            &[DeclaredTaskStack {
+                hart: 1,
+                bytes: 4096,
+            }],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("does not use"), "{error}");
+    }
+
+    #[test]
+    fn a_proven_task_stack_takes_its_margin_and_refuses_a_declaration() {
+        let (fs, policy) = policy_with(
+            &format!(
+                "{}\
+                 [core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
+                 [core.0.interrupt_stack]\n",
+                HEAD.replace("stack_margin_percent=0", "stack_margin_percent=50")
+                    .replace(",1=1024,2=1024,3=1024,4=1024,5=1024,6=1024", "")
+            ),
+            "",
+        );
+        let image = image(&program(true), &[("task_0", 0, 1024)]);
+        let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
+        let bound = audit.stacks[0].linked.1.bytes.unwrap();
+        let planned = select(&audit, &policy, &[]).unwrap();
+        assert_eq!(
+            u64::from(planned[0].bytes),
+            (bound * 150).div_ceil(100).next_multiple_of(16).max(16)
+        );
+        assert_eq!(planned[0].first_bound, Some(bound));
+        let declined = policy.clone().with_image_guards(
+            oer_tools_chip_profile::policy::StackGuard::Placed,
+            oer_tools_chip_profile::policy::StackGuard::Declined,
+        );
+        assert_eq!(select(&audit, &declined, &[]).unwrap()[0].guard_bytes, 0);
+        let error = select(
+            &audit,
+            &policy,
+            &[DeclaredTaskStack {
+                hart: 0,
+                bytes: 4096,
+            }],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("second source"), "{error}");
     }
 
     #[test]
     fn relink_selection_and_verification_are_keyed_by_hart() {
         for harts in [3, 7] {
             let last = harts - 1;
-            let mut source =
-                String::from("schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\n");
+            let mut source = HEAD.to_owned();
+            if harts == 3 {
+                source = source.replace(",3=1024,4=1024,5=1024,6=1024", "");
+            }
             for hart in 0..harts {
                 if hart == 0 || hart == last {
                     let root = if hart == 0 { "runtime_main" } else { "leaf" };
-                    source.push_str(&format!("[core.{hart}.task_stack]\nroot='{root}'\nstorage_symbol='task_{hart}'\nminimum_free_bytes=16\n[core.{hart}.interrupt_stack]\n"));
+                    source.push_str(&format!("[core.{hart}.task_stack]\nroot='{root}'\nstorage_symbol='task_{hart}'\n[core.{hart}.interrupt_stack]\n"));
                 } else {
                     source.push_str(&format!("[core.{hart}.task_stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
                 }
@@ -310,17 +447,17 @@ mod hart_tests {
             );
             let audit =
                 StackAudit::of(&fs, &first, &policy, &policy.runtime_task_stacks()).unwrap();
-            let planned = select(&audit, &policy).unwrap();
+            let planned = select(&audit, &policy, &[]).unwrap();
             assert_eq!(
                 planned
                     .iter()
                     .map(|a| (a.hart, a.bytes))
                     .collect::<Vec<_>>(),
-                [(0, 64), (last, 48)]
+                [(0, 48), (last, 32)]
             );
             let final_image = image(
                 &program(true),
-                &[(first_name.as_str(), 0, 64), (last_name.as_str(), 128, 48)],
+                &[(first_name.as_str(), 0, 48), (last_name.as_str(), 128, 32)],
             );
             let mut audit =
                 StackAudit::of(&fs, &final_image, &policy, &policy.runtime_task_stacks()).unwrap();

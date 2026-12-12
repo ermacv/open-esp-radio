@@ -132,8 +132,8 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         &root.join(&analysis.stack_policy),
     )?
     .for_image(&analysis.harts)?
-    .with_image_irq_stack_margin(analysis.irq_stack_margin_percent)
-    .with_image_irq_stack_guard(analysis.irq_stack_guard);
+    .with_image_stack_margin(analysis.stack_margin_percent)
+    .with_image_guards(analysis.irq_stack_guard, analysis.task_stack_guard);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
     let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
@@ -271,8 +271,8 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
 /// Cargo reports executables for both newly linked and Fresh binaries.
 /// The image linker's analysis specification of the probe `package` of
 /// `profile`'s chip, from the workspace `metadata`: a diagnostic image, whose
-/// interrupt stacks are sized as an image's (a proven bound, else the size
-/// it declares), running the harts it declares like an image does, so a
+/// stacks are sized as an image's (a proven bound, else the size it
+/// declares), running the harts it declares like an image does, so a
 /// secondary it launches links its launch template's stacks.
 fn analysis(
     root: &Path,
@@ -280,36 +280,20 @@ fn analysis(
     profile: &oer_tools_chip_profile::Profile,
     metadata: &serde_json::Value,
 ) -> Result<oer_tools_image_checks::linker::strict::Spec> {
-    no_proven_task_stack(metadata, package)?;
-    let irq_stacks = crate::irq_stack::of_metadata(metadata, package, profile)?;
+    let stacks = crate::stacks::of_metadata(metadata, package, profile)?;
     Ok(oer_tools_image_checks::linker::strict::Spec {
         root: root.to_owned(),
         chip: profile.facts.id.clone(),
         stack_policy: profile.stack_policy(),
-        task_stack_proven: false,
         harts: crate::harts::of_metadata(metadata, package, profile)?,
-        irq_stacks: irq_stacks.declared,
-        irq_stack_margin_percent: irq_stacks.margin_percent,
-        irq_stack_guard: irq_stacks.guard,
-        // A probe's task stacks are never declared proven: its reserve is the
-        // policy's.
-        task_stack_reserve_bytes: None,
+        irq_stacks: stacks.irq_declared,
+        task_stacks: stacks.task_declared,
+        stack_margin_percent: stacks.margin_percent,
+        irq_stack_guard: stacks.irq_guard,
+        task_stack_guard: stacks.task_guard,
         hot: crate::hot::of_metadata(metadata, package)?,
         installed_traps: crate::installed_trap::of_metadata(metadata, package)?,
     })
-}
-
-/// A probe build proves no task stack: a manifest that declares one proven
-/// is refused, naming the build that proves it.
-fn no_proven_task_stack(metadata: &serde_json::Value, package: &str) -> Result<()> {
-    if crate::task_stack::of_metadata(metadata, package)?.proven {
-        return Err(format!(
-            "{package} declares `task-stack = \"proven\"`, which `cargo fw probe` does not \
-             prove: `cargo fw build` proves it"
-        )
-        .into());
-    }
-    Ok(())
 }
 
 fn linked_images(messages: &[u8]) -> Result<Vec<PathBuf>> {
@@ -359,26 +343,6 @@ fn runtime_links_match(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_probe_that_declares_a_proven_task_stack_is_refused_naming_cargo_fw_build() {
-        let metadata = |open_radio: serde_json::Value| {
-            serde_json::json!({ "packages": [
-                { "name": "probe", "metadata": { "open-radio": open_radio } },
-            ] })
-        };
-        let error = no_proven_task_stack(
-            &metadata(serde_json::json!({ "task-stack": "proven" })),
-            "probe",
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("cargo fw build"), "{error}");
-        assert!(
-            no_proven_task_stack(&metadata(serde_json::json!({ "harts": ["boot"] })), "probe")
-                .is_ok()
-        );
-    }
 
     fn chips() -> Vec<String> {
         vec!["esp32s31".into(), "esp32x9".into()]

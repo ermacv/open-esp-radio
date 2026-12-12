@@ -13,8 +13,9 @@
 //! It also sets `irq_stack_guard` unless the image declines its interrupt
 //! stacks' guards (`OPEN_RADIO_IRQ_STACK_GUARD`, which the image pipeline
 //! sets from `[package.metadata.open-radio] irq-stack-guard`; absent, as in
-//! host tests, the key's default, placed): only then is the guard's arming
-//! compiled.
+//! host tests, the key's default, placed), and `task_stack_guard` unless it
+//! declines its task stacks' (`OPEN_RADIO_TASK_STACK_GUARD`, from
+//! `task-stack-guard`): only then is a guard's arming compiled.
 
 use std::path::{Path, PathBuf};
 
@@ -22,22 +23,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP");
     println!("cargo::rustc-check-cfg=cfg(chip_vectors)");
-    println!("cargo::rustc-check-cfg=cfg(irq_stack_guard)");
-    println!("cargo:rerun-if-env-changed=OPEN_RADIO_IRQ_STACK_GUARD");
-    match std::env::var("OPEN_RADIO_IRQ_STACK_GUARD").as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("placed") => {
-            println!("cargo::rustc-cfg=irq_stack_guard");
-        }
-        Ok("declined") => {}
-        Ok(other) => {
-            return Err(format!(
-                "OPEN_RADIO_IRQ_STACK_GUARD is \"placed\" or \"declined\", not {other:?}"
-            )
-            .into());
-        }
-        Err(std::env::VarError::NotUnicode(value)) => {
-            return Err(format!("OPEN_RADIO_IRQ_STACK_GUARD {value:?} is not UTF-8").into());
-        }
+    for (variable, cfg) in [
+        ("OPEN_RADIO_IRQ_STACK_GUARD", "irq_stack_guard"),
+        ("OPEN_RADIO_TASK_STACK_GUARD", "task_stack_guard"),
+    ] {
+        guard(variable, cfg)?;
     }
     let Some(id) = std::env::var_os("DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP") else {
         return Ok(());
@@ -75,5 +65,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo::rustc-cfg=chip_vectors");
+    Ok(())
+}
+
+/// Set `cfg` unless `variable` declines the guard it names: absent or
+/// `placed` sets it, `declined` does not.
+fn guard(variable: &str, cfg: &str) -> Result<(), Box<dyn std::error::Error>> {
+    println!("cargo::rustc-check-cfg=cfg({cfg})");
+    println!("cargo:rerun-if-env-changed={variable}");
+    match std::env::var(variable).as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("placed") => {
+            println!("cargo::rustc-cfg={cfg}");
+        }
+        Ok("declined") => {}
+        Ok(other) => {
+            return Err(format!("{variable} is \"placed\" or \"declined\", not {other:?}").into());
+        }
+        Err(std::env::VarError::NotUnicode(value)) => {
+            return Err(format!("{variable} {value:?} is not UTF-8").into());
+        }
+    }
     Ok(())
 }

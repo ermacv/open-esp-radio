@@ -324,13 +324,17 @@ fn link(
     })?;
     let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
     let spec = strict::Spec::read(fs, spec_path, &mut inputs)?;
-    // The analysis-only first ELF reserves the policy's placeholder without guards.
+    // The analysis-only first ELF reserves the policy's placeholders without guards.
     // The final link supplies the guards the stack policy and the image chose.
     let profile =
         oer_tools_chip_profile::Profile::load_with_inputs(fs, &spec.root, &spec.chip, &mut inputs)?;
     if let Some(interrupts) = &profile.facts.interrupts {
         for hart in &interrupts.harts {
-            arguments.push(format!("--defsym=__runtime_cpu{hart}_irq_stack_guard_bytes=0").into());
+            for kind in ["irq", "task"] {
+                arguments.push(
+                    format!("--defsym=__runtime_cpu{hart}_{kind}_stack_guard_bytes=0").into(),
+                );
+            }
         }
     }
     let directory = spec_path
@@ -382,6 +386,11 @@ fn link(
             );
         }
         for task_stack in &placement.task_stacks {
+            set_defsym(
+                arguments,
+                &format!("__runtime_cpu{}_task_stack_guard_bytes", task_stack.hart),
+                task_stack.guard_bytes,
+            );
             set_defsym(
                 arguments,
                 &format!("TASK_STACK_HART{}_BYTES", task_stack.hart),

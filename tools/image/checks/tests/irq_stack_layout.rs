@@ -194,6 +194,8 @@ fn link_stacks(
             (format!("IRQ_STACK_HART{hart}_BYTES"), irq),
             (format!("TASK_STACK_HART{hart}_BYTES"), task),
             (format!("__runtime_cpu{hart}_irq_stack_guard_bytes"), guard),
+            // The task stacks' guards are this test's subject nowhere: none.
+            (format!("__runtime_cpu{hart}_task_stack_guard_bytes"), &0),
         ] {
             command.arg(format!("--defsym={name}={value}"));
         }
@@ -299,7 +301,7 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
         .unwrap()
         .for_image(&harts)
         .unwrap();
-        let margin = policy.irq_stack_margin_percent().unwrap();
+        let margin = policy.stack_margin_percent().unwrap();
         let profile = policy.runtime_profile(&base).unwrap();
         let contract = profile.facts.interrupts.clone().unwrap();
         let mut sizes = vec![0; contract.harts.len()];

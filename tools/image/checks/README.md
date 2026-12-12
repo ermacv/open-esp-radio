@@ -60,10 +60,11 @@ core's task stack and interrupt stack, used with its linked bytes or `unused`
 (0 bytes). An unused stack fails the build when the image links a core starter
 (`[core-start]` of `chip.toml`: the HAL's `Cores::start*` and the runtime's
 generated `_runtime_start_h*`), links storage for it, or routes an interrupt
-to its core; a used secondary core runs only with a proven bound. The
-stage-two header's used-hart word (`__runtime_used_harts`) must name exactly
-the policy's used task stacks. A proven frameless root fits a stack that is
-exactly its reserve. The bootstrap links no starter.
+to its core; a used secondary core's task stack is sized as the boot hart's,
+from its proven bound or the image's declared size. The stage-two header's
+used-hart word (`__runtime_used_harts`) must name exactly the policy's used
+task stacks. A proven frameless root takes the stack pointer's aligned 16
+bytes. The bootstrap links no starter.
 
 Every firmware package depending on the staged runtime declares
 `[package.metadata.open-radio] critical-section-hart`.
@@ -353,9 +354,8 @@ Each ELF contains:
   `conditional (ExecutorInvariant)`, when it does, and `partial` without a
   number; `interrupt-stack.txt` labels each hart the same way, with `nesting`
   where a handler may lower the interrupt level. `runtime-stack.txt` ends with
-  each task stack's allocation and where it came from: the bound (labelled
-  likewise) plus the policy's reserve, the policy's `allocation_bytes`, or
-  the chip stack policy's default (`default_task_stack_bytes`).
+  each task stack's allocation and where it came from: its proven bound with
+  the margin, or the image's declared size (`task-stack`).
 - `runtime-indirect-sites.txt`/`.json` and `bootstrap-indirect-sites.txt`/`.json`
   list, for each root of the reachability reports (each hart/priority and its
   exception, per-hart entries and the task roots; the bootstrap root), every indirect site

@@ -13,7 +13,7 @@ use oer_chips_family_facts::{InterruptContract, Memory};
 pub struct Contract {
     pub memory: Memory,
     pub interrupts: InterruptContract,
-    /// `irq_stack_margin_percent` of the chip's stack policy.
+    /// `stack_margin_percent` of the chip's stack policy.
     pub irq_margin_percent: u32,
     /// The image's stage, and the roots and the layout's bounds the facts
     /// declare for it (`generate::roots`, `generate::layout_bounds`), which
@@ -66,9 +66,7 @@ impl Contract {
 /// tests that build a [`Contract`] from a tracked profile.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn tracked_margin(id: &str) -> u32 {
-    tracked_policy(id)
-        .irq_stack_margin_percent()
-        .expect("a margin")
+    tracked_policy(id).stack_margin_percent().expect("a margin")
 }
 
 #[cfg(any(test, feature = "test-support"))]

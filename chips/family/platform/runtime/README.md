@@ -107,8 +107,8 @@ sums. These guarantees require intact SRAM, trap entry and local mask code;
 capture and retention remain best effort.
 
 The hart's debug triggers (`debug-triggers` in the chip facts, 4 on the S31)
-are the platform's in part: trigger 0 watches the word at the bottom of the
-hart's task stack, trigger 2 the guard below its interrupt stack, and
+are the platform's in part: trigger 0 watches the guard below the hart's
+task stack, trigger 2 the guard below its interrupt stack, and
 trigger 1 stays free; both used triggers are checked against the count at
 compile time. A trigger a connected debugger owns (`tdata1.dmode`) stays its
 own and watches nothing for the runtime. Armed (`mcontrol` M-mode, store,
@@ -131,8 +131,12 @@ An image may decline its interrupt stacks' guards (`irq-stack-guard =
 runtime compiles no arming code, and the linker places no guard bytes. Such
 an image loses that watch and nothing else: an overflow of hart 0's
 interrupt stack runs below the SRAM's start, one of hart 1's into the top of
-hart 0's stack, and neither is reported. The task stack's watch (trigger 0)
-is not part of that choice.
+hart 0's stack, and neither is reported. The task stacks' guards are the
+image's choice the same way (`task-stack-guard = "declined"`: the build
+script leaves `task_stack_guard` unset, and no guard bytes and no arming of
+trigger 0 remain); an overflow of a task stack then runs into what lies
+below it. Over a proven bound an overflow is not a case: the guards are
+reported, never a gate.
 
 `retained_fault` owns a boot-initialized SRAM election. `claim` returns an
 exclusive terminal claim or typed `Reentered`, without waiting. The winning

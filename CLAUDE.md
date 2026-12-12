@@ -339,10 +339,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   a generic parameter, an enum or a tuple; diagnostics are binary records
   the host renders (`oer-portable-diagnostics`). The image stack analysis
   bounds a stack only over such code
-  ([stack bounds](tools/image/stack/README.md)): an image that declares
-  `task-stack = "proven"` does not link otherwise, and every interrupt
-  handler follows the rule in every image. An application may use both in
-  its own tasks by declaring its task stack's size in place of the proof.
+  ([stack bounds](tools/image/stack/README.md)): an image whose task
+  stack is sized from its bound does not link otherwise, and every
+  interrupt handler follows the rule in every image. An application may use
+  both in its own tasks by declaring its task stack's size in place of the
+  proof.
 - **Hardware facts.** A fact about the hardware (an address, a memory
   region, a peripheral, an interrupt source, a CPU line count, the number of
   cores, an ISA extension, a ROM function) has one source of truth in the
@@ -533,12 +534,12 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   metric, stop and report the reason and question.
 - **Sizes.** CI reports memory growth (code, `.rodata`, SRAM and PSRAM
   sections, a type, future or frame, an allocated task or interrupt stack);
-  growth is not a stop. An interrupt stack is sized from its proven bound
-  plus the image's margin (the stack policy's unless the image sets its
-  own, zero included); an image without the proof declares its size. What
-  limits it is the memory it is placed in. A stack guard is the image's
-  choice, placed unless the image declines it; it is reported, never a
-  gate. A limit the owner sets for an image is its own gate.
+  growth is not a stop. A stack, a task's or an interrupt's, is sized from
+  its proven bound plus the image's margin (the stack policy's unless the
+  image sets its own, zero included); an image without the proof declares
+  its size, and a declaration beside a proof is refused. What limits it is
+  the memory it is placed in. A stack guard is the image's choice, placed
+  unless the image declines it; it is reported, never a gate. A limit the owner sets for an image is its own gate.
 - **Stand.** Runs only when they answer a real question. Hardware runs hold
   the board's lease from the LAB service; never preempt another holder,
   wait. The owner's limits on secrets, eFuse writes, protected boards and hub
