@@ -156,6 +156,7 @@ pub(crate) mod scan_journal {
         /// Each row's candidates, (first, second) three times; given or not.
         candidates: [[Cell<u16>; 6]; 3],
         given: Cell<bool>,
+        registration: Cell<bool>,
     }
     // SAFETY: trial; only the radio's task touches it.
     #[expect(unsafe_code, reason = "tasks/648 trial")]
@@ -168,12 +169,16 @@ pub(crate) mod scan_journal {
         dense: Cell::new(false),
         candidates: [const { [const { Cell::new(0) }; 6] }; 3],
         given: Cell::new(false),
+        registration: Cell::new(false),
     };
 
     /// TRIAL (tasks/653): what the next pass's TX DC search does beside the
     /// vendor's search.
     pub(crate) fn set_mode(mode: oer_hil_services_radio_pair::ScanMode) {
         use oer_hil_services_radio_pair::ScanMode;
+        JOURNAL
+            .registration
+            .set(mode == ScanMode::Registration);
         match mode {
             ScanMode::Plain => {
                 JOURNAL.dense.set(false);
@@ -181,6 +186,10 @@ pub(crate) mod scan_journal {
             }
             ScanMode::Dense => {
                 JOURNAL.dense.set(true);
+                JOURNAL.given.set(false);
+            }
+            ScanMode::Registration => {
+                JOURNAL.dense.set(false);
                 JOURNAL.given.set(false);
             }
             ScanMode::Leak { rows } => {
@@ -193,6 +202,11 @@ pub(crate) mod scan_journal {
                 }
             }
         }
+    }
+
+    /// TRIAL (tasks/657): whether the journal records the registration.
+    pub(crate) fn registration() -> bool {
+        JOURNAL.registration.get()
     }
 
     pub(crate) fn dense() -> bool {
