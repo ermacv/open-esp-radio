@@ -140,6 +140,14 @@ pub(crate) struct InputSection {
     pub symbols: Vec<InputSymbol>,
 }
 
+/// The input sections of the link's objects: the executable ones and the
+/// data.
+#[derive(Clone, Copy)]
+pub(crate) struct InputSections<'a> {
+    pub code: &'a [InputSection],
+    pub data: &'a [InputSection],
+}
+
 /// A symbol an input section defines, at its offset in the section.
 #[derive(Clone, Debug)]
 pub(crate) struct InputSymbol {
@@ -495,8 +503,7 @@ pub(super) fn analyze(
     spec: &Spec,
     directory: &Path,
     output: &Path,
-    sections: &[InputSection],
-    data: &[InputSection],
+    sections: InputSections<'_>,
     inputs: &mut Inputs,
 ) -> Result<Placement> {
     let Some((image, profile, policy)) = spec.image(parent, fs, output, inputs)? else {
@@ -540,8 +547,8 @@ pub(super) fn analyze(
         &audit.coverage.unreviewed_at,
     )?;
     let free = free_after_stacks(&stacks, placement.free_sram(), &irq_stacks)?;
-    let mut placement = Placement::select(&requested, sections, free)?;
-    let selection = data_selection(&image, &stacks, data)?;
+    let mut placement = Placement::select(&requested, sections.code, free)?;
+    let selection = data_selection(&image, &stacks, sections.data)?;
     placement.objects = selection.objects;
     placement.unplaced = selection.unplaced;
     let moved = placement.moved_bytes()?;

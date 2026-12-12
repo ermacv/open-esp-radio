@@ -366,8 +366,10 @@ fn link(
         &spec,
         directory,
         &output,
-        sections,
-        data,
+        strict::InputSections {
+            code: sections,
+            data,
+        },
         &mut inputs,
     )?;
     if !placement.functions.is_empty()
