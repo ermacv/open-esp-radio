@@ -69,6 +69,17 @@ pub struct BoardExamination {
     /// The code of the reset cause, when the profile names its field and
     /// the word was read.
     pub reset_cause: Option<u32>,
+    /// The boot's stage word, when the chip has one and it was read.
+    pub boot_stage: Option<BootStageRead>,
+}
+
+/// The boot's stage word as read by the board's JTAG: the raw word and the
+/// stage it records, none when it records no stage
+/// (`oer_chips_family_platform_layout::boot_stage`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BootStageRead {
+    pub word: u32,
+    pub stage: Option<oer_chips_family_platform_layout::boot_stage::BootStage>,
 }
 
 /// A board whose chip has a profile: the operations of its [`Board`] and
@@ -80,6 +91,8 @@ pub struct ProfiledBoard {
     espflash_chip: String,
     /// Where the chip holds why it last reset, which a power cycle reads.
     reset_cause: Option<ResetCauseField>,
+    /// The address of the boot's stage word, from the chip's facts.
+    boot_stage_word: Option<u32>,
 }
 
 impl std::ops::Deref for ProfiledBoard {
@@ -180,6 +193,7 @@ impl Board {
         })?;
         Ok(ProfiledBoard {
             board: self,
+            boot_stage_word: profile.facts.boot_stage_word(),
             espflash_chip: profile.facts.espflash_chip,
             reset_cause,
         })
@@ -565,8 +579,10 @@ impl ProfiledBoard {
         let words = self
             .reset_cause
             .as_ref()
-            .map(|field| vec![field.address])
-            .unwrap_or_default();
+            .map(|field| field.address)
+            .into_iter()
+            .chain(self.boot_stage_word)
+            .collect::<Vec<_>>();
         let examination =
             openocd.examine(self.chip(), self.mac().as_ref(), &words, RESET_CAUSE_READ)?;
         let reset_cause = self.reset_cause.as_ref().and_then(|field| {
@@ -576,9 +592,21 @@ impl ProfiledBoard {
                 .find(|(address, _)| *address == field.address)
                 .and_then(|(_, word)| word.map(|word| field.cause(word).code))
         });
+        let boot_stage = self.boot_stage_word.and_then(|address| {
+            examination
+                .words
+                .iter()
+                .find(|(read, _)| *read == address)
+                .and_then(|(_, word)| *word)
+                .map(|word| BootStageRead {
+                    word,
+                    stage: oer_chips_family_platform_layout::boot_stage::BootStage::read(word),
+                })
+        });
         Ok(BoardExamination {
             harts: examination.harts,
             reset_cause,
+            boot_stage,
         })
     }
 

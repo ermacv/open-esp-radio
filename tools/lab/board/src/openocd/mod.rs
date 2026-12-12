@@ -355,16 +355,17 @@ fn parse_examination(log: &str, words: &[u32]) -> Examination {
 const WORD: &str = "word";
 
 /// The word of the `word 0x20701030: 00000003` line OpenOCD echoed for
-/// `address`.
+/// `address`, among the lines of every word asked.
 fn parse_word(log: &str, address: u32) -> Option<u32> {
-    let line = log
-        .lines()
-        .find_map(|line| line.trim_start().strip_prefix(&format!("{WORD} ")))?;
-    let (at, value) = line.split_once(':')?;
-    if u32::from_str_radix(at.trim().strip_prefix("0x")?, 16).ok()? != address {
-        return None;
-    }
-    u32::from_str_radix(value.split_whitespace().next()?, 16).ok()
+    log.lines()
+        .filter_map(|line| line.trim_start().strip_prefix(&format!("{WORD} ")))
+        .find_map(|line| {
+            let (at, value) = line.split_once(':')?;
+            if u32::from_str_radix(at.trim().strip_prefix("0x")?, 16).ok()? != address {
+                return None;
+            }
+            u32::from_str_radix(value.split_whitespace().next()?, 16).ok()
+        })
 }
 
 /// The `NAME name (/32): 0x…` lines OpenOCD echoed for `registers`.
@@ -474,6 +475,12 @@ mod tests {
         assert_eq!(
             examination.words,
             [(0x2070_1030, Some(3)), (0x5000_0000, None)]
+        );
+        // Each word is found at its own line, not only the first word's.
+        let two = "word 0x20701030: 00000003 \nword 0x2e007fe4: b0070009 \n";
+        assert_eq!(
+            parse_examination(two, &[0x2070_1030, 0x2e00_7fe4]).words,
+            [(0x2070_1030, Some(3)), (0x2e00_7fe4, Some(0xb007_0009))]
         );
         let arguments = openocd().examine_arguments("chip-b", "02:00:00:00:25:64", &[0x2070_1030]);
         assert!(arguments.contains(&String::from("adapter serial 02:00:00:00:25:64")));

@@ -2958,6 +2958,7 @@ version = "0.1.0"
 dependencies = [
  "espflash",
  "oer-chips-family-facts",
+ "oer-chips-family-platform-layout",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-lab-model",
@@ -3074,6 +3075,7 @@ dependencies = [
 name = "oer-tools-lab-service"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-family-platform-layout",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-lab-arbiter",

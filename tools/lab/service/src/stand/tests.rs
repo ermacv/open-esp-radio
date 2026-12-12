@@ -445,6 +445,10 @@ fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
             },
         ],
         reset_cause: Some(3),
+        boot_stage: Some(oer_tools_lab_board::stand::BootStageRead {
+            word: RUNTIME_ENTERED,
+            stage: oer_chips_family_platform_layout::boot_stage::BootStage::read(RUNTIME_ENTERED),
+        }),
     };
     assert_eq!(
         super::examination_json(&examination),
@@ -454,6 +458,29 @@ fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
                 {"target": "chip.cpu1", "unexamined": "Target not examined yet"},
             ],
             "reset_cause": 3,
+            "boot_stage": {"word": "0xb0070009", "stage": "RUNTIME"},
         })
     );
+    // A word that records no stage keeps its raw value; an unread word is
+    // null.
+    let garbage = oer_tools_lab_board::stand::BoardExamination {
+        harts: Vec::new(),
+        reset_cause: None,
+        boot_stage: Some(oer_tools_lab_board::stand::BootStageRead {
+            word: 0xdead_beef,
+            stage: None,
+        }),
+    };
+    assert_eq!(
+        super::examination_json(&garbage)["boot_stage"],
+        serde_json::json!({"word": "0xdeadbeef", "stage": null})
+    );
+    let unread = oer_tools_lab_board::stand::BoardExamination {
+        boot_stage: None,
+        ..garbage
+    };
+    assert!(super::examination_json(&unread)["boot_stage"].is_null());
 }
+
+/// The word of the runtime's entry (`BootStage::RuntimeEntered`).
+const RUNTIME_ENTERED: u32 = 0xb007_0009;
