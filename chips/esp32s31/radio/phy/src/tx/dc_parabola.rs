@@ -77,7 +77,9 @@ pub(crate) enum Vertex {
     Found { code: u16 },
     /// No fit had a vertex within its points: three equal readings, a
     /// move the field's edge refused, or [`FIT_LIMIT`] fits spent. The
-    /// code of the least reading measured, the first measured of equals.
+    /// code of the least reading measured: of equals among the first
+    /// three the centre's, then the low point's, and after them the first
+    /// measured.
     Missed { code: u16 },
 }
 
@@ -202,87 +204,196 @@ fn fit(low: Point, centre: Point, high: Point) -> Fit {
 /// A start too near the field's edge for three points is moved in; the
 /// points stay within `0..=FIELD_MAX`.
 ///
+/// Only this loop is made once for each `measure`; the decisions are
+/// [`Search`]'s, made once.
+///
 /// # Errors
 ///
 /// The first error of `measure`.
 pub(crate) fn search<E>(
     start: u16,
-    measure: impl FnMut(u16) -> Result<u16, E>,
+    mut measure: impl FnMut(u16) -> Result<u16, E>,
 ) -> Result<Searched, E> {
-    let mut meter = Meter {
-        measure,
-        measurements: 0,
-    };
-    let mut centre = start.clamp(LOWEST_CENTRE, HIGHEST_CENTRE);
-    // The centre lies within `LOWEST_CENTRE..=HIGHEST_CENTRE`: neither
-    // point leaves the field.
-    let mut low = meter.take(centre.saturating_sub(SPACING))?;
-    let mut middle = meter.take(centre)?;
-    let mut high = meter.take(centre.saturating_add(SPACING))?;
-    let mut least = [low, high].into_iter().fold(middle, |least, point| {
-        if point.reading < least.reading {
-            point
-        } else {
-            least
-        }
-    });
-    let mut fits = 0_u8;
-    let missed = loop {
-        fits = fits.saturating_add(1);
-        let next = match fit(low, middle, high) {
-            Fit::Vertex(code) => {
-                return Ok(Searched {
-                    vertex: Vertex::Found { code },
-                    fits,
-                    measurements: meter.measurements,
-                });
+    let mut search = Search::new(start);
+    loop {
+        match search.step() {
+            Step::Measure(asked) => {
+                let reading = measure(asked.code)?;
+                search.read(asked, reading);
             }
-            Fit::Flat => break least,
-            Fit::Toward(code) => code.clamp(LOWEST_CENTRE, HIGHEST_CENTRE),
-        };
-        if fits >= FIT_LIMIT || next == centre {
-            break least;
+            Step::Done(searched) => return Ok(searched),
         }
-        // A move of one spacing keeps two of the three points; a centre
-        // the edge moved by less measures what it does not hold.
-        let held = [low, middle, high];
-        let mut moved = [low, middle, high];
-        for (place, code) in moved.iter_mut().zip([
-            next.saturating_sub(SPACING),
-            next,
-            next.saturating_add(SPACING),
-        ]) {
-            *place = match held.iter().find(|point| point.code == code) {
-                Some(point) => *point,
-                None => {
-                    let point = meter.take(code)?;
-                    if point.reading < least.reading {
-                        least = point;
-                    }
-                    point
-                }
-            };
-        }
-        [low, middle, high] = moved;
-        centre = next;
-    };
-    Ok(Searched {
-        vertex: Vertex::Missed { code: missed.code },
-        fits,
-        measurements: meter.measurements,
-    })
+    }
 }
 
-/// The caller's measurement and how many codes it measured.
-struct Meter<F> {
-    measure: F,
+/// A search between its measurements: the fit it fills and what it has
+/// measured so far.
+struct Search {
+    /// The centre of the fit being filled.
+    centre: u16,
+    phase: Phase,
+    /// The fits taken.
+    fits: u8,
+    /// The codes measured.
     measurements: u8,
 }
 
-impl<E, F: FnMut(u16) -> Result<u16, E>> Meter<F> {
-    fn take(&mut self, code: u16) -> Result<Point, E> {
+/// The points of the fit being filled.
+#[derive(Clone, Copy)]
+enum Phase {
+    /// The first fit: the least reading is chosen once its three points
+    /// are in, the centre's first.
+    Opening { have: [Option<Point>; 3] },
+    /// A later fit: a point the previous fit `held` at the same code is
+    /// kept, every other one measured; `least` is the least reading
+    /// measured so far, the first measured of equals after the opening.
+    Moving {
+        held: [Point; 3],
+        have: [Option<Point>; 3],
+        least: Point,
+    },
+}
+
+/// What a search asks next.
+enum Step {
+    /// Measure this code and answer [`Search::read`].
+    Measure(Asked),
+    /// The search's answer.
+    Done(Searched),
+}
+
+/// What one fit came to.
+enum Filled {
+    /// A code to measure, or the search's answer.
+    Ask(Step),
+    /// The fit moved its centre; the next fit is filled.
+    Moved,
+}
+
+/// A code the search asked for, at its place in the fit.
+#[derive(Clone, Copy)]
+struct Asked {
+    code: u16,
+    place: usize,
+}
+
+/// The codes of a fit's three points around `centre`, which lies within
+/// `LOWEST_CENTRE..=HIGHEST_CENTRE`: no point leaves the field.
+fn codes(centre: u16) -> [u16; 3] {
+    [
+        centre.saturating_sub(SPACING),
+        centre,
+        centre.saturating_add(SPACING),
+    ]
+}
+
+/// The point of `place` among `have`'s, if measured.
+fn at(have: &[Option<Point>; 3], place: usize) -> Option<Point> {
+    have.iter().copied().nth(place).flatten()
+}
+
+impl Search {
+    fn new(start: u16) -> Self {
+        Self {
+            centre: start.clamp(LOWEST_CENTRE, HIGHEST_CENTRE),
+            phase: Phase::Opening { have: [None; 3] },
+            fits: 0,
+            measurements: 0,
+        }
+    }
+
+    /// The next code to measure, or the answer once the search ends: a
+    /// fit whose points are all in is taken, and a move to the next fit
+    /// asks for its first missing point.
+    fn step(&mut self) -> Step {
+        loop {
+            match self.fill() {
+                Filled::Ask(step) => return step,
+                Filled::Moved => {}
+            }
+        }
+    }
+
+    /// One fit: the next code it needs, its answer, or the move to the next.
+    fn fill(&mut self) -> Filled {
+        let codes = codes(self.centre);
+        let (have, least) = match &mut self.phase {
+            Phase::Opening { have } => (have, None),
+            Phase::Moving { held, have, least } => {
+                // A held point at a code of this fit is kept; the first
+                // place still empty after that is measured.
+                for (place, code) in codes.into_iter().enumerate() {
+                    if let Some(slot) = have.get_mut(place)
+                        && slot.is_none()
+                    {
+                        match held.iter().find(|point| point.code == code) {
+                            Some(point) => *slot = Some(*point),
+                            None => return Filled::Ask(Step::Measure(Asked { code, place })),
+                        }
+                    }
+                }
+                (have, Some(*least))
+            }
+        };
+        if let Some(place) = have.iter().position(Option::is_none) {
+            let code = codes.into_iter().nth(place).unwrap_or(self.centre);
+            return Filled::Ask(Step::Measure(Asked { code, place }));
+        }
+        let (Some(low), Some(middle), Some(high)) = (at(have, 0), at(have, 1), at(have, 2)) else {
+            // Every place is filled here; a gap answers the centre.
+            return Filled::Ask(self.done(Vertex::Missed { code: self.centre }));
+        };
+        let least = least.unwrap_or_else(|| {
+            [low, high].into_iter().fold(middle, |least, point| {
+                if point.reading < least.reading {
+                    point
+                } else {
+                    least
+                }
+            })
+        });
+        self.fits = self.fits.saturating_add(1);
+        let next = match fit(low, middle, high) {
+            Fit::Vertex(code) => return Filled::Ask(self.done(Vertex::Found { code })),
+            Fit::Flat => return Filled::Ask(self.done(Vertex::Missed { code: least.code })),
+            Fit::Toward(code) => code.clamp(LOWEST_CENTRE, HIGHEST_CENTRE),
+        };
+        if self.fits >= FIT_LIMIT || next == self.centre {
+            return Filled::Ask(self.done(Vertex::Missed { code: least.code }));
+        }
+        self.centre = next;
+        self.phase = Phase::Moving {
+            held: [low, middle, high],
+            have: [None; 3],
+            least,
+        };
+        Filled::Moved
+    }
+
+    /// The reading of the code `asked` named.
+    fn read(&mut self, asked: Asked, reading: u16) {
         self.measurements = self.measurements.saturating_add(1);
-        (self.measure)(code).map(|reading| Point { code, reading })
+        let point = Point {
+            code: asked.code,
+            reading,
+        };
+        let (Phase::Opening { have } | Phase::Moving { have, .. }) = &mut self.phase;
+        if let Some(slot) = have.get_mut(asked.place) {
+            *slot = Some(point);
+        }
+        if let Phase::Moving { least, .. } = &mut self.phase
+            && point.reading < least.reading
+        {
+            *least = point;
+        }
+    }
+
+    fn done(&self, vertex: Vertex) -> Step {
+        Step::Done(Searched {
+            vertex,
+            fits: self.fits,
+            measurements: self.measurements,
+        })
     }
 }
 
