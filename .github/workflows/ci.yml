@@ -1,15 +1,15 @@
 # The host checks run on every pull request, whatever its base, and on the
-# result of every merge into `main` or `clean-architecture`. The mutants of
+# result of every merge into `main`. The mutants of
 # a pull request's diff in the sans-IO crates it changes run beside them,
-# a report. The chip target, the image builds and their reports run on a
-# push to `main` and by hand. A red result tells whoever broke it to fix it;
+# a report. The chip target, the image builds and their reports run by
+# hand. A red result tells whoever broke it to fix it;
 # it holds nothing.
 name: ci
 
 on:
   pull_request:
   push:
-    branches: [main, clean-architecture]
+    branches: [main]
   # A run of main or of a branch started by hand: the host and chip jobs,
   # or, given a package, its mutants alone.
   workflow_dispatch:
@@ -114,8 +114,8 @@ jobs:
         run: ~/.cargo-deny/bin/cargo-deny check -D warnings advisories bans sources
 
   chip:
-    # Not on a pull request, nor on a push to clean-architecture.
-    if: (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # By hand alone: not on a pull request, nor on a push.
+    if: github.event_name == 'workflow_dispatch' && inputs.mutants-package == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -522,8 +522,8 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   them. Mutants run in CI's `mutants` job on a pull request that changes a
   sans-IO crate, over its diff: a report, never a gate, and nobody runs
   them locally ([mutation testing](tools/README.md#mutation-testing)).
-  Images, image checks and sizes are built by CI's chip job, on a push to
-  `main` or by hand. Judge a check only by its own exit code, never
+  Images, image checks and sizes are built by CI's chip job, started by
+  hand. Judge a check only by its own exit code, never
   through a pipe (redirect to a file and print `exit=$?`).
 - **Image builds.** A targeted image build measures one concrete change in
   one image, with its reason and expected result recorded in the PR before
@@ -555,9 +555,8 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   the PR as a draft at the start, mark it ready when done (`gh pr ready`). The
   owner or the architect merges, after reviewing the exact revision and
   repeating its fast host checks; an executor never merges. CI runs the host
-  checks on every pull request and on every push to `main` and
-  `clean-architecture`, the mutants of a pull request's sans-IO diff, and
-  everything on a push to `main` or by hand; nobody waits for it, a merge included: a PR is ready when its host checks
+  checks on every pull request and on every push to `main`, the mutants of
+  a pull request's sans-IO diff, and everything by hand; nobody waits for it, a merge included: a PR is ready when its host checks
   pass. A red CI is fixed by whoever broke it and holds no merge and no
   next task. Rebase only on a conflict or
   when main changed the same files. Cite commit hashes as `git` prints them.
