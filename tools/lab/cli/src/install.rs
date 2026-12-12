@@ -82,7 +82,8 @@ pub fn unit(tool: &Path, path: &str) -> String {
 }
 
 /// Whether the installed unit text `installed` is of the earlier form,
-/// which starts a binary built from a clone.
+/// which starts a binary built from a clone: while it runs, this tree
+/// cannot ask it to end.
 fn earlier_unit(installed: &str) -> bool {
     installed.contains("oer-tools-lab-service' --root")
 }
@@ -102,7 +103,9 @@ pub fn run(parent: process::Parent, _ctx: &Checkout) -> Result<()> {
     let tool = tool_directory()?;
     let directory = home()?.join(".config/systemd/user");
     let unit_path = directory.join(UNIT);
-    if fs::read_to_string(&unit_path).is_ok_and(|text| earlier_unit(&text)) {
+    if fs::read_to_string(&unit_path).is_ok_and(|text| earlier_unit(&text))
+        && systemctl(parent, &["--quiet", "is-active", UNIT]).is_ok()
+    {
         return Err(format!(
             "the running LAB service is of the earlier install, which this tree cannot ask \
              to end: once `cargo stand queue` from a checkout of its version shows no lease, \
