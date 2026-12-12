@@ -930,6 +930,19 @@ mod tests {
                 .unwrap()
                 .contains("static MTVT: [VectorTable; 2]")
         );
+        // A hart below the highest the image runs keeps its table's place,
+        // with no word: hart 1 of three, with harts 0 and 2 run.
+        let mut three = chip.clone();
+        three.harts = 3;
+        let gap = three.used_by(0b101).unwrap();
+        let tables = gap.vector_tables().unwrap();
+        let rows: Vec<&str> = tables.split("VectorTable([None,").skip(1).collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].contains("_runtime_irq_h0_l1)"));
+        assert!(!rows[1].contains("Some("), "{}", rows[1]);
+        assert!(rows[2].contains("_runtime_irq_h2_l1)"));
+        assert!(gap.secondary_rust().contains("_runtime_start_h2"));
+        assert!(!gap.secondary_rust().contains("_runtime_start_h1"));
         // A hart outside the chip, or no boot hart, is refused.
         assert!(chip.clone().used_by(0b111).is_err());
         assert!(chip.clone().used_by(0b10).is_err());
