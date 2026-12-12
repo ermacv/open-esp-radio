@@ -98,7 +98,7 @@ impl Run {
 fn read(devices: Devices) -> Run {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
         with_hardware(log, memories, |hardware| {
@@ -181,7 +181,7 @@ fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
             |log| {
                 marked(log, &|counter, hardware| {
                     // The result is the other tests' subject; here the order.
-                    let mut record = PhyRecord::Clean;
+                    let mut record = PhyRecord::CLEAN;
                     let _result = temperature(counter, hardware, &mut record, SITE);
                 })
             },
@@ -218,7 +218,7 @@ fn a_read_in_each_range_applies_that_range_s_offset() {
         let run = read(idle(dac, 100));
         assert_eq!(run.result, Ok(outcome(temperature, index, dac)), "{dac}");
         assert_eq!(run.dac_written(), None, "{dac}");
-        assert_eq!(run.record, PhyRecord::Clean);
+        assert_eq!(run.record, PhyRecord::CLEAN);
         same_order(|| idle(dac, 100), &[Step::ReadDac, Step::ReadCode]);
     }
 }
@@ -247,7 +247,7 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
         };
         assert_eq!(run.result, Ok(expected), "{dac} {code}");
         assert_eq!(run.dac_written(), after.or(primed), "{dac} {code}");
-        assert_eq!(run.record, PhyRecord::Clean);
+        assert_eq!(run.record, PhyRecord::CLEAN);
         let steps: Vec<Step> = [Some(Step::ReadDac), primed.map(Step::WriteDac)]
             .into_iter()
             .chain([Some(Step::ReadCode), after.map(Step::WriteDac)])

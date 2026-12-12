@@ -26,7 +26,7 @@ fn on<A: Answers, R>(
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = super::super::Stepping(log.time());
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = with_hardware(log, memories, |hardware| {
         oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
             .expect("TSENS is idle");
@@ -286,7 +286,7 @@ fn the_slot_s_refusal_is_the_wrapper_s_answer_before_any_write() {
     let mut log = JournalLog::new(devices(Conversion::After(0), IDLE));
     let memories = RadioMemories::new(&mut log, 0);
     let timer = super::super::Stepping(log.time());
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
     let result = with_hardware(&log, memories, |hardware| {
         super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
@@ -300,7 +300,7 @@ fn the_slot_s_refusal_is_the_wrapper_s_answer_before_any_write() {
     })
     .expect("each memory holds its block's window");
     assert_eq!(result, Err(PhyTargetPortError::HardwareInvariant));
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
     assert!(
         log.accesses()
             .iter()

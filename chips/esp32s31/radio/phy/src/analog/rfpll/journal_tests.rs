@@ -320,7 +320,7 @@ pub(crate) const AT_ONCE: HostScript = HostScript::Idle(HostIdle::AtFirstRead);
 fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
         with_hardware(log, memories, |hardware| {
@@ -403,7 +403,7 @@ fn the_search_restarts_upward_from_the_initial_code_and_averages_the_accepted() 
     // The final code is programmed last.
     assert_eq!(last, Some(outcome.final_cap));
     assert!(outcome.lock_observed);
-    assert_eq!(run.record, PhyRecord::Clean);
+    assert_eq!(run.record, PhyRecord::CLEAN);
 }
 
 #[test]
@@ -624,7 +624,7 @@ fn table(
     let mut log = JournalLog::new(ready_as(idle(), ready));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = with_hardware(&log, memories, |hardware| {
         set_table_frequency::<RomShortDelay, _>(
             counter,
@@ -650,7 +650,7 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
     ] {
         let (result, record, micros, accesses) = table(table_frequency!(6), ready);
         if done {
-            assert_eq!((result, record), (Ok(()), PhyRecord::Clean), "{ready:?}");
+            assert_eq!((result, record), (Ok(()), PhyRecord::CLEAN), "{ready:?}");
         } else {
             assert_eq!(result, Err(PhyFault::FrequencyReady), "{ready:?}");
             assert_eq!(
@@ -684,7 +684,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
     let mut log = JournalLog::new(ready_as(idle(), FrequencyReadiness::After(0)));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = with_hardware(&log, memories, |hardware| {
         initialize_nrx_baseband(hardware);
         match mhz {
@@ -752,7 +752,7 @@ macro_rules! done_with {
         let mut log = JournalLog::new(ready_as(Synthesizer::SHORT.models(AT_ONCE), FrequencyReadiness::After(0)));
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();
-        let mut record = PhyRecord::Clean;
+        let mut record = PhyRecord::CLEAN;
         let done = with_hardware(&log, memories, |hardware| {
             done_with!(@run $delay, counter, hardware, &mut record, $($run)*)
         })
@@ -988,7 +988,7 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
         |log| {
             marked(log, |counter, hardware| {
                 // The outcome is the other tests' subject; here the order.
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 let _outcome = set_frequency::<RomShortDelay, _>(
                     counter,
                     hardware,
@@ -1100,7 +1100,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
             let memories = RadioMemories::new(log, 0);
             let log = &*log;
             let counter = Marking::new(log);
-            let mut record = PhyRecord::Clean;
+            let mut record = PhyRecord::CLEAN;
             let search = with_hardware(log, memories, |hardware| {
                 track_cap::<RomShortDelay, _>(&counter, hardware, &mut record, SITE)
             })
@@ -1119,7 +1119,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
     let Some((Ok(search), record)) = searched.take() else {
         panic!("the search ended done")
     };
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
     assert_eq!(search.initial_cap, 0x1fe);
     assert_eq!(search.selected_cap, 0x1fe);
     assert_eq!(search.accepted_samples, 0);
@@ -1142,7 +1142,7 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
         .models(AT_ONCE),
     );
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let search = {
         let log = &log;
         with_hardware(log, memories, |hardware| {
@@ -1169,7 +1169,7 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
 fn a_tracking_search_that_runs_out_is_recorded_at_its_site() {
     let mut log = JournalLog::new(Synthesizer::SHORT.models(HostScript::StuckFrom(0)));
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let search = {
         let log = &log;
         with_hardware(log, memories, |hardware| {

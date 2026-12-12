@@ -426,7 +426,7 @@ pub(super) mod bounds {
             time: log.time(),
             settles: Cell::new(0),
         };
-        let mut record = PhyRecord::Clean;
+        let mut record = PhyRecord::CLEAN;
         let result = with_hardware(&log, memories, |hardware| {
             oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
                 .expect("TSENS is idle");
@@ -874,10 +874,10 @@ pub(super) mod bounds {
             micros(dc_offset::TX_DC_BOUND),
             11 * 20 + 5 * gain + 7 * 20 + 1 + 2
         );
-        // Two components of two prechecks of two and two scans of fifty,
-        // each measurement four force tests, 10 µs and two conversions;
-        // the commit's four force tests.
-        let search = 2 * (2 * 2 + 2 * 50) * (4 * 20 + 10 + 2 * tone) + 4 * 20;
+        // Two components of at most six fits of three points, each
+        // measurement four force tests, 10 µs and two conversions; the
+        // commit's four force tests.
+        let search = 2 * (6 * 3) * (4 * 20 + 10 + 2 * tone) + 4 * 20;
         assert_eq!(micros(dc_power_detector::TX_DC_PWDET_SEARCH_BOUND), search);
         // Bluetooth's entry: 5 + 3 + 11 + 2 force tests and the tone's
         // 1 µs; three rows of two force tests and the search; nine force

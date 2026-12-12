@@ -50,7 +50,7 @@ mod environment {
             },
         );
         assert_eq!(result, (Ok(()), None));
-        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(record, PhyRecord::CLEAN);
     }
 
     /// A force test of the entry that runs out ends it there: no force
@@ -157,7 +157,7 @@ mod power_attenuation {
                 }
             },
         );
-        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(record, PhyRecord::CLEAN);
         result
     }
 
@@ -341,7 +341,7 @@ mod tx_cap {
                 search(|| sampled(Conversion::After(0), samples, IDLE), best),
                 (
                     Ok(PhyTxCapSearchOutcome { capacitance: best }),
-                    PhyRecord::Clean
+                    PhyRecord::CLEAN
                 ),
                 "{peaks:?}"
             );
@@ -397,7 +397,7 @@ mod tx_cap {
         best: [u8; 2],
     ) {
         if vendor_entry(counter, hardware, ENVIRONMENT) {
-            let mut record = PhyRecord::Clean;
+            let mut record = PhyRecord::CLEAN;
             let mut attenuation = crate::tx::calibration::INITIAL_ATTENUATION;
             for (index, code) in [1, 6, 11].into_iter().enumerate() {
                 if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
@@ -480,7 +480,7 @@ mod tx_cap {
                     capacitance: [7, 13, 7, 13, 7, 13],
                     attenuation: 0x50,
                 }),
-                PhyRecord::Clean
+                PhyRecord::CLEAN
             ),
         );
     }

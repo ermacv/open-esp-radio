@@ -99,7 +99,7 @@ struct Run {
 /// The clear over PBUS as `script` says, the Wi-Fi baseband as `baseband`.
 fn clear(script: PbusScript, baseband: WifiBaseband) -> Run {
     let mut log = JournalLog::new(devices(script, baseband));
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let (cleared, micros) = timed(&mut log, |counter, hardware| {
         pbus_clear::<RomShortDelay, _>(counter, hardware, &mut record, WaitSite::WakePbusClear)
     });
@@ -124,7 +124,7 @@ fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
                     assert_eq!(pbus.commands(), CLEAR.len(), "{idle:?}");
                     assert!(!pbus.open(), "{idle:?}");
                     assert_eq!(pbus.busy_at_last_read(), Some(false), "{idle:?}");
-                    assert_eq!(run.record, PhyRecord::Clean, "{idle:?}");
+                    assert_eq!(run.record, PhyRecord::CLEAN, "{idle:?}");
                 }
                 Err(fault) => {
                     // The first force test ran out: one command, left open,
@@ -237,7 +237,7 @@ fn the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode() {
                 || devices(PbusScript::Idle(idle), baseband),
                 |log| {
                     marked(log, |counter, _, hardware| {
-                        let mut record = PhyRecord::Clean;
+                        let mut record = PhyRecord::CLEAN;
                         pbus_clear::<RomShortDelay, _>(
                             counter,
                             hardware,
@@ -301,14 +301,14 @@ fn a_force_test_waits_at_most_its_bound_and_records_its_command() {
     let command = CLEAR[0];
     let run = |idle| {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
-        let mut record = PhyRecord::Clean;
+        let mut record = PhyRecord::CLEAN;
         let (forced, micros) = timed(&mut log, |counter, hardware| {
             force(counter, hardware, command, &mut record, WaitSite::RxGain)
         });
         (forced, record, micros)
     };
     let (forced, record, micros) = run(HostIdle::AfterEachCommand(LAST_READ));
-    assert_eq!((forced, record), (Ok(()), PhyRecord::Clean));
+    assert_eq!((forced, record), (Ok(()), PhyRecord::CLEAN));
     assert!(
         u64::from(micros) <= FORCE_TEST_BOUND.as_micros() + SAMPLE_PAST,
         "{micros} µs"
@@ -575,7 +575,7 @@ fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
     let command = CLEAR[3];
     let run = |idle| {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
-        let mut record = PhyRecord::Clean;
+        let mut record = PhyRecord::CLEAN;
         let (completion, _) = timed(&mut log, |counter, hardware| {
             super::force_for_parent(
                 counter,
@@ -591,7 +591,7 @@ fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
     // Idle: the command published and closed, the parent's completed input.
     let (completion, record, end) = run(HostIdle::AfterEachCommand(LAST_READ));
     assert_eq!(completion, Ok(command));
-    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!(record, PhyRecord::CLEAN);
     assert_eq!(end, (1, false));
     // Never idle: the command left open, recorded at the parent's site, the
     // parent's timed-out input.

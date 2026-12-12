@@ -351,7 +351,7 @@ impl<S: AnalogSpace> Published<S> {
 fn publish<S: AnalogSpace>(devices: Devices<S>, request: PhyFrequencyI2cRequest) -> Published<S> {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
         with_hardware(log, memories, |hardware| {
@@ -417,7 +417,7 @@ fn a_cold_publication_writes_the_command_memory_and_a_wake_s_does_not() {
         assert_eq!(cold_outcome.front_end_register_3, 0x10);
         for run in [&cold, &wake] {
             assert_eq!(run.analog().commands(), PUBLICATION_COMMANDS);
-            assert_eq!(run.record, PhyRecord::Clean);
+            assert_eq!(run.record, PhyRecord::CLEAN);
         }
         // The cold publication writes each descriptor's copies from the
         // three bytes; the wake's writes none.
@@ -464,7 +464,7 @@ fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bo
                 run.micros
             );
             match run.result {
-                Ok(_) => assert_eq!(run.record, PhyRecord::Clean, "{idle:?}"),
+                Ok(_) => assert_eq!(run.record, PhyRecord::CLEAN, "{idle:?}"),
                 Err(fault) => {
                     assert_eq!(fault, PhyFault::AnalogBus, "{idle:?}");
                     assert!(
@@ -520,7 +520,7 @@ fn initialize<S: AnalogSpace>(
 ) -> Initialized<S> {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
         with_hardware(log, memories, |hardware| {
@@ -557,7 +557,7 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
         assert!(point.lock_observed);
         assert_eq!(point.initial_cap, Synthesizer::SHORT.calibrated);
     }
-    assert_eq!(run.record, PhyRecord::Clean);
+    assert_eq!(run.record, PhyRecord::CLEAN);
     // The table from the low and high runs' capacitors, then the cold
     // publication's command memory.
     let table = PhyFrequencyTableRequest {
@@ -878,7 +878,7 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
             |log| {
                 marked(log, &|counter, hardware| {
                     // The outcome is the other tests' subject; here the order.
-                    let mut record = PhyRecord::Clean;
+                    let mut record = PhyRecord::CLEAN;
                     let _outcome = frequency_i2c(
                         counter,
                         hardware,
@@ -967,7 +967,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         )
         .expect("the bus is idle");
     }
-    let mut record = PhyRecord::Clean;
+    let mut record = PhyRecord::CLEAN;
     let run = |code: u16, hardware: &mut MarkedHardware<'_, '_, S>, record: &mut PhyRecord| {
         set_frequency::<RomShortDelay, _>(
             counter,
@@ -1047,7 +1047,7 @@ fn a_cold_initialization_s_order_is_the_vendor_s() {
         |log| {
             marked(log, &|counter, hardware| {
                 // The outcome is the other tests' subject; here the order.
-                let mut record = PhyRecord::Clean;
+                let mut record = PhyRecord::CLEAN;
                 let _outcome = channel_frequency_init::<RomShortDelay, _>(
                     counter,
                     hardware,
