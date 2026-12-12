@@ -32,7 +32,7 @@ type Ends = [u32; 4];
 pub(super) async fn series(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
-    timer: &impl Timer,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
 ) -> Result<heapless::Vec<service::CaseEnds, { service::CASES }>, RoundStop> {
     let AmsduParts {
         frames,

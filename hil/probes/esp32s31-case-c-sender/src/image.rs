@@ -989,7 +989,7 @@ async fn worker(
                     answer(id, service::Bursted::Refused(Refusal::LengthOutOfRange));
                     continue;
                 }
-                let (mut ended, mut acknowledged) = (0_u16, 0_u16);
+                let (mut ended, mut acknowledged, mut reclaimed) = (0_u16, 0_u16, 0_u16);
                 let mut failure = None;
                 for frame in 0..request.frames {
                     if frame != 0 && request.gap_micros != 0 {
@@ -1033,10 +1033,17 @@ async fn worker(
                             ended = ended.saturating_add(1);
                             acknowledged = acknowledged.saturating_add(u16::from(end.status == 0));
                         }
-                        Err(failed) => {
-                            failure = Some(failed);
-                            break;
-                        }
+                        Err(failed) => match transmit::frame_after(failed) {
+                            // Taken back by the queue's abort: the burst
+                            // goes on with the next frame.
+                            transmit::Frame::Reclaimed => {
+                                reclaimed = reclaimed.saturating_add(1);
+                            }
+                            transmit::Frame::Held => {
+                                failure = Some(failed);
+                                break;
+                            }
+                        },
                     }
                 }
                 match failure {
@@ -1045,6 +1052,7 @@ async fn worker(
                         service::Bursted::Sent {
                             ended,
                             acknowledged,
+                            reclaimed,
                         },
                     ),
                     Some((phase, index)) => {
