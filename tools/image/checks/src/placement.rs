@@ -8,11 +8,10 @@
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-use oer_chips_family_facts::{InterruptContract, Memory, Placement, Presence, Region, Symbols};
+use oer_chips_family_facts::{
+    HandlerRegion, InterruptContract, Memory, Placement, Presence, Region, RegionName, Symbols,
+};
 use std::{collections::BTreeMap, fs, path::Path};
-
-/// The region name of the mask ROM's code in an interrupt handler rule.
-pub const ROM: &str = "rom";
 
 /// Mandatory for every staged bootstrap, including a diagnostic build.
 pub const BOOTSTRAP_REPORT: &str = "bootstrap-placement.txt";
@@ -104,7 +103,7 @@ pub struct Contract<'a> {
     pub placement: &'a Placement,
     /// The interrupt table's layout, which handler rules need.
     pub interrupts: Option<&'a InterruptContract>,
-    /// The mask ROM's code, which [`ROM`] names.
+    /// The mask ROM's code, which [`HandlerRegion::Rom`] names.
     pub rom: &'a [Region],
 }
 
@@ -122,7 +121,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
             .copied()
             .ok_or_else(|| format!("the ELF lacks `{name}`").into())
     };
-    let region = |name: &str| -> Result<Region> {
+    let region = |name: RegionName| -> Result<Region> {
         memory.region(name).ok_or_else(|| {
             format!("the placement contract names `{name}`, a region the chip's [memory] map lacks")
                 .into()
@@ -135,7 +134,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
             .ok_or("the placement contract names a flattened image the build left none of")?;
         let start = symbol(&image.start)?;
         let end = symbol(&image.end)?;
-        let origin = u64::from(region(&image.origin)?.origin());
+        let origin = u64::from(region(image.origin)?.origin());
         let binary_bytes = fs::metadata(binary)?.len();
         if start != origin || end <= start || end - start != binary_bytes {
             violations.push(format!(
@@ -161,7 +160,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
         let bounds = oer_tools_analysis_elf::StorageBounds::range(&elf, start_name, end_name)?
             .ok_or_else(|| format!("the ELF lacks `{start_name}`..`{end_name}`"))?;
         let (start, end) = (bounds.start, bounds.end);
-        if !region(&rule.region)?.contains_range(start, end) {
+        if !region(rule.region)?.contains_range(start, end) {
             violations.push(format!(
                 "`{start_name}`..`{end_name}` ({start:#010x}..{end:#010x}) is not in {}",
                 rule.region
@@ -180,7 +179,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
         ));
     }
     for rule in &placement.symbol {
-        let within = region(&rule.region)?;
+        let within = region(rule.region)?;
         for name in rule.symbols().names() {
             let found = symbols
                 .get(name.as_str())
@@ -198,13 +197,13 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
         }
     }
     for rule in &placement.section {
-        let within = region(&rule.region)?;
+        let within = region(rule.region)?;
         violations.extend(section_violations(
             elf.sections()
                 .filter(|section| section.allocated)
                 .map(|section| (section.name, section.address, section.size)),
             &rule.prefix,
-            (within, &rule.region),
+            (within, rule.region),
         ));
     }
     if !placement.interrupt_handlers.is_empty() {
@@ -212,16 +211,18 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
             "the placement contract names interrupt handler regions, the chip names no [interrupts] table",
         )?;
         let mut regions = Vec::new();
-        for name in &placement.interrupt_handlers {
-            if name == ROM {
-                if contract.rom.is_empty() {
-                    return Err(
-                        "the placement contract names the ROM, the chip names no [rom] ELF".into(),
-                    );
+        for place in &placement.interrupt_handlers {
+            match *place {
+                HandlerRegion::Rom => {
+                    if contract.rom.is_empty() {
+                        return Err(
+                            "the placement contract names the ROM, the chip names no [rom] ELF"
+                                .into(),
+                        );
+                    }
+                    regions.extend_from_slice(contract.rom);
                 }
-                regions.extend_from_slice(contract.rom);
-            } else {
-                regions.push(region(name)?);
+                HandlerRegion::Mapped(name) => regions.push(region(name)?),
             }
         }
         let mut handlers = interrupt_handlers(
@@ -243,7 +244,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
         ));
         report.push_str(&format!(
             "interrupt-handlers={}\n",
-            placement.interrupt_handlers.join(",")
+            joined(&placement.interrupt_handlers, ",")
         ));
     }
     if !violations.is_empty() {
@@ -259,12 +260,21 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
     Ok(report)
 }
 
+/// The `places`' names, `separator` between them.
+fn joined(places: &[HandlerRegion], separator: &str) -> String {
+    places
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
 /// The allocated `sections` (name, address, bytes) whose name starts with
 /// `prefix` and that do not lie wholly in `region`.
 fn section_violations<'a>(
     sections: impl Iterator<Item = (&'a str, u64, u64)>,
     prefix: &str,
-    (region, name): (Region, &str),
+    (region, name): (Region, RegionName),
 ) -> Vec<String> {
     sections
         .filter(|(section, address, size)| {
@@ -283,7 +293,7 @@ fn section_violations<'a>(
 fn handler_violations(
     handlers: &[(String, u64)],
     regions: &[Region],
-    names: &[String],
+    names: &[HandlerRegion],
 ) -> Vec<String> {
     handlers
         .iter()
@@ -295,7 +305,7 @@ fn handler_violations(
         .map(|(entry, handler)| {
             format!(
                 "{entry}'s handler {handler:#010x} is not in {}",
-                names.join(" or ")
+                joined(names, " or ")
             )
         })
         .collect()

@@ -268,6 +268,8 @@ pub struct Vectors {
     pub boot_hart: u32,
     /// The words of one hart's table, which is aligned to its size.
     pub slots: u32,
+    /// The region the generated linker script places the task stacks in.
+    pub task_stacks: crate::TaskStacks,
 }
 
 impl Vectors {
@@ -291,6 +293,11 @@ impl Vectors {
             )
             .into());
         }
+        let task_stacks = facts
+            .memory
+            .as_ref()
+            .ok_or_else(|| format!("{}: the task stacks need `[memory] task-stacks`", facts.id))?
+            .task_stacks;
         Ok(Self {
             lines: interrupts.lines,
             first_source_line: interrupts.first_source_line,
@@ -301,6 +308,7 @@ impl Vectors {
             harts,
             boot_hart: interrupts.boot_hart,
             slots: interrupts.vector_table_hart_slots,
+            task_stacks,
         })
     }
 
@@ -778,6 +786,46 @@ mod tests {
             (again.assembly(), again.linker_defaults(), again.rust().ok()),
             (s31.assembly(), s31.linker_defaults(), s31.rust().ok())
         );
+    }
+
+    #[test]
+    fn the_task_stacks_lie_in_the_region_the_fact_names() {
+        let mut vectors = Vectors::of(&tracked("esp32s31")).unwrap();
+        for (task_stacks, placed, bss_after, region) in [
+            (
+                crate::TaskStacks::Psram,
+                ".psram.task_stacks ALIGN(__runtime_psram_noinit_end, 64) (NOLOAD)",
+                "__runtime_bss_after = __runtime_task_stacks_end;",
+                "} > PSRAM_RUNTIME\n} INSERT BEFORE .bss;",
+            ),
+            (
+                crate::TaskStacks::Sram,
+                ".sram.task_stacks ALIGN(ADDR(.dma.bss) + SIZEOF(.dma.bss), 64) (NOLOAD)",
+                "__runtime_bss_after = __runtime_psram_noinit_end;",
+                "} > INTERNAL_LOW\n} INSERT AFTER .dma.bss;",
+            ),
+        ] {
+            vectors.task_stacks = task_stacks;
+            let linker = vectors.stack_linker();
+            for expected in [placed, bss_after, region] {
+                assert!(linker.contains(expected), "{task_stacks:?}: {expected}");
+            }
+            let memory = if task_stacks == crate::TaskStacks::Sram {
+                "INTERNAL_LOW"
+            } else {
+                "PSRAM_RUNTIME"
+            };
+            for hart in 0..vectors.harts {
+                // The trap entry's comparison, whatever the regions.
+                assert!(linker.contains(&format!(
+                    "ASSERT(__runtime_cpu{hart}_irq_stack_top < __runtime_cpu{hart}_task_stack_bottom,"
+                )));
+                assert!(linker.contains(&format!(
+                    "ASSERT(__runtime_cpu{hart}_task_stack_bottom >= ORIGIN({memory}) && __runtime_cpu{hart}_task_stack_top <= ORIGIN({memory}) + LENGTH({memory}),"
+                )));
+            }
+            assert!(!linker.contains("ORIGIN(INTERNAL_LOW) + LENGTH(INTERNAL_LOW) <="));
+        }
     }
 
     #[test]

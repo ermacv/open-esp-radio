@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use oer_chips_family_facts::RegionName;
 use serde::Deserialize;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -921,11 +922,14 @@ impl StackPolicy {
             .memory
             .as_ref()
             .ok_or("task stacks require a memory map")?;
-        if bytes == 0
-            || !bytes.is_multiple_of(16)
-            || bytes >= memory.psram.ok_or("task stacks require PSRAM")?.length()
-        {
-            return Err("task stack allocation does not fit aligned PSRAM storage".into());
+        let region = memory.task_stacks.region();
+        let within = memory
+            .region(region)
+            .ok_or_else(|| format!("the task stacks' region `{region}` is not mapped"))?;
+        if bytes == 0 || !bytes.is_multiple_of(16) || bytes >= within.length() {
+            return Err(
+                format!("task stack allocation does not fit aligned `{region}` storage").into(),
+            );
         }
         let names = [
             format!("__runtime_cpu{hart}_task_stack_bottom"),
@@ -940,8 +944,11 @@ impl StackPolicy {
             .iter_mut()
             .find(|rule| rule.range == names)
             .ok_or("missing per-hart task placement rule")?;
-        if rule.region != "psram" || rule.bytes.is_none() {
-            return Err("task stack requires exact PSRAM placement".into());
+        if rule.region != region || rule.bytes.is_none() {
+            return Err(format!(
+                "a task stack's placement is `[memory] task-stacks`'s `{region}`, of an exact size"
+            )
+            .into());
         }
         rule.bytes = Some(u64::from(bytes));
         Ok(())
@@ -1019,7 +1026,7 @@ impl StackPolicy {
                 .iter()
                 .find(|rule| rule.range == names)
                 .ok_or("missing per-hart IRQ placement rule")?;
-            if rule.region != "sram" || rule.bytes.is_some() {
+            if rule.region != RegionName::Sram || rule.bytes.is_some() {
                 return Err(
                     "an interrupt stack's placement is SRAM with its size chosen at link time"
                         .into(),

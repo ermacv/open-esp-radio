@@ -3,7 +3,7 @@
 //! the straight-line assembly its generated entry runs.
 
 use super::{Facts, Result, String, Vec, format};
-use crate::{PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess};
+use crate::{PmaAccess, PmaCsrs, PmaPlace, PmaRange, PmaRegion, RegionAccess, RegionName};
 
 /// One programmed entry: its byte end (the address CSR holds it shifted) and
 /// configuration. The entry covers the previous entry's end, or zero, up to
@@ -165,20 +165,24 @@ impl Pma {
 fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAccess, bool)> {
     match range {
         PmaRange::Region(PmaRegion { name, region }) => {
-            let (bounds, attributes) = if region == "internal-sram" {
-                (memory.internal_sram, memory.attributes.get("sram").copied())
-            } else {
-                let mapped = memory
-                    .regions()
-                    .into_iter()
-                    .find(|mapped| mapped.name == region)
-                    .ok_or_else(|| {
-                        format!("PMA range `{name}` names no mapped region `{region}`")
-                    })?;
-                (mapped.region, Some(mapped.attributes))
+            let (bounds, attributes) = match *region {
+                PmaPlace::InternalSram => (
+                    memory.internal_sram,
+                    memory.attributes.get(&RegionName::Sram).copied(),
+                ),
+                PmaPlace::Mapped(region) => {
+                    let mapped = memory
+                        .regions()
+                        .into_iter()
+                        .find(|mapped| mapped.name == region)
+                        .ok_or_else(|| {
+                            format!("PMA range `{name}` names no mapped region `{region}`")
+                        })?;
+                    (mapped.region, Some(mapped.attributes))
+                }
             };
             let attributes = attributes
-                .ok_or_else(|| format!("PMA range `{name}`: `{region}` has no attributes"))?;
+                .ok_or_else(|| format!("PMA range `{name}`: its region has no attributes"))?;
             let access = match attributes.access {
                 RegionAccess::Rwx => PmaAccess::Rwx,
                 RegionAccess::Rx => PmaAccess::Rx,
@@ -295,15 +299,6 @@ mod tests {
         assert!(edit(&|ranges| ranges.insert(1, bounds(0, 0x100))).is_err());
         assert!(
             edit(&|ranges| {
-                ranges.push(PmaRange::Region(PmaRegion {
-                    name: "added".into(),
-                    region: "nowhere".into(),
-                }));
-            })
-            .is_err()
-        );
-        assert!(
-            edit(&|ranges| {
                 for step in 1..12 {
                     let start = 0x6000_0000 + step * 0x100_0000;
                     ranges.push(bounds(start, start + 0x10));
@@ -324,12 +319,21 @@ mod tests {
             range("name = 'a'\nregion = 'sram'\n"),
             Ok(PmaRange::Region(PmaRegion {
                 name: "a".into(),
-                region: "sram".into(),
+                region: PmaPlace::Mapped(RegionName::Sram),
             }))
         );
         assert_eq!(
             range(&format!("{bounds}cached = false\n")).map(|range| range.name().into()),
             Ok(alloc::string::String::from("a"))
+        );
+        // A region the memory map does not name is refused where it is read.
+        assert!(range("name = 'a'\nregion = 'nowhere'\n").is_err());
+        assert_eq!(
+            range("name = 'a'\nregion = 'internal-sram'\n"),
+            Ok(PmaRange::Region(PmaRegion {
+                name: "a".into(),
+                region: PmaPlace::InternalSram,
+            }))
         );
         for text in [
             "name = 'a'\n".into(),

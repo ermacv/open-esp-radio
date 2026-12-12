@@ -71,7 +71,7 @@ const ROM: Region = match Region::new(0x2f80_0000, 0x1000) {
 
 #[test]
 fn an_interrupt_handler_in_sram_or_rom_holds_and_one_in_psram_is_named() {
-    let names = ["sram".to_owned(), "rom".to_owned()];
+    let names = [HandlerRegion::Mapped(RegionName::Sram), HandlerRegion::Rom];
     let handlers = [
         ("interrupt table entry 0".to_owned(), 0x2f00_0010),
         ("interrupt table entry 3".to_owned(), 0x2f80_0100),
@@ -101,7 +101,7 @@ fn a_critical_section_outside_sram_is_named_and_an_empty_one_is_not() {
         (".text", 0x5000_0200, 0x100),
     ];
     assert_eq!(
-        section_violations(sections.into_iter(), ".critical", (SRAM, "sram")),
+        section_violations(sections.into_iter(), ".critical", (SRAM, RegionName::Sram)),
         ["section `.critical.data` (0x50000000+0x10) is not in sram"]
     );
 }

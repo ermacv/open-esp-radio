@@ -833,8 +833,7 @@ impl Gates {
                 (Some(memory), Some(placement)) => ran((|| -> Result<()> {
                     let rom = if placement
                         .interrupt_handlers
-                        .iter()
-                        .any(|region| region == crate::placement::ROM)
+                        .contains(&oer_chips_family_facts::HandlerRegion::Rom)
                     {
                         rom_code(parent, input.fs, input.root, profile)?
                     } else {

@@ -94,7 +94,8 @@ included in either section.
 An image that declares `task-stack = "proven"` also gets each used hart's task stack
 sized by the same second link: `align16(bound + minimum_free_bytes)` of the
 policy's `core.N.task_stack`, passed as `TASK_STACK_HART<N>_BYTES`. Each bottom
-is aligned to 64 bytes within `.psram.task_stacks` and carries the runtime's
+is aligned to 64 bytes within the task stacks' section (`.psram.task_stacks` or
+`.sram.task_stacks`, by the chip's `[memory] task-stacks`) and carries the runtime's
 stack watchpoint, so the size has no other constraint; the 16 bytes keep the
 stack pointer aligned. The first-pass bound must be complete and rest only on
 admitted assumptions. After the second link the bound must equal the first

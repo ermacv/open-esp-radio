@@ -434,15 +434,6 @@ mod tests {
                 chip.directory(root, "registers"),
                 root.join("chips").join(&facts.id).join("registers")
             );
-            if let Some(memory) = &facts.memory {
-                assert!(memory.task_stack_region().is_some(), "{}", facts.id);
-            }
-            if let Some(placement) = &facts.placement {
-                let memory = facts.memory.as_ref().unwrap();
-                for rule in &placement.range {
-                    assert!(memory.region(&rule.region).is_some(), "{}", facts.id);
-                }
-            }
         }
     }
 
