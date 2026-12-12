@@ -6,7 +6,9 @@
 
 use std::{cell::Cell, thread};
 
-use oer_protocols_hil_protocol::base::{GetHello, Hello, RejectReason, Rejected};
+use oer_protocols_hil_protocol::base::{
+    GetHello, GetLinkHealth, Hello, LinkHealth, RejectReason, Rejected,
+};
 use oer_tools_hil_link::{Link, test_support::Device};
 use oer_tools_lab_model::rom::{RecoveryStep, Rung};
 
@@ -14,6 +16,18 @@ use crate::finish::Board;
 
 pub(crate) const IMAGE: u32 = 0x5eed_0002;
 pub(crate) const ROM_LINE: &str = "rst:0x17 (CHIP_USB_UART_RESET),boot:0x5f (SPI_FAST_FLASH_BOOT)";
+
+/// The link counters a fake device answers `base::GetLinkHealth` with.
+pub(crate) const LINK_HEALTH: LinkHealth = LinkHealth {
+    rx_frames: 4,
+    rx_cobs_errors: 0,
+    rx_checksum_errors: 0,
+    rx_decode_errors: 0,
+    rx_overflows: 0,
+    tx_frames: 9,
+    tx_dropped: 2,
+    notes_dropped: 17,
+};
 
 pub(crate) fn hello() -> Hello {
     Hello {
@@ -52,6 +66,10 @@ pub(crate) fn answer(mut device: Device, behavior: Behavior) {
     while let Some(request) = device.request() {
         if matches!(behavior, Behavior::Answers) && request.decode::<GetHello>().is_some() {
             device.send(request.request_id, hello());
+        } else if matches!(behavior, Behavior::Answers)
+            && request.decode::<GetLinkHealth>().is_some()
+        {
+            device.send(request.request_id, LINK_HEALTH);
         } else {
             device.unanswered();
         }
@@ -87,7 +105,13 @@ pub(crate) struct FakeBoard {
     pub serve: fn(Device),
     /// The Hello of the image the board runs.
     pub hello: fn() -> Hello,
+    /// The examinations the board was asked for, without a reset.
+    pub examined: Cell<usize>,
 }
+
+/// What the fake board's examination answers: one hart halted at
+/// [`EXAMINED_PC`], one not examined.
+pub(crate) const EXAMINED_PC: u64 = 0x4200_0044;
 
 impl FakeBoard {
     pub(crate) fn new(steps: Vec<Step>) -> Self {
@@ -101,6 +125,7 @@ impl FakeBoard {
             hellos_lost: Cell::new(0),
             closing_links: Cell::new(0),
             absent: Cell::new(0),
+            examined: Cell::new(0),
         }
     }
 }
@@ -122,6 +147,17 @@ impl Rung for FakeRung<'_> {
 }
 
 impl Board for FakeBoard {
+    fn examine(&self) -> Result<serde_json::Value, String> {
+        self.examined.set(self.examined.get() + 1);
+        Ok(serde_json::json!({
+            "harts": [
+                {"target": "chip.cpu0", "registers": {"pc": EXAMINED_PC, "mcause": 7, "mepc": EXAMINED_PC, "mtval": 0}},
+                {"target": "chip.cpu1", "unexamined": "Target not examined yet"},
+            ],
+            "reset_cause": 3,
+        }))
+    }
+
     fn reset(&self) -> Result<(), String> {
         let step = self.steps.first().ok_or("no rung")?;
         FakeRung(self, step)

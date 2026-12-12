@@ -68,7 +68,16 @@ messages missing from its sequence or unawaited, once however many links
 counted it, and one for the frames their decoders began and discarded
 (bytes between frames are not counted), none for clean links and none
 deciding a verdict. A link a reset, a restart or a reopened console lets go
-hands its lines and its counters on to these. Then it prints the cleanup
+hands its lines and its counters on to these. A boot after a reset or a restart
+that says no Hello on any of the link's asks is looked at before anything
+resets the board: its console is opened anew and the image asked; a board
+that answers is alive, and its link's counters (`base::GetLinkHealth`:
+frames written and dropped, notes dropped) are kept; one that does not is
+examined by its JTAG (`Operation::Examine`): each hart's `pc`, `mcause`,
+`mepc` and `mtval` or why it was not read, the reset cause, and `pc` and
+`mepc` named by the function of the run's runtime or bootstrap ELF that
+holds them. The record is printed and kept in the results file beside the
+case, as the measurement `<role>/no-hello`; the case stays incomplete. Then it prints the cleanup
 and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The one file it

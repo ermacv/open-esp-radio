@@ -69,6 +69,7 @@ use oer_tools_hil_link::{Boot, CallError, Link, Posted};
 
 mod build;
 mod dut;
+mod examine;
 #[cfg(test)]
 mod fakes;
 mod finish;
@@ -586,6 +587,7 @@ fn scenario_main(
                             device.built().clone(),
                             dut::RECONNECT,
                         )
+                        .with_images(device.images())
                     })
                     .collect::<Vec<_>>();
                 let run = run::cases(

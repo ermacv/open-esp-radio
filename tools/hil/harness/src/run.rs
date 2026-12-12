@@ -299,6 +299,19 @@ fn run_cases(
             }
             verdict
         };
+        for (dut, role) in duts.iter_mut().zip(roles) {
+            // What a device was found in after a boot that said no Hello:
+            // beside the case's failure in the run's result.
+            for value in dut.take_records() {
+                let name = format!("{}/no-hello", role.name);
+                let _ = writeln!(out, "  measure {name}: {value}");
+                measurements.push(Measurement {
+                    case: case.name,
+                    name,
+                    value,
+                });
+            }
+        }
         for (index, (dut, role)) in duts.iter_mut().zip(roles).enumerate() {
             print_notes(dut, roles, role, notes);
             let Some(link) = dut.link() else {

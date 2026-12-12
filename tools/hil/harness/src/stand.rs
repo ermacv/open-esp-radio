@@ -61,6 +61,9 @@ pub(crate) struct SessionDevice {
     board: StandBoard,
     /// The board's stand-file id.
     board_id: String,
+    /// The functions of the images written, which name an examination's
+    /// addresses.
+    images: Vec<crate::examine::Image>,
 }
 
 impl SessionDevice {
@@ -88,6 +91,34 @@ impl SessionDevice {
     pub(crate) fn image_crc32(&self) -> u32 {
         self.image_crc32
     }
+
+    /// The functions of the images written to the board.
+    pub(crate) fn images(&self) -> &[crate::examine::Image] {
+        &self.images
+    }
+}
+
+/// The functions of `bundle`'s runtime and bootstrap ELF files: an
+/// examination names its addresses by them. A file that cannot be read
+/// leaves its image out, said on standard error; it decides nothing.
+fn images(bundle: &ImageBundle) -> Vec<crate::examine::Image> {
+    let mut files = vec![("runtime", bundle.runtime_elf())];
+    files.extend(bundle.bootstrap_elf().map(|path| ("bootstrap", path)));
+    files
+        .into_iter()
+        .filter_map(|(label, path)| {
+            match std::fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| crate::examine::Image::of_elf(label, &bytes))
+            {
+                Ok(image) => Some(image),
+                Err(error) => {
+                    eprintln!("hil: {} names no function: {error}", path.display());
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 pub(crate) struct Session {
@@ -197,6 +228,7 @@ impl Session {
                 built,
                 board: stand_board,
                 board_id: board.id.clone(),
+                images: images(&bundle),
             });
         }
         Ok(Self {
@@ -315,6 +347,12 @@ impl StandBoard {
 }
 
 impl finish::Board for StandBoard {
+    fn examine(&self) -> std::result::Result<serde_json::Value, String> {
+        self.run(Operation::Examine {
+            board: self.board.clone(),
+        })
+    }
+
     fn reset(&self) -> std::result::Result<(), String> {
         self.run(Operation::Reset {
             board: self.board.clone(),
