@@ -334,6 +334,9 @@ where
         if H as usize >= oer_chips_family_platform_port::HARTS {
             panic!("the hart lies inside the chip geometry");
         }
+        if crate::vectors::USED_HARTS & (1_u32 << H) == 0 {
+            panic!("the image declares the hart it launches");
+        }
     }
     let stacks = crate::layout::stack_symbols();
     let Some(stack) = stacks.get(usize::from(H)) else {

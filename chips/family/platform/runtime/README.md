@@ -3,8 +3,13 @@
 `oer-chips-family-platform-runtime` owns stage-two entry, SRAM initialization,
 traps, vector tables, hart-local critical sections, interrupt stacks and
 retained panic/fatal reporting. Chip access uses the platform port selected
-by the image's `entry!` parameter. Build-time chip facts generate each hart's
-vectors, stack symbols and default handlers.
+by the image's `entry!` parameter. Build-time chip facts generate the
+vectors, stack symbols and default handlers. The line entries, the vector
+tables' words and the secondary entries are generated only for the harts the
+image runs: the image pipeline passes its used-hart word as
+`OPEN_RADIO_USED_HARTS` (absent, every hart of the chip), `_runtime_mtvt`
+holds a table for each hart up to the highest of them, and `launch` of a hart
+the image does not declare does not compile.
 
 `_runtime_start` initializes application data and SRAM interrupt/DMA sections,
 selects the boot hart's PSRAM task stack and calls the image's `runtime_main`.

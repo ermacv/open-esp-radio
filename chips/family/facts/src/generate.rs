@@ -259,6 +259,11 @@ pub struct Vectors {
     pub slots: u32,
     /// The region the generated linker script places the task stacks in.
     pub task_stacks: crate::TaskStacks,
+    /// The harts the image runs, one bit a hart: what is generated for a
+    /// hart (its line entries, its table's words, its secondary entry) is
+    /// generated for these alone. [`Vectors::of`] takes every hart of the
+    /// chip; an image's build narrows it with [`Vectors::used_by`].
+    pub used: u32,
 }
 
 impl Vectors {
@@ -298,6 +303,9 @@ impl Vectors {
             boot_hart: interrupts.boot_hart,
             slots: interrupts.vector_table_hart_slots,
             task_stacks,
+            used: 1_u32
+                .checked_shl(harts)
+                .map_or(u32::MAX, |bit| bit.wrapping_sub(1)),
         })
     }
 
@@ -312,8 +320,57 @@ impl Vectors {
         format!("__oer_interrupt_h{hart}_l{line}")
     }
 
+    /// These vectors for an image that runs the harts of `used` (one bit a
+    /// hart, as the stage-two header's used-hart word).
+    ///
+    /// # Errors
+    ///
+    /// `used` names a hart outside the chip or leaves out the boot hart.
+    pub fn used_by(mut self, used: u32) -> Result<Self> {
+        let chip = 1_u32
+            .checked_shl(self.harts)
+            .map_or(u32::MAX, |bit| bit.wrapping_sub(1));
+        if used & !chip != 0 {
+            return Err(format!(
+                "the used harts {used:#x} name a hart outside the chip's {}",
+                self.harts
+            )
+            .into());
+        }
+        if used & 1_u32.checked_shl(self.boot_hart).unwrap_or(0) == 0 {
+            return Err(format!(
+                "the used harts {used:#x} leave out boot hart {}",
+                self.boot_hart
+            )
+            .into());
+        }
+        self.used = used;
+        Ok(self)
+    }
+
+    /// Whether the image runs `hart`.
+    pub fn runs(&self, hart: u32) -> bool {
+        1_u32
+            .checked_shl(hart)
+            .is_some_and(|bit| self.used & bit != 0)
+    }
+
+    /// The harts the image runs, in order.
+    pub fn used_harts(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..self.harts).filter(move |&hart| self.runs(hart))
+    }
+
+    /// The harts whose table `_runtime_mtvt` holds: every hart up to the
+    /// highest the image runs, since each hart's table lies at its index.
+    fn tabled(&self) -> u32 {
+        self.used_harts()
+            .last()
+            .map_or(0, |hart| hart.saturating_add(1))
+    }
+
     fn entries(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
-        (0..self.harts).flat_map(move |hart| (1..self.lines).map(move |line| (hart, line)))
+        self.used_harts()
+            .flat_map(move |hart| (1..self.lines).map(move |line| (hart, line)))
     }
 
     /// Assembly entry instantiations and boot-stack operands. Vector data
@@ -342,7 +399,8 @@ impl Vectors {
 
     /// Every hart but the boot hart, in order.
     pub fn secondaries(&self) -> impl Iterator<Item = u32> + '_ {
-        (0..self.harts).filter(move |hart| *hart != self.boot_hart)
+        self.used_harts()
+            .filter(move |hart| *hart != self.boot_hart)
     }
 
     /// The entry symbol a secondary hart's ROM boot word names.
@@ -445,13 +503,14 @@ impl Vectors {
              // _runtime_start copies it from __runtime_isr_load_start into SRAM\n\
              // before installing its vector CSRs or admitting runtime dispatch.\n\
              #[unsafe(link_section = \".trap.mtvt\")]\n\
-             static MTVT: [VectorTable; HARTS] = [\n",
+             static MTVT: [VectorTable; {tabled}] = [\n",
             alignment = alignment,
+            tabled = self.tabled(),
         );
-        for hart in 0..self.harts {
+        for hart in 0..self.tabled() {
             text.push_str("VectorTable([None,\n");
             for line in 1..self.slots {
-                if line < self.lines {
+                if line < self.lines && self.runs(hart) {
                     add_line!(text, "Some(&crate::layout::{}),", Self::entry(hart, line));
                 } else {
                     text.push_str("None,\n");
@@ -513,7 +572,10 @@ impl Vectors {
              }};\n\n\
              /// The words of one hart's vector table in `_runtime_mtvt`, the table's\n\
              /// alignment in words; lines 0 to {last} have their word.\n\
-             pub const VECTOR_TABLE_WORDS: usize = {slots};\n",
+             pub const VECTOR_TABLE_WORDS: usize = {slots};\n\n\
+             /// The harts the image runs, one bit a hart: only these have their\n\
+             /// line entries, their table and, for a secondary, its entry.\n\
+             pub const USED_HARTS: u32 = {used:#x};\n",
             tie_break = match self.tie_break {
                 crate::TieBreak::HighestLine => "HighestLine",
             },
@@ -530,6 +592,7 @@ impl Vectors {
                 .checked_sub(1)
                 .ok_or("vector hart count is zero")?,
             slots = self.slots,
+            used = self.used,
         );
         Ok(rust)
     }
@@ -816,6 +879,76 @@ mod tests {
     }
 
     #[test]
+    fn nothing_of_a_hart_the_image_does_not_run_is_generated() {
+        let chip = Vectors::of(&tracked("esp32s31")).unwrap();
+        assert_eq!(chip.used, 0b11);
+        let one = chip.clone().used_by(0b01).unwrap();
+        let entries = |vectors: &Vectors| -> Vec<String> {
+            vectors
+                .assembly()
+                .lines()
+                .filter(|line| line.contains("IRQ_ENTRY "))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(entries(&one).len(), 47);
+        assert!(
+            entries(&one)
+                .iter()
+                .all(|line| line.starts_with("    IRQ_ENTRY 0,"))
+        );
+        assert_eq!(entries(&chip).len(), 94);
+        for text in [one.vector_markers(), one.linker_defaults()] {
+            assert!(!text.contains("_h1_"), "{text}");
+            assert!(text.contains("_h0_l47"), "{text}");
+        }
+        let tables = one.vector_tables().unwrap();
+        assert!(tables.contains("static MTVT: [VectorTable; 1]"));
+        assert_eq!(tables.matches("VectorTable([None,").count(), 1);
+        let pma = Pma::of(&tracked("esp32s31")).unwrap();
+        assert!(!one.secondary_assembly(&pma).contains("SECONDARY_ENTRY"));
+        assert!(!one.secondary_rust().contains("_runtime_start_h1"));
+        assert!(
+            one.rust()
+                .unwrap()
+                .contains("pub const USED_HARTS: u32 = 0x1;")
+        );
+        assert!(
+            chip.rust()
+                .unwrap()
+                .contains("pub const USED_HARTS: u32 = 0x3;")
+        );
+        // The stacks' markers stay the chip's geometry: an unused hart's are
+        // empty ranges (the layout's script, made from the chip's vectors).
+        assert_eq!(one.stack_symbols(), chip.stack_symbols());
+        // Both harts: what the chip's vectors are.
+        let both = chip.clone().used_by(0b11).unwrap();
+        assert_eq!(both.vector_tables().unwrap(), chip.vector_tables().unwrap());
+        assert_eq!(both.assembly(), chip.assembly());
+        assert!(
+            chip.vector_tables()
+                .unwrap()
+                .contains("static MTVT: [VectorTable; 2]")
+        );
+        // A hart below the highest the image runs keeps its table's place,
+        // with no word: hart 1 of three, with harts 0 and 2 run.
+        let mut three = chip.clone();
+        three.harts = 3;
+        let gap = three.used_by(0b101).unwrap();
+        let tables = gap.vector_tables().unwrap();
+        let rows: Vec<&str> = tables.split("VectorTable([None,").skip(1).collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].contains("_runtime_irq_h0_l1)"));
+        assert!(!rows[1].contains("Some("), "{}", rows[1]);
+        assert!(rows[2].contains("_runtime_irq_h2_l1)"));
+        assert!(gap.secondary_rust().contains("_runtime_start_h2"));
+        assert!(!gap.secondary_rust().contains("_runtime_start_h1"));
+        // A hart outside the chip, or no boot hart, is refused.
+        assert!(chip.clone().used_by(0b111).is_err());
+        assert!(chip.clone().used_by(0b10).is_err());
+    }
+
+    #[test]
     fn every_line_of_synthetic_geometries_has_a_handler_and_coverage_review() {
         let mut vectors = Vectors::of(&tracked("esp32s31")).unwrap();
         vectors.lines = 4;
@@ -823,6 +956,7 @@ mod tests {
         for harts in [1, 3, 7] {
             vectors.harts = harts;
             vectors.boot_hart = harts - 1;
+            vectors.used = (1 << harts) - 1;
             let defaults = vectors.linker_defaults();
             let coverage = vectors.stack_coverage().unwrap();
             let symbols = vectors.stack_symbols();

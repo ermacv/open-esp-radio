@@ -773,6 +773,10 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
                 "placed".to_owned()
             ),
             (
+                oer_tools_chip_profile::policy::USED_HARTS_ENV.to_owned(),
+                "1".to_owned()
+            ),
+            (
                 format!("OPEN_RADIO_TASK_STACK_HART{}_BYTES", 0),
                 "1024".to_owned()
             ),

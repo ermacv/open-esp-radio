@@ -19,6 +19,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// The variable that carries the image's used harts, one bit a hart.
+const USED_HARTS: &str = "OPEN_RADIO_USED_HARTS";
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP");
@@ -37,20 +40,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|id| format!("the port's chip id {id:?} is not UTF-8"))?;
     let id = id.as_str();
     let (facts, files) = oer_chips_family_facts::generate::tracked(id)?;
+    // The harts the image runs (the stage-two header's used-hart word, which
+    // the image pipeline sets from the image's `harts`); absent, as in a
+    // build outside the pipeline, every hart of the chip.
+    println!("cargo:rerun-if-env-changed={USED_HARTS}");
     let vectors = oer_chips_family_facts::generate::Vectors::of(&facts)?;
+    let vectors = match std::env::var(USED_HARTS) {
+        Err(std::env::VarError::NotPresent) => vectors,
+        Ok(mask) => vectors.used_by(
+            mask.parse()
+                .map_err(|_| format!("{USED_HARTS} is a mask of harts, not {mask:?}"))?,
+        )?,
+        Err(std::env::VarError::NotUnicode(value)) => {
+            return Err(format!("{USED_HARTS} {value:?} is not UTF-8").into());
+        }
+    };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     for file in files {
         println!("cargo:rerun-if-changed={}", root.join(file).display());
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("cargo sets OUT_DIR")?);
-    // A chip with secondary harts has their generated entries: the PMA
-    // program and one `SECONDARY_ENTRY` per hart, and their Rust roots.
-    let (secondary_assembly, secondary_rust) = if vectors.secondaries().next().is_some() {
+    // An image that runs secondary harts has their generated entries: the
+    // PMA program and one `SECONDARY_ENTRY` per hart. The Rust of the
+    // entries is generated always: without a secondary its one arm is `None`.
+    let secondary_assembly = if vectors.secondaries().next().is_some() {
         let pma = oer_chips_family_facts::generate::Pma::of(&facts)?;
-        (vectors.secondary_assembly(&pma), vectors.secondary_rust())
+        vectors.secondary_assembly(&pma)
     } else {
-        (String::new(), String::new())
+        String::new()
     };
+    let secondary_rust = vectors.secondary_rust();
     for (name, text) in [
         ("secondary.s", secondary_assembly),
         ("secondary.rs", secondary_rust),
