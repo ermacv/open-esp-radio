@@ -714,14 +714,64 @@ fn scan_journal(cx: &mut Cx<'_>) -> Result<Vec<u32>, Failure> {
     }
 }
 
+/// TRIAL (tasks/657): another source on air when `OER_TRIAL_LOUD` is
+/// set: the sender on a fresh boot, brought up, told a made-up receiver
+/// (its frames are broadcast Probe Requests, which need none). Its
+/// address, or none in quiet.
+fn loud_sender(cx: &mut Cx<'_>) -> Result<Option<[u8; 6]>, Failure> {
+    if std::env::var_os("OER_TRIAL_LOUD").is_none() {
+        return Ok(None);
+    }
+    first_frame::fresh_sender(cx, Some([0x02, 0x00, 0x00, 0x00, 0x06, 0x57])).map(Some)
+}
+
+/// TRIAL (tasks/657): frames of one life's burst: 1 500-octet broadcast
+/// Probe Requests at 6 Mbit/s back to back, about 2 ms each, so a burst
+/// of 4 000 covers a life (about 5 s).
+const LOUD_FRAMES: u16 = 4_000;
+
+fn loud_post(
+    cx: &mut Cx<'_>,
+    loud: Option<[u8; 6]>,
+) -> Result<Option<oer_tools_hil_link::Posted<service::Burst>>, Failure> {
+    if loud.is_none() {
+        return Ok(None);
+    }
+    cx.device(SENDER)?
+        .post(service::Burst {
+            to: service::To::ProbeRequest { length: 1_500 },
+            frames: LOUD_FRAMES,
+            gap_micros: 0,
+            rate: service::Rate::Ofdm6M,
+        })
+        .map(Some)
+}
+
+fn loud_wait(
+    cx: &mut Cx<'_>,
+    posted: Option<oer_tools_hil_link::Posted<service::Burst>>,
+    bursts: &mut Vec<service::Bursted>,
+) -> Result<(), Failure> {
+    if let Some(posted) = posted {
+        bursts.push(
+            cx.device(SENDER)?
+                .wait(posted, ring_full::burst_bound(LOUD_FRAMES))?,
+        );
+    }
+    Ok(())
+}
+
 /// TRIAL (tasks/648): fifteen lives, each a bring-up with one forced pass
 /// and the take-down: ten recording the scans' points (read after the
 /// pass), five not, for the recording's cost.
 fn scan_points(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut passes = Vec::new();
     let mut journals = Vec::new();
+    let loud = loud_sender(cx)?;
+    let mut bursts = Vec::new();
     // TRIAL (tasks/653): ten lives, every one recording.
     for life in 0..10 {
+        let posted = loud_post(cx, loud)?;
         let journal = if life < 10 {
             service::Journal::On
         } else {
@@ -749,7 +799,9 @@ fn scan_points(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
             BRING_UP,
         )?;
+        loud_wait(cx, posted, &mut bursts)?;
     }
+    keep(cx, SENDER, "loud-bursts", &bursts);
     keep(cx, RECEIVER, "scan-passes", &passes);
     keep(cx, RECEIVER, "scan-journals", &journals);
     Ok(())
@@ -794,7 +846,10 @@ fn scan_leak(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let codes = leak_codes(&text)?;
     let mut passes = Vec::new();
     let mut journals = Vec::new();
+    let loud = loud_sender(cx)?;
+    let mut bursts = Vec::new();
     for rows in codes {
+        let posted = loud_post(cx, loud)?;
         let up = cx.device(RECEIVER)?.call(
             service::BringUpTracked {
                 threshold: PassThreshold::Zero,
@@ -815,7 +870,9 @@ fn scan_leak(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
             BRING_UP,
         )?;
+        loud_wait(cx, posted, &mut bursts)?;
     }
+    keep(cx, SENDER, "loud-bursts", &bursts);
     keep(cx, RECEIVER, "leak-passes", &passes);
     keep(cx, RECEIVER, "leak-journals", &journals);
     Ok(())
