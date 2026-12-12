@@ -344,6 +344,8 @@ reserve: its bound sizes it. The runtime's root is `runtime_main` on the boot ha
 the platform runtime's assembly enters at the stack's top; the bootstrap's is
 the staged bootstrap's `bootstrap_main`. A root the image lacks fails, as does a stack
 without storage.
+A task bound that reaches a function without a frame record and without its
+coverage review is not proven either: its image declares the stack's size.
 A task bound of a stack the image declares may be `partial + ?`: an
 executor's task polls and trait objects leave sites no fact resolves. It
 passes with a warning when the part it proves fits the declared size, and the

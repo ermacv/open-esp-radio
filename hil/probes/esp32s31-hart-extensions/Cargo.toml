@@ -47,6 +47,11 @@ harts = ["boot", 1]
 # window (`ext_enter`, undone by `ext_restore`): `mtvec` at `ext_trap`, and
 # `mtvt` at `ext_vectors`, whose every word is `ext_trap`.
 installed-trap = [{ entry = "ext_trap", installer = "ext_enter", holder = "ext_vectors" }]
+# Neither hart's task bound is proven: the boot hart's reaches `ext_trap`,
+# hart 1's the cases' assembly (22 functions), none with a frame record or
+# a coverage review (4 512 and 1 856 bytes over what is known). The image
+# declares both stacks' sizes.
+task-stack = { boot = 8192, 1 = 4096 }
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

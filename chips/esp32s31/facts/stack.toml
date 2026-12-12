@@ -44,8 +44,9 @@ analysis_task_stack_bytes = 0x4000
 
 # Each stack is bounded from the function that runs on it from its top: the
 # worst-case call chain of that root, from the image's machine code and the
-# pinned ROM. A root that reaches indirect sites no fact resolves has a
-# partial bound: the image declares that stack's size, the part the bound
+# pinned ROM. A root that reaches indirect sites no fact resolves, or a
+# function without a frame record and without its coverage review, has no
+# proven bound: the image declares that stack's size, the part the bound
 # proves must fit it, and the unresolved sites are listed in the report.
 # The runtime's stack painting is the stand's independent check: what a
 # workload used against the proven bound, a report, not a gate.

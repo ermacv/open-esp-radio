@@ -86,7 +86,7 @@ pub(super) fn select(
         .map(|root| {
             let hart = root.hart.ok_or("runtime task root has no hart")?;
             let stack = stack_of(audit, hart)?;
-            let proven = proven(stack);
+            let proven = proven(stack, &audit.coverage);
             let name = hart_name(audit, hart);
             let declaration = declared.iter().find(|declaration| declaration.hart == hart);
             let bytes = match (proven, declaration) {
@@ -110,14 +110,30 @@ pub(super) fn select(
                 }
                 (None, Some(declaration)) => u64::from(declaration.bytes),
                 (None, None) => {
+                    let unknown: Vec<&str> = stack
+                        .linked
+                        .1
+                        .reached
+                        .iter()
+                        .filter_map(|function| audit.coverage.unreviewed_at.get(function))
+                        .map(String::as_str)
+                        .collect();
                     return Err(format!(
-                        "hart {name}'s task stack from `{}` has no proven bound ({} + ? bytes, \
-                         {} unresolved sites); declare its size as `{DECLARATION} = {{ {name} = \
-                         <bytes> }}` under `[package.metadata.open-radio]`, or close the \
-                         sites; no further link attempted:\n{}",
+                        "hart {name}'s task stack from `{}` has no proven bound ({} bytes{}, \
+                         {} unresolved sites, {} reached functions without a frame record or \
+                         its review: {}); declare its size as `{DECLARATION} = {{ \
+                         {name} = <bytes> }}` under `[package.metadata.open-radio]`, or close \
+                         the sites and review the functions; no further link attempted:\n{}",
                         stack.root,
-                        stack.linked.1.partial,
+                        stack.linked.1.bytes.unwrap_or(stack.linked.1.partial),
+                        if stack.linked.1.bytes.is_some() {
+                            ""
+                        } else {
+                            " + ?"
+                        },
                         stack.unresolved.len(),
+                        unknown.len(),
+                        unknown.join(", "),
                         stack.render()
                     )
                     .into());
@@ -135,8 +151,9 @@ pub(super) fn select(
 }
 
 /// The bound of `stack`, where it is proven: complete, with no unresolved
-/// site and only admitted assumptions.
-fn proven(stack: &crate::stack::StackBound) -> Option<u64> {
+/// site, only admitted assumptions, and no reached function whose frame is
+/// unknown (`coverage`: without a frame record and without its one review).
+fn proven(stack: &crate::stack::StackBound, coverage: &crate::stack::Coverage) -> Option<u64> {
     let bound = &stack.linked.1;
     bound.bytes.filter(|_| {
         stack.unresolved.is_empty()
@@ -144,6 +161,10 @@ fn proven(stack: &crate::stack::StackBound) -> Option<u64> {
                 .assumptions
                 .iter()
                 .all(|assumption| crate::stack::ADMITTED.contains(assumption))
+            && !bound
+                .reached
+                .iter()
+                .any(|function| coverage.unreviewed_at.contains_key(function))
     })
 }
 
@@ -171,7 +192,7 @@ pub(super) fn verify(audit: &StackAudit, planned: &[Allocation]) -> Result<()> {
             .into());
         }
         if let Some(first) = allocation.first_bound {
-            verify_bound(allocation, first, proven(stack))?;
+            verify_bound(allocation, first, proven(stack, &audit.coverage))?;
         }
     }
     Ok(())
@@ -417,6 +438,53 @@ mod hart_tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("second source"), "{error}");
+    }
+
+    #[test]
+    fn a_bound_that_reaches_a_function_of_unknown_frame_is_not_proven() {
+        use crate::stack::tests::{TEXT, call};
+
+        // `runtime_main` calls `asm_entry`, which has no frame record.
+        let mut code = program(false);
+        code[0].words[2] = call(TEXT + 8, TEXT + 4 * (6 + 3 + 7));
+        let head = HEAD.replace(",1=1024,2=1024,3=1024,4=1024,5=1024,6=1024", "");
+        let source = format!(
+            "{head}[core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
+             [core.0.interrupt_stack]\n"
+        );
+        let review = "[[reviewed]]\nsymbols = [\"asm_entry\"]\ncategory = \"assembly\"\n\
+                      source = \"entry.rs\"\nreason = \"naked entry\"\n";
+        for (reviews, proven) in [("", false), (review, true)] {
+            let (fs, policy) = policy_with(&source, reviews);
+            let image = image(&code, &[("task_0", 0, 1024)]);
+            let mut audit =
+                StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
+            audit.boot_hart = Some(0);
+            // The walk itself is complete either way.
+            assert!(audit.stacks[0].linked.1.bytes.is_some());
+            let selected = select(&audit, &policy, &[]);
+            if proven {
+                assert!(selected.unwrap()[0].first_bound.is_some());
+            } else {
+                let error = selected.unwrap_err().to_string();
+                assert!(
+                    error.contains(
+                        "1 reached functions without a frame record or its review: asm_entry"
+                    ),
+                    "{error}"
+                );
+                let declared = select(
+                    &audit,
+                    &policy,
+                    &[DeclaredTaskStack {
+                        hart: 0,
+                        bytes: 256,
+                    }],
+                )
+                .unwrap();
+                assert_eq!((declared[0].bytes, declared[0].first_bound), (256, None));
+            }
+        }
     }
 
     #[test]

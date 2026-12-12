@@ -94,7 +94,10 @@ included in either section.
 Each used hart's task stack follows the same rule in the same two links.
 The first link places it at the policy's `analysis_task_stack_bytes`, with
 zero guards. The second link passes `TASK_STACK_HART<N>_BYTES` and
-`__runtime_cpu<N>_task_stack_guard_bytes`: a proven bound takes
+`__runtime_cpu<N>_task_stack_guard_bytes`. A task bound is proven when it
+is complete, rests only on admitted assumptions and reaches no function
+without a frame record and without its one coverage review (the stack
+check's coverage); a proven bound takes
 `align16(ceil(bound * (100 + margin) / 100))` (at least 16 bytes); a hart
 whose bound is not proven takes the size its image declares (`task-stack =
 { boot = <bytes>, 1 = <bytes> }`). A size has one source, as for the

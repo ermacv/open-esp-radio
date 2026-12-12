@@ -73,6 +73,23 @@ fn link_stacks(
     guards: &[u32],
     origin: u32,
 ) -> Result<Vec<u8>, String> {
+    link_guarded(
+        allocations,
+        tasks,
+        guards,
+        &vec![0; allocations.len()],
+        origin,
+    )
+}
+
+/// [`link_stacks`] with the task stacks' guards `task_guards`.
+fn link_guarded(
+    allocations: &[u32],
+    tasks: &[u32],
+    guards: &[u32],
+    task_guards: &[u32],
+    origin: u32,
+) -> Result<Vec<u8>, String> {
     let harts = allocations.len() as u32;
     assert_eq!(tasks.len(), allocations.len());
     assert_eq!(guards.len(), allocations.len());
@@ -189,13 +206,21 @@ fn link_stacks(
     ] {
         command.arg(format!("--defsym={name}={value}"));
     }
-    for (hart, ((irq, task), guard)) in allocations.iter().zip(tasks).zip(guards).enumerate() {
+    for (hart, (((irq, task), guard), task_guard)) in allocations
+        .iter()
+        .zip(tasks)
+        .zip(guards)
+        .zip(task_guards)
+        .enumerate()
+    {
         for (name, value) in [
             (format!("IRQ_STACK_HART{hart}_BYTES"), irq),
             (format!("TASK_STACK_HART{hart}_BYTES"), task),
             (format!("__runtime_cpu{hart}_irq_stack_guard_bytes"), guard),
-            // The task stacks' guards are this test's subject nowhere: none.
-            (format!("__runtime_cpu{hart}_task_stack_guard_bytes"), &0),
+            (
+                format!("__runtime_cpu{hart}_task_stack_guard_bytes"),
+                task_guard,
+            ),
         ] {
             command.arg(format!("--defsym={name}={value}"));
         }
@@ -353,6 +378,43 @@ fn a_task_stack_sized_from_its_bound_is_an_exact_range_below_bss() {
         assert!(elf.section_by_name(".bss").unwrap().address() >= top);
         assert!(elf.symbol_by_name("_stack_end").is_none());
     }
+}
+
+#[test]
+fn a_placed_task_guard_lies_below_the_stack_aligned_to_its_size_and_a_declined_one_takes_nothing() {
+    for (task_guard, task) in [(1024, 14720), (4096, 3312), (0, 14720)] {
+        let bytes = link_guarded(&[32768], &[task], &[4096], &[task_guard], 0x20000000).unwrap();
+        let elf = object::File::parse(&*bytes).unwrap();
+        let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
+        let guard = address("__runtime_cpu0_task_stack_guard");
+        let bottom = address("__runtime_cpu0_task_stack_bottom");
+        let top = address("__runtime_cpu0_task_stack_top");
+        assert_eq!(bottom - guard, u64::from(task_guard), "{task_guard}");
+        assert_eq!(top - bottom, u64::from(task), "{task_guard}");
+        assert_eq!(guard % u64::from(task_guard.max(64)), 0, "{task_guard}");
+        assert!(elf.section_by_name(".bss").unwrap().address() >= top);
+    }
+}
+
+#[test]
+fn a_second_hart_s_task_guard_is_aligned_after_the_first_hart_s_stack() {
+    // Hart 0's stack ends on no 1024-byte boundary: hart 1's guard must be
+    // moved up to one.
+    let bytes = link_guarded(
+        &[32768, 8192],
+        &[14720, 2192],
+        &[4096, 1024],
+        &[1024, 1024],
+        0x20000000,
+    )
+    .unwrap();
+    let elf = object::File::parse(&*bytes).unwrap();
+    let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
+    assert_ne!(address("__runtime_cpu0_task_stack_top") % 1024, 0);
+    let guard = address("__runtime_cpu1_task_stack_guard");
+    assert_eq!(guard % 1024, 0);
+    assert_eq!(address("__runtime_cpu1_task_stack_bottom") - guard, 1024);
+    assert!(guard >= address("__runtime_cpu0_task_stack_top"));
 }
 
 #[test]
