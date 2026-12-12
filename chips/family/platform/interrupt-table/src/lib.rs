@@ -1328,7 +1328,9 @@ pub mod __private {
                     Class::Executor => {
                         "an Executor entry shares the level of its hart's level task"
                     }
-                    _ => "an entry with a source shares the level of its hart's level task",
+                    Class::Hardware => {
+                        "an entry with a source shares the level of its hart's level task"
+                    }
                 });
             }
         }
