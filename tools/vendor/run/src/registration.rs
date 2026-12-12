@@ -25,7 +25,10 @@ use oer_tools_analysis_journal_run::{
 use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_tools_test_journal::{AsWritten, JournalLog, Region};
 
-use crate::ours::{Counting, to_end};
+use crate::{
+    ours::{Counting, to_end},
+    span::{Analog, Record, Spans},
+};
 
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
@@ -209,6 +212,8 @@ pub struct Compared {
     /// The entry by the procedures its parent calls, where the comparison
     /// splits it.
     pub procedures: Option<crate::procedures::Procedures>,
+    /// The spans of kind "same result", where the case names them.
+    pub spans: Option<Spans>,
 }
 
 /// What a side's models hold at its end: each journal memory's words (the
@@ -218,6 +223,24 @@ pub struct Compared {
 pub struct State {
     pub memories: Vec<(Region, Vec<u32>)>,
     pub analog: Vec<(Address, u8)>,
+}
+
+/// The device models whose state a span's edge takes: each analog
+/// register written behind the bus, with its last byte.
+pub trait Models {
+    fn analog(&self) -> Analog;
+}
+
+impl Models for Devices {
+    fn analog(&self) -> Analog {
+        self.analog.space().0.written_bytes()
+    }
+}
+
+impl Models for PhyDevices<AsWritten> {
+    fn analog(&self) -> Analog {
+        self.analog.space().written_bytes()
+    }
 }
 
 /// The state `log`'s models hold.
@@ -251,7 +274,7 @@ pub fn journal() -> (JournalLog<Devices, Mark>, RadioMemories) {
 
 /// Our registration, `register_state`, over `hardware`, `state` made
 /// fresh, its waits on `counter`.
-pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers>(
+pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers + Models>(
     counter: &Counting<'_, A>,
     hardware: &mut R,
     state: &mut PhyState,
@@ -267,42 +290,70 @@ pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers
     .map(|_registered| ())
 }
 
-/// The vendor's calls taken: the hold, and the answered names.
-pub const fn calls(hold: Option<u32>) -> run::Calls<'static> {
+/// The vendor's calls taken: the hold, the answered names, and the
+/// function whose calls are spans, where the case names one.
+pub const fn calls(hold: Option<u32>, span: Option<u32>) -> run::Calls<'static> {
     run::Calls {
         hold,
         answered: &ANSWERED,
         marked: None,
+        span,
     }
 }
 
 /// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
-/// each call to `hold` taken as `ets_delay_us`.
-pub fn compare(image: &Image, entry: u32, hold: Option<u32>) -> Compared {
+/// each call to `hold` taken as `ets_delay_us`, each call to `span`, where
+/// the case names one, a span of kind "same result".
+pub fn compare(image: &Image, entry: u32, hold: Option<u32>, span: Option<u32>) -> Compared {
     let (ours_log, memories) = journal();
     let ours_start = state(&ours_log);
-    let ours = {
+    let (ours, ours_edges) = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
-        with_hardware(&ours_log, memories, |hardware| {
+        let ended = with_hardware(&ours_log, memories, |hardware| {
             to_end(ours(&counter, hardware, &mut state), POLLS).map(|ended| {
                 ended
                     .map(|()| "registered".to_owned())
                     .map_err(|failed| format!("{failed:?}"))
             })
-        })
+        });
+        (ended, counter.edges())
     };
     let (vendor_log, _memories) = journal();
     let vendor_start = state(&vendor_log);
-    let vendor = run::run(image, entry, &ARGUMENTS, calls(hold), &vendor_log);
+    let mut vendor_edges = Vec::new();
+    let vendor = run::run(
+        image,
+        entry,
+        &ARGUMENTS,
+        calls(hold, span),
+        &vendor_log,
+        &mut |_, models: &Devices| vendor_edges.push(models.analog()),
+    );
+    let (ours_entries, vendor_entries) = (ours_log.entries(), vendor_log.entries());
+    let (ours_view, vendor_view) = (planes::view(&ours_entries), planes::view(&vendor_entries));
     Compared {
         ours,
-        ours_view: planes::view(&ours_log.entries()),
         ours_state: (ours_start, state(&ours_log)),
         vendor,
-        vendor_view: planes::view(&vendor_log.entries()),
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,
+        spans: span.map(|_| {
+            Spans::of(
+                Record {
+                    entries: &ours_entries,
+                    view: &ours_view,
+                    edges: &ours_edges,
+                },
+                Record {
+                    entries: &vendor_entries,
+                    view: &vendor_view,
+                    edges: &vendor_edges,
+                },
+            )
+        }),
+        ours_view,
+        vendor_view,
     }
 }
 

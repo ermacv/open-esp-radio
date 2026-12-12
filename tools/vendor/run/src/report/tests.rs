@@ -138,6 +138,7 @@ fn registration_of(
         vendor_view: view(vendor),
         vendor_state: Default::default(),
         procedures: None,
+        spans: None,
     }
 }
 
@@ -351,4 +352,110 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
     let mut out = String::new();
     procedures(&mut out, &Procedures::WritesPart(7), &|_| None);
     assert!(out.contains("the writes part at write 7"), "{out}");
+}
+
+/// A registration whose spans the case names.
+fn spanned(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> registration::Compared {
+    let mut compared = registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        ours,
+        vendor,
+        returned(),
+    );
+    let quiet = |entries: &[Entry<Mark>]| vec![Vec::new(); crate::span::edges_in(entries)];
+    compared.spans = Some(crate::span::Spans::of(
+        crate::span::Record {
+            entries: ours,
+            view: &compared.ours_view,
+            edges: &quiet(ours),
+        },
+        crate::span::Record {
+            entries: vendor,
+            view: &compared.vendor_view,
+            edges: &quiet(vendor),
+        },
+    ));
+    compared
+}
+
+fn write_at(offset: usize, value: u32) -> Entry<Mark> {
+    Entry::Access(Access {
+        region: STATUS,
+        offset,
+        width: Width::Word,
+        direction: Direction::Write,
+        value,
+    })
+}
+
+#[test]
+fn a_span_s_accesses_part_nothing_and_its_state_at_its_end_is_compared() {
+    // Inside the span the two sides write in another order and count;
+    // outside it they agree, and the last values agree.
+    let ours = [
+        write(1),
+        Entry::Mark(Mark::SpanBegan),
+        write_at(8, 3),
+        write_at(8, 5),
+        write_at(12, 6),
+        Entry::Mark(Mark::SpanEnded),
+        write(2),
+    ];
+    let vendor = [
+        write(1),
+        Entry::Mark(Mark::SpanBegan),
+        write_at(12, 6),
+        write_at(8, 5),
+        Entry::Mark(Mark::SpanEnded),
+        write(2),
+    ];
+    let (out, verdict) = registered(&spanned(&ours, &vendor));
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(out.contains("call 1 of 1"), "{out}");
+    assert!(out.contains("ours   3 writes"), "{out}");
+    assert!(out.contains("vendor 2 writes"), "{out}");
+    assert!(
+        out.contains("state at its end: same (2 words written, 0 analog registers changed)"),
+        "{out}"
+    );
+    // Without the spans named, the same records part.
+    let (_, whole) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &ours,
+        &vendor,
+        returned(),
+    ));
+    assert_eq!(whole, Verdict::Differs);
+}
+
+#[test]
+fn a_word_parted_at_a_span_s_end_or_unpaired_spans_differ() {
+    let ours = [
+        Entry::Mark(Mark::SpanBegan),
+        write_at(8, 5),
+        Entry::Mark(Mark::SpanEnded),
+    ];
+    let vendor = [
+        Entry::Mark(Mark::SpanBegan),
+        write_at(8, 4),
+        write_at(12, 1),
+        Entry::Mark(Mark::SpanEnded),
+    ];
+    let (out, verdict) = registered(&spanned(&ours, &vendor));
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(
+        out.contains("parts at 2 of 2 words written and 0 of 0 analog registers changed"),
+        "{out}"
+    );
+    assert!(
+        out.contains("status+0x008: ours 0x00000005, vendor 0x00000004"),
+        "{out}"
+    );
+    assert!(
+        out.contains("status+0x00c: ours not written, vendor 0x00000001"),
+        "{out}"
+    );
+    let (out, verdict) = registered(&spanned(&ours, &[]));
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(out.contains("unpaired: ours 1, vendor 0"), "{out}");
 }

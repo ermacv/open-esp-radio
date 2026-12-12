@@ -56,6 +56,14 @@ pub enum Mark {
     /// at this address. It asks nothing of time and is no access: it names
     /// where a procedure begins.
     Called(u32),
+    /// A procedure whose departure is of the kind "same result" begins:
+    /// natively, its counter says so; on the machine, a call of the
+    /// function the run names ([`crate::run::Calls::span`]). It asks nothing
+    /// of time and is no access.
+    SpanBegan,
+    /// That procedure ends: natively its counter says so; on the machine,
+    /// the call's return.
+    SpanEnded,
 }
 
 /// How a wait ended.
@@ -128,7 +136,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             // of time itself.
             Entry::Mark(Mark::PollBegan) => at.saturating_add(1),
             // A call names a procedure's start; it asks nothing of time.
-            Entry::Mark(Mark::Called(_)) => at.saturating_add(1),
+            Entry::Mark(Mark::Called(_) | Mark::SpanBegan | Mark::SpanEnded) => {
+                at.saturating_add(1)
+            }
             // A poll found ready at its first read with no settle before
             // it shows no wait, as a machine's read no repeat follows.
             Entry::Mark(Mark::Polled { reads, ready: true }) if reads <= 1 => at.saturating_add(1),

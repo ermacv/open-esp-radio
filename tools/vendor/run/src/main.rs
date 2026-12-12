@@ -28,6 +28,7 @@ mod pbus_clear;
 mod procedures;
 mod registration;
 mod report;
+mod span;
 
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
@@ -154,6 +155,23 @@ fn read(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// The address of `function`, the vendor's function whose calls are the
+/// case's spans of kind "same result", where the case names one; the head
+/// line naming it is added to `out`.
+fn spanned(image: &Image, out: &mut String, function: Option<&str>) -> Result<Option<u32>, String> {
+    let Some(function) = function else {
+        return Ok(None);
+    };
+    let at = image
+        .function(function)
+        .ok_or_else(|| format!("the image has no `{function}`"))?;
+    out.push_str(&format!(
+        "  span   {} = {function} @ {at:#010x}, compared by its state at its end\n",
+        span::NAME
+    ));
+    Ok(Some(at))
+}
+
 fn run(cli: &Cli) -> Result<(String, u8), String> {
     let checkout = match &cli.root {
         Some(root) => Checkout::new(root),
@@ -268,7 +286,8 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             let compared = match cli.comparison.family() {
                 None => {
                     out.push_str(&format!("  ours   {}\n", registration::PROCEDURE));
-                    registration::compare(&image, entry, image.function(HOLD))
+                    let span = spanned(&image, &mut out, Some(span::FUNCTION))?;
+                    registration::compare(&image, entry, image.function(HOLD), span)
                 }
                 Some(family) => {
                     let mut between = Vec::new();
@@ -291,7 +310,16 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                         registration::PROCEDURE,
                         family.procedure()
                     ));
-                    after::compare(&image, entry, &between, then, family, image.function(HOLD))
+                    let span = spanned(&image, &mut out, family.span())?;
+                    after::compare(
+                        &image,
+                        entry,
+                        &between,
+                        then,
+                        family,
+                        image.function(HOLD),
+                        span,
+                    )
                 }
             };
             let verdict = report::registration(&mut out, &compared, &names);

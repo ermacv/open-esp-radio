@@ -93,12 +93,19 @@ pub struct Calls<'c> {
     /// function whose own calls are marked ([`Mark::Called`]): a call whose
     /// return address lies in it.
     pub marked: Option<(u32, u32)>,
+    /// The first address of the function whose calls are spans of the kind
+    /// "same result": a call to it is marked [`Mark::SpanBegan`], its return
+    /// [`Mark::SpanEnded`].
+    pub span: Option<u32>,
 }
 
 /// The run's bus onto a journal.
-struct JournalBus<'l, A: Answers> {
+struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     log: &'l JournalLog<A, Mark>,
     calls: Calls<'l>,
+    /// Called with each span's edge, once its mark is made, and the
+    /// models' answers: what the caller takes of the models' state there.
+    at_edge: &'l mut F,
     /// The entries the run made.
     entries: usize,
     /// The samples counted since the last entry: reads that repeated a load
@@ -113,19 +120,24 @@ struct JournalBus<'l, A: Answers> {
     /// The return into the marked function of the call last marked, while
     /// no transfer went back into that function.
     marked_return: Option<u32>,
+    /// The return address of the span's call, while it runs.
+    span_return: Option<u32>,
 }
 
-impl<'l, A: Answers> JournalBus<'l, A> {
-    /// The bus onto `log`, taking `calls`.
-    const fn new(log: &'l JournalLog<A, Mark>, calls: Calls<'l>) -> Self {
+impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
+    /// The bus onto `log`, taking `calls`, telling `at_edge` each span's
+    /// edge.
+    const fn new(log: &'l JournalLog<A, Mark>, calls: Calls<'l>, at_edge: &'l mut F) -> Self {
         Self {
             log,
             calls,
+            at_edge,
             entries: 0,
             samples: 0,
             waited: None,
             labels: Vec::new(),
             marked_return: None,
+            span_return: None,
         }
     }
 
@@ -149,9 +161,17 @@ impl<'l, A: Answers> JournalBus<'l, A> {
         self.log.mark(mark);
         self.entries = self.entries.saturating_add(1);
     }
+
+    /// A span's edge marked, then told to the caller with the models.
+    fn edge(&mut self, mark: Mark) {
+        self.flush();
+        self.waited = None;
+        self.mark(mark);
+        (self.at_edge)(mark, self.log.answers());
+    }
 }
 
-impl<A: Answers> Bus for JournalBus<'_, A> {
+impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
     fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded {
         let Some((memory, offset)) = usize::try_from(address)
             .ok()
@@ -206,6 +226,22 @@ impl<A: Answers> Bus for JournalBus<'_, A> {
     }
 
     fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
+        // A span is a call of its function to that call's return: the bus
+        // sees every transfer, the call's link written, and the return is
+        // the transfer back to that link.
+        match (self.calls.span, self.span_return) {
+            (Some(entry), None) if target == entry => {
+                if let Some(back) = registers.get(Reg::RA) {
+                    self.span_return = Some(back);
+                    self.edge(Mark::SpanBegan);
+                }
+            }
+            (Some(_), Some(back)) if target == back => {
+                self.span_return = None;
+                self.edge(Mark::SpanEnded);
+            }
+            _ => {}
+        }
         if let Some((start, end)) = self.calls.marked {
             // The bus sees every transfer, its link written: a call of the
             // marked function links a return into it and leaves it; the
@@ -254,15 +290,25 @@ pub struct Run {
 /// Run the function at `entry` of `image` with `arguments` in its
 /// argument registers on `log`, whose memories the caller placed, taking
 /// `calls`: each call to the hold is a hold of `a0` microseconds, each
-/// answered call returns its answer.
+/// answered call returns its answer, and each span's edge is told to
+/// `at_edge` with the models' answers once its mark is made.
 pub fn run<A: Answers>(
     image: &Image,
     entry: u32,
     arguments: &[(Reg, u32)],
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
+    at_edge: &mut impl FnMut(Mark, &A),
 ) -> Run {
-    run_on(image, image.memory.clone(), (entry, arguments), calls, log).0
+    run_on(
+        image,
+        image.memory.clone(),
+        (entry, arguments),
+        calls,
+        log,
+        at_edge,
+    )
+    .0
 }
 
 /// The second of two entries run in one machine.
@@ -288,14 +334,15 @@ pub fn run_after<A: Answers>(
     (second, arguments): (u32, impl FnOnce(&Memory) -> Vec<(Reg, u32)>),
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
+    at_edge: &mut impl FnMut(Mark, &A),
 ) -> (Run, Option<Second>) {
-    let (ran, mut memory) = run_on(image, image.memory.clone(), first, calls, log);
+    let (ran, mut memory) = run_on(image, image.memory.clone(), first, calls, log, at_edge);
     let Ended::Returned { .. } = ran.ended else {
         return (ran, None);
     };
     for &entry in between {
         let begins = log.entries().len();
-        let (then, left) = run_on(image, memory, entry, calls, log);
+        let (then, left) = run_on(image, memory, entry, calls, log, at_edge);
         let Ended::Returned { .. } = then.ended else {
             return (ran, Some(Second { run: then, begins }));
         };
@@ -303,20 +350,21 @@ pub fn run_after<A: Answers>(
     }
     let begins = log.entries().len();
     let arguments = arguments(&memory);
-    let (then, _) = run_on(image, memory, (second, &arguments), calls, log);
+    let (then, _) = run_on(image, memory, (second, &arguments), calls, log, at_edge);
     (ran, Some(Second { run: then, begins }))
 }
 
 /// Run `entry` (its address and its arguments) over `memory`, `image`'s
 /// stack's top its `sp`, and give the memory the run left.
-fn run_on<A: Answers>(
+fn run_on<A: Answers, F: FnMut(Mark, &A)>(
     image: &Image,
     memory: Memory,
     (entry, arguments): (u32, &[(Reg, u32)]),
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
+    at_edge: &mut F,
 ) -> (Run, Memory) {
-    let mut bus = JournalBus::new(log, calls);
+    let mut bus = JournalBus::new(log, calls, at_edge);
     let mut machine = match Machine::new(memory, entry, SENTINEL, RUNS) {
         Ok(machine) => machine,
         Err(_) => {
