@@ -495,18 +495,3 @@ fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
         "{report}"
     );
 }
-
-#[test]
-fn the_hot_code_is_the_hot_sections_by_name() {
-    for (name, hot) in [
-        (".hot.text", true),
-        (".hot.1.text", true),
-        (".hot.12.text", true),
-        (".hot.text.end", false),
-        (".hot..text", false),
-        (".hot.a.text", false),
-        (".text", false),
-    ] {
-        assert_eq!(hot_section(name), hot, "{name}");
-    }
-}

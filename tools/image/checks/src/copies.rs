@@ -280,33 +280,6 @@ impl<'a> Calls<'a> {
     }
 }
 
-/// The address ranges of `elf`'s hot code: its executable sections
-/// `.hot.text` and `.hot.<N>.text`.
-pub fn hot_code(elf: &oer_tools_analysis_elf::Executable<'_>) -> Vec<(u32, u32)> {
-    elf.sections()
-        .filter(|section| section.executable && section.allocated && hot_section(section.name))
-        .filter_map(|section| {
-            let start = u32::try_from(section.address).ok()?;
-            let end = start.checked_add(u32::try_from(section.size).ok()?)?;
-            Some((start, end))
-        })
-        .collect()
-}
-
-/// `.hot.text` or `.hot.<N>.text`.
-fn hot_section(name: &str) -> bool {
-    match name
-        .strip_prefix(".hot.")
-        .and_then(|rest| rest.strip_suffix("text"))
-    {
-        Some("") => true,
-        Some(level) => level
-            .strip_suffix('.')
-            .is_some_and(|level| !level.is_empty() && level.bytes().all(|b| b.is_ascii_digit())),
-        None => false,
-    }
-}
-
 /// The copy sites in every function of `image` that is not itself a copy
 /// entry, each marked over the calls of the roots of `roots` (every
 /// caller's when `None`) and the hot code `hot`.
@@ -708,7 +681,7 @@ pub(crate) fn write(
     roots: Option<&[Root]>,
 ) -> Result<()> {
     let symbolizer = oer_tools_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
-    let hot = hot_code(&oer_tools_analysis_elf::Executable::read(&image.elf)?);
+    let hot = crate::sections::hot_code(&oer_tools_analysis_elf::Executable::read(&image.elf)?);
     let sites = sites(image, &hot, roots);
     crate::write_over(
         fs,

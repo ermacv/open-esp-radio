@@ -23,8 +23,9 @@ impl fmt::Display for Role {
     }
 }
 
+/// Where a function's code lies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Location {
+pub(crate) enum Location {
     Sram,
     Rom,
     Psram,
@@ -33,6 +34,23 @@ pub(super) enum Location {
 }
 
 impl Location {
+    /// Where the code of `size` bytes at `address` lies, by the region of
+    /// `memory` that holds it: RAM in the DMA window is the SRAM, cached
+    /// read-only memory flash, cached RAM PSRAM; outside every region, ROM,
+    /// unless it is one of `own` functions.
+    pub(crate) fn of(memory: &Memory, own: &BTreeSet<u32>, address: u32, size: u32) -> Self {
+        let start = u64::from(address);
+        let end = start + u64::from(size.max(1));
+        match memory.region_of(start, end).map(|at| at.attributes) {
+            Some(at) if at.kind == RegionKind::Dma => Self::Sram,
+            Some(at) if at.cached() && !at.writable() => Self::Flash,
+            Some(at) if at.cached() => Self::Psram,
+            Some(_) => Self::Other,
+            None if !own.contains(&address) => Self::Rom,
+            None => Self::Other,
+        }
+    }
+
     pub(super) fn cached(self) -> bool {
         matches!(self, Self::Psram | Self::Flash)
     }
@@ -112,6 +130,17 @@ impl CodePlacement {
             .flat_map(|context| context.strict.union(&context.tasks).copied())
             .collect();
         super::handler_code(analysis, &reached, names, memory)
+    }
+
+    /// The handler code in cached memory with its path from its level's
+    /// root, by context: as the interrupt check found it.
+    pub(crate) fn cached_paths(&self) -> impl Iterator<Item = (String, u32, &[u32])> + '_ {
+        self.contexts.iter().flat_map(|context| {
+            context
+                .cached_paths
+                .iter()
+                .map(move |(&function, path)| (context.to_string(), function, path.as_slice()))
+        })
     }
 
     /// The resolved strict functions still in cached memory, by address and size.
@@ -221,18 +250,7 @@ impl CodePlacement {
             .union(&tasks)
             .filter_map(|&address| {
                 let facts = analysis.functions.get(&address)?;
-                let start = u64::from(address);
-                let end = start + u64::from(facts.function.size.max(1));
-                // By the region's attributes: RAM in the DMA window is
-                // the SRAM, cached read-only memory flash, cached RAM PSRAM.
-                let location = match memory.region_of(start, end).map(|at| at.attributes) {
-                    Some(at) if at.kind == RegionKind::Dma => Location::Sram,
-                    Some(at) if at.cached() && !at.writable() => Location::Flash,
-                    Some(at) if at.cached() => Location::Psram,
-                    Some(_) => Location::Other,
-                    None if !own.contains(&address) => Location::Rom,
-                    None => Location::Other,
-                };
+                let location = Location::of(memory, &own, address, facts.function.size);
                 Some((
                     address,
                     PlacedFunction {
