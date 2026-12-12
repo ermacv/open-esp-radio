@@ -22,12 +22,15 @@ mod tests;
 /// the published run once the old one's process ended.
 const FOLLOW_ATTEMPTS: u32 = 20;
 const FOLLOW_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+/// The pause between asks while a service of another protocol holds
+/// something: a recovery takes seconds, a lease longer.
+const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// This command's connection to the service, served by this tree's run:
 /// a service of another run or protocol that holds nothing ends for it, and
 /// this tree's run is published and started; one that holds something
-/// serves this command and says whose lease kept it (another protocol:
-/// the command waits).
+/// serves this command and says whose lease kept it; one of another
+/// protocol that holds something is waited for, until it holds nothing.
 pub(crate) fn client() -> Result<Client> {
     use oer_tools_lab_client::client::Greeting;
     let name = std::env::args().collect::<Vec<_>>().join(" ");
@@ -37,7 +40,9 @@ pub(crate) fn client() -> Result<Client> {
     if !crate::run_dir::published(&fs, &tool)? {
         publish(&fs, &tool, &run)?;
     }
-    for _ in 0..FOLLOW_ATTEMPTS {
+    let mut retired = 0;
+    let mut waiting_for = None;
+    while retired < FOLLOW_ATTEMPTS {
         match Client::greet(Client::stream()?, &name, Some(&run.id))? {
             Greeting::Served {
                 client,
@@ -50,20 +55,26 @@ pub(crate) fn client() -> Result<Client> {
                 return Ok(client);
             }
             Greeting::Retiring => {
+                retired += 1;
                 publish(&fs, &tool, &run)?;
                 oer_tools_os_process::sleep(FOLLOW_PAUSE)?;
             }
+            // Another protocol, and the service holds something: wait for
+            // it, as a lease waits in the queue; never a preemption.
             Greeting::Busy {
                 protocol,
                 run: serving,
                 holder,
             } => {
-                return Err(format!(
-                    "the stand runs protocol {protocol} (run {serving}) for {holder}; this tree \
-                     speaks {}: wait for its release",
-                    oer_tools_lab_client::protocol::PROTOCOL
-                )
-                .into());
+                if waiting_for.as_ref() != Some(&holder) {
+                    eprintln!(
+                        "stand: the stand runs protocol {protocol} (run {serving}) for {holder}; \
+                         this tree speaks {}: waiting for its release",
+                        oer_tools_lab_client::protocol::PROTOCOL
+                    );
+                    waiting_for = Some(holder);
+                }
+                oer_tools_os_process::sleep(BUSY_PAUSE)?;
             }
         }
     }
