@@ -8,6 +8,7 @@ use oer_chips_esp32s31_hal::radio::phy::{
         HostScript, PbusScript, PhyDevices, WifiBaseband,
     },
     i2c::{Address, analog_i2c},
+    power_detector::model::{Conversion, Samples, Sar, SarScript},
     registers::journal::{HostIdle, RadioMemories},
 };
 use oer_chips_esp32s31_hal::{
@@ -126,11 +127,65 @@ const EFUSE: Region = oer_chips_esp32s31_hal::regions::efuse::REGION;
 /// The models' type.
 pub type Devices = PhyDevices<AsWritten, Settled>;
 
+/// What the power detector reads in a comparison: every sample zero, or
+/// a parabola over the DCO codes PBUS forced, its least a little or more
+/// than a spacing from the TX DC search's start (256 at the registration).
+///
+/// SOURCE (the parabola's floor and curvature): the stand record of
+/// tasks/653 (oer-notes `research/653-dense-scan-2026-12-12.md`), floor
+/// about 1 646, 0.182 a code squared.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum Detector {
+    /// Every sample zero.
+    Quiet,
+    /// The least at 261 and 253: within a spacing of the start.
+    Near,
+    /// The least at 276 and 239: beyond a spacing from the start.
+    Far,
+}
+
+impl Detector {
+    /// The SAR's script.
+    fn script(self) -> SarScript {
+        let samples = match self {
+            Self::Quiet => return SarScript::QUIET,
+            Self::Near => Samples::OfDcos(near),
+            Self::Far => Samples::OfDcos(far),
+        };
+        SarScript {
+            ready: Conversion::After(0),
+            samples,
+        }
+    }
+}
+
+/// The detector's reading of codes `[a, b]` over a bowl whose least is at
+/// `least`: the floor and 0.182 a code squared from it, rounded.
+fn bowl([a, b]: [u16; 2], least: [u16; 2]) -> u16 {
+    let [first, second] = least;
+    let squared = |code: u16, least: u16| u32::from(code.abs_diff(least)).pow(2);
+    let rise = squared(a, first)
+        .saturating_add(squared(b, second))
+        .saturating_mul(182)
+        .saturating_add(500)
+        / 1_000;
+    u16::try_from(rise.saturating_add(1_646)).unwrap_or(u16::MAX)
+}
+
+fn near(codes: [u16; 2]) -> u16 {
+    bowl(codes, [261, 253])
+}
+
+fn far(codes: [u16; 2]) -> u16 {
+    bowl(codes, [276, 239])
+}
+
 /// The models: PBUS and the analog master idle at their first read, the
 /// Wi-Fi baseband enabled, the analog devices settled ([`Settled`]), the frequency
 /// synthesizer ready at the first read after each software start, as the
-/// HAL's model of it says a ready synthesizer reads.
-pub fn devices() -> Devices {
+/// HAL's model of it says a ready synthesizer reads; the power detector as
+/// `detector` says.
+pub fn devices(detector: Detector) -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -141,6 +196,7 @@ pub fn devices() -> Devices {
         AsWritten,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.sar = Sar::new(detector.script());
     devices
 }
 
@@ -265,8 +321,8 @@ pub const POLLS: u32 = 1_000;
 
 /// The journal of one side: the models, the PHY's blocks and the eFuse
 /// block.
-pub fn journal() -> (JournalLog<Devices, Mark>, RadioMemories) {
-    let mut log = JournalLog::marked(devices());
+pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories) {
+    let mut log = JournalLog::marked(devices(detector));
     let memories = RadioMemories::new(&mut log, 0);
     let _efuse = log.block(EFUSE, 0);
     (log, memories)
@@ -303,9 +359,16 @@ pub const fn calls(hold: Option<u32>, span: Option<u32>) -> run::Calls<'static> 
 
 /// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
 /// each call to `hold` taken as `ets_delay_us`, each call to `span`, where
-/// the case names one, a span of kind "same result".
-pub fn compare(image: &Image, entry: u32, hold: Option<u32>, span: Option<u32>) -> Compared {
-    let (ours_log, memories) = journal();
+/// the case names one, a span of kind "same result", the power detector as
+/// `detector` says.
+pub fn compare(
+    image: &Image,
+    entry: u32,
+    hold: Option<u32>,
+    span: Option<u32>,
+    detector: Detector,
+) -> Compared {
+    let (ours_log, memories) = journal(detector);
     let ours_start = state(&ours_log);
     let (ours, ours_edges) = {
         let counter = Counting::new(&ours_log);
@@ -319,7 +382,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, span: Option<u32>) 
         });
         (ended, counter.edges())
     };
-    let (vendor_log, _memories) = journal();
+    let (vendor_log, _memories) = journal(detector);
     let vendor_start = state(&vendor_log);
     let mut vendor_edges = Vec::new();
     let vendor = run::run(

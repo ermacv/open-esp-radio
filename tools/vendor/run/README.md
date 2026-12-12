@@ -125,14 +125,16 @@ of the time plane where they differ.
 | Comparison | Vendor | Ours | Models |
 | --- | --- | --- | --- |
 | `pbus-clear` | `phy_pbus_clear_reg`, complete rev0 ROM | `oer_chips_esp32s31_radio_phy::pbus_clear` | `PhyDevices`, both basebands, PBUS idle at its first read and 5 µs after each command |
-| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero |
+| `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero; the power detector reading a parabola over the forced DCO codes, its least as `--detector` says (`near`, the default: 261 and 253, within a spacing of the search's start 256; `far`: 276 and 239, beyond it; `quiet`: every sample zero) |
 | `dcode` | the ROM's `phy_dcode_cal_init`, no argument, after the registration: on the ROM alone it reads the ROM's PHY state pointer, zero before a registration | `dcode`, after `register_state` | as `registration` |
 | `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
 | `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth | as `registration` |
 | `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, the registered state's policy | as `registration` |
-| `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `PhyState::set_temperature_tracking_debug(2, 0)`, then `pass` with the registered state's policy | as `registration` |
+| `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `PhyState::set_temperature_tracking_debug(2, 0)`, then `pass` with the registered state's policy | as `registration`, `--detector` too |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
 | `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration` | as `registration` |
+
+The power detector reads a parabola only where the TX DC search through it is compared (`registration`, `pass-forced`); every other comparison takes it quiet, every sample zero.
 
 A second entry (`close` and the rows after it) runs in the machine the
 registration left (`journal-run`'s `run_after`): the same memory, the same
