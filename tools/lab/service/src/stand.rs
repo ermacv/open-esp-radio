@@ -802,7 +802,9 @@ fn inventory(
 mod tests;
 
 /// The result of `Operation::Examine`: each hart's registers or why it was
-/// not read, and the reset cause's code.
+/// not read, the reset cause's code, and the boot's stage word (`word`, and
+/// `stage`, its name or null when the word records no stage), null when
+/// not read.
 fn examination_json(
     examination: &oer_tools_lab_board::stand::BoardExamination,
 ) -> serde_json::Value {
@@ -824,5 +826,15 @@ fn examination_json(
             }),
         })
         .collect::<Vec<_>>();
-    serde_json::json!({ "harts": harts, "reset_cause": examination.reset_cause })
+    let boot_stage = examination.boot_stage.map(|read| {
+        serde_json::json!({
+            "word": format!("{:#010x}", read.word),
+            "stage": read.stage.map(|stage| stage.name()),
+        })
+    });
+    serde_json::json!({
+        "harts": harts,
+        "reset_cause": examination.reset_cause,
+        "boot_stage": boot_stage,
+    })
 }
