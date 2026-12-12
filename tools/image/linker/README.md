@@ -50,8 +50,11 @@ it never omits a handler to fit. Image budgets and limits are unchanged.
 
 The analysis-only first link places every used interrupt stack at the stack
 policy's `analysis_irq_stack_bytes` with zero guards: a placeholder to link
-and analyse with, no limit. The second link sizes each used hart's stack:
-a proven bound takes `align16(ceil(bound * (100 + margin) / 100)) + guard`,
+and analyse with, no limit. The second link sizes each used hart's stack.
+A hart's bound is proven when it is complete, no handler may lower the
+interrupt level, and it reaches no function without a frame record and
+without its one coverage review (the stack check's coverage), as a task
+stack's; a proven bound takes `align16(ceil(bound * (100 + margin) / 100)) + guard`,
 with the image's margin (`[package.metadata.open-radio]
 stack-margin-percent`, zero included, one figure for both kinds of stack)
 or else the policy's `stack_margin_percent`; a hart whose bound is not proven takes the size

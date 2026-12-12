@@ -390,12 +390,19 @@ pub(super) fn analyze(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let irq_stacks =
-        super::irq_stacks::report_and_select(fs, directory, &stacks, &spec.irq_stacks)?;
+    // The task stacks' audit holds the frame coverage both kinds of stack
+    // read: a bound that reaches a function of unknown frame is not proven.
+    let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
+    let irq_stacks = super::irq_stacks::report_and_select(
+        fs,
+        directory,
+        &stacks,
+        &spec.irq_stacks,
+        &audit.coverage.unreviewed_at,
+    )?;
     let free = free_after_stacks(&stacks, placement.free_sram(), &irq_stacks)?;
     let mut placement = Placement::select(&requested, sections, free)?;
     placement.irq_stacks = irq_stacks;
-    let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
     placement.task_stacks =
         super::task_stack::report_and_select(fs, directory, &audit, &policy, &spec.task_stacks)?;
     Ok(placement)

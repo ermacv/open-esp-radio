@@ -1337,7 +1337,8 @@ pub(crate) mod tests {
     fn allocation_uses_a_proven_bound_in_every_build_and_reports_its_source() {
         let mut stacks = partial(1000);
         let select = |stacks: &InterruptStacks| {
-            crate::linker::irq_stacks::select(stacks, &[]).map(|mut planned| planned.remove(0))
+            crate::linker::irq_stacks::select(stacks, &[], &std::collections::BTreeMap::new())
+                .map(|mut planned| planned.remove(0))
         };
         // No proof and no declaration: no size.
         assert!(select(&stacks).is_err());
@@ -1623,9 +1624,10 @@ pub(crate) mod tests {
         );
         // Another hart has none.
         assert!(report.open_sites(1).is_empty());
-        let error = crate::linker::irq_stacks::select(&report, &[])
-            .unwrap_err()
-            .to_string();
+        let error =
+            crate::linker::irq_stacks::select(&report, &[], &std::collections::BTreeMap::new())
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("left open by 2 site(s)"), "{error}");
         for line in &sites {
             assert!(error.contains(line.as_str()), "{error}");
