@@ -131,6 +131,12 @@ impl WaitTally for WaitBook {
     fn scan(&self, event: oer_chips_esp32s31_radio_phy::executor::wait::ScanEvent) {
         scan_journal::push(event);
     }
+    fn trial_dense(&self) -> bool {
+        scan_journal::dense()
+    }
+    fn trial_candidates(&self, row: u8) -> [Option<[u16; 2]>; 3] {
+        scan_journal::candidates(row)
+    }
 }
 
 /// TRIAL (tasks/648): the scans' points of the last pass that asked for
@@ -146,6 +152,10 @@ pub(crate) mod scan_journal {
         length: Cell<usize>,
         dropped: Cell<u32>,
         on: Cell<bool>,
+        dense: Cell<bool>,
+        /// Each row's candidates, (first, second) three times; given or not.
+        candidates: [[Cell<u16>; 6]; 3],
+        given: Cell<bool>,
     }
     // SAFETY: trial; only the radio's task touches it.
     #[expect(unsafe_code, reason = "tasks/648 trial")]
@@ -155,7 +165,53 @@ pub(crate) mod scan_journal {
         length: Cell::new(0),
         dropped: Cell::new(0),
         on: Cell::new(false),
+        dense: Cell::new(false),
+        candidates: [const { [const { Cell::new(0) }; 6] }; 3],
+        given: Cell::new(false),
     };
+
+    /// TRIAL (tasks/653): what the next pass's TX DC search does beside the
+    /// vendor's search.
+    pub(crate) fn set_mode(mode: oer_hil_services_radio_pair::ScanMode) {
+        use oer_hil_services_radio_pair::ScanMode;
+        match mode {
+            ScanMode::Plain => {
+                JOURNAL.dense.set(false);
+                JOURNAL.given.set(false);
+            }
+            ScanMode::Dense => {
+                JOURNAL.dense.set(true);
+                JOURNAL.given.set(false);
+            }
+            ScanMode::Leak { rows } => {
+                JOURNAL.dense.set(false);
+                JOURNAL.given.set(true);
+                for (cells, codes) in JOURNAL.candidates.iter().zip(rows) {
+                    for (cell, code) in cells.iter().zip(codes) {
+                        cell.set(code);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn dense() -> bool {
+        JOURNAL.dense.get()
+    }
+
+    pub(crate) fn candidates(row: u8) -> [Option<[u16; 2]>; 3] {
+        let Some(cells) = JOURNAL.candidates.get(usize::from(row)) else {
+            return [None; 3];
+        };
+        if !JOURNAL.given.get() {
+            return [None; 3];
+        }
+        let pair = |at: usize| match (cells.get(at), cells.get(at.wrapping_add(1))) {
+            (Some(first), Some(second)) => Some([first.get(), second.get()]),
+            _ => None,
+        };
+        [pair(0), pair(2), pair(4)]
+    }
 
     /// Begin a pass's journal, empty, recording when `on`.
     pub(crate) fn begin(on: bool) {

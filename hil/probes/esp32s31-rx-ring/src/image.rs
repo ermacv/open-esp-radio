@@ -2221,6 +2221,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         match request {
             ReceiverCommand::BringUp(_) => break (id, None),
             ReceiverCommand::BringUpTracked(request) => {
+                crate::radio::scan_journal::set_mode(request.scan);
                 break (id, Some((request.threshold, request.journal)));
             }
             ReceiverCommand::LevelWait(request) => {
