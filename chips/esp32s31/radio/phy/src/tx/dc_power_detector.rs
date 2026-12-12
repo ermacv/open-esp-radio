@@ -168,9 +168,6 @@ pub(crate) const TX_DC_PWDET_BOUND: oer_portable_time::Duration = {
 const DENSE_REACH: i16 = 12;
 /// TRIAL (tasks/653): the measurements of each candidate's leakage.
 const LEAK_REPEATS: u8 = 10;
-/// TRIAL (tasks/653): the candidates' codes (first, second) for each row,
-/// beside the vendor's result; given by the analysis line's replay.
-const LEAK_CANDIDATES: [&[[u16; 2]]; 3] = [&[], &[], &[]];
 
 /// The two places of a DCO word the search moves: its last two entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -355,7 +352,12 @@ pub(crate) fn tx_dc_pwdet_search<
     // row's state: for each component, every code within DENSE_REACH of the
     // search's start, the other component at its start, twice, in a fixed
     // order (each repeat upward), by the search's own measurement.
-    for component in [Component::First, Component::Second] {
+    let dense = if counter.trial_dense() {
+        [Component::First, Component::Second].as_slice()
+    } else {
+        [].as_slice()
+    };
+    for &component in dense {
         let base = component.of(request.initial);
         let mut word = request.initial;
         for repeat in 0..2_u8 {
@@ -440,12 +442,13 @@ pub(crate) fn tx_dc_pwdet_search<
     // TRIAL (tasks/653): the leakage left by the vendor's result and by
     // each given candidate of this row, each forced and measured
     // LEAK_REPEATS times; the vendor's result is forced again last.
-    let given = LEAK_CANDIDATES
-        .get(usize::from(request.identity))
-        .copied()
-        .unwrap_or(&[]);
+    let given = counter.trial_candidates(request.identity);
     let vendor = [Component::First.of(working), Component::Second.of(working)];
-    for (candidate, codes) in core::iter::once(&vendor).chain(given.iter()).enumerate() {
+    for (candidate, codes) in core::iter::once(Some(vendor))
+        .chain(given)
+        .enumerate()
+        .filter_map(|(candidate, codes)| Some((candidate, codes?)))
+    {
         let mut word = working;
         Component::First.set(&mut word, codes[0]);
         Component::Second.set(&mut word, codes[1]);

@@ -923,6 +923,21 @@ pub struct CaseEnds {
 pub struct BringUpTracked {
     pub threshold: PassThreshold,
     pub journal: Journal,
+    pub scan: ScanMode,
+}
+
+/// TRIAL (tasks/653): what the pass's TX DC search does beside the
+/// vendor's search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ScanMode {
+    /// Only the vendor's search and its result's leakage.
+    Plain,
+    /// The dense scan first.
+    Dense,
+    /// The leakage of the given candidates after the vendor's search: each
+    /// row's vendor code, three-point and five-point parabola codes, each
+    /// (first, second).
+    Leak { rows: [[u16; 6]; 3] },
 }
 
 /// TRIAL (tasks/648): whether the pass records its scans' points.
