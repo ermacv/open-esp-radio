@@ -22,7 +22,7 @@ facts at build time; the host checks read the same facts.
 | Region | Current use and source |
 | --- | --- |
 | SRAM | The complete bootstrap code and ordinary constants; runtime strict and hot code, interrupt stacks, critical state and DMA storage: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
-| PSRAM | Ordinary runtime code, data and the per-hart task stacks: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
+| PSRAM | Ordinary runtime code and data, and the per-hart task stacks where the chip's `[memory] task-stacks` names `psram` (the S31's): [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
 | Flash XIP | Explicit bootstrap metadata, stage-two payload and tuning-reference data: [bootstrap sections](../chips/family/platform/layout/linker/bootstrap/sections.x). |
 | ROM | Chip routines available to the images: [S31 ROM facts](../chips/esp32s31/facts/rom-rev0.toml) generate its ROM script in the layout build directory. |
 | RTC retained | Reset-retained records in `.rtc_fast.persistent`, below the boot's stage word; the stage word (`.rtc_fast.boot_stage`, [`boot_stage`](../chips/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
@@ -99,7 +99,7 @@ contracts: [Hardware memory](hardware-memory.md).
   runtime's code, with the ROM's suspension and resumption of that hart's
   instruction cache: the data cache keeps running and keeps the PSRAM lines
   the bootstrap wrote. A declared hart starts during boot, before any executor,
-  through its generated entry, which installs its own PSRAM task stack and
+  through its generated entry, which installs its own task stack and
   calls the image's root for the hart (`secondary_entry!`); the boot hart's
   staged entries admit only the boot hart. A secondary hart's task root,
   interrupt handlers and exception root have complete stack bounds, and its
@@ -110,10 +110,16 @@ contracts: [Hardware memory](hardware-memory.md).
   the hart roots declared through `[package.metadata.open-radio] critical-section-hart`;
   a secondary hart's roots must not reach it.
 - `oer-staged-runtime-stacks.x` is generated from the same hart geometry as
-  the vectors. It places each task stack in PSRAM and each interrupt stack
-  in SRAM, with exact-size, memory-range, alignment and guard assertions.
-  Runtime linker-marker tables are generated and indexed by hart. BSS
-  follows all task ranges; empty ranges contribute no allocation.
+  the vectors. It places each interrupt stack in SRAM and each task stack in
+  the region the chip's `[memory] task-stacks` names: `psram` after the
+  runtime's uninitialized PSRAM, with BSS after the task ranges, or `sram`
+  after the DMA memory. It asserts exact sizes, memory ranges, alignment and
+  guards, and for each hart that its interrupt stack lies below its task
+  stack, which the trap entries' unsigned comparison of the two stack
+  pointers needs. A misspelled region, one the chip does not map and one the
+  generator cannot place the task stacks in are refused where the facts are
+  read. Runtime linker-marker tables are generated and indexed by hart;
+  empty ranges contribute no allocation.
 - An image that declares `task-stack = "proven"` sizes every used task
   stack to `align16(bound + minimum_free_bytes)` in the final link. Other
   images use that hart's policy `allocation_bytes`, else its

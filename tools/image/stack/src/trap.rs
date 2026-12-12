@@ -5,9 +5,10 @@
 //!
 //! A trap arrives with the interrupted context's `sp` and with `mscratch`
 //! holding the other stack: the interrupt stack's top in thread mode, the
-//! interrupted task's `sp` inside a trap. The interrupt stack (internal SRAM)
-//! lies below every task stack (PSRAM), so the interrupt stack's position is
-//! the lower of the two. The check executes the entry symbolically from its
+//! interrupted task's `sp` inside a trap. A hart's interrupt stack lies below
+//! its task stack (the link asserts it, whatever region the chip's
+//! `[memory] task-stacks` names), so the interrupt stack's position is the
+//! lower of the two. The check executes the entry symbolically from its
 //! first instruction to the call of its handler over every path: each memory
 //! access must address the frame below that position, which the entry may
 //! learn only from an unsigned comparison of the two values. Before an entry

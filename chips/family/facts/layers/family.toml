@@ -94,15 +94,17 @@ tie-break = "highest-line"
 level-writers = []
 
 # The staged runtime's placement contract (chips/family/platform/layout/linker/runtime):
-# code, data and the per-hart task stacks in PSRAM; interrupt entries, vector
-# tables, interrupt stacks, critical code and data, DMA data and the panic
-# entry and hook in SRAM; the interrupt table's handlers in SRAM or ROM.
+# code and data in PSRAM; the per-hart task stacks in the region the chip's
+# `[memory] task-stacks` names (a range rule's `region = "task-stacks"`);
+# interrupt entries, vector tables, interrupt stacks, critical code and data,
+# DMA data and the panic entry and hook in SRAM; the interrupt table's
+# handlers in SRAM or ROM.
 # A rule with `per-hart = true` stands once for each of the chip's harts,
 # `{hart}` replaced by its number; `bytes-per-hart` sizes a rule by the
 # number of harts; `per-line = true` numbers `{n}` by every vector-entry
 # line (1 to `[interrupts] lines` less one).
 [placement]
-name = "psram-code-psram-data-psram-stack"
+name = "psram-code-psram-data"
 image = { start = "__runtime_image_start", end = "__runtime_payload_end", origin = "runtime-psram" }
 entry = { symbol = "_runtime_start", text = ["__runtime_text_start", "__runtime_text_end"] }
 range = [
@@ -112,7 +114,7 @@ range = [
     { range = ["__runtime_dma_data_start", "__runtime_dma_bss_end"], region = "sram" },
     # Sized by the image's policy, else by the chip's stack policy
     # (`default_task_stack_bytes` of chips/<id>/facts/stack.toml).
-    { range = ["__runtime_cpu{hart}_task_stack_bottom", "__runtime_cpu{hart}_task_stack_top"], region = "psram", per-hart = true },
+    { range = ["__runtime_cpu{hart}_task_stack_bottom", "__runtime_cpu{hart}_task_stack_top"], region = "task-stacks", per-hart = true },
     { range = ["__runtime_cpu{hart}_irq_stack_bottom", "__runtime_cpu{hart}_irq_stack_top"], region = "sram", per-hart = true },
 ]
 symbol = [

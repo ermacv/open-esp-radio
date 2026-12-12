@@ -138,7 +138,19 @@ pub enum PmaRange {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PmaRegion {
     pub name: String,
-    pub region: String,
+    pub region: PmaPlace,
+}
+
+/// The region a PMA range takes its bounds and attributes from.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PmaPlace {
+    /// The chip's whole internal SRAM, the ROM's and the boot chain's
+    /// reserves included, with the `sram` region's attributes.
+    InternalSram,
+    /// A region of the memory map.
+    #[serde(untagged)]
+    Mapped(RegionName),
 }
 
 /// A PMA range of explicit bounds, access and cacheability.
@@ -328,11 +340,79 @@ impl Attributes {
     }
 }
 
+/// A region of the memory map, by the name a fact gives it. A name the
+/// facts misspell is refused where they are read; one the chip does not map
+/// is refused there too ([`Memory::region`] answers `None` for it).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RegionName {
+    /// The whole internal SRAM the image owns.
+    Sram,
+    /// The memory no reset entry initializes.
+    Retained,
+    /// The flash's execute-in-place window.
+    FlashXip,
+    /// The PSRAM after the bootstrap's probe page, where a staged runtime is
+    /// linked; it has the attributes of the `psram` it lies in.
+    RuntimePsram,
+    /// The module's whole PSRAM.
+    Psram,
+}
+
+impl RegionName {
+    /// The name as the facts write it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sram => "sram",
+            Self::Retained => "retained",
+            Self::FlashXip => "flash-xip",
+            Self::RuntimePsram => "runtime-psram",
+            Self::Psram => "psram",
+        }
+    }
+
+    /// The region whose `[memory.attributes]` entry this one has.
+    const fn attributes_of(self) -> Self {
+        match self {
+            Self::RuntimePsram => Self::Psram,
+            other => other,
+        }
+    }
+}
+
+impl core::fmt::Display for RegionName {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.write_str(self.as_str())
+    }
+}
+
+/// The region the runtime's task stacks lie in: one of the two the
+/// generated linker script places them in. Any other name is refused where
+/// the facts are read.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskStacks {
+    /// After the DMA memory in the internal SRAM, above the interrupt stacks.
+    Sram,
+    /// After the runtime's uninitialized PSRAM, before its `.bss`.
+    Psram,
+}
+
+impl TaskStacks {
+    /// The region the placement check holds them to.
+    pub const fn region(self) -> RegionName {
+        match self {
+            Self::Sram => RegionName::Sram,
+            Self::Psram => RegionName::Psram,
+        }
+    }
+}
+
 /// A region of the memory map with its name, as [`Memory::region`] names it,
 /// and its attributes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappedRegion {
-    pub name: &'static str,
+    pub name: RegionName,
     pub region: Region,
     pub attributes: Attributes,
 }
@@ -367,19 +447,17 @@ pub struct Memory {
     /// Memory no reset entry initializes (the chip's RTC fast or LP RAM),
     /// which keeps the panic record across a reset.
     pub retained: Option<Region>,
-    /// The region the runtime's task stacks lie in, by [`Memory::region`]
-    /// name.
-    pub task_stacks: String,
-    /// The attributes of every region the chip maps, by [`Memory::region`]
-    /// name: `sram`, `flash-xip` and, where mapped, `psram` and `retained`.
-    /// `runtime-psram` has the PSRAM's.
-    pub attributes: BTreeMap<String, Attributes>,
+    /// The region the runtime's task stacks lie in.
+    pub task_stacks: TaskStacks,
+    /// The attributes of every region the chip maps: `sram`, `flash-xip`
+    /// and, where mapped, `psram` and `retained`. `runtime-psram` has the
+    /// PSRAM's.
+    pub attributes: BTreeMap<RegionName, Attributes>,
 }
 
 impl Memory {
-    /// The region a placement rule names: `sram`, `retained`, `flash-xip`,
-    /// `psram` or `runtime-psram`; `None` for one the chip does not map.
-    pub fn region(&self, name: &str) -> Option<Region> {
+    /// The region `name` names; `None` for one the chip does not map.
+    pub fn region(&self, name: RegionName) -> Option<Region> {
         self.regions()
             .into_iter()
             .find(|mapped| mapped.name == name)
@@ -390,19 +468,19 @@ impl Memory {
     /// `runtime-psram` before the `psram` it lies in.
     pub fn regions(&self) -> Vec<MappedRegion> {
         let named = [
-            ("sram", "sram", Some(self.sram)),
-            ("retained", "retained", self.retained),
-            ("flash-xip", "flash-xip", Some(self.flash_xip)),
-            ("runtime-psram", "psram", self.runtime_psram),
-            ("psram", "psram", self.psram),
+            (RegionName::Sram, Some(self.sram)),
+            (RegionName::Retained, self.retained),
+            (RegionName::FlashXip, Some(self.flash_xip)),
+            (RegionName::RuntimePsram, self.runtime_psram),
+            (RegionName::Psram, self.psram),
         ];
         named
             .into_iter()
-            .filter_map(|(name, kind, region)| {
+            .filter_map(|(name, region)| {
                 Some(MappedRegion {
                     name,
                     region: region?,
-                    attributes: *self.attributes.get(kind)?,
+                    attributes: *self.attributes.get(&name.attributes_of())?,
                 })
             })
             .collect()
@@ -415,26 +493,22 @@ impl Memory {
             .find(|mapped| mapped.region.contains_range(start, end))
     }
 
-    /// The region the task stacks lie in.
-    pub fn task_stack_region(&self) -> Option<Region> {
-        self.region(&self.task_stacks)
-    }
-
     /// SRAM lies below PSRAM (the trap entries tell an interrupt stack from a
     /// task stack by address), the boot chain's loader and retained tail lie
     /// in SRAM and the retained memory, every mapped region has its
     /// attributes, and the ROM's SRAM ranges lie in the internal SRAM, those
     /// it keeps while an image runs clear of the application's SRAM.
     pub(crate) fn validate(&self, boot_chain: Option<&BootChain>, rom: Option<&Rom>) -> Result<()> {
-        let mut mapped: alloc::collections::BTreeSet<&str> = ["sram", "flash-xip"].into();
+        let mut mapped: alloc::collections::BTreeSet<RegionName> =
+            [RegionName::Sram, RegionName::FlashXip].into();
         if self.psram.is_some() {
-            mapped.insert("psram");
+            mapped.insert(RegionName::Psram);
         }
         if self.retained.is_some() {
-            mapped.insert("retained");
+            mapped.insert(RegionName::Retained);
         }
-        let stated: alloc::collections::BTreeSet<&str> =
-            self.attributes.keys().map(String::as_str).collect();
+        let stated: alloc::collections::BTreeSet<RegionName> =
+            self.attributes.keys().copied().collect();
         if stated != mapped {
             return Err(format!(
                 "`[memory.attributes]` must name exactly the mapped regions {mapped:?}, \
@@ -447,6 +521,13 @@ impl Memory {
             .is_some_and(|psram| self.sram.end() > psram.origin())
         {
             return Err("SRAM must lie below PSRAM".into());
+        }
+        let task_stacks = self.task_stacks.region();
+        if self.region(task_stacks).is_none() {
+            return Err(format!(
+                "`task-stacks` names region `{task_stacks}`, which the chip does not map"
+            )
+            .into());
         }
         if let Some(chain) = boot_chain {
             if !self.bootstrap_sram.contains_range(
@@ -805,14 +886,63 @@ pub struct Placement {
     pub range: Vec<RangeRule>,
     /// Symbols whose `bytes` from their address lie in a region.
     pub symbol: Vec<SymbolRule>,
-    /// The regions every handler of the `[interrupts]` table lies in;
-    /// `rom` names the mask ROM's code, as the `[rom]` ELF holds it.
-    pub interrupt_handlers: Vec<String>,
+    /// The regions every handler of the `[interrupts]` table lies in.
+    pub interrupt_handlers: Vec<HandlerRegion>,
     /// Allocated sections, by name prefix, that lie in a region.
     pub section: Vec<SectionRule>,
     /// Entries whose first instruction swaps `sp` with `mscratch` before
     /// anything touches the interrupted stack.
     pub stack_swap: Vec<Symbols>,
+}
+
+/// A place an interrupt handler may lie in.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HandlerRegion {
+    /// The mask ROM's code, as the `[rom]` ELF holds it.
+    Rom,
+    /// A region of the memory map.
+    #[serde(untagged)]
+    Mapped(RegionName),
+}
+
+impl core::fmt::Display for HandlerRegion {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Rom => out.write_str("rom"),
+            Self::Mapped(name) => out.write_str(name.as_str()),
+        }
+    }
+}
+
+impl Placement {
+    /// Every region the contract names is one `memory` maps.
+    pub(crate) fn validate(&self, memory: &Memory) -> Result<()> {
+        let named = self
+            .image
+            .iter()
+            .map(|image| image.origin)
+            .chain(self.range.iter().map(|rule| rule.region))
+            .chain(self.symbol.iter().map(|rule| rule.region))
+            .chain(self.section.iter().map(|rule| rule.region))
+            .chain(
+                self.interrupt_handlers
+                    .iter()
+                    .filter_map(|place| match place {
+                        HandlerRegion::Rom => None,
+                        HandlerRegion::Mapped(name) => Some(*name),
+                    }),
+            );
+        for name in named {
+            if memory.region(name).is_none() {
+                return Err(format!(
+                    "`[placement]` names region `{name}`, which the chip's `[memory]` does not map"
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The flattened image's span.
@@ -822,7 +952,7 @@ pub struct FlatImage {
     pub start: String,
     pub end: String,
     /// The region whose origin the image starts at.
-    pub origin: String,
+    pub origin: RegionName,
 }
 
 /// The entry point and its text.
@@ -838,7 +968,7 @@ pub struct Entry {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RangeRule {
     pub range: [String; 2],
-    pub region: String,
+    pub region: RegionName,
     /// The range's exact size, where the chip's stack policy or the image
     /// gives one: no facts file states it. A range sized at link time has
     /// none, and its region limits it.
@@ -854,7 +984,7 @@ pub struct SymbolRule {
     pub name: String,
     pub numbers: Option<[u32; 2]>,
     pub bytes: u64,
-    pub region: String,
+    pub region: RegionName,
     pub presence: Presence,
 }
 
@@ -872,7 +1002,7 @@ pub enum Presence {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct SectionRule {
     pub prefix: String,
-    pub region: String,
+    pub region: RegionName,
 }
 
 impl SymbolRule {

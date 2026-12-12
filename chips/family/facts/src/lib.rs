@@ -270,8 +270,8 @@ struct StatedMemory {
     flash_xip: Region,
     psram_origin: Option<u32>,
     retained: Option<Region>,
-    task_stacks: String,
-    attributes: alloc::collections::BTreeMap<String, Attributes>,
+    task_stacks: TaskStacks,
+    attributes: alloc::collections::BTreeMap<RegionName, Attributes>,
 }
 
 impl Facts {
@@ -529,6 +529,13 @@ impl Facts {
         if let Some(memory) = &self.memory {
             memory.validate(self.boot_chain.as_ref(), self.rom.as_ref())?;
         }
+        if let Some(placement) = &self.placement {
+            let memory = self
+                .memory
+                .as_ref()
+                .ok_or("`[placement]` names regions of a `[memory]` map the chip lacks")?;
+            placement.validate(memory)?;
+        }
         if let Some(rom) = &self.rom {
             rom.validate_functions()?;
         }
@@ -569,9 +576,14 @@ impl Facts {
 /// Expand the placement rules of the chip's harts and lines: a rule with
 /// `per-hart = true` stands once for each hart, `{hart}` replaced by its
 /// number, a rule with `bytes-per-hart` has `bytes` of that many for each
-/// hart, and a rule with `per-line = true` numbers `{n}` by every vector-entry
-/// line, 1 to `[interrupts] lines` less one.
+/// hart, a rule with `per-line = true` numbers `{n}` by every vector-entry
+/// line, 1 to `[interrupts] lines` less one, and a range rule's region
+/// `task-stacks` is the region `[memory] task-stacks` names.
 fn expand_rules(table: &mut Table) -> Result<()> {
+    let task_stacks = table
+        .get("memory")
+        .and_then(|memory| memory.get(TASK_STACKS))
+        .cloned();
     let interrupts = table.get("interrupts");
     let harts: Option<Vec<i64>> = interrupts
         .and_then(|interrupts| interrupts.get("harts"))
@@ -593,6 +605,13 @@ fn expand_rules(table: &mut Table) -> Result<()> {
                 expanded.push(rule);
                 continue;
             };
+            if kind == "range" && fields.get("region").and_then(Value::as_str) == Some(TASK_STACKS)
+            {
+                let region = task_stacks.clone().ok_or(
+                    "a `[placement] range` rule in region `task-stacks` needs `[memory] task-stacks`",
+                )?;
+                fields.insert("region".to_string(), region);
+            }
             match fields.remove("per-line") {
                 None => {}
                 Some(Value::Boolean(true)) => {
@@ -662,6 +681,10 @@ fn expand_rules(table: &mut Table) -> Result<()> {
     }
     Ok(())
 }
+
+/// The `[memory]` key, and the region a range rule names by it, of the
+/// region the task stacks lie in.
+const TASK_STACKS: &str = "task-stacks";
 
 /// `value` with `{hart}` replaced by `hart` in every string.
 fn with_hart(value: &Value, hart: &str) -> Value {
@@ -894,20 +917,27 @@ pub(crate) mod tests {
             .filter(|mapped| mapped.attributes.cached())
             .map(|mapped| mapped.name)
             .collect();
-        assert_eq!(cached, ["flash-xip", "runtime-psram", "psram"]);
+        assert_eq!(
+            cached,
+            [
+                RegionName::FlashXip,
+                RegionName::RuntimePsram,
+                RegionName::Psram
+            ]
+        );
         let sram = memory.sram;
         let at = memory
             .region_of(u64::from(sram.origin()), u64::from(sram.origin()) + 4)
             .expect("in SRAM");
-        assert_eq!(at.name, "sram");
+        assert_eq!(at.name, RegionName::Sram);
         assert!(at.attributes.kind == RegionKind::Dma);
         let runtime = memory.runtime_psram.expect("runtime PSRAM");
         let at = memory
             .region_of(u64::from(runtime.origin()), u64::from(runtime.origin()) + 4)
             .expect("in PSRAM");
-        assert_eq!(at.name, "runtime-psram");
+        assert_eq!(at.name, RegionName::RuntimePsram);
         assert!(at.attributes.cached() && at.attributes.writable());
-        assert_eq!(memory.region("retained"), memory.retained);
+        assert_eq!(memory.region(RegionName::Retained), memory.retained);
         assert!(
             memory
                 .region_of(u64::from(sram.end()), u64::from(sram.end()) + 4)
@@ -971,7 +1001,7 @@ pub(crate) mod tests {
                 .range
                 .iter()
                 .filter(|rule| rule.range[1].contains("irq_stack"))
-                .inspect(|rule| assert!(rule.region == "sram" && rule.bytes.is_none()))
+                .inspect(|rule| assert!(rule.region == RegionName::Sram && rule.bytes.is_none()))
                 .map(|rule| rule.range[1].clone())
                 .collect()
         };
@@ -1032,6 +1062,51 @@ pub(crate) mod tests {
         let mut no_lines: Table =
             toml::from_str(&rule("").replace("lines = 4\n", "")).expect("valid");
         assert!(expand_rules(&mut no_lines).is_err());
+    }
+
+    #[test]
+    fn every_region_a_fact_names_is_one_the_memory_map_names() {
+        let memory = |task_stacks: &str, rule_region: &str| {
+            format!(
+                "{CHIP}[memory]\ninternal-sram = {{ origin = 0x1000, length = 0x1000 }}\n\
+                 flash-xip = {{ origin = 0x10000, length = 0x1000 }}\n\
+                 task-stacks = '{task_stacks}'\n\
+                 [memory.attributes]\n\
+                 sram = {{ access = 'rwx', kind = 'dma' }}\n\
+                 flash-xip = {{ access = 'rx', kind = 'cached' }}\n\
+                 [placement]\nname = 'p'\n\
+                 range = [{{ range = ['a', 'b'], region = '{rule_region}' }}]\n\
+                 symbol = []\ninterrupt-handlers = []\nsection = []\nstack-swap = []\n"
+            )
+        };
+        let read = facts(&memory("sram", "task-stacks")).expect("the task stacks' region");
+        assert_eq!(read.memory.expect("memory").task_stacks, TaskStacks::Sram);
+        assert_eq!(
+            read.placement.expect("placement").range[0].region,
+            RegionName::Sram
+        );
+        // A misspelling, and a region the generator cannot place the task
+        // stacks in, are refused where the facts are read.
+        assert!(facts(&memory("sarm", "sram")).is_err());
+        assert!(facts(&memory("retained", "sram")).is_err());
+        assert!(facts(&memory("sram", "sarm")).is_err());
+        // A region the chip does not map: this chip fits no PSRAM.
+        let error = facts(&memory("sram", "psram")).expect_err("no PSRAM mapped");
+        assert!(error.to_string().contains("`psram`"), "{error}");
+        // The task stacks' fact and their rule are one fact.
+        let error = facts(&memory("psram", "task-stacks")).expect_err("no PSRAM mapped");
+        assert!(error.to_string().contains("`psram`"), "{error}");
+        let s31 = tracked("esp32s31");
+        let task_stacks = s31.memory.expect("memory").task_stacks;
+        let rules: Vec<_> = s31
+            .placement
+            .expect("placement")
+            .range
+            .into_iter()
+            .filter(|rule| rule.range[0].ends_with("_task_stack_bottom"))
+            .map(|rule| rule.region)
+            .collect();
+        assert_eq!(rules, [task_stacks.region(), task_stacks.region()]);
     }
 
     #[test]

@@ -22,7 +22,7 @@
 
 use std::{collections::BTreeSet, mem::offset_of};
 
-use oer_chips_family_facts::{Facts, Region};
+use oer_chips_family_facts::{Facts, Region, RegionName};
 use oer_chips_family_platform_layout::{
     Layout, Region as LayoutRegion,
     stage_two::{self, Header},
@@ -111,7 +111,7 @@ fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
             format!("__runtime_cpu{hart}_irq_stack_top"),
         ];
         let rule = placement.range.iter().find(|rule| rule.range == names);
-        if rule.is_none_or(|rule| rule.region != "sram" || rule.bytes.is_some()) {
+        if rule.is_none_or(|rule| rule.region != RegionName::Sram || rule.bytes.is_some()) {
             found.push(format!(
                 "irq stack of hart {hart}: chip.toml [placement] {rule:?}, not SRAM sized at link time"
             ));

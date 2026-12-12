@@ -116,7 +116,9 @@ psram-origin = 0x50000000
 # SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/ld/esp32s31/memory.ld.in`
 # (lp_reserved_seg at 0x2E008000 - RESERVE_RTC_MEM).
 retained = { origin = 0x2e000000, length = 0x8000 }
-# The runtime's task stacks lie in PSRAM.
+# The region the runtime's task stacks lie in: `psram` (after the runtime's
+# uninitialized PSRAM, before its `.bss`) or `sram` (after the DMA memory,
+# above the interrupt stacks). The generated linker script places them there.
 task-stacks = "psram"
 
 # What each region is. The internal SRAM is instruction and data RAM at one

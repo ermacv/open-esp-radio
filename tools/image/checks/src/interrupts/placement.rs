@@ -83,7 +83,7 @@ impl Sram {
         let mut ranges = Vec::new();
         if let Some(placement) = &profile.facts.placement {
             for rule in &placement.range {
-                if rule.region != "sram" {
+                if rule.region != oer_chips_family_facts::RegionName::Sram {
                     continue;
                 }
                 let [start, end] = &rule.range;

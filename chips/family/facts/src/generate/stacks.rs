@@ -1,6 +1,7 @@
 //! Per-hart stack placement, symbol tables and exact assembly coverage.
 
 use super::{Result, String, Vec, Vectors, entry_symbols, format};
+use crate::TaskStacks;
 
 impl Vectors {
     /// Linker output sections and assertions, indexed by the complete geometry.
@@ -15,19 +16,42 @@ impl Vectors {
                 "__runtime_cpu{hart}_irq_stack_bottom = ABSOLUTE(.);\n__runtime_cpu{hart}_irq_stack_guard_end = ABSOLUTE(. + __runtime_cpu{hart}_irq_stack_guard_bytes);\n. += IRQ_STACK_HART{hart}_BYTES;\n__runtime_cpu{hart}_irq_stack_top = ABSOLUTE(.);"
             );
         }
-        text.push_str("} > INTERNAL_LOW\n} INSERT BEFORE .isr.text;\nSECTIONS {\n.psram.task_stacks ALIGN(__runtime_psram_noinit_end, 64) (NOLOAD) : {\n");
+        // The task stacks lie in the region the chip's `[memory] task-stacks`
+        // names; the runtime's `.bss` starts after what the generated part
+        // put in PSRAM.
+        let (section, after, region, insert, bss_after) = match self.task_stacks {
+            TaskStacks::Psram => (
+                ".psram.task_stacks",
+                "__runtime_psram_noinit_end",
+                "PSRAM_RUNTIME",
+                "BEFORE .bss",
+                "__runtime_task_stacks_end",
+            ),
+            TaskStacks::Sram => (
+                ".sram.task_stacks",
+                "ADDR(.dma.bss) + SIZEOF(.dma.bss)",
+                "INTERNAL_LOW",
+                "AFTER .dma.bss",
+                "__runtime_psram_noinit_end",
+            ),
+        };
+        add!(
+            text,
+            "}} > INTERNAL_LOW\n}} INSERT BEFORE .isr.text;\nSECTIONS {{\n{section} ALIGN({after}, 64) (NOLOAD) : {{\n"
+        );
         for hart in 0..self.harts {
             add_line!(
                 text,
                 ". = TASK_STACK_HART{hart}_BYTES > 0 ? ALIGN(64) : .;\n__runtime_cpu{hart}_task_stack_bottom = ABSOLUTE(.);\n. += TASK_STACK_HART{hart}_BYTES;\n__runtime_cpu{hart}_task_stack_top = ABSOLUTE(.);"
             );
         }
-        text.push_str(". = ALIGN(64);\n__runtime_task_stacks_end = ABSOLUTE(.);\n} > PSRAM_RUNTIME\n} INSERT BEFORE .bss;\n");
+        add!(
+            text,
+            ". = ALIGN(64);\n__runtime_task_stacks_end = ABSOLUTE(.);\n}} > {region}\n}} INSERT {insert};\n__runtime_bss_after = {bss_after};\n"
+        );
         for hart in 0..self.harts {
-            for (kind, input, region) in [
-                ("irq", "IRQ", "INTERNAL_LOW"),
-                ("task", "TASK", "PSRAM_RUNTIME"),
-            ] {
+            for (kind, input, region) in [("irq", "IRQ", "INTERNAL_LOW"), ("task", "TASK", region)]
+            {
                 let bottom = format!("__runtime_cpu{hart}_{kind}_stack_bottom");
                 let top = format!("__runtime_cpu{hart}_{kind}_stack_top");
                 add_line!(
@@ -38,6 +62,12 @@ impl Vectors {
             add_line!(
                 text,
                 "ASSERT(IRQ_STACK_HART{hart}_BYTES == 0 || __runtime_cpu{hart}_irq_stack_guard_bytes == 0 ? 1 : (IRQ_STACK_HART{hart}_BYTES > __runtime_cpu{hart}_irq_stack_guard_bytes && (__runtime_cpu{hart}_irq_stack_bottom % __runtime_cpu{hart}_irq_stack_guard_bytes) == 0), \"hart {hart} IRQ stack bottom must be guard aligned with usable storage\")"
+            );
+            // The trap entry tells the interrupt stack from the task stack
+            // by an unsigned comparison of the two stack pointers.
+            add_line!(
+                text,
+                "ASSERT(__runtime_cpu{hart}_irq_stack_top < __runtime_cpu{hart}_task_stack_bottom, \"hart {hart}'s interrupt stack must lie below its task stack\")"
             );
             if hart != self.boot_hart {
                 add_line!(
@@ -74,7 +104,7 @@ impl Vectors {
         );
         add_line!(
             text,
-            "ASSERT(HART_COUNT == {}, \"stack geometry disagrees with facts\")\nASSERT(TASK_STACK_HART{boot}_BYTES > 0 && IRQ_STACK_HART{boot}_BYTES > 0, \"boot hart needs both stacks\")\nASSERT(ORIGIN(INTERNAL_LOW) + LENGTH(INTERNAL_LOW) <= ORIGIN(PSRAM_RUNTIME), \"every IRQ stack must lie below every task stack\")",
+            "ASSERT(HART_COUNT == {}, \"stack geometry disagrees with facts\")\nASSERT(TASK_STACK_HART{boot}_BYTES > 0 && IRQ_STACK_HART{boot}_BYTES > 0, \"boot hart needs both stacks\")",
             self.harts
         );
         text

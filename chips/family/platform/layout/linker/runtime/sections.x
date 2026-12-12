@@ -219,7 +219,9 @@ SECTIONS
     __runtime_psram_noinit_end = ABSOLUTE(.);
   } > PSRAM_RUNTIME
 
-  .bss ALIGN(__runtime_task_stacks_end, 64) (NOLOAD) :
+  /* `__runtime_bss_after` is the generated stack placement's: the task
+     stacks' end where they lie in PSRAM, else `.psram.noinit`'s. */
+  .bss ALIGN(__runtime_bss_after, 64) (NOLOAD) :
   {
     __runtime_data_bss_start = ABSOLUTE(.);
     _bss_start = ABSOLUTE(.);

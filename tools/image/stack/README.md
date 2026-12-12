@@ -390,8 +390,9 @@ table's entries from the words its relocations name (an empty slot holds
 zero), and `trap_entry` checks one entry by executing it symbolically on every
 path to the call of its handler: the trap arrives with the interrupted `sp`
 and `mscratch`, the other stack (the interrupt stack's top in thread mode, the
-task's `sp` inside a trap), and the interrupt stack (SRAM) lies below every
-task stack (PSRAM). Each memory access must address the entry's frame below
+task's `sp` inside a trap), and a hart's interrupt stack lies below its task
+stack (the link asserts it, in whichever region the chip's
+`[memory] task-stacks` places the task stacks). Each memory access must address the entry's frame below
 the lower of the two, which the entry may learn only from an unsigned
 comparison of both (a register swap through three `xor`s keeps the values
 apart); an access before that, an unknown transfer or different handlers on
