@@ -22,7 +22,13 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
         previous_exception: evidence.previous_exception.map(|record| (record.trap, record.observed)),
     };
     let writer = WRITER.try_take().ok_or(Error::Storage)?;
+    // TRIAL tasks/663: a boot after one without an exception record traps on
+    // its task, so that the next boot serves the record as its post-mortem.
+    let trap = records.previous_exception.is_none();
     Ok(boot.run(move || async move {
+        if trap {
+            oer_portable_riscv::illegal_instruction();
+        }
         // The AES service is commands alone: nothing observes, and the
         // engine commands, each unwrap to completion on the library's
         // synchronous AES engine.
