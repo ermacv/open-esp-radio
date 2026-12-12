@@ -296,6 +296,10 @@ struct Search {
     dcodes: Option<[u8; 2]>,
     loopback: (i8, i8),
     passes: &'static [Pass],
+    /// After the last measurement, when it was outside the window: the
+    /// loopback's gains and the DC offset set again (its `attenuation`
+    /// unused).
+    last: Option<Pass>,
     attenuation: u8,
     covers: &'static [Cover],
 }
@@ -307,6 +311,7 @@ const ONE_PASS: Search = Search {
     dcodes: Some([0x61, 0x5e]),
     loopback: (20, 53),
     passes: &[pass(0x20, 0x30)],
+    last: None,
     attenuation: 0x30,
     covers: &[COVER_A, COVER_A],
 };
@@ -318,8 +323,10 @@ const LOOPBACK: u16 = 0x0a35;
 /// says: each pass's seven gain forces; on the first, the D-codes' bytes
 /// and the loopback TX coefficients, gain then phase; the DC offset; the
 /// tone's two forces; the library's tone at the pass's attenuation with
-/// the selector 0x80 around the total power; then the data. The first
-/// estimate ready as `ready` says. Whether it ended.
+/// the selector 0x80 around the total power; after the last measurement,
+/// when it was outside the window, the gains and the DC offset once more
+/// (`last`); then the data. The first estimate ready as `ready` says.
+/// Whether it ended.
 ///
 /// SOURCE: libphy `phy_set_rx_gain_cal_iq_new`, `phy_set_lb_txiq_new`.
 fn vendor_search<A: Answers>(
@@ -360,6 +367,16 @@ fn vendor_search<A: Answers>(
         let ended = vendor_total_power(counter, hardware, true);
         hardware.stop_calibration_tone_paths();
         if !ended {
+            return false;
+        }
+    }
+    if let Some(last) = search.last {
+        for (selector, path, value) in loopback_gain(last.baseband) {
+            if vendor_force(counter, hardware, selector, path, value).is_err() {
+                return false;
+            }
+        }
+        if !vendor_dc_offset(counter, hardware, last.dc_offset, last.rounds, ready) {
             return false;
         }
     }
@@ -829,26 +846,37 @@ fn found(attenuation: u8, baseband: u8, dco: [u32; 2]) -> PhyRxIqGainOutcome {
 
 /// `phy_set_rx_gain_cal_iq_new(0, …)`: the window's power is above 0xfff
 /// and at most 0x20000. Inside it one pass; below it a second pass 0x18
-/// lower; above it a second pass at the baseband gain zero. The first
-/// pass alone writes channel six's D-codes and the loopback TX
+/// lower; above it a second pass at the baseband gain zero. A second
+/// measurement outside the window moves the gain or the attenuation once
+/// more, and the loopback's gains and the DC offset are set again before
+/// the data (SOURCE: libphy `phy_set_rx_gain_cal_iq_new` +0x188..+0x1e0).
+/// The first pass alone writes channel six's D-codes and the loopback TX
 /// coefficient; the data follows at the search's attenuation.
 #[test]
 fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
     const DCO: [u32; 2] = [0x0100_0100, 0];
-    for (accumulator, passes, attenuation, baseband) in [
-        // 0xfff.
+    for (accumulator, passes, last, attenuation, baseband) in [
+        // 0xfff: below twice, the attenuation lowered after each.
         (
             0x0007_ff80,
             &[pass(0x20, 0x30), pass(0x20, 0x18)][..],
-            0x18,
+            Some(pass(0x20, 0)),
+            0,
             0x20,
         ),
         // 0x1000.
-        (0x0008_0000, &[pass(0x20, 0x30)][..], 0x30, 0x20),
+        (0x0008_0000, &[pass(0x20, 0x30)][..], None, 0x30, 0x20),
         // 0x20000.
-        (0x0100_0000, &[pass(0x20, 0x30)][..], 0x30, 0x20),
-        // 0x20001.
-        (0x0100_0080, &[pass(0x20, 0x30), pass(0, 0x30)][..], 0x30, 0),
+        (0x0100_0000, &[pass(0x20, 0x30)][..], None, 0x30, 0x20),
+        // 0x20001: above twice, the baseband gain dropped, then the
+        // attenuation raised.
+        (
+            0x0100_0080,
+            &[pass(0x20, 0x30), pass(0, 0x30)][..],
+            Some(pass(0, 0x48)),
+            0x48,
+            0,
+        ),
     ] {
         let passes: &'static [Pass] = passes.to_vec().leak();
         assert_eq!(
@@ -858,6 +886,7 @@ fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
                 LOOPBACK,
                 Search {
                     passes,
+                    last,
                     attenuation,
                     ..ONE_PASS
                 },
@@ -905,8 +934,9 @@ fn the_gain_search_writes_the_loopback_word_and_reads_no_d_code() {
     }
 }
 
-/// The search's DC offset begins at I and Q 0x100, and the second pass's
-/// begins where the first pass's ended: an I and a Q of
+/// The search's DC offset begins at I and Q 0x100, the second pass's
+/// begins where the first pass's ended and the one after the second
+/// measurement where the second's ended: an I and a Q of
 /// `(0x004e_2500 >> 6) / 0xfa1` = 20 and -20, outside the offset's
 /// threshold, move I down and Q up by 20 for twelve rounds.
 #[test]
@@ -932,19 +962,26 @@ fn the_gain_search_carries_its_dc_offset_into_its_second_pass() {
         rounds: rounds([16, 496]),
         ..pass(0x20, 0x18)
     };
+    // 16 - 240 and 496 + 240, after the second measurement.
+    let last = Pass {
+        dc_offset: [16_u16.wrapping_sub(240), 736],
+        rounds: rounds([16_u16.wrapping_sub(240), 736]),
+        ..pass(0x20, 0)
+    };
     let (result, record) = searched(
         script,
         [0x21, 0x1e],
         LOOPBACK,
         Search {
             passes: [first, second].to_vec().leak(),
-            attenuation: 0x18,
+            last: Some(last),
+            attenuation: 0,
             ..ONE_PASS
         },
     );
     assert_eq!(
         result.map(|outcome| (outcome.attenuation, outcome.rf_attempts)),
-        Ok((0x18, 2))
+        Ok((0, 2))
     );
     assert_eq!(record, PhyRecord::Clean);
 }

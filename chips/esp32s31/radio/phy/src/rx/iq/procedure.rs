@@ -461,14 +461,16 @@ const fn power_in_window(power: i32) -> bool {
     power > 0x0fff && power <= 0x2_0000
 }
 
-/// `phy_set_rx_gain_cal_iq_new(0, …)`, whole: up to two passes of the
-/// loopback's seven gain forces; on the first, channel six's D-codes when
-/// both are known, the loopback TX-IQ word written as it is; the RX DC
-/// offset; the tone's two forces; the total power inside the tone. A
-/// power inside the window, or the second pass, takes the data; a power
-/// above it drops the baseband gain, or once it is zero raises the
-/// attenuation by 0x18 up to 0x78; a power below it lowers the
-/// attenuation by 0x18.
+/// `phy_set_rx_gain_cal_iq_new(0, …)`, whole: the loopback's seven gain
+/// forces, channel six's D-codes when both are known, the loopback TX-IQ
+/// word written as it is, the RX DC offset; then up to two measurements,
+/// each the tone's two forces and the total power inside the tone. A power
+/// inside the window takes the data at once; a power above it drops the
+/// baseband gain, or once it is zero raises the attenuation by 0x18 up to
+/// 0x78; a power below it lowers the attenuation by 0x18. After each
+/// measurement outside the window, the second's too, the loopback's gains
+/// and the RX DC offset are set again; then the data, at the attenuation
+/// so reached.
 ///
 /// # Errors
 ///
@@ -486,49 +488,51 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
     let mut attenuation = 0x30_u8;
     let mut baseband_gain = 0x20_u8;
     let mut dco_configuration = [0x0100_0100, 0];
-    for pass in 0..GAIN_PASSES {
-        for index in 0..7 {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                loopback_gain_transaction(index, baseband_gain),
-                record,
-                site,
-            )?;
-        }
-        if pass == 0 {
-            if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
-                crate::tx::iq::write_external_dcodes(
-                    counter,
-                    registers,
-                    parameters.channel_6_dcode,
-                    record,
-                    site,
-                )?;
-            }
-            // SOURCE: libphy `phy_set_rx_gain_cal_iq_new` +0xa8
-            // `phy_set_lb_txiq_new`: the loopback word decoded and written
-            // as it is, no D-code read.
-            let [gain, phase] = decode_txiq_coefficient(parameters.loopback_tx_iq);
-            crate::hardware::configure_phy_txiq_coefficient(
-                registers,
-                PhyTxIqCoefficientKind::Gain,
-                gain,
-            );
-            crate::hardware::configure_phy_txiq_coefficient(
-                registers,
-                PhyTxIqCoefficientKind::Phase,
-                phase,
-            );
-        }
-        dco_configuration = crate::rx::dc_offset::rx_dco::<D, K>(
+    // The set-up, once: the loopback's gains, channel six's D-codes when
+    // both are known, the loopback TX-IQ word, the RX DC offset.
+    for index in 0..7 {
+        crate::analog::pbus::force(
             counter,
             registers,
-            dco_configuration,
+            loopback_gain_transaction(index, baseband_gain),
             record,
-            WaitSite::RxDcOffset,
-        )?
-        .configuration;
+            site,
+        )?;
+    }
+    if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
+        crate::tx::iq::write_external_dcodes(
+            counter,
+            registers,
+            parameters.channel_6_dcode,
+            record,
+            site,
+        )?;
+    }
+    // SOURCE: libphy `phy_set_rx_gain_cal_iq_new` +0xa8
+    // `phy_set_lb_txiq_new`: the loopback word decoded and written
+    // as it is, no D-code read.
+    let [gain, phase] = decode_txiq_coefficient(parameters.loopback_tx_iq);
+    crate::hardware::configure_phy_txiq_coefficient(registers, PhyTxIqCoefficientKind::Gain, gain);
+    crate::hardware::configure_phy_txiq_coefficient(
+        registers,
+        PhyTxIqCoefficientKind::Phase,
+        phase,
+    );
+    dco_configuration = crate::rx::dc_offset::rx_dco::<D, K>(
+        counter,
+        registers,
+        dco_configuration,
+        record,
+        WaitSite::RxDcOffset,
+    )?
+    .configuration;
+    // Up to two measurements; after each outside the window the gain or
+    // the attenuation moves and the loopback's gains and the RX DC offset
+    // are set again, the second's too, before the data. SOURCE: libphy
+    // `phy_set_rx_gain_cal_iq_new` +0x188..+0x1e0 (the adjustment, then
+    // `phy_set_loopback_gain` and `phy_pbus_rx_dco_cal`, then the pass
+    // count `s9`).
+    for _ in 0..GAIN_PASSES {
         for index in 0..2 {
             crate::analog::pbus::force(
                 counter,
@@ -549,7 +553,7 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
                 rx_iq_total_power::<D, K>(counter, registers, POWER_CONTROL, record, site)
             },
         )?;
-        if pass != 0 || power_in_window(power) {
+        if power_in_window(power) {
             break;
         }
         if power > 0x2_0000 {
@@ -561,6 +565,23 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
         } else {
             attenuation = attenuation.saturating_sub(0x18);
         }
+        for index in 0..7 {
+            crate::analog::pbus::force(
+                counter,
+                registers,
+                loopback_gain_transaction(index, baseband_gain),
+                record,
+                site,
+            )?;
+        }
+        dco_configuration = crate::rx::dc_offset::rx_dco::<D, K>(
+            counter,
+            registers,
+            dco_configuration,
+            record,
+            WaitSite::RxDcOffset,
+        )?
+        .configuration;
     }
     let data = rx_iq_data::<D, K>(
         counter,
