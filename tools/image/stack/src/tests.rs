@@ -1803,6 +1803,54 @@ fn a_labelled_dispatch_at_a_constant_names_its_table() {
     assert_eq!(swept(&bounded).unwrap().compiler_tables, []);
 }
 
+/// A labelled dispatch whose entry's address the code makes once and
+/// carries through a stack slot to the load, as a compiler that hoists it
+/// out of a loop does, the index unknown.
+fn spilled_dispatch() -> Symbol {
+    Symbol {
+        name: "spilled",
+        frame: Some(16),
+        words: vec![
+            SP_DOWN_16,
+            0x0025_1513, // slli a0, a0, 2
+            0x0000_2637, // lui a2, 2
+            0x0006_0613, // addi a2, a2, 0: the labelled table
+            0x00c5_0533, // add a0, a0, a2
+            0x00a1_2023, // sw a0, 0(sp)
+            0x0001_2503, // lw a0, 0(sp)
+            0x0005_2503, // lw a0, 0(a0)
+            SP_UP_16,
+            0x0005_0067, // jr a0
+            RET,
+            RET,
+        ],
+    }
+}
+
+#[test]
+fn a_table_dispatched_through_a_stack_slot_is_its_unresolved_jump_s_hole_alone() {
+    let image = labelled(&[spilled_dispatch()], &[TEXT + 40, TEXT + 44]);
+    let analysis = analyze(&image, &[], &[]).unwrap();
+    // Neither the sweep nor the value analysis knows the base: the jump
+    // stays unresolved, through the word it loaded.
+    let unresolved: Vec<_> = analysis.functions[&TEXT]
+        .transfers
+        .iter()
+        .map(|transfer| (transfer.site, transfer.target, transfer.source))
+        .collect();
+    assert_eq!(unresolved, [(TEXT + 36, None, Some(TargetSource::Memory))]);
+    assert_eq!(analysis.functions[&TEXT].jump_tables, []);
+    // The table's structure is no reason against every bound.
+    let resolutions = with_facts(&image, |facts| {
+        let view = jump_tables::view(facts, &mut Work::new(u64::MAX))?;
+        Ok(jump_tables::resolutions(&view, &analysis))
+    })
+    .unwrap();
+    assert_eq!(resolutions, Resolutions::new());
+    // The jump is a hole: no bound of the function.
+    assert_eq!(analysis.bound(TEXT).unwrap().bytes, None);
+}
+
 #[test]
 fn a_relocation_that_disagrees_with_its_word_fails() {
     let mut image = labelled(&[dispatch(false)], &[TEXT + 24, TEXT + 28]);

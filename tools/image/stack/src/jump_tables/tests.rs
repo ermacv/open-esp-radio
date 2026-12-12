@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Function, TableDispatch};
+use crate::{Function, TableDispatch, TargetSource, Transfer, TransferKind};
 use std::collections::BTreeMap;
 
 const TABLE: u32 = 0x2000;
@@ -18,6 +18,9 @@ struct Dispatcher {
     /// The value analysis's exact bases of unresolved dispatches, by site.
     bases: Vec<(u32, u32)>,
     holes: Vec<(u32, Reason)>,
+    /// Its transfers: an unresolved one stands for a dispatch whose base
+    /// neither knows.
+    transfers: Vec<Transfer>,
     /// Whether the value analysis's graph is complete.
     complete: bool,
 }
@@ -48,7 +51,7 @@ fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
         expression_limited: false,
         limit_events: [0; 2],
         terminal_recursive_callees: false,
-        transfers: Vec::new(),
+        transfers: dispatcher.transfers,
         code_facts: BTreeMap::new(),
         site_depths: BTreeMap::new(),
         call_arguments: BTreeMap::new(),
@@ -243,4 +246,46 @@ fn an_address_one_word_past_the_table_is_not_the_table_s() {
         refused(&view(Some(ARMS.to_vec()), made), &analysis(linear())),
         None
     );
+}
+
+/// An unresolved transfer at the dispatch's site, of `kind` through a
+/// target from `source`.
+fn unresolved(kind: TransferKind, source: TargetSource) -> Transfer {
+    Transfer {
+        site: SITE,
+        target: None,
+        kind,
+        source: Some(source),
+        table: None,
+        load: None,
+    }
+}
+
+#[test]
+fn an_unresolved_jump_through_a_loaded_word_is_a_hole_of_its_own_not_the_table_s() {
+    // The entry's address carried through a stack slot with an unknown
+    // index: neither the sweep nor the value analysis knows the base, and
+    // the jump stays unresolved.
+    let carried = Dispatcher {
+        transfers: vec![unresolved(TransferKind::Tail, TargetSource::Memory)],
+        ..Dispatcher::default()
+    };
+    assert_eq!(refused(&arms(), &analysis(carried)), None);
+    // A call through a loaded word, or a jump through another register or a
+    // stack slot, is no dispatch through a table.
+    for (kind, source) in [
+        (TransferKind::Call, TargetSource::Memory),
+        (TransferKind::Tail, TargetSource::Register),
+        (TransferKind::Tail, TargetSource::StackSlot),
+    ] {
+        let other = Dispatcher {
+            transfers: vec![unresolved(kind, source)],
+            ..Dispatcher::default()
+        };
+        let detail = refused(&arms(), &analysis(other)).unwrap();
+        assert!(
+            detail.contains("nor an unresolved jump through a loaded word"),
+            "{detail}"
+        );
+    }
 }
