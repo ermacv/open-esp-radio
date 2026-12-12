@@ -5,6 +5,9 @@
 //! `search-replay spacing <record.json>`: a parabola's vertex over a dense
 //! scan's curves: its error by points and spacing, the fits without a
 //! vertex, and the fits a far start needs.
+//! `search-replay registration <record.json>`: a registration's searches
+//! from their recorded start: how far it lies from the vendor's result and
+//! the fits a parabola needs from there.
 //! `search-replay codes <record.json>`: each scan's candidate codes, the
 //! reference's and each parabola's, for the leakage left after each.
 //! `search-replay board <record.json> [<conversion ns>]`: every search over
@@ -26,7 +29,7 @@ use oer_tools_analysis_search_replay::{board, record};
 /// Runs per row.
 const RUNS: u32 = 400;
 
-const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json> | search-replay rx <label>=<record.json>...";
+const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json> | search-replay registration <record.json> | search-replay rx <label>=<record.json>...";
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -36,6 +39,7 @@ fn main() -> std::process::ExitCode {
         ["codes", path] => candidate_codes(path),
         ["dense", points, leaks] => dense_scan(points, leaks),
         ["spacing", points] => spacing(points),
+        ["registration", points] => registration(points),
         ["rx", ref records @ ..] if !records.is_empty() => rx(records),
         ["board", path, nanos] => match nanos.parse() {
             Ok(nanos) => recorded(path, Some(nanos)),
@@ -100,6 +104,16 @@ fn spacing(points: &str) -> Result<String, String> {
     Ok(oer_tools_analysis_search_replay::spacing::report(
         &curves, noise, 200,
     ))
+}
+
+/// A registration's record `points`: the far start from its recorded
+/// starts.
+fn registration(points: &str) -> Result<String, String> {
+    let bytes = std::fs::read(points).map_err(|error| format!("{points}: {error}"))?;
+    let scans = record::scans(&bytes).map_err(|refusal| format!("{points}: {refusal:?}"))?;
+    let noise = oer_tools_analysis_search_replay::replay::noise(&scans).unwrap_or(0);
+    let (curves, left) = oer_tools_analysis_search_replay::spacing::registration(&scans);
+    Ok(oer_tools_analysis_search_replay::spacing::registration_report(&curves, left, noise, 200))
 }
 
 /// The candidate codes of the record at `path`.
