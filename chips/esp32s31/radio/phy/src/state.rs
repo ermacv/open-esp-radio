@@ -24,19 +24,39 @@ use crate::{
     tx::dc_power_detector::{PhyTxDcPwdetOutcome, PhyTxDcPwdetParameters},
 };
 
+/// Channel 14's option of the vendor's channel procedure
+/// (`phy_chan14_mic_cfg_new`'s gate, the byte `phy_param+38`): with it on,
+/// every channel switch writes a field of the baseband and the most power
+/// for channel 14 or for any other channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Channel14Mic {
+    /// The vendor's procedure treats channel 14 as any channel.
+    Off,
+    /// The switch's channel-14 branch runs. Refused by the channel until
+    /// that branch is written (`PhyChipChannelFailure::Channel14MicEnabled`).
+    On,
+}
+
 /// The application's choice for one ESP32-S31 radio instance: what the
 /// PHY's vendor cells do not fix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyConfig {
-    channel_14_mic_enabled: bool,
+    channel_14_mic: Channel14Mic,
 }
 
 impl PhyConfig {
     /// The configuration the product registers with.
     pub const fn production() -> Self {
         Self {
-            // `phy_chan14_mic_cfg_new`'s argument, not a `phy_param` cell.
-            channel_14_mic_enabled: false,
+            channel_14_mic: Channel14Mic::Off,
+        }
+    }
+
+    /// This configuration with channel 14's option `mic`.
+    #[must_use]
+    pub const fn with_channel_14_mic(self, mic: Channel14Mic) -> Self {
+        Self {
+            channel_14_mic: mic,
         }
     }
 }
@@ -614,9 +634,9 @@ impl PhyState {
         self.wifi.rx_iq_coefficient = coefficient;
     }
 
-    /// Channel 14's mic option, which the profile refuses.
-    pub(crate) const fn channel_14_mic_enabled(&self) -> bool {
-        self.config.channel_14_mic_enabled
+    /// Channel 14's option the registration chose.
+    pub(crate) const fn channel_14_mic(&self) -> Channel14Mic {
+        self.config.channel_14_mic
     }
 
     /// The Wi-Fi gain base the channel's TX gain is computed at, as the

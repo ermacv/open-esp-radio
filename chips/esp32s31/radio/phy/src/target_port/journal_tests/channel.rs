@@ -150,7 +150,7 @@ async fn vendor_order<A: Answers>(
     depth: PhyForceTxRxDepth,
 ) -> Result<(), Failure> {
     use oer_chips_esp32s31_hal::radio::phy::{agc, frequency, i2c};
-    let validated = REQUEST.validate(false)?;
+    let validated = REQUEST.validate(crate::Channel14Mic::Off)?;
     agc::disable(hardware);
     if let Some(force) = depth.enter() {
         crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
@@ -389,19 +389,47 @@ fn a_refused_request_writes_nothing() {
             state,
             PhyForceTxRxDepth::OUTERMOST,
             ChannelRequest {
-                channel_or_frequency: 14,
+                channel_or_frequency: 15,
                 cbw: 0,
             },
         )
     })
     .0;
-    assert_eq!(answer, Err(Failure::UnsupportedChannel(14)));
+    assert_eq!(answer, Err(Failure::UnsupportedChannel(15)));
     let acquired = {
         let mut log = JournalLog::new(ready());
         over(&mut log, async |_timer, _hardware, _state| {});
         places(&log).len()
     };
     assert_eq!(places(&log).len(), acquired);
+}
+
+/// Channel 14 runs the channel's whole program, as any channel, and
+/// answers what it tuned.
+#[test]
+fn channel_14_runs_the_program_and_tunes() {
+    let mut log = JournalLog::new(ready());
+    let (answer, state) = over(&mut log, async |timer, hardware, state| {
+        channel::<RomShortDelay, _, _, _>(
+            timer,
+            hardware,
+            &mut NoopPhyTargetObserver,
+            state,
+            PhyForceTxRxDepth::OUTERMOST,
+            ChannelRequest {
+                channel_or_frequency: 14,
+                cbw: 0,
+            },
+        )
+    });
+    assert_eq!(
+        answer,
+        Ok(Tuned {
+            channel: 14,
+            cbw: 0
+        })
+    );
+    assert_eq!(state.current_wifi_channel(), 14);
 }
 
 /// The program writes what it tuned and the temperature it read into the
@@ -681,4 +709,104 @@ fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
     // The write completed: the gain's 32 entries and the nested pair were
     // written before the read hung.
     assert!(read_count > write_count, "{read_count} {write_count}");
+}
+
+/// What a channel switch did to the MAC and the channel, in order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    Stop,
+    State,
+    Channel,
+    Restart,
+}
+
+/// A MAC that is busy for `busy` reads of its state and then idle,
+/// writing what it is asked into `steps`.
+struct Mac {
+    busy: u32,
+    steps: std::vec::Vec<Step>,
+}
+
+impl crate::target_port::MacChannelSwitch for Mac {
+    fn request_mac_stop(&mut self) {
+        self.steps.push(Step::Stop);
+    }
+
+    fn mac_active_state(&mut self) -> u8 {
+        self.steps.push(Step::State);
+        match self.busy.checked_sub(1) {
+            Some(left) => {
+                self.busy = left;
+                1
+            }
+            None => 0,
+        }
+    }
+
+    fn restart_mac(&mut self) {
+        self.steps.push(Step::Restart);
+    }
+}
+
+/// A switch over `mac` whose channel answers `channel`.
+fn switch(
+    mac: &mut Mac,
+    channel: Result<(), crate::target_executor::PhyTargetPortError>,
+) -> Result<(), crate::target_executor::PhyTargetPortError> {
+    let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+    let timer = super::Stepping(&counter);
+    super::run(crate::target_port::with_mac_stopped::<RomShortDelay, _, _>(
+        &timer,
+        mac,
+        async |mac: &mut Mac| {
+            mac.steps.push(Step::Channel);
+            channel
+        },
+    ))
+}
+
+#[test]
+fn a_channel_switch_restarts_the_mac_once_after_the_channel_s_writes() {
+    let mut mac = Mac {
+        busy: 2,
+        steps: std::vec::Vec::new(),
+    };
+    assert_eq!(switch(&mut mac, Ok(())), Ok(()));
+    assert_eq!(
+        mac.steps,
+        [
+            Step::Stop,
+            Step::State,
+            Step::State,
+            Step::State,
+            Step::Channel,
+            Step::Restart,
+        ]
+    );
+}
+
+#[test]
+fn a_failed_channel_or_a_mac_never_idle_restarts_nothing() {
+    let mut mac = Mac {
+        busy: 0,
+        steps: std::vec::Vec::new(),
+    };
+    assert_eq!(
+        switch(
+            &mut mac,
+            Err(crate::target_executor::PhyTargetPortError::UnexpectedBinding)
+        ),
+        Err(crate::target_executor::PhyTargetPortError::UnexpectedBinding)
+    );
+    assert_eq!(mac.steps, [Step::Stop, Step::State, Step::Channel]);
+    let mut never = Mac {
+        busy: u32::MAX,
+        steps: std::vec::Vec::new(),
+    };
+    assert_eq!(
+        switch(&mut never, Ok(())),
+        Err(crate::target_executor::PhyTargetPortError::HardwareEdgeTimedOut)
+    );
+    assert!(!never.steps.contains(&Step::Channel));
+    assert!(!never.steps.contains(&Step::Restart));
 }
