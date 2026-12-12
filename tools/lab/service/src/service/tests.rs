@@ -348,35 +348,6 @@ fn readiness(service: &Service) -> oer_tools_lab_records::readiness::Readiness {
 }
 
 #[test]
-fn a_client_of_another_protocol_is_refused_with_the_reason() {
-    let fs = Arc::new(Memory::new());
-    let service = open(&fs, &Fake::new());
-    // Idle: the start's recovery returned. While it runs the answer is
-    // `Busy` (`a_service_does_not_end_for_another_run_while_a_recovery_runs`).
-    service.wait_until(ready);
-    let mut stream = service.connect().unwrap();
-    Frame::message(&Request::Hello {
-        protocol: PROTOCOL + 1,
-        client: "newer".to_owned(),
-        run: None,
-    })
-    .unwrap()
-    .write(&mut stream)
-    .unwrap();
-    let Some(Frame::Message(json)) = Frame::read(&mut stream).unwrap() else {
-        panic!("no reply");
-    };
-    let Reply::Refused { reason } = serde_json::from_slice(&json).unwrap() else {
-        panic!("not refused");
-    };
-    assert!(reason.contains("cargo stand follow"), "{reason}");
-    assert!(
-        Frame::read(&mut stream).unwrap().is_none(),
-        "the connection ends"
-    );
-}
-
-#[test]
 fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
     // A client built while a flash request still named its way to the board
     // greets with protocol 5 and sends its requests at once: the service
@@ -1239,79 +1210,28 @@ fn reply(stream: &mut std::os::unix::net::UnixStream) -> Reply {
 }
 
 #[test]
-fn a_service_does_not_end_for_another_run_while_a_recovery_runs() {
+fn a_hello_s_answer_reaches_its_client_while_a_lease_and_a_recovery_hold_the_service_and_after() {
+    // The one threaded test of the hello's wiring; the decision itself is
+    // `the_answer_to_a_hello_follows_its_run_protocol_and_what_is_held`.
+    // The recovery's confirmation is held back by the test.
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
     service.wait_until(ready);
-    let mut holder = client(&service);
-    holder.acquire(request("ann"), &mut |_| {}).unwrap();
-    fake.recovery.close();
-    let reopened = OpenOnDrop(&fake.recovery);
-    drop(holder);
-    service.wait_until(|status| status.holders.is_empty() && !status.recovering.is_empty());
-    // A recovery, even one past its deadline, still uses what the next run
-    // would: the client of another run is served, told whose work kept it.
-    let other = Request::Hello {
+    let other_run = || Request::Hello {
         protocol: PROTOCOL,
         client: "cargo stand queue".to_owned(),
         run: Some("other".to_owned()),
     };
-    let mut first = connection(&service, &[other.clone(), Request::Status]);
-    let Reply::Welcome { holder, .. } = reply(&mut first) else {
-        panic!("not served while the recovery ran");
+    let other_protocol = |run: Option<&str>| Request::Hello {
+        protocol: PROTOCOL + 1,
+        client: "newer".to_owned(),
+        run: run.map(str::to_owned),
     };
-    assert_eq!(holder, Some(format!("the recovery of {}", board(A))));
-    assert!(!service.retired());
-    // A client of another protocol, with a run or without, is told to wait
-    // for the recovery: the one answer while it runs.
-    for run in [Some("other".to_owned()), None] {
-        let mut newer = connection(
-            &service,
-            &[Request::Hello {
-                protocol: PROTOCOL + 1,
-                client: "newer".to_owned(),
-                run,
-            }],
-        );
-        let Reply::Busy { holder, .. } = reply(&mut newer) else {
-            panic!("not told to wait for the recovery");
-        };
-        assert_eq!(holder, format!("the recovery of {}", board(A)));
-    }
-    drop(reopened);
-    service.wait_until(|status| status.recovering.is_empty());
-    // The confirmation is persisted before the service could end.
-    assert!(matches!(
-        persisted(&fs, &board(A)),
-        oer_tools_lab_records::readiness::Readiness::Ready { .. }
-    ));
-    let mut second = connection(&service, &[other]);
-    assert!(matches!(reply(&mut second), Reply::Retiring));
-}
-
-/// The readiness of `resource` in the service's persisted state.
-fn persisted(fs: &Memory, resource: &str) -> oer_tools_lab_records::readiness::Readiness {
-    let path = std::path::Path::new(ARBITER).join("service.json");
-    let state: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
-    serde_json::from_value(state["readiness"][resource].clone()).unwrap()
-}
-
-#[test]
-fn a_lease_keeps_the_service_for_its_holder_and_its_release_lets_it_end() {
-    let fs = Arc::new(Memory::new());
-    let fake = Fake::new();
-    let service = open(&fs, &fake);
-    service.wait_until(ready);
+    // A lease held: served, naming its owner; never a preemption.
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
-    let other = || Request::Hello {
-        protocol: PROTOCOL,
-        client: "cargo stand queue".to_owned(),
-        run: Some("other".to_owned()),
-    };
-    // Served by this run, told whose lease kept it: never a preemption.
-    let mut served = connection(&service, &[other(), Request::Status]);
+    let mut served = connection(&service, &[other_run()]);
     let Reply::Welcome {
         holder: kept, run, ..
     } = reply(&mut served)
@@ -1319,31 +1239,53 @@ fn a_lease_keeps_the_service_for_its_holder_and_its_release_lets_it_end() {
         panic!("not served while a lease was held");
     };
     assert_eq!((kept.as_deref(), run.as_str()), (Some("ann"), RUN));
-    let Reply::Status { status } = reply(&mut served) else {
-        panic!("no status");
+    // Its release starts a recovery, whose confirmation waits.
+    fake.recovery.close();
+    let reopened = OpenOnDrop(&fake.recovery);
+    drop(holder);
+    service.wait_until(|status| status.holders.is_empty() && !status.recovering.is_empty());
+    let recovery = format!("the recovery of {}", board(A));
+    let mut served = connection(&service, &[other_run()]);
+    let Reply::Welcome { holder: kept, .. } = reply(&mut served) else {
+        panic!("not served while the recovery ran");
     };
-    assert_eq!(status.holders.len(), 1);
-    // A client of another protocol waits for the holder.
-    let mut newer = connection(
-        &service,
-        &[Request::Hello {
-            protocol: PROTOCOL + 1,
-            client: "newer".to_owned(),
-            run: Some("other".to_owned()),
-        }],
+    assert_eq!(kept, Some(recovery.clone()));
+    for run in [Some("other"), None] {
+        let mut newer = connection(&service, &[other_protocol(run)]);
+        let Reply::Busy {
+            holder: waits_for, ..
+        } = reply(&mut newer)
+        else {
+            panic!("not told to wait for the recovery");
+        };
+        assert_eq!(waits_for, recovery);
+    }
+    assert!(!service.retired());
+    // The recovery confirmed and persisted: the service ends for the next
+    // client of another run, answers it, and the connection ends.
+    drop(reopened);
+    service.wait_until(|status| status.recovering.is_empty());
+    assert!(matches!(
+        persisted(&fs, &board(A)),
+        oer_tools_lab_records::readiness::Readiness::Ready { .. }
+    ));
+    let mut ending = connection(&service, &[other_run()]);
+    assert!(matches!(reply(&mut ending), Reply::Retiring));
+    assert!(
+        Frame::read(&mut ending).unwrap().is_none(),
+        "the connection ends"
     );
-    let Reply::Busy {
-        holder: waits_for, ..
-    } = reply(&mut newer)
-    else {
-        panic!("not told to wait");
-    };
-    assert_eq!(waits_for, "ann");
-    assert_eq!(holder.release(), Ended::Clean);
-    service.wait_until(|status| status.holders.is_empty() && status.recovering.is_empty());
-    let mut later = connection(&service, &[other()]);
-    assert!(matches!(reply(&mut later), Reply::Retiring));
     assert!(service.retired());
+    // A later client hears that it ends too.
+    let mut later = connection(&service, &[other_protocol(None)]);
+    assert!(matches!(reply(&mut later), Reply::Retiring));
+}
+
+/// The readiness of `resource` in the service's persisted state.
+fn persisted(fs: &Memory, resource: &str) -> oer_tools_lab_records::readiness::Readiness {
+    let path = std::path::Path::new(ARBITER).join("service.json");
+    let state: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
+    serde_json::from_value(state["readiness"][resource].clone()).unwrap()
 }
 
 #[test]
@@ -1503,118 +1445,57 @@ fn a_release_the_service_refuses_is_an_unheard_end_with_its_reason() {
 }
 
 #[test]
-fn a_hello_is_served_ends_the_service_or_waits_by_its_run_protocol_and_what_is_held() {
+fn the_answer_to_a_hello_follows_its_run_protocol_and_what_is_held() {
     use super::{Answer, answer};
-    let held = || Some("architect".to_owned());
-    // The same protocol and run, or any run: served, held or not.
-    for run in [None, Some(RUN)] {
+    let held = || Some("ann".to_owned());
+    let busy = Answer::Busy {
+        holder: "ann".to_owned(),
+    };
+    // (protocol, run asked, what the service holds) → answer.
+    let table = [
+        // The same protocol and run, or any run: served, held or not.
+        (
+            (PROTOCOL, Some(RUN), held()),
+            Answer::Welcome { holder: None },
+        ),
+        // Another run of this protocol, nothing held: the service ends.
+        ((PROTOCOL, Some("other"), None), Answer::Retire),
+        // Another run of this protocol, something held: served, naming whose.
+        (
+            (PROTOCOL, Some("other"), held()),
+            Answer::Welcome { holder: held() },
+        ),
+        // Another protocol with a run to start, nothing held: the service ends.
+        ((PROTOCOL + 1, Some("other"), None), Answer::Retire),
+        // Another protocol, something held: wait for it, with a run or not.
+        ((PROTOCOL + 1, Some("other"), held()), busy),
+        // Another protocol without a run, nothing held: it cannot start one.
+        (
+            (PROTOCOL + 1, None, None),
+            Answer::Refuse(format!(
+                "this client speaks protocol {}, the service {PROTOCOL}: run `cargo stand \
+                 follow` from the client's tree",
+                PROTOCOL + 1
+            )),
+        ),
+    ];
+    for ((protocol, run, holding), expected) in table {
         assert_eq!(
-            answer(PROTOCOL, run, RUN, None),
-            Answer::Welcome { holder: None }
-        );
-        assert_eq!(
-            answer(PROTOCOL, run, RUN, held()),
-            Answer::Welcome { holder: None }
+            answer(protocol, run, RUN, holding.clone()),
+            expected,
+            "{protocol} {run:?} {holding:?}"
         );
     }
-    // Another run of this protocol: the service ends holding nothing, and
-    // serves holding something, naming whose.
-    assert_eq!(answer(PROTOCOL, Some("other"), RUN, None), Answer::Retire);
+    // The rest of each branch: any run is the same run, and a client
+    // without a run of another protocol waits as one with a run.
     assert_eq!(
-        answer(PROTOCOL, Some("other"), RUN, held()),
-        Answer::Welcome { holder: held() }
-    );
-    // Another protocol: the service ends holding nothing for a client with a
-    // run to start, and the client waits while it holds something.
-    assert_eq!(
-        answer(PROTOCOL + 1, Some("other"), RUN, None),
-        Answer::Retire
-    );
-    assert_eq!(
-        answer(PROTOCOL + 1, Some("other"), RUN, held()),
-        Answer::Busy {
-            holder: "architect".to_owned()
-        }
+        answer(PROTOCOL, None, RUN, None),
+        Answer::Welcome { holder: None }
     );
     assert_eq!(
         answer(PROTOCOL + 1, None, RUN, held()),
         Answer::Busy {
-            holder: "architect".to_owned()
+            holder: "ann".to_owned()
         }
     );
-    // A client without a run cannot start one: refused, never ended for.
-    assert!(matches!(
-        answer(PROTOCOL + 1, None, RUN, None),
-        Answer::Refuse(_)
-    ));
-}
-
-#[test]
-fn a_service_holding_nothing_ends_for_a_client_of_another_run_after_its_answer() {
-    let fs = Arc::new(Memory::new());
-    let service = open(&fs, &Fake::new());
-    // The start's recovery done: nothing is held.
-    service.wait_until(ready);
-    let mut stream = service.connect().unwrap();
-    Frame::message(&Request::Hello {
-        protocol: PROTOCOL,
-        client: "cargo stand queue".to_owned(),
-        run: Some("other".to_owned()),
-    })
-    .unwrap()
-    .write(&mut stream)
-    .unwrap();
-    let Some(Frame::Message(json)) = Frame::read(&mut stream).unwrap() else {
-        panic!("no reply");
-    };
-    assert!(matches!(
-        serde_json::from_slice(&json).unwrap(),
-        Reply::Retiring
-    ));
-    assert!(
-        Frame::read(&mut stream).unwrap().is_none(),
-        "the connection ends"
-    );
-    service.wait_until(|_| true);
-    assert!(service.retired());
-    // A later client hears that the service ends, too.
-    let mut later = service.connect().unwrap();
-    Frame::message(&Request::Hello {
-        protocol: PROTOCOL,
-        client: "later".to_owned(),
-        run: None,
-    })
-    .unwrap()
-    .write(&mut later)
-    .unwrap();
-    let Some(Frame::Message(json)) = Frame::read(&mut later).unwrap() else {
-        panic!("no reply");
-    };
-    assert!(matches!(
-        serde_json::from_slice(&json).unwrap(),
-        Reply::Retiring
-    ));
-}
-
-#[test]
-fn a_client_of_this_run_is_welcomed_by_it() {
-    let fs = Arc::new(Memory::new());
-    let service = open(&fs, &Fake::new());
-    let mut stream = service.connect().unwrap();
-    Frame::message(&Request::Hello {
-        protocol: PROTOCOL,
-        client: "cargo stand queue".to_owned(),
-        run: Some(RUN.to_owned()),
-    })
-    .unwrap()
-    .write(&mut stream)
-    .unwrap();
-    let Some(Frame::Message(json)) = Frame::read(&mut stream).unwrap() else {
-        panic!("no reply");
-    };
-    let Reply::Welcome { run, holder, .. } = serde_json::from_slice(&json).unwrap() else {
-        panic!("not welcomed");
-    };
-    assert_eq!((run.as_str(), holder), (RUN, None));
-    assert!(!service.retired());
 }
