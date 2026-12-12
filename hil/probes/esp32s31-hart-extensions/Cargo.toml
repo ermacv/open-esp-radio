@@ -52,6 +52,10 @@ installed-trap = [{ entry = "ext_trap", installer = "ext_enter", holder = "ext_v
 # a coverage review (4 512 and 1 856 bytes over what is known). The image
 # declares both stacks' sizes.
 task-stack = { boot = 8192, 1 = 4096 }
+# The interrupt stacks' bounds reach `ext_trap` too (an installed trap joins
+# every bound of the image): not proven either. Their sizes are the ones the
+# bounds gave (6 336 and 5 376 bytes with the 10 % margin), declared.
+irq-stack = { boot = 7168, 1 = 5920 }
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

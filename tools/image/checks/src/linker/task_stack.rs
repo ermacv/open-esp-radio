@@ -150,21 +150,21 @@ pub(super) fn select(
         .collect()
 }
 
-/// The bound of `stack`, where it is proven: complete, with no unresolved
-/// site, only admitted assumptions, and no reached function whose frame is
-/// unknown (`coverage`: without a frame record and without its one review).
+/// The bound of `stack`, where it is proven: complete and reaching no
+/// function whose frame is unknown (`coverage`: without a frame record and
+/// without its one review).
+///
+/// A complete bound has no unresolved site: the analysis gives `bytes` only
+/// when its walk left nothing unresolved (`oer_tools_image_stack`'s one
+/// constructor of `Bound`), and the stack's sites are that walk's. Every
+/// assumption is admitted (`crate::stack::ADMITTED`, held at compile time).
 fn proven(stack: &crate::stack::StackBound, coverage: &crate::stack::Coverage) -> Option<u64> {
     let bound = &stack.linked.1;
     bound.bytes.filter(|_| {
-        stack.unresolved.is_empty()
-            && bound
-                .assumptions
-                .iter()
-                .all(|assumption| crate::stack::ADMITTED.contains(assumption))
-            && !bound
-                .reached
-                .iter()
-                .any(|function| coverage.unreviewed_at.contains_key(function))
+        !bound
+            .reached
+            .iter()
+            .any(|function| coverage.unreviewed_at.contains_key(function))
     })
 }
 

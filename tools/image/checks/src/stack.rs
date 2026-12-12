@@ -63,6 +63,14 @@ use crate::stack::contract::Contract;
 pub const ADMITTED: &[oer_tools_image_stack::Assumption] =
     &[oer_tools_image_stack::Assumption::ExecutorInvariant];
 
+/// Every assumption the analysis can make is admitted: the stacks' sizing
+/// (`linker::task_stack`, `linker::irq_stacks`) asks no assumption of a
+/// bound. A new assumption fails to compile here, where it is admitted
+/// (and added to [`ADMITTED`]) or the sizing asks for it again.
+const _: fn(oer_tools_image_stack::Assumption) = |assumption| match assumption {
+    oer_tools_image_stack::Assumption::ExecutorInvariant => {}
+};
+
 /// What a bound with a number rests on, by short name: each assumption, and
 /// `nesting` where a handler may lower the interrupt level. `None` when it
 /// rests on nothing: the bound is proven.
