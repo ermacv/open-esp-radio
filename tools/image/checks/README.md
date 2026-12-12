@@ -124,11 +124,10 @@ the byte at `table-class`); the level of a hart's `Executor` entry is the
 executor's level, every other level is a hardware level. The class, never a
 level number or a handler's name, decides the rules:
 
-- **Placement.** Two executors on one level and core, a `Hardware` or
-  `Exempt(WakerCall)` entry on its core's executor level, or an
-  `Exempt(ExecutorLevel)` entry with no executor beside it fail every policy
-  (`interrupt_table!` refuses them at compile time).
-- **Hardware** levels, and the handler of each `Exempt` entry, run strict
+- **Placement.** Two executors on one level and core, or a `Hardware` entry
+  on its core's executor level, fail every policy (`interrupt_table!` refuses
+  them at compile time).
+- **Hardware** levels run strict
   code throughout: from SRAM/ROM, with no task poll (the executor's direct
   calls of its marked task poll boundaries) and no call that may reach a
   function of the executor's waker vtable (by any fact's targets).
@@ -151,13 +150,6 @@ level number or a handler's name, decides the rules:
   marked poll boundary (the level's poll of its task) is strict, the task's
   code beyond it is task code, which may execute from PSRAM, its hot path
   placed in SRAM by `#[hot]`.
-- **Exempt** entries are hardware handlers that break one named rule:
-  `ExecutorLevel` (on their core's executor level) or `WakerCall` (a waker
-  call that only their own handler reaches is waived; the same site reached
-  from the trap entry or another entry still fails). `interrupt-stack.txt`
-  prints each one's violation and reason, the bytes of the symbol
-  `table-exemption-prefix` plus its handler symbol, and lists the waived
-  sites.
 
 Exceptions retain strict placement throughout. Calls into the panic machinery
 from each context's strict code are reported with their sites, not gated.
@@ -293,7 +285,7 @@ guard, allocated bytes and size source (`proven bound`, `conditional bound
 `declared size`), the margin the image used,
 as well as its exception entry and path,
 largest reachable own frame and remaining guard bytes (including negative spare), as well as strict code in cached memory by hart/level,
-each table entry's class, exemption reasons, hardware-class breaches,
+each table entry's class, hardware-class breaches,
 panic sites of strict code by context, executor task code in PSRAM and its
 task roots, static cached data references and
 sized objects, and usable/placed/free SRAM. `interrupt-placement.txt`, listed

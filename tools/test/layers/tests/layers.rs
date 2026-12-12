@@ -9805,8 +9805,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/family/platform/interrupt-table/src/lib.rs",
         "unsafe_code",
-        3,
-        "the interrupt table owns its existing exemption ABI / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
+        2,
+        "the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
     ),
     (
         "chips/family/platform/interrupt-table/src/lib.rs",

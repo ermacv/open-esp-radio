@@ -187,7 +187,7 @@ functions.
 `oer-chips-family-platform-interrupt-table` owns the Espressif interrupt matrix contract,
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
-contracts cover the existing vector/table/exemption slot names and ABI
+contracts cover the existing vector/table slot names and ABI
 types; signal execution proofs belong to `oer-portable-memory`. Every safe `Entry` implementation carries
 `EntryProof<Self>`; root Clippy policy restricts both proof and token
 constructors to the table macro. This policy requires an explicit lint waiver
@@ -694,7 +694,7 @@ value type, including a function's calling convention and complete signature.
 Safe declarations and definitions check all three; private emission arms also
 check the name, so a direct call cannot select another symbol. The former
 unrestricted `define fn` and string-named `export` forms are unavailable.
-The table owns its table, vector and exemption slot contracts and emits
+The table owns its table and vector slot contracts and emits
 their attributes, preserving the image ABI.
 Duplicate strong definitions are rejected by the linker. A slot's unsafe owner
 must keep its declared name/type consistent with every foreign reader; safe

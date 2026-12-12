@@ -41,15 +41,6 @@ fn an_executor_s_level_on_its_core_takes_no_hardware_handler() {
     ];
     assert_eq!(misplaced(&two).len(), 2);
     assert!(misplaced(&two)[0].contains("one of 2 executors"));
-    let alone = [entry(3, 2, Class::Exempt(Violation::ExecutorLevel), 0)];
-    assert!(misplaced(&alone)[0].contains("no executor of core 0"));
-    // A waker exemption sits where a hardware handler may.
-    let waker = [
-        entry(1, 2, Class::Executor, 0),
-        entry(2, 2, Class::Exempt(Violation::WakerCall), 0),
-    ];
-    assert!(misplaced(&waker)[0].contains("shares level 2"));
-    assert!(misplaced(&waker[1..]).is_empty());
 }
 
 fn task(line: u32, level: u32, core: u32) -> TableEntry {
@@ -70,12 +61,8 @@ fn a_level_task_s_level_on_its_core_holds_the_task_alone() {
     assert_eq!(context_class(&alone, 1, 3), Class::Hardware);
     assert!(misplaced(&alone).is_empty());
     // No entry with a source on the task's level of its core: a hardware
-    // handler, an exempt one or an executor.
-    for class in [
-        Class::Hardware,
-        Class::Exempt(Violation::WakerCall),
-        Class::Executor,
-    ] {
+    // handler or an executor.
+    for class in [Class::Hardware, Class::Executor] {
         let shared = [task(34, 3, 0), entry(2, 3, class, 0)];
         assert_eq!(context_class(&shared, 0, 3), Class::LevelTask);
         assert_eq!(
@@ -273,134 +260,11 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
 }
 
 #[test]
-fn an_exempt_entry_beside_the_executor_passes_with_its_reason_in_the_report() {
-    let (mut stacks, _, _) = fixture(Location::Sram, Location::Psram, 2, Class::Executor);
-    let exempt = entry(9, 2, Class::Exempt(Violation::ExecutorLevel), 0);
-    stacks.table.push(exempt);
-    stacks.misplaced = misplaced(&stacks.table);
-    assert!(stacks.misplaced.is_empty());
-    let slot = exempt.handler.unwrap();
-    stacks.names.insert(slot, "MODEM_ZB_MAC".into());
-    stacks.exemptions = vec![(slot, "stays on P2 until its port".into())];
-    stacks.check(Required::Product).unwrap();
-    let report = stacks.render();
-    assert!(
-        report.contains(
-            "  MODEM_ZB_MAC (source 9): core 0 level 2, exempt (shares its core's executor \
-             level): stays on P2 until its port\n"
-        ),
-        "{report}"
-    );
-    assert!(report.contains("level 2 (executor)"), "{report}");
-}
-
-#[test]
-fn a_waker_exemption_waives_only_its_own_handler_s_waker_calls() {
-    let finding = |function, breach| Finding {
-        subject: "hart 0 P1 (hardware)".into(),
-        function,
-        site: function,
-        breach,
-    };
-    let (usb, wake, other) = (0x100, 0x200, 0x300);
-    let found = vec![
-        finding(wake, Breach::WakerCall),
-        finding(usb, Breach::TaskPoll),
-    ];
-    let exempt = Class::Exempt(Violation::WakerCall);
-    // Only the exempt USB handler reaches the waker call: waived. Its task
-    // poll is not the named violation: it fails.
-    let (failed, waived) = waive(
-        found.clone(),
-        &BTreeSet::from([other]),
-        &[
-            (exempt, BTreeSet::from([usb, wake])),
-            (Class::Hardware, BTreeSet::from([other])),
-        ],
-    );
-    assert_eq!(waived, [finding(wake, Breach::WakerCall)]);
-    assert_eq!(failed, [finding(usb, Breach::TaskPoll)]);
-    // A hardware entry, or the dispatch path, reaching the same call fails.
-    let (failed, waived) = waive(
-        found.clone(),
-        &BTreeSet::new(),
-        &[
-            (exempt, BTreeSet::from([usb, wake])),
-            (Class::Hardware, BTreeSet::from([wake])),
-        ],
-    );
-    assert!(waived.is_empty());
-    assert_eq!(failed.len(), 2);
-    let (failed, _) = waive(
-        found.clone(),
-        &BTreeSet::from([wake]),
-        &[(exempt, BTreeSet::from([usb, wake]))],
-    );
-    assert_eq!(failed.len(), 2);
-    // An executor-level exemption waives no waker call.
-    let (failed, _) = waive(
-        found,
-        &BTreeSet::new(),
-        &[(
-            Class::Exempt(Violation::ExecutorLevel),
-            BTreeSet::from([usb, wake]),
-        )],
-    );
-    assert_eq!(failed.len(), 2);
-}
-
-#[test]
-fn a_waived_breach_passes_and_is_reported_with_the_reason() {
-    let (mut stacks, _, _) = fixture(Location::Sram, Location::Sram, 1, Class::Hardware);
-    let usb = entry(2, 1, Class::Exempt(Violation::WakerCall), 0);
-    stacks.table.push(usb);
-    let slot = usb.handler.unwrap();
-    stacks.names.insert(slot, "USB_DEVICE".into());
-    stacks.exemptions = vec![(slot, "its console wakes an AtomicWaker".into())];
-    stacks.waived = vec![Finding {
-        subject: "hart 0 P1 (hardware)".into(),
-        function: slot,
-        site: slot + 4,
-        breach: Breach::WakerCall,
-    }];
-    let warnings = stacks.check(Required::Product).unwrap();
-    assert!(
-        warnings
-            .iter()
-            .all(|warning| !warning.contains("hardware class"))
-    );
-    let report = stacks.render();
-    assert!(
-        report.contains(
-            "  USB_DEVICE (source 2): core 0 level 1, exempt (calls a waker): its console wakes \
-             an AtomicWaker\n"
-        ),
-        "{report}"
-    );
-    assert!(
-        report.contains("  waived: hart 0 P1 (hardware): USB_DEVICE at 0x40800024 calls a waker\n"),
-        "{report}"
-    );
-}
-
-#[test]
-fn an_exemption_waives_only_its_named_violation() {
-    // A waker exemption does not lift the cached-memory rule.
-    let (stacks, _, _) = fixture(
-        Location::Sram,
-        Location::Psram,
-        1,
-        Class::Exempt(Violation::WakerCall),
-    );
+fn a_hardware_handler_reads_no_cached_memory_and_polls_no_task() {
+    let (stacks, _, _) = fixture(Location::Sram, Location::Psram, 1, Class::Hardware);
     let error = stacks.check(Required::Product).unwrap_err().to_string();
     assert!(error.contains("from cached memory"), "{error}");
-    // Nor does it lift a task poll.
-    let (mut stacks, shared, _) = fixture(
-        Location::Sram,
-        Location::Sram,
-        1,
-        Class::Exempt(Violation::WakerCall),
-    );
+    let (mut stacks, shared, _) = fixture(Location::Sram, Location::Sram, 1, Class::Hardware);
     stacks.hardware = vec![Finding {
         subject: "hart 0 P1 (hardware)".into(),
         function: shared,
@@ -409,13 +273,4 @@ fn an_exemption_waives_only_its_named_violation() {
     }];
     let error = stacks.check(Required::Product).unwrap_err().to_string();
     assert!(error.contains("polls tasks"), "{error}");
-    // An executor-level exemption does not lift the cached-memory rule.
-    let (stacks, _, _) = fixture(
-        Location::Sram,
-        Location::Psram,
-        2,
-        Class::Exempt(Violation::ExecutorLevel),
-    );
-    let error = stacks.check(Required::Product).unwrap_err().to_string();
-    assert!(error.contains("from cached memory"), "{error}");
 }

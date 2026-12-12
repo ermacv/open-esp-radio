@@ -4,7 +4,7 @@
 //! (`oer_chips_family_platform_interrupt_table::Class`, and the level task
 //! table for a task), never a level number or a handler's name.
 
-use oer_tools_image_stack::{Analysis, Class, Resolutions, TableEntry, Violation, task_poll_sites};
+use oer_tools_image_stack::{Analysis, Class, Resolutions, TableEntry, task_poll_sites};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -50,7 +50,7 @@ fn count(table: &[TableEntry], core: u32, level: u32, class: Class) -> usize {
 
 /// The entries of the image's build that break where their class may sit:
 /// two executors on one level and core, a hardware handler on its core's
-/// executor level, an exempt entry with no executor beside it; two level
+/// executor level; two level
 /// tasks on one level and core, and any entry with a source on its core's
 /// task level. The table's macro refuses each at compile time; the image is
 /// checked again here.
@@ -73,14 +73,9 @@ pub(super) fn misplaced(table: &[TableEntry]) -> Vec<String> {
                 Class::Executor if executors > 1 => Some(format!(
                     "{entry} is one of {executors} executors of level {level} on core {core}"
                 )),
-                Class::Hardware | Class::Exempt(Violation::WakerCall) if executors > 0 => {
-                    Some(format!(
-                        "the hardware handler of {entry} shares level {level} with core \
+                Class::Hardware if executors > 0 => Some(format!(
+                    "the hardware handler of {entry} shares level {level} with core \
                          {core}'s executor"
-                    ))
-                }
-                Class::Exempt(Violation::ExecutorLevel) if executors == 0 => Some(format!(
-                    "{entry} is exempt, but no executor of core {core} shares its level {level}"
                 )),
                 _ => None,
             }
@@ -106,11 +101,11 @@ impl fmt::Display for Breach {
     }
 }
 
-/// The data objects in cached memory that one context's strict code (or an
-/// exempt entry's handler) references: reported, not gated.
+/// The data objects in cached memory that one context's strict code
+/// references: reported, not gated.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CachedData {
-    /// The context or exempt entry.
+    /// The context.
     pub subject: String,
     /// Static references (instruction sites) into cached memory.
     pub references: usize,
@@ -125,7 +120,7 @@ pub struct CachedData {
 /// One breach of the hardware class.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Finding {
-    /// The context or exempt entry whose code breaches it.
+    /// The context whose code breaches it.
     pub subject: String,
     pub function: u32,
     pub site: u32,
@@ -174,33 +169,6 @@ pub(super) fn hardware_code(
     findings.sort();
     findings.dedup();
     findings
-}
-
-/// Split `found`, the breaches of a hardware level's code, into those that
-/// fail and those an exemption waives: a breach is waived only where the
-/// level's dispatch path (`prefix`) does not reach its function, some entry
-/// of the level does, and every entry that reaches it is exempt from exactly
-/// that breach.
-pub(super) fn waive(
-    found: Vec<Finding>,
-    prefix: &BTreeSet<u32>,
-    entries: &[(Class, BTreeSet<u32>)],
-) -> (Vec<Finding>, Vec<Finding>) {
-    let waives = |class: Class, breach: Breach| {
-        matches!(
-            (class, breach),
-            (Class::Exempt(Violation::WakerCall), Breach::WakerCall)
-        )
-    };
-    found.into_iter().partition(|finding| {
-        let mut reachers = entries
-            .iter()
-            .filter(|(_, reached)| reached.contains(&finding.function))
-            .peekable();
-        prefix.contains(&finding.function)
-            || reachers.peek().is_none()
-            || reachers.any(|&(class, _)| !waives(class, finding.breach))
-    })
 }
 
 /// [`CachedData`] of `subject` from its static references into cached

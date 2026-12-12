@@ -146,9 +146,6 @@ macro_rules! link_fn {
     (task_table $slot:ty => $($definition:tt)*) => {
         $crate::link_fn! { @static $slot, "__OER_LEVEL_TASK_TABLE" => $($definition)* }
     };
-    (exemption $slot:ty, hart $hart:literal, line $line:literal => $($definition:tt)*) => {
-        $crate::link_fn! { @static $slot, concat!("__OER_INTERRUPT_EXEMPT___oer_interrupt_h", $hart, "_l", $line) => $($definition)* }
-    };
     (@function $slot:ty, $symbol:expr => $(#[$attribute:meta])* $vis:vis extern $abi:literal fn $name:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
         $(#[$attribute])*
         // The export is sound: the unsafe slot owner reserves the exact

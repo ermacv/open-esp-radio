@@ -62,9 +62,6 @@ twice fails to compile. For each entry the macro defines:
   table element, its class and its handler and cell come from one
   declaration, so `Router::bind` asks nothing of the table at run time.
   Claimed storage yields `StorageClaimed` in quarantine;
-- for an `Exempt(VIOLATION, "reason")` entry, the reason's bytes exported as
-  `__OER_INTERRUPT_EXEMPT_` followed by the handler's symbol, for the image
-  gate's report;
 - with `#[cfg(...)]` before its doc comment, nothing at all in a build that
   leaves the entry out: its table element has no handler (a zero word).
 
@@ -129,26 +126,23 @@ pending bytes with an index: nothing in a raiser can pend another line.
 The table fails to compile when an entry's line, level or hart is outside
 the chip's `Lines`, when two entries share a line and hart, when two entries
 or one part list a source twice, when
-two `Executor` entries share a level and hart, a `Hardware` or
-`Exempt(WakerCall, ..)` entry sits on an executor's level of its hart, or an
-`Exempt(ExecutorLevel, ..)` entry does not. A handler that takes another
+two `Executor` entries share a level and hart, or a `Hardware` entry sits
+on an executor's level of its hart. A handler that takes another
 part than its entry's, a token bound with a foreign part, a part bound twice
 and a `Bound` made outside a binding fail too (the crate's compile-fail
 tests). Each entry ends with its `Class`: `Hardware` (capture, acknowledge,
 latch, raise a signal; strict code), `Executor` (an executor's interrupt:
-strict up to its task polls) or `Exempt(VIOLATION, "reason")`: a hardware
-handler that breaks the one named rule, `ExecutorLevel` (it sits on its
-hart's executor level) or `WakerCall` (it calls a waker); the image gate
-checks each class's code and waives only the named rule.
+strict up to its task polls) or `Task` (a level's one task); the image gate
+checks each class's code.
 
 The table is `INTERRUPT_TABLE`, a slice of `#[repr(C)]` `Binding`s exported
 as `__OER_INTERRUPT_TABLE` for the tools that read the image: source `u16` at
 0, line at 2, level at 3, class at 4, hart at 5 (`u8` each), the handler's
 word at 8, 12 bytes on the chip.
-The table, handler and exemption symbols are exported through this
+The table and handler symbols are exported through this
 crate's `link_fn!`, which owns the export attributes. This crate's unsafe
-`LinkSlot` declarations reserve the table slice, vector function and exemption
-byte-array types and names. Safe exports must match the declared slot's
+`LinkSlot` declarations reserve the table slice and vector function types
+and names. Safe exports must match the declared slot's
 name, kind and complete type, including function ABI. Each handler is a
 safe associated C ABI function of its token, so the table uses its address
 directly without a separate foreign declaration.
@@ -225,19 +219,14 @@ IrqSignal::<AppExecutor>::new::<
 `FromHandler<Entry>` must run above the receiving executor; `FromTask<X, Entry>`
 must be a lower executor's task on its hart. `FromOwnTask<X, Entry>` is a
 task of the receiving executor itself: it cannot preempt the executor's
-round, so, as for an `Exempt(ExecutorLevel)` handler, its raise publishes
-facts and pends the next round, which services them. `FromPeerHart<X, Entry>` is a
+round, so its raise publishes facts and pends the next round, which services them. `FromPeerHart<X, Entry>` is a
 task of executor `X` on another hart than the receiving executor (checked at
 compile time); no level relation holds across harts. A cross-hart wake is a
 raise of the peer executor's signal, never a waker call: the raiser
 publishes facts and pends the receiver through its software line, whose own
-handler alone lowers the line and services them. `FromExecutorLevel<Entry>` admits only a
-handler of class `Exempt(ExecutorLevel)` on the receiving executor's hart and
-level. This handler cannot preempt the executor's round; it publishes atomic
-facts and pends the executor, whose next round services those facts and wakes
-the task in its own context. The handler calls no task waker and shares no
-lock or task-owned signal state. Ordinary `FromHandler` still requires a
-strictly higher level, including for exempt handlers.
+handler alone lowers the line and services them. A raising handler is
+always strictly above its executor: no handler raises on its executor's
+level.
 
 Each executor entry must name its actual software interrupt source, all
 participating contexts but a `FromPeerHart` raiser share a hart, and an

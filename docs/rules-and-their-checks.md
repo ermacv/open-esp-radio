@@ -81,7 +81,7 @@ fails it, and so does a stale entry.
 | Unsafe | `layers.rs` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the homes in `BELOW_THE_BOUNDARY`); `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-riscv`, ABI assembly only in its listed files) | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, the pointer-cast lints | build |
 | | That a moved site raises no crate's count, and what new `unsafe` replaces | review |
-| Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level, an exemption without its executor | build |
+| Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level | build |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM; the critical-section gate (`critical-section.txt`) | build |
 | | Lint `await_holding_invalid_type`: `clippy.toml` names the critical section's guards (`critical_section::CriticalSection`, `critical_section::RestoreState`), and no `.await` holds one | build |
 | | `clippy.toml` bans `core::hint::spin_loop`; `layers.rs`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |

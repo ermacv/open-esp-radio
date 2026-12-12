@@ -2459,12 +2459,7 @@ const TABLE: TableLayout = TableLayout {
 #[test]
 fn the_interrupt_table_reads_each_binding_and_its_relocated_handler() {
     let elf = table_image(
-        &[
-            (25, 16, 1, 0, 0, Some(TEXT)),
-            (67, 20, 8, 1, 1, None),
-            (68, 21, 8, 2, 1, None),
-            (69, 47, 8, 3, 1, None),
-        ],
+        &[(25, 16, 1, 0, 0, Some(TEXT)), (67, 20, 8, 1, 1, None)],
         true,
     );
     let entries = interrupt_table(&elf, "__OER_INTERRUPT_TABLE", &TABLE).unwrap();
@@ -2491,28 +2486,23 @@ fn the_interrupt_table_reads_each_binding_and_its_relocated_handler() {
                 core: 1,
                 handler: None
             },
-            TableEntry {
-                kind: Kind::Routed {
-                    source: 68,
-                    class: Class::Exempt(Violation::ExecutorLevel)
-                },
-                line: 21,
-                level: 8,
-                core: 1,
-                handler: None
-            },
-            TableEntry {
-                kind: Kind::Routed {
-                    source: 69,
-                    class: Class::Exempt(Violation::WakerCall)
-                },
-                line: 47,
-                level: 8,
-                core: 1,
-                handler: None
-            },
         ]
     );
+}
+
+#[test]
+fn a_class_byte_the_table_does_not_name_is_refused() {
+    // No class of the table has the bytes 2 and 3.
+    for class in [2, 3] {
+        let elf = table_image(&[(68, 21, 8, class, 1, None)], true);
+        let error = interrupt_table(&elf, "__OER_INTERRUPT_TABLE", &TABLE).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("has no handler class {class}")),
+            "{error}"
+        );
+    }
 }
 
 /// An image whose `__OER_LEVEL_TASK_TABLE` lists `tasks` (line, level,

@@ -97,10 +97,9 @@ pub fn on_timer(_: &mut TimerIrq) {}
 oer_chips_family_platform_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [#[inline(never)]];
-    contexts { executor: 2; }
+    contexts { executor: 2; hardware: 3; }
     radio: RadioToken = RadioIrq => OnExecutor, line 17, context executor, hart 0, Executor;
-    timer: TimerToken = TimerIrq => on_timer, line 18, context executor, hart 0,
-        Exempt(ExecutorLevel, "export regression");
+    timer: TimerToken = TimerIrq => on_timer, line 18, context hardware, hart 0, Hardware;
     #[cfg(any())]
     absent: AbsentToken = AbsentIrq => missing_handler, line 19, context executor, hart 0, Hardware;
 }
@@ -238,10 +237,8 @@ impl oer_chips_family_platform_interrupt_table::Entry for Forged {
     let ir = fs::read_to_string(ir).unwrap();
     for symbol in [
         "@__OER_INTERRUPT_TABLE =",
-        "@__OER_INTERRUPT_EXEMPT___oer_interrupt_h0_l18 =",
         "@__oer_interrupt_h0_l17()",
         "@__oer_interrupt_h0_l18()",
-        "export regression",
     ] {
         assert!(ir.contains(symbol), "missing {symbol}");
     }
