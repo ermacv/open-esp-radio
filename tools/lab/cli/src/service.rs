@@ -17,11 +17,91 @@ use crate::Result;
 #[cfg(test)]
 mod tests;
 
-/// This command's connection to the service.
+/// How often a command asks again for its own run after the service
+/// answered that it ends, and the pause before each ask: the socket starts
+/// the published run once the old one's process ended.
+const FOLLOW_ATTEMPTS: u32 = 20;
+const FOLLOW_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// This command's connection to the service, served by this tree's run:
+/// a service of another run or protocol that holds nothing ends for it, and
+/// this tree's run is published and started; one that holds something
+/// serves this command and says whose lease kept it (another protocol:
+/// the command waits).
 pub(crate) fn client() -> Result<Client> {
-    Ok(Client::open(
-        &std::env::args().collect::<Vec<_>>().join(" "),
-    )?)
+    use oer_tools_lab_client::client::Greeting;
+    let name = std::env::args().collect::<Vec<_>>().join(" ");
+    let fs = oer_tools_os_durable::Host;
+    let tool = crate::install::tool_directory()?;
+    let run = own_run(&fs)?;
+    if !crate::run_dir::published(&fs, &tool)? {
+        publish(&fs, &tool, &run)?;
+    }
+    for _ in 0..FOLLOW_ATTEMPTS {
+        match Client::greet(Client::stream()?, &name, Some(&run.id))? {
+            Greeting::Served {
+                client,
+                run: serving,
+                holder,
+            } => {
+                if let Some(holder) = holder {
+                    eprintln!("stand: served by run {serving} of {holder}'s tree");
+                }
+                return Ok(client);
+            }
+            Greeting::Retiring => {
+                publish(&fs, &tool, &run)?;
+                oer_tools_os_process::sleep(FOLLOW_PAUSE)?;
+            }
+            Greeting::Busy {
+                protocol,
+                run: serving,
+                holder,
+            } => {
+                return Err(format!(
+                    "the stand runs protocol {protocol} (run {serving}) for {holder}; this tree \
+                     speaks {}: wait for its release",
+                    oer_tools_lab_client::protocol::PROTOCOL
+                )
+                .into());
+            }
+        }
+    }
+    Err(format!(
+        "the LAB service did not start this tree's run {} within {FOLLOW_ATTEMPTS} asks",
+        run.id
+    )
+    .into())
+}
+
+/// This executable's run, with the files of the tree it was built from.
+fn own_run(fs: &dyn oer_tools_os_durable::FileSystem) -> Result<crate::run_dir::Run> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    crate::run_dir::run(fs, &std::env::current_exe()?, &root)
+}
+
+/// Publish this executable's run below `tool`.
+pub(crate) fn publish_own(tool: &std::path::Path) -> Result<()> {
+    let fs = oer_tools_os_durable::Host;
+    publish(&fs, tool, &own_run(&fs)?)
+}
+
+/// The variables that place the tool's directory, its lock's among them.
+const PUBLISH_PLACED_BY: [&str; 2] = [oer_tools_os_durable::xdg::Base::Data.variable(), "HOME"];
+
+/// Publish `run` below `tool`, one publisher at a time.
+fn publish(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    tool: &std::path::Path,
+    run: &crate::run_dir::Run,
+) -> Result<()> {
+    std::fs::create_dir_all(tool)?;
+    let _publishing = oer_tools_os_process::lock::FileLock::acquire(
+        &tool.join("publish.lock"),
+        oer_tools_os_process::lock::Mode::Exclusive,
+        oer_tools_os_process::lock::Moved::Variables(&PUBLISH_PLACED_BY),
+    )?;
+    crate::run_dir::publish(fs, tool, run)
 }
 
 /// A lease of `claims` for `owner`'s `work`; it ends when the client drops.

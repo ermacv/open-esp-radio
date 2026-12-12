@@ -56,9 +56,9 @@ fn board(selector: &str) -> Result<stand::Board> {
 /// operation on it. A command that ends releases it and fails when the
 /// service could not bring the board back to its end state (its ROM's
 /// download mode or, for a board without a USB reset, its power off).
-fn lease(board: &stand::Board) -> Result<Client> {
+fn lease(parent: oer_tools_os_process::Parent, board: &stand::Board) -> Result<Client> {
     let command = std::env::args().collect::<Vec<_>>().join(" ");
-    let mut client = Client::open(&command)?;
+    let mut client = Client::open(parent, &command)?;
     client.acquire(
         LeaseRequest {
             owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
@@ -224,7 +224,7 @@ pub fn run(
 ) -> Result<ExitCode> {
     let board = board(selector)?;
     let bundle = image::build(parent, root, image, Enforced::Reported, None, choice)?;
-    let mut client = lease(&board)?;
+    let mut client = lease(parent, &board)?;
     write_image(parent, root, image, &board, &mut client)?;
     if oer_tools_image_build::console::of_image(parent, root, image)?
         == oer_tools_image_build::console::Console::Hil
@@ -362,9 +362,9 @@ fn hil_run(
 /// `start`, until the command is stopped. Without `start` it shows what the
 /// board runs now: in its ROM's download mode, unless an enclosing lease
 /// started an image.
-pub fn monitor(selector: &str, start: bool) -> Result<()> {
+pub fn monitor(parent: oer_tools_os_process::Parent, selector: &str, start: bool) -> Result<()> {
     let board = board(selector)?;
-    let mut client = lease(&board)?;
+    let mut client = lease(parent, &board)?;
     let lines = lines(client.start(Operation::Console {
         board: board.mac.clone(),
         reset: start,
@@ -384,8 +384,8 @@ pub fn monitor(selector: &str, start: bool) -> Result<()> {
     }
 }
 
-pub fn list_boards() -> Result<()> {
-    let boards = Client::open("cargo fw boards")?.inventory()?;
+pub fn list_boards(parent: oer_tools_os_process::Parent) -> Result<()> {
+    let boards = Client::open(parent, "cargo fw boards")?.inventory()?;
     println!(
         "{:<10} {:<18} {:<14} {:<13} {:<16} POWER-CYCLE",
         "BOARD", "MAC", "USB", "TTY", "HUB PORT"
@@ -410,9 +410,9 @@ pub fn list_boards() -> Result<()> {
     Ok(())
 }
 
-pub fn power_cycle(selector: &str) -> Result<ExitCode> {
+pub fn power_cycle(parent: oer_tools_os_process::Parent, selector: &str) -> Result<ExitCode> {
     let board = board(selector)?;
-    let mut client = lease(&board)?;
+    let mut client = lease(parent, &board)?;
     eprintln!("fw: power-cycling {} through its hub port", board.id);
     let after = client.run(
         Operation::PowerCycle {
@@ -479,7 +479,7 @@ pub fn flash_image(
     selector: &str,
 ) -> Result<ExitCode> {
     let board = board(selector)?;
-    let mut client = lease(&board)?;
+    let mut client = lease(parent, &board)?;
     write_image(parent, root, image_name, &board, &mut client)?;
     Ok(end_lease(&mut client, ExitCode::SUCCESS))
 }

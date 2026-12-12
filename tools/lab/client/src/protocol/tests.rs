@@ -14,6 +14,7 @@ fn messages_and_data_cross_the_wire_unchanged() {
     let message = Frame::message(&Request::Hello {
         protocol: PROTOCOL,
         client: "test".to_owned(),
+        run: None,
     })
     .unwrap();
     assert_eq!(round_trip(&message), message);
@@ -98,4 +99,60 @@ fn a_flash_into_console_crosses_the_wire_as_its_own_operation() {
         serde_json::from_value::<Operation>(json).unwrap(),
         operation
     );
+}
+
+/// The hello and its answers keep their bytes across every protocol
+/// version: a client and a service of different versions read each
+/// other's first exchange, whatever else changed.
+#[test]
+fn the_hello_and_its_answers_keep_their_bytes() {
+    let json = |value: &dyn erased::Json| value.json();
+    assert_eq!(
+        json(&Request::Hello {
+            protocol: 8,
+            client: "cargo stand queue".to_owned(),
+            run: Some("0123456789abcdef".to_owned()),
+        }),
+        r#"{"request":"hello","protocol":8,"client":"cargo stand queue","run":"0123456789abcdef"}"#
+    );
+    assert_eq!(
+        json(&Request::Hello {
+            protocol: 8,
+            client: "hil radio-pair".to_owned(),
+            run: None,
+        }),
+        r#"{"request":"hello","protocol":8,"client":"hil radio-pair","run":null}"#
+    );
+    assert_eq!(json(&Reply::Retiring), r#"{"reply":"retiring"}"#);
+    assert_eq!(
+        json(&Reply::Busy {
+            protocol: 8,
+            run: "0123456789abcdef".to_owned(),
+            holder: "architect".to_owned(),
+        }),
+        r#"{"reply":"busy","protocol":8,"run":"0123456789abcdef","holder":"architect"}"#
+    );
+    assert_eq!(
+        json(&Reply::Refused {
+            reason: "no".to_owned()
+        }),
+        r#"{"reply":"refused","reason":"no"}"#
+    );
+    // And they read back from those bytes.
+    let busy: Reply =
+        serde_json::from_str(r#"{"reply":"busy","protocol":9,"run":"r","holder":"h"}"#).unwrap();
+    assert!(matches!(busy, Reply::Busy { protocol: 9, .. }));
+}
+
+mod erased {
+    /// A value's JSON text.
+    pub(super) trait Json {
+        fn json(&self) -> String;
+    }
+
+    impl<T: serde::Serialize> Json for T {
+        fn json(&self) -> String {
+            serde_json::to_string(self).unwrap()
+        }
+    }
 }

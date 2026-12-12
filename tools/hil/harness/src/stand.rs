@@ -186,7 +186,7 @@ impl Session {
                 .ok_or("the image is not staged: it has no identity to check")?;
             bundles.push((bundle, built, image_crc32));
         }
-        let mut client = Client::open(&format!("hil {}", scenario.name))?;
+        let mut client = Client::open(parent, &format!("hil {}", scenario.name))?;
         let names = boards
             .iter()
             .map(|board| board.id.as_str())

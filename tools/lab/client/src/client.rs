@@ -275,23 +275,79 @@ impl Credits {
     }
 }
 
+/// How the service answered a hello.
+pub enum Greeting {
+    /// Served by run `run`; `holder` names whose lease or queue kept a
+    /// service of another run from ending.
+    Served {
+        client: Client,
+        run: String,
+        holder: Option<String>,
+    },
+    /// The service ends: the client publishes its run and connects again.
+    Retiring,
+    /// The client's protocol differs and the service of `run` holds a lease
+    /// or a queue: the client waits for `holder`.
+    Busy {
+        protocol: u32,
+        run: String,
+        holder: String,
+    },
+}
+
+/// The outcome of the one `cargo stand follow` this process runs.
+static FOLLOWED: std::sync::OnceLock<Result<()>> = std::sync::OnceLock::new();
+
 impl Client {
-    /// Connect to the installed service as `client`.
-    pub fn open(client: &str) -> Result<Self> {
-        let socket = oer_tools_lab_model::paths::socket().map_err(|error| error.to_string())?;
-        let stream = UnixStream::connect(&socket).map_err(|error| {
-            format!(
-                "the LAB service does not answer at {}: {error}; start it with `systemctl --user \
-                 start oer-lab` or install it with `cargo stand install`",
-                socket.display()
-            )
-        })?;
-        Self::connect(stream, client)
+    /// Connect to the service as `client`, once the service follows this
+    /// tree: the first connection of the process runs `cargo stand follow`
+    /// in it, which ends a service of another run or protocol when it holds
+    /// nothing and starts this tree's (`oer-tools-lab-stand`).
+    pub fn open(parent: oer_tools_os_process::Parent, client: &str) -> Result<Self> {
+        FOLLOWED
+            .get_or_init(|| {
+                oer_tools_os_process::run(
+                    parent,
+                    oer_tools_os_process::Program::new("cargo").args(["stand", "follow"]),
+                )
+                .map_err(|error| format!("`cargo stand follow` failed: {error}"))
+            })
+            .clone()?;
+        Self::connect(Self::stream()?, client)
     }
 
-    /// Greet the service on `stream` as `client`; another protocol is
-    /// refused with the service's reason.
+    /// A stream to the service's socket.
+    pub fn stream() -> Result<UnixStream> {
+        let socket = oer_tools_lab_model::paths::socket().map_err(|error| error.to_string())?;
+        UnixStream::connect(&socket).map_err(|error| {
+            format!(
+                "the LAB service does not answer at {}: {error}; install its units once with \
+                 `cargo stand install`",
+                socket.display()
+            )
+        })
+    }
+
+    /// Greet the service on `stream` as `client` without a run of its own:
+    /// served by any run of this protocol; refused otherwise.
     pub fn connect(stream: UnixStream, client: &str) -> Result<Self> {
+        match Self::greet(stream, client, None)? {
+            Greeting::Served { client, .. } => Ok(client),
+            Greeting::Retiring => Err("the LAB service is ending; connect again".to_owned()),
+            Greeting::Busy {
+                protocol,
+                run,
+                holder,
+            } => Err(format!(
+                "the LAB service runs protocol {protocol} (run {run}) for {holder}; this client \
+                 speaks {PROTOCOL}: wait for its release"
+            )),
+        }
+    }
+
+    /// Greet the service on `stream` as `client`, asking for run `run`
+    /// (`cargo stand`'s own) or for any run of this protocol (`None`).
+    pub fn greet(stream: UnixStream, client: &str, run: Option<&str>) -> Result<Greeting> {
         let failed = |error: io::Error| error.to_string();
         let writer = stream.try_clone().map_err(failed)?;
         let mut reader = stream.try_clone().map_err(failed)?;
@@ -375,9 +431,24 @@ impl Client {
         this.send(&Request::Hello {
             protocol: PROTOCOL,
             client: client.to_owned(),
+            run: run.map(str::to_owned),
         })?;
         match this.reply()? {
-            Reply::Welcome { .. } => Ok(this),
+            Reply::Welcome { run, holder, .. } => Ok(Greeting::Served {
+                client: this,
+                run,
+                holder,
+            }),
+            Reply::Retiring => Ok(Greeting::Retiring),
+            Reply::Busy {
+                protocol,
+                run,
+                holder,
+            } => Ok(Greeting::Busy {
+                protocol,
+                run,
+                holder,
+            }),
             Reply::Refused { reason } => Err(reason),
             other => Err(format!("unexpected reply to hello: {other:?}")),
         }
@@ -864,7 +935,11 @@ mod tests {
                 let request: Request = serde_json::from_slice(&json).unwrap();
                 if let Request::Hello { protocol, .. } = &request {
                     let reply = if *protocol == 5 {
-                        Reply::Welcome { protocol: 5 }
+                        Reply::Welcome {
+                            protocol: 5,
+                            run: "old".to_owned(),
+                            holder: None,
+                        }
                     } else {
                         Reply::Refused {
                             reason: format!(
@@ -890,18 +965,18 @@ mod tests {
 
     #[test]
     fn this_client_is_refused_by_a_service_of_protocol_5_before_any_operation() {
-        assert_eq!(PROTOCOL, 7);
+        assert_eq!(PROTOCOL, 8);
         let (client_end, service_end) = UnixStream::pair().unwrap();
         let service = old_service(service_end);
         let error = Client::connect(client_end, "beacon-stamp").err().unwrap();
         assert!(
-            error.contains("protocol 7") && error.contains("cargo stand install"),
+            error.contains("protocol 8") && error.contains("cargo stand install"),
             "{error}"
         );
         // The hello was the only request: no lease, no operation.
         let received = service.join().unwrap();
         assert_eq!(received.len(), 1);
-        assert!(matches!(received[0], Request::Hello { protocol: 7, .. }));
+        assert!(matches!(received[0], Request::Hello { protocol: 8, .. }));
     }
 
     #[test]

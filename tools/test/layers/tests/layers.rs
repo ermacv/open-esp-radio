@@ -11729,12 +11729,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/cli/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/cli/src/lib.rs",
         "clippy::unreachable",
         1,
         "host tool: the ban covers the code an image reaches",

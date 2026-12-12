@@ -2987,7 +2987,6 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
- "oer-tools-repository-toolchain",
  "rustix",
  "serde_json",
 ]

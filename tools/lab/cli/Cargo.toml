@@ -22,11 +22,11 @@ oer-tools-lab-model = { path = "../model" }
 oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-fixture = { path = "../fixture" }
 oer-tools-lab-client = { path = "../client" }
-oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 rustix = { workspace = true, features = ["fs", "process"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 oer-tools-os-clock = { path = "../../os/clock", features = ["test-support"] }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 

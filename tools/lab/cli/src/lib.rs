@@ -17,10 +17,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::string_slice,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -62,6 +58,7 @@ mod init;
 mod install;
 mod local_fixtures;
 mod router;
+mod run_dir;
 mod service;
 mod stand_file;
 
@@ -116,6 +113,10 @@ enum StandCommand {
     Discovery(discover::StandCli),
     Init(init::InitCli),
     Install,
+    /// Make the LAB service this tree's run: a service of another run or
+    /// protocol that holds nothing ends, and this tree's is published and
+    /// started. `cargo hil` and `cargo fw` run it before they connect.
+    Follow,
     Fixtures,
     #[command(subcommand)]
     Fixture(FixtureCli),
@@ -190,6 +191,10 @@ fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
             discover::stand(parent, &ctx, || options.owner(parent, &ctx), cli)
         }
         Some(StandCommand::Init(cli)) => init::init(&ctx.root, cli),
+        Some(StandCommand::Follow) => {
+            drop(service::client()?);
+            Ok(ExitCode::SUCCESS)
+        }
         Some(StandCommand::Install) => {
             install::run(parent, &ctx)?;
             Ok(ExitCode::SUCCESS)
