@@ -6,7 +6,9 @@
 //! The curves are a record's: each component's measured points (the dense
 //! scan's and the search's), answered as [`Lookup`] answers, with noise
 //! added to each reading. The truth is the vertex of the parabola fitted to
-//! the dense scan alone.
+//! the dense scan alone. A registration's record ([`registration`]) has no
+//! dense scan: its curves are its searches' own points, its starts are the
+//! ones it recorded, and its truth is the vendor's result.
 
 use std::collections::BTreeMap;
 
@@ -115,21 +117,41 @@ pub fn errors(
     (errors, not_convex, outside, share)
 }
 
-/// The fits a start `distance` codes from each curve's least needs, each
-/// fit without a vertex moving the centre to its least reading, at most
-/// `bound` fits: the counts that found a vertex, and the runs that did not
-/// within the bound.
+/// Where a far start begins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Start {
+    /// This many codes from each curve's least.
+    Away(i32),
+    /// At the start each curve recorded.
+    Recorded,
+}
+
+/// What the far starts gave: the counts of fits that found a vertex, the
+/// runs that found none within the bound, each found vertex's error from
+/// the least (tenths), and the share of readings the model answered (per
+/// mille).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Far {
+    pub needed: BTreeMap<u32, usize>,
+    pub failed: usize,
+    pub errors: Vec<i64>,
+    pub modelled: u64,
+}
+
+/// The fits a start at `start` needs on each curve, each fit without a
+/// vertex moving the centre to its least reading, at most `bound` fits.
 pub fn far_start(
     curves: &[Measured],
-    distance: i32,
+    start: Start,
     spacing: u16,
     points: Points,
     noise: u16,
     runs: u32,
     bound: u32,
-) -> (BTreeMap<u32, usize>, usize, u64) {
+) -> Far {
     let mut needed: BTreeMap<u32, usize> = BTreeMap::new();
     let mut failed = 0;
+    let mut found_errors = Vec::new();
     let (mut modelled, mut readings) = (0_u64, 0_u64);
     for (index, measured) in curves.iter().enumerate() {
         let least = i32::try_from(measured.least.div_euclid(10)).unwrap_or(0);
@@ -139,7 +161,12 @@ pub fn far_start(
                 .wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 ^ u64::try_from(index).unwrap_or_default();
             let mut lookup = Lookup::new(&measured.curves, noise, seed);
-            let mut centre = u16::try_from(least.saturating_add(distance).max(0)).unwrap_or(0);
+            let mut centre = match start {
+                Start::Away(distance) => {
+                    u16::try_from(least.saturating_add(distance).max(0)).unwrap_or(0)
+                }
+                Start::Recorded => measured.start,
+            };
             let mut found = None;
             for fits in 1..=bound {
                 let (fit, lowest) = fit_at(&mut lookup, measured, centre, spacing, points);
@@ -147,8 +174,14 @@ pub fn far_start(
                     Points::Three => 3,
                     Points::Five => 5,
                 });
-                if let Fit::Vertex(_) = fit {
+                if let Fit::Vertex(vertex) = fit {
                     found = Some(fits);
+                    found_errors.push(
+                        vertex
+                            .abs_diff(measured.least)
+                            .try_into()
+                            .unwrap_or(i64::MAX),
+                    );
                     break;
                 }
                 centre = lowest;
@@ -167,7 +200,12 @@ pub fn far_start(
         .saturating_mul(1000)
         .checked_div(readings)
         .unwrap_or_default();
-    (needed, failed, share)
+    Far {
+        needed,
+        failed,
+        errors: found_errors,
+        modelled: share,
+    }
 }
 
 #[cfg(test)]
@@ -260,8 +298,20 @@ pub fn report(curves: &[Measured], noise: u16, runs: u32) -> String {
     );
     for spacing in [4, 8, 12] {
         for distance in [-40, -24, -16, -8, 8, 16, 24, 40] {
-            let (needed, failed, modelled) =
-                far_start(curves, distance, spacing, Points::Three, noise, runs, 8);
+            let Far {
+                needed,
+                failed,
+                modelled,
+                ..
+            } = far_start(
+                curves,
+                Start::Away(distance),
+                spacing,
+                Points::Three,
+                noise,
+                runs,
+                8,
+            );
             let needed: Vec<String> = needed
                 .iter()
                 .map(|(fits, count)| format!("{fits} ({count})"))
@@ -271,6 +321,98 @@ pub fn report(curves: &[Measured], noise: u16, runs: u32) -> String {
                 needed.join(", ")
             ));
         }
+    }
+    out
+}
+
+/// The curves of a registration's record: each scan's two components, its
+/// own points the curve, its recorded start, and the vendor's result as the
+/// least; and the scans the step scan does not replay, left out.
+pub fn registration(scans: &[crate::record::Scan]) -> (Vec<Measured>, usize) {
+    let mut found = Vec::new();
+    let mut left = 0_usize;
+    for scan in scans {
+        let (Some(start), Ok(result)) = (scan.start(), crate::replay::check(scan)) else {
+            left = left.saturating_add(1);
+            continue;
+        };
+        let curves = [
+            Curve::of(scan.of(Component::First)),
+            Curve::of(scan.of(Component::Second)),
+        ];
+        for component in Component::BOTH {
+            found.push(Measured {
+                component,
+                start: component.of(start),
+                least: i64::from(component.of(result)).saturating_mul(10),
+                curves: curves.clone(),
+            });
+        }
+    }
+    (found, left)
+}
+
+/// The tables of a registration's `curves` with readings carrying `noise`:
+/// how far each recorded start lies from the vendor's result, and the far
+/// start from the recorded start.
+pub fn registration_report(curves: &[Measured], left: usize, noise: u16, runs: u32) -> String {
+    let mut away: BTreeMap<u64, usize> = BTreeMap::new();
+    for measured in curves {
+        let distance = (i64::from(measured.start).saturating_mul(10))
+            .abs_diff(measured.least)
+            .checked_div(10)
+            .unwrap_or_default();
+        let count = away.entry(distance).or_default();
+        *count = count.saturating_add(1);
+    }
+    let away: Vec<String> = away
+        .iter()
+        .map(|(codes, count)| format!("{codes} ({count})"))
+        .collect();
+    let mut out = format!(
+        "{} curves, {left} scans the step scan does not replay left out, {runs} runs each, noise \
+         {noise} a reading\n\nthe recorded start from the vendor's result, codes (curves): {}\n\n\
+         from the recorded start, three points, at most 8 fits, each fit without a vertex moving \
+         to its least reading: spacing: fits needed (count of runs); runs without a vertex; vertex \
+         from the vendor's result in codes median / 90 % / max; readings the model answered per \
+         mille\n",
+        curves.len(),
+        away.join(", ")
+    );
+    for spacing in [4, 8, 12] {
+        let Far {
+            needed,
+            failed,
+            mut errors,
+            modelled,
+        } = far_start(
+            curves,
+            Start::Recorded,
+            spacing,
+            Points::Three,
+            noise,
+            runs,
+            8,
+        );
+        errors.sort_unstable();
+        let at = |share: usize| {
+            errors
+                .get(errors.len().saturating_mul(share) / 100)
+                .or(errors.last())
+                .copied()
+                .unwrap_or_default()
+        };
+        let needed: Vec<String> = needed
+            .iter()
+            .map(|(fits, count)| format!("{fits} ({count})"))
+            .collect();
+        out.push_str(&format!(
+            "{spacing}: {}; {failed}; {} / {} / {}; {modelled}\n",
+            needed.join(", "),
+            tenths(at(50)),
+            tenths(at(90)),
+            tenths(errors.last().copied().unwrap_or_default()),
+        ));
     }
     out
 }
