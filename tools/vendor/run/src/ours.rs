@@ -142,7 +142,9 @@ mod tests {
 
     #[test]
     fn a_settle_is_marked_at_its_first_sample_and_a_conversion_is_not() {
-        let log = JournalLog::marked(crate::registration::devices());
+        let log = JournalLog::marked(crate::registration::devices(
+            crate::registration::Detector::Quiet,
+        ));
         let counter = Counting::new(&log);
         // A hold: its cycles, then its samples.
         oer_portable_settle::hold(oer_portable_settle::Settle::new(limit(2), &counter));
@@ -172,7 +174,9 @@ mod tests {
 
     #[test]
     fn each_edge_of_the_span_is_marked_in_its_order_with_the_analog_registers_there() {
-        let log = JournalLog::marked(crate::registration::devices());
+        let log = JournalLog::marked(crate::registration::devices(
+            crate::registration::Detector::Quiet,
+        ));
         let counter = Counting::new(&log);
         counter.span(Span::TxDcPowerDetector, Edge::Began);
         counter.poll_began();
@@ -193,7 +197,9 @@ mod tests {
 
     #[test]
     fn a_poll_s_end_forgets_the_conversion_asked_before_it() {
-        let log = JournalLog::marked(crate::registration::devices());
+        let log = JournalLog::marked(crate::registration::devices(
+            crate::registration::Detector::Quiet,
+        ));
         let counter = Counting::new(&log);
         // A tally's conversion, the poll's end, then a sample of another
         // reader: no settle began.
@@ -212,7 +218,9 @@ mod tests {
     #[test]
     fn a_timer_s_wait_moves_the_time_to_its_instant_and_marks_nothing() {
         use oer_portable_clock::{Clock, Timer};
-        let log = JournalLog::marked(crate::registration::devices());
+        let log = JournalLog::marked(crate::registration::devices(
+            crate::registration::Detector::Quiet,
+        ));
         let counter = Counting::new(&log);
         log.time().advance(3);
         assert_eq!(

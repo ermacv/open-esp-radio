@@ -127,6 +127,15 @@ const EFUSE: Region = oer_chips_esp32s31_hal::regions::efuse::REGION;
 /// The models' type.
 pub type Devices = PhyDevices<AsWritten, Settled>;
 
+/// A comparison's setup beside its image: the vendor's function whose calls
+/// are spans of kind "same result", where the case names one, and what the
+/// power detector reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Setup {
+    pub span: Option<u32>,
+    pub detector: Detector,
+}
+
 /// What the power detector reads in a comparison: every sample zero, or
 /// a parabola over the DCO codes PBUS forced, its least a little or more
 /// than a spacing from the TX DC search's start (256 at the registration).
@@ -361,13 +370,8 @@ pub const fn calls(hold: Option<u32>, span: Option<u32>) -> run::Calls<'static> 
 /// each call to `hold` taken as `ets_delay_us`, each call to `span`, where
 /// the case names one, a span of kind "same result", the power detector as
 /// `detector` says.
-pub fn compare(
-    image: &Image,
-    entry: u32,
-    hold: Option<u32>,
-    span: Option<u32>,
-    detector: Detector,
-) -> Compared {
+pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Compared {
+    let Setup { span, detector } = setup;
     let (ours_log, memories) = journal(detector);
     let ours_start = state(&ours_log);
     let (ours, ours_edges) = {

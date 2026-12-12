@@ -312,8 +312,10 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                         &image,
                         entry,
                         image.function(HOLD),
-                        span,
-                        cli.comparison.detector(),
+                        registration::Setup {
+                            span,
+                            detector: cli.comparison.detector(),
+                        },
                     )
                 }
                 Some(family) => {
@@ -345,8 +347,10 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                         then,
                         family,
                         image.function(HOLD),
-                        span,
-                        cli.comparison.detector(),
+                        registration::Setup {
+                            span,
+                            detector: cli.comparison.detector(),
+                        },
                     )
                 }
             };

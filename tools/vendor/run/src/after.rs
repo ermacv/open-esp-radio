@@ -446,9 +446,9 @@ pub fn compare(
     entry: u32,
     family: Family,
     hold: Option<u32>,
-    span: Option<u32>,
-    detector: registration::Detector,
+    setup: registration::Setup,
 ) -> Compared {
+    let registration::Setup { span, detector } = setup;
     let (ours_log, memories) = registration::journal(detector);
     let mut begins = 0;
     let mut ours_start = State::default();
