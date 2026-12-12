@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -87,6 +87,12 @@ const CASES: [Case; 18] = [
     Case {
         name: "loud-check",
         run: loud_check,
+    },
+    // TRIAL (tasks/657): the registration's searches, the first after a
+    // power cycle among them.
+    Case {
+        name: "registration-points",
+        run: registration_points,
     },
     // TRIAL (tasks/653): the leakage of the dense scan's candidates.
     Case {
@@ -763,6 +769,38 @@ fn loud_wait(
                 .wait(posted, ring_full::burst_bound(LOUD_FRAMES))?,
         );
     }
+    Ok(())
+}
+
+/// TRIAL (tasks/657): five lives, each a bring-up whose registration's
+/// searches the journal records (the pass not), read after the bring-up.
+fn registration_points(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut passes = Vec::new();
+    let mut journals = Vec::new();
+    for _ in 0..5 {
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Zero,
+                journal: service::Journal::On,
+                scan: service::ScanMode::Registration,
+            },
+            BRING_UP,
+        )?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push((service::Journal::On, up));
+        if !ok {
+            break;
+        }
+        journals.push(scan_journal(cx)?);
+        cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?;
+    }
+    keep(cx, RECEIVER, "scan-passes", &passes);
+    keep(cx, RECEIVER, "scan-journals", &journals);
     Ok(())
 }
 
