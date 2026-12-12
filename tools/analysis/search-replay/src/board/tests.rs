@@ -42,7 +42,7 @@ fn record(passes: u32) -> Vec<Scan> {
 #[test]
 fn a_record_of_the_step_scan_is_compared_with_every_search() {
     let scans = record(3);
-    let board = compare(&scans, 5).unwrap();
+    let board = compare(&scans, &[], 5).unwrap();
     assert_eq!((board.scans, board.passes), (3, 3));
     // The step scan over its own record, without the model: its
     // measurements are the record's.
@@ -66,7 +66,7 @@ fn a_record_the_reference_does_not_replay_is_refused() {
         let [first, _] = &mut scan.points;
         first.reverse();
     }
-    assert!(compare(&scans, 1).is_err());
+    assert!(compare(&scans, &[], 1).is_err());
 }
 
 #[test]

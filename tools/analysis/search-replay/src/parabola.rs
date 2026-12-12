@@ -68,7 +68,7 @@ fn fit(
             least = least.min((power, code));
             readings.push((offset, i64::from(power)));
         }
-        match vertex(&readings, points) {
+        match vertex(&readings, points).ok() {
             Some(units) => return offset_code(centre, units, spacing),
             None => {
                 if least.1 == centre {
@@ -99,7 +99,24 @@ fn offset_code(centre: u16, units: i64, spacing: u16) -> u16 {
 /// The vertex of the parabola through `readings`, in hundredths of a
 /// spacing from the centre: none where it opens downward or is flat, or
 /// lies beyond the outermost points.
-fn vertex(readings: &[(i32, i64)], points: Points) -> Option<i64> {
+pub(crate) fn vertex(readings: &[(i32, i64)], points: Points) -> Result<i64, NoVertex> {
+    shape(readings, points).ok_or(NoVertex::Unread)?
+}
+
+/// Why a fit gives no vertex.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NoVertex {
+    /// The points curve downward or not at all.
+    NotConvex,
+    /// The vertex lies beyond the outermost points.
+    Outside,
+    /// A reading is missing or the arithmetic overflows.
+    Unread,
+}
+
+/// The vertex of `readings`' parabola, or why there is none; `None` where
+/// a reading is missing or the arithmetic overflows.
+fn shape(readings: &[(i32, i64)], points: Points) -> Option<Result<i64, NoVertex>> {
     let y = |offset: i32| {
         readings
             .iter()
@@ -138,10 +155,14 @@ fn vertex(readings: &[(i32, i64)], points: Points) -> Option<i64> {
         }
     };
     if curvature <= 0 {
-        return None;
+        return Some(Err(NoVertex::NotConvex));
     }
     let units = slope.checked_mul(-100)?.checked_div(curvature)?;
-    (units.abs() <= reach).then_some(units)
+    Some(if units.abs() <= reach {
+        Ok(units)
+    } else {
+        Err(NoVertex::Outside)
+    })
 }
 
 #[cfg(test)]

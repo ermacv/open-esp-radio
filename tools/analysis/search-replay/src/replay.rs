@@ -162,6 +162,23 @@ impl Curve {
         }
     }
 
+    /// The fitted parabola's value at `code`, in tenths of a reading,
+    /// rounded; none without a fit.
+    pub fn fitted_tenths(&self, code: u16) -> Option<i64> {
+        self.fit.and_then(|fit| fit.at_tenths(code))
+    }
+
+    /// Where the fitted parabola is least, in tenths of a code, rounded, if
+    /// it opens upward.
+    pub fn least_tenths(&self) -> Option<i64> {
+        let fit = self.fit?;
+        if fit.a == 0 || (fit.a > 0) != (fit.d > 0) {
+            return None;
+        }
+        let offset = divide_rounded(fit.b.checked_neg()?.checked_mul(10)?, fit.a.checked_mul(2)?)?;
+        i64::try_from(fit.origin.checked_mul(10)?.checked_add(offset)?).ok()
+    }
+
     /// The code where the fitted parabola is least, if it opens upward.
     pub fn least(&self) -> Option<u16> {
         self.fit.and_then(Parabola::least)
@@ -227,6 +244,18 @@ impl Parabola {
         value.map_or(u16::MAX, |value| {
             u16::try_from(value.max(0)).unwrap_or(u16::MAX)
         })
+    }
+
+    /// The parabola's value at `code` in tenths, rounded.
+    fn at_tenths(self, code: u16) -> Option<i64> {
+        let x = i128::from(code).checked_sub(self.origin)?;
+        let numerator = self
+            .a
+            .checked_mul(x.checked_mul(x)?)?
+            .checked_add(self.b.checked_mul(x)?)?
+            .checked_add(self.c)?
+            .checked_mul(10)?;
+        i64::try_from(divide_rounded(numerator, self.d)?).ok()
     }
 
     /// The code at the vertex, rounded, where the parabola opens upward.
