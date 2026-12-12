@@ -1,4 +1,4 @@
-use super::{compare, render};
+use super::{codes, compare, render, render_codes};
 use crate::compare::Start;
 use crate::record::Scan;
 use crate::synthetic::Bowl;
@@ -67,4 +67,28 @@ fn a_record_the_reference_does_not_replay_is_refused() {
         first.reverse();
     }
     assert!(compare(&scans, 1).is_err());
+}
+
+#[test]
+fn each_scan_s_candidate_codes_are_the_reference_s_and_the_parabolas() {
+    let scans = record(2);
+    let found = codes(&scans).unwrap();
+    assert_eq!(found.len(), 2);
+    for (scan, codes) in scans.iter().zip(&found) {
+        assert_eq!(codes.reference, crate::replay::check(scan).unwrap());
+        assert_eq!(codes.start, [258, 254]);
+        // The bowl's least is [259, 253]: each parabola lands within a code.
+        for word in [codes.parabola_three, codes.parabola_five] {
+            let [first, second] = word;
+            assert!(
+                first.abs_diff(259) <= 1 && second.abs_diff(253) <= 1,
+                "{word:?}"
+            );
+        }
+    }
+    let table = render_codes(&found);
+    assert!(
+        table.starts_with("pass\trow\tstart\treference\tparabola 3\tparabola 5\n0\t0\t258,254\t"),
+        "{table}"
+    );
 }
