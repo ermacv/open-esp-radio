@@ -97,6 +97,7 @@ mod image;
 mod interrupts;
 pub mod jump_tables;
 mod loops;
+pub mod profile;
 mod recursion;
 mod relocations;
 mod resolutions;

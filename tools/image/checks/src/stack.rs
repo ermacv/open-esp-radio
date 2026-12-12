@@ -21,6 +21,7 @@ pub mod cores;
 mod coverage;
 pub mod frames;
 pub mod handoff;
+pub mod profile;
 pub mod reachability;
 pub mod rom;
 pub mod sites;
@@ -121,7 +122,18 @@ pub fn audit_runtime_stacks(
         output.join(reachability::RUNTIME_REPORT),
         stacks.render_reachability(image, policy),
     )?;
-    stacks.check()
+    let profiled = profile::write(
+        fs,
+        image,
+        &stacks.roots(policy),
+        output,
+        (profile::RUNTIME_REPORT, profile::RUNTIME_JSON),
+    );
+    let mut warnings = stacks.check()?;
+    if let Err(error) = profiled {
+        warnings.push(format!("{}: {error}", profile::RUNTIME_REPORT));
+    }
+    Ok(warnings)
 }
 
 /// Bound the bootstrap `image`'s stack, write [`BOOTSTRAP_REPORT`] into
@@ -150,7 +162,18 @@ pub fn audit_bootstrap_stack(
         output.join(reachability::BOOTSTRAP_REPORT),
         audit.render_reachability(image, policy),
     )?;
-    audit.check().map(Some)
+    let profiled = profile::write(
+        fs,
+        image,
+        &audit.roots(policy),
+        output,
+        (profile::BOOTSTRAP_REPORT, profile::BOOTSTRAP_JSON),
+    );
+    let mut warnings = audit.check()?;
+    if let Err(error) = profiled {
+        warnings.push(format!("{}: {error}", profile::BOOTSTRAP_REPORT));
+    }
+    Ok(Some(warnings))
 }
 
 /// Every name of each function's address, demangled, in the ELF's order: a

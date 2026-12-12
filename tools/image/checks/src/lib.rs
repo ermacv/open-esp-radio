@@ -549,6 +549,47 @@ impl Gates {
                             outcome
                                 .reports
                                 .push(crate::stack::reachability::INTERRUPT_REPORT.to_owned());
+                            // A report beside the interrupt stack's; it decides nothing.
+                            let levels: Vec<(String, &oer_tools_image_stack::Bound)> = stacks
+                                .harts
+                                .iter()
+                                .flat_map(|hart| {
+                                    hart.levels
+                                        .iter()
+                                        .map(|level| {
+                                            (
+                                                format!("hart{}-P{}", hart.core, level.level),
+                                                &level.bound,
+                                            )
+                                        })
+                                        .chain([(
+                                            format!("hart{}-exception", hart.core),
+                                            &hart.exception.bound,
+                                        )])
+                                })
+                                .collect();
+                            match crate::stack::profile::write(
+                                input.fs,
+                                &image,
+                                &levels,
+                                input.output,
+                                (
+                                    crate::stack::profile::INTERRUPT_REPORT,
+                                    crate::stack::profile::INTERRUPT_JSON,
+                                ),
+                            ) {
+                                Ok(()) => outcome.reports.extend(
+                                    [
+                                        crate::stack::profile::INTERRUPT_REPORT,
+                                        crate::stack::profile::INTERRUPT_JSON,
+                                    ]
+                                    .map(str::to_owned),
+                                ),
+                                Err(error) => outcome.warnings.push(format!(
+                                    "{}: {error}",
+                                    crate::stack::profile::INTERRUPT_REPORT
+                                )),
+                            }
                             let placement = crate::interrupts::InterruptPlacement::of(
                                 &image, &stacks, profile,
                             )?;
@@ -635,6 +676,30 @@ impl Gates {
                                         .join(crate::stack::reachability::RUNTIME_REPORT),
                                     audit.render_reachability(&image, input.policy),
                                 )?;
+                                // A report beside the stack's; it decides nothing.
+                                let profile = crate::stack::profile::write(
+                                    input.fs,
+                                    &image,
+                                    &audit.roots(input.policy),
+                                    input.output,
+                                    (
+                                        crate::stack::profile::RUNTIME_REPORT,
+                                        crate::stack::profile::RUNTIME_JSON,
+                                    ),
+                                );
+                                match profile {
+                                    Ok(()) => outcome.reports.extend(
+                                        [
+                                            crate::stack::profile::RUNTIME_REPORT,
+                                            crate::stack::profile::RUNTIME_JSON,
+                                        ]
+                                        .map(str::to_owned),
+                                    ),
+                                    Err(error) => outcome.warnings.push(format!(
+                                        "{}: {error}",
+                                        crate::stack::profile::RUNTIME_REPORT
+                                    )),
+                                }
                                 audit.check()
                             })();
                             outcome
@@ -909,6 +974,22 @@ impl Gates {
                         .join(crate::stack::reachability::BOOTSTRAP_REPORT),
                     audit.render_reachability(&image, input.policy),
                 )?;
+                // A report beside the stack's; it decides nothing.
+                if let Err(error) = crate::stack::profile::write(
+                    input.fs,
+                    &image,
+                    &audit.roots(input.policy),
+                    input.output,
+                    (
+                        crate::stack::profile::BOOTSTRAP_REPORT,
+                        crate::stack::profile::BOOTSTRAP_JSON,
+                    ),
+                ) {
+                    outcome.warnings.push(format!(
+                        "{}: {error}",
+                        crate::stack::profile::BOOTSTRAP_REPORT
+                    ));
+                }
                 audit.check().map(Some)
             })() {
                 Ok(Some(warnings)) => {
@@ -923,6 +1004,8 @@ impl Gates {
                         [
                             crate::stack::sites::BOOTSTRAP_REPORT,
                             crate::stack::sites::BOOTSTRAP_JSON,
+                            crate::stack::profile::BOOTSTRAP_REPORT,
+                            crate::stack::profile::BOOTSTRAP_JSON,
                         ]
                         .map(str::to_owned),
                     );
