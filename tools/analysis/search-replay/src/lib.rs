@@ -30,10 +30,12 @@
 
 pub mod board;
 pub mod compare;
+pub mod dense;
 pub mod golden;
 pub mod parabola;
 pub mod record;
 pub mod replay;
+pub mod spacing;
 pub mod step;
 pub mod synthetic;
 

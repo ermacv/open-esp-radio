@@ -1,4 +1,10 @@
 //! `search-replay synthetic`: every search over synthetic curves.
+//! `search-replay dense <record.json> <leak-record.json>`: the searches over a
+//! dense scan's measured curves, the outer-point parabola and three models
+//! against those curves, and each candidate's leakage.
+//! `search-replay spacing <record.json>`: a parabola's vertex over a dense
+//! scan's curves: its error by points and spacing, the fits without a
+//! vertex, and the fits a far start needs.
 //! `search-replay codes <record.json>`: each scan's candidate codes, the
 //! reference's and each parabola's, for the leakage left after each.
 //! `search-replay board <record.json> [<conversion ns>]`: every search over
@@ -17,7 +23,7 @@ use oer_tools_analysis_search_replay::{board, record};
 /// Runs per row.
 const RUNS: u32 = 400;
 
-const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json>";
+const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json>";
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +31,8 @@ fn main() -> std::process::ExitCode {
         ["synthetic"] => Ok(synthetic()),
         ["board", path] => recorded(path, None),
         ["codes", path] => candidate_codes(path),
+        ["dense", points, leaks] => dense_scan(points, leaks),
+        ["spacing", points] => spacing(points),
         ["board", path, nanos] => match nanos.parse() {
             Ok(nanos) => recorded(path, Some(nanos)),
             Err(error) => Err(format!("{nanos}: {error}")),
@@ -58,6 +66,38 @@ fn synthetic() -> String {
     render(&rows)
 }
 
+/// The dense scan's record `points` and its leakage record `leaks`: the
+/// searches over the measured curves, then the dense tables.
+fn dense_scan(points: &str, leaks: &str) -> Result<String, String> {
+    let read = |path: &str| std::fs::read(path).map_err(|error| format!("{path}: {error}"));
+    let bytes = read(points)?;
+    let scans = record::scans(&bytes).map_err(|refusal| format!("{points}: {refusal:?}"))?;
+    let rows = oer_tools_analysis_search_replay::dense::rows(&bytes)
+        .map_err(|refusal| format!("{points}: {refusal:?}"))?;
+    let leak_rows = oer_tools_analysis_search_replay::dense::rows(&read(leaks)?)
+        .map_err(|refusal| format!("{leaks}: {refusal:?}"))?;
+    let compared = board::compare(&scans, &rows, RUNS)
+        .map_err(|mismatch| format!("{points}: the reference does not replay: {mismatch:?}"))?;
+    Ok(format!(
+        "{}\n{}",
+        board::render(&compared, None),
+        oer_tools_analysis_search_replay::dense::report(&scans, &rows, &leak_rows)
+    ))
+}
+
+/// How a parabola's vertex behaves over the dense scan's record `points`.
+fn spacing(points: &str) -> Result<String, String> {
+    let bytes = std::fs::read(points).map_err(|error| format!("{points}: {error}"))?;
+    let scans = record::scans(&bytes).map_err(|refusal| format!("{points}: {refusal:?}"))?;
+    let rows = oer_tools_analysis_search_replay::dense::rows(&bytes)
+        .map_err(|refusal| format!("{points}: {refusal:?}"))?;
+    let noise = oer_tools_analysis_search_replay::replay::noise(&scans).unwrap_or(0);
+    let curves = oer_tools_analysis_search_replay::spacing::measured(&scans, &rows);
+    Ok(oer_tools_analysis_search_replay::spacing::report(
+        &curves, noise, 200,
+    ))
+}
+
 /// The candidate codes of the record at `path`.
 fn candidate_codes(path: &str) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
@@ -71,7 +111,7 @@ fn candidate_codes(path: &str) -> Result<String, String> {
 fn recorded(path: &str, conversion_nanos: Option<u64>) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
     let scans = record::scans(&bytes).map_err(|refusal| format!("{path}: {refusal:?}"))?;
-    let compared = board::compare(&scans, RUNS)
+    let compared = board::compare(&scans, &[], RUNS)
         .map_err(|mismatch| format!("{path}: the reference does not replay: {mismatch:?}"))?;
     Ok(board::render(&compared, conversion_nanos))
 }

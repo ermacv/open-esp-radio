@@ -55,17 +55,29 @@ pub struct Board {
 ///
 /// [`Mismatch`]: the step scan replayed in a scan's order does not ask
 /// its points: the reference is not the record's search.
-pub fn compare(scans: &[Scan], runs: u32) -> Result<Board, Mismatch> {
+pub fn compare(scans: &[Scan], dense: &[crate::dense::Row], runs: u32) -> Result<Board, Mismatch> {
     let mut references = Vec::new();
     for scan in scans {
         references.push(replay::check(scan)?);
     }
+    // Each component's curve: the search's points and, where the record
+    // holds a dense scan of the same pass and row, its points too.
     let curves: Vec<[Curve; 2]> = scans
         .iter()
         .map(|scan| {
+            let row = dense
+                .iter()
+                .find(|row| (row.pass, row.row) == (scan.pass, scan.row));
+            let curve = |component: crate::Component| {
+                let mut points = scan.of(component).to_vec();
+                if let Some(row) = row {
+                    points.extend_from_slice(row.of(component));
+                }
+                Curve::of(&points)
+            };
             [
-                Curve::of(scan.of(crate::Component::First)),
-                Curve::of(scan.of(crate::Component::Second)),
+                curve(crate::Component::First),
+                curve(crate::Component::Second),
             ]
         })
         .collect();
