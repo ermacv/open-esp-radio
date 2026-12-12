@@ -996,7 +996,11 @@ impl StackPolicy {
         interrupts.harts.retain(|hart| !unused.contains(hart));
         // The vector table holds one table a hart up to the highest the image
         // runs, as the runtime's build generates it.
-        let tabled = interrupts.harts.iter().max().map_or(0, |hart| hart + 1);
+        let tabled = interrupts
+            .harts
+            .iter()
+            .max()
+            .map_or(0, |hart| hart.saturating_add(1));
         let table_bytes = u64::from(interrupts.vector_table_hart_slots)
             .checked_mul(4 * u64::from(tabled))
             .ok_or("the vector table's size overflows")?;

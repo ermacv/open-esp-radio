@@ -970,7 +970,6 @@ pub struct RangeRule {
     pub range: [String; 2],
     pub region: RegionName,
     /// The hart a per-hart rule stands for; `None` for an image-wide one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hart: Option<u32>,
     /// The range's exact size, where the chip's stack policy or the image
     /// gives one: no facts file states it. A range sized at link time has
@@ -990,7 +989,6 @@ pub struct SymbolRule {
     pub region: RegionName,
     pub presence: Presence,
     /// The hart a per-hart rule stands for; `None` for an image-wide one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hart: Option<u32>,
 }
 
@@ -1030,7 +1028,6 @@ pub struct Symbols {
     pub name: String,
     pub numbers: Option<[u32; 2]>,
     /// The hart a per-hart family stands for; `None` for an image-wide one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hart: Option<u32>,
 }
 

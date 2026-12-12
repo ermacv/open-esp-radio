@@ -36,10 +36,12 @@ fn swapping() -> Vec<Symbols> {
         Symbols {
             name: "_start_trap".into(),
             numbers: None,
+            hart: None,
         },
         Symbols {
             name: "_runtime_irq_h0_l{n}".into(),
             numbers: Some([1, 47]),
+            hart: Some(0),
         },
     ]
 }

@@ -363,7 +363,9 @@ impl Vectors {
     /// The harts whose table `_runtime_mtvt` holds: every hart up to the
     /// highest the image runs, since each hart's table lies at its index.
     fn tabled(&self) -> u32 {
-        self.used_harts().last().map_or(0, |hart| hart + 1)
+        self.used_harts()
+            .last()
+            .map_or(0, |hart| hart.saturating_add(1))
     }
 
     fn entries(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
@@ -906,8 +908,16 @@ mod tests {
         let pma = Pma::of(&tracked("esp32s31")).unwrap();
         assert!(!one.secondary_assembly(&pma).contains("SECONDARY_ENTRY"));
         assert!(!one.secondary_rust().contains("_runtime_start_h1"));
-        assert!(one.rust().unwrap().contains("pub const USED_HARTS: u32 = 0x1;"));
-        assert!(chip.rust().unwrap().contains("pub const USED_HARTS: u32 = 0x3;"));
+        assert!(
+            one.rust()
+                .unwrap()
+                .contains("pub const USED_HARTS: u32 = 0x1;")
+        );
+        assert!(
+            chip.rust()
+                .unwrap()
+                .contains("pub const USED_HARTS: u32 = 0x3;")
+        );
         // The stacks' markers stay the chip's geometry: an unused hart's are
         // empty ranges (the layout's script, made from the chip's vectors).
         assert_eq!(one.stack_symbols(), chip.stack_symbols());
