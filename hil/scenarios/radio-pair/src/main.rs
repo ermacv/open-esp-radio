@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 17] = [
+const CASES: [Case; 18] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -82,6 +82,11 @@ const CASES: [Case; 17] = [
     Case {
         name: "scan-points",
         run: scan_points,
+    },
+    // TRIAL (tasks/657): why the sender fell silent under the dense scan.
+    Case {
+        name: "loud-check",
+        run: loud_check,
     },
     // TRIAL (tasks/653): the leakage of the dense scan's candidates.
     Case {
@@ -758,6 +763,78 @@ fn loud_wait(
                 .wait(posted, ring_full::burst_bound(LOUD_FRAMES))?,
         );
     }
+    Ok(())
+}
+
+/// TRIAL (tasks/657): the sender's receive counters, as it answers them.
+fn sender_counters(cx: &mut Cx<'_>) -> Result<service::Counters, Failure> {
+    cx.device(SENDER)?.call(ReceiveCounters, STEP)
+}
+
+/// TRIAL (tasks/657): one life of the receiver with the dense scan, its
+/// journal off, and its take-down.
+fn dense_life(cx: &mut Cx<'_>) -> Result<service::TrackedUp, Failure> {
+    let up = cx.device(RECEIVER)?.call(
+        service::BringUpTracked {
+            threshold: PassThreshold::Zero,
+            journal: service::Journal::Off,
+            scan: service::ScanMode::Dense,
+        },
+        BRING_UP,
+    )?;
+    if matches!(up, service::TrackedUp::Up { .. }) {
+        cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?;
+    }
+    Ok(up)
+}
+
+/// TRIAL (tasks/657): why the sender fell silent. Three parts, the
+/// sender's receive counters around each: (a) the sender alone sends a
+/// burst; (b) it sends the same burst while the receiver lives one
+/// bring-up with the dense scan; (c) it only listens while the receiver
+/// lives another.
+fn loud_check(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const FRAMES: u16 = 1_000;
+    let burst = service::Burst {
+        to: service::To::ProbeRequest { length: 1_500 },
+        frames: FRAMES,
+        gap_micros: 0,
+        rate: service::Rate::Ofdm6M,
+    };
+    first_frame::fresh_sender(cx, Some([0x02, 0x00, 0x00, 0x00, 0x06, 0x57]))?;
+    let start = sender_counters(cx)?;
+    let alone: service::Bursted = cx
+        .device(SENDER)?
+        .call(burst, ring_full::burst_bound(FRAMES))?;
+    let after_alone = sender_counters(cx)?;
+    // Longer than a life (about 5 s): 4 000 frames of about 2 ms.
+    const COVERING: u16 = 4_000;
+    let posted = cx.device(SENDER)?.post(service::Burst {
+        frames: COVERING,
+        ..burst
+    })?;
+    let under_scan = dense_life(cx)?;
+    let during: service::Bursted = cx
+        .device(SENDER)?
+        .wait(posted, ring_full::burst_bound(COVERING))?;
+    let after_during = sender_counters(cx)?;
+    let listened = dense_life(cx)?;
+    let after_listening = sender_counters(cx)?;
+    keep(cx, SENDER, "alone", &alone);
+    keep(cx, SENDER, "during", &during);
+    keep(cx, RECEIVER, "under-scan", &under_scan);
+    keep(cx, RECEIVER, "listened", &listened);
+    keep(
+        cx,
+        SENDER,
+        "counters",
+        &[start, after_alone, after_during, after_listening],
+    );
     Ok(())
 }
 
