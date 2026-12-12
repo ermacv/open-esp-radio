@@ -14,7 +14,7 @@
 pub struct Request {
     pub current_temperature: i16,
     pub reference_temperature: i16,
-    pub current_channel: u16,
+    pub current: crate::analog::rfpll::TableFrequency,
     pub threshold_override: Option<u8>,
 }
 

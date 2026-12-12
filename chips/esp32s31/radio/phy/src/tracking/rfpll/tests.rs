@@ -8,7 +8,7 @@ fn a_correction_is_due_at_the_threshold_either_way() {
         Request {
             current_temperature,
             reference_temperature,
-            current_channel: 1,
+            current: crate::analog::rfpll::table_frequency!(1),
             threshold_override,
         }
         .is_due()

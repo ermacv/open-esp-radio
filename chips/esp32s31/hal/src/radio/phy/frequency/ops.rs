@@ -7,8 +7,8 @@ use crate::layouts::{
     PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
     PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
 };
+use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::{FrequencyRegisters, PhyPlacement};
-use crate::radio::phy::residue_of_four;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use {oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam, oer_portable_mmio::Placement};
@@ -139,81 +139,61 @@ pub(crate) struct ChannelCbwFields {
     pub(crate) control_1_low: U32<2>,
 }
 
-/// `value` modulo eight, the three-bit field's value.
-const fn residue_of_eight(value: u8) -> U32<3> {
-    match value % 8 {
-        0 => U32::constant::<0>(),
-        1 => U32::constant::<1>(),
-        2 => U32::constant::<2>(),
-        3 => U32::constant::<3>(),
-        4 => U32::constant::<4>(),
-        5 => U32::constant::<5>(),
-        6 => U32::constant::<6>(),
-        _ => U32::constant::<7>(),
+/// `phy_bb_bss_cbw40`'s primary-20 offset of `width`: 2 for the secondary
+/// above, 1 below, 0 at 20 MHz. No meaning of the field's codes is
+/// established beyond these images.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_bb_bss_cbw40`: code 2
+/// gives 2, code 3 gives 1, any other 0); the codes of each width are
+/// [`PhyChannelWidth`]'s.
+pub(crate) const fn bss_tx_offset(width: PhyChannelWidth) -> U32<4> {
+    match width {
+        PhyChannelWidth::Mhz20 => U32::constant::<0>(),
+        PhyChannelWidth::Mhz40SecondaryAbove => U32::constant::<2>(),
+        PhyChannelWidth::Mhz40SecondaryBelow => U32::constant::<1>(),
     }
 }
 
-/// `value` modulo sixteen, the four-bit field's value.
-const fn residue_of_sixteen(value: u8) -> U32<4> {
-    match value % 16 {
-        0 => U32::constant::<0>(),
-        1 => U32::constant::<1>(),
-        2 => U32::constant::<2>(),
-        3 => U32::constant::<3>(),
-        4 => U32::constant::<4>(),
-        5 => U32::constant::<5>(),
-        6 => U32::constant::<6>(),
-        7 => U32::constant::<7>(),
-        8 => U32::constant::<8>(),
-        9 => U32::constant::<9>(),
-        10 => U32::constant::<10>(),
-        11 => U32::constant::<11>(),
-        12 => U32::constant::<12>(),
-        13 => U32::constant::<13>(),
-        14 => U32::constant::<14>(),
-        _ => U32::constant::<15>(),
+/// `phy_bb_cbw_chan_cfg`'s four field images of `width`, cited
+/// configuration: no meaning of the fields' codes is established.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_bb_cbw_chan_cfg`, its
+/// path for codes below 16: with `n` the code less two, saturating, the
+/// offset and control 0 are `n`, control 1's high field is 1 for a nonzero
+/// code and its low field 1 for a code of 2 or more). Its path for codes of
+/// 16 and above and code 1 (the FPGA's 20 MHz) have no width here.
+pub(crate) const fn channel_cbw_fields(width: PhyChannelWidth) -> ChannelCbwFields {
+    match width {
+        PhyChannelWidth::Mhz20 => ChannelCbwFields {
+            tx_offset: U32::constant::<0>(),
+            control_0: U32::constant::<0>(),
+            control_1_high: U32::constant::<0>(),
+            control_1_low: U32::constant::<0>(),
+        },
+        PhyChannelWidth::Mhz40SecondaryAbove => ChannelCbwFields {
+            tx_offset: U32::constant::<0>(),
+            control_0: U32::constant::<0>(),
+            control_1_high: U32::constant::<1>(),
+            control_1_low: U32::constant::<1>(),
+        },
+        PhyChannelWidth::Mhz40SecondaryBelow => ChannelCbwFields {
+            tx_offset: U32::constant::<1>(),
+            control_0: U32::constant::<1>(),
+            control_1_high: U32::constant::<1>(),
+            control_1_low: U32::constant::<1>(),
+        },
     }
 }
 
-pub(crate) const fn bss_tx_offset(cbw: u8) -> U32<4> {
-    if cbw == 2 {
-        U32::constant::<2>()
-    } else if cbw == 3 {
-        U32::constant::<1>()
-    } else {
-        U32::constant::<0>()
-    }
-}
-
-pub(crate) fn channel_cbw_fields(cbw: u32) -> ChannelCbwFields {
-    let high = cbw / 16;
-    if high != 0 {
-        let normalized = high.wrapping_sub(1) as u8;
-        let low = (cbw % 16) as u8;
-        ChannelCbwFields {
-            tx_offset: residue_of_sixteen(low),
-            control_0: residue_of_four(u16::from(low)),
-            control_1_high: residue_of_eight(normalized),
-            control_1_low: residue_of_four(u16::from(normalized)),
-        }
-    } else {
-        let low = (cbw % 16) as u8;
-        let normalized = low.saturating_sub(2);
-        // `low` is below 16, so `normalized` is below 14: its residue is
-        // itself.
-        ChannelCbwFields {
-            tx_offset: residue_of_sixteen(normalized),
-            control_0: residue_of_four(u16::from(normalized)),
-            control_1_high: if low != 0 {
-                U32::constant::<1>()
-            } else {
-                U32::constant::<0>()
-            },
-            control_1_low: if low >= 2 {
-                U32::constant::<1>()
-            } else {
-                U32::constant::<0>()
-            },
+/// `phy_bb_bss_cbw40`'s filter selection of `width`: 0 at 20 MHz, 1 at 40.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_bb_bss_cbw40`: 0 for code
+/// 0, 1 for any other).
+const fn bss_filter_selection(width: PhyChannelWidth) -> U32<2> {
+    match width {
+        PhyChannelWidth::Mhz20 => U32::constant::<0>(),
+        PhyChannelWidth::Mhz40SecondaryAbove | PhyChannelWidth::Mhz40SecondaryBelow => {
+            U32::constant::<1>()
         }
     }
 }
@@ -553,20 +533,22 @@ pub fn initialize_nrx_baseband<P: PhyPlacement>(frequency: &mut FrequencyRegiste
 }
 
 /// Publish the channel-offset prefix of complete `phy_bb_bss_cbw40`.
-pub fn configure_bss_cbw_prefix<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, cbw: u8) {
-    let offset = bss_tx_offset(cbw);
+pub fn configure_bss_cbw_prefix<P: PhyPlacement>(
+    frequency: &mut FrequencyRegisters<P>,
+    width: PhyChannelWidth,
+) {
+    let offset = bss_tx_offset(width);
     frequency.wifi_mac.modify_channel_tx_offset_control(|w| {
         w.set_primary_20_channel_offset(offset);
     });
 }
 
 /// Publish the three FBW suffix edges of complete `phy_bb_bss_cbw40`.
-pub fn configure_bss_cbw_suffix<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, cbw: u8) {
-    let selection: U32<2> = if cbw == 0 {
-        U32::constant::<0>()
-    } else {
-        U32::constant::<1>()
-    };
+pub fn configure_bss_cbw_suffix<P: PhyPlacement>(
+    frequency: &mut FrequencyRegisters<P>,
+    width: PhyChannelWidth,
+) {
+    let selection = bss_filter_selection(width);
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_fbw_bt_filter_control(|w| {
         w.clear_bit_16_opaque().clear_bit_19_opaque();
@@ -580,15 +562,18 @@ pub fn configure_bss_cbw_suffix<P: PhyPlacement>(frequency: &mut FrequencyRegist
 }
 
 /// Apply the four fresh-read replacements of complete `phy_bb_cbw_chan_cfg`.
-pub fn configure_channel_cbw<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, cbw: u32) {
-    let fields = channel_cbw_fields(cbw);
+pub fn configure_channel_cbw<P: PhyPlacement>(
+    frequency: &mut FrequencyRegisters<P>,
+    width: PhyChannelWidth,
+) {
+    let fields = channel_cbw_fields(width);
     let ChannelCbwFields {
         control_0,
         control_1_high,
         control_1_low,
         ..
     } = fields;
-    write_channel_tx_offset(&mut frequency.wifi_mac, cbw);
+    write_channel_tx_offset(&mut frequency.wifi_mac, width);
     frequency.wifi_bb.modify_channel_cbw_control_0(|w| {
         w.set_bits_0_1_opaque(control_0);
     });
@@ -602,14 +587,14 @@ pub fn configure_channel_cbw<P: PhyPlacement>(frequency: &mut FrequencyRegisters
 
 /// The first of [`configure_channel_cbw`]'s writes alone: the channel's
 /// offset nibble of `CHANNEL_TX_OFFSET_CONTROL`, inside the `WIFI_MAC`
-/// block, from `channel_cbw_fields(cbw).tx_offset`. The radio domain writes
+/// block, from `channel_cbw_fields(width).tx_offset`. The radio domain writes
 /// it back after the MAC's block reset, which clears it; the baseband's
 /// words are outside that block.
 pub(crate) fn write_channel_tx_offset<P: oer_portable_mmio::Placement>(
     wifi_mac: &mut oer_chips_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac<P>,
-    cbw: u32,
+    width: PhyChannelWidth,
 ) {
-    let tx_offset = channel_cbw_fields(cbw).tx_offset;
+    let tx_offset = channel_cbw_fields(width).tx_offset;
     // Channel offset owns only the low nibble. Preserve the adjacent
     // minimum-power setting, as both ROM channel setters do.
     wifi_mac.modify_channel_tx_offset_control(|w| {

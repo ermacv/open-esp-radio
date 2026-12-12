@@ -150,7 +150,7 @@ fn the_baseband_phase_asks_for_its_program_and_takes_its_answer() {
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::Baseband {
-            channel_or_frequency: transition.channel_or_frequency
+            channel: transition.channel
         }
     );
     assert_eq!(

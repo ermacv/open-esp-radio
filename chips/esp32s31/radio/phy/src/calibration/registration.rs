@@ -141,10 +141,10 @@ pub struct PhyRegisterOutcome {
 pub enum PhyRegisterLocalStep {
     StateAdvanced,
     /// The baseband, whole: the caller runs its program over the state's
-    /// places, tuning to `channel_or_frequency`, and completes with
+    /// places, tuning to `channel`, and completes with
     /// [`PhyRegisterCompletion::Baseband`].
     Baseband {
-        channel_or_frequency: u16,
+        channel: crate::channel::ChannelRequest,
     },
     External(PhyRegisterAction),
     Complete(PhyRegisterOutcome),
@@ -202,7 +202,7 @@ enum Phase {
 /// parent, over the PHY state each step is lent.
 pub struct PhyRegisterTransition {
     config: Option<crate::state::PhyConfig>,
-    channel_or_frequency: u16,
+    channel: crate::channel::ChannelRequest,
     #[cfg(oer_trace)]
     rf_calibration: Option<RfCalibrationDiagnostics>,
     phase: Option<Phase>,
@@ -211,11 +211,11 @@ pub struct PhyRegisterTransition {
 impl PhyRegisterTransition {
     pub const fn new_on_channel(
         config: crate::state::PhyConfig,
-        channel_or_frequency: u16,
+        channel: crate::channel::ChannelRequest,
     ) -> Self {
         Self {
             config: Some(config),
-            channel_or_frequency,
+            channel,
             #[cfg(oer_trace)]
             rf_calibration: None,
             phase: Some(Phase::Prelude(PreludeStep::Prepare)),
@@ -224,7 +224,10 @@ impl PhyRegisterTransition {
 
     /// The production registration, on channel 11 as the vendor's.
     pub const fn production() -> Self {
-        Self::new_on_channel(crate::state::PhyConfig::production(), 11)
+        Self::new_on_channel(
+            crate::state::PhyConfig::production(),
+            crate::channel::REGISTRATION_CHANNEL,
+        )
     }
 
     /// The outcome of a completed transition; every other transition is
@@ -374,7 +377,7 @@ impl PhyRegisterTransition {
             Phase::Baseband => {
                 self.phase = Some(Phase::Baseband);
                 Ok(PhyRegisterLocalStep::Baseband {
-                    channel_or_frequency: self.channel_or_frequency,
+                    channel: self.channel,
                 })
             }
             Phase::Temperature => {

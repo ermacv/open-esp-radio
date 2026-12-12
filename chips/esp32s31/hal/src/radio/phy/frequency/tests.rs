@@ -364,28 +364,23 @@ fn the_bss_bandwidth_writes_its_offset_the_modem_s_40_mhz_state_then_the_filter(
     // is 2 for bandwidth code 2, 1 for 3 and 0 otherwise; the modem's 40 MHz
     // state clears its adjacent bit 3 either way; the filter's
     // selection is 0 for code 0 and 1 for any other.
+    use super::PhyChannelWidth;
     use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital;
     for (cbw, offset, state, selection) in [
         (
-            0,
+            PhyChannelWidth::Mhz20,
             U32::constant::<0>(),
             BssCbw40Digital::Disabled,
             U32::constant::<0>(),
         ),
         (
-            1,
-            U32::constant::<0>(),
-            BssCbw40Digital::Enabled,
-            U32::constant::<1>(),
-        ),
-        (
-            2,
+            PhyChannelWidth::Mhz40SecondaryAbove,
             U32::constant::<2>(),
             BssCbw40Digital::Enabled,
             U32::constant::<1>(),
         ),
         (
-            3,
+            PhyChannelWidth::Mhz40SecondaryBelow,
             U32::constant::<1>(),
             BssCbw40Digital::Enabled,
             U32::constant::<1>(),

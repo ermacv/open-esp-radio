@@ -178,6 +178,9 @@ pub use calibration::registration::{
     PhyRegisterBindingError, PhyRegisterFailure, PhyRegisterOutcome, PhyRegisterStage,
 };
 pub use executor::PhyRegisterRunError;
+/// A channel's width, as the channel's request names it: the HAL's, which
+/// translates it into the vendor's register images.
+pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 pub use state::{
     CalibrationThreshold, Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig,
     PhyState, PhyWifiCalibration,
@@ -185,9 +188,10 @@ pub use state::{
 pub use tx::power::{PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
     analog::{
-        dcode::PhyDcodeOutcome, pbus::PhyPbusClearOutcome, temperature::PhyTemperatureOutcome,
+        dcode::PhyDcodeOutcome, pbus::PhyPbusClearOutcome, rfpll::TableFrequency,
+        temperature::PhyTemperatureOutcome,
     },
-    channel::{ChannelRequest, PhyChipChannelFailure, Tuned},
+    channel::{ChannelRequest, PhyChipChannelFailure, REGISTRATION_CHANNEL, channel_number},
     rx::{
         gain::PhyRxGainInitOutcome,
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},

@@ -18,13 +18,12 @@ use crate::analog::i2c::analog_i2c;
 use oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode;
 
 mod procedure;
+pub use procedure::TableFrequency;
 #[cfg(test)]
 pub(crate) use procedure::{
     FREQUENCY_READY_SAMPLES, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND, TRACK_CAP_BOUND,
 };
-pub(crate) use procedure::{
-    TableFrequency, set_frequency, set_table_frequency, table_frequency, track_cap,
-};
+pub(crate) use procedure::{set_frequency, set_table_frequency, table_frequency, track_cap};
 
 pub(crate) const LOCK_ATTEMPTS: u8 = 100;
 /// Capacitor-status samples one search direction permits.

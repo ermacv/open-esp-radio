@@ -1688,7 +1688,7 @@ async fn power_turn<'a, 't>(
     let (mut open, pass) = track_if_due(open, timer, dac)?;
     let reset = open
         .radio()
-        .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
+        .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::WIDTH);
     Ok(PowerTurned {
         open,
         rf: service::TurnedRf::PowerTurned {
@@ -2244,7 +2244,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         let mut open = open;
         let reset =
             open.radio()
-                .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
+                .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::WIDTH);
         // The preparation's channel is the bring-up's second; its time and
         // DAC are not reported.
         let dac = crate::radio::FirstDac::default();

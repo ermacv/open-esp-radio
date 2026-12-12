@@ -123,14 +123,14 @@ impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
 }
 
 /// The program, whole, over `state`'s places; the channel the registration
-/// tunes to is `channel_or_frequency`. The radio's failure is the inner
+/// tunes to is `request`. The radio's failure is the inner
 /// answer, with its site in the record; the port's the outer.
 pub(super) async fn baseband<D, T, R, O>(
     completer: &TargetCompleter<'_, D, T>,
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
-    channel_or_frequency: u16,
+    request: ChannelRequest,
 ) -> Result<Result<(), Failure>, PhyTargetPortError>
 where
     D: PhyShortDelay,
@@ -165,13 +165,7 @@ where
             // RX gain, the register init and the AGC's updates rewrote the AGC's
             // registers; only the stand can show it, so the enable stays whole.
             crate::hardware::enable_phy_agc(mode.registers);
-            channel(
-                completer,
-                mode.registers,
-                observer,
-                state,
-                channel_or_frequency,
-            )
+            channel(completer, mode.registers, observer, state, request)
         },
     )
     .await;
@@ -365,7 +359,7 @@ pub(super) fn channel<D, T, R, O>(
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
-    channel_or_frequency: u16,
+    request: ChannelRequest,
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
@@ -379,11 +373,7 @@ where
         observer,
         state,
         crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
-        ChannelRequest {
-            channel_or_frequency,
-            cbw: 0,
-        },
+        request,
     )
-    .map(|_| ())
     .map_err(|failure| Stop::Failure(Failure::Channel(failure)))
 }

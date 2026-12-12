@@ -26,13 +26,13 @@ pub trait PhyRegisterPort {
     type Error;
 
     /// The baseband, whole: its program over `state`'s places, tuning to
-    /// `channel_or_frequency`; a wait of its hardware that runs out is
+    /// `channel`; a wait of its hardware that runs out is
     /// written to the state's record. The radio's failure is the inner
     /// answer.
     fn baseband<'a>(
         &'a mut self,
         state: &'a mut crate::PhyState,
-        channel_or_frequency: u16,
+        channel: crate::channel::ChannelRequest,
     ) -> impl Future<
         Output = Result<Result<(), crate::calibration::baseband::PhyBbInitFailure>, Self::Error>,
     > + 'a;
@@ -91,11 +91,9 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
             .map_err(PhyRegisterRunError::Transition)?
         {
             PhyRegisterLocalStep::StateAdvanced => {}
-            PhyRegisterLocalStep::Baseband {
-                channel_or_frequency,
-            } => {
+            PhyRegisterLocalStep::Baseband { channel } => {
                 let result = port
-                    .baseband(state, channel_or_frequency)
+                    .baseband(state, channel)
                     .await
                     .map_err(PhyRegisterRunError::Port)?;
                 transition

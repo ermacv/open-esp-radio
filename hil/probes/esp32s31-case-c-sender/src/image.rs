@@ -837,7 +837,7 @@ async fn worker(
         // the core, the publication, the walker, the MAC's receive.
         let reset =
             open.radio()
-                .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
+                .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::WIDTH);
         // The preparation's channel is the bring-up's second; its time and
         // DAC are not reported.
         let dac = crate::radio::FirstDac::default();

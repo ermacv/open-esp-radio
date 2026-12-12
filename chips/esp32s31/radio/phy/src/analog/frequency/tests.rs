@@ -61,8 +61,14 @@ fn cap_adjustment_preserves_the_rom_mask_and_reencodes_bit_eight() {
         ),
         Some(read_word(0x0000_bfff))
     );
-    assert_eq!(phy_frequency_channel_index(11), 62);
-    assert_eq!(phy_frequency_channel_index(2_462), 62);
+    assert_eq!(
+        phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(11)),
+        62
+    );
+    assert_eq!(
+        phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(2_462)),
+        62
+    );
 }
 
 #[test]

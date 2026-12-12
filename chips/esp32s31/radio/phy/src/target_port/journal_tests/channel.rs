@@ -19,7 +19,7 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 use crate::{
     PhyConfig, PhyState, RomShortDelay,
     analog::pbus::PhyForceTxRxDepth,
-    channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, Tuned},
+    channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS},
     record::WaitSite,
     target_port::{NoopPhyTargetObserver, channel::channel},
 };
@@ -29,8 +29,14 @@ type Hardware<'a, 'b, A> =
 
 /// Channel 11 at the primary bandwidth.
 const REQUEST: ChannelRequest = ChannelRequest {
-    channel_or_frequency: 11,
-    cbw: 0,
+    frequency: crate::analog::rfpll::table_frequency!(11),
+    width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+};
+
+/// Channel 3 at the bandwidth image 1: a state tuned before the program.
+const CHANNEL_3: ChannelRequest = ChannelRequest {
+    frequency: crate::analog::rfpll::table_frequency!(3),
+    width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove,
 };
 
 /// The three depths of forced TX/RX a caller holds: none (a selected or
@@ -70,10 +76,19 @@ fn over<A: Answers, T>(
     log: &mut JournalLog<A>,
     run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
 ) -> (T, PhyState) {
+    over_on(PhyConfig::production(), log, run)
+}
+
+/// As [`over`], the state registered with `config`.
+fn over_on<A: Answers, T>(
+    config: PhyConfig,
+    log: &mut JournalLog<A>,
+    run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
+) -> (T, PhyState) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = super::Stepping(log.time());
-    let mut state = PhyState::new(PhyConfig::production());
+    let mut state = PhyState::new(config);
     let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
             .expect("TSENS is idle");
@@ -84,10 +99,16 @@ fn over<A: Answers, T>(
 }
 
 /// The program at `depth`: its answer.
-fn program<A: Answers>(
+fn program<A: Answers>(log: &mut JournalLog<A>, depth: PhyForceTxRxDepth) -> Result<(), Failure> {
+    program_of(log, depth, REQUEST)
+}
+
+/// The program at `depth` for `request`: its answer.
+fn program_of<A: Answers>(
     log: &mut JournalLog<A>,
     depth: PhyForceTxRxDepth,
-) -> Result<Tuned, Failure> {
+    request: ChannelRequest,
+) -> Result<(), Failure> {
     over(log, async |timer, hardware, state| {
         channel::<RomShortDelay, _, _, _>(
             timer,
@@ -95,7 +116,7 @@ fn program<A: Answers>(
             &mut NoopPhyTargetObserver,
             state,
             depth,
-            REQUEST,
+            request,
         )
     })
     .0
@@ -148,9 +169,9 @@ async fn vendor_order<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
     depth: PhyForceTxRxDepth,
+    request: ChannelRequest,
 ) -> Result<(), Failure> {
     use oer_chips_esp32s31_hal::radio::phy::{agc, frequency, i2c};
-    let validated = REQUEST.validate(crate::Channel14Mic::Off)?;
     agc::disable(hardware);
     if let Some(force) = depth.enter() {
         crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
@@ -168,18 +189,21 @@ async fn vendor_order<A: Answers>(
         crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
             timer,
             hardware,
-            validated.frequency,
+            request.frequency,
             state.record_mut(),
             WaitSite::ChannelFrequency,
         )
         .map_err(Failure::Frequency)?;
-        frequency::configure_bss_cbw(hardware, 0);
+        frequency::configure_bss_cbw(hardware, request.width);
         agc::configure_rx_compensation(hardware);
-        let capacitance =
-            crate::channel::tx_cap_value(11, state.tx_results().capacitance().capacitance);
+        let capacitance = crate::channel::tx_cap_value(
+            request.frequency,
+            state.tx_results().capacitance().capacitance,
+        );
         tx_cap(timer, hardware, state, Some(capacitance))?;
-        frequency::configure_nrx_frequency(hardware, 2_462);
-        let image = crate::channel::wifi_tx_gain_image(state.tx_results(), 11, 0);
+        // Every request here is on the channel grid: its MHz is its channel's.
+        frequency::configure_nrx_frequency(hardware, u32::from(request.frequency.mhz()));
+        let image = crate::channel::wifi_tx_gain_image(state.tx_results(), request.frequency, 0);
         crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
         if let Some(force) = depth.nested().leave() {
             crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
@@ -188,7 +212,7 @@ async fn vendor_order<A: Answers>(
         // The analog registers read as written: the byte read back is the
         // one the write put there, which the command memory takes.
         frequency::publish_tx_cap(hardware, capacitance);
-        frequency::configure_channel_cbw(hardware, 0);
+        frequency::configure_channel_cbw(hardware, request.width);
         agc::configure_rx_compensation(hardware);
         Ok(())
     }
@@ -211,14 +235,48 @@ fn compared(
 ) -> Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>> {
     oer_tools_test_journal::compare_runs(
         make,
-        |log| answers(&program(log, depth).map(|_| ())),
+        |log| answers(&program(log, depth)),
         |log| {
             let (answer, _) = over(log, async |timer, hardware, state| {
-                vendor_order(timer, hardware, state, depth).await
+                vendor_order(timer, hardware, state, depth, REQUEST).await
             });
             answers(&answer);
         },
     )
+}
+
+/// Each width at a channel it is defined on: the program's trace is the
+/// vendor order's, its width's fields written where the vendor writes
+/// them.
+#[test]
+fn each_width_s_trace_is_the_vendor_s() {
+    use crate::{PhyChannelWidth, analog::rfpll::table_frequency};
+    for request in [
+        REQUEST,
+        // Primary 6, the secondary above: the centre 2 447 MHz.
+        ChannelRequest {
+            frequency: table_frequency!(2_447),
+            width: PhyChannelWidth::Mhz40SecondaryAbove,
+        },
+        // Primary 11, the secondary below: the centre 2 452 MHz.
+        ChannelRequest {
+            frequency: table_frequency!(2_452),
+            width: PhyChannelWidth::Mhz40SecondaryBelow,
+        },
+    ] {
+        let depth = PhyForceTxRxDepth::OUTERMOST;
+        let difference = oer_tools_test_journal::compare_runs(
+            ready,
+            |log| assert_eq!(program_of(log, depth, request), Ok(())),
+            |log| {
+                let (answer, _) = over(log, async |timer, hardware, state| {
+                    vendor_order(timer, hardware, state, depth, request).await
+                });
+                assert_eq!(answer, Ok(()));
+            },
+        );
+        assert_eq!(difference, None, "{request:?}");
+    }
 }
 
 #[test]
@@ -377,25 +435,30 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
     assert!(writes(&trace) < writes(&places(&success)));
 }
 
-/// A request the profile refuses writes nothing.
+/// With channel 14's option on, the channel refuses every request before
+/// any write: its branch is not written yet.
 #[test]
 fn a_refused_request_writes_nothing() {
     let mut log = JournalLog::new(ready());
-    let answer = over(&mut log, async |timer, hardware, state| {
-        channel::<RomShortDelay, _, _, _>(
-            timer,
-            hardware,
-            &mut NoopPhyTargetObserver,
-            state,
-            PhyForceTxRxDepth::OUTERMOST,
-            ChannelRequest {
-                channel_or_frequency: 15,
-                cbw: 0,
-            },
-        )
-    })
-    .0;
-    assert_eq!(answer, Err(Failure::UnsupportedChannel(15)));
+    let (answer, state) = over_on(
+        PhyConfig::production().with_channel_14_mic(crate::Channel14Mic::On),
+        &mut log,
+        async |timer, hardware, state| {
+            channel::<RomShortDelay, _, _, _>(
+                timer,
+                hardware,
+                &mut NoopPhyTargetObserver,
+                state,
+                PhyForceTxRxDepth::OUTERMOST,
+                REQUEST,
+            )
+        },
+    );
+    assert_eq!(answer, Err(Failure::Channel14MicEnabled));
+    assert_eq!(
+        state.current_wifi_request(),
+        crate::channel::REGISTRATION_CHANNEL
+    );
     let acquired = {
         let mut log = JournalLog::new(ready());
         over(&mut log, async |_timer, _hardware, _state| {});
@@ -417,19 +480,16 @@ fn channel_14_runs_the_program_and_tunes() {
             state,
             PhyForceTxRxDepth::OUTERMOST,
             ChannelRequest {
-                channel_or_frequency: 14,
-                cbw: 0,
+                frequency: crate::analog::rfpll::table_frequency!(14),
+                width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
             },
         )
     });
+    assert_eq!(answer, Ok(()));
     assert_eq!(
-        answer,
-        Ok(Tuned {
-            channel: 14,
-            cbw: 0
-        })
+        state.current_wifi_request().frequency,
+        crate::analog::rfpll::table_frequency!(14)
     );
-    assert_eq!(state.current_wifi_channel(), 14);
 }
 
 /// The program writes what it tuned and the temperature it read into the
@@ -439,7 +499,7 @@ fn channel_14_runs_the_program_and_tunes() {
 fn the_program_writes_the_tuned_channel_and_its_temperature() {
     let mut log = JournalLog::new(ready());
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        state.apply_tuned(Tuned { channel: 3, cbw: 1 });
+        state.apply_tuned(CHANNEL_3);
         channel::<RomShortDelay, _, _, _>(
             timer,
             hardware,
@@ -449,20 +509,8 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
             REQUEST,
         )
     });
-    assert_eq!(
-        answer,
-        Ok(Tuned {
-            channel: 11,
-            cbw: 0
-        })
-    );
-    assert_eq!(
-        (
-            state.current_wifi_channel(),
-            state.current_wifi_channel_bandwidth()
-        ),
-        (11, 0)
-    );
+    assert_eq!(answer, Ok(()));
+    assert_eq!(state.current_wifi_request(), REQUEST);
     let read = state.temperature_observation().value;
 
     let mut log = JournalLog::new(models(
@@ -470,7 +518,7 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
         FrequencyReadiness::Never,
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        state.apply_tuned(Tuned { channel: 3, cbw: 1 });
+        state.apply_tuned(CHANNEL_3);
         state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
             temperature: read.wrapping_add(7),
             sensor_index: 2,
@@ -488,7 +536,7 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
     });
     assert!(answer.is_err());
     assert_eq!(state.temperature_observation().value, read);
-    assert_eq!(state.current_wifi_channel(), 3);
+    assert_eq!(state.current_wifi_request(), CHANNEL_3);
 }
 
 /// The program at the outermost depth over `make`'s models, on a counter

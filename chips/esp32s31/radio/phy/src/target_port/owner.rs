@@ -20,6 +20,7 @@ use super::{
     TargetPhyParamTrackingError, radio_lifecycle, read_i2c_direct, select_phy_channel_with_hal,
     switch_phy_channel_with_hal_and_mac_restart, write_i2c_direct,
 };
+use crate::channel::ChannelRequest;
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
 
 /// The parts the PHY's registration borrows from its owner's frame for the
@@ -294,8 +295,7 @@ pub async fn select_channel<'a, T, D, P, O>(
     mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
     platform: &mut P,
-    channel_or_frequency: u16,
-    cbw: u8,
+    request: ChannelRequest,
     observer: &mut O,
 ) -> Result<RfOpen<'a, T, D>, ChannelFailure>
 where
@@ -310,8 +310,7 @@ where
     select_phy_channel_with_hal::<D, _, _>(
         parts.timer,
         parts.state,
-        channel_or_frequency,
-        cbw,
+        request,
         &mut channel,
         observer,
     )
@@ -326,8 +325,7 @@ pub async fn switch_channel<'a, T, D, P, O>(
     mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
     platform: &mut P,
-    channel_or_frequency: u16,
-    cbw: u8,
+    request: ChannelRequest,
     observer: &mut O,
 ) -> Result<RfOpen<'a, T, D>, ChannelFailure>
 where
@@ -342,8 +340,7 @@ where
     switch_phy_channel_with_hal_and_mac_restart::<D, _, _>(
         parts.timer,
         parts.state,
-        channel_or_frequency,
-        cbw,
+        request,
         &mut channel,
         observer,
     )

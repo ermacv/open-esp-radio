@@ -457,7 +457,7 @@ impl<
             crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
             request,
         ) {
-            Ok(_tuned) => Ok(()),
+            Ok(()) => Ok(()),
             Err(_failure) => Err(PhyTargetPortError::UnexpectedBinding),
         }
     }
@@ -641,14 +641,14 @@ impl<
     async fn baseband<'a>(
         &'a mut self,
         state: &'a mut PhyState,
-        channel_or_frequency: u16,
+        channel: ChannelRequest,
     ) -> Result<Result<(), crate::calibration::baseband::PhyBbInitFailure>, Self::Error> {
         let result = baseband::baseband(
             &TargetCompleter::<D, T>::new(self.timer),
             self.registers,
             &mut self.observer,
             state,
-            channel_or_frequency,
+            channel,
         )
         .await?;
         if result.is_ok() {
@@ -716,21 +716,12 @@ impl<
 pub(crate) async fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyTargetObserver>(
     timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
     state: &mut PhyState,
-    channel_or_frequency: u16,
-    cbw: u8,
+    request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
 ) -> Result<(), PhyTargetPortError> {
     TargetCompleter::<D, _>::new(timer)
-        .select_channel_hal(
-            state,
-            ChannelRequest {
-                channel_or_frequency,
-                cbw,
-            },
-            channel,
-            observer,
-        )
+        .select_channel_hal(state, request, channel, observer)
         .await
 }
 
@@ -742,20 +733,11 @@ pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
 >(
     timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
     state: &mut PhyState,
-    channel_or_frequency: u16,
-    cbw: u8,
+    request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
 ) -> Result<(), PhyTargetPortError> {
     TargetCompleter::<D, _>::new(timer)
-        .switch_channel_hal_with_mac_restart(
-            state,
-            ChannelRequest {
-                channel_or_frequency,
-                cbw,
-            },
-            channel,
-            observer,
-        )
+        .switch_channel_hal_with_mac_restart(state, request, channel, observer)
         .await
 }

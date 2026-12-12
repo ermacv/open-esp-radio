@@ -40,7 +40,6 @@ use oer_chips_esp32s31_hal::{
 use super::{ObserverSlot, PhyGrantProtectPort, PhyTargetObserver};
 use crate::{
     analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
-    channel::ChannelRequest,
     executor::wait::PhyShortDelay,
     record::WaitSite,
     scope::{Level, within},
@@ -242,21 +241,24 @@ impl<R: SharedPhyContext> Level for DigitalGain<'_, R> {
 /// at its take-down.
 struct BandwidthZero<'r, R> {
     registers: &'r mut R,
-    cbw: u8,
+    width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth,
 }
 
 impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
     type Fault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Infallible> {
-        oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(self.registers, 0);
+        oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
+            self.registers,
+            oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+        );
         Ok(())
     }
 
     fn take_down(&mut self) -> Option<Infallible> {
         oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
             self.registers,
-            self.cbw.into(),
+            self.width,
         );
         None
     }
@@ -365,7 +367,7 @@ where
                                     crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
                                         search.delta(),
                                     ),
-                                current_channel: request.current_channel,
+                                current: request.current,
                             },
                         );
                     }
@@ -424,12 +426,9 @@ where
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
-    let channel = state.current_wifi_channel();
+    let frequency = state.current_wifi_request().frequency;
     let decision = crate::tracking::power::decide_tx_power_tracking(
-        crate::tracking::power::PhyTxPowerTrackingRequest {
-            enabled: true,
-            wifi_channel: channel,
-        },
+        crate::tracking::power::PhyTxPowerTrackingRequest { enabled: true },
         state.tx_power_tracking_parameters(),
     );
     if !decision.update_required {
@@ -451,7 +450,12 @@ where
                             delay: core::marker::PhantomData,
                         },
                         |forced: &mut Forced<'_, '_, D, K, R>| {
-                            publish_wifi_gain(forced.registers, state, channel, decision.gain_base)
+                            publish_wifi_gain(
+                                forced.registers,
+                                state,
+                                frequency,
+                                decision.gain_base,
+                            )
                         },
                     )
                 },
@@ -462,15 +466,15 @@ where
     Ok(true)
 }
 
-/// Wi-Fi's 32 gain records, generated for `channel` at `gain_base` and
+/// Wi-Fi's 32 gain records, generated for `frequency` at `gain_base` and
 /// written from the table memory's base (bank 0).
 fn publish_wifi_gain<R: SharedPhyContext>(
     registers: &mut R,
     state: &PhyState,
-    channel: u16,
+    frequency: crate::analog::rfpll::TableFrequency,
     gain_base: i8,
 ) -> Result<(), PhyTargetPortError> {
-    let mut generator = state.tracking_gain_generator(channel, gain_base);
+    let mut generator = state.tracking_gain_generator(frequency, gain_base);
     let base = oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers);
     for entry in 0..32u8 {
         let value = crate::channel::next_wifi_tx_gain(&mut generator);
@@ -587,10 +591,7 @@ where
                         },
                         |off: &mut BasebandOff<'_, R>| {
                             rx_gain::<D, _, _>(counter, off.registers, state)?;
-                            let request = ChannelRequest {
-                                channel_or_frequency: state.current_wifi_channel(),
-                                cbw: state.current_wifi_channel_bandwidth(),
-                            };
+                            let request = state.current_wifi_request();
                             // The common branch holds the outermost pair; the
                             // restore's pairs are nested in it.
                             crate::target_port::channel::channel::<D, _, _, _>(
@@ -601,7 +602,6 @@ where
                                 PhyForceTxRxDepth::OUTERMOST.nested(),
                                 request,
                             )
-                            .map(|_| ())
                             .map_err(|failure| Stop::Failure(Failure::Channel(failure)))
                         },
                     )
@@ -630,7 +630,7 @@ where
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {
-    let cbw = state.current_wifi_channel_bandwidth();
+    let width = state.current_wifi_channel_width();
     within(
         Granted { registers, grant },
         |granted: &mut Granted<'_, '_, R, G>| {
@@ -664,7 +664,7 @@ where
                                             within(
                                                 BandwidthZero {
                                                     registers: &mut *off.registers,
-                                                    cbw,
+                                                    width,
                                                 },
                                                 |zero: &mut BandwidthZero<'_, R>| {
                                                     tx_dc_and_gain::<D, _, _, _>(
@@ -749,8 +749,10 @@ where
     .map_err(|fault| Stop::Failure(Failure::TxDcPwdet(fault)))?;
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.
-    let image =
-        state.wifi_tracking_gain_image(state.current_wifi_channel(), state.wifi_tx_gain_base());
+    let image = state.wifi_tracking_gain_image(
+        state.current_wifi_request().frequency,
+        state.wifi_tx_gain_base(),
+    );
     crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
     if let Some(force) = PhyForceTxRxDepth::OUTERMOST.nested().leave() {
         crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);

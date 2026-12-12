@@ -37,7 +37,7 @@ const WIFI_TX_GAIN_TABLE_HIGH: [u16; 18] = [
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyWifiTxGainRequest {
-    pub channel: u16,
+    pub frequency: TableFrequency,
     pub calibration_curve: [u8; 6],
     pub correction: i8,
     pub base_and_delta: i8,
@@ -52,9 +52,10 @@ pub struct PhyWifiTxGainImage {
     pub config: u16,
 }
 
-/// The ROM's 32-bit arithmetic: bytes and a channel's difference, no wrap.
-const fn interpolate_tx_gain_curve(channel: u16, curve: [u8; 6]) -> i8 {
-    let channel_index = channel.wrapping_sub(1);
+/// The ROM's 32-bit arithmetic: bytes and a channel's difference, no wrap,
+/// on the number of `frequency`'s channel.
+const fn interpolate_tx_gain_curve(frequency: TableFrequency, curve: [u8; 6]) -> i8 {
+    let channel_index = channel_number(frequency).wrapping_sub(1);
     let value = if channel_index <= 5 {
         let low = curve[0] as i8 as i32;
         let high = curve[1] as i8 as i32;
@@ -122,7 +123,7 @@ pub(crate) const fn begin_wifi_tx_gain(
         target: (request.base_and_delta as i16)
             .wrapping_add(0x54)
             .wrapping_sub(request.correction as i16),
-        interpolation: interpolate_tx_gain_curve(request.channel, request.calibration_curve),
+        interpolation: interpolate_tx_gain_curve(request.frequency, request.calibration_curve),
         table_index: crate::tx::gain::GainPosition::FIRST,
     }
 }
@@ -149,35 +150,31 @@ pub(crate) fn next_wifi_tx_gain(
     value
 }
 
-/// A channel number or frequency in MHz, exactly as the pinned root
-/// accepts it, and the bandwidth image to program.
+/// A channel as the PHY tunes it: a frequency of its table and the
+/// bandwidth image to program. A caller holding a channel of its own kind
+/// converts it to a [`TableFrequency`] where it holds it; the PHY names no
+/// such kind. Four bytes, passed by value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChannelRequest {
-    pub channel_or_frequency: u16,
-    pub cbw: u8,
+    pub frequency: TableFrequency,
+    pub width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth,
 }
 
-/// What a channel tuned: its number and its bandwidth image.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Tuned {
-    pub channel: u16,
-    pub cbw: u8,
-}
-
-/// A request the profile admits: what it tunes, and the table frequency
-/// its input names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Validated {
-    pub(crate) tuned: Tuned,
-    pub(crate) frequency: TableFrequency,
-}
+/// The channel the registration tunes, as the vendor's: channel 11,
+/// bandwidth image 0.
+///
+/// SOURCE: the pinned `libphy.a`, `phy_bb_init`: `li a1, 0x0; li a0, 0xb`
+/// before its call of `phy_chip_set_chan`.
+pub const REGISTRATION_CHANNEL: ChannelRequest = ChannelRequest {
+    frequency: crate::analog::rfpll::table_frequency!(11),
+    width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyChipChannelFailure {
-    UnsupportedChannel(u16),
-    UnsupportedFrequency(u16),
     /// Channel 14's option is on: the switch's channel-14 branch is not
-    /// written yet, so the channel refuses the option on every channel.
+    /// written yet, so the channel refuses the option on every channel,
+    /// before any write.
     Channel14MicEnabled,
     /// The temperature read; the record keeps
     /// [`crate::record::WaitSite::ChannelTemperature`].
@@ -190,51 +187,23 @@ pub enum PhyChipChannelFailure {
     TxCap(crate::fault::PhyFault),
 }
 
-impl ChannelRequest {
-    /// The request as the profile admits it, before any write: channel
-    /// 14's option off, channels 1 to 14, a frequency of the table. With
-    /// the option off the vendor's channel procedure does nothing for
-    /// channel 14 it does not do for any channel.
-    ///
-    /// # Errors
-    ///
-    /// What the profile refuses, the first of them.
-    pub(crate) const fn validate(
-        self,
-        mic: crate::Channel14Mic,
-    ) -> Result<Validated, PhyChipChannelFailure> {
-        let channel = normalized_channel(self.channel_or_frequency);
-        if matches!(mic, crate::Channel14Mic::On) {
-            return Err(PhyChipChannelFailure::Channel14MicEnabled);
-        }
-        if channel == 0 || channel > 14 {
-            return Err(PhyChipChannelFailure::UnsupportedChannel(channel));
-        }
-        match TableFrequency::new(self.channel_or_frequency) {
-            Some(frequency) => Ok(Validated {
-                tuned: Tuned {
-                    channel,
-                    cbw: self.cbw,
-                },
-                frequency,
-            }),
-            None => Err(PhyChipChannelFailure::UnsupportedFrequency(
-                channel_to_frequency(self.channel_or_frequency),
-            )),
-        }
-    }
+/// The number of `frequency`'s channel, as rev0 ROM `phy_mhz2ieee` gives
+/// it: the vendor's arithmetic of the TX gain's curve and of the TX
+/// capacitance's group works on it, and the diagnostic record carries it.
+pub const fn channel_number(frequency: TableFrequency) -> u16 {
+    frequency_to_channel(frequency.mhz())
 }
 
-/// The Wi-Fi gain request of `channel` from the TX chain's places, at
+/// The Wi-Fi gain request of `frequency` from the TX chain's places, at
 /// `gain_base`: the TX power's curve, its corrections and its adjustment.
 pub(crate) const fn wifi_tx_gain_request(
     tx: &crate::tx::chain::TxResults,
-    channel: u16,
+    frequency: TableFrequency,
     gain_base: i8,
 ) -> PhyWifiTxGainRequest {
     let power = tx.power();
     PhyWifiTxGainRequest {
-        channel,
+        frequency,
         calibration_curve: [
             power.power_curve[0] as u8,
             power.power_curve[1] as u8,
@@ -248,15 +217,15 @@ pub(crate) const fn wifi_tx_gain_request(
     }
 }
 
-/// The Wi-Fi gain image of `channel` from the TX chain's places, at
+/// The Wi-Fi gain image of `frequency` from the TX chain's places, at
 /// `gain_base`: [`wifi_tx_gain_request`]'s image, the TX DC's power
 /// detector rows as its seed, TX IQ's first word as its configuration.
 pub(crate) fn wifi_tx_gain_image(
     tx: &crate::tx::chain::TxResults,
-    channel: u16,
+    frequency: TableFrequency,
     gain_base: i8,
 ) -> PhyWifiTxGainImage {
-    let mut image = calculate_wifi_tx_gain(wifi_tx_gain_request(tx, channel, gain_base));
+    let mut image = calculate_wifi_tx_gain(wifi_tx_gain_request(tx, frequency, gain_base));
     image.seed = packed_seed(&tx.dc().power_detector_rows());
     image.config = tx.iq().coefficient[0];
     image
@@ -298,15 +267,8 @@ pub const fn frequency_to_channel(frequency_mhz: u16) -> u16 {
     }
 }
 
-const fn normalized_channel(channel_or_frequency: u16) -> u16 {
-    if channel_or_frequency > 2_411 {
-        frequency_to_channel(channel_or_frequency)
-    } else {
-        channel_or_frequency
-    }
-}
-
-pub(crate) const fn tx_cap_value(channel: u16, capacitance: [u8; 6]) -> u8 {
+pub(crate) const fn tx_cap_value(frequency: TableFrequency, capacitance: [u8; 6]) -> u8 {
+    let channel = channel_number(frequency);
     let selected = if channel <= 3 {
         capacitance[0]
     } else if channel <= 8 {
@@ -322,7 +284,8 @@ pub(crate) const fn tx_cap_value(channel: u16, capacitance: [u8; 6]) -> u8 {
 /// Complete ROM `phy_set_txcap_reset` selects the low/high pair for the
 /// current channel group. This deliberately differs from [`tx_cap_value`],
 /// whose upper two bits select the ordinary channel-programming command.
-pub(crate) const fn retained_tx_cap_value(channel: u16, capacitance: [u8; 6]) -> u8 {
+pub(crate) const fn retained_tx_cap_value(frequency: TableFrequency, capacitance: [u8; 6]) -> u8 {
+    let channel = channel_number(frequency);
     let [c0, c1, c2, c3, c4, c5] = capacitance;
     let (low, high) = if channel <= 3 {
         (c0, c1)

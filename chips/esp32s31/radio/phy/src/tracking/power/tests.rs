@@ -8,10 +8,7 @@ const PARAMETERS: PhyTxPowerTrackingParameters = PhyTxPowerTrackingParameters {
     wifi_gain_base: 1,
 };
 
-const REQUEST: PhyTxPowerTrackingRequest = PhyTxPowerTrackingRequest {
-    enabled: true,
-    wifi_channel: 11,
-};
+const REQUEST: PhyTxPowerTrackingRequest = PhyTxPowerTrackingRequest { enabled: true };
 
 #[test]
 fn decision_holds_the_relaxed_threshold_and_bounds_the_temperature() {

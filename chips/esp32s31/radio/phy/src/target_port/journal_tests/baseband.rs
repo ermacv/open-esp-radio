@@ -88,7 +88,7 @@ fn program_on<A: Answers>(
             hardware,
             &mut NoopPhyTargetObserver,
             state,
-            11,
+            crate::channel::REGISTRATION_CHANNEL,
         ))
     })
     .expect("each memory holds its block's window")
@@ -117,7 +117,13 @@ async fn vendor_order<A: Answers>(
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
     receive(&completer, hardware, state)?;
     crate::hardware::enable_phy_agc(hardware);
-    channel(&completer, hardware, &mut NoopPhyTargetObserver, state, 11)?;
+    channel(
+        &completer,
+        hardware,
+        &mut NoopPhyTargetObserver,
+        state,
+        crate::channel::REGISTRATION_CHANNEL,
+    )?;
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
     baseband::configure_i2c_tx_rate(hardware);
     baseband::configure_tx_power_tracking(hardware, PhyTxPowerTracking::Enabled);
@@ -333,7 +339,7 @@ fn the_core_s_take_down_follows_the_program_s() {
             hardware,
             &mut NoopPhyTargetObserver,
             &mut state,
-            11,
+            crate::channel::REGISTRATION_CHANNEL,
         ));
         crate::target_port::owner::take_down_phy_registers::<RomShortDelay, _>(&timer, hardware);
         answer
@@ -380,7 +386,10 @@ fn the_program_writes_its_results_into_the_state() {
         found_dac: 15,
     });
     state.commit_rx_gain_tables();
-    state.apply_tuned(crate::channel::Tuned { channel: 1, cbw: 0 });
+    state.apply_tuned(crate::channel::ChannelRequest {
+        frequency: crate::analog::rfpll::table_frequency!(1),
+        width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+    });
     let before = state.calibration_snapshot();
     let mut log = JournalLog::new(models());
     assert_eq!(program_on(&mut log, &mut state), Ok(Ok(())));

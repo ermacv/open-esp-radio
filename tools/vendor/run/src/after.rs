@@ -75,14 +75,16 @@ pub fn resolve(
 }
 
 /// The vendor's own call of `phy_chip_set_chan` in `phy_bb_init`: channel
-/// 11, bandwidth image 0.
-///
-/// SOURCE: the pinned `libphy.a`, `phy_bb_init`: `li a1, 0x0; li a0, 0xb`
-/// before its call of `phy_chip_set_chan`.
-const CHANNEL: ChannelRequest = ChannelRequest {
-    channel_or_frequency: 11,
-    cbw: 0,
-};
+/// 11 at 20 MHz, the registration's channel
+/// ([`oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL`] cites it).
+const CHANNEL: ChannelRequest = oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL;
+/// [`CHANNEL`] as the vendor's `phy_chip_set_chan` takes it: the channel's
+/// number and the width's code, raw words of the vendor's calling
+/// convention (a register boundary).
+const VENDOR_CHANNEL: [u32; 2] = [
+    oer_chips_esp32s31_radio_phy::channel_number(CHANNEL.frequency) as u32,
+    CHANNEL.width.vendor_code() as u32,
+];
 
 /// The third and fourth argument registers.
 const A2: Reg = Reg::constant::<12>();
@@ -191,11 +193,8 @@ impl Family {
         match self {
             Self::Close => &[],
             Self::Channel => &[
-                (
-                    Reg::A0,
-                    Argument::Value(CHANNEL.channel_or_frequency as u32),
-                ),
-                (Reg::A1, Argument::Value(CHANNEL.cbw as u32)),
+                (Reg::A0, Argument::Value(VENDOR_CHANNEL[0])),
+                (Reg::A1, Argument::Value(VENDOR_CHANNEL[1])),
             ],
             Self::Pass | Self::PassForced => {
                 &[(Reg::A0, Argument::Value(1)), (Reg::A1, Argument::Value(0))]
@@ -313,7 +312,7 @@ impl Family {
                     PhyForceTxRxDepth::OUTERMOST,
                     CHANNEL,
                 )
-                .map(|tuned| format!("{tuned:?}"))
+                .map(|()| format!("{CHANNEL:?}"))
                 .map_err(|error| format!("{error:?}")),
             ),
             // A place before its calibration, as the registration's own.

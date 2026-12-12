@@ -1,9 +1,9 @@
 use super::{
     ChannelCbwFields, PhyFrequencyI2cNumberAddresses, bss_tx_offset, channel_cbw_fields,
     configure_i2c_number_addresses, configure_nrx_frequency,
-    configure_nrx_frequency_between_samples, nrx_frequency_quotient, residue_of_eight,
-    residue_of_sixteen, rv32_signed_div,
+    configure_nrx_frequency_between_samples, nrx_frequency_quotient, rv32_signed_div,
 };
+use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::FrequencyRegisters;
 use oer_portable_bounded::bits::U32;
 use std::{vec, vec::Vec};
@@ -18,22 +18,28 @@ fn changed(before: &[u32], after: &[u32]) -> Vec<u32> {
 }
 
 #[test]
-fn bss_offsets_retain_complete_rom_branches() {
-    assert_eq!(bss_tx_offset(0).get(), 0);
-    assert_eq!(bss_tx_offset(1).get(), 0);
-    assert_eq!(bss_tx_offset(2).get(), 2);
-    assert_eq!(bss_tx_offset(3).get(), 1);
-    assert_eq!(bss_tx_offset(4).get(), 0);
+fn bss_offsets_are_the_rom_branches_of_each_width_s_code() {
+    assert_eq!(bss_tx_offset(PhyChannelWidth::Mhz20).get(), 0);
+    assert_eq!(bss_tx_offset(PhyChannelWidth::Mhz40SecondaryAbove).get(), 2);
+    assert_eq!(bss_tx_offset(PhyChannelWidth::Mhz40SecondaryBelow).get(), 1);
 }
 
 #[test]
-fn channel_cbw_derivation_retains_both_complete_rom_paths() {
-    assert_eq!(channel_cbw_fields(0), cbw_fields(0, 0, 0, 0));
-    assert_eq!(channel_cbw_fields(2), cbw_fields(0, 0, 1, 1));
-    assert_eq!(channel_cbw_fields(0x50), cbw_fields(0, 0, 4, 0));
-    assert_eq!(channel_cbw_fields(0x53), cbw_fields(3, 3, 4, 0));
-    assert_eq!(channel_cbw_fields(0x1_010), channel_cbw_fields(0x10));
-    assert_eq!(channel_cbw_fields(0x1_00f).tx_offset.get(), 0x0f);
+fn channel_cbw_fields_are_the_rom_path_of_each_width_s_code() {
+    // Codes 0, 2 and 3 through the path below 16: the code less two,
+    // saturating, then the two flags.
+    assert_eq!(
+        channel_cbw_fields(PhyChannelWidth::Mhz20),
+        cbw_fields(0, 0, 0, 0)
+    );
+    assert_eq!(
+        channel_cbw_fields(PhyChannelWidth::Mhz40SecondaryAbove),
+        cbw_fields(0, 0, 1, 1)
+    );
+    assert_eq!(
+        channel_cbw_fields(PhyChannelWidth::Mhz40SecondaryBelow),
+        cbw_fields(1, 1, 1, 1)
+    );
 }
 
 #[test]
@@ -172,8 +178,6 @@ fn every_residue_is_the_value_modulo_the_field_s_power_of_two() {
             crate::radio::phy::residue_of_four(u16::from(value)).get(),
             u32::from(value % 4)
         );
-        assert_eq!(residue_of_eight(value).get(), u32::from(value % 8));
-        assert_eq!(residue_of_sixteen(value).get(), u32::from(value % 16));
     }
 }
 
@@ -239,28 +243,29 @@ mod operations {
     #[test]
     fn the_channel_bandwidth_writes_the_offset_then_the_three_fields() {
         // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL (`phy_bb_cbw_chan_cfg`):
-        // 0x53 gives the offset 3, control 0 3, control 1 4 and 0; 3 gives
-        // 1, 1, 1 and 1; 1 gives 0, 0, 1 and 0.
+        // code 3 gives the offset 1, control 0 1, control 1 1 and 1; code 2
+        // gives 0, 0, 1 and 1; code 0 gives 0, 0, 0 and 0.
+        use crate::radio::phy::frequency::PhyChannelWidth;
         for (cbw, offset, control_0, high, low) in [
             (
-                0x53,
-                U32::constant::<3>(),
-                U32::constant::<3>(),
-                U32::constant::<4>(),
-                U32::constant::<0>(),
-            ),
-            (
-                3,
+                PhyChannelWidth::Mhz40SecondaryBelow,
                 U32::constant::<1>(),
                 U32::constant::<1>(),
                 U32::constant::<1>(),
                 U32::constant::<1>(),
             ),
             (
-                1,
+                PhyChannelWidth::Mhz40SecondaryAbove,
                 U32::constant::<0>(),
                 U32::constant::<0>(),
                 U32::constant::<1>(),
+                U32::constant::<1>(),
+            ),
+            (
+                PhyChannelWidth::Mhz20,
+                U32::constant::<0>(),
+                U32::constant::<0>(),
+                U32::constant::<0>(),
                 U32::constant::<0>(),
             ),
         ] {

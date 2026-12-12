@@ -28,7 +28,7 @@ impl PhyRegisterPort for StopAfterFirstMmio {
     async fn baseband<'a>(
         &'a mut self,
         _state: &'a mut crate::PhyState,
-        _channel_or_frequency: u16,
+        _channel: crate::channel::ChannelRequest,
     ) -> Result<Result<(), crate::calibration::baseband::PhyBbInitFailure>, u8> {
         // The run stops at its first MMIO edge, before the baseband.
         Err(0xfe)

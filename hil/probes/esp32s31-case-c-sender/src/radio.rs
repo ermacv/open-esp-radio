@@ -26,8 +26,8 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyState, PhyTargetObserver, PhyTemperatureOutcome,
-    PhyTxTargetPowerProfile, RomShortDelay, enable_wifi_rx,
+    ChannelRequest, NoopPhyTargetObserver, PhyChannelWidth, PhyState, PhyTargetObserver,
+    PhyTemperatureOutcome, PhyTxTargetPowerProfile, RomShortDelay, TableFrequency, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, Transaction, WaitSite},
@@ -41,11 +41,45 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 /// The stand's busy channel, 20 MHz.
-pub(crate) const CHANNEL: u8 = 13;
-/// The channel's lowered width: the PHY's channel-or-frequency argument by
-/// number and CBW 0 (`radio-system` `channel::lower_ghz2_4_channel`, at the
-/// tag `legacy-wifi-2026-11-20`).
-pub(crate) const CBW: u8 = 0;
+pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(13, ChannelWidth::Mhz20) {
+    Ok(channel) => channel,
+    Err(_) => panic!("channel 13 at 20 MHz is a 2.4-GHz channel"),
+};
+/// The stand channel's width, as the PHY and the MAC block's reset take it.
+pub(crate) const WIDTH: PhyChannelWidth = phy_channel(CHANNEL).width;
+
+/// The PHY's request for `channel`, as the vendor's Wi-Fi layer makes it:
+/// the channel's centre frequency (the primary's at 20 MHz, 10 MHz toward
+/// the secondary at 40) and its width. It cannot fail: every 2.4-GHz
+/// channel's centre is a frequency of the PHY's table, which the const
+/// check below proves for each.
+///
+/// SOURCE: pinned `libnet80211.a`, `chm_set_current_channel` (the PHY's
+/// [`PhyChannelWidth`] cites it).
+pub(crate) const fn phy_channel(channel: Ghz2_4Channel) -> ChannelRequest {
+    ChannelRequest {
+        frequency: TableFrequency::clamped(channel.center_frequency_mhz()),
+        width: match channel.width() {
+            ChannelWidth::Mhz20 => PhyChannelWidth::Mhz20,
+            ChannelWidth::Mhz40Above => PhyChannelWidth::Mhz40SecondaryAbove,
+            ChannelWidth::Mhz40Below => PhyChannelWidth::Mhz40SecondaryBelow,
+        },
+    }
+}
+
+// Every 2.4-GHz channel of the Wi-Fi table names a frequency of the PHY's
+// table, unclamped: the two tables agree.
+const _: () = {
+    let mut rows = oer_protocols_ieee80211_wire::channel::Channel::ALL.as_slice();
+    while let Some((row, rest)) = rows.split_first() {
+        if let Some(channel) = row.ghz2_4_channel() {
+            if phy_channel(channel).frequency.mhz() != channel.center_frequency_mhz() {
+                panic!("a 2.4-GHz channel's centre is outside the PHY's frequency table");
+            }
+        }
+        rows = rest;
+    }
+};
 
 pub(crate) type Radio = RadioDomain;
 /// The guard that RF is open, over the session's parts.
@@ -436,8 +470,7 @@ async fn tune<'a, 't>(
         open,
         clocked,
         platform,
-        u16::from(channel.primary()),
-        CBW,
+        phy_channel(channel),
         &mut observer,
     ))
     .map_err(|_| (phase::CHANNEL, 1))?;
@@ -618,8 +651,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let dac = FirstDac::default();
     let (mut open, _pass) = track_if_due(open, timer, &dac)?;
     enable_wifi_rx(&mut open);
-    let channel =
-        Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
+    let channel = CHANNEL;
     let (open, channel_micros) = apart!(tune(open, &mut clocked, platform, channel, timer, &dac))?;
     let mut open = apart!(observer.tuned(open, timer))?;
     let ceiling = Country::new(*b"DE")
@@ -809,7 +841,7 @@ where
     B: Brand<Window = DmaWindow>,
 {
     let requested = access.wifi_mac_hal().request_stop(edge, &cycles);
-    let (reset, stopped) = radio.reset_stopped_wifi_mac_block(clocks_on, requested, CBW);
+    let (reset, stopped) = radio.reset_stopped_wifi_mac_block(clocks_on, requested, WIDTH);
     let (parts, place) = RxRing::release(ring, stopped);
     (reset, parts, place)
 }

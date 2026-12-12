@@ -38,8 +38,8 @@ use super::PhyTargetObserver;
 use crate::{
     analog::{i2c::Byte, pbus::PhyForceTxRxDepth},
     channel::{
-        ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, Tuned, tx_cap_value,
-        wifi_tx_gain_image,
+        ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, channel_number,
+        tx_cap_value, wifi_tx_gain_image,
     },
     executor::wait::PhyShortDelay,
     record::WaitSite,
@@ -161,17 +161,15 @@ impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
 
 /// The channel `request` names, tuned inside the callers' `depth` of forced
 /// TX/RX, over `state`'s places: the TX chain's results are read, the
-/// temperature it reads and the channel it tunes are written. Its answer:
-/// what it tuned.
+/// temperature it reads and the channel it tunes are written.
 ///
-/// SOURCE: libphy `phy_chip_set_chan`, its Wi-Fi AP/STA path for channels
-/// 1 to 13.
+/// SOURCE: libphy `phy_chip_set_chan`, its Wi-Fi AP/STA path.
 ///
 /// # Errors
 ///
-/// The request names no channel of the profile (nothing written), or a
-/// procedure stopped it (its site in the record), after the take-downs of
-/// the scopes it had opened.
+/// Channel 14's option is on (nothing written), or a procedure stopped it
+/// (its site in the record), after the take-downs of the scopes it had
+/// opened.
 pub fn channel<D, K, R, O>(
     counter: &K,
     registers: &mut R,
@@ -179,14 +177,16 @@ pub fn channel<D, K, R, O>(
     state: &mut PhyState,
     depth: PhyForceTxRxDepth,
     request: ChannelRequest,
-) -> Result<Tuned, Failure>
+) -> Result<(), Failure>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
     O: PhyTargetObserver,
 {
-    let tuned = request.validate(state.channel_14_mic())?;
+    if matches!(state.channel_14_mic(), crate::Channel14Mic::On) {
+        return Err(Failure::Channel14MicEnabled);
+    }
     within(
         AgcOff {
             registers: &mut *registers,
@@ -211,7 +211,7 @@ where
                                 observer,
                                 state,
                                 depth,
-                                tuned,
+                                request,
                             )
                         },
                     )
@@ -219,8 +219,8 @@ where
             )
         },
     )?;
-    state.apply_tuned(tuned.tuned);
-    Ok(tuned.tuned)
+    state.apply_tuned(request);
+    Ok(())
 }
 
 /// Inside the three scopes: the temperature, the frequency, the BSS
@@ -234,7 +234,7 @@ fn tune<D, K, R, O>(
     observer: &mut O,
     state: &mut PhyState,
     depth: PhyForceTxRxDepth,
-    tuned: crate::channel::Validated,
+    request: ChannelRequest,
 ) -> Result<(), Failure>
 where
     D: PhyShortDelay,
@@ -255,16 +255,18 @@ where
     crate::analog::rfpll::set_table_frequency::<D, _>(
         counter,
         registers,
-        tuned.frequency,
+        request.frequency,
         state.record_mut(),
         WaitSite::ChannelFrequency,
     )
     .map_err(Failure::Frequency)?;
-    let channel = tuned.tuned.channel;
-    let cbw = tuned.tuned.cbw;
-    frequency::configure_bss_cbw(registers, cbw);
+    let ChannelRequest {
+        frequency: tuned,
+        width,
+    } = request;
+    frequency::configure_bss_cbw(registers, width);
     agc::configure_rx_compensation(registers);
-    let capacitance = tx_cap_value(channel, state.tx_results().capacitance().capacitance);
+    let capacitance = tx_cap_value(tuned, state.tx_results().capacitance().capacitance);
     crate::analog::i2c::write_byte(
         counter,
         registers,
@@ -279,11 +281,11 @@ where
     // truncated channel.
     frequency::configure_nrx_frequency(
         registers,
-        u32::from(crate::channel::channel_to_frequency(channel)),
+        u32::from(crate::channel::channel_to_frequency(channel_number(tuned))),
     );
     // DATUM: the gain image, 186 bytes, built in this frame from the TX
     // chain's places and published whole.
-    let image = wifi_tx_gain_image(state.tx_results(), channel, state.wifi_tx_gain_base());
+    let image = wifi_tx_gain_image(state.tx_results(), tuned, state.wifi_tx_gain_base());
     crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
     // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
     // nested inside this one: its enter selects nothing at any depth past
@@ -300,7 +302,7 @@ where
     )
     .map_err(Failure::TxCap)?;
     frequency::publish_tx_cap(registers, captured);
-    frequency::configure_channel_cbw(registers, u32::from(cbw));
+    frequency::configure_channel_cbw(registers, width);
     agc::configure_rx_compensation(registers);
     Ok(())
 }
