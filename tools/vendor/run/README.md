@@ -92,6 +92,11 @@ run marks a call of the function and that call's return
   its last value there, read from the side's own record; a word one side
   wrote and the other did not parts the pair, and every word that parts
   it is printed.
+- The device models' analog registers are taken at each edge on both
+  sides (ours by the counter at `WaitTally::span`, the vendor's by the
+  run's `at_edge`); each register either side's models changed between
+  a pair's edges is compared by its byte at the end, and every one that
+  parts it is printed. A span without both edges taken is not the same.
 - Outside the spans both planes are compared as before.
 - Where the two sides mark unequal counts of spans, nothing pairs, the
   planes are compared whole and the verdict differs.
