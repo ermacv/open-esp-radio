@@ -260,6 +260,7 @@ pub fn run(
     let Inspection {
         violations,
         sections,
+        data,
         notes,
     } = match inspect_inputs(fs, &arguments, zeroed, harts) {
         Ok(inspection) => inspection,
@@ -286,6 +287,7 @@ pub fn run(
         fs,
         &mut arguments,
         &sections,
+        &data,
         handed.spec.as_deref(),
         |arguments| run_linker(parent, arguments),
     ) {
@@ -302,6 +304,7 @@ fn link(
     fs: &dyn FileSystem,
     arguments: &mut Vec<OsString>,
     sections: &[InputSection],
+    data: &[InputSection],
     spec: Option<&Path>,
     mut run_linker: impl FnMut(&[OsString]) -> i32,
 ) -> crate::Result<i32> {
@@ -645,7 +648,11 @@ pub fn check_inputs(
 #[derive(Default)]
 pub(crate) struct Inspection {
     violations: Vec<InitializedZeroSection>,
+    /// The executable input sections.
     pub(crate) sections: Vec<InputSection>,
+    /// The allocated data input sections: read-only, initialized and
+    /// zero-filled.
+    pub(crate) data: Vec<InputSection>,
     /// Each input that is no ELF object, named with what lld does with it.
     notes: Vec<String>,
 }
@@ -781,19 +788,25 @@ fn check_object(
     inspection: &mut Inspection,
 ) -> Result<(), String> {
     for section in file.sections() {
-        if section.executable && section.size > 0 {
-            inspection.sections.push(InputSection {
+        if section.allocated && section.size > 0 {
+            let input = InputSection {
                 file: selector.to_owned(),
                 index: section.index,
                 name: section.name.to_owned(),
                 size: section.size,
+                zero_filled: section.nobits,
                 symbols: file
                     .symbols()
                     .filter(|symbol| symbol.section() == Some(section.index))
                     .map(|symbol| symbol.name.to_owned())
                     .filter(|name| !name.is_empty() && !is_mapping_symbol(name.as_bytes()))
                     .collect(),
-            });
+            };
+            if section.executable {
+                inspection.sections.push(input);
+            } else {
+                inspection.data.push(input);
+            }
         }
         if !is_zeroed_input(zeroed, section.name) || section.nobits {
             continue;

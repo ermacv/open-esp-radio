@@ -1178,6 +1178,48 @@ impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
     }
 }
 
+/// The references into cached data of the code that must not depend on the
+/// cache: each hardware level's strict code, the exception entry's strict
+/// code, the panic entry's reach and the panic hook's (the fatal path lies
+/// in these). Code targets are not data and are left out.
+pub(crate) fn terminal_and_hardware_data(
+    image: &Image,
+    stacks: &InterruptStacks,
+) -> Result<Vec<(u32, u32, u64)>> {
+    let contract = image
+        .contract
+        .as_ref()
+        .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
+    let mut reached = BTreeSet::new();
+    for context in &stacks.code_placement.contexts {
+        if matches!(context.class, None | Some(Class::Hardware)) {
+            reached.extend(context.strict.iter().copied());
+        }
+    }
+    reached.extend(panic_reached(&image.analysis, &image.names, &image.resolutions)?);
+    if let Some(hook) = panic_hook(&image.names) {
+        reached.extend(
+            image
+                .analysis
+                .bound_with(hook, &image.resolutions)?
+                .reached,
+        );
+    }
+    let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
+    let facts = ImageFacts::new(&image.elf, &[], &mut crate::stack::budget::of_image())?;
+    let code: Vec<_> = elf.sections().filter(|section| section.executable).collect();
+    Ok(cached_hook_references(
+        &elf,
+        &image.functions,
+        &reached,
+        &contract.memory,
+        &mut |function| value_accesses(&facts, function),
+    )?
+    .into_iter()
+    .filter(|(_, _, target)| !code.iter().any(|section| section.contains(*target)))
+    .collect())
+}
+
 /// The image's panic hook, found by any of its names: an alias that sorts
 /// first leaves it found.
 pub(crate) fn panic_hook(names: &crate::stack::Names) -> Option<u32> {

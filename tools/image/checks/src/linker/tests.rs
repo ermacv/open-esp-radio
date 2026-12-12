@@ -603,6 +603,7 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
             &fs,
             &mut arguments,
             &[],
+            &[],
             None,
             |_| panic!("a runtime without a specification must never reach LLD"),
         )
@@ -658,6 +659,7 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
             &fs,
             &mut arguments,
             &[],
+            &[],
             Some(&specification),
             |arguments| {
                 links.push(arguments.to_vec());
@@ -710,6 +712,7 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
             oer_tools_os_process::Parent::test_owner(),
             &fs,
             &mut arguments,
+            &[],
             &[],
             Some(&spec),
             |arguments| {
@@ -781,6 +784,7 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
             &fs,
             &mut arguments,
             &[],
+            &[],
             Some(&spec),
             |_| {
                 // The fragment is in the linker's search path before the first
@@ -820,6 +824,7 @@ fn folding_and_merging_in_response_files_fail_before_lld_runs() {
             &fs,
             &mut arguments,
             &[],
+            &[],
             None,
             |_| panic!("rejected link reached LLD"),
         )
@@ -842,6 +847,7 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
             oer_tools_os_process::Parent::test_owner(),
             &Memory::new(),
             &mut arguments,
+            &[],
             &[],
             None,
             |actual| {

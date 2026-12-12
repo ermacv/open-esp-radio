@@ -123,6 +123,8 @@ pub(crate) struct InputSection {
     pub index: usize,
     pub name: String,
     pub size: u64,
+    /// Zero-filled (`SHT_NOBITS`): it moves into `.critical.bss`.
+    pub zero_filled: bool,
     pub symbols: Vec<String>,
 }
 

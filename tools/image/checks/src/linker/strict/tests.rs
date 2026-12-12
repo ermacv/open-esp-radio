@@ -10,6 +10,7 @@ fn requested(name: &str) -> Requested {
 
 fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
     InputSection {
+        zero_filled: false,
         file: "actual.o".into(),
         index: 1,
         name: name.into(),
