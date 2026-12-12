@@ -1,0 +1,16 @@
+[package]
+name = "oer-tools-analysis-search-replay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "Searches for the minimum of a measured curve replayed on the host: the step scan, a parabola and a golden section, each from its bounds or from the last result, counted and compared over synthetic curves with noise"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

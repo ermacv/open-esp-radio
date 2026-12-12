@@ -51,6 +51,7 @@ members = [
     "tools/analysis/riscv-model",
     "tools/analysis/riscv-program",
     "tools/analysis/journal-run",
+    "tools/analysis/search-replay",
     "tools/vendor/run",
     "tools/image/stack",
     "tools/analysis/blobray-analysis",

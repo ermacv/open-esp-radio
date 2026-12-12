@@ -1,0 +1,66 @@
+//! `search-replay synthetic`: every search over synthetic curves.
+//! `search-replay board <record.json> [<conversion ns>]`: every search over
+//! a board's recorded scans, after the step scan replayed in their order
+//! asked every recorded point; with the cost of one conversion, each
+//! search's time a pass. Each prints its table on standard output; a
+//! refusal is printed there too, and the exit code is 2.
+
+#![forbid(unsafe_code)]
+
+use std::io::Write as _;
+
+use oer_tools_analysis_search_replay::compare::{Curve, Start, render, row, searches};
+use oer_tools_analysis_search_replay::{board, record};
+
+/// Runs per row.
+const RUNS: u32 = 400;
+
+const USAGE: &str =
+    "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>]";
+
+fn main() -> std::process::ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let table = match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["synthetic"] => Ok(synthetic()),
+        ["board", path] => recorded(path, None),
+        ["board", path, nanos] => match nanos.parse() {
+            Ok(nanos) => recorded(path, Some(nanos)),
+            Err(error) => Err(format!("{nanos}: {error}")),
+        },
+        _ => Err(USAGE.to_owned()),
+    };
+    let (text, code) = match table {
+        Ok(table) => (table, 0),
+        Err(error) => (format!("search-replay: {error}\n"), 2),
+    };
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Ok(()) => std::process::ExitCode::from(code),
+        Err(_) => std::process::ExitCode::from(2),
+    }
+}
+
+fn synthetic() -> String {
+    let mut rows = Vec::new();
+    for least in [[256, 256], [240, 275]] {
+        for rise in [2, 4, 8] {
+            for noise in [0, 3, 6, 12] {
+                let curve = Curve { least, rise, noise };
+                for start in [Start::Cold, Start::Warm { drift: 3 }] {
+                    for search in searches(start) {
+                        rows.push(row(curve, search, start, RUNS));
+                    }
+                }
+            }
+        }
+    }
+    render(&rows)
+}
+
+/// The thin line to the file system: the record's bytes.
+fn recorded(path: &str, conversion_nanos: Option<u64>) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let scans = record::scans(&bytes).map_err(|refusal| format!("{path}: {refusal:?}"))?;
+    let compared = board::compare(&scans, RUNS)
+        .map_err(|mismatch| format!("{path}: the reference does not replay: {mismatch:?}"))?;
+    Ok(board::render(&compared, conversion_nanos))
+}
