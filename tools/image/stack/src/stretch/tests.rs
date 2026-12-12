@@ -131,3 +131,10 @@ fn a_masked_stretch_runs_from_the_mask_across_a_call_to_the_unmask() {
     assert_eq!(stretch.instructions, 5);
     assert!(!stretch.at_least());
 }
+
+#[test]
+fn a_start_from_which_no_path_ends_counts_nothing() {
+    // nop; then a jump to itself, forever.
+    let stretch = stretch_of(&[plain("forever", vec![NOP, 0x0000_006f])]);
+    assert_eq!(stretch.instructions, 0);
+}

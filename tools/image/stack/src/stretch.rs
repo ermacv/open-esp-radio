@@ -37,10 +37,13 @@ pub enum Open {
 /// The longest stretch from a start.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Stretch {
+    /// The path's instructions, its start counted: zero when no path from
+    /// the start ends.
     pub instructions: u64,
     /// The functions of the path, each with the instructions it adds of its
     /// own and how many times the path enters it.
     pub functions: BTreeMap<u32, (u64, u64)>,
+    /// Each loop once, in the order the path meets it.
     pub loops: Vec<Loop>,
     pub open: BTreeSet<Open>,
 }
@@ -59,7 +62,11 @@ impl Stretch {
             entry.0 = entry.0.saturating_add(own);
             entry.1 = entry.1.saturating_add(entered.saturating_mul(times.max(1)));
         }
-        self.loops.extend(other.loops.iter().cloned());
+        for found in &other.loops {
+            if !self.loops.contains(found) {
+                self.loops.push(found.clone());
+            }
+        }
         self.open.extend(other.open.iter().copied());
     }
 }
@@ -95,6 +102,53 @@ impl Graph {
 
     fn next(&self, node: u32) -> &[u32] {
         self.successors.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    /// A depth-first search from `start`: the edges back to a node on its
+    /// stack, and the nodes in the order they finish.
+    fn search(&self, start: u32) -> (BTreeSet<(u32, u32)>, Vec<u32>) {
+        let mut back = BTreeSet::new();
+        let mut order = Vec::new();
+        let mut seen = BTreeSet::from([start]);
+        let mut on_stack = BTreeSet::from([start]);
+        let mut stack = vec![(start, 0_usize)];
+        while let Some(&mut (node, ref mut index)) = stack.last_mut() {
+            if let Some(&child) = self.next(node).get(*index) {
+                *index = index.saturating_add(1);
+                if on_stack.contains(&child) {
+                    back.insert((node, child));
+                } else if seen.insert(child) {
+                    on_stack.insert(child);
+                    stack.push((child, 0));
+                }
+            } else {
+                order.push(node);
+                on_stack.remove(&node);
+                stack.pop();
+            }
+        }
+        (back, order)
+    }
+
+    /// The instructions of the longest pass through a loop: from its head,
+    /// within its `members`, its back edges not taken.
+    fn pass(&self, head: u32, members: &[u32], back: &BTreeSet<(u32, u32)>) -> u64 {
+        let inside: BTreeSet<u32> = members.iter().copied().collect();
+        let (_, order) = self.search(head);
+        let mut longest: BTreeMap<u32, u64> = BTreeMap::new();
+        for node in order.into_iter().filter(|node| inside.contains(node)) {
+            let further = self
+                .next(node)
+                .iter()
+                .filter(|&&next| {
+                    inside.contains(&next) && !back.contains(&(node, next)) && next != head
+                })
+                .filter_map(|next| longest.get(next).copied())
+                .max()
+                .unwrap_or(0);
+            longest.insert(node, further.saturating_add(1));
+        }
+        longest.get(&head).copied().unwrap_or(1)
     }
 
     /// The strongly connected parts of the graph (Kosaraju, iterative):
@@ -261,80 +315,90 @@ impl Analysis {
             below.insert(site, best);
         }
         let ends_at = |node: u32| matches!(end, End::At(set) if set.contains(&node));
+        let first = start.unwrap_or(graph.entry);
         let (part_of, parts) = graph.parts();
-        // Each part's weight, and the longest from it to an end.
-        let mut longest: BTreeMap<usize, (u64, Option<usize>)> = BTreeMap::new();
-        // Parts in reverse topological order: Kosaraju numbers them in
-        // topological order of the condensation.
-        for index in (0..parts.len()).rev() {
-            let members = parts.get(index).map_or(&[][..], Vec::as_slice);
-            let weight: u64 = members
+        // A depth-first search from the start: its back edges close the
+        // loops; without them the graph is acyclic, and each loop is passed
+        // at most once on a path. Its finishing order puts each node after
+        // what it reaches.
+        let (back, order) = graph.search(first);
+        let back = &back;
+        let forward = |node: u32| {
+            graph
+                .next(node)
                 .iter()
-                .map(|node| {
-                    1_u64.saturating_add(below.get(node).map_or(0, |callee| callee.instructions))
-                })
-                .fold(0, u64::saturating_add);
-            let mut best = (0_u64, None);
-            for &node in members {
-                if ends_at(node) && Some(node) != start {
+                .copied()
+                .filter(move |&next| !back.contains(&(node, next)))
+                .collect::<Vec<u32>>()
+        };
+        // Where a path may end: an instruction with no successor (a return,
+        // a tail transfer, a trap), or one before an end.
+        let exit = |node: u32| {
+            graph.next(node).is_empty() || graph.next(node).iter().any(|&next| ends_at(next))
+        };
+        let weight = |node: u32| {
+            1_u64.saturating_add(below.get(&node).map_or(0, |callee| callee.instructions))
+        };
+        // The longest from each node to where a path may end; none where no
+        // path from it ends without closing a loop.
+        let mut longest: BTreeMap<u32, (u64, Option<u32>)> = BTreeMap::new();
+        for &node in &order {
+            if ends_at(node) && node != first {
+                continue;
+            }
+            let mut best: Option<(u64, Option<u32>)> = exit(node).then_some((0, None));
+            for next in forward(node) {
+                if ends_at(next) {
                     continue;
                 }
-                for &next in graph.next(node) {
-                    let Some(&to) = part_of.get(&next) else {
-                        continue;
-                    };
-                    if to == index || ends_at(next) {
-                        continue;
-                    }
-                    let further = longest.get(&to).map_or(0, |&(length, _)| length);
-                    if further > best.0 || best.1.is_none() {
-                        best = (further, Some(to));
-                    }
+                if let Some(&(length, _)) = longest.get(&next)
+                    && best.is_none_or(|(known, _)| length > known)
+                {
+                    best = Some((length, Some(next)));
                 }
             }
-            longest.insert(index, (weight.saturating_add(best.0), best.1));
+            if let Some((length, next)) = best {
+                longest.insert(node, (length.saturating_add(weight(node)), next));
+            }
         }
-        let first = start.unwrap_or(graph.entry);
-        let mut at = part_of.get(&first).copied();
-        let mut own = 0_u64;
-        while let Some(index) = at {
+        let mut path = Vec::new();
+        let mut at = longest.contains_key(&first).then_some(first);
+        while let Some(node) = at {
+            path.push(node);
+            at = longest.get(&node).and_then(|&(_, next)| next);
+        }
+        let own = u64::try_from(path.len()).unwrap_or(u64::MAX);
+        let mut met = BTreeSet::new();
+        for &node in &path {
+            if let Some(callee) = below.get(&node) {
+                stretch.add(callee, 1);
+            }
+            if unresolved.contains(&node) {
+                stretch.open.insert(Open::Call(node));
+            }
+            let Some(&index) = part_of.get(&node) else {
+                continue;
+            };
             let members = parts.get(index).map_or(&[][..], Vec::as_slice);
-            own = own.saturating_add(u64::try_from(members.len()).unwrap_or(u64::MAX));
-            for node in members {
-                if let Some(callee) = below.get(node) {
-                    stretch.add(callee, 1);
-                }
-                if unresolved.contains(node) {
-                    stretch.open.insert(Open::Call(*node));
-                }
+            let cyclic = members.len() > 1 || graph.next(node).contains(&node);
+            if !cyclic || !met.insert(index) {
+                continue;
             }
-            let cyclic = members.len() > 1
-                || members
-                    .first()
-                    .is_some_and(|&node| graph.next(node).contains(&node));
-            if cyclic {
-                let head = members
-                    .iter()
-                    .copied()
-                    .find(|&node| {
-                        node == graph.entry
-                            || graph
-                                .predecessors
-                                .get(&node)
-                                .into_iter()
-                                .flatten()
-                                .any(|before| part_of.get(before) != Some(&index))
-                    })
-                    .or_else(|| members.first().copied())
-                    .unwrap_or(graph.entry);
-                stretch.loops.push(Loop {
-                    function,
-                    head,
-                    instructions: u64::try_from(members.len()).unwrap_or(u64::MAX),
-                    calls: members.iter().any(|node| calls.contains_key(node)),
-                });
+            let head = members
+                .iter()
+                .copied()
+                .find(|&member| back.iter().any(|&(_, to)| to == member))
+                .or_else(|| members.first().copied())
+                .unwrap_or(node);
+            let found = Loop {
+                function,
+                head,
+                instructions: graph.pass(head, members, back),
+                calls: members.iter().any(|member| calls.contains_key(member)),
+            };
+            if !stretch.loops.contains(&found) {
+                stretch.loops.push(found);
             }
-            at = longest.get(&index).and_then(|&(_, next)| next);
         }
         stretch.instructions = stretch.instructions.saturating_add(own);
         let entry = stretch.functions.entry(function).or_default();

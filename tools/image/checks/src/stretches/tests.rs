@@ -19,4 +19,9 @@ fn a_count_with_a_loop_or_an_open_call_is_at_least() {
     stretch.loops.clear();
     stretch.open.insert(Open::Call(8));
     assert_eq!(count(&stretch), "at least 12 instructions");
+    stretch.instructions = 0;
+    assert_eq!(
+        count(&stretch),
+        "no path from here ends: it does not return"
+    );
 }

@@ -17,6 +17,8 @@ pub const REPORT: &str = "runtime-stretches.txt";
 
 /// The functions of a path listed at most, the largest share first.
 const FUNCTIONS: usize = 12;
+/// The loops of a path listed at most, the most instructions a pass first.
+const LOOPS: usize = 8;
 
 /// The report over `roots` (each a label and its function) and the masking
 /// `sites` of `image`.
@@ -69,7 +71,10 @@ pub(crate) fn render(image: &Image, roots: &[(String, u32)], sites: &[(Site, Str
 }
 
 fn count(stretch: &Stretch) -> String {
-    if stretch.at_least() {
+    // A path counts its start: none counted means none ends.
+    if stretch.instructions == 0 {
+        "no path from here ends: it does not return".to_owned()
+    } else if stretch.at_least() {
         format!("at least {} instructions", stretch.instructions)
     } else {
         format!("{} instructions", stretch.instructions)
@@ -93,7 +98,20 @@ fn details(out: &mut String, image: &Image, stretch: &Stretch) {
             functions.len() - FUNCTIONS
         );
     }
-    for found in &stretch.loops {
+    let mut loops: Vec<_> = stretch.loops.iter().collect();
+    loops.sort_by(|a, b| {
+        b.instructions
+            .cmp(&a.instructions)
+            .then(a.head.cmp(&b.head))
+    });
+    if loops.len() > LOOPS {
+        let _ = writeln!(
+            out,
+            "    loops: {}, the {LOOPS} with the most instructions a pass:",
+            loops.len()
+        );
+    }
+    for found in loops.into_iter().take(LOOPS) {
         let calls = if found.calls { ", calls" } else { "" };
         let _ = writeln!(
             out,
