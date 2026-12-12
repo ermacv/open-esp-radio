@@ -845,3 +845,25 @@ fn of_equal_copied_units_the_one_this_driver_compiled_is_this_builds() {
             .contains("ambiguous copied Cargo artifact")
     );
 }
+
+#[test]
+fn the_metadata_names_the_build_s_target_directory_over_an_inherited_one() {
+    let mut inherited = Program::new("cargo");
+    inherited.env("CARGO_TARGET_DIR", "/elsewhere");
+    let command = metadata_command(
+        inherited,
+        Path::new("/root"),
+        Path::new("/root/target/fw/cargo"),
+    );
+    let target: Vec<_> = command
+        .get_envs()
+        .filter(|(name, _)| *name == "CARGO_TARGET_DIR")
+        .collect();
+    assert_eq!(
+        target,
+        [(
+            std::ffi::OsStr::new("CARGO_TARGET_DIR"),
+            Some(std::ffi::OsStr::new("/root/target/fw/cargo"))
+        )]
+    );
+}
