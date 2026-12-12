@@ -1,11 +1,17 @@
 /* The ESP image loader places initialized SRAM segments at their linked
    addresses. Reset clears BSS only; noinit and retained memory are preserved. */
+/* No `KEEP` here or in flash-sections.x: an input stays when the image
+   references it. What a reader outside the image reads is held at its
+   source by `#[used]`: the application descriptor (`.flash.appdesc`, read
+   by the second-stage loader), the stage-two payload and the flash tuning
+   reference (read through their boundary symbols). A `KEEP` is written
+   only where that does not hold, with the reader named at its line. */
 SECTIONS {
   .rwtext : ALIGN(4) {
     _rwtext_start = ABSOLUTE(.);
-    KEEP(*(.init .init.*));
+    *(.init .init.*);
     _trap_section_origin = ABSOLUTE(.);
-    KEEP(*(.trap .trap.*));
+    *(.trap .trap.*);
     *(.rwtext .rwtext.* .rwtext.literal .rwtext.literal.*);
     /* Cache suspension and flash tuning call across crate boundaries.
        A caller's section attribute does not place its out-of-line callees. */
@@ -68,7 +74,7 @@ SECTIONS {
   /* The boot's stage word, at the chip's fixed address: the bootstrap
      writes it stage by stage, the runtime after it has entered. */
   .rtc_fast.boot_stage BOOT_STAGE_WORD (NOLOAD) : {
-    KEEP(*(.rtc_fast.boot_stage));
+    *(.rtc_fast.boot_stage);
   } > RETAINED
 
   .psram.unsupported (NOLOAD) : {
@@ -82,7 +88,7 @@ SECTIONS {
 
 INCLUDE "bootstrap/flash-sections.x"
 SECTIONS {
-  .eh_frame : ALIGN(4) { KEEP(*(.eh_frame .eh_frame.*)); } > RODATA
+  .eh_frame : ALIGN(4) { *(.eh_frame .eh_frame.*); } > RODATA
   .eh_frame_hdr : ALIGN(4) { *(.eh_frame_hdr); } > RODATA
   .metadata : { *(.esp.metadata .esp.metadata.*); } > RODATA
   /DISCARD/ : { *(.comment .note .note.*); }

@@ -493,12 +493,3 @@ macro_rules! secondary_entry {
         };
     };
 }
-
-/// The stack-protector ABI's read-only guard, in SRAM critical data.
-#[expect(
-    unsafe_code,
-    reason = "the runtime defines the stack-protector guard symbol"
-)]
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".critical.data.stack_guard")]
-static __stack_chk_guard: u32 = 0xDEED_BAAD;

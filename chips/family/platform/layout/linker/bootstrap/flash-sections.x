@@ -2,8 +2,8 @@
 SECTIONS {
   .flash.appdesc : ALIGN(4)
   {
-      KEEP(*(.flash.appdesc));
-      KEEP(*(.flash.appdesc.*));
+      *(.flash.appdesc);
+      *(.flash.appdesc.*);
   } > RODATA
 
   .flash.rodata : ALIGN(4)
@@ -15,14 +15,14 @@ SECTIONS {
        PSRAM, so all three measurements use identical machine code. */
     . = ALIGN(64);
     __code_bench_flash_start = ABSOLUTE(.);
-    KEEP(*(.code_bench.source));
+    *(.code_bench.source);
     __code_bench_flash_end = ABSOLUTE(.);
 
     /* The stage-two image is carried as ordinary Flash rodata and copied to
        PSRAM after external-memory initialization. */
     . = ALIGN(64);
     __psram_runtime_payload_flash_start = ABSOLUTE(.);
-    KEEP(*(.psram.runtime.payload));
+    *(.psram.runtime.payload);
     __psram_runtime_payload_flash_end = ABSOLUTE(.);
 
   } > RODATA
@@ -40,7 +40,7 @@ SECTIONS {
        A chip whose bootstrap does not tune Flash keeps it empty. */
     . = ALIGN(4096);
     __flash_tuning_reference_start = ABSOLUTE(.);
-    KEEP(*(.flash.tuning.reference));
+    *(.flash.tuning.reference);
     __flash_tuning_reference_end = ABSOLUTE(.);
 
   } > RODATA

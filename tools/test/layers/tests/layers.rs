@@ -9877,8 +9877,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        7,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the runtime defines the stack-protector guard symbol / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        6,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "chips/family/platform/runtime/src/lib.rs",

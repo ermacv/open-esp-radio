@@ -1,4 +1,11 @@
-/* Runtime image sections and their relocation/load contracts. */
+/* Runtime image sections and their relocation/load contracts.
+
+   No `KEEP`: an input stays when the image references it, and the link
+   drops the rest. A `KEEP` is written only where the reader is outside the
+   image and the linker cannot see it (the ROM or a loader, the hardware,
+   another image, a host tool reading the ELF), on that reader's own
+   section, with the reader named at its line. None is needed today: the
+   boot stage word is referenced by its writers in both images. */
 SECTIONS
 {
   /* Reset-retained memory belongs only to explicit persistent records.
@@ -47,7 +54,7 @@ SECTIONS
      writes it stage by stage, the runtime after it has entered. */
   .rtc_fast.boot_stage BOOT_STAGE_WORD (NOLOAD) :
   {
-    KEEP(*(.rtc_fast.boot_stage));
+    *(.rtc_fast.boot_stage);
   } > RTC_FAST
 
   .runtime.header ORIGIN(PSRAM_RUNTIME) : ALIGN(4)
@@ -77,9 +84,9 @@ SECTIONS
     AT(ALIGN(LOADADDR(.runtime.header) + SIZEOF(.runtime.header), 64))
   {
     __runtime_isr_start = ABSOLUTE(.);
-    KEEP(*(.trap .trap.*));
-    KEEP(*(.isr.text .isr.text.*));
-    KEEP(*(.flash.critical.text .flash.critical.text.*));
+    *(.trap .trap.*);
+    *(.isr.text .isr.text.*);
+    *(.flash.critical.text .flash.critical.text.*);
     *(.rwtext .rwtext.*);
     /* The image linker adds strict code selected by interrupt, exception
        and panic analysis through this generated fragment. */
@@ -116,11 +123,11 @@ SECTIONS
     AT(ALIGN(__runtime_hot_text_load_end, 64))
   {
     __runtime_critical_data_start = ABSOLUTE(.);
-    KEEP(*(.isr.rodata .isr.rodata.*));
-    KEEP(*(.flash.critical.rodata .flash.critical.rodata.*));
-    KEEP(*(.data.critical .data.critical.*));
-    KEEP(*(.critical.data .critical.data.*));
-    KEEP(*(.flash.critical.data .flash.critical.data.*));
+    *(.isr.rodata .isr.rodata.*);
+    *(.flash.critical.rodata .flash.critical.rodata.*);
+    *(.data.critical .data.critical.*);
+    *(.critical.data .critical.data.*);
+    *(.flash.critical.data .flash.critical.data.*);
     . = ALIGN(4);
     __runtime_critical_data_end = ABSOLUTE(.);
   } > INTERNAL_LOW
@@ -131,8 +138,8 @@ SECTIONS
     AT(ALIGN(ADDR(.critical.data) + SIZEOF(.critical.data), 64))
   {
     __runtime_critical_bss_start = ABSOLUTE(.);
-    KEEP(*(.critical.bss .critical.bss.*));
-    KEEP(*(.flash.critical.bss .flash.critical.bss.*));
+    *(.critical.bss .critical.bss.*);
+    *(.flash.critical.bss .flash.critical.bss.*);
     . = ALIGN(64);
     __runtime_critical_bss_end = ABSOLUTE(.);
   } > INTERNAL_LOW
@@ -141,7 +148,7 @@ SECTIONS
     AT(ALIGN(__runtime_critical_data_load_end, 64))
   {
     __runtime_dma_data_start = ABSOLUTE(.);
-    KEEP(*(.dma.data .dma.data.*));
+    *(.dma.data .dma.data.*);
     . = ALIGN(4);
     __runtime_dma_data_end = ABSOLUTE(.);
   } > INTERNAL_LOW
@@ -152,7 +159,7 @@ SECTIONS
     AT(ALIGN(ADDR(.dma.data) + SIZEOF(.dma.data), 64))
   {
     __runtime_dma_bss_start = ABSOLUTE(.);
-    KEEP(*(.dma.bss .dma.bss.*));
+    *(.dma.bss .dma.bss.*);
     . = ALIGN(64);
     __runtime_dma_bss_end = ABSOLUTE(.);
   } > INTERNAL_LOW
@@ -163,9 +170,9 @@ SECTIONS
   .text ALIGN(__runtime_dma_data_load_end, 256) : ALIGN(64)
   {
     __runtime_text_start = ABSOLUTE(.);
-    KEEP(*(.text._start));
-    KEEP(*(.text.runtime_trap));
-    KEEP(*(.text.instruction_stream));
+    *(.text._start);
+    *(.text.runtime_trap);
+    *(.text.instruction_stream);
     *(.text .text.*);
     /* Hot code of the levels the image does not take (hot-text.x). */
     *(.hot.*.text.*);
@@ -214,7 +221,7 @@ SECTIONS
   .psram.noinit ALIGN(ADDR(.runtime.payload_end) + SIZEOF(.runtime.payload_end), 64) (NOLOAD) :
   {
     __runtime_psram_noinit_start = ABSOLUTE(.);
-    KEEP(*(.psram.noinit .psram.noinit.*));
+    *(.psram.noinit .psram.noinit.*);
     . = ALIGN(64);
     __runtime_psram_noinit_end = ABSOLUTE(.);
   } > PSRAM_RUNTIME
@@ -229,7 +236,7 @@ SECTIONS
        inside runtime BSS prevents persistent NOLOAD ownership flags from
        surviving the image-preflight reset. */
     __runtime_explicit_psram_bss_start = ABSOLUTE(.);
-    KEEP(*(.psram.bss .psram.bss.*));
+    *(.psram.bss .psram.bss.*);
     __runtime_explicit_psram_bss_end = ABSOLUTE(.);
     *(.sbss .sbss.*);
     *(.bss .bss.*);
