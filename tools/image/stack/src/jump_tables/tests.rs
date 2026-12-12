@@ -289,3 +289,21 @@ fn an_unresolved_jump_through_a_loaded_word_is_a_hole_of_its_own_not_the_table_s
         );
     }
 }
+
+#[test]
+fn a_resolved_jump_through_a_loaded_word_does_not_stand_for_the_table_s_dispatch() {
+    // The jump's target is known: it is no hole, so it cannot be the
+    // dispatch whose base neither the sweep nor the value analysis knows.
+    let resolved = Dispatcher {
+        transfers: vec![Transfer {
+            target: Some(ARMS[0]),
+            ..unresolved(TransferKind::Tail, TargetSource::Memory)
+        }],
+        ..Dispatcher::default()
+    };
+    let detail = refused(&arms(), &analysis(resolved)).unwrap();
+    assert!(
+        detail.contains("nor an unresolved jump through a loaded word"),
+        "{detail}"
+    );
+}
