@@ -35,6 +35,7 @@
 #include "esp_mac.h"
 #include "esp_phy_init.h"
 #include "esp_private/phy.h"
+#include "esp_private/regi2c_ctrl.h"
 #include "esp_netif.h"
 #include "esp_private/esp_wifi_he_private.h"
 #include "esp_cpu.h"
@@ -1048,6 +1049,26 @@ static void command_regs(void)
     reply_ok("REGS");
 }
 
+/* The RF PLL's analog block behind the analog I2C master: block 0x62 on
+ * host 1, as libphy's `phy_read_pll_cap` reads it (`phy_i2c_readReg(0x62,
+ * 1, 5)`, then `phy_i2c_readReg_Mask(0x62, 1, 7, 2, 2)`), registers 0x0 to
+ * 0xf (chips/esp32s31/registers/types/rfpll.toml). */
+#define RFPLL_BLOCK 0x62
+#define RFPLL_HOST 1
+#define RFPLL_REGISTERS 16
+
+/* `RFPLL`: the block's sixteen bytes, each read now through ESP-IDF's own
+ * analog I2C access (`regi2c_ctrl_read_reg`), not the library's. */
+static void command_rfpll(void)
+{
+    printf("@RFPLL started=%d bytes=", s_started ? 1 : 0);
+    for (uint8_t reg = 0; reg < RFPLL_REGISTERS; reg++) {
+        printf("%02x", regi2c_ctrl_read_reg(RFPLL_BLOCK, RFPLL_HOST, reg));
+    }
+    printf("\n");
+    reply_ok("RFPLL");
+}
+
 /* `START <channel> <width>`: start the station without a network, HT only,
  * on `channel`, power save off: the radio running as JOIN starts it, for
  * `REGS` and `TRACK`. `width` is 20 (channel 1-13, no secondary) or 40
@@ -1284,6 +1305,8 @@ static void dispatch(char *line)
         command_report(argv, argc);
     } else if (strcmp(argv[0], "REGS") == 0 && argc == 1) {
         command_regs();
+    } else if (strcmp(argv[0], "RFPLL") == 0 && argc == 1) {
+        command_rfpll();
     } else if (strcmp(argv[0], "START") == 0) {
         command_start(argv, argc);
     } else if (strcmp(argv[0], "CAL") == 0 && argc == 1) {
