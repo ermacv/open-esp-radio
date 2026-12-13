@@ -216,6 +216,19 @@ pub fn configure(
     Ok(())
 }
 
+/// The profile the image pipeline builds its host tools with (the image
+/// linker, the compiler facts' driver): the workspace's optimized `tools`
+/// profile, as `cargo fw` itself runs. The image linker analyses every
+/// runtime link, so its speed is the link's.
+const HOST_PROFILE: &str = "tools";
+
+/// The image linker of the tree at `root`, as [`build_linker`] leaves it.
+pub fn linker_binary(root: &Path) -> PathBuf {
+    linker_target(root)
+        .join(HOST_PROFILE)
+        .join("oer-image-linker")
+}
+
 /// Build the image linker of the tree at `root` for the host into
 /// `target_dir` and return its path. The build leaves the image's compiler
 /// environment behind: it is a host tool.
@@ -239,7 +252,8 @@ pub(crate) fn build_host_tool(
     let mut command = oer_tools_repository_toolchain::command(parent, Tool::Cargo)?;
     command
         .current_dir(root)
-        .args(["build", "--quiet", "-p", package, "--bin", binary])
+        .args(["build", "--quiet", "--profile", HOST_PROFILE])
+        .args(["-p", package, "--bin", binary])
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))
         .arg("--target-dir")
@@ -257,7 +271,7 @@ pub(crate) fn build_host_tool(
     }
     oer_tools_os_process::run(parent, &mut command)
         .map_err(|error| format!("building {binary} of {} failed: {error}", root.display()))?;
-    Ok(target_dir.join("debug").join(binary))
+    Ok(target_dir.join(HOST_PROFILE).join(binary))
 }
 
 /// The per-target C and C++ flag variables the `cc` and `cmake` crates read.
@@ -427,7 +441,7 @@ mod tests {
             rustflags(
                 vec!["-C".into(), "debuginfo=1".into()],
                 4096,
-                Path::new("/repo/target/image-linker/debug/oer-image-linker"),
+                Path::new("/repo/target/image-linker/tools/oer-image-linker"),
                 &Instrumentation::default(),
                 TargetFeatures::NONE,
             )
@@ -436,7 +450,7 @@ mod tests {
             "-C debuginfo=1 -Z emit-stack-sizes -Z move-size-limit=4096 \
              -W large-assignments -Z share-generics=y \
              -Zmerge-functions=disabled \
-             -C linker=/repo/target/image-linker/debug/oer-image-linker -C linker-flavor=ld.lld \
+             -C linker=/repo/target/image-linker/tools/oer-image-linker -C linker-flavor=ld.lld \
              -C target-feature=+relax -C link-arg=--no-relax-gp"
         );
         // Encoded flags preserve a linker path containing spaces.
