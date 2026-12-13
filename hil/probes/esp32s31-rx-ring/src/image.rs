@@ -1169,12 +1169,19 @@ pub(crate) enum Answer {
     TrackedUp(service::TrackedUp),
     PbusLooped(service::PbusLooped),
     DcPaged(service::DcPaged),
+    Clocked(service::Clocked),
     Peeked(service::Peeked),
 }
 
 impl From<service::Peeked> for Answer {
     fn from(answer: service::Peeked) -> Self {
         Self::Peeked(answer)
+    }
+}
+
+impl From<service::Clocked> for Answer {
+    fn from(answer: service::Clocked) -> Self {
+        Self::Clocked(answer)
     }
 }
 
@@ -1339,6 +1346,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::TrackedUp(answer) => frame.write(answer),
             Self::PbusLooped(answer) => frame.write(answer),
             Self::DcPaged(answer) => frame.write(answer),
+            Self::Clocked(answer) => frame.write(answer),
             Self::Peeked(answer) => frame.write(answer),
         }
     }
@@ -1888,6 +1896,12 @@ fn refuse(
         ReceiverCommand::PbusLoop(_) => answer(identity, service::PbusLooped::Refused(refusal)),
         ReceiverCommand::DcJournal(_) => answer(identity, service::DcPaged::Refused(refusal)),
         ReceiverCommand::Peek(_) => answer(identity, service::Peeked::Refused(refusal)),
+        ReceiverCommand::Clock(_) => answer(
+            identity,
+            service::Clocked {
+                micros: crate::radio::scan_journal::micros(),
+            },
+        ),
     }
 }
 
@@ -2705,6 +2719,12 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::DcJournal(request) => {
                 answer(id, crate::radio::scan_journal::page(request.page));
             }
+            ReceiverCommand::Clock(_) => answer(
+                id,
+                service::Clocked {
+                    micros: crate::radio::scan_journal::micros(),
+                },
+            ),
             ReceiverCommand::Peek(request) => {
                 let peeked = match &mut receiving {
                     Receiving::Up { open, .. } => peek(open, request),
@@ -3128,7 +3148,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::BringUpTracked(_)
                     | ReceiverCommand::PbusLoop(_)
                     | ReceiverCommand::DcJournal(_)
-                    | ReceiverCommand::Peek(_) => {}
+                    | ReceiverCommand::Peek(_)
+                    | ReceiverCommand::Clock(_) => {}
                 }
             }
         }

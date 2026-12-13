@@ -190,7 +190,7 @@ pub(crate) mod scan_journal {
     use core::cell::Cell;
     use oer_chips_esp32s31_radio_phy::executor::wait::ScanEvent;
 
-    const WORDS: usize = 2048;
+    const WORDS: usize = 6144;
 
     pub(crate) struct Journal {
         words: [Cell<u32>; WORDS],
@@ -227,6 +227,20 @@ pub(crate) mod scan_journal {
             place,
             code: (word & 0xfff) as u16,
         });
+    }
+
+    /// TRIAL (tasks/674): the board's microseconds, the clock both the
+    /// journal's times and [`oer_hil_services_radio_pair::Clocked`] read.
+    pub(crate) fn micros() -> u64 {
+        oer_portable_embassy_time::now_micros()
+    }
+
+    /// TRIAL (tasks/674): a pulse's turn, on (1) or off (0), at the board's
+    /// microseconds (kind 11).
+    pub(crate) fn turn(on: bool) {
+        if JOURNAL.on.get() {
+            write(11 | u32::from(on) << 8, micros() as u32);
+        }
     }
 
     /// Stop recording.
@@ -282,6 +296,8 @@ pub(crate) mod scan_journal {
                 // TRIAL (tasks/674): the attempt's time, reads and activity.
                 write(7 | u32::from(activity) << 16, cycles);
                 write(9, samples);
+                // TRIAL (tasks/674): the attempt's end on the board's clock.
+                write(10, micros() as u32);
             }
             ScanEvent::Noise { place, code } => {
                 write(8 | u32::from(place) << 8, u32::from(code));

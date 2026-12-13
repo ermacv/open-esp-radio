@@ -239,7 +239,9 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
         // TRIAL (tasks/674): the window's units and the frame's end beside
         // the keeper's record, so an extra unit is named.
         let window = match &windowed {
-            Windowed::Counted { counts, foreign, .. } => format!("{counts:?} foreign {foreign:?}"),
+            Windowed::Counted {
+                counts, foreign, ..
+            } => format!("{counts:?} foreign {foreign:?}"),
             other => format!("{other:?}"),
         };
         return Ok(Boot::Incomplete(format!(

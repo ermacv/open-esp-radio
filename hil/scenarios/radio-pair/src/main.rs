@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -106,6 +106,12 @@ const CASES: [Case; 18] = [
     Case {
         name: "t674-busy",
         run: t674_busy,
+    },
+    // TRIAL (tasks/674): passes under a source that is on 50 ms and off
+    // 50 ms, the sender's turns and the attempts on one time scale.
+    Case {
+        name: "t674-pulsed",
+        run: t674_pulsed,
     },
     Case {
         name: "stop",
@@ -692,11 +698,17 @@ fn turns(
 /// TRIAL (tasks/648): the scan journal of the receiver's last recorded
 /// pass, every page; its last word the points dropped.
 fn scan_journal(cx: &mut Cx<'_>) -> Result<Vec<u32>, Failure> {
+    scan_journal_of(cx, RECEIVER)
+}
+
+/// TRIAL (tasks/674): every page of `role`'s scan journal, its dropped
+/// count last.
+fn scan_journal_of(cx: &mut Cx<'_>, role: &str) -> Result<Vec<u32>, Failure> {
     let mut words = Vec::new();
     let mut next = 0_u16;
     loop {
         match cx
-            .device(RECEIVER)?
+            .device(role)?
             .call(service::DcJournal { page: next }, STEP)?
         {
             service::DcPaged::Page {
@@ -863,6 +875,84 @@ fn t674_busy(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, SENDER, "t674-bursts", &bursts);
     keep(cx, RECEIVER, "t674-passes", &passes);
     keep(cx, RECEIVER, "t674-journals", &journals);
+    Ok(())
+}
+
+/// TRIAL (tasks/674): one reading of each board's clock against the
+/// host's: the host's microseconds since `epoch` before and after the call,
+/// and the board's between.
+fn clocks(cx: &mut Cx<'_>, epoch: std::time::Instant) -> Result<serde_json::Value, Failure> {
+    let mut read = serde_json::Map::new();
+    for role in [RECEIVER, SENDER] {
+        let before = epoch.elapsed().as_micros();
+        let clocked = cx.device(role)?.call(service::Clock, STEP)?;
+        let after = epoch.elapsed().as_micros();
+        read.insert(
+            role.to_owned(),
+            serde_json::json!({
+                "host_before": before,
+                "board": clocked.micros,
+                "host_after": after,
+            }),
+        );
+    }
+    Ok(serde_json::Value::Object(read))
+}
+
+/// TRIAL (tasks/674): a sender on 50 ms and off 50 ms for 60 s, and
+/// receiver lives each with one forced pass journalled (its attempts
+/// stamped on the receiver's clock) until twelve are done or the source
+/// ends; the sender's turns (journal kind 11, its clock) and the two
+/// clocks read against the host's before and after.
+fn t674_pulsed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const CYCLES: u16 = 600;
+    const LIVES: usize = 12;
+    first_frame::fresh_sender(cx, Some([0x02, 0x00, 0x00, 0x00, 0x06, 0x74]))?;
+    let epoch = std::time::Instant::now();
+    let mut sync = vec![clocks(cx, epoch)?];
+    let posted = cx.device(SENDER)?.post(service::Pulse {
+        on_ms: 50,
+        off_ms: 50,
+        cycles: CYCLES,
+    })?;
+    let mut passes = Vec::new();
+    let mut journals = Vec::new();
+    let source = std::time::Duration::from_millis(100 * u64::from(CYCLES));
+    for _life in 0..LIVES {
+        if epoch.elapsed() > source {
+            break;
+        }
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Zero,
+                journal: service::Journal::On,
+            },
+            BRING_UP,
+        )?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push(up);
+        if !ok {
+            break;
+        }
+        journals.push(scan_journal(cx)?);
+        cx.device(RECEIVER)?.call(
+            service::TakeDown {
+                kind: service::TakeDownKind::FromOpen,
+            },
+            BRING_UP,
+        )?;
+    }
+    let sent = cx.device(SENDER)?.wait(
+        posted,
+        source.saturating_add(std::time::Duration::from_secs(30)),
+    )?;
+    sync.push(clocks(cx, epoch)?);
+    let turns = scan_journal_of(cx, SENDER)?;
+    keep(cx, SENDER, "t674-pulsed-sent", &sent);
+    keep(cx, SENDER, "t674-pulsed-turns", &turns);
+    keep(cx, RECEIVER, "t674-pulsed-clocks", &sync);
+    keep(cx, RECEIVER, "t674-pulsed-passes", &passes);
+    keep(cx, RECEIVER, "t674-pulsed-journals", &journals);
     Ok(())
 }
 

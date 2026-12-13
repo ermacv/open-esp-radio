@@ -83,6 +83,9 @@ oer_protocols_hil_protocol::messages! {
     endpoint PbusLoop = "radio-pair/pbus-loop" => PbusLooped;
     endpoint DcJournal = "radio-pair/dc-journal" => DcPaged;
     endpoint Peek = "radio-pair/peek" => Peeked;
+    endpoint Pulse = "radio-pair/pulse" => Bursted;
+    endpoint Clock = "radio-pair/clock" => Clocked;
+    topic Clocked = "radio-pair/clocked";
     topic Peeked = "radio-pair/peeked";
     topic DcPaged = "radio-pair/dc-paged";
     topic PbusLooped = "radio-pair/pbus-looped";
@@ -963,6 +966,27 @@ pub enum DcPaged {
     Refused(Refusal),
 }
 
+/// TRIAL (tasks/674): Probe Requests of 1 500 octets at 6 Mbit/s back to
+/// back for `on_ms`, then silence for `off_ms`, `cycles` times. Each turn
+/// on and off is written to the sender's scan journal (kind 11: on 1, off 0,
+/// the board's microseconds), read by [`DcJournal`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Pulse {
+    pub on_ms: u16,
+    pub off_ms: u16,
+    pub cycles: u16,
+}
+
+/// TRIAL (tasks/674): the board's clock, read at once in any state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Clock;
+
+/// The answer to [`Clock`]: the board's microseconds since its boot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Clocked {
+    pub micros: u64,
+}
+
 /// TRIAL (tasks/674): which table a [`Peek`] reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PeekTable {
@@ -1771,6 +1795,9 @@ oer_protocols_hil_agent::service! {
         Single(Single) => command single,
         Burst(Burst) => command burst,
         LevelRestart(LevelRestart) => command level_restart,
+        Pulse(Pulse) => command pulse,
+        Clock(Clock) => command clock,
+        DcJournal(DcJournal) => command dc_journal,
     }
 }
 
@@ -1799,6 +1826,7 @@ oer_protocols_hil_agent::service! {
         PbusLoop(PbusLoop) => command pbus_loop,
         DcJournal(DcJournal) => command dc_journal,
         Peek(Peek) => command peek,
+        Clock(Clock) => command clock,
     }
 }
 

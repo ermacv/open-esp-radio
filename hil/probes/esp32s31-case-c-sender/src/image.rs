@@ -416,6 +416,8 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     SentOne(service::SentOne),
     Bursted(service::Bursted),
+    DcPaged(service::DcPaged),
+    Clocked(service::Clocked),
 }
 
 impl From<service::LevelRestarted> for Answer {
@@ -472,6 +474,18 @@ impl From<service::SentOne> for Answer {
     }
 }
 
+impl From<service::Clocked> for Answer {
+    fn from(answer: service::Clocked) -> Self {
+        Self::Clocked(answer)
+    }
+}
+
+impl From<service::DcPaged> for Answer {
+    fn from(answer: service::DcPaged) -> Self {
+        Self::DcPaged(answer)
+    }
+}
+
 impl From<service::Bursted> for Answer {
     fn from(answer: service::Bursted) -> Self {
         Self::Bursted(answer)
@@ -494,6 +508,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
+            Self::DcPaged(answer) => frame.write(answer),
+            Self::Clocked(answer) => frame.write(answer),
         }
     }
 }
@@ -724,6 +740,16 @@ fn refuse(
         SenderCommand::Burst(_) => answer(identity, service::Bursted::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, service::LevelRestarted::Refused(refusal));
+        }
+        SenderCommand::Pulse(_) => answer(identity, service::Bursted::Refused(refusal)),
+        SenderCommand::Clock(_) => answer(
+            identity,
+            service::Clocked {
+                micros: crate::radio::scan_journal::micros(),
+            },
+        ),
+        SenderCommand::DcJournal(request) => {
+            answer(identity, crate::radio::scan_journal::page(request.page));
         }
     }
 }
@@ -1062,6 +1088,78 @@ async fn worker(
                         );
                         // As after a failed single: the frame may still be
                         // the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::Clock(_) => answer(
+                id,
+                service::Clocked {
+                    micros: crate::radio::scan_journal::micros(),
+                },
+            ),
+            SenderCommand::DcJournal(request) => {
+                answer(id, crate::radio::scan_journal::page(request.page));
+            }
+            SenderCommand::Pulse(_) if matches!(steps, Steps::Failed) => {
+                answer(id, service::Bursted::Refused(Refusal::StepFailed));
+            }
+            // TRIAL (tasks/674): Probe Requests back to back for `on_ms`,
+            // silence for `off_ms`, each turn in the scan journal.
+            SenderCommand::Pulse(request) => {
+                crate::radio::scan_journal::begin(true);
+                let (mut ended, mut acknowledged, mut reclaimed) = (0_u16, 0_u16, 0_u16);
+                let mut failure = None;
+                'cycles: for _cycle in 0..request.cycles {
+                    crate::radio::scan_journal::turn(true);
+                    let began = crate::radio::scan_journal::micros();
+                    let on = u64::from(request.on_ms).saturating_mul(1_000);
+                    while crate::radio::scan_journal::micros().saturating_sub(began) < on {
+                        let sent = transmit::probe_request(
+                            &frames,
+                            &mut ordinary,
+                            &mut access,
+                            station,
+                            1_500,
+                            next(&mut sequence),
+                            &timer,
+                        )
+                        .await;
+                        match sent {
+                            Ok(end) => {
+                                ended = ended.saturating_add(1);
+                                acknowledged =
+                                    acknowledged.saturating_add(u16::from(end.status == 0));
+                            }
+                            Err(failed) => match transmit::frame_after(failed) {
+                                transmit::Frame::Reclaimed => {
+                                    reclaimed = reclaimed.saturating_add(1);
+                                }
+                                transmit::Frame::Held => {
+                                    failure = Some(failed);
+                                    break 'cycles;
+                                }
+                            },
+                        }
+                    }
+                    crate::radio::scan_journal::turn(false);
+                    wait_micros(&timer, u64::from(request.off_ms).saturating_mul(1_000)).await;
+                }
+                crate::radio::scan_journal::end();
+                match failure {
+                    None => answer(
+                        id,
+                        service::Bursted::Sent {
+                            ended,
+                            acknowledged,
+                            reclaimed,
+                        },
+                    ),
+                    Some((phase, index)) => {
+                        answer(
+                            id,
+                            service::Bursted::Failed(service::Failure { phase, index }),
+                        );
                         steps = Steps::Failed;
                     }
                 }
