@@ -20,6 +20,10 @@
 //! `search-replay unconverged <label>=<record.json>...`: the receive DC
 //! searches that did not converge, each against its gain's converged ends;
 //! a pass that lost points is read up to its last search that ends.
+//! `search-replay surroundings <label>=<record.json>...`: where a pass's
+//! receive search loses its attempts, what a reading of k estimates made
+//! first would have said, what an early end saves, and the transmit and
+//! receive parts apart (oer-notes `tasks/673`).
 //! Each prints its table on standard output; a
 //! refusal is printed there too, and the exit code is 2.
 
@@ -33,7 +37,7 @@ use oer_tools_analysis_search_replay::{board, record};
 /// Runs per row.
 const RUNS: u32 = 400;
 
-const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json> | search-replay registration <record.json> | search-replay rx <label>=<record.json>... | search-replay unconverged <label>=<record.json>...";
+const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json> | search-replay registration <record.json> | search-replay rx <label>=<record.json>... | search-replay unconverged <label>=<record.json>... | search-replay surroundings <label>=<record.json>...";
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -46,6 +50,7 @@ fn main() -> std::process::ExitCode {
         ["registration", points] => registration(points),
         ["rx", ref records @ ..] if !records.is_empty() => rx(records),
         ["unconverged", ref records @ ..] if !records.is_empty() => unconverged(records),
+        ["surroundings", ref records @ ..] if !records.is_empty() => surroundings(records),
         ["board", path, nanos] => match nanos.parse() {
             Ok(nanos) => recorded(path, Some(nanos)),
             Err(error) => Err(format!("{nanos}: {error}")),
@@ -171,6 +176,33 @@ fn unconverged(records: &[&str]) -> Result<String, String> {
         })
         .collect();
     Ok(rx::unconverged::report(&records))
+}
+
+/// Each record, `<label>=<path>`, read keeping a pass that lost points up
+/// to its last ended search, and its surroundings reported.
+fn surroundings(records: &[&str]) -> Result<String, String> {
+    use oer_tools_analysis_search_replay::rx;
+    let mut read = Vec::new();
+    for record in records {
+        let (label, path) = record
+            .split_once('=')
+            .ok_or_else(|| format!("{record}: not <label>=<record.json>"))?;
+        let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+        let (searches, _) = rx::read(&bytes, rx::Drops::KeepEnded)
+            .map_err(|refusal| format!("{path}: {refusal:?}"))?;
+        let transmit =
+            rx::surroundings::transmit(&bytes).map_err(|refusal| format!("{path}: {refusal:?}"))?;
+        read.push((label, searches, transmit));
+    }
+    let records: Vec<rx::surroundings::Record<'_>> = read
+        .iter()
+        .map(|(label, searches, transmit)| rx::surroundings::Record {
+            label,
+            searches,
+            transmit,
+        })
+        .collect();
+    Ok(rx::surroundings::report(&records))
 }
 
 /// The thin line to the file system: the record's bytes.
