@@ -44,7 +44,7 @@ fn gate(check: &str, verdict: Verdict) -> Gate {
 #[test]
 fn a_record_reads_back_as_it_was_written() {
     for analysis in [
-        Analysis::Analyzed {
+        Analysis::Analyzed(Analyzed {
             gates: vec![
                 gate("stack", Verdict::Passed(Pass::Holds)),
                 gate(
@@ -53,7 +53,7 @@ fn a_record_reads_back_as_it_was_written() {
                 ),
             ],
             warnings: vec!["a partial bound".into()],
-        },
+        }),
         Analysis::NotAnalyzed {
             reason: "a refresh".into(),
         },
@@ -133,7 +133,7 @@ fn a_verdict_is_what_the_check_found_and_whether_it_is_enforced() {
 
 #[test]
 fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
-    let report = record(Analysis::Analyzed {
+    let report = record(Analysis::Analyzed(Analyzed {
         gates: vec![
             gate("stack", Verdict::Passed(Pass::Holds)),
             gate(
@@ -147,7 +147,7 @@ fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
             gate("panics", Verdict::Refused(Finding::Failed("a site".into()))),
         ],
         warnings: vec!["a partial bound".into()],
-    });
+    }));
     assert_eq!(
         report.warnings(),
         [

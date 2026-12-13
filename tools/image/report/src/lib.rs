@@ -106,16 +106,43 @@ pub struct EmbeddedPayload {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case", tag = "state")]
 pub enum Analysis {
-    Analyzed {
-        /// Every requested check of every ELF, in the order they ran.
-        gates: Vec<Gate>,
-        /// What the checks passed with: partial or conditional bounds,
-        /// frames above their limit, budgets to lower.
-        warnings: Vec<String>,
-    },
-    NotAnalyzed {
-        reason: String,
-    },
+    Analyzed(Analyzed),
+    NotAnalyzed { reason: String },
+}
+
+/// What the checks of an analysed image found.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Analyzed {
+    /// Every requested check of every ELF, in the order they ran.
+    pub gates: Vec<Gate>,
+    /// What the checks passed with: partial or conditional bounds,
+    /// frames above their limit, budgets to lower.
+    pub warnings: Vec<String>,
+}
+
+impl Analyzed {
+    /// What a build prints to warn its reader: each gate that does not
+    /// apply or that did not pass and reports only, then the warnings the
+    /// checks passed with.
+    pub fn warnings(&self) -> Vec<String> {
+        self.gates
+            .iter()
+            .filter_map(|gate| match &gate.verdict {
+                Verdict::Passed(Pass::NotApplicable(reason)) => {
+                    Some(format!("check `{}` does not apply: {reason}", gate.check))
+                }
+                Verdict::ReportOnly(_) => Some(format!(
+                    "check `{}` ({:?}) did not pass (reported only): {}",
+                    gate.check,
+                    gate.elf,
+                    gate.verdict.result()
+                )),
+                Verdict::Passed(Pass::Holds) | Verdict::Refused(_) => None,
+            })
+            .chain(self.warnings.iter().cloned())
+            .collect()
+    }
 }
 
 /// One requested check of one ELF and its verdict.
@@ -222,29 +249,13 @@ impl Report {
         Ok(report)
     }
 
-    /// What a build prints to warn its reader: each gate that does not
-    /// apply or that did not pass and reports only, then the warnings the
-    /// checks passed with.
+    /// What a build prints to warn its reader ([`Analyzed::warnings`]);
+    /// nothing for a record not analysed.
     pub fn warnings(&self) -> Vec<String> {
-        let Analysis::Analyzed { gates, warnings } = &self.analysis else {
-            return Vec::new();
-        };
-        gates
-            .iter()
-            .filter_map(|gate| match &gate.verdict {
-                Verdict::Passed(Pass::NotApplicable(reason)) => {
-                    Some(format!("check `{}` does not apply: {reason}", gate.check))
-                }
-                Verdict::ReportOnly(_) => Some(format!(
-                    "check `{}` ({:?}) did not pass (reported only): {}",
-                    gate.check,
-                    gate.elf,
-                    gate.verdict.result()
-                )),
-                Verdict::Passed(Pass::Holds) | Verdict::Refused(_) => None,
-            })
-            .chain(warnings.iter().cloned())
-            .collect()
+        match &self.analysis {
+            Analysis::Analyzed(analyzed) => analyzed.warnings(),
+            Analysis::NotAnalyzed { .. } => Vec::new(),
+        }
     }
 
     /// The record's bytes as [`FILE`] holds them: pretty JSON and a line end.

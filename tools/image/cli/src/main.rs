@@ -127,7 +127,8 @@ enum Command {
         #[arg(long)]
         no_default_features: bool,
     },
-    /// Compare sizes.json files in two output directories; builds nothing.
+    /// Compare the memory of the image records (report.json) in two output
+    /// directories; builds nothing.
     /// Exit 0 for same/report, 1 for incompatible provenance or unreadable input.
     Sizes {
         base: std::path::PathBuf,

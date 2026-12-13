@@ -122,7 +122,7 @@ fn empty_bundle() -> oer_tools_image_bundle::ImageBundle {
 }
 
 /// A test build's record: no memory, an analysis without a gate yet.
-fn empty_record() -> oer_tools_image_report::Report {
+fn empty_record() -> crate::sizes::Building {
     let mut record = crate::sizes::record_of(oer_tools_image_report::Provenance {
         commit: "commit".into(),
         dirty: false,
@@ -150,10 +150,10 @@ fn empty_record() -> oer_tools_image_report::Report {
     record
 }
 
-/// The gates `record` holds.
-fn gates(record: &oer_tools_image_report::Report) -> &[oer_tools_image_report::Gate] {
+/// The gates a published record holds.
+fn written_gates(record: &oer_tools_image_report::Report) -> &[oer_tools_image_report::Gate] {
     match &record.analysis {
-        oer_tools_image_report::Analysis::Analyzed { gates, .. } => gates,
+        oer_tools_image_report::Analysis::Analyzed(analyzed) => &analyzed.gates,
         oer_tools_image_report::Analysis::NotAnalyzed { reason } => {
             panic!("the record was not analysed: {reason}")
         }
@@ -201,18 +201,19 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
         &mut record,
     )
     .unwrap();
-    assert_eq!(gates(&record).len(), 2);
-    assert_eq!(gates(&record)[1].check, "interrupts");
+    assert_eq!(record.analyzed.gates.len(), 2);
+    assert_eq!(record.analyzed.gates[1].check, "interrupts");
     // The reason a property does not apply is kept, in the record and as
     // a warning.
-    assert_eq!(gates(&record)[1].verdict.result(), results[1].1);
+    assert_eq!(record.analyzed.gates[1].verdict.result(), results[1].1);
     assert!(
         record
+            .analyzed
             .warnings()
             .iter()
             .any(|warning| warning.contains("no static interrupt table")),
         "{:?}",
-        record.warnings()
+        record.analyzed.warnings()
     );
     assert_eq!(
         fs.kind(&bundle.path(oer_tools_image_report::FILE)).unwrap(),
@@ -257,9 +258,9 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
     let written: oer_tools_image_report::Report =
         serde_json::from_slice(&fs.read(&bundle.path(oer_tools_image_report::FILE)).unwrap())
             .unwrap();
-    assert_eq!(gates(&written), gates(&record));
-    assert_eq!(gates(&written).len(), 3);
-    let interrupts = gates(&written)
+    assert_eq!(written_gates(&written), record.analyzed.gates);
+    assert_eq!(written_gates(&written).len(), 3);
+    let interrupts = written_gates(&written)
         .iter()
         .find(|gate| gate.check == "interrupts");
     assert!(matches!(
@@ -287,22 +288,24 @@ fn a_reported_check_that_does_not_pass_is_a_warning() {
         &mut record,
     )
     .unwrap();
-    assert_eq!(gates(&record).len(), 2);
+    assert_eq!(record.analyzed.gates.len(), 2);
     assert!(
         record
+            .analyzed
             .warnings()
             .iter()
             .any(|warning| warning.contains("stack") && warning.contains("no bound")),
         "{:?}",
-        record.warnings()
+        record.analyzed.warnings()
     );
     assert!(
         record
+            .analyzed
             .warnings()
             .iter()
             .any(|warning| warning.contains("interrupts") && warning.contains("no result")),
         "{:?}",
-        record.warnings()
+        record.analyzed.warnings()
     );
     assert_eq!(
         fs.kind(&bundle.path(oer_tools_image_report::FILE)).unwrap(),
@@ -499,6 +502,7 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
         assert!(!error.contains("task has no bound"), "{error}");
         assert!(
             record
+                .analyzed
                 .warnings()
                 .iter()
                 .any(|warning| warning.contains("stack")
@@ -508,8 +512,8 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
         let written: oer_tools_image_report::Report =
             serde_json::from_slice(&fs.read(&bundle.path(oer_tools_image_report::FILE)).unwrap())
                 .unwrap();
-        assert_eq!(gates(&written), gates(&record));
-        assert_eq!(gates(&written).len(), 2);
+        assert_eq!(written_gates(&written), record.analyzed.gates);
+        assert_eq!(written_gates(&written).len(), 2);
     }
 }
 
@@ -579,9 +583,11 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
             let mut bundle = empty_bundle();
             let mut record = empty_record();
             apply_outcome(&fs, &checks, elf, reported, &mut bundle, &mut record).unwrap();
-            assert_eq!(record.warnings(), warnings);
+            assert_eq!(record.analyzed.warnings(), warnings);
             assert!(
-                gates(&record)
+                record
+                    .analyzed
+                    .gates
                     .iter()
                     .all(|gate| gate.verdict.result().passes())
             );
@@ -607,11 +613,12 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
                 result.unwrap();
                 assert!(
                     record
+                        .analyzed
                         .warnings()
                         .iter()
                         .any(|warning| warning.contains("proven stack exceeds its allocation")),
                     "{:?}",
-                    record.warnings()
+                    record.analyzed.warnings()
                 );
             }
         }
@@ -644,6 +651,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
         .unwrap();
         assert!(
             record
+                .analyzed
                 .warnings()
                 .iter()
                 .any(|warning| warning.contains("stack")
@@ -653,6 +661,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
         if elf == CheckedElf::Runtime {
             assert!(
                 record
+                    .analyzed
                     .warnings()
                     .iter()
                     .any(|warning| warning.contains("placement")
@@ -688,8 +697,11 @@ fn only_interrupts_passes_with_the_executor_invariant_warning() {
         &mut record,
     )
     .unwrap();
-    assert_eq!(record.warnings(), [warning]);
-    assert_eq!(gates(&record)[0].verdict.result(), CheckResult::Passed);
+    assert_eq!(record.analyzed.warnings(), [warning]);
+    assert_eq!(
+        record.analyzed.gates[0].verdict.result(),
+        CheckResult::Passed
+    );
 }
 
 #[test]
@@ -718,8 +730,8 @@ fn only_all_enforces_the_callers_audit() {
             &mut record,
         );
         assert_eq!(result.is_err(), all);
-        assert_eq!(record.warnings().is_empty(), all);
-        assert_eq!(gates(&record)[0].verdict.result(), results[0].1);
+        assert_eq!(record.analyzed.warnings().is_empty(), all);
+        assert_eq!(record.analyzed.gates[0].verdict.result(), results[0].1);
     }
 }
 
@@ -744,10 +756,11 @@ fn a_failed_stack_check_is_reported_unless_the_gates_enforce_it() {
     .unwrap();
     assert!(
         record
+            .analyzed
             .warnings()
             .iter()
             .any(|warning| warning.contains("unresolved sites")),
         "{:?}",
-        record.warnings()
+        record.analyzed.warnings()
     );
 }

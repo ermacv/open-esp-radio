@@ -56,7 +56,7 @@ pub(crate) struct Compiled {
     values: crate::large_values::Report,
     /// The image's record, its provenance begun and the runtime's memory
     /// and gates in it.
-    sizes: oer_tools_image_report::Report,
+    sizes: crate::sizes::Building,
 }
 
 /// The staged images' MMU page: bootstrap flash sources and stage two
