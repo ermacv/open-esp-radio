@@ -2,7 +2,7 @@
 //! ([`FunctionFacts::edges`](crate::FunctionFacts::edges)): whether an
 //! address lies in one, and the head of the innermost one around it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The head of the innermost loop of `edges` that holds `address`, or
 /// `None` when no cycle of the graph passes through it.
@@ -58,17 +58,22 @@ fn component(edges: &[(u32, u32)], address: u32) -> BTreeSet<u32> {
 }
 
 /// The addresses reached from `start` over at least one edge, oriented by
-/// `orient` as (from, to).
+/// `orient` as (from, to). The edges are indexed by their origin once, so
+/// each edge is followed once.
 fn reach(
     edges: &[(u32, u32)],
     start: u32,
     orient: impl Fn(&(u32, u32)) -> (u32, u32),
 ) -> BTreeSet<u32> {
+    let mut next: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (from, to) in edges.iter().map(&orient) {
+        next.entry(from).or_default().push(to);
+    }
     let mut seen = BTreeSet::new();
     let mut work = vec![start];
     while let Some(at) = work.pop() {
-        for (from, to) in edges.iter().map(&orient) {
-            if from == at && seen.insert(to) {
+        for &to in next.get(&at).map_or(&[][..], Vec::as_slice) {
+            if seen.insert(to) {
                 work.push(to);
             }
         }
