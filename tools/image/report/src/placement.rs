@@ -87,5 +87,23 @@ impl BootstrapPlacement {
     }
 }
 
+/// The bootstrap's application image as the vendor's loader maps it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapLoader {
+    /// The mapped ESP segments, as many as the chip's boot chain expects.
+    pub mapped_segments: usize,
+}
+
+impl BootstrapLoader {
+    /// The text report.
+    pub fn render(&self) -> String {
+        format!(
+            "bootstrap loader mapped-segments={0} expected={0}\nresult=PASS\n",
+            self.mapped_segments
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests;

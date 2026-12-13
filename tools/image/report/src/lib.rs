@@ -200,6 +200,8 @@ pub enum Part {
     BootstrapPlacement {
         placement: placement::BootstrapPlacement,
     },
+    /// The bootstrap's application image as the vendor's loader maps it.
+    BootstrapLoader { loader: placement::BootstrapLoader },
 }
 
 /// The stacks a stack report covers.
@@ -279,6 +281,7 @@ impl Part {
             Self::HotReach { .. } => "runtime-hot-reach.txt",
             Self::Placement { .. } => "placement.txt",
             Self::BootstrapPlacement { .. } => "bootstrap-placement.txt",
+            Self::BootstrapLoader { .. } => "bootstrap-loader.txt",
         }
     }
 
@@ -299,6 +302,7 @@ impl Part {
             Self::HotReach { reach } => reach.render(),
             Self::Placement { placement } => placement.render(),
             Self::BootstrapPlacement { placement } => placement.render(),
+            Self::BootstrapLoader { loader } => loader.render(),
         }
     }
 }

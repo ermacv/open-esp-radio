@@ -35,6 +35,14 @@ fn the_placement_prints_what_the_contract_names() {
 }
 
 #[test]
+fn the_loader_prints_its_mapped_segments() {
+    assert_eq!(
+        BootstrapLoader { mapped_segments: 2 }.render(),
+        "bootstrap loader mapped-segments=2 expected=2\nresult=PASS\n"
+    );
+}
+
+#[test]
 fn the_bootstrap_placement_prints_its_bytes_in_sram() {
     assert_eq!(
         BootstrapPlacement {

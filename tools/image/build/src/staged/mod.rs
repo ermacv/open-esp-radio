@@ -87,7 +87,6 @@ pub(crate) fn link_steps(
 /// The staged images' MMU page: bootstrap flash sources and stage two
 /// use 64-KiB pages.
 const MMU_PAGE_SIZE: u32 = 0x1_0000;
-const LOADER_REPORT: &str = "bootstrap-loader.txt";
 
 /// What the image's manifest declares for its build.
 pub(crate) struct Declared<'a> {
@@ -259,9 +258,11 @@ pub(crate) fn build<H: Hold>(
     let elf = fs.read(&bootstrap_elf)?;
     let (application, loader_report) = encode_application(fs, root, profile, &elf, &bundle)
         .map_err(|error| log.failed("encode the ESP application image", error))?;
-    if let Some(report) = loader_report {
-        write_new(fs, &output.join(LOADER_REPORT), report.as_bytes())?;
-        bundle.reports.push(LOADER_REPORT.into());
+    if let Some(loader) = loader_report {
+        let part = oer_tools_image_report::Part::BootstrapLoader { loader };
+        write_new(fs, &output.join(part.file()), part.render().as_bytes())?;
+        bundle.reports.push(part.file().into());
+        sizes.analyzed.parts.push(part);
     }
     write_new(fs, &bundle.application(), &application)?;
     laps.lap("the application's encoding");
@@ -299,7 +300,10 @@ pub fn encode_application(
     profile: &oer_tools_chip_profile::Profile,
     elf: &[u8],
     bundle: &ImageBundle,
-) -> Result<(Vec<u8>, Option<String>)> {
+) -> Result<(
+    Vec<u8>,
+    Option<oer_tools_image_report::placement::BootstrapLoader>,
+)> {
     encode::require_app_descriptor(elf).map_err(|error| {
         format!(
             "the bootstrap of the image at {}: {error}",
@@ -334,7 +338,7 @@ pub fn encode_application(
 fn audit_loader_mappings(
     profile: &oer_tools_chip_profile::Profile,
     bytes: &[u8],
-) -> Result<Option<String>> {
+) -> Result<Option<oer_tools_image_report::placement::BootstrapLoader>> {
     let Some(expected) = profile
         .facts
         .boot_chain
@@ -352,9 +356,9 @@ fn audit_loader_mappings(
     if found != usize::from(expected.get()) {
         return Err(format!("bootstrap loader requires {expected} mapped ESP segments, found {found}; flash code is forbidden").into());
     }
-    Ok(Some(format!(
-        "bootstrap loader mapped-segments={found} expected={expected}\nresult=PASS\n"
-    )))
+    Ok(Some(oer_tools_image_report::placement::BootstrapLoader {
+        mapped_segments: found,
+    }))
 }
 
 /// Encode the staged boot's bootloader (in the mode the ROM reads it in,
