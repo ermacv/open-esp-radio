@@ -8,6 +8,13 @@ use super::{Polled, WaitTally};
 /// The longest a direct observation of a measured site may wait: the worst
 /// measured direct wait was 87 reads, 2976 cycles (18.6 µs at 160 MHz)
 /// in the W2 calibration/wake measurements on s31-a.
+///
+/// A bounded poll of this kind (an observation settle) reads back to back:
+/// its period is one pass, a read of the device's word and a sample of the
+/// counter, with no pause between them (the W2 measurement above: 87 reads
+/// in 18.6 µs, about 0.2 µs a pass). It holds its level off for at most
+/// its 20 µs and a pass past them. Each site says how many such polls it
+/// makes and the longest stretch they make together.
 pub(crate) const OBSERVATION_MICROS: u64 = 20;
 const OBSERVATION_SETTLE_LIMIT: SettleLimit =
     oer_portable_settle::SettleLimit::constant::<OBSERVATION_MICROS>();

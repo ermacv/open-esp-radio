@@ -57,8 +57,9 @@ pub fn configure_i2c_master_command_memory(
 }
 
 /// The retained wake's 22 parallel pairs (`phy_i2c_init2`), one transaction
-/// of the analog bus (`analog_bus::write_parallel_pairs`), each of its waits
-/// an observation settle of its own.
+/// of the analog bus (`analog_bus::write_parallel_pairs`): two polls a pair
+/// (each host's completion), 44 in all, an observation settle each, so its
+/// longest stretch is 880 µs of polls and its accesses.
 ///
 /// # Errors
 ///
@@ -109,19 +110,21 @@ pub(crate) type FieldValue = oer_chips_family_registers_analog_i2c::FieldValue<
     oer_chips_esp32s31_hal::peripherals::analog_bus::Request,
 >;
 
-/// The waits of one command on the bus, an observation settle each: an idle
-/// host before its start and its completion.
+/// The most waits one command on the bus makes, an observation settle each:
+/// a write's idle host before its start and its completion (a read waits
+/// for its completion alone).
 #[cfg(test)]
 pub(crate) const COMMAND_WAITS: u64 = 2;
 
-/// The waits of a field write (`write_field` below): its read's two and its
-/// write's two.
+/// A bound on the waits of a field write (`write_field` below): its read's
+/// one and its write's two make three; two commands' most, four.
 #[cfg(test)]
 pub(crate) const FIELD_WRITE_WAITS: u64 = 2 * COMMAND_WAITS;
 
 /// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction of two
-/// commands, every other lane of the byte kept; each of its four waits an
-/// observation settle of its own. Each value is a const item (`routed!`).
+/// commands, every other lane of the byte kept; its three polls (the read's
+/// completion, the write's idle host and completion) an observation settle
+/// each, so its longest stretch is 60 µs of polls and its accesses. Each value is a const item (`routed!`).
 ///
 /// # Errors
 ///
@@ -159,8 +162,9 @@ fn bus_fault(
     crate::fault::PhyFault::AnalogBus
 }
 
-/// `phy_chip_i2c_readReg`: the bus's byte read, one transaction, each of its
-/// two waits an observation settle of its own.
+/// `phy_chip_i2c_readReg`: the bus's byte read, one transaction, its one
+/// poll (the command's completion) an observation settle: its longest
+/// stretch is 20 µs of polls and its accesses.
 ///
 /// # Errors
 ///
@@ -182,8 +186,9 @@ pub(crate) fn read_byte<
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
-/// `phy_chip_i2c_writeReg`: the bus's byte write, one transaction, each of its
-/// two waits an observation settle of its own.
+/// `phy_chip_i2c_writeReg`: the bus's byte write, one transaction, its two
+/// polls (an idle host before the start, the completion) an observation
+/// settle each: its longest stretch is 40 µs of polls and its accesses.
 ///
 /// # Errors
 ///
@@ -207,8 +212,9 @@ pub(crate) fn write_byte<
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
-/// `phy_i2c_readReg_Mask`: the bus's field read, one transaction, each of its
-/// two waits an observation settle of its own.
+/// `phy_i2c_readReg_Mask`: the bus's field read, one transaction, its one
+/// poll (the command's completion) an observation settle: its longest
+/// stretch is 20 µs of polls and its accesses.
 ///
 /// # Errors
 ///

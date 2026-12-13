@@ -207,9 +207,13 @@ where
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    /// One operation of the analog control, whole. A bus wait that ran out
-    /// is its edge's timeout, the record keeping which byte; the slot's
-    /// refusal is the HAL's invariant.
+    /// One operation of the analog control, whole. Its polls, an observation
+    /// settle each: the restore's preparation reads two bytes (2 polls,
+    /// 40 µs); the calibration's configuration and the restore write two
+    /// bytes and read and write two more (10 polls, 200 µs), the longest
+    /// stretch of the three with their accesses. A bus wait that ran out is
+    /// its edge's timeout, the record keeping which byte; the slot's refusal
+    /// is the HAL's invariant.
     fn control(&mut self, operation: Control) -> Result<(), PhyTargetPortError> {
         run_bluetooth_tx_power_control(
             self.registers,
