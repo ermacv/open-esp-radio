@@ -567,14 +567,13 @@ const ONE_SAMPLE: core::num::NonZeroU8 = core::num::NonZeroU8::MIN;
 /// (oer-notes/research/622-step1-2026-12-07.md).
 pub(crate) const TONE_ARM: crate::tx::sar::ToneArm = crate::tx::sar::ToneArm::Kept;
 
-/// The longest [`power_attenuation`] spins: its iterations, each two tone
-/// conversions; the tone's writes are writes.
+/// The longest [`power_attenuation`] spins: its iterations, each the
+/// tone's 2 µs and two tone conversions; the tone's writes are writes.
 #[cfg(test)]
 pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
         PHY_POWER_ATTENUATION_MAX_ITERATIONS as u64
-            * 2
-            * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
+            * (2 + 2 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros()),
     );
 
 /// The tone's attenuation byte of an attenuation the search holds as 16
@@ -621,6 +620,9 @@ pub(crate) fn power_attenuation<
             request.tone_selector,
             attenuation_byte(attenuation),
         );
+        // SOURCE: libphy `phy_get_power_atten` (+0x114..+0x11a): the tone
+        // step, then `ets_delay_us(2)`, then `phy_get_power_db`.
+        D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
         let sample = crate::tx::sar::tone_sar::<D, K>(
             counter,
             registers,

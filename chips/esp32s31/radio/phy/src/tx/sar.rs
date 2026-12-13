@@ -118,7 +118,11 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
     D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
     power_detector::trigger_sar(registers);
     D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
-    let started = if K::COUNTS || W::WATCHES {
+    // The poll begins here: the settle before it is its hold, not its
+    // bound, and a counting tally is told so (`poll_started`).
+    let started = if K::COUNTS {
+        crate::executor::wait::poll::poll_started(counter)
+    } else if W::WATCHES {
         counter.sample()
     } else {
         0

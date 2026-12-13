@@ -259,6 +259,8 @@ fn vendor_calibration<A: Answers>(
     let ended = set_up
         && measured.tones.iter().all(|&step| {
             hardware.configure_power_control_tone(0x80, step);
+            // `phy_get_power_atten`: the tone step, then 2 µs.
+            settle(counter, 2);
             vendor_average(counter, hardware, 2, ReadyPoll::Tone, false).is_some()
         })
         && vendor_cover(counter, hardware, measured.cover, false, measured.written);

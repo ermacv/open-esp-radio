@@ -143,7 +143,9 @@ mod power_attenuation {
             },
             |counter, hardware| {
                 for &step in tones {
+                    // `phy_get_power_atten`: the tone step, then 2 µs.
                     vendor_tone_at(hardware, step);
+                    settle(counter, 2);
                     assert!(
                         vendor_average(
                             counter,
@@ -245,6 +247,7 @@ mod power_attenuation {
             },
             |counter, hardware| {
                 vendor_tone_at(hardware, 40);
+                settle(counter, 2);
                 assert!(
                     vendor_average(counter, hardware, 2, crate::tx::sar::ReadyPoll::Tone, false)
                         .is_none()

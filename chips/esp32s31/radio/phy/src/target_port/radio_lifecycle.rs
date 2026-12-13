@@ -96,6 +96,9 @@ pub(super) fn execute_rf_close_step<
                 registers,
                 oer_chips_esp32s31_hal::types::PhyFrequencyControl::Software,
             );
+            // SOURCE: rev0 ROM `phy_dis_hw_set_freq` (+0x10): the control
+            // word's bit 31 set, then `ets_delay_us(2)` as its tail call.
+            D::settle(clock, crate::executor::wait::SETTLE_TWO_MICROS);
         }
         PhyRfCloseOperation::SettleOneMicrosecond => {
             D::settle(clock, crate::executor::wait::SETTLE_ONE_MICRO);

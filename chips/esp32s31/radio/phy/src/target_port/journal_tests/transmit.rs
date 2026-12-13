@@ -846,7 +846,10 @@ pub(super) mod bounds {
         let exit = 7 * 20 + 1 + 2;
         assert_eq!(micros(calibration::ENTER_TX_CALIBRATION_BOUND), enter);
         assert_eq!(micros(calibration::EXIT_TX_CALIBRATION_BOUND), exit);
-        assert_eq!(micros(calibration::POWER_ATTENUATION_BOUND), 6 * 2 * tone);
+        assert_eq!(
+            micros(calibration::POWER_ATTENUATION_BOUND),
+            6 * (2 + 2 * tone)
+        );
         // Eight and fourteen candidates, each a field write and a
         // conversion; each bank's best written.
         assert_eq!(
