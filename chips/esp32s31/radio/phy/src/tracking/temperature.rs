@@ -47,7 +47,8 @@ impl Observation {
         if completed < started || now_micros < completed {
             return Freshness::ClockReversed;
         }
-        let age_micros = now_micros - started;
+        // At or after `completed`, itself at or after `started`: no wrap.
+        let age_micros = now_micros.wrapping_sub(started);
         if age_micros <= maximum_age_micros {
             Freshness::Fresh { age_micros }
         } else {
@@ -101,7 +102,8 @@ impl StoredAcquisition {
                 if completed < started {
                     return Self::new(Acquisition::ClockReversed);
                 }
-                let elapsed = completed - started;
+                // At or after `started`: no wrap.
+                let elapsed = completed.wrapping_sub(started);
                 if elapsed > u32::MAX as u64 {
                     return Self::new(Acquisition::Overlong);
                 }
@@ -121,8 +123,10 @@ impl StoredAcquisition {
             Kind::ClockReversed => Acquisition::ClockReversed,
             Kind::Window => Acquisition::Window {
                 started: u64::from_le_bytes(self.started),
+                // A record's window ends within `u32::MAX` microseconds of
+                // its start; a start that near the end of `u64` saturates.
                 completed: u64::from_le_bytes(self.started)
-                    + u32::from_le_bytes(self.elapsed) as u64,
+                    .saturating_add(u32::from_le_bytes(self.elapsed) as u64),
             },
         }
     }

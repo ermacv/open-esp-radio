@@ -86,8 +86,9 @@ impl AnalogSpace for Analog {
 
 type Devices = PhyDevices<AsWritten, Analog>;
 
-/// Every wait over at its first read, the estimator ready with a steady
-/// signal (made up for a test), the SAR2's code as `sar2` says.
+/// Every wait over at its first read, the estimator ready with a signal
+/// steady but for a dip at one candidate of the low pass (made up for a
+/// test), the SAR2's code as `sar2` says.
 fn models(sar2: Sar2) -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
@@ -106,7 +107,14 @@ fn models(sar2: Sar2) -> Devices {
         ready: Readiness::After(0),
         activity: Activity::First(0),
         accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
-        signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
+        // The low pass's third candidate's four samples low, every other
+        // measurement steady: the two passes find different bests.
+        signal: Signal::Dip {
+            words: [0x0010_0000; 4],
+            low: [0x0001_0000; 4],
+            from: 8,
+            count: 4,
+        },
     });
     devices
 }
@@ -293,6 +301,10 @@ fn the_procedure_is_the_vendor_s_order_and_writes_its_results_at_its_end() {
                     expected.xtal_duty(),
                     "{sar2:?}"
                 );
+                // The two passes' bests differ, so an exchange of the
+                // middle and the outer duty shows.
+                let [_, middle, outer] = expected.xtal_duty();
+                assert_ne!(middle, outer, "{sar2:?}");
             },
             |log| {
                 let (answer, _) = over(log, async |timer, hardware, _state| {

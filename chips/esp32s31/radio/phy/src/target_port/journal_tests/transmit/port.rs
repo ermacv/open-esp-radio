@@ -246,6 +246,33 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
     );
 }
 
+/// The TX power's level's take-down when both its parts fail: the
+/// control's restore (no restore prepared: the slot refuses) and the
+/// environment's exit (PBUS busy from its first command). The control's
+/// refusal is the answer, the first of the two in the take-down's order;
+/// the environment's fault is in the record all the same.
+#[test]
+fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
+    use super::super::super::bluetooth::{PowerControl, PowerFault};
+    use crate::scope::Level as _;
+    let mut log = JournalLog::new(devices(Conversion::After(0), PbusScript::StuckFrom(0)));
+    let (answer, record) = on(&mut log, |timer, registers, record| {
+        let mut level = PowerControl::<RomShortDelay, _, _> {
+            timer,
+            registers,
+            record,
+            environment: ENVIRONMENT,
+            short: core::marker::PhantomData,
+        };
+        level.take_down()
+    });
+    assert!(matches!(answer, Some(PowerFault::Port(_))), "{answer:?}");
+    assert_eq!(
+        record.last().map(|wait| wait.site),
+        Some(WaitSite::TxCalibrationEnvironment)
+    );
+}
+
 /// The gain memory's publication between the force-TX/RX pair its nesting
 /// asks for: at the outermost the hold before and the release after; one
 /// level in, the publication and a hold after it (the vendor's count,
