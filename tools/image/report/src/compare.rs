@@ -304,20 +304,31 @@ fn steps(report: &Report) -> Vec<(String, u64)> {
 
 /// `base` and `head` compared.
 pub fn compare(base: &Report, head: &Report) -> Comparison {
-    let mut steps_changed = Vec::new();
     let (base_steps, head_steps) = (steps(base), steps(head));
-    for (name, after) in &head_steps {
+    // A step's name may repeat (a cold build runs cargo twice): the n-th of
+    // a name in the head stands beside the n-th in the base.
+    let nth = |list: &[(String, u64)], name: &str, n: usize| {
+        list.iter()
+            .filter(|(known, _)| known == name)
+            .nth(n)
+            .map(|(_, ms)| *ms)
+    };
+    let seen_before = |list: &[(String, u64)], at: usize, name: &str| {
+        list.iter()
+            .take(at)
+            .filter(|(known, _)| known == name)
+            .count()
+    };
+    let mut steps_changed = Vec::new();
+    for (at, (name, after)) in head_steps.iter().enumerate() {
         steps_changed.push(Changed {
             name: name.clone(),
-            base: base_steps
-                .iter()
-                .find(|(known, _)| known == name)
-                .map(|(_, ms)| *ms),
+            base: nth(&base_steps, name, seen_before(&head_steps, at, name)),
             head: Some(*after),
         });
     }
-    for (name, before) in &base_steps {
-        if !head_steps.iter().any(|(known, _)| known == name) {
+    for (at, (name, before)) in base_steps.iter().enumerate() {
+        if nth(&head_steps, name, seen_before(&base_steps, at, name)).is_none() {
             steps_changed.push(Changed {
                 name: name.clone(),
                 base: Some(*before),
@@ -515,7 +526,7 @@ impl Comparison {
             for (key, count) in &came.gone {
                 out.push_str(&format!(
                     "<tr><td>{}</td><td class=\"n\">{count}</td></tr>",
-                    escape(key)
+                    named(key, 400)
                 ));
             }
             out.push_str(
@@ -524,7 +535,7 @@ impl Comparison {
             for (key, count) in &came.new {
                 out.push_str(&format!(
                     "<tr><td>{}</td><td class=\"n\">{count}</td></tr>",
-                    escape(key)
+                    named(key, 400)
                 ));
             }
             out.push_str("</tbody></table></div></div>");

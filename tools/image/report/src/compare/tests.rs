@@ -222,3 +222,29 @@ fn a_source_line_s_file_drops_only_a_line_number() {
     assert_eq!(signed(5, 3), "-2");
     assert_eq!(signed(3, 5), "+2");
 }
+
+#[test]
+fn a_repeated_step_stands_beside_its_own_occurrence() {
+    let mut base = record();
+    let mut head = record();
+    let step = |name: &str, ms: u64| crate::steps::Step {
+        name: name.into(),
+        took: std::time::Duration::from_millis(ms),
+    };
+    base.steps = vec![step("cargo", 140)];
+    head.steps = vec![step("cargo", 180), step("cargo", 24_830)];
+    let comparison = compare(&base, &head);
+    let pairs: Vec<(Option<u64>, Option<u64>)> = comparison
+        .steps
+        .iter()
+        .map(|step| (step.base, step.head))
+        .collect();
+    assert_eq!(pairs, [(Some(140), Some(180)), (None, Some(24_830))]);
+    let back = compare(&head, &base);
+    let pairs: Vec<(Option<u64>, Option<u64>)> = back
+        .steps
+        .iter()
+        .map(|step| (step.base, step.head))
+        .collect();
+    assert_eq!(pairs, [(Some(180), Some(140)), (Some(24_830), None)]);
+}
