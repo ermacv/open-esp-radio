@@ -972,7 +972,18 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         ));
     }
     let misplaced = classes::misplaced(&table);
-    let terminal_data = terminal_data(image, &code_placement, &facts)?;
+    let terminal_data = terminal_data(
+        &ImageCode {
+            elf: &oer_tools_analysis_elf::Executable::read(elf)?,
+            functions,
+            analysis,
+            names,
+            resolutions,
+            memory: &contract.memory,
+        },
+        &code_placement,
+        &mut |function| value_accesses(&facts, function),
+    )?;
     Ok(InterruptStacks {
         resources: image.resources.clone(),
         allocations: allocation::read(
@@ -1178,20 +1189,28 @@ impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
     }
 }
 
+/// What [`terminal_data`] reads of an image: its linked file and
+/// functions, its analysis and names, and the memory map.
+pub(crate) struct ImageCode<'a> {
+    pub(crate) elf: &'a oer_tools_analysis_elf::Executable<'a>,
+    pub(crate) functions: &'a [oer_tools_image_stack::Function],
+    pub(crate) analysis: &'a Analysis,
+    pub(crate) names: &'a crate::stack::Names,
+    pub(crate) resolutions: &'a oer_tools_image_stack::Resolutions,
+    pub(crate) memory: &'a oer_chips_family_facts::Memory,
+}
+
 /// The references into cached data of the code that must not depend on the
 /// cache: each hardware level's strict code, the exception entry's strict
 /// code, the panic entry's reach and the panic hook's (the fatal path lies
 /// in these), each as its function, its instruction site and the address
-/// it reaches. Code targets are not data and are left out.
-fn terminal_data(
-    image: &Image,
+/// it reaches, the exact accesses by `accesses`. Code targets are not data
+/// and are left out.
+pub(crate) fn terminal_data(
+    image: &ImageCode<'_>,
     code_placement: &CodePlacement,
-    facts: &ImageFacts<'_>,
+    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(u32, u64)>>,
 ) -> Result<Vec<(u32, u32, u64)>> {
-    let contract = image
-        .contract
-        .as_ref()
-        .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
     let mut reached = BTreeSet::new();
     for context in &code_placement.contexts {
         if matches!(context.class, None | Some(Class::Hardware)) {
@@ -1199,28 +1218,24 @@ fn terminal_data(
         }
     }
     reached.extend(panic_reached(
-        &image.analysis,
-        &image.names,
-        &image.resolutions,
+        image.analysis,
+        image.names,
+        image.resolutions,
     )?);
-    if let Some(hook) = panic_hook(&image.names) {
-        reached.extend(image.analysis.bound_with(hook, &image.resolutions)?.reached);
+    if let Some(hook) = panic_hook(image.names) {
+        reached.extend(image.analysis.bound_with(hook, image.resolutions)?.reached);
     }
-    let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
-    let code: Vec<_> = elf
+    let code: Vec<_> = image
+        .elf
         .sections()
         .filter(|section| section.executable)
         .collect();
-    Ok(cached_hook_references(
-        &elf,
-        &image.functions,
-        &reached,
-        &contract.memory,
-        &mut |function| value_accesses(facts, function),
-    )?
-    .into_iter()
-    .filter(|(_, _, target)| !code.iter().any(|section| section.contains(*target)))
-    .collect())
+    Ok(
+        cached_hook_references(image.elf, image.functions, &reached, image.memory, accesses)?
+            .into_iter()
+            .filter(|(_, _, target)| !code.iter().any(|section| section.contains(*target)))
+            .collect(),
+    )
 }
 
 /// The image's panic hook, found by any of its names: an alias that sorts
