@@ -2737,7 +2737,6 @@ dependencies = [
  "oer-tools-image-build",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
- "oer-tools-image-report",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
