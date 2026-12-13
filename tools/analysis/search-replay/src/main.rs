@@ -24,6 +24,10 @@
 //! receive search loses its attempts, what a reading of k estimates made
 //! first would have said, what an early end saves, and the transmit and
 //! receive parts apart (oer-notes `tasks/673`).
+//! `search-replay surroundings-by-time <journals.json> <turns.json>
+//! <clocks.json> <passes.json>`: a bursty sender's record read by time:
+//! the common scale, each attempt on a burst or in silence, a short reading
+//! at a telling gain, and what an attempt and a pass cost (`tasks/673`).
 //! Each prints its table on standard output; a
 //! refusal is printed there too, and the exit code is 2.
 
@@ -37,7 +41,7 @@ use oer_tools_analysis_search_replay::{board, record};
 /// Runs per row.
 const RUNS: u32 = 400;
 
-const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json> | search-replay registration <record.json> | search-replay rx <label>=<record.json>... | search-replay unconverged <label>=<record.json>... | search-replay surroundings <label>=<record.json>...";
+const USAGE: &str = "usage: search-replay synthetic | search-replay board <record.json> [<conversion ns>] | search-replay codes <record.json> | search-replay dense <record.json> <leak-record.json> | search-replay spacing <record.json> | search-replay registration <record.json> | search-replay rx <label>=<record.json>... | search-replay unconverged <label>=<record.json>... | search-replay surroundings <label>=<record.json>... | search-replay surroundings-by-time <journals.json> <turns.json> <clocks.json> <passes.json>";
 
 fn main() -> std::process::ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -51,6 +55,9 @@ fn main() -> std::process::ExitCode {
         ["rx", ref records @ ..] if !records.is_empty() => rx(records),
         ["unconverged", ref records @ ..] if !records.is_empty() => unconverged(records),
         ["surroundings", ref records @ ..] if !records.is_empty() => surroundings(records),
+        ["surroundings-by-time", journals, turns, clocks, passes] => {
+            by_time(journals, turns, clocks, passes)
+        }
         ["board", path, nanos] => match nanos.parse() {
             Ok(nanos) => recorded(path, Some(nanos)),
             Err(error) => Err(format!("{nanos}: {error}")),
@@ -203,6 +210,21 @@ fn surroundings(records: &[&str]) -> Result<String, String> {
         })
         .collect();
     Ok(rx::surroundings::report(&records))
+}
+
+/// The bursty record's four files read, and read by time.
+fn by_time(journals: &str, turns: &str, clocks: &str, passes: &str) -> Result<String, String> {
+    use oer_tools_analysis_search_replay::rx::timed;
+    let read = |path: &str| std::fs::read(path).map_err(|error| format!("{path}: {error}"));
+    fn refused(path: &str) -> impl Fn(timed::Refusal) -> String + '_ {
+        move |refusal| format!("{path}: {refusal:?}")
+    }
+    let clock = timed::clocks(&read(clocks)?).map_err(refused(clocks))?;
+    let (receiver, sender) = clock.near();
+    let attempts = timed::attempts(&read(journals)?, receiver).map_err(refused(journals))?;
+    let bursts = timed::bursts(&read(turns)?, sender).map_err(refused(turns))?;
+    let cycles = timed::pass_cycles(&read(passes)?).map_err(refused(passes))?;
+    Ok(timed::report(&clock, &bursts, &attempts, &cycles))
 }
 
 /// The thin line to the file system: the record's bytes.
