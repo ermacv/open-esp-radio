@@ -72,7 +72,8 @@ pub(crate) fn cold(
     console: UsbReceived,
     debugger: Attached,
 ) -> Readings {
-    let mut readings = cause_and_power(reset_cause, observed, platform);
+    let mut readings = Readings::new();
+    cause_and_power(&mut readings, reset_cause, observed, platform);
     // Before the first registration: the AGC's disable gate as the boot
     // left it, beside the reset's cause.
     push(&mut readings, Item::AgcDisableGate, 0, agc_disable);
@@ -145,25 +146,24 @@ pub(crate) fn debugger_attached() -> Attached {
 /// The reset cause and the power, clock and reset words: the head of the
 /// cold snapshot and of the snapshot after the bring-up.
 fn cause_and_power(
+    readings: &mut Readings,
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
     platform: ChipClockWords,
-) -> Readings {
-    let mut readings = Readings::new();
-    push(&mut readings, Item::ResetCause, 0, Value::Word(reset_cause));
-    power(&mut readings, observed, platform);
-    readings
+) {
+    push(readings, Item::ResetCause, 0, Value::Word(reset_cause));
+    power(readings, observed, platform);
 }
 
-/// The power, clock and reset words alone, as [`cold`] reads them: a
-/// power turn's and a wake's.
-pub(crate) fn power_words(
+/// The power, clock and reset words written into `readings`, emptied
+/// first: a power turn's and a wake's, in the place they are kept.
+pub(crate) fn power_words_into(
+    readings: &mut PowerReadings,
     observed: (RadioPowerWords, ModemBus<'_>),
     platform: ChipClockWords,
-) -> PowerReadings {
-    let mut readings = PowerReadings::new();
-    power(&mut readings, observed, platform);
-    readings
+) {
+    readings.clear();
+    power(readings, observed, platform);
 }
 
 /// The radio's power, clock and reset words ([`crate::radio::Radio::observe_power`]) and
@@ -244,15 +244,18 @@ fn power<const N: usize>(
 /// The snapshot after the bring-up: the cold snapshot's power words again, the
 /// temperature code, the RF PLL's frequency block and the PHY's calibration
 /// results the registered state holds now, the first two read over the
-/// PHY's registers lent from `radio`.
-pub(crate) fn up(reset_cause: u32, open: &mut RfOpen<'_, '_>) -> Readings {
+/// PHY's registers lent from `radio`. Written into `readings`, the place
+/// it lies in for the registration's life, emptied first: a level task's
+/// future does not carry a snapshot built and moved (tasks/676).
+pub(crate) fn up(readings: &mut Readings, reset_cause: u32, open: &mut RfOpen<'_, '_>) {
+    readings.clear();
     let calibration = Some(open.calibration_snapshot());
-    let mut readings = {
+    {
         let radio = open.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
-        cause_and_power(reset_cause, observed, platform)
-    };
+        cause_and_power(readings, reset_cause, observed, platform);
+    }
     let (temperature, frequency) = {
         let mut hardware = open.hardware();
         (
@@ -261,7 +264,7 @@ pub(crate) fn up(reset_cause: u32, open: &mut RfOpen<'_, '_>) -> Readings {
         )
     };
     push(
-        &mut readings,
+        readings,
         Item::TemperatureCode,
         0,
         Value::Word(u32::from(temperature)),
@@ -269,25 +272,20 @@ pub(crate) fn up(reset_cause: u32, open: &mut RfOpen<'_, '_>) -> Readings {
     match frequency {
         Some(observed) => {
             push(
-                &mut readings,
+                readings,
                 Item::RfpllControl,
                 0,
                 Value::Word(observed.control_image),
             );
             push(
-                &mut readings,
+                readings,
                 Item::RfpllParameter,
                 0,
                 Value::Word(observed.parameter_image),
             );
+            push(readings, Item::RfpllResult, 0, Value::Word(observed.result));
             push(
-                &mut readings,
-                Item::RfpllResult,
-                0,
-                Value::Word(observed.result),
-            );
-            push(
-                &mut readings,
+                readings,
                 Item::RfpllReady,
                 0,
                 Value::Word(u32::from(observed.ready)),
@@ -300,14 +298,13 @@ pub(crate) fn up(reset_cause: u32, open: &mut RfOpen<'_, '_>) -> Readings {
                 Item::RfpllResult,
                 Item::RfpllReady,
             ] {
-                push(&mut readings, item, 0, Value::Unreadable);
+                push(readings, item, 0, Value::Unreadable);
             }
         }
     }
     if let Some(snapshot) = calibration {
-        calibration_readings(&mut readings, &snapshot);
+        calibration_readings(readings, &snapshot);
     }
-    readings
 }
 
 fn push<const N: usize>(

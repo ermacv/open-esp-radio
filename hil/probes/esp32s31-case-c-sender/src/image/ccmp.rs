@@ -33,7 +33,8 @@ pub(super) async fn series(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
-) -> Result<heapless::Vec<service::CaseEnds, { service::CASES }>, RoundStop> {
+    cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
+) -> Result<(), RoundStop> {
     let AmsduParts {
         frames,
         ordinary,
@@ -129,7 +130,10 @@ pub(super) async fn series(
         });
     }
     let mut first = [0_u32; service::BEFORE];
-    Ok(CASES
+    cases.clear();
+    // At most one end per case: `cases` holds every case, so no push is
+    // refused.
+    for each in CASES
         .iter()
         .zip(ends)
         .filter(|(case, _)| case.qos())
@@ -146,5 +150,8 @@ pub(super) async fn series(
             },
             other: row[2],
         })
-        .collect())
+    {
+        let _full = cases.push(each);
+    }
+    Ok(())
 }

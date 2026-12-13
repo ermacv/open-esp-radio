@@ -39,18 +39,21 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 
 /// The rounds, each frame awaited; per case, by the frame before it:
 /// acknowledged (status 0), ACK timeouts (status 5), other ends.
+/// The cases' ends are written into `cases`, the caller's place for them,
+/// emptied first (tasks/676).
 pub(super) async fn series(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
-) -> Result<heapless::Vec<service::CaseEnds, { service::CASES }>, RoundStop> {
+    cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
+) -> Result<(), RoundStop> {
     #[cfg(feature = "ccmp")]
     {
-        super::ccmp::series(parts, access, timer).await
+        super::ccmp::series(parts, access, timer, cases).await
     }
     #[cfg(not(feature = "ccmp"))]
     {
-        rounds(parts, access, timer).await
+        rounds(parts, access, timer, cases).await
     }
 }
 
@@ -60,7 +63,8 @@ async fn rounds(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
-) -> Result<heapless::Vec<service::CaseEnds, { service::CASES }>, RoundStop> {
+    cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
+) -> Result<(), RoundStop> {
     let AmsduParts {
         frames,
         ordinary,
@@ -109,7 +113,10 @@ async fn rounds(
             }
         }
     }
-    Ok(CASES
+    cases.clear();
+    // At most one end per case: `cases` holds every case, so no push is
+    // refused.
+    for each in CASES
         .iter()
         .zip(&ends)
         .map(|(case, row)| service::CaseEnds {
@@ -118,5 +125,8 @@ async fn rounds(
             timeouts: row.map(|ends| ends[1]),
             other: row.iter().map(|ends| ends[2]).fold(0, u32::saturating_add),
         })
-        .collect())
+    {
+        let _full = cases.push(each);
+    }
+    Ok(())
 }
