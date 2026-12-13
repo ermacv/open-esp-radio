@@ -1,229 +1,203 @@
-use std::{cell::RefCell, collections::VecDeque, vec::Vec};
+use std::vec::Vec;
 
-use crate::radio::phy::i2c::Placed;
+use oer_chips_esp32s31_pac::analog_i2c::Address;
+use oer_chips_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
+use oer_portable_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_time::Duration;
+use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::{Entry, JournalLog};
 
 use super::{
-    BluetoothTxPowerControlAction, BluetoothTxPowerControlCompletion, BluetoothTxPowerControlError,
-    BluetoothTxPowerControlI2cAccess, BluetoothTxPowerControlObservation,
-    BluetoothTxPowerControlOperation, BluetoothTxPowerControlPrepareError,
-    BluetoothTxPowerControlRegister, BluetoothTxPowerControlRestoreError,
-    BluetoothTxPowerControlTransaction, UNCAPTURED_HIGH,
+    BluetoothTxPowerControlCompletion, BluetoothTxPowerControlFailure,
+    BluetoothTxPowerControlOperation, BluetoothTxPowerControlRegister,
+    run_bluetooth_tx_power_control,
 };
+use crate::peripherals::analog_bus::{
+    self,
+    model::{AnalogAsWritten, AnalogMaster, HostScript, OnTheBus, bus_view},
+};
+use crate::radio::phy::on_journal::{Hardware, on_journal, quiet};
+use crate::radio::phy::registers::journal::HostIdle;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Operation {
-    Read(BluetoothTxPowerControlRegister),
-    Write(BluetoothTxPowerControlRegister, u8),
-}
+type Outcome = Result<BluetoothTxPowerControlCompletion, BluetoothTxPowerControlFailure<Unsettled>>;
 
-struct FakeI2c {
-    restore: Option<(u8, Placed)>,
-    reads: RefCell<VecDeque<u8>>,
-    operations: Vec<Operation>,
-    busy_starts: u8,
-    temperature_unavailable: bool,
-}
-
-impl FakeI2c {
-    fn new(reads: impl IntoIterator<Item = u8>) -> Self {
-        Self {
-            restore: None,
-            reads: RefCell::new(reads.into_iter().collect()),
-            operations: Vec::new(),
-            busy_starts: 0,
-            temperature_unavailable: false,
-        }
-    }
-
-    fn accept_start(&mut self) -> Result<(), ()> {
-        if self.busy_starts == 0 {
-            Ok(())
-        } else {
-            self.busy_starts -= 1;
-            Err(())
-        }
-    }
-}
-
-impl BluetoothTxPowerControlI2cAccess for FakeI2c {
-    fn reserve_restore(&mut self) -> Result<(), BluetoothTxPowerControlPrepareError> {
-        if self.temperature_unavailable {
-            Err(BluetoothTxPowerControlPrepareError::TemperatureUnavailable)
-        } else if self.restore.is_some() {
-            Err(BluetoothTxPowerControlPrepareError::RestorePending)
-        } else {
-            self.restore = Some((0, UNCAPTURED_HIGH));
-            Ok(())
-        }
-    }
-
-    fn capture_low(&mut self, value: u8) -> Result<(), BluetoothTxPowerControlRestoreError> {
-        let Some((_, high)) = self.restore else {
-            return Err(BluetoothTxPowerControlRestoreError::RestoreNotPending);
-        };
-        self.restore = Some((value, high));
-        Ok(())
-    }
-
-    fn capture_high(&mut self, value: Placed) -> Result<(), BluetoothTxPowerControlRestoreError> {
-        let Some((low, _)) = self.restore else {
-            return Err(BluetoothTxPowerControlRestoreError::RestoreNotPending);
-        };
-        self.restore = Some((low, value));
-        Ok(())
-    }
-
-    fn restore_values(&self) -> Result<(u8, Placed), BluetoothTxPowerControlRestoreError> {
-        self.restore
-            .ok_or(BluetoothTxPowerControlRestoreError::RestoreNotPending)
-    }
-
-    fn finish_restore(&mut self) -> Result<(), BluetoothTxPowerControlRestoreError> {
-        self.restore_values()?;
-        self.restore = None;
-        Ok(())
-    }
-
-    fn start_read(&mut self, register: BluetoothTxPowerControlRegister) -> Result<(), ()> {
-        self.accept_start()?;
-        self.operations.push(Operation::Read(register));
-        Ok(())
-    }
-
-    fn start_write(
-        &mut self,
-        register: BluetoothTxPowerControlRegister,
-        value: u8,
-    ) -> Result<(), ()> {
-        self.accept_start()?;
-        self.operations.push(Operation::Write(register, value));
-        Ok(())
-    }
-
-    fn observe_read(&self) -> Result<u8, ()> {
-        self.reads.borrow_mut().pop_front().ok_or(())
-    }
-
-    fn observe_write(&self) -> Result<(), ()> {
-        Ok(())
-    }
-}
-
-fn drive(
-    transaction: &mut BluetoothTxPowerControlTransaction,
-    access: &mut FakeI2c,
-) -> BluetoothTxPowerControlCompletion {
-    for _ in 0..32 {
-        match transaction.action() {
-            BluetoothTxPowerControlAction::StartCommand => {
-                transaction.start_with(access).unwrap();
+/// Each command on the bus: its direction, its byte's address and the byte
+/// written or read.
+fn bus_commands<A: oer_tools_test_journal::Answers>(
+    log: &JournalLog<A>,
+) -> Vec<(ReadWrite, Address, u8)> {
+    bus_view(&log.entries())
+        .into_iter()
+        .filter_map(|(_, entry)| match entry {
+            Entry::Mark(OnTheBus::Command(command)) => {
+                Some((command.direction, command.address, command.byte))
             }
-            BluetoothTxPowerControlAction::AwaitCompletionEdge => {
-                assert_eq!(
-                    transaction.observe_with(access).unwrap(),
-                    BluetoothTxPowerControlObservation::EdgeConsumed
-                );
-            }
-            BluetoothTxPowerControlAction::Complete(completion) => return completion,
-        }
-    }
-    panic!("Bluetooth TX-power control transaction exceeded its finite plan")
+            _ => None,
+        })
+        .collect()
 }
+
+/// `operations` in order on a PHY over `log`, its TSENS acquired when
+/// `tsens`, the bytes `seeded` written first; each operation's outcome.
+fn run<A: oer_tools_test_journal::Answers>(
+    log: &mut JournalLog<A>,
+    tsens: bool,
+    seeded: &[(BluetoothTxPowerControlRegister, u8)],
+    operations: &[BluetoothTxPowerControlOperation],
+) -> Vec<Outcome> {
+    on_journal(log, 0, |hardware: &mut Hardware<'_, '_, A>| {
+        if tsens {
+            crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
+        }
+        let counter = VirtualCounter::new(0, 1);
+        const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
+            Some(limit) => limit,
+            None => panic!("the settle limit is within the settle bound"),
+        };
+        let wait = Settle::new(LIMIT, &counter);
+        for &(register, value) in seeded {
+            analog_bus::write_byte(
+                crate::radio::phy::registers::analog_master(hardware),
+                register.request(),
+                value,
+                wait,
+            )
+            .expect("the seed's bus is idle");
+        }
+        operations
+            .iter()
+            .map(|&operation| run_bluetooth_tx_power_control(hardware, operation, wait))
+            .collect()
+    })
+}
+
+use BluetoothTxPowerControlOperation::{ConfigureCalibration, PrepareRestore, Restore};
+use BluetoothTxPowerControlRegister::{High0, High1, Low0, Low1};
+
+/// The bytes the bus holds before the operations: the low byte 0xa5, the
+/// high bytes 0xd5 and 0x80.
+const SEEDED: [(BluetoothTxPowerControlRegister, u8); 3] =
+    [(Low0, 0xa5), (High0, 0xd5), (High1, 0x80)];
 
 #[test]
-fn prepare_configure_and_restore_preserve_analog_order_and_snapshot() {
-    let mut access = FakeI2c::new([0xa5, 0xd5]);
-    let mut prepare =
-        BluetoothTxPowerControlTransaction::new(BluetoothTxPowerControlOperation::PrepareRestore);
-    assert_eq!(
-        drive(&mut prepare, &mut access),
-        BluetoothTxPowerControlCompletion::RestorePrepared
+fn prepare_configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order() {
+    // SOURCE: pinned `libphy.a`, `phy_bt_tx_gain_init`'s save and restore
+    // of the four BBTOP bytes: the low bytes whole, each high byte read and
+    // its six-bit field replaced.
+    let mut log = JournalLog::new(quiet());
+    let outcomes = run(
+        &mut log,
+        true,
+        &SEEDED,
+        &[PrepareRestore, ConfigureCalibration, Restore],
     );
     assert_eq!(
-        access.restore.map(|(low, high)| (low, high.value())),
-        Some((0xa5, 0x15))
-    );
-
-    access.operations.clear();
-    *access.reads.borrow_mut() = [0xc0, 0x80].into_iter().collect();
-    let mut configure = BluetoothTxPowerControlTransaction::new(
-        BluetoothTxPowerControlOperation::ConfigureCalibration,
-    );
-    assert_eq!(
-        drive(&mut configure, &mut access),
-        BluetoothTxPowerControlCompletion::CalibrationConfigured
-    );
-    assert_eq!(
-        access.operations,
+        outcomes,
         [
-            Operation::Write(BluetoothTxPowerControlRegister::Low0, 2),
-            Operation::Write(BluetoothTxPowerControlRegister::Low1, 2),
-            Operation::Read(BluetoothTxPowerControlRegister::High0),
-            Operation::Write(BluetoothTxPowerControlRegister::High0, 0xc2),
-            Operation::Read(BluetoothTxPowerControlRegister::High1),
-            Operation::Write(BluetoothTxPowerControlRegister::High1, 0x82),
+            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
+            Ok(BluetoothTxPowerControlCompletion::CalibrationConfigured),
+            Ok(BluetoothTxPowerControlCompletion::Restored),
         ]
     );
-
-    access.operations.clear();
-    *access.reads.borrow_mut() = [0xc0, 0x80].into_iter().collect();
-    let mut restore =
-        BluetoothTxPowerControlTransaction::new(BluetoothTxPowerControlOperation::Restore);
+    let read = |register: BluetoothTxPowerControlRegister, byte| {
+        (ReadWrite::Read, register.address(), byte)
+    };
+    let write = |register: BluetoothTxPowerControlRegister, byte| {
+        (ReadWrite::Write, register.address(), byte)
+    };
     assert_eq!(
-        drive(&mut restore, &mut access),
-        BluetoothTxPowerControlCompletion::Restored
-    );
-    assert_eq!(
-        access.operations,
+        bus_commands(&log)[SEEDED.len()..],
         [
-            Operation::Write(BluetoothTxPowerControlRegister::Low0, 0xa5),
-            Operation::Write(BluetoothTxPowerControlRegister::Low1, 0xa5),
-            Operation::Read(BluetoothTxPowerControlRegister::High0),
-            Operation::Write(BluetoothTxPowerControlRegister::High0, 0xd5),
-            Operation::Read(BluetoothTxPowerControlRegister::High1),
-            Operation::Write(BluetoothTxPowerControlRegister::High1, 0x95),
+            // The preparation: the first low byte, then the first high.
+            read(Low0, 0xa5),
+            read(High0, 0xd5),
+            // The calibration's: 2 into both low bytes and both fields.
+            write(Low0, 2),
+            write(Low1, 2),
+            read(High0, 0xd5),
+            write(High0, 0xc2),
+            read(High1, 0x80),
+            write(High1, 0x82),
+            // The restore: the captured low byte and field.
+            write(Low0, 0xa5),
+            write(Low1, 0xa5),
+            read(High0, 0xc2),
+            write(High0, 0xd5),
+            read(High1, 0x82),
+            write(High1, 0x95),
         ]
     );
-    assert_eq!(access.restore, None);
 }
 
 #[test]
-fn prepare_rejects_an_owned_restore_before_starting_i2c() {
-    let mut access = FakeI2c::new([]);
-    access.restore = Some((0, UNCAPTURED_HIGH));
-    let mut transaction =
-        BluetoothTxPowerControlTransaction::new(BluetoothTxPowerControlOperation::PrepareRestore);
+fn a_refused_operation_publishes_no_command() {
+    // Without TSENS the preparation is refused by that name.
+    let mut log = JournalLog::new(quiet());
     assert_eq!(
-        transaction.start_with(&mut access),
-        Err(BluetoothTxPowerControlError::RestorePending)
+        run(&mut log, false, &[], &[PrepareRestore]),
+        [Err(BluetoothTxPowerControlFailure::TemperatureUnavailable)]
     );
-    assert!(access.operations.is_empty());
+    assert!(bus_commands(&log).is_empty());
+    // A configuration or a restore without a capture is refused.
+    for operation in [ConfigureCalibration, Restore] {
+        let mut log = JournalLog::new(quiet());
+        assert_eq!(
+            run(&mut log, true, &[], &[operation]),
+            [Err(BluetoothTxPowerControlFailure::RestoreNotPending)],
+            "{operation:?}"
+        );
+        assert!(bus_commands(&log).is_empty(), "{operation:?}");
+    }
+    // A second preparation finds the slot held.
+    let mut log = JournalLog::new(quiet());
+    assert_eq!(
+        run(&mut log, true, &[], &[PrepareRestore, PrepareRestore]),
+        [
+            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
+            Err(BluetoothTxPowerControlFailure::RestorePending)
+        ]
+    );
+    assert_eq!(
+        bus_commands(&log).len(),
+        2,
+        "the first preparation's two reads"
+    );
+    // A finished restore releases the slot: a preparation after it is taken.
+    let mut log = JournalLog::new(quiet());
+    assert_eq!(
+        run(
+            &mut log,
+            true,
+            &[],
+            &[PrepareRestore, Restore, PrepareRestore, Restore]
+        ),
+        [
+            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
+            Ok(BluetoothTxPowerControlCompletion::Restored),
+            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
+            Ok(BluetoothTxPowerControlCompletion::Restored),
+        ]
+    );
 }
 
 #[test]
-fn prepare_retries_a_busy_first_command_without_reserving_restore_twice() {
-    let mut access = FakeI2c::new([0xa5, 0xd5]);
-    access.busy_starts = 1;
-    let mut transaction =
-        BluetoothTxPowerControlTransaction::new(BluetoothTxPowerControlOperation::PrepareRestore);
-
+fn a_bus_wait_that_runs_out_names_its_byte() {
+    let mut log = JournalLog::new(crate::radio::phy::devices::PhyDevices::with_analog(
+        crate::radio::phy::pbus::model::PbusScript::Idle(HostIdle::AtFirstRead),
+        crate::radio::phy::devices::WifiBaseband::Enabled,
+        AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
+        oer_tools_test_journal::AsWritten,
+    ));
+    let outcome = run(&mut log, true, &[], &[PrepareRestore]);
     assert_eq!(
-        transaction.start_with(&mut access),
-        Err(BluetoothTxPowerControlError::BusyAtStart)
-    );
-    assert_eq!(
-        transaction.action(),
-        BluetoothTxPowerControlAction::StartCommand
-    );
-    assert!(access.operations.is_empty());
-
-    assert_eq!(
-        drive(&mut transaction, &mut access),
-        BluetoothTxPowerControlCompletion::RestorePrepared
-    );
-    assert_eq!(
-        access.restore.map(|(low, high)| (low, high.value())),
-        Some((0xa5, 0x15))
+        outcome
+            .into_iter()
+            .map(|outcome| outcome.map_err(|failure| match failure {
+                BluetoothTxPowerControlFailure::Bus(fault) => Some(fault.address),
+                _ => None,
+            }))
+            .collect::<Vec<_>>(),
+        [Err(Some(Low0.address()))]
     );
 }
 
@@ -489,85 +463,6 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
             Write(saradc::adc_sar2_initial_code_low_addr::ADDRESS, 0x78),
         ],
     );
-}
-
-#[test]
-fn the_preparation_reads_the_low_byte_then_the_high_byte() {
-    let mut access = FakeI2c::new([0xa5, 0xd5]);
-    let mut prepare =
-        BluetoothTxPowerControlTransaction::new(BluetoothTxPowerControlOperation::PrepareRestore);
-    drive(&mut prepare, &mut access);
-    assert_eq!(
-        access.operations,
-        [
-            Operation::Read(BluetoothTxPowerControlRegister::Low0),
-            Operation::Read(BluetoothTxPowerControlRegister::High0),
-        ]
-    );
-}
-
-#[test]
-fn the_preparation_without_tsens_is_refused_by_that_name_before_any_command() {
-    let mut access = FakeI2c::new([]);
-    access.temperature_unavailable = true;
-    let mut prepare =
-        BluetoothTxPowerControlTransaction::new(BluetoothTxPowerControlOperation::PrepareRestore);
-    assert_eq!(
-        prepare.start_with(&mut access),
-        Err(BluetoothTxPowerControlError::TemperatureUnavailable)
-    );
-    assert!(access.operations.is_empty());
-}
-
-/// Each call out of its phase is refused by its name; an edge not yet
-/// there is pending and keeps the phase.
-#[test]
-fn a_call_out_of_its_phase_is_refused_by_name_and_a_missing_edge_is_pending() {
-    for operation in [
-        BluetoothTxPowerControlOperation::PrepareRestore,
-        BluetoothTxPowerControlOperation::ConfigureCalibration,
-    ] {
-        let mut access = FakeI2c::new([]);
-        access.restore = Some((0, UNCAPTURED_HIGH));
-        if operation == BluetoothTxPowerControlOperation::PrepareRestore {
-            access.restore = None;
-        }
-        let mut transaction = BluetoothTxPowerControlTransaction::new(operation);
-        assert_eq!(
-            transaction.observe_with(&mut access),
-            Err(BluetoothTxPowerControlError::WrongAction),
-            "{operation:?}: an observation before the start"
-        );
-        transaction.start_with(&mut access).unwrap();
-        assert_eq!(
-            transaction.start_with(&mut access),
-            Err(BluetoothTxPowerControlError::WrongAction),
-            "{operation:?}: a second start before the edge"
-        );
-        if operation == BluetoothTxPowerControlOperation::PrepareRestore {
-            assert_eq!(
-                transaction.observe_with(&mut access),
-                Ok(BluetoothTxPowerControlObservation::StillPending),
-                "{operation:?}: no data yet"
-            );
-            assert_eq!(
-                transaction.action(),
-                BluetoothTxPowerControlAction::AwaitCompletionEdge
-            );
-        }
-        *access.reads.borrow_mut() = [0xa5, 0xd5, 0xc0, 0x80].into_iter().collect();
-        drive(&mut transaction, &mut access);
-        assert_eq!(
-            transaction.start_with(&mut access),
-            Err(BluetoothTxPowerControlError::AlreadyComplete),
-            "{operation:?}: a start after the end"
-        );
-        assert_eq!(
-            transaction.observe_with(&mut access),
-            Err(BluetoothTxPowerControlError::AlreadyComplete),
-            "{operation:?}: an observation after the end"
-        );
-    }
 }
 
 #[test]

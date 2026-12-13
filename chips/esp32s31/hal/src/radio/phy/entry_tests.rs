@@ -146,26 +146,3 @@ fn each_registration_retires_the_one_before() {
         assert_ne!(first, second);
     });
 }
-
-#[test]
-fn the_bluetooth_restore_entries_refuse_without_tsens_and_out_of_phase() {
-    use super::i2c::{
-        BluetoothTxPowerControlError, BluetoothTxPowerControlOperation,
-        BluetoothTxPowerControlTransaction, observe_bluetooth_tx_power_control,
-        start_bluetooth_tx_power_control,
-    };
-    let mut log = oer_tools_test_journal::JournalLog::new(quiet());
-    on_journal(&mut log, 0, |hardware| {
-        let mut prepare = BluetoothTxPowerControlTransaction::new(
-            BluetoothTxPowerControlOperation::PrepareRestore,
-        );
-        assert_eq!(
-            observe_bluetooth_tx_power_control(&mut prepare, hardware),
-            Err(BluetoothTxPowerControlError::WrongAction)
-        );
-        assert_eq!(
-            start_bluetooth_tx_power_control(&mut prepare, hardware),
-            Err(BluetoothTxPowerControlError::TemperatureUnavailable)
-        );
-    });
-}

@@ -3,8 +3,8 @@
 //! control over the generated analog-I²C vocabulary.
 //!
 //! Values that depend on the explicit PHY parameter snapshot are derived
-//! here; the calibration binding ([`super::master`]) lends the master atoms
-//! to the family serial-byte driver.
+//! here; the analog bus's whole transactions
+//! ([`crate::peripherals::analog_bus`]) carry them.
 
 #![forbid(unsafe_code)]
 

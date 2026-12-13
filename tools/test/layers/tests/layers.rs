@@ -1127,7 +1127,6 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/hal", Role::Hal),
     ("chips/family/registers/analog-i2c", Role::Facts),
     ("chips/family/drivers/receive-list", Role::HardwareDriver),
-    ("chips/family/drivers/regi2c", Role::HardwareDriver),
     ("chips/family/boot", Role::HardwareDriver),
     ("chips/family/radio/coex", Role::HardwareDriver),
     ("chips/family/radio/modem-clock", Role::HardwareDriver),
@@ -3705,8 +3704,8 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
     };
     let members = [
         member(
-            "chips/family/drivers/regi2c",
-            "oer-chips-family-drivers-regi2c",
+            "chips/family/drivers/receive-list",
+            "oer-chips-family-drivers-receive-list",
             Built::Library,
             &[],
         ),
@@ -4281,7 +4280,11 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory", true),
             (Role::Hal, "chips/esp32s31/hal", false),
-            (Role::HardwareDriver, "chips/family/drivers/regi2c", false),
+            (
+                Role::HardwareDriver,
+                "chips/family/drivers/receive-list",
+                false,
+            ),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
         ],
     );
@@ -4290,7 +4293,11 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
         &[
             (Role::HardwareAccess, "portable/mmio", true),
             (Role::Facts, "chips/esp32s31/knowledge", true),
-            (Role::HardwareDriver, "chips/family/drivers/regi2c", false),
+            (
+                Role::HardwareDriver,
+                "chips/family/drivers/receive-list",
+                false,
+            ),
             (Role::Hal, "chips/esp32s31/hal", false),
         ],
     );
@@ -4330,7 +4337,11 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
 fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
     let below = [
         (Role::Hal, "chips/esp32s31/hal", true),
-        (Role::HardwareDriver, "chips/family/drivers/regi2c", true),
+        (
+            Role::HardwareDriver,
+            "chips/family/drivers/receive-list",
+            true,
+        ),
         (
             Role::PlatformContract,
             "chips/family/platform/interrupt-table",
@@ -5543,7 +5554,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
-    ("radio/phy/i2c.rs", 537, PHY_DRIVER),
+    ("radio/phy/i2c.rs", 275, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
     ("radio/phy/restore.rs", 252, PHY_DRIVER),
     ("radio/phy/temperature.rs", 156, PHY_DRIVER),
@@ -5920,7 +5931,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ),
     ("OwnedTransmit::notice_waiting", PHASE_C),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
-    ("PhyI2cParallelAccess::is_busy", SAMPLED_BIT),
     ("PllRegisters::calibration_done", SAMPLED_BIT),
     ("Produce::current", PHASE_C),
     ("Produce::register", PHASE_C),
@@ -5930,7 +5940,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),
-    ("SamplePort::is_busy", SAMPLED_BIT),
     ("SamplerTimer::acknowledge", SAMPLED_BIT),
     ("SamplerTimer::alarm_at", SAMPLED_BIT),
     ("SamplerTimer::arm_after", SAMPLED_BIT),
@@ -6818,7 +6827,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/esp32s31/hal", BY_UNOWNED_ROWS),
     ("chips/esp32s31/radio/phy", BY_PHY_PROGRAMS),
     ("chips/family/radio/phy", BY_PHY_PROGRAMS),
-    ("chips/family/drivers/regi2c", BY_PHY_PROGRAMS),
     ("protocols/radio/port", BY_PHY_OWNER),
     ("chips/family/radio/coex", BY_RECEIVE),
     ("protocols/radio/coex", BY_RECEIVE),
@@ -6914,7 +6922,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY
 const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
     ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
-    ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 1, BY_PHY_OWNER),
     (
         "chips/esp32s31/hal/src/radio/phy/temperature.rs",
         1,
@@ -6938,7 +6945,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/cold.rs",
-        2,
+        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -8357,7 +8364,7 @@ fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
     ));
     // A HAL or a driver is no exception: its parameters are not bits.
     assert!(!may_expect_a_bool_lint(
-        "chips/family/drivers/regi2c/src/lib.rs",
+        "chips/family/drivers/receive-list/src/lib.rs",
         &expect(&parameters)
     ));
     // A package neither deferred nor of bits expects neither.
@@ -9927,12 +9934,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "dead_code",
         3,
         "the hart's code alone guards / the hart's code alone paints / the hart's vectors alone take the shift",
-    ),
-    (
-        "chips/family/radio/phy/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PHY_PROGRAMS,
     ),
     (
         "chips/family/radio/phy/src/lib.rs",

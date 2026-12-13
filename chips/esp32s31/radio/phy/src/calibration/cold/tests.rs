@@ -1,55 +1,11 @@
 use super::{
-    PhyColdExternalBinding, PhyColdI2cAction, PhyColdI2cError, PhyColdI2cObservation,
-    PhyColdI2cOutcome, PhyColdI2cRequest, PhyColdI2cTransaction, PhyColdLoweringError,
-    PhyColdMmioBinding, PhyColdTimerBinding,
+    PhyColdExternalBinding, PhyColdLoweringError, PhyColdMmioBinding, PhyColdTimerBinding,
 };
 use crate::analog::crystal_duty::XtalDutyCalibrationParameters;
 use crate::analog::i2c::{
     FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
-    PhyRfInitPrefixCompletion, PhyRfInitPrefixRead, analog_i2c,
+    PhyRfInitPrefixCompletion, PhyRfInitPrefixRead,
 };
-use crate::serial::PhyI2cError;
-
-#[test]
-fn an_unrouted_address_is_reported_without_turning_into_a_pending_edge() {
-    let address = analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS;
-    let mut read = PhyColdI2cTransaction::new(PhyColdI2cRequest::read_byte(address));
-    read.read_started().unwrap();
-    assert_eq!(
-        read.observe_read_result(Err(PhyI2cError::UnroutedAddress)),
-        Err(PhyColdI2cError::UnroutedAddress)
-    );
-}
-#[test]
-fn busy_observation_preserves_await_state_without_self_progress() {
-    let address = analog_i2c::rfpll::capacitor_low::ADDRESS;
-    let mut transaction = PhyColdI2cTransaction::new(PhyColdI2cRequest::read_byte(address));
-    assert_eq!(
-        transaction.action(),
-        PhyColdI2cAction::StartRead { address }
-    );
-    transaction.read_started().unwrap();
-    let awaiting = PhyColdI2cAction::AwaitReadCompletionEdge { address };
-    assert_eq!(transaction.action(), awaiting);
-
-    assert_eq!(
-        transaction.observe_read_result(Err(PhyI2cError::Busy)),
-        Ok(PhyColdI2cObservation::StillPending)
-    );
-    assert_eq!(transaction.action(), awaiting);
-
-    assert_eq!(
-        transaction.observe_read_result(Ok(0xa5)),
-        Ok(PhyColdI2cObservation::EdgeConsumed)
-    );
-    assert_eq!(
-        transaction.action(),
-        PhyColdI2cAction::Complete(PhyColdI2cOutcome::Read {
-            address,
-            value: 0xa5,
-        })
-    );
-}
 
 #[test]
 fn finite_mmio_binding_preserves_dynamic_frequency_identity() {

@@ -10,10 +10,6 @@
     )
 )]
 //! PHY analog and PBus operations over chip-owned register ports.
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the PHY's procedures as programs"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -33,8 +29,6 @@
 extern crate std;
 
 pub mod analog_i2c;
-pub mod i2c;
-pub mod serial;
 pub mod pbus {
     //! PBus mode and completion sequencing. SOURCE: ROM_REV0_PHY_PBUS.
 

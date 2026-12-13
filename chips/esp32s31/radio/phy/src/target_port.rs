@@ -19,7 +19,7 @@ pub(crate) mod pass;
 pub(crate) mod tracking;
 
 use crate::{
-    HARDWARE_EDGE_LIMIT, PhyRegisterRunError,
+    PhyRegisterRunError,
     analog::i2c::PhyRfInitPrefixCompletion,
     calibration::{
         bluetooth::{
@@ -36,10 +36,7 @@ use crate::{
     executor::{PhyRegisterPort, run_phy_register},
     record::{PhyRecord, WaitSite},
     state::PhyState,
-    target_executor::{
-        PhyTargetPortError, complete_bluetooth_i2c, complete_final_i2c, read_i2c_direct,
-        write_i2c_direct,
-    },
+    target_executor::{PhyTargetPortError, read_i2c_direct, write_i2c_direct},
     tracking::parameters::PhyParamTrackingOutcome,
 };
 
@@ -305,8 +302,30 @@ impl<
         record: &mut PhyRecord,
     ) -> Result<PhyBluetoothTxPowerCompletion, PhyTargetPortError> {
         match binding {
-            PhyBluetoothTxPowerExternalBinding::I2c(binding) => {
-                complete_bluetooth_i2c::<D>(self.timer, binding, registers).await
+            PhyBluetoothTxPowerExternalBinding::I2c(operation) => {
+                use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlFailure;
+                oer_chips_esp32s31_hal::radio::phy::i2c::run_bluetooth_tx_power_control(
+                    registers,
+                    operation,
+                    crate::executor::wait::poll::observed(
+                        self.timer,
+                        crate::executor::wait::Polled::BusCommand,
+                    ),
+                )
+                .map(PhyBluetoothTxPowerCompletion::I2cControl)
+                .map_err(|failure| match failure {
+                    // A bus wait that ran out is its edge's timeout, as it
+                    // was through the old transaction; no site of the record
+                    // names this operation.
+                    BluetoothTxPowerControlFailure::Bus(_) => {
+                        PhyTargetPortError::HardwareEdgeTimedOut
+                    }
+                    BluetoothTxPowerControlFailure::TemperatureUnavailable
+                    | BluetoothTxPowerControlFailure::RestorePending
+                    | BluetoothTxPowerControlFailure::RestoreNotPending => {
+                        PhyTargetPortError::HardwareInvariant
+                    }
+                })
             }
             PhyBluetoothTxPowerExternalBinding::Prepare(parameters) => {
                 Ok(PhyBluetoothTxPowerCompletion::Prepare(
@@ -701,9 +720,27 @@ impl<
                     WaitSite::RegistrationTemperature,
                 ),
             )),
-            PhyRegisterExternalBinding::FinalI2c(binding) => {
-                complete_final_i2c::<D>(self.timer, binding, self.registers).await
-            }
+            // The final read, one transaction of the analog bus: its value,
+            // or the deadline its wait ran out at, which the registration
+            // answers with its own failure.
+            PhyRegisterExternalBinding::FinalI2c(byte) => Ok(
+                match oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
+                    oer_chips_esp32s31_hal::radio::phy::registers::analog_master(self.registers),
+                    byte,
+                    crate::executor::wait::poll::observed(
+                        self.timer,
+                        crate::executor::wait::Polled::BusCommand,
+                    ),
+                ) {
+                    Ok(value) => PhyRegisterCompletion::FinalI2cRead {
+                        address: byte.address(),
+                        value,
+                    },
+                    Err(_) => PhyRegisterCompletion::FinalI2cDeadlineExceeded {
+                        address: byte.address(),
+                    },
+                },
+            ),
         }
     }
 }

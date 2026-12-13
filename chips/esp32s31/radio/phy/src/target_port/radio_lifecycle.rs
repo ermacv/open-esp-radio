@@ -1,8 +1,8 @@
 //! Target execution for whole-PHY close and retained-wake transactions.
 
 use super::{
-    HARDWARE_EDGE_LIMIT, Kind, PhyInitializationAccess, PhyShortDelay, PhyState,
-    PhyTargetPortError, RF_OPERATION_LIMIT, SharedPhyAccess, delay, write_i2c_direct,
+    Kind, PhyInitializationAccess, PhyShortDelay, PhyState, PhyTargetPortError, RF_OPERATION_LIMIT,
+    SharedPhyAccess, delay, write_i2c_direct,
 };
 use crate::lifecycle::{PhyRfCloseOperation, drive_rf_close};
 
@@ -106,8 +106,8 @@ pub(super) fn execute_rf_close_step<
         PhyRfCloseOperation::ClearBasebandControl => {
             oer_chips_esp32s31_hal::radio::phy::clock::clear_rf_baseband_control(registers);
         }
-        PhyRfCloseOperation::WriteI2c { address, value } => {
-            write_i2c_direct(clock, registers, address, value)?;
+        PhyRfCloseOperation::WriteI2c { byte, value } => {
+            write_i2c_direct(clock, registers, byte, value)?;
         }
         PhyRfCloseOperation::PowerOffRfCircuits => {
             oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_off_rf_circuits(registers);
@@ -313,21 +313,13 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
                 }
                 PhyRfWakeOperation::ConfigureI2cStageTwo => {
+                    // A wait that runs out is its edge's timeout.
                     crate::analog::i2c::configure_i2c_initialization_stage_two(
+                        timer,
                         registers,
                         init_parameters,
-                        u32::from(HARDWARE_EDGE_LIMIT),
-                        async || delay::<D, _>(timer, Kind::Completion, 1).await,
                     )
-                    .await
-                    .map_err(|error| {
-                        match error {
-                        oer_chips_family_radio_phy::i2c::PhyI2cInitializationStageTwoError::Wait(
-                            refused,
-                        ) => refused.into(),
-                        _ => PhyTargetPortError::HardwareEdgeTimedOut,
-                    }
-                    })?;
+                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
                 }
                 PhyRfWakeOperation::PublishRetainedFrequencyI2c => {
                     // A bus window that runs out ends the wake as its edge's
@@ -369,7 +361,9 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     write_i2c_direct(
                         timer,
                         registers,
-                        crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS,
+                        routed_byte!(
+                            crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS
+                        ),
                         tx_cap,
                     )?;
                     oer_chips_esp32s31_hal::radio::phy::frequency::configure_nrx_frequency(
@@ -381,7 +375,9 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     write_i2c_direct(
                         timer,
                         registers,
-                        crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS,
+                        routed_byte!(
+                            crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS
+                        ),
                         tx_cap,
                     )?;
                 }

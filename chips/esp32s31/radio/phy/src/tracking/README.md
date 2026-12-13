@@ -274,11 +274,9 @@ do not update the independent Wi-Fi additive gain adjustment.
 Compiled comparisons cover ordered control effects and calculated rows under
 modeled peripheral inputs. They do not qualify physical SAR accuracy.
 
-Each tone-SAR conversion bounds unsuccessful readiness observations using
-`HARDWARE_EDGE_LIMIT`. Exhaustion is `ReadyObservationLimit`, carrying the
-measurement, sample and observation count; it is distinct from an externally
-reported elapsed deadline and from the global executor operation limit. A
-failed conversion cannot publish a measured sample. The enclosing TX-DC root
+Each tone-SAR conversion waits for its ready bit within its own settle.
+Exhaustion is `PhyFault::SarReady`, its site in the record; it is distinct
+from the global executor operation limit. A failed conversion cannot publish a measured sample. The enclosing TX-DC root
 propagates this failure through its cleanup without publishing DC coefficients.
 
 Runtime TX DC/PWDET reports five separate timer groups: PBus, search settling,

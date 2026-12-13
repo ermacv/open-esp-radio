@@ -8,12 +8,11 @@ use crate::analog::{
     crystal_duty::XtalDutyCalibrationParameters,
     frequency::PhyChannelFrequencyInitRequest,
     i2c::{
-        Address, FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
+        FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
         PhyRfInitPrefixCompletion, PhyRfInitPrefixOutcome, PhyRfInitPrefixRead,
         PhyRfInitPrefixTransition, PhyRfInitPrefixTransitionError,
     },
 };
-use crate::serial::PhyI2cError;
 
 pub use crate::state::PhyState;
 
@@ -80,159 +79,6 @@ impl ColdResults {
         self.xtal_duty
     }
 }
-/// The one transaction registration's cold path asks of the bus: a byte
-/// read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdI2cRequest {
-    ReadByte { address: Address },
-}
-
-impl PhyColdI2cRequest {
-    pub const fn read_byte(address: Address) -> Self {
-        Self::ReadByte { address }
-    }
-
-    pub const fn address(self) -> Address {
-        match self {
-            Self::ReadByte { address } => address,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdI2cAction {
-    StartRead { address: Address },
-    AwaitReadCompletionEdge { address: Address },
-    Complete(PhyColdI2cOutcome),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdI2cOutcome {
-    Read { address: Address, value: u8 },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdI2cObservation {
-    /// The externally delivered edge arrived before the peripheral completed.
-    ///
-    /// The transaction remains unchanged and does not arrange another wake.
-    /// Only a new hardware edge or an outer deadline may call the observation
-    /// method again.
-    StillPending,
-    EdgeConsumed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdI2cError {
-    BusyAtStart,
-    UnroutedAddress,
-    WrongEdge,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyColdI2cPhase {
-    StartRead,
-    AwaitRead,
-    Complete(PhyColdI2cOutcome),
-}
-
-/// One nonblocking PHY-I2C byte read.
-///
-/// Start and completion are different states.  Observing `Busy` after an
-/// externally delivered edge leaves the state at `AwaitRead` and returns
-/// [`PhyColdI2cObservation::StillPending`]; it does not spin, retry, register a
-/// waker, or request an executor poll.  A separate owner must provide either a
-/// later hardware edge or a deadline.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyColdI2cTransaction {
-    request: PhyColdI2cRequest,
-    phase: PhyColdI2cPhase,
-}
-
-impl PhyColdI2cTransaction {
-    pub const fn new(request: PhyColdI2cRequest) -> Self {
-        Self {
-            request,
-            phase: PhyColdI2cPhase::StartRead,
-        }
-    }
-
-    #[inline]
-    pub const fn action(&self) -> PhyColdI2cAction {
-        let address = self.request.address();
-        match self.phase {
-            PhyColdI2cPhase::StartRead => PhyColdI2cAction::StartRead { address },
-            PhyColdI2cPhase::AwaitRead => PhyColdI2cAction::AwaitReadCompletionEdge { address },
-            PhyColdI2cPhase::Complete(outcome) => PhyColdI2cAction::Complete(outcome),
-        }
-    }
-
-    pub fn read_started(&mut self) -> Result<(), PhyColdI2cError> {
-        if self.phase != PhyColdI2cPhase::StartRead {
-            return Err(self.phase_error());
-        }
-        self.phase = PhyColdI2cPhase::AwaitRead;
-        Ok(())
-    }
-
-    pub fn observe_read_result(
-        &mut self,
-        result: Result<u8, PhyI2cError>,
-    ) -> Result<PhyColdI2cObservation, PhyColdI2cError> {
-        if self.phase != PhyColdI2cPhase::AwaitRead {
-            return Err(self.phase_error());
-        }
-        let value = match result {
-            Ok(value) => value,
-            Err(PhyI2cError::Busy) => return Ok(PhyColdI2cObservation::StillPending),
-            Err(PhyI2cError::UnroutedAddress) => return Err(PhyColdI2cError::UnroutedAddress),
-        };
-        let address = self.request.address();
-        self.phase = PhyColdI2cPhase::Complete(PhyColdI2cOutcome::Read { address, value });
-        Ok(PhyColdI2cObservation::EdgeConsumed)
-    }
-
-    pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &mut P,
-    ) -> Result<(), PhyColdI2cError> {
-        match self.action() {
-            PhyColdI2cAction::StartRead { address } => {
-                crate::serial::try_start_read(platform, address).map_err(|error| match error {
-                    PhyI2cError::Busy => PhyColdI2cError::BusyAtStart,
-                    PhyI2cError::UnroutedAddress => PhyColdI2cError::UnroutedAddress,
-                })?;
-                self.read_started()
-            }
-            PhyColdI2cAction::Complete(_) => Err(PhyColdI2cError::AlreadyComplete),
-            PhyColdI2cAction::AwaitReadCompletionEdge { .. } => Err(PhyColdI2cError::WrongEdge),
-        }
-    }
-
-    /// Consume exactly one independently delivered target completion edge.
-    pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &P,
-    ) -> Result<PhyColdI2cObservation, PhyColdI2cError> {
-        match self.action() {
-            PhyColdI2cAction::AwaitReadCompletionEdge { address } => {
-                self.observe_read_result(crate::serial::try_finish_read(platform, address))
-            }
-            PhyColdI2cAction::Complete(_) => Err(PhyColdI2cError::AlreadyComplete),
-            PhyColdI2cAction::StartRead { .. } => Err(PhyColdI2cError::WrongEdge),
-        }
-    }
-
-    const fn phase_error(&self) -> PhyColdI2cError {
-        if matches!(self.phase, PhyColdI2cPhase::Complete(_)) {
-            PhyColdI2cError::AlreadyComplete
-        } else {
-            PhyColdI2cError::WrongEdge
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyColdLoweringError {
     UnsupportedAction,

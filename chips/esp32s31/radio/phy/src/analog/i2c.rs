@@ -63,25 +63,29 @@ pub fn configure_i2c_master_command_memory(
     hal_phy_i2c::configure_command_memory(registers, parameter.pac_command_memory_inputs());
 }
 
-/// Execute the current-vendor 22-pair retained-wake analog initialization.
-pub async fn configure_i2c_initialization_stage_two(
+/// The retained wake's 22 parallel pairs (`phy_i2c_init2`), one transaction
+/// of the analog bus (`analog_bus::write_parallel_pairs`), each of its waits
+/// an observation settle of its own.
+///
+/// # Errors
+///
+/// A wait ran out: the byte of the host it waited for; the normal host map
+/// is restored.
+pub fn configure_i2c_initialization_stage_two<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
     registers: &mut impl SharedPhyAccess,
     parameter: PhyRfInitParameterSnapshot,
-    maximum_observations: u32,
-    wait: impl AsyncFnMut() -> Result<(), crate::executor::wait::PhyWaitRefused>,
 ) -> Result<
     (),
-    oer_chips_family_radio_phy::i2c::PhyI2cInitializationStageTwoError<
-        crate::executor::wait::PhyWaitRefused,
-    >,
+    oer_chips_esp32s31_hal::peripherals::analog_bus::Fault<oer_portable_settle::Unsettled>,
 > {
-    oer_chips_family_radio_phy::i2c::configure_initialization_stage_two(
-        &mut hal_phy_i2c::parallel_port(registers),
-        |index| parameter.initialization_stage_two_pair(index),
-        maximum_observations,
-        wait,
+    oer_chips_esp32s31_hal::peripherals::analog_bus::write_parallel_pairs(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        (0..).map_while(|index| parameter.initialization_stage_two_pair(index)),
+        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
     )
-    .await
 }
 
 /// Execute the finite register prefix which precedes the vendor

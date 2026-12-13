@@ -60,8 +60,7 @@
 //! it back.
 //!
 //! Timing types identify raw ticks, microseconds, or absolute deadlines at
-//! their owning API. [`HARDWARE_EDGE_LIMIT`] is an observation-attempt limit,
-//! not a wall-clock duration. The chip Wi-Fi and Bluetooth drivers are the
+//! their owning API. The chip Wi-Fi and Bluetooth drivers are the
 //! real target consumers; host tests exercise the pure transitions without
 //! claiming RF readiness.
 
@@ -125,7 +124,6 @@ macro_rules! routed_field {
 }
 
 pub mod executor;
-pub mod serial;
 mod target_executor;
 mod target_port;
 
@@ -178,12 +176,24 @@ pub use calibration::registration::{
     PhyRegisterBindingError, PhyRegisterFailure, PhyRegisterOutcome, PhyRegisterStage,
 };
 pub use executor::PhyRegisterRunError;
+pub use executor::wait::PhyShortDelay;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 pub use state::{
     CalibrationThreshold, Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig,
     PhyState, PhyWifiCalibration,
+};
+pub use target_executor::PhyTargetPortError;
+pub use target_executor::RomShortDelay;
+pub use target_port::{
+    ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
+    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
+    switch_channel, track, wake,
+};
+pub use target_port::{
+    NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,
+    PhyTargetPortCounters, TargetPhyParamTrackingError, TargetPhyRegisterError,
 };
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
@@ -199,20 +209,4 @@ pub use {
     },
     tracking::calibration::PhyCalibrationTrackingFailure,
     tx::dc_power_detector::PhyTxDcPwdetOutcome,
-};
-/// Shared finite observation/attempt bound used by target executors and host
-/// checks of typed timeout paths. This is not a microsecond duration: direct
-/// readiness sampling and timer-backed bus retries have different costs.
-pub const HARDWARE_EDGE_LIMIT: u16 = 10_000;
-pub use executor::wait::PhyShortDelay;
-pub use target_executor::PhyTargetPortError;
-pub use target_executor::RomShortDelay;
-pub use target_port::{
-    ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
-    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
-    switch_channel, track, wake,
-};
-pub use target_port::{
-    NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,
-    PhyTargetPortCounters, TargetPhyParamTrackingError, TargetPhyRegisterError,
 };

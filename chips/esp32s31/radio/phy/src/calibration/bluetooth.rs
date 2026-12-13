@@ -978,97 +978,6 @@ impl PhyBluetoothTxGainInitTransition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothExternalBindingError {
     UnsupportedAction,
-    IncompleteTransaction,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyBluetoothI2cAction {
-    StartCommand,
-    AwaitCompletionEdge,
-    Complete,
-}
-
-/// Non-cloneable owner of one PAC-owned Bluetooth TX-power I²C transaction.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyBluetoothI2cBinding {
-    transaction: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlTransaction,
-}
-
-impl PhyBluetoothI2cBinding {
-    pub const fn new(
-        operation: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation,
-    ) -> Self {
-        Self {
-            transaction:
-                oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlTransaction::new(
-                    operation,
-                ),
-        }
-    }
-
-    pub const fn action(&self) -> PhyBluetoothI2cAction {
-        match self.transaction.action() {
-            oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlAction::StartCommand => {
-                PhyBluetoothI2cAction::StartCommand
-            }
-            oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlAction::AwaitCompletionEdge => {
-                PhyBluetoothI2cAction::AwaitCompletionEdge
-            }
-            oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlAction::Complete(_) => {
-                PhyBluetoothI2cAction::Complete
-            }
-        }
-    }
-
-    pub fn start_target(
-        &mut self,
-        platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        oer_chips_esp32s31_hal::radio::phy::i2c::start_bluetooth_tx_power_control(
-            &mut self.transaction,
-            platform,
-        )
-        .map_err(|error| match error {
-            oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlError::BusyAtStart => {
-                crate::calibration::cold::PhyColdI2cError::BusyAtStart
-            }
-            _ => crate::calibration::cold::PhyColdI2cError::WrongEdge,
-        })
-    }
-
-    pub fn observe_target_edge(
-        &mut self,
-        platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        oer_chips_esp32s31_hal::radio::phy::i2c::observe_bluetooth_tx_power_control(
-            &mut self.transaction,
-            platform,
-        )
-        .map(|observation| match observation {
-            oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlObservation::StillPending => {
-                crate::calibration::cold::PhyColdI2cObservation::StillPending
-            }
-            oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlObservation::EdgeConsumed => {
-                crate::calibration::cold::PhyColdI2cObservation::EdgeConsumed
-            }
-        })
-        .map_err(|_| crate::calibration::cold::PhyColdI2cError::WrongEdge)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<PhyBluetoothTxPowerCompletion, PhyBluetoothExternalBindingError> {
-        let oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlAction::Complete(
-            completion,
-        ) = self.transaction.action()
-        else {
-            return Err(PhyBluetoothExternalBindingError::IncompleteTransaction);
-        };
-        Ok(PhyBluetoothTxPowerCompletion::I2cControl(completion))
-    }
 }
 
 /// The force test of the Bluetooth power parent: its command, and the
@@ -1123,7 +1032,9 @@ impl PhyBluetoothPbusReadBinding {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxPowerExternalBinding {
-    I2c(PhyBluetoothI2cBinding),
+    /// One Bluetooth TX-power analog-control operation, run whole by the
+    /// HAL's bus transactions.
+    I2c(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation),
     Prepare(crate::tx::calibration::PhyTxCalibrationParameters),
     Cleanup,
     Pbus(PhyBluetoothPbusBinding),
@@ -1138,9 +1049,7 @@ impl PhyBluetoothTxPowerExternalBinding {
         action: PhyBluetoothTxPowerAction,
     ) -> Result<Self, PhyBluetoothExternalBindingError> {
         match action {
-            PhyBluetoothTxPowerAction::I2cControl(operation) => {
-                Ok(Self::I2c(PhyBluetoothI2cBinding::new(operation)))
-            }
+            PhyBluetoothTxPowerAction::I2cControl(operation) => Ok(Self::I2c(operation)),
             PhyBluetoothTxPowerAction::Prepare(parameters) => Ok(Self::Prepare(parameters)),
             PhyBluetoothTxPowerAction::Cleanup => Ok(Self::Cleanup),
             PhyBluetoothTxPowerAction::ForcePbus(transaction) => {

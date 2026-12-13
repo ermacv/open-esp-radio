@@ -1,7 +1,7 @@
 use super::{
     PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterAction, PhyRegisterBindingError,
-    PhyRegisterCompletion, PhyRegisterDelayPhase, PhyRegisterFailure, PhyRegisterFinalI2cBinding,
-    PhyRegisterLocalStep, PhyRegisterMmioAction, PhyRegisterMmioCompletion, PhyRegisterOutcome,
+    PhyRegisterCompletion, PhyRegisterDelayPhase, PhyRegisterFailure, PhyRegisterLocalStep,
+    PhyRegisterMmioAction, PhyRegisterMmioCompletion, PhyRegisterOutcome,
     PhyRegisterResetSampleBinding, PhyRegisterTimerBinding, PhyRegisterTransition,
 };
 use crate::analog::pbus::ForceTxRx;
@@ -249,24 +249,9 @@ fn parent_timer_and_final_i2c_bindings_preserve_action_identity() {
         PhyRegisterCompletion::DelayElapsed { phase, micros: 2 }
     );
 
-    let address = super::PHY_REGISTER_FINAL_I2C_ADDRESS;
-    let mut i2c =
-        PhyRegisterFinalI2cBinding::new(PhyRegisterAction::ReadFinalI2c { address }).unwrap();
+    let byte = super::PHY_REGISTER_FINAL_I2C_BYTE;
     assert_eq!(
-        i2c.action(),
-        crate::calibration::cold::PhyColdI2cAction::StartRead { address }
-    );
-    i2c.read_started().unwrap();
-    i2c.observe_read_result(Ok(0x5a)).unwrap();
-    assert_eq!(
-        i2c.into_completion().unwrap(),
-        PhyRegisterCompletion::FinalI2cRead {
-            address,
-            value: 0x5a,
-        }
-    );
-    assert_eq!(
-        PhyRegisterTimerBinding::new(PhyRegisterAction::ReadFinalI2c { address }),
+        PhyRegisterTimerBinding::new(PhyRegisterAction::ReadFinalI2c { byte }),
         Err(PhyRegisterBindingError::UnsupportedAction)
     );
 }
@@ -586,7 +571,7 @@ fn tail_table() -> [(super::TailStep, PhyRegisterAction); 5] {
         (
             Step::FinalI2cRead,
             PhyRegisterAction::ReadFinalI2c {
-                address: super::PHY_REGISTER_FINAL_I2C_ADDRESS,
+                byte: super::PHY_REGISTER_FINAL_I2C_BYTE,
             },
         ),
         (

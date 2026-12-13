@@ -4,23 +4,15 @@ Safe PHY operations over chip-owned register ports, with no dependency on a
 chip, PAC, executor or terminal owner:
 
 - `analog_i2c`: RF/baseband power order and the conditional analog reset pulse.
-- `serial`: routed byte starts and completion samples; busy or unrouted starts
-  publish nothing. Reads preserve host-map → read-mask → command order and
-  sample data only after a non-busy observation.
-- `i2c`: finite parallel-host initialization with a caller-supplied chip profile
-  and cooperative wait. The normal map is restored on success and finite error;
-  cancellation retains the current hardware state with its outer owner.
 - `pbus`: debug/work-mode ordering and one completion observation before clear.
 
-The S31 binding owns the retained-wake pair profile. The HAL supplies atom ports
-(the analog bus's are its `peripherals::analog_bus`, beside the bus's whole
-transactions),
-fixed vendor write series, exclusive register custody and restore backing.
+The analog bus's transactions, the retained wake's parallel pairs among
+them, are the chip HAL's `peripherals::analog_bus`. The HAL supplies atom
+ports, fixed vendor write series, exclusive register custody and restore backing.
 Registration, SAR transfer, exact consuming reunion and cancellation remain
 obligations of those affine owners. The family driver owns no fatal slot
 or reset callback. Calibration and tracking orchestration retain their current
 S31 bindings.
 
-Host regressions record port edges and drive independent waits with
-`oer-portable-time-virtual`. These tests establish operation order and finite failure
-behavior, not hardware timing or radio qualification.
+Host regressions record port edges. These tests establish operation order,
+not hardware timing or radio qualification.
