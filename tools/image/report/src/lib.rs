@@ -35,7 +35,9 @@ macro_rules! push_line {
     }};
 }
 
+pub mod compare;
 pub mod copies;
+pub mod growth;
 pub mod harts;
 pub mod hot;
 pub mod interrupts;

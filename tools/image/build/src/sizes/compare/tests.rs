@@ -2,7 +2,7 @@ use super::*;
 use oer_tools_image_report::memory::{
     Hole, Measurements, Memory as Storage, Section, SectionClass, StackBound, TYPE_MIN_BYTES,
 };
-use oer_tools_image_report::{Analysis, EmbeddedPayload, Sizes};
+use oer_tools_image_report::{Analysis, EmbeddedPayload, Provenance, Sizes};
 use oer_tools_os_durable::Memory;
 
 fn summary() -> Report {
