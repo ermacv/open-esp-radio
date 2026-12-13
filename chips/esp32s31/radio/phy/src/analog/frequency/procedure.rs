@@ -226,6 +226,12 @@ pub(crate) fn channel_frequency_init<
         let low_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
         let high = set_frequency::<D, _>(counter, registers, point(0x9a0), record, SITE)?;
         let high_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
+        // TRIAL (measure/671): the runs' selections beside the calibrated
+        // capacitors read again, words 0..4.
+        record.note_trial(0, low.final_cap);
+        record.note_trial(1, low_frequency_cap);
+        record.note_trial(2, high.final_cap);
+        record.note_trial(3, high_frequency_cap);
         let sdm_register_six = read_byte(counter, registers, SDM_REGISTER_SIX, record, SITE)?;
         let table = frequency_table(
             registers,
