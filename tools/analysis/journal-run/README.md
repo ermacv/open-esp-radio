@@ -44,5 +44,10 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
   procedure begins, for the caller's own use.
 - A mark no rule places is kept as itself and compared.
 
+Where the accesses part, the report prints each side's entries around the
+parting: from `report::AROUND` accesses before it to as many after it,
+with the time asked between them, each by its record entry and, where the
+side knows them, its function.
+
 The two sides, `first` and `second`, are treated alike: a native and an
 executed run, or two executed runs.

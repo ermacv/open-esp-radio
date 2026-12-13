@@ -9,12 +9,13 @@ use oer_tools_analysis_journal_run::{
 };
 use oer_tools_analysis_riscv_execute::Stop;
 
-use crate::procedures::{Procedures, Tally};
+use crate::procedures::{Procedures, Tally, WritesParted};
 use crate::{
     pbus_clear::Compared,
     registration::{self, Owner},
     span,
 };
+use oer_tools_test_journal::Access;
 
 #[cfg(test)]
 mod tests;
@@ -108,13 +109,16 @@ fn holds(tally: &Tally) -> String {
 /// The entry by procedure: each procedure's writes, our polls begun, each
 /// side's reads and its reads of the words we poll, its waits and samples,
 /// and its holds.
-fn procedures<'n>(out: &mut String, split: &Procedures, names: &impl Fn(u32) -> Option<&'n str>) {
+fn procedures<'n>(
+    out: &mut String,
+    split: &Procedures,
+    names: &impl Fn(u32) -> Option<&'n str>,
+    vendor_functions: &[(usize, u32)],
+) {
     let procedures = match split {
         Procedures::Split(procedures) => procedures,
-        Procedures::WritesPart(at) => {
-            out.push_str(&format!(
-                "  procedures not split: the writes part at write {at}, before a procedure's start\n"
-            ));
+        Procedures::WritesPart(parted) => {
+            writes_part(out, parted, names, vendor_functions);
             return;
         }
     };
@@ -144,6 +148,46 @@ fn procedures<'n>(out: &mut String, split: &Procedures, names: &impl Fn(u32) -> 
             vendor.samples,
             holds(ours),
             holds(vendor),
+        ));
+    }
+}
+
+/// Where the writes part: the write, the procedure the vendor's call began,
+/// and each side's writes around it by record entry, the vendor's in their
+/// functions.
+fn writes_part<'n>(
+    out: &mut String,
+    parted: &WritesParted,
+    names: &impl Fn(u32) -> Option<&'n str>,
+    vendor_functions: &[(usize, u32)],
+) {
+    let procedure = parted.called.map_or_else(
+        || "before the first call".to_owned(),
+        |at| names(at).map_or_else(|| format!("{at:#010x}"), str::to_owned),
+    );
+    out.push_str(&format!(
+        "  procedures not split: the writes part at write {}, before a procedure's start, \
+         in {procedure} (the vendor's call; ours by the same writes before it)\n",
+        parted.at
+    ));
+    let write = |access: &Access| {
+        format!(
+            "write {}+{:#05x} = {:#010x}",
+            access.region.name(),
+            access.offset,
+            access.value
+        )
+    };
+    out.push_str("           ours writes around it:\n");
+    for (entry, access) in &parted.ours {
+        out.push_str(&format!("             #{entry:<7} {}\n", write(access)));
+    }
+    out.push_str("           vendor writes around it:\n");
+    for (entry, access) in &parted.vendor {
+        out.push_str(&format!(
+            "             #{entry:<7} {}   in {}\n",
+            write(access),
+            made_in(names, vendor_functions, *entry)
         ));
     }
 }
@@ -260,7 +304,7 @@ pub fn registration<'n>(
         .is_none_or(|compared| spans(out, compared));
     let same_state = state(out, &compared.ours_state, &compared.vendor_state);
     if let Some(split) = &compared.procedures {
-        procedures(out, split, names);
+        procedures(out, split, names, &compared.vendor.labels);
     }
     if !(ours_ran && vendor_ran) {
         Verdict::Stopped

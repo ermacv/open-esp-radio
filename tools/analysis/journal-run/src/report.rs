@@ -1,8 +1,8 @@
 //! The two planes of two views printed: the access plane's verdict with
-//! the first place the sides part, and each place of the time plane where
-//! they differ. Each side is printed under the label its caller gives, and
-//! a side that knows the functions its entries were made in places them
-//! there.
+//! the first place the sides part and each side's entries around it, and
+//! each place of the time plane where they differ. Each side is printed
+//! under the label its caller gives, and a side that knows the functions
+//! its entries were made in places them there.
 
 use oer_tools_test_journal::{Access, Direction, Width};
 
@@ -114,6 +114,54 @@ fn in_function<'n>(
     }
 }
 
+/// The accesses each side prints before and after the one where the sides
+/// part.
+pub const AROUND: usize = 3;
+
+/// The entries of `view` from its access `index - AROUND` to its access
+/// `index + AROUND` (both planes: the time a side asked between them
+/// shows), each by its record entry.
+fn around(view: &[Viewed], index: usize) -> &[Viewed] {
+    let positions: Vec<usize> = view
+        .iter()
+        .enumerate()
+        .filter(|(_, viewed)| planes::of_accesses(viewed))
+        .map(|(position, _)| position)
+        .collect();
+    let (Some(&last_access), Some(&first)) = (
+        positions.last(),
+        positions.get(index.saturating_sub(AROUND)),
+    ) else {
+        return &[];
+    };
+    let last = positions
+        .get(index.saturating_add(AROUND))
+        .copied()
+        .unwrap_or(last_access);
+    view.get(first..=last).unwrap_or(&[])
+}
+
+/// Each side's entries around access `index`, each by its record entry and,
+/// where the side knows them, its function.
+fn surroundings<'n>(
+    out: &mut String,
+    sides: [Side<'_>; 2],
+    names: &impl Fn(u32) -> Option<&'n str>,
+    index: usize,
+) {
+    for side in sides {
+        out.push_str(&format!("           {} around it:\n", side.label));
+        for entry in around(side.view, index) {
+            out.push_str(&format!(
+                "             #{:<7} {}{}\n",
+                entry.at,
+                viewed(Some(entry)),
+                in_function(side, names, Some(entry.at))
+            ));
+        }
+    }
+}
+
 fn accesses<'n>(
     out: &mut String,
     (first, second): (Side<'_>, Side<'_>),
@@ -137,6 +185,7 @@ fn accesses<'n>(
                     in_function(side, names, entry.map(|entry| entry.at))
                 ));
             }
+            surroundings(out, [first, second], names, parting.index);
         }
     }
 }
