@@ -50,7 +50,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 | Plane | Holds | Compared |
 | --- | --- | --- |
 | Accesses | every write; every read that is not a sample of a wait | exactly: order and values; the first access where they part, and every block where they part ([Every parting](#every-parting-the-blocks)) |
-| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it, up to the access where the accesses part: a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one; every place where they differ is printed, and the places after the parting are counted, not compared |
+| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | over the whole run, each place put by the blocks of the plane of every access ([The time plane](#the-time-plane)): a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one; every place where they differ is printed with the vendor's function there, and a parted block's places are counted with it, not compared |
 
 - A wait's first read is an access; each read after it is a sample, counted
   and printed, never compared.
@@ -198,13 +198,33 @@ or another difference stands in its block. A call of an overridden
 function at which ours makes nothing more (the replacement found its work
 done) is named and parts nothing.
 
+## The time plane
+
+A place of time lies after a number of accesses of its side's view, the
+declarations' admitted accesses and the spans gone. Between two blocks of
+the plane of every access the sides make the same accesses, one for one:
+a place there has its counterpart on the other side, as far from the start
+of that run of shared accesses, and the two are compared. A block owns its
+places from its first access's to its last's, both borders included: what
+each side asked of time in a block that parts is counted with that block
+and not compared. The places before the first access and after the last
+are compared where no block borders them. A departure's time between its
+first admitted access and its last is its declaration's, as its accesses
+are.
+
+The report prints `time` with the places compared and each place where
+they part: our place and the vendor's (after so many accesses of each
+view), the vendor's function there, and what each side asked. Then each
+parted block's places of each side. A parting of time keeps the verdict
+from the same, as a block does.
+
 ## The report and its exit code
 
 Each case prints both ends (ours: the result and the record; the vendor's:
 its return and the callee-saved registers, or the typed stop with its
 program counter and function), the access plane's verdict with the first
-access where the sides part and the vendor's function there, and each place
-of the time plane where they differ.
+access where the sides part and the vendor's function there, every block
+of each plane where they part, and the time plane over the whole run.
 
 | Exit | Meaning |
 | --- | --- |

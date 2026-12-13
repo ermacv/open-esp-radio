@@ -26,7 +26,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 | Plane | Holds | Compared |
 | --- | --- | --- |
 | Accesses | every write; every read that is not a sample of a wait | exactly: order and values, to the first access where they part |
-| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it, up to the access where the accesses part: a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one; every place where they differ is printed, and the places after the parting are counted, not compared |
+| Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it (`planes::time_by_place`): a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one (`planes::Place::same`). Which place of one side is which of the other past the first parting is the caller's, which knows how the records align (`oer-tools-vendor-run` puts them by its blocks); `report::access_plane` prints the access plane alone |
 
 - A wait's first read is an access; each read after it is a sample, counted
   and printed, never compared.

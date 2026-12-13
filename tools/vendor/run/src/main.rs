@@ -31,6 +31,7 @@ mod procedures;
 mod registration;
 mod report;
 mod span;
+mod time;
 
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 

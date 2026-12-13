@@ -29,7 +29,7 @@ fn write(value: u32) -> Entry<Mark> {
 
 fn printed(first: Side<'_>, second: Side<'_>) -> (Verdict, String) {
     let mut out = String::new();
-    let verdict = planes(&mut out, first, second, &two_functions);
+    let verdict = access_plane(&mut out, first, second, &two_functions);
     (verdict, out)
 }
 
@@ -85,11 +85,7 @@ fn two_views_that_part_are_printed_each_under_its_own_label() {
          \x20          bb around it:\n\
          \x20            #0       write word status+0x004 = 0x00000001   in one_fn\n\
          \x20            #1       hold 3 µs   in one_fn\n\
-         \x20            #2       write word status+0x004 = 0x00000005   in other_fn\n\
-         \x20 time     differs at 1 of 1 places\n\
-         \x20   after access   1, in one_fn\n\
-         \x20     a      hold 1 µs\n\
-         \x20     bb     hold 3 µs\n"
+         \x20            #2       write word status+0x004 = 0x00000005   in other_fn\n"
     );
 }
 
@@ -135,10 +131,7 @@ fn the_same_views_are_same_and_print_no_side() {
         },
     );
     assert_eq!(verdict, Verdict::Same);
-    assert_eq!(
-        out,
-        "  accesses same (2 entries)\n  time     same (1 places)\n"
-    );
+    assert_eq!(out, "  accesses same (2 entries)\n");
 }
 
 #[test]
@@ -173,11 +166,7 @@ fn both_sides_place_their_entries_in_their_own_functions_in_the_sides_order() {
          \x20            #0       write word status+0x004 = 0x00000001   in other_fn\n\
          \x20            #1       hold 3 µs   in other_fn\n\
          \x20            #2       write word status+0x004 = 0x00000005   in one_fn\n\
-         \x20            #3       write word status+0x004 = 0x00000006   in other_fn\n\
-         \x20 time     differs at 1 of 1 places\n\
-         \x20   after access   1, in one_fn, in other_fn\n\
-         \x20     a      hold 1 µs\n\
-         \x20     bb     hold 3 µs\n"
+         \x20            #3       write word status+0x004 = 0x00000006   in other_fn\n"
     );
 }
 
@@ -198,72 +187,6 @@ fn a_side_that_ended_at_the_parting_is_in_no_function() {
         },
     );
     assert!(out.contains("\n           bb     (ended)\n"), "{out}");
-}
-
-#[test]
-fn only_the_places_that_differ_are_counted_and_printed() {
-    let first = view(&[
-        write(1),
-        Entry::Mark(Mark::Hold(1)),
-        write(2),
-        Entry::Mark(Mark::Hold(2)),
-    ]);
-    let second = view(&[
-        write(1),
-        Entry::Mark(Mark::Hold(1)),
-        write(2),
-        Entry::Mark(Mark::Hold(5)),
-    ]);
-    let (verdict, out) = printed(
-        Side {
-            label: "a",
-            view: &first,
-            functions: None,
-        },
-        Side {
-            label: "b",
-            view: &second,
-            functions: None,
-        },
-    );
-    assert_eq!(verdict, Verdict::Differs);
-    assert_eq!(
-        out,
-        "  accesses same (2 entries)\n\
-         \x20 time     differs at 1 of 2 places\n\
-         \x20   after access   2\n\
-         \x20     a      hold 2 µs\n\
-         \x20     b      hold 5 µs\n"
-    );
-}
-
-#[test]
-fn the_time_plane_is_compared_until_the_accesses_part_and_the_rest_counted() {
-    let side = |view| Side {
-        label: "one",
-        view,
-        functions: None,
-    };
-    // Equal up to the second write, which differs; after it each side
-    // holds differently: not compared.
-    let first = view(&[
-        write(1),
-        Entry::Mark(Mark::Hold(1)),
-        write(2),
-        Entry::Mark(Mark::Hold(5)),
-    ]);
-    let second = view(&[
-        write(1),
-        Entry::Mark(Mark::Hold(1)),
-        write(3),
-        Entry::Mark(Mark::Hold(7)),
-    ]);
-    let (verdict, out) = printed(side(&first), side(&second));
-    assert_eq!(verdict, Verdict::Differs);
-    assert!(
-        out.contains("  time     same (1 places; 1 after the accesses part, not compared)\n"),
-        "{out}"
-    );
 }
 
 #[test]

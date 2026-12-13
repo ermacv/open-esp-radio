@@ -1,8 +1,9 @@
-//! The two planes of two views printed: the access plane's verdict with
-//! the first place the sides part and each side's entries around it, and
-//! each place of the time plane where they differ. Each side is printed
-//! under the label its caller gives, and a side that knows the functions
-//! its entries were made in places them there.
+//! The access plane of two views printed: its verdict with the first
+//! place the sides part and each side's entries around it, the time a side
+//! asked between them included. Each side is printed under the label its
+//! caller gives, and a side that knows the functions its entries were made
+//! in places them there. An entry of either plane is printed by
+//! [`viewed`].
 
 use oer_tools_test_journal::{Access, Direction, Width};
 
@@ -71,7 +72,8 @@ fn time(time: &Time, samples: u32) -> String {
     }
 }
 
-fn viewed(viewed: Option<&Viewed>) -> String {
+/// An entry of a view as a report prints it; `(ended)` for none.
+pub fn viewed(viewed: Option<&Viewed>) -> String {
     match viewed {
         None => "(ended)".to_owned(),
         Some(Viewed {
@@ -193,97 +195,12 @@ fn accesses<'n>(
     }
 }
 
-/// The record index of the access `n` of `view` (counted from 1), or of its
-/// first entry: where a place of the time plane lies in its functions.
-fn nth_access(view: &[Viewed], after: usize) -> usize {
-    view.iter()
-        .filter(|viewed| planes::of_accesses(viewed))
-        .nth(after.saturating_sub(1))
-        .map_or(0, |viewed| viewed.at)
-}
-
-fn entries(view: &[Viewed]) -> String {
-    if view.is_empty() {
-        return "nothing".to_owned();
-    }
-    view.iter()
-        .map(|entry| viewed(Some(entry)))
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-/// `, in <function>` of the place after access `after`, for each side that
-/// knows its functions, in the sides' order.
-fn place_in<'n>(
-    sides: [Side<'_>; 2],
-    names: &impl Fn(u32) -> Option<&'n str>,
-    after: usize,
-) -> String {
-    sides
-        .iter()
-        .filter_map(|side| {
-            side.functions.map(|functions| {
-                format!(
-                    ", in {}",
-                    made_in(names, functions, nth_access(side.view, after))
-                )
-            })
-        })
-        .collect()
-}
-
-/// The time plane by place: each place where the sides differ, both sides.
-fn times<'n>(
-    out: &mut String,
-    (first, second): (Side<'_>, Side<'_>),
-    names: &impl Fn(u32) -> Option<&'n str>,
-    parting: Option<planes::Parting>,
-) -> bool {
-    // A place is keyed by the accesses before it: past the access where
-    // the sides part, a key names different code on each side.
-    let (places, after_parting): (Vec<planes::Place>, Vec<planes::Place>) =
-        planes::time_places(first.view, second.view)
-            .into_iter()
-            .partition(|place| parting.is_none_or(|parting| place.after <= parting.index));
-    let not_compared = if after_parting.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "; {} after the accesses part, not compared",
-            after_parting.len()
-        )
-    };
-    let differing: Vec<&planes::Place> = places.iter().filter(|place| !place.same()).collect();
-    if differing.is_empty() {
-        out.push_str(&format!(
-            "  time     same ({} places{not_compared})\n",
-            places.len()
-        ));
-        return true;
-    }
-    out.push_str(&format!(
-        "  time     differs at {} of {} places{not_compared}\n",
-        differing.len(),
-        places.len()
-    ));
-    for place in differing {
-        out.push_str(&format!(
-            "    after access {:>3}{}\n      {:<6} {}\n      {:<6} {}\n",
-            place.after,
-            place_in([first, second], names, place.after),
-            first.label,
-            entries(&place.first),
-            second.label,
-            entries(&place.second)
-        ));
-    }
-    false
-}
-
-/// Write the two planes of `first` and `second` to `out`, each side's
+/// Write the access plane of `first` and `second` to `out`: the first
+/// access where they part and each side's entries around it, each side's
 /// entries placed in its functions where it knows them, named by `names`;
-/// [`Verdict::Same`] or [`Verdict::Differs`].
-pub fn planes<'n>(
+/// [`Verdict::Same`] or [`Verdict::Differs`]. The time plane is its
+/// caller's, which knows how the two records align past that access.
+pub fn access_plane<'n>(
     out: &mut String,
     first: Side<'_>,
     second: Side<'_>,
@@ -291,8 +208,7 @@ pub fn planes<'n>(
 ) -> Verdict {
     let parting = planes::first_parting(first.view, second.view);
     accesses(out, (first, second), names, parting);
-    let same_time = times(out, (first, second), names, parting);
-    if parting.is_some() || !same_time {
+    if parting.is_some() {
         Verdict::Differs
     } else {
         Verdict::Same
