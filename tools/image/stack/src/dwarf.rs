@@ -16,7 +16,7 @@ use crate::cha::{TypeFacts, TypeWalk};
 use oer_tools_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
 use oer_tools_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, Work};
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub(crate) mod locations;
 use locations::{LocalLocations, LocationQueries, LocationWalk};
@@ -161,7 +161,7 @@ pub(crate) fn origin_reference(unit: &Unit<'_>, entry: &Entry<'_>) -> Option<usi
 /// admitted in `keep`, which the caller holds while it keeps them. The
 /// PC-specific local/parameter locations are not read here: they need the
 /// instruction pass's [`LocationQueries`] ([`read_locations`]).
-pub fn read(elf: &Rc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
+pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
     let file = oer_tools_analysis_elf::Executable::read(elf).map_err(|_| invalid("invalid ELF"))?;
     let sections =
         DebugSections::load(file.contents()).map_err(|error| invalid(error.to_string()))?;

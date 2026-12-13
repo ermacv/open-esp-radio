@@ -538,7 +538,7 @@ pub struct Bound {
     pub reached: BTreeSet<u32>,
     /// One actually traversed edge per non-root function, recorded at first
     /// discovery. Shared when interrupt vectors reuse a handler's bound.
-    pub predecessors: std::rc::Rc<BTreeMap<u32, Predecessor>>,
+    pub predecessors: std::sync::Arc<BTreeMap<u32, Predecessor>>,
 }
 
 /// The first edge by which a root's walk discovered a function.
@@ -1310,7 +1310,7 @@ impl Analysis {
             assumptions: walk.assumptions,
             sites: walk.sites,
             reached,
-            predecessors: std::rc::Rc::new(walk.predecessors),
+            predecessors: std::sync::Arc::new(walk.predecessors),
         })
     }
 

@@ -28,7 +28,7 @@ pub mod sites;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oer_chips_family_facts::generate::{RootKind, Stage};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -256,7 +256,7 @@ impl FromIterator<(u32, String)> for Names {
 /// machine code every stack bound resolves indirect sites with.
 pub struct Image {
     pub traps: oer_tools_image_stack::TrapFact,
-    pub elf: Rc<[u8]>,
+    pub elf: Arc<[u8]>,
     pub analysis: Analysis,
     /// The image's own functions.
     pub functions: Vec<Function>,
@@ -439,7 +439,7 @@ impl Image {
         let mut control = crate::stack::budget::of_image();
         // The image's bytes move into the buffer the DWARF readers share,
         // which copies them once.
-        let elf: Rc<[u8]> = Rc::from(elf);
+        let elf: Arc<[u8]> = Arc::from(elf);
         let facts = ImageFacts::new(&elf, &[], &mut control)?;
         // The image's own set, read where it was opened: an image that
         // declares none is refused before anything is decoded.

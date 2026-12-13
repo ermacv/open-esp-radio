@@ -5,13 +5,13 @@
 
 use crate::{Contents, Error, Executable, Result};
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub use addr2line::gimli;
 
 /// The reader every DWARF view of this crate uses: reference-counted, so a
 /// [`Symbolizer`] owns its sections.
-pub type Reader = gimli::EndianRcSlice<gimli::RunTimeEndian>;
+pub type Reader = gimli::EndianArcSlice<gimli::RunTimeEndian>;
 
 /// Debug information of one ELF.
 pub type Dwarf = gimli::Dwarf<Reader>;
@@ -30,7 +30,7 @@ pub fn load(elf: &Contents<'_>) -> Result<Dwarf> {
                 Some(section) => section.uncompressed_data().map_err(crate::parse_error)?,
                 None => Default::default(),
             };
-            Ok(gimli::EndianRcSlice::new(Rc::from(&*data), endian))
+            Ok(gimli::EndianArcSlice::new(Arc::from(&*data), endian))
         },
     )
 }
@@ -132,7 +132,7 @@ impl Symbolizer {
     /// The symbolizer of the ELF `bytes`, sharing them: each debug section
     /// is a range of `bytes`, never a copy. A compressed section is an
     /// error, as in [`DebugSections`].
-    pub fn shared(bytes: Rc<[u8]>) -> Result<Self> {
+    pub fn shared(bytes: Arc<[u8]>) -> Result<Self> {
         use gimli::Reader as _;
         use object::{Object, ObjectSection};
         let executable = Executable::read(&bytes)?;
@@ -142,14 +142,14 @@ impl Symbolizer {
         } else {
             gimli::RunTimeEndian::Big
         };
-        let whole = gimli::EndianRcSlice::new(bytes.clone(), endian);
+        let whole = gimli::EndianArcSlice::new(bytes.clone(), endian);
         let dwarf = gimli::Dwarf::load(|id: gimli::SectionId| -> Result<Reader> {
             let Some(section) = elf.object().section_by_name(id.name()) else {
-                return Ok(gimli::EndianRcSlice::new(Rc::from(&[][..]), endian));
+                return Ok(gimli::EndianArcSlice::new(Arc::from(&[][..]), endian));
             };
             plain_data(&section)?;
             let Some((offset, size)) = section.file_range() else {
-                return Ok(gimli::EndianRcSlice::new(Rc::from(&[][..]), endian));
+                return Ok(gimli::EndianArcSlice::new(Arc::from(&[][..]), endian));
             };
             let host = |value: u64, what: &str| {
                 usize::try_from(value).map_err(|_| {

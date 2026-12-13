@@ -17,7 +17,7 @@ use oer_tools_analysis_elf::{
     dwarf::{Symbolizer, load},
 };
 use oer_tools_repository_toolchain::{Tool, program};
-use std::{process::Command, rc::Rc};
+use std::{process::Command, sync::Arc};
 
 mod build;
 
@@ -163,7 +163,7 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         assert_eq!(allocated(&original), allocated(&fixed));
         let original = Symbolizer::new(&before).expect("original symbolizer");
         let copied = Symbolizer::new(&after).expect("staged symbolizer");
-        let shared = Symbolizer::shared(Rc::from(&after[..])).expect("shared symbolizer");
+        let shared = Symbolizer::shared(Arc::from(&after[..])).expect("shared symbolizer");
         let leaf = fixed.symbol("leaf").expect("leaf symbol");
         let frames = copied.frames(leaf.address).expect("leaf frames");
         assert!(frames.iter().any(|frame| {

@@ -97,7 +97,7 @@ type Field = FunctionPointerType;
 #[derive(Debug, Default)]
 pub struct TypeFacts {
     /// Retain the source identity; DIE offsets are local to this ELF.
-    pub(crate) source: Option<std::rc::Rc<[u8]>>,
+    pub(crate) source: Option<std::sync::Arc<[u8]>>,
     /// Optional prepared locals, with type DIE identities from this same ELF.
     pub(crate) locations: Option<crate::dwarf::locations::LocalLocations>,
     types: BTreeMap<usize, Type>,

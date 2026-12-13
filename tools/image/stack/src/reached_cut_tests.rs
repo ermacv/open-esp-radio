@@ -87,7 +87,7 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
         assert_eq!(caller, target);
     }
     let clone = complete.clone();
-    assert!(std::rc::Rc::ptr_eq(
+    assert!(std::sync::Arc::ptr_eq(
         &complete.predecessors,
         &clone.predecessors
     ));

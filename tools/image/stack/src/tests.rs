@@ -27,7 +27,7 @@ pub(crate) fn with_facts<R>(
 
 /// [`crate::read_debug`] of `elf` without a work budget.
 pub(crate) fn debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
-    crate::read_debug(&std::rc::Rc::from(elf), &mut Work::new(u64::MAX)).unwrap()
+    crate::read_debug(&std::sync::Arc::from(elf), &mut Work::new(u64::MAX)).unwrap()
 }
 
 /// [`debug`] with the typed locations that the instruction pass of `elf`
@@ -73,7 +73,7 @@ fn analyze_within(
         .map(|companion| ImageFacts::new(companion, &[], control))
         .collect::<Result<Vec<_>>>()?;
     let companions: Vec<&ImageFacts<'_>> = companions.iter().collect();
-    let (dwarf, _) = crate::read_debug(&std::rc::Rc::from(elf), control)?;
+    let (dwarf, _) = crate::read_debug(&std::sync::Arc::from(elf), control)?;
     crate::analyze(&image, &companions, summaries, &dwarf, control)
 }
 
@@ -102,7 +102,7 @@ pub(crate) fn prove_and_analyze_limited(
     let proved = (|| {
         let control = &mut control;
         let image = ImageFacts::new(elf, &[], control)?;
-        let (dwarf, _) = crate::read_debug(&std::rc::Rc::from(elf), control)?;
+        let (dwarf, _) = crate::read_debug(&std::sync::Arc::from(elf), control)?;
         let unknown = crate::analyze(&image, &[], &[], &dwarf, control)?;
         let fact = crate::prove_traps(&image, &unknown, entries, &dwarf, control)?;
         let analysis =
@@ -3656,7 +3656,7 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
     // `oer-tools-analysis-elf` reads no compressed section; the analysis fails closed.
     let compressed = marked_compressed(&fixture("writer"), ".debug_info");
     let error = crate::read_debug(
-        &std::rc::Rc::from(&compressed[..]),
+        &std::sync::Arc::from(&compressed[..]),
         &mut Work::new(u64::MAX),
     )
     .err()
@@ -3669,7 +3669,7 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
     // The symbolizer, which reads sections as ranges of the bytes, never
     // hands addr2line compressed bytes as DWARF.
     let Err(error) =
-        oer_tools_analysis_elf::dwarf::Symbolizer::shared(std::rc::Rc::from(&compressed[..]))
+        oer_tools_analysis_elf::dwarf::Symbolizer::shared(std::sync::Arc::from(&compressed[..]))
     else {
         panic!("the symbolizer read a compressed section");
     };
