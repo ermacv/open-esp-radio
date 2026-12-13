@@ -341,25 +341,35 @@ fn the_close_s_order_is_the_vendor_s() {
 }
 
 /// The wake's reset of the analog master over hosts idle as `idle` says:
-/// its result and the commands (the control-word writes, here the reset's
-/// pulses) the master saw.
-fn master_reset(idle: HostIdle) -> (Result<(), super::PhyTargetPortError>, usize) {
+/// its result, the commands (the control-word writes, here the reset's
+/// pulses) the master saw and the record.
+fn master_reset(
+    idle: HostIdle,
+) -> (
+    Result<(), super::PhyTargetPortError>,
+    usize,
+    crate::record::PhyRecord,
+) {
     let mut log = JournalLog::marked(PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AnalogMaster::new(HostScript::Idle(idle), AnalogAsWritten::new(0)),
         AsWritten,
     ));
+    let mut record = crate::record::PhyRecord::CLEAN;
     let reset = on(&mut log, |timer, hardware| {
-        radio_lifecycle::reset_wake_i2c_master(timer, hardware)
+        radio_lifecycle::reset_wake_i2c_master(timer, hardware, &mut record)
     });
-    (reset, log.answers().analog.commands())
+    (reset, log.answers().analog.commands(), record)
 }
 
 /// An idle host is left as it is: no reset pulse.
 #[test]
 fn the_wake_s_master_reset_pulses_no_idle_host() {
-    assert_eq!(master_reset(HostIdle::AtFirstRead), (Ok(()), 0));
+    assert_eq!(
+        master_reset(HostIdle::AtFirstRead),
+        (Ok(()), 0, crate::record::PhyRecord::CLEAN)
+    );
 }
 
 /// Hosts busy for the run's first microsecond: the first is pulsed and
@@ -368,17 +378,28 @@ fn the_wake_s_master_reset_pulses_no_idle_host() {
 fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
     assert_eq!(
         master_reset(HostIdle::After(oer_portable_time::Duration::from_micros(1))),
-        (Ok(()), 1)
+        (Ok(()), 1, crate::record::PhyRecord::CLEAN)
     );
 }
 
 /// A host busy after its pulse ends the reset at that host, the edge timed
-/// out, the second host not pulsed.
+/// out, the second host not pulsed; the record keeps the host.
 #[test]
 fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
+    let (reset, pulses, record) = master_reset(HostIdle::Never);
     assert_eq!(
-        master_reset(HostIdle::Never),
+        (reset, pulses),
         (Err(super::PhyTargetPortError::HardwareEdgeTimedOut), 1)
+    );
+    assert_eq!(record.count(), 1);
+    assert_eq!(
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((
+            crate::record::WaitSite::WakeMasterReset,
+            crate::record::Transaction::MasterReset(
+                oer_chips_esp32s31_hal::radio::phy::i2c::Host::Host0
+            )
+        ))
     );
 }
 
@@ -411,12 +432,14 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
     let difference = compare_runs(
         devices,
         |log| {
+            let mut record = crate::record::PhyRecord::CLEAN;
             assert_eq!(
                 on(log, |timer, hardware| {
-                    radio_lifecycle::reset_wake_i2c_master(timer, hardware)
+                    radio_lifecycle::reset_wake_i2c_master(timer, hardware, &mut record)
                 }),
                 Ok(())
             );
+            assert_eq!(record, crate::record::PhyRecord::CLEAN);
         },
         |log| {
             on(log, |counter, hardware| {
@@ -574,6 +597,80 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
             .windows(pairs.len())
             .any(|window| window == &pairs[..]),
         "the stage's pairs in order on the bus"
+    );
+}
+
+/// The wake with the bus's hosts busy from each of its commands: every
+/// run ends as its edge's timeout and its record keeps where, in the
+/// wake's order; the second I2C stage's and the TX capacitance's runs keep
+/// the byte they stopped at. Past its last command the wake ends and the
+/// record is clean.
+#[test]
+fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
+    use crate::record::WaitSite as Site;
+    let mut sites = std::vec::Vec::new();
+    let mut woke = false;
+    for from in 0..400 {
+        let mut log = JournalLog::marked(with_frequency(
+            PhyDevices::with_analog(
+                PbusScript::Idle(HostIdle::AtFirstRead),
+                WifiBaseband::Enabled,
+                AnalogMaster::new(
+                    HostScript::StuckFrom(from),
+                    SdmStable(AnalogAsWritten::new(0)),
+                ),
+                AsWritten,
+            ),
+            FrequencyReadiness::After(0),
+        ));
+        let mut state = PhyState::new(PhyConfig::production());
+        let memories = RadioMemories::new(&mut log, 0);
+        let woken = {
+            let log = &log;
+            let timer = Marking::new(log);
+            with_hardware(log, memories, |hardware| {
+                run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+                    &timer,
+                    hardware,
+                    &mut state,
+                    crate::channel::REGISTRATION_CHANNEL,
+                ))
+            })
+            .expect("each memory holds its block's window")
+        };
+        if woken == Ok(()) {
+            // Past the wake's last command: nothing ran out.
+            assert_eq!(*state.record(), crate::record::PhyRecord::CLEAN, "{from}");
+            woke = true;
+            break;
+        }
+        assert_eq!(
+            woken,
+            Err(super::PhyTargetPortError::HardwareEdgeTimedOut),
+            "{from}"
+        );
+        let last = state.record().last().expect("the record keeps where");
+        sites.push(last.site);
+        if matches!(last.site, Site::WakeI2cStageTwo | Site::WakeTxCap) {
+            assert!(
+                matches!(last.transaction, crate::record::Transaction::AnalogBus(_)),
+                "{from}: {last:?}"
+            );
+        }
+    }
+    assert!(woke, "the wake ends within its commands");
+    sites.dedup();
+    assert_eq!(
+        sites,
+        [
+            Site::WakeI2cConfiguration,
+            Site::WakeOpenI2c,
+            Site::WakeI2cConfiguration,
+            Site::WakeI2cStageTwo,
+            Site::WakeFrequencyI2c,
+            Site::WakeTxCap,
+            Site::WakeClockGenerator,
+        ]
     );
 }
 

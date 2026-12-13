@@ -208,7 +208,8 @@ where
     R: SharedPhyContext,
 {
     /// One operation of the analog control, whole. A bus wait that ran out
-    /// is its edge's timeout; the slot's refusal is the HAL's invariant.
+    /// is its edge's timeout, the record keeping which byte; the slot's
+    /// refusal is the HAL's invariant.
     fn control(&mut self, operation: Control) -> Result<(), PhyTargetPortError> {
         run_bluetooth_tx_power_control(
             self.registers,
@@ -217,7 +218,13 @@ where
         )
         .map(|_| ())
         .map_err(|failure| match failure {
-            BluetoothTxPowerControlFailure::Bus(_) => PhyTargetPortError::HardwareEdgeTimedOut,
+            BluetoothTxPowerControlFailure::Bus(fault) => {
+                self.record.exhausted(
+                    WaitSite::BluetoothTxPowerControl,
+                    crate::record::Transaction::AnalogBus(fault.address),
+                );
+                PhyTargetPortError::HardwareEdgeTimedOut
+            }
             BluetoothTxPowerControlFailure::TemperatureUnavailable
             | BluetoothTxPowerControlFailure::RestorePending
             | BluetoothTxPowerControlFailure::RestoreNotPending => {

@@ -54,6 +54,8 @@ pub enum WaitSite {
     TxPower,
     /// A force test of the Bluetooth TX power.
     BluetoothTxPower,
+    /// A bus transaction of the Bluetooth TX power's analog control.
+    BluetoothTxPowerControl,
     /// A field write of the RX gain.
     RxGainField,
     /// A field write of tracking.
@@ -98,6 +100,12 @@ pub enum WaitSite {
     ColdI2cConfiguration,
     /// A configuration operation of the retained wake.
     WakeI2cConfiguration,
+    /// The retained wake's second I2C initialization stage.
+    WakeI2cStageTwo,
+    /// The retained wake's reset of the analog I2C master.
+    WakeMasterReset,
+    /// The retained wake's TX capacitance write.
+    WakeTxCap,
     /// The RC calibration of the cold RF-init prefix.
     ColdRcCalibration,
     /// The charge pump calibration of the cold RF-init prefix.
@@ -131,6 +139,9 @@ pub enum Transaction {
     Pbus(ForceTest),
     /// An analog-bus transaction: the byte it stopped at.
     AnalogBus(Address),
+    /// The analog master's host stayed busy after its reset pulse: the
+    /// host.
+    MasterReset(oer_chips_esp32s31_hal::radio::phy::i2c::Host),
     /// The RFPLL's calibration did not report its lock within its poll;
     /// the procedure went on, as the vendor's does.
     RfpllLock,
@@ -200,11 +211,29 @@ pub enum Vertices {
     },
 }
 
-/// The record: its waits and its searches, two facts apart.
+/// The RX DC calibrations of the record: every search of every one
+/// converged, or the last calibration with a search that reached its
+/// iteration limit and how many calibrations had one, the count
+/// saturating (tasks/661: the vendor's guard, a search that does not
+/// converge, kept where it is seen).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RxDcSearches {
+    /// Every RX DC search since the registration began converged.
+    Converged,
+    /// At least one calibration had a search that did not.
+    Limited {
+        last: crate::rx::gain_calibration::PhyRxGainDcQuality,
+        count: NonZeroU16,
+    },
+}
+
+/// The record: its waits, its vertex searches and its RX DC searches,
+/// three facts apart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRecord {
     waits: Waits,
     vertices: Vertices,
+    rx_dc: RxDcSearches,
 }
 
 impl PhyRecord {
@@ -212,6 +241,7 @@ impl PhyRecord {
     pub const CLEAN: Self = Self {
         waits: Waits::Clean,
         vertices: Vertices::Found,
+        rx_dc: RxDcSearches::Converged,
     };
 
     /// The waits that ran out, saturating.
@@ -252,6 +282,29 @@ impl PhyRecord {
         };
     }
 
+    /// The RX DC calibrations, as a sum.
+    pub const fn rx_dc(&self) -> RxDcSearches {
+        self.rx_dc
+    }
+
+    /// Record an RX DC calibration's convergence: kept when a search
+    /// reached its iteration limit.
+    pub(crate) fn rx_dc_calibrated(
+        &mut self,
+        quality: crate::rx::gain_calibration::PhyRxGainDcQuality,
+    ) {
+        if quality.all_converged() {
+            return;
+        }
+        self.rx_dc = RxDcSearches::Limited {
+            last: quality,
+            count: match self.rx_dc {
+                RxDcSearches::Converged => NonZeroU16::MIN,
+                RxDcSearches::Limited { count, .. } => count.saturating_add(1),
+            },
+        };
+    }
+
     /// Record that a search found no vertex.
     pub(crate) fn missed_vertex(&mut self, last: MissedVertex) {
         self.vertices = Vertices::Missed {
@@ -268,7 +321,9 @@ impl PhyRecord {
 mod tests {
     use oer_chips_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 
-    use super::{MissedVertex, PhyRecord, Transaction, Vertices, WaitSite, Waits};
+    use core::num::NonZeroU16;
+
+    use super::{MissedVertex, PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite, Waits};
 
     const COMMAND: ForceTest = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
 
@@ -285,6 +340,52 @@ mod tests {
         }
         assert_eq!(record.count(), u16::MAX);
         assert_eq!(record.last().map(|last| last.site), Some(WaitSite::TxIq));
+    }
+
+    /// A calibration whose every search converged leaves the record as it
+    /// was; one with a search at its limit is kept, the last of them with
+    /// the count, apart from the waits and the vertices.
+    #[test]
+    fn an_rx_dc_calibration_is_kept_only_when_a_search_reached_its_limit() {
+        use crate::rx::gain_calibration::{FINE_CODES, PhyRxGainDcQuality};
+        let mut converged = PhyRxGainDcQuality::EMPTY;
+        for index in 0..11 {
+            converged.record_shared(index, true);
+        }
+        for index in 0..8 {
+            converged.record_wifi_baseband(index, true);
+        }
+        for index in 0..FINE_CODES as u8 {
+            converged.record_wifi_fine(index, true);
+        }
+        assert!(converged.all_converged());
+        let mut one_limited = converged;
+        one_limited.record_wifi_fine(2, false);
+
+        let mut record = PhyRecord::CLEAN;
+        record.rx_dc_calibrated(converged);
+        assert_eq!(record, PhyRecord::CLEAN);
+        record.rx_dc_calibrated(PhyRxGainDcQuality::EMPTY);
+        record.rx_dc_calibrated(converged);
+        record.rx_dc_calibrated(one_limited);
+        assert_eq!(
+            record.rx_dc(),
+            RxDcSearches::Limited {
+                last: one_limited,
+                count: NonZeroU16::new(2).expect("two"),
+            }
+        );
+        assert_eq!(
+            (record.waits(), record.vertices()),
+            (Waits::Clean, Vertices::Found)
+        );
+        for _ in 0..u32::from(u16::MAX) {
+            record.rx_dc_calibrated(one_limited);
+        }
+        assert!(matches!(
+            record.rx_dc(),
+            RxDcSearches::Limited { count, .. } if count.get() == u16::MAX
+        ));
     }
 
     #[test]
