@@ -41,6 +41,7 @@ pub mod hot;
 pub mod masks;
 pub mod memory;
 pub mod panics;
+pub mod placement;
 pub mod sites;
 pub mod stack;
 pub mod steps;
@@ -193,6 +194,12 @@ pub enum Part {
     /// The runtime's hot code calling cold, and SRAM code nothing hot
     /// reaches.
     HotReach { reach: hot::HotReach },
+    /// The runtime's placement against the chip's contract.
+    Placement { placement: placement::Placement },
+    /// The bootstrap's cache-off placement.
+    BootstrapPlacement {
+        placement: placement::BootstrapPlacement,
+    },
 }
 
 /// The stacks a stack report covers.
@@ -270,6 +277,8 @@ impl Part {
             Self::Panics { elf, .. } => panics_file(*elf),
             Self::Copies { .. } => "runtime-copies.txt",
             Self::HotReach { .. } => "runtime-hot-reach.txt",
+            Self::Placement { .. } => "placement.txt",
+            Self::BootstrapPlacement { .. } => "bootstrap-placement.txt",
         }
     }
 
@@ -288,6 +297,8 @@ impl Part {
             Self::Panics { panics, .. } => panics.render(),
             Self::Copies { copies } => copies.render(),
             Self::HotReach { reach } => reach.render(),
+            Self::Placement { placement } => placement.render(),
+            Self::BootstrapPlacement { placement } => placement.render(),
         }
     }
 }

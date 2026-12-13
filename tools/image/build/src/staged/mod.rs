@@ -200,14 +200,10 @@ pub(crate) fn build<H: Hold>(
             oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &elf)
         })
         .map_err(|error| log.failed("bootstrap cache-off placement", error))?;
-    write_new(
-        fs,
-        &output.join(oer_tools_image_checks::placement::BOOTSTRAP_REPORT),
-        placement.as_bytes(),
-    )?;
-    bundle
-        .reports
-        .push(oer_tools_image_checks::placement::BOOTSTRAP_REPORT.into());
+    let part = oer_tools_image_report::Part::BootstrapPlacement { placement };
+    write_new(fs, &output.join(part.file()), part.render().as_bytes())?;
+    bundle.reports.push(part.file().into());
+    sizes.analyzed.parts.push(part);
     laps.lap("bootstrap: cache-off placement");
     values
         .publish(&output)
