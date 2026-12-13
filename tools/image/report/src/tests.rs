@@ -194,6 +194,7 @@ fn the_parts_stand_in_the_records_order() {
             "runtime-stack-profile.txt",
             "runtime-indirect-sites.txt",
             "runtime-copies.txt",
+            "runtime-futures.txt",
             "runtime-panics.txt",
             "placement.txt",
             "bootstrap-placement.txt",

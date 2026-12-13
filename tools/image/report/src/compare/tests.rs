@@ -269,7 +269,7 @@ fn any_one_section_that_differs_makes_the_whole_differ() {
         assert!(comparison.same());
         comparison
     };
-    let one: [(&str, Change); 8] = [
+    let one: [(&str, Change); 10] = [
         ("memory", |c| {
             c.memory = Ok((crate::growth::Verdict::Report, 0, String::new()));
         }),
@@ -298,6 +298,14 @@ fn any_one_section_that_differs_makes_the_whole_differ() {
         ("panics", |c| c.panics = one_key()),
         ("indirect", |c| c.indirect = one_key()),
         ("copies", |c| c.copies = one_key()),
+        ("futures", |c| {
+            c.futures.push(Changed {
+                name: "a future".to_owned(),
+                base: Some(2008),
+                head: Some(2692),
+            });
+        }),
+        ("values", |c| c.values = one_key()),
     ];
     for (section, change) in one {
         let mut comparison = same();
@@ -319,4 +327,96 @@ fn any_one_section_that_differs_makes_the_whole_differ() {
     let mut unread = same();
     unread.memory = Err("not of one image".to_owned());
     assert!(!unread.same(), "memory not compared");
+}
+
+/// `report` with a futures part of `futures` (name, bytes) and `values`
+/// (poll, bytes, the function that returns each).
+fn with_futures(
+    mut report: Report,
+    futures: &[(&str, u64)],
+    values: &[(&str, u64, &str)],
+) -> Report {
+    use crate::futures::{Future, Futures, Kind, Reading, Value};
+    analyzed(&mut report).parts.push(Part::Futures {
+        futures: Futures {
+            futures: futures
+                .iter()
+                .map(|(name, bytes)| Future {
+                    name: (*name).to_owned(),
+                    kind: Kind::AsyncFn,
+                    bytes: *bytes,
+                    holder: None,
+                    waits: Vec::new(),
+                })
+                .collect(),
+            values: values
+                .iter()
+                .map(|(poll, bytes, function)| Value {
+                    site: 0x5000_0000,
+                    bytes: *bytes,
+                    poll: (*poll).to_owned(),
+                    frame: "a frame".to_owned(),
+                    source: vec!["src/a.rs:1".to_owned()],
+                    reading: Reading::Returned {
+                        function: (*function).to_owned(),
+                        ty: "Readings".to_owned(),
+                    },
+                })
+                .collect(),
+        },
+    });
+    report
+}
+
+#[test]
+fn a_large_future_that_grew_came_or_went_and_a_value_in_a_poll_are_named() {
+    let base = with_futures(
+        record(),
+        &[
+            ("image::registered", 8344),
+            ("image::turn", 2008),
+            ("image::window", 384),
+            ("image::gone", 1500),
+        ],
+        &[("image::registered", 2692, "pair::up")],
+    );
+    let head = with_futures(
+        record(),
+        &[
+            ("image::registered", 9160),
+            ("image::turn", 2008),
+            ("image::window", 400),
+            ("image::new", 1024),
+        ],
+        &[],
+    );
+    let comparison = compare(&base, &head);
+    let futures: Vec<(&str, Option<u64>, Option<u64>)> = comparison
+        .futures
+        .iter()
+        .map(|future| (future.name.as_str(), future.base, future.head))
+        .collect();
+    // The window grew below the size listed: not named.
+    assert_eq!(
+        futures,
+        [
+            ("image::registered", Some(8344), Some(9160)),
+            ("image::new", None, Some(1024)),
+            ("image::gone", Some(1500), None),
+        ]
+    );
+    assert_eq!(
+        comparison.values.gone,
+        [(
+            "image::registered: 2692 bytes, returned by value by pair::up: Readings".to_owned(),
+            1
+        )]
+    );
+    assert!(!comparison.same());
+    let text = comparison.render(&base, &head);
+    assert!(
+        text.contains("## Futures of at least 1024 bytes\nimage::registered: 8344 → 9160\nimage::new: none → 1024\nimage::gone: 1500 → none\n"),
+        "{text}"
+    );
+    assert!(compare(&base, &base).same());
 }

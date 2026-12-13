@@ -246,6 +246,26 @@ carries both marks on every site. How often a site runs is not known statically:
 a mark says where it may repeat. The report decides nothing and fails no
 build.
 
+Beside the copy report, `runtime-futures.txt` lists the runtime's futures
+and the large values their polls copy (`futures.rs`; the record's part,
+`oer_tools_image_report::futures::Futures`). From the image's DWARF, one
+pass of its own: every future (a structure `{async_fn_env#N}` or
+`{async_block_env#N}`), its size, the future whose state holds it across a
+wait, and for each wait (`SuspendK`) its line and the members of at least
+128 bytes it holds (`futures::MEMBER_BYTES`), each with its type. The poll
+of a future is the subprogram whose first parameter is its `Pin<&mut _>`.
+Each copy site of at least 1 024 bytes (`futures::VALUE_BYTES`) whose
+inline chain passes a future's poll is listed with that future, its frame
+and its chain, and read as what it copies: the result of the chain's
+innermost function, returned by value, where that function returns a type
+of exactly the copy's size; a future of exactly that size, carried; or a
+value of that size. A copy carries no type: the reading is the report's,
+not the machine code's. A future no copy reads as carried lies where it was
+made, in its holder's state or its task's place. The report decides
+nothing and fails no build; `cargo fw compare` names the futures of at
+least 1 024 bytes that grew, came or went and the values in a poll that
+came and went.
+
 The S31 accesses flash and PSRAM through separate MSPI controllers: a flash
 operation does not disable the PSRAM cache. Placement follows this hardware
 contract. The image linker runs the same interrupt analysis and `CodePlacement`

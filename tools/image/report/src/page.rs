@@ -1,7 +1,7 @@
 //! The record as one self-contained page (`report.html`): the gates and
 //! their verdicts first, then memory, stacks, harts and interrupts,
-//! stretches, placement, copies and indirect calls, panic sites and the
-//! build's steps, each chart beside its table.
+//! stretches, placement, copies and indirect calls, futures and the large
+//! values their polls copy, panic sites and the build's steps, each chart beside its table.
 //!
 //! The page is rendered from the record alone. It has no script, loads
 //! nothing, draws its charts as inline SVG on the host (each mark's value
@@ -11,6 +11,7 @@
 //! holds as a report.
 
 use crate::copies::Repeated;
+use crate::futures::{Reading, VALUE_BYTES};
 use crate::harts::CoreStack;
 use crate::interrupts::{Depth, Guard, InterruptStack};
 use crate::memory::{Memory, SectionClass};
@@ -200,6 +201,7 @@ pub fn render(report: &Report) -> String {
             stretches(&mut out, analyzed);
             placement(&mut out, analyzed);
             copies_and_sites(&mut out, analyzed);
+            futures(&mut out, analyzed);
             panics(&mut out, analyzed);
             warnings(&mut out, analyzed);
         }
@@ -907,6 +909,68 @@ fn copies_and_sites(out: &mut String, analyzed: &Analyzed) {
             ));
         }
         out.push_str("</tbody></table>");
+    }
+}
+
+/// The futures of at least [`VALUE_BYTES`] with where each lies, marked
+/// where a copy of its size lies in a poll; and the large values copied in
+/// a poll, each with what it is read as.
+fn futures(out: &mut String, analyzed: &Analyzed) {
+    let all = parts(analyzed, |part| match part {
+        Part::Futures { futures } => Some(futures),
+        _ => None,
+    });
+    for futures in all {
+        let large: Vec<_> = futures
+            .futures
+            .iter()
+            .filter(|future| future.bytes >= VALUE_BYTES)
+            .collect();
+        out.push_str(&format!(
+            "<h2>Futures and values by value</h2><div class=\"note\">{} futures in the image's DWARF; the {} of at least {} bytes below. A future in its holder's state, or no holder's, is made in its place; one a copy of its size in a poll reads as carried is marked. Copies of at least {} bytes in a poll are listed with what each is read as: a copy carries no type.</div>",
+            futures.futures.len(),
+            large.len(),
+            grouped(VALUE_BYTES),
+            grouped(VALUE_BYTES),
+        ));
+        if !large.is_empty() {
+            out.push_str("<table><thead><tr><th>future</th><th class=\"n\">bytes</th><th>where it lies</th><th>its largest member across a wait</th></tr></thead><tbody>");
+            for future in large {
+                let carried = futures.values.iter().any(|value| {
+                    matches!(&value.reading, Reading::Future { futures } if futures.contains(&future.name))
+                });
+                let largest = future
+                    .waits
+                    .iter()
+                    .flat_map(|wait| wait.members.iter())
+                    .max_by_key(|member| member.bytes)
+                    .map_or_else(String::new, |member| {
+                        format!("{} {} B", escape(&member.name), grouped(member.bytes))
+                    });
+                out.push_str(&format!(
+                    "<tr{}><td>{}</td><td class=\"n\">{}</td><td>{}</td><td>{}</td></tr>",
+                    if carried { " class=\"warn\"" } else { "" },
+                    named(&future.name, 64),
+                    grouped(future.bytes),
+                    escape(&future.place(&futures.values)),
+                    largest,
+                ));
+            }
+            out.push_str("</tbody></table>");
+        }
+        if !futures.values.is_empty() {
+            out.push_str("<h3>Values copied in a poll</h3><table><thead><tr><th class=\"n\">bytes</th><th>poll of</th><th>read as</th><th>source</th></tr></thead><tbody>");
+            for value in &futures.values {
+                out.push_str(&format!(
+                    "<tr><td class=\"n\">{}</td><td>{}</td><td>{}</td><td><code>{}</code></td></tr>",
+                    grouped(value.bytes),
+                    named(&value.poll, 48),
+                    escape(&value.reading.text()),
+                    escape(&value.source.join(" <- ")),
+                ));
+            }
+            out.push_str("</tbody></table>");
+        }
     }
 }
 

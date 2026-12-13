@@ -2,7 +2,8 @@
 //! shrank in memory ([`crate::growth`]), each stack's bound and its
 //! deepest chain, the interrupt table's entries, the gates' verdicts, the
 //! panic sites, indirect sites and copies on repeated paths that came and
-//! went; as text, and as a page with both columns. The build's steps are
+//! went, the futures that grew, came or went and the values copied in a
+//! poll that came and went; as text, and as a page with both columns. The build's steps are
 //! shown as figures and left out of whether the two are the same.
 //!
 //! A site is known across the builds by what does not move with the code
@@ -13,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::copies::Repeated;
+use crate::futures::VALUE_BYTES;
 use crate::page::{STYLE, bars, escape, finding_text, grouped, named, short, task_profiles};
 use crate::stack::RootProfile;
 use crate::{Analysis, Analyzed, CheckedElf, Part, Pass, Report, Verdict};
@@ -94,6 +96,12 @@ pub struct Comparison {
     pub panics: Came,
     pub indirect: Came,
     pub copies: Came,
+    /// The futures of at least [`VALUE_BYTES`] on either side whose size
+    /// differs, new ones and gone ones, by name.
+    pub futures: Vec<Changed<u64>>,
+    /// The values copied in a poll, by the poll's future, their bytes and
+    /// what each is read as.
+    pub values: Came,
     /// Each step's time in milliseconds, in the head's order then the
     /// base's own.
     pub steps: Vec<Changed<u64>>,
@@ -110,6 +118,8 @@ impl Comparison {
             && self.panics.is_empty()
             && self.indirect.is_empty()
             && self.copies.is_empty()
+            && self.futures.is_empty()
+            && self.values.is_empty()
     }
 }
 
@@ -276,6 +286,51 @@ fn copy_keys(part: &Part) -> Vec<String> {
     }
 }
 
+/// Every future of `report`, by name, with its size.
+fn futures(report: &Report) -> Vec<(String, u64)> {
+    analyzed(report)
+        .into_iter()
+        .flat_map(|analyzed| analyzed.parts.iter())
+        .flat_map(|part| match part {
+            Part::Futures { futures } => futures
+                .futures
+                .iter()
+                .map(|future| (future.name.clone(), future.bytes))
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The futures whose size differs, by name, where either side's is at
+/// least [`VALUE_BYTES`].
+fn futures_changed(base: &Report, head: &Report) -> Vec<Changed<u64>> {
+    changed(&futures(base), &futures(head))
+        .into_iter()
+        .filter(|future| {
+            future.base.unwrap_or(0) >= VALUE_BYTES || future.head.unwrap_or(0) >= VALUE_BYTES
+        })
+        .collect()
+}
+
+fn value_keys(part: &Part) -> Vec<String> {
+    match part {
+        Part::Futures { futures } => futures
+            .values
+            .iter()
+            .map(|value| {
+                format!(
+                    "{}: {} bytes, {}",
+                    value.poll,
+                    value.bytes,
+                    value.reading.text()
+                )
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// A source line's file: `path:line` without its line, which moves with
 /// any edit above it.
 fn file_of(line: &str) -> &str {
@@ -345,6 +400,8 @@ pub fn compare(base: &Report, head: &Report) -> Comparison {
         panics: Came::of(keys(base, panic_keys), keys(head, panic_keys)),
         indirect: Came::of(keys(base, indirect_keys), keys(head, indirect_keys)),
         copies: Came::of(keys(base, copy_keys), keys(head, copy_keys)),
+        futures: futures_changed(base, head),
+        values: Came::of(keys(base, value_keys), keys(head, value_keys)),
         steps: steps_changed,
     }
 }
@@ -444,6 +501,21 @@ impl Comparison {
         came_text(&mut out, "Panic sites", &self.panics);
         came_text(&mut out, "Indirect sites", &self.indirect);
         came_text(&mut out, "Copies on repeated paths", &self.copies);
+        push_line!(out, "\n## Futures of at least {VALUE_BYTES} bytes");
+        if self.futures.is_empty() {
+            push_line!(out, "no change");
+        }
+        for future in &self.futures {
+            let bytes = |bytes: &u64| bytes.to_string();
+            push_line!(
+                out,
+                "{}: {} → {}",
+                future.name,
+                or_none(future.base.as_ref(), bytes),
+                or_none(future.head.as_ref(), bytes)
+            );
+        }
+        came_text(&mut out, "Values copied in a poll", &self.values);
         push_line!(out, "\n## Steps (ms; not compared)");
         for step in &self.steps {
             let shown = |ms: Option<&u64>| or_none(ms, ToString::to_string);
@@ -511,11 +583,22 @@ impl Comparison {
             }
             out.push_str("</div>");
         }
+        out.push_str(&format!(
+            "<h2>Futures of at least {} bytes</h2>",
+            grouped(VALUE_BYTES)
+        ));
+        side_table(
+            &mut out,
+            &self.futures,
+            |bytes| grouped(*bytes),
+            Some(|base: &u64, head: &u64| signed(*base, *head)),
+        );
         for (title, came) in [
             ("Interrupt table", &self.interrupts),
             ("Panic sites", &self.panics),
             ("Indirect sites", &self.indirect),
             ("Copies on repeated paths", &self.copies),
+            ("Values copied in a poll", &self.values),
         ] {
             out.push_str(&format!("<h2>{title}</h2>"));
             if came.is_empty() {

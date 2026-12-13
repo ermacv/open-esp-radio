@@ -139,8 +139,10 @@ enum Command {
         additional: Vec<std::path::PathBuf>,
     },
     /// Compare two image records: memory, stacks and their deepest chains,
-    /// the interrupt table, the gates, and the panic sites, indirect sites
-    /// and repeated copies that came and went; the steps' times as figures.
+    /// the interrupt table, the gates, the futures of at least 1 024 bytes
+    /// that grew, came or went, and the panic sites, indirect sites,
+    /// repeated copies and values copied in a poll that came and went; the
+    /// steps' times as figures.
     /// Each side is a record (report.json) or an image's output directory.
     /// Prints text, or with `--html` a page with both columns; keeps
     /// nothing. Exit 0 when compared, 1 for unreadable input.

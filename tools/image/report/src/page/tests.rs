@@ -186,3 +186,95 @@ fn figures_are_grouped_and_bars_scale_to_the_most() {
     assert_eq!(length(10, 0), 0);
     assert_eq!(kib(1536), "1.5 KB");
 }
+
+/// `report` with a futures part: a large future in its holder, one a copy
+/// in a poll reads as carried, a small one, and one value returned by
+/// value.
+fn with_futures(mut report: Report) -> Report {
+    use crate::futures::{Future, Futures, Kind, Member, Reading, Value, Wait};
+    let future = |name: &str, bytes: u64, holder: Option<&str>| Future {
+        name: name.to_owned(),
+        kind: Kind::AsyncFn,
+        bytes,
+        holder: holder.map(str::to_owned),
+        waits: vec![Wait {
+            number: 3,
+            source: Some("image.rs:2372".to_owned()),
+            members: vec![Member {
+                name: "up".to_owned(),
+                ty: "Readings".to_owned(),
+                bytes: 2692,
+            }],
+        }],
+    };
+    analyzed(&mut report).parts.push(Part::Futures {
+        futures: Futures {
+            futures: vec![
+                future("image::registered", 9160, Some("image::worker")),
+                future("image::carried", 2008, Some("image::registered")),
+                future("image::window", 384, Some("image::registered")),
+            ],
+            values: vec![
+                Value {
+                    site: 1,
+                    bytes: 2692,
+                    poll: "image::registered".to_owned(),
+                    frame: "radio::poll_apart".to_owned(),
+                    source: vec!["pair.rs:310".to_owned(), "image.rs:2347".to_owned()],
+                    reading: Reading::Returned {
+                        function: "pair::up".to_owned(),
+                        ty: "Readings".to_owned(),
+                    },
+                },
+                Value {
+                    site: 2,
+                    bytes: 2008,
+                    poll: "image::registered".to_owned(),
+                    frame: "radio::poll_apart".to_owned(),
+                    source: Vec::new(),
+                    reading: Reading::Future {
+                        futures: vec!["image::carried".to_owned()],
+                    },
+                },
+            ],
+        },
+    });
+    report
+}
+
+#[test]
+fn the_large_futures_and_the_values_copied_in_a_poll_have_their_section() {
+    let page = render(&with_futures(record()));
+    let section = page
+        .split("<h2>Futures and values by value</h2>")
+        .nth(1)
+        .and_then(|rest| rest.split("<h2>").next())
+        .expect("the section");
+    assert!(section.contains("3 futures in the image"), "{section}");
+    // The two of at least 1 024 bytes are rows, the window is not; the
+    // two values are rows of their own table.
+    let futures_rows =
+        section.matches("<tr><td>").count() + section.matches("<tr class=\"warn\"><td>").count();
+    assert_eq!(futures_rows, 2, "{section}");
+    assert_eq!(
+        section.matches("<tr><td class=\"n\">").count(),
+        2,
+        "{section}"
+    );
+    assert!(!section.contains("image::window"), "{section}");
+    // The one a copy reads as carried is marked; the other is not.
+    assert!(
+        section.contains("<tr class=\"warn\"><td><span title=\"image::carried\""),
+        "{section}"
+    );
+    assert!(
+        section.contains("in image::worker&#39;s state"),
+        "{section}"
+    );
+    assert!(
+        section.contains("returned by value by pair::up: Readings"),
+        "{section}"
+    );
+    // Without the part, no section.
+    assert!(!render(&record()).contains("Futures and values by value"));
+}
