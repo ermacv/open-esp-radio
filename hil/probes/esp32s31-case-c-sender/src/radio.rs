@@ -30,7 +30,7 @@ use oer_chips_esp32s31_radio_phy::{
     PhyTemperatureOutcome, PhyTxTargetPowerProfile, RomShortDelay, TableFrequency, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
-    record::{PhyRecord, Transaction, WaitSite},
+    record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
 };
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
@@ -209,6 +209,57 @@ pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
             },
         }),
     }
+}
+
+/// The PHY record's searches as the service reports them.
+pub(crate) fn searches_of(record: &PhyRecord) -> service::Searches {
+    service::Searches::Read {
+        vertices: match record.vertices() {
+            Vertices::Found => service::Vertices::Found,
+            Vertices::Missed { last, count } => service::Vertices::Missed {
+                last: service::MissedVertex {
+                    row: last.row,
+                    component: last.component,
+                    fits: last.fits,
+                    code: last.code,
+                },
+                count: count.get(),
+            },
+        },
+        rx_dc: match record.rx_dc() {
+            RxDcSearches::Converged => service::RxDcSearches::Converged,
+            RxDcSearches::Limited { last, count } => service::RxDcSearches::Limited {
+                last: service::RxDcQuality {
+                    shared_baseband: mask(last.shared_baseband()),
+                    wifi_baseband: mask(last.wifi_baseband()),
+                    wifi_fine: mask(last.wifi_fine()),
+                },
+                count: count.get(),
+            },
+        },
+    }
+}
+
+/// A bank's searches as the link carries them: bit `i` set where search
+/// `i` converged. Each bank has at most 16 searches, so the mask's width
+/// is the result's, checked where it is built.
+fn mask<
+    M: From<u8> + core::ops::BitOr<Output = M> + core::ops::Shl<usize, Output = M>,
+    const N: usize,
+>(
+    converged: [bool; N],
+) -> M {
+    const {
+        if N > 8 * core::mem::size_of::<M>() {
+            panic!("a bank's searches fit its mask");
+        }
+    }
+    converged
+        .into_iter()
+        .enumerate()
+        .fold(M::from(0), |mask, (index, converged)| {
+            mask | (M::from(u8::from(converged)) << index)
+        })
 }
 
 /// A wait's site as the service names it.

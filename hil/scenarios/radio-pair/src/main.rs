@@ -27,7 +27,7 @@ use std::{
 
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
-    LastPass, PassThreshold, PhyRecord, ReceiveCounters, ReceiverRequest, Record,
+    LastPass, PassThreshold, PhyRecord, PhySearches, ReceiveCounters, ReceiverRequest, Record,
     RegistrationWaits, Round, SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall,
     Stood, Stop, Stopped, Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
@@ -457,6 +457,8 @@ fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 keep(cx, role, "channel-micros", &channel_micros);
                 keep(cx, role, "temperature-dac", &temperature_dac);
                 keep(cx, role, "phy-record", &record);
+                let searches = cx.device(role)?.call(PhySearches, STEP)?;
+                keep(cx, role, "phy-searches", &searches);
                 if let Err(record) = phy_clean(record) {
                     failed.push(format!("{role}: bring-up: {record}"));
                 }
@@ -656,6 +658,8 @@ fn turns(
     }
     keep(cx, RECEIVER, &format!("{name}-turns"), &turns);
     keep(cx, RECEIVER, &format!("{name}-passes"), &passes);
+    let searches = cx.device(RECEIVER)?.call(PhySearches, STEP)?;
+    keep(cx, RECEIVER, &format!("{name}-phy-searches"), &searches);
     counters(cx, RECEIVER, &format!("counters-{name}"))
 }
 

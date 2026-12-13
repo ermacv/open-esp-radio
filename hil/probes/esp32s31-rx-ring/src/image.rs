@@ -1153,6 +1153,7 @@ pub(crate) enum Answer {
     SnapshotPage(service::SnapshotPage),
     BroughtUp(service::BroughtUp),
     Waits(service::Waits),
+    Searches(service::Searches),
     Counters(service::Counters),
     Stopped(service::Stopped),
     Expecting(service::Expecting),
@@ -1213,6 +1214,12 @@ impl From<service::SnapshotPage> for Answer {
 impl From<service::BroughtUp> for Answer {
     fn from(answer: service::BroughtUp) -> Self {
         Self::BroughtUp(answer)
+    }
+}
+
+impl From<service::Searches> for Answer {
+    fn from(answer: service::Searches) -> Self {
+        Self::Searches(answer)
     }
 }
 
@@ -1295,6 +1302,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::SnapshotPage(answer) => frame.write(answer),
             Self::BroughtUp(answer) => frame.write(answer),
             Self::Waits(answer) => frame.write(answer),
+            Self::Searches(answer) => frame.write(answer),
             Self::Counters(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
             Self::Expecting(answer) => frame.write(answer),
@@ -1824,6 +1832,7 @@ fn refuse(
 ) {
     match request {
         ReceiverCommand::RegistrationWaits(_) => answer(identity, book.registration()),
+        ReceiverCommand::PhySearches(_) => answer(identity, service::Searches::Refused(refusal)),
         ReceiverCommand::SnapshotUp(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -2377,6 +2386,13 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             }
             ReceiverCommand::SnapshotUp(request) => answer(id, pair::page(&up, request.page)),
             ReceiverCommand::RegistrationWaits(_) => answer(id, timer.tally().registration()),
+            ReceiverCommand::PhySearches(_) => answer(
+                id,
+                match &receiving {
+                    Receiving::Up { open, .. } => crate::radio::searches_of(open.state().record()),
+                    Receiving::Stopped => service::Searches::Refused(Refusal::Down),
+                },
+            ),
             ReceiverCommand::RestoreFields(_) => answer(id, fields.table()),
             ReceiverCommand::PowerWords(request) => match record.at(&held, request.which) {
                 Some(words) => answer(id, pair::page(words, request.page)),
@@ -2981,6 +2997,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     // Answered above.
                     ReceiverCommand::SnapshotUp(_)
                     | ReceiverCommand::RegistrationWaits(_)
+                    | ReceiverCommand::PhySearches(_)
                     | ReceiverCommand::BringUp(_)
                     | ReceiverCommand::ReceiveCounters(_)
                     | ReceiverCommand::Stop(_)

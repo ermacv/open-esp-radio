@@ -45,6 +45,8 @@ oer_protocols_hil_protocol::messages! {
     topic BroughtUp = "radio-pair/brought-up";
     endpoint RegistrationWaits = "radio-pair/registration-waits" => Waits;
     topic Waits = "radio-pair/waits";
+    endpoint PhySearches = "radio-pair/phy-searches" => Searches;
+    topic Searches = "radio-pair/searches";
     endpoint ReceiveCounters = "radio-pair/receive-counters" => Counters;
     topic Counters = "radio-pair/counters";
     endpoint Stop = "radio-pair/stop" => Stopped;
@@ -399,6 +401,11 @@ pub struct BringUp;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct RegistrationWaits;
 
+/// Ask for the PHY record's searches, as [`Searches`]. The bring-up's and
+/// the turn's answers have no room left in a frame for them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PhySearches;
+
 /// The answer to [`BringUp`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum BroughtUp {
@@ -478,11 +485,64 @@ pub struct ReadinessPolls {
 /// The PHY's diagnostic record after an operation (the PHY's
 /// `record::PhyRecord`): how many of its hardware's waits ran out since the
 /// registration began, saturating, and the last one's site and
-/// transaction.
+/// transaction. Its searches are [`PhySearches`]'s.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct PhyRecord {
     pub count: u16,
     pub last: Option<ExhaustedWait>,
+}
+
+/// The PHY record's searches, the answer to [`PhySearches`]: read from the
+/// open radio's record, or refused when there is none. Apart from
+/// [`PhyRecord`], which the turn's and the bring-up's answers carry and
+/// whose frame has no room for them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Searches {
+    Read {
+        vertices: Vertices,
+        rx_dc: RxDcSearches,
+    },
+    Refused(Refusal),
+}
+
+/// The TX DC searches through the power detector (the PHY's
+/// `record::Vertices`): every one found its vertex, or the last that did
+/// not and how many did not, saturating.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Vertices {
+    Found,
+    Missed { last: MissedVertex, count: u16 },
+}
+
+/// A search that found no vertex (the PHY's `record::MissedVertex`): its
+/// row, its component, the fits it took and the code it kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct MissedVertex {
+    pub row: u8,
+    pub component: u8,
+    pub fits: u8,
+    pub code: u16,
+}
+
+/// The RX DC calibrations (the PHY's `record::RxDcSearches`): every search
+/// converged, or the last calibration with a search at its iteration limit
+/// and how many calibrations had one, saturating.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RxDcSearches {
+    Converged,
+    Limited { last: RxDcQuality, count: u16 },
+}
+
+/// One RX DC calibration's searches, each converged or at its limit (the
+/// PHY's `PhyRxGainDcQuality`), as the link carries them: one mask a bank,
+/// bit `i` set where search `i` converged. The shared bank's baseband gains
+/// 0 to 10, the Wi-Fi bank's 0 to 7, the fine radio searches in their order
+/// (five).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RxDcQuality {
+    pub shared_baseband: u16,
+    pub wifi_baseband: u8,
+    pub wifi_fine: u8,
 }
 
 /// A wait that ran out: its site and its transaction's kind (the PHY's
@@ -1575,6 +1635,7 @@ oer_protocols_hil_agent::service! {
         SnapshotUp(SnapshotUp) => command snapshot_up,
         BringUp(BringUp) => command bring_up,
         RegistrationWaits(RegistrationWaits) => command registration_waits,
+        PhySearches(PhySearches) => command phy_searches,
         ReceiveCounters(ReceiveCounters) => command receive_counters,
         Stop(Stop) => command stop,
         Target(Target) => command target,
@@ -1592,6 +1653,7 @@ oer_protocols_hil_agent::service! {
         SnapshotUp(SnapshotUp) => command snapshot_up,
         BringUp(BringUp) => command bring_up,
         RegistrationWaits(RegistrationWaits) => command registration_waits,
+        PhySearches(PhySearches) => command phy_searches,
         ReceiveCounters(ReceiveCounters) => command receive_counters,
         Stop(Stop) => command stop,
         Expect(Expect) => command expect,

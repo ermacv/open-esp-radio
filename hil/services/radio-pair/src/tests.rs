@@ -387,6 +387,28 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             }),
         ),
         (
+            "searches",
+            encoded_length(&Searches::Read {
+                vertices: Vertices::Missed {
+                    last: MissedVertex {
+                        row: u8::MAX,
+                        component: u8::MAX,
+                        fits: u8::MAX,
+                        code: u16::MAX,
+                    },
+                    count: u16::MAX,
+                },
+                rx_dc: RxDcSearches::Limited {
+                    last: RxDcQuality {
+                        shared_baseband: u16::MAX,
+                        wifi_baseband: u8::MAX,
+                        wifi_fine: u8::MAX,
+                    },
+                    count: u16::MAX,
+                },
+            }),
+        ),
+        (
             "bursted",
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,
@@ -454,16 +476,16 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     let sender: BTreeSet<_> = SenderRequest::KEYS.iter().copied().collect();
     let receiver: BTreeSet<_> = ReceiverRequest::KEYS.iter().copied().collect();
     let shared: BTreeSet<_> = sender.intersection(&receiver).copied().collect();
-    // Seven endpoints (two snapshots, the bring-up, the registration's
-    // waits, the counters, the stop, the level's restart) and their six
-    // answers: the two snapshots share their page.
-    assert_eq!(shared.len(), 13);
+    // Eight endpoints (two snapshots, the bring-up, the registration's
+    // waits, the PHY record's searches, the counters, the stop, the level's
+    // restart) and their seven answers: the two snapshots share their page.
+    assert_eq!(shared.len(), 15);
     // Each side's own: the sender four endpoints and four answers, the
     // receiver ten and nine (the hand-over's, the take-down's, the warm
     // reset's, the restore fields' and the last pass's among them; the
     // power words answer with the page).
-    assert_eq!(sender.len(), 13 + 8);
-    assert_eq!(receiver.len(), 13 + 21);
+    assert_eq!(sender.len(), 15 + 8);
+    assert_eq!(receiver.len(), 15 + 21);
 }
 
 fn signal_of(values: &[i8]) -> Signal {
