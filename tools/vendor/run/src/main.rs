@@ -440,6 +440,28 @@ fn compare(
                 }
             };
             let judged = report::registration(&mut out, &compared, &names);
+            // tasks/683, the trial branch only: the vendor's procedures by
+            // name, as its parents' calls cut the record.
+            if std::env::var_os("OER_683_PROCEDURES").is_some() {
+                let mut counted: std::collections::BTreeMap<String, usize> =
+                    std::collections::BTreeMap::new();
+                let mut order: Vec<String> = Vec::new();
+                for (_, target) in &compared.vendor_calls {
+                    let name =
+                        names(*target).map_or_else(|| format!("{target:#010x}"), str::to_owned);
+                    if !counted.contains_key(&name) {
+                        order.push(name.clone());
+                    }
+                    *counted.entry(name).or_default() += 1;
+                }
+                out.push_str("procedures (first-call order, calls):\n");
+                for name in order {
+                    out.push_str(&format!(
+                        "  {name}\t{}\n",
+                        counted.get(&name).copied().unwrap_or(0)
+                    ));
+                }
+            }
             out.push_str(&format!("verdict {:?}\n", judged.verdict));
             Ok((out, judged))
         }
