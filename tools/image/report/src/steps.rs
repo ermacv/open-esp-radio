@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// A clock: the time since an origin of its own.
-pub type Clock<'c> = &'c dyn Fn() -> Duration;
+pub type Clock<'c> = &'c (dyn Fn() -> Duration + Sync);
 
 /// One step of the build and the time it took.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

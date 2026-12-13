@@ -660,10 +660,12 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
         let original = arguments.clone();
         let mut links = Vec::new();
         // A clock that moves one millisecond each time it is read.
-        let ticks = std::cell::Cell::new(0_u64);
+        let ticks = std::sync::atomic::AtomicU64::new(0);
         let clock = || {
-            ticks.set(ticks.get() + 1);
-            std::time::Duration::from_millis(ticks.get())
+            // ORDERING: one thread reads the test's clock.
+            std::time::Duration::from_millis(
+                ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+            )
         };
         let mut laps = oer_tools_image_report::steps::Laps::start(&clock);
         let status = link(

@@ -176,17 +176,23 @@ pub struct CheckOutcome {
 }
 
 impl CheckOutcome {
-    /// Write `part`'s text report into `output` in `fs`, then keep the part
-    /// and the report's name.
-    pub(crate) fn add(
-        &mut self,
-        fs: &dyn oer_tools_os_durable::FileSystem,
-        output: &Path,
-        part: oer_tools_image_report::Part,
-    ) -> Result<()> {
-        crate::write_over(fs, output.join(part.file()), part.render())?;
+    /// Keep `part` and its report's name; [`CheckOutcome::write`] writes
+    /// the reports, so a check that makes parts touches no file.
+    pub(crate) fn add(&mut self, part: oer_tools_image_report::Part) {
         self.reports.push(part.file().to_owned());
         self.parts.push(part);
+    }
+
+    /// Write each part's text report into `output` in `fs`, in the parts'
+    /// order.
+    pub(crate) fn write(
+        &self,
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        output: &Path,
+    ) -> Result<()> {
+        for part in &self.parts {
+            crate::write_over(fs, output.join(part.file()), part.render())?;
+        }
         Ok(())
     }
 }
@@ -339,6 +345,50 @@ fn rom_code(
 }
 
 /// The result of an analysis that ran: passed, or failed with its error.
+/// The panic check of `elf` over `roots`, held to `contract`, or the result
+/// that stands in for it when the roots or the contract are missing.
+fn panics_of(
+    image: &crate::stack::Image,
+    contract: Option<&panics::Contract>,
+    elf: CheckedElf,
+    roots: std::result::Result<Vec<panics::Root>, CheckResult>,
+    outcome: &mut CheckOutcome,
+) {
+    let result = match (roots, contract) {
+        (Err(result), _) => result,
+        (Ok(_), None) => CheckResult::MissingContract(
+            "the image build supplies no panic contract (crate layers and budget)".to_owned(),
+        ),
+        (Ok(roots), Some(contract)) => {
+            let report = panics::Report {
+                elf,
+                roots,
+                names: &image.names,
+            };
+            outcome.add(Part::Panics {
+                elf,
+                panics: report.part(contract),
+            });
+            outcome.warnings.extend(report.warnings(contract));
+            CheckResult::Passed
+        }
+    };
+    outcome.results.push((PANICS.to_owned(), result));
+}
+
+/// The frame check of `elf`, held to `policy`'s move limit.
+fn frames_of(
+    image: &crate::stack::Image,
+    policy: &StackPolicy,
+    elf: CheckedElf,
+    outcome: &mut CheckOutcome,
+) {
+    let (part, audit) = crate::stack::frames::audit(image, policy, elf);
+    outcome.add(part);
+    let result = ran(audit.map(|warnings| outcome.warnings.extend(warnings)));
+    outcome.results.push((FRAMES.to_owned(), result));
+}
+
 fn ran(analysis: Result<()>) -> CheckResult {
     match analysis {
         Ok(()) => CheckResult::Passed,
@@ -380,6 +430,17 @@ impl Gates {
     /// fails; one whose chip data or policy is absent is a missing
     /// contract, never "not applicable".
     pub fn runtime(
+        &self,
+        parent: oer_tools_os_process::Parent,
+        input: &CheckInput<'_>,
+    ) -> Result<CheckOutcome> {
+        let outcome = self.runtime_parts(parent, input)?;
+        outcome.write(input.fs, input.output)?;
+        Ok(outcome)
+    }
+
+    /// The runtime's checks, their parts kept and no report written.
+    fn runtime_parts(
         &self,
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
@@ -480,14 +541,10 @@ impl Gates {
                         &interrupt_stacks,
                         input.critical_section_hart,
                     )?;
-                    outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::CriticalSection {
-                            section: critical_section,
-                        },
-                    )?;
-                    outcome.add(input.fs, input.output, Part::Cores { cores })?;
+                    outcome.add(Part::CriticalSection {
+                        section: critical_section,
+                    });
+                    outcome.add(Part::Cores { cores });
                     laps.lap("runtime: cores and critical section");
                     let masks = crate::interrupt_masks::sites(&image)?;
                     // A report beside the masks; it decides nothing.
@@ -518,20 +575,12 @@ impl Gates {
                         )
                         .collect();
                     // In the order the bundle lists them.
-                    outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::Masks {
-                            masks: crate::interrupt_masks::part(&masks),
-                        },
-                    )?;
-                    outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::Stretches {
-                            stretches: crate::stretches::part(&image, &stretch_roots, &masks),
-                        },
-                    )?;
+                    outcome.add(Part::Masks {
+                        masks: crate::interrupt_masks::part(&masks),
+                    });
+                    outcome.add(Part::Stretches {
+                        stretches: crate::stretches::part(&image, &stretch_roots, &masks),
+                    });
                     laps.lap("runtime: interrupt masks and stretches");
                     outcome.sizes = Some(sizes::measure(&image, profile)?);
                     outcome
@@ -539,7 +588,7 @@ impl Gates {
                         .extend(image.analysis.summaries.iter().cloned());
                     laps.lap("runtime: sizes");
                     if frames_run {
-                        self.frames_of(&image, input, CheckedElf::Runtime, &mut outcome);
+                        frames_of(&image, input.policy, CheckedElf::Runtime, &mut outcome);
                         laps.lap("runtime: frames");
                     }
                     let mut sites = crate::stack::sites::Report::default();
@@ -587,21 +636,13 @@ impl Gates {
                                 forbidden_rom(profile),
                                 levels.iter().map(|(label, bound)| (label.clone(), *bound)),
                             )?;
-                            outcome.add(
-                                input.fs,
-                                input.output,
-                                report.part(StackReport::Interrupt, roots, Vec::new()),
-                            )?;
+                            outcome.add(report.part(StackReport::Interrupt, roots, Vec::new()));
                             // A report beside the interrupt stack's; it decides nothing.
                             match crate::stack::profile::profiles(&image, &levels) {
-                                Ok(profiles) => outcome.add(
-                                    input.fs,
-                                    input.output,
-                                    Part::StackProfiles {
-                                        stack: StackReport::Interrupt,
-                                        profiles,
-                                    },
-                                )?,
+                                Ok(profiles) => outcome.add(Part::StackProfiles {
+                                    stack: StackReport::Interrupt,
+                                    profiles,
+                                }),
                                 Err(error) => outcome.warnings.push(format!(
                                     "{}: {error}",
                                     StackReport::Interrupt.profile_file()
@@ -613,11 +654,7 @@ impl Gates {
                             // A report beside the placement; it decides nothing.
                             match crate::hot_reach::part(&image, &stacks, &placement) {
                                 Ok(reach) => {
-                                    outcome.add(
-                                        input.fs,
-                                        input.output,
-                                        Part::HotReach { reach },
-                                    )?;
+                                    outcome.add(Part::HotReach { reach });
                                 }
                                 Err(error) => outcome
                                     .warnings
@@ -626,24 +663,16 @@ impl Gates {
                             let linked =
                                 crate::linker::strict::Placement::read(input.fs, input.output)?;
                             let linked = linked.linked();
-                            outcome.add(
-                                input.fs,
-                                input.output,
-                                Part::InterruptStack {
-                                    stack: Box::new(stacks.part(
-                                        placement.code(),
-                                        Some(placement.data()),
-                                        Some(linked.clone()),
-                                    )),
-                                },
-                            )?;
-                            outcome.add(
-                                input.fs,
-                                input.output,
-                                Part::InterruptPlacement {
-                                    placement: Box::new(placement.part(linked)),
-                                },
-                            )?;
+                            outcome.add(Part::InterruptStack {
+                                stack: Box::new(stacks.part(
+                                    placement.code(),
+                                    Some(placement.data()),
+                                    Some(linked.clone()),
+                                )),
+                            });
+                            outcome.add(Part::InterruptPlacement {
+                                placement: Box::new(placement.part(linked)),
+                            });
                             outcome.warnings.extend(stacks.check(required)?);
                             Ok(())
                         })());
@@ -683,36 +712,24 @@ impl Gates {
                                 for (label, bound) in audit.roots(input.policy) {
                                     sites.add(&image, &label, bound);
                                 }
-                                outcome.add(
-                                    input.fs,
-                                    input.output,
-                                    Part::TaskStacks {
-                                        elf: CheckedElf::Runtime,
-                                        stacks: audit.record(),
-                                    },
-                                )?;
-                                outcome.add(
-                                    input.fs,
-                                    input.output,
-                                    audit.reachability(
-                                        &image,
-                                        input.policy,
-                                        StackReport::Runtime,
-                                    )?,
-                                )?;
+                                outcome.add(Part::TaskStacks {
+                                    elf: CheckedElf::Runtime,
+                                    stacks: audit.record(),
+                                });
+                                outcome.add(audit.reachability(
+                                    &image,
+                                    input.policy,
+                                    StackReport::Runtime,
+                                )?);
                                 // A report beside the stack's; it decides nothing.
                                 match crate::stack::profile::profiles(
                                     &image,
                                     &audit.roots(input.policy),
                                 ) {
-                                    Ok(profiles) => outcome.add(
-                                        input.fs,
-                                        input.output,
-                                        Part::StackProfiles {
-                                            stack: StackReport::Runtime,
-                                            profiles,
-                                        },
-                                    )?,
+                                    Ok(profiles) => outcome.add(Part::StackProfiles {
+                                        stack: StackReport::Runtime,
+                                        profiles,
+                                    }),
                                     Err(error) => outcome.warnings.push(format!(
                                         "{}: {error}",
                                         StackReport::Runtime.profile_file()
@@ -727,14 +744,10 @@ impl Gates {
                         laps.lap("runtime: stack");
                     }
                     if !sites.is_empty() {
-                        outcome.add(
-                            input.fs,
-                            input.output,
-                            Part::IndirectSites {
-                                elf: CheckedElf::Runtime,
-                                sites: sites.part(),
-                            },
-                        )?;
+                        outcome.add(Part::IndirectSites {
+                            elf: CheckedElf::Runtime,
+                            sites: sites.part(),
+                        });
                         laps.lap("runtime: indirect sites");
                     }
                     if self.panics {
@@ -759,14 +772,20 @@ impl Gates {
                         let reach = roots.as_ref().ok().map(Vec::as_slice);
                         match copies::part(&image, input.root, reach) {
                             Ok(copies) => {
-                                outcome.add(input.fs, input.output, Part::Copies { copies })?;
+                                outcome.add(Part::Copies { copies });
                             }
                             Err(error) => outcome
                                 .warnings
                                 .push(format!("runtime-copies.txt: {error}")),
                         }
                         laps.lap("runtime: copies");
-                        self.panics_of(&image, input, CheckedElf::Runtime, roots, &mut outcome);
+                        panics_of(
+                            &image,
+                            input.panics,
+                            CheckedElf::Runtime,
+                            roots,
+                            &mut outcome,
+                        );
                         laps.lap("runtime: panics");
                     }
                 }
@@ -806,7 +825,7 @@ impl Gates {
                         rom: &rom,
                     };
                     let placement = crate::placement::audit(&contract, input.elf, input.flat)?;
-                    outcome.add(input.fs, input.output, Part::Placement { placement })?;
+                    outcome.add(Part::Placement { placement });
                     Ok(())
                 })()),
                 _ => missing(chip("[memory] map or [placement] contract")),
@@ -829,6 +848,17 @@ impl Gates {
 
     /// Check a staged boot's bootstrap ELF.
     pub fn bootstrap(
+        &self,
+        parent: oer_tools_os_process::Parent,
+        input: &CheckInput<'_>,
+    ) -> Result<CheckOutcome> {
+        let outcome = self.bootstrap_parts(parent, input)?;
+        outcome.write(input.fs, input.output)?;
+        Ok(outcome)
+    }
+
+    /// The bootstrap's checks, their parts kept and no report written.
+    fn bootstrap_parts(
         &self,
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
@@ -893,7 +923,7 @@ impl Gates {
             .extend(image.not_decoded_warning("bootstrap"));
         laps.lap("bootstrap: sizes");
         if self.frames {
-            self.frames_of(&image, input, CheckedElf::Bootstrap, &mut outcome);
+            frames_of(&image, input.policy, CheckedElf::Bootstrap, &mut outcome);
             laps.lap("bootstrap: frames");
         }
         if !self.stack {
@@ -975,42 +1005,26 @@ impl Gates {
                 for (label, bound) in audit.roots(input.policy) {
                     sites.add(&image, &label, bound);
                 }
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    Part::TaskStacks {
-                        elf: CheckedElf::Bootstrap,
-                        stacks: audit.record(),
-                    },
-                )?;
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    audit.reachability(&image, input.policy, StackReport::Bootstrap)?,
-                )?;
+                outcome.add(Part::TaskStacks {
+                    elf: CheckedElf::Bootstrap,
+                    stacks: audit.record(),
+                });
+                outcome.add(audit.reachability(&image, input.policy, StackReport::Bootstrap)?);
                 // A report beside the stack's; it decides nothing.
                 match crate::stack::profile::profiles(&image, &audit.roots(input.policy)) {
-                    Ok(profiles) => outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::StackProfiles {
-                            stack: StackReport::Bootstrap,
-                            profiles,
-                        },
-                    )?,
+                    Ok(profiles) => outcome.add(Part::StackProfiles {
+                        stack: StackReport::Bootstrap,
+                        profiles,
+                    }),
                     Err(error) => outcome.warnings.push(format!(
                         "{}: {error}",
                         StackReport::Bootstrap.profile_file()
                     )),
                 }
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    Part::IndirectSites {
-                        elf: CheckedElf::Bootstrap,
-                        sites: sites.part(),
-                    },
-                )?;
+                outcome.add(Part::IndirectSites {
+                    elf: CheckedElf::Bootstrap,
+                    sites: sites.part(),
+                });
                 audit.check().map(Some)
             })() {
                 Ok(Some(warnings)) => {
@@ -1031,61 +1045,16 @@ impl Gates {
                     "the bootstrap stack analysis did not reach its root".to_owned(),
                 )
             });
-            self.panics_of(&image, input, CheckedElf::Bootstrap, roots, &mut outcome);
+            panics_of(
+                &image,
+                input.panics,
+                CheckedElf::Bootstrap,
+                roots,
+                &mut outcome,
+            );
             laps.lap("bootstrap: panics");
         }
         Ok(outcome)
-    }
-
-    /// The panic check of `elf` over `roots`, or the result that stands in
-    /// for it when the roots are missing.
-    fn panics_of(
-        &self,
-        image: &crate::stack::Image,
-        input: &CheckInput<'_>,
-        elf: CheckedElf,
-        roots: std::result::Result<Vec<panics::Root>, CheckResult>,
-        outcome: &mut CheckOutcome,
-    ) {
-        let result = match (roots, input.panics) {
-            (Err(result), _) => result,
-            (Ok(_), None) => CheckResult::MissingContract(
-                "the image build supplies no panic contract (crate layers and budget)".to_owned(),
-            ),
-            (Ok(roots), Some(contract)) => ran((|| -> Result<()> {
-                let report = panics::Report {
-                    elf,
-                    roots,
-                    names: &image.names,
-                };
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    Part::Panics {
-                        elf,
-                        panics: report.part(contract),
-                    },
-                )?;
-                outcome.warnings.extend(report.warnings(contract));
-                Ok(())
-            })()),
-        };
-        outcome.results.push((PANICS.to_owned(), result));
-    }
-
-    fn frames_of(
-        &self,
-        image: &crate::stack::Image,
-        input: &CheckInput<'_>,
-        elf: CheckedElf,
-        outcome: &mut CheckOutcome,
-    ) {
-        let (part, audit) = crate::stack::frames::audit(image, input.policy, elf);
-        let result = ran(outcome
-            .add(input.fs, input.output, part)
-            .and(audit)
-            .map(|warnings| outcome.warnings.extend(warnings)));
-        outcome.results.push((FRAMES.to_owned(), result));
     }
 }
 
