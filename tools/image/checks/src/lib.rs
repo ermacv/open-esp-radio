@@ -176,17 +176,48 @@ pub struct CheckOutcome {
 }
 
 impl CheckOutcome {
-    /// Write `part`'s text report into `output` in `fs`, then keep the part
-    /// and the report's name.
-    pub(crate) fn add(
-        &mut self,
-        fs: &dyn oer_tools_os_durable::FileSystem,
-        output: &Path,
-        part: oer_tools_image_report::Part,
-    ) -> Result<()> {
-        crate::write_over(fs, output.join(part.file()), part.render())?;
+    /// Keep `part` and its report's name; [`CheckOutcome::write`] writes
+    /// the reports, so a check that makes parts touches no file.
+    pub(crate) fn add(&mut self, part: oer_tools_image_report::Part) {
         self.reports.push(part.file().to_owned());
         self.parts.push(part);
+    }
+
+    /// Take `piece`'s findings after this outcome's own: its results,
+    /// reports, parts, summaries, reviews and warnings in their order, and
+    /// its measurements added to these (a piece's stacks are its own keys).
+    fn absorb(&mut self, piece: CheckOutcome) {
+        self.results.extend(piece.results);
+        self.reports.extend(piece.reports);
+        self.parts.extend(piece.parts);
+        self.rom_summaries.extend(piece.rom_summaries);
+        self.coverage_reviews.extend(piece.coverage_reviews);
+        self.warnings.extend(piece.warnings);
+        self.steps.extend(piece.steps);
+        match (&mut self.sizes, piece.sizes) {
+            (Some(measured), Some(more)) => {
+                measured.allocated_stacks.extend(more.allocated_stacks);
+                measured.bounds.extend(more.bounds);
+                measured.resources.partial_bounds = measured
+                    .resources
+                    .partial_bounds
+                    .saturating_add(more.resources.partial_bounds);
+            }
+            (measured @ None, more) => *measured = more,
+            (Some(_), None) => {}
+        }
+    }
+
+    /// Write each part's text report into `output` in `fs`, in the parts'
+    /// order.
+    pub(crate) fn write(
+        &self,
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        output: &Path,
+    ) -> Result<()> {
+        for part in &self.parts {
+            crate::write_over(fs, output.join(part.file()), part.render())?;
+        }
         Ok(())
     }
 }
@@ -339,6 +370,315 @@ fn rom_code(
 }
 
 /// The result of an analysis that ran: passed, or failed with its error.
+/// What several runtime checks read, computed once before any runs.
+struct Shared {
+    /// The interrupt stacks: a prerequisite of every runtime image.
+    interrupts: crate::interrupts::InterruptStacks,
+    /// What the image linker placed.
+    linked: oer_tools_image_report::interrupts::Linked,
+    /// The task stacks' audit, where the stack check runs; its failure is
+    /// that check's.
+    audit: Option<Result<crate::stack::StackAudit>>,
+}
+
+impl Shared {
+    fn of(
+        image: &crate::stack::Image,
+        input: &CheckInput<'_>,
+        linked: &linker::strict::Placement,
+        stack_runs: bool,
+    ) -> Result<Self> {
+        let audit = stack_runs.then(|| -> Result<crate::stack::StackAudit> {
+            let mut audit = crate::stack::StackAudit::of(
+                input.fs,
+                image,
+                input.policy,
+                &input.policy.runtime_task_stacks(),
+            )?;
+            for allocation in &linked.task_stacks {
+                audit.size_sources.insert(
+                    allocation.hart,
+                    linker::task_stack::SizeSource::of(allocation),
+                );
+            }
+            Ok(audit)
+        });
+        Ok(Self {
+            interrupts: crate::interrupts::interrupt_stacks_of(image)?,
+            linked: linked.linked(),
+            audit,
+        })
+    }
+
+    /// Each hart's levels and its exception, by their reports' labels.
+    fn levels(&self) -> Vec<(String, &oer_tools_image_stack::Bound)> {
+        self.interrupts
+            .harts
+            .iter()
+            .flat_map(|hart| {
+                hart.levels
+                    .iter()
+                    .map(|level| (format!("hart{}-P{}", hart.core, level.level), &level.bound))
+                    .chain([(
+                        format!("hart{}-exception", hart.core),
+                        &hart.exception.bound,
+                    )])
+            })
+            .collect()
+    }
+
+    /// The indirect sites of the interrupt levels' roots, where the
+    /// interrupt check runs, and of the task stacks' roots, where their
+    /// audit holds.
+    fn sites(
+        &self,
+        image: &crate::stack::Image,
+        interrupts: bool,
+        policy: &StackPolicy,
+    ) -> crate::stack::sites::Report {
+        let mut sites = crate::stack::sites::Report::default();
+        if interrupts {
+            for (label, bound) in self.levels() {
+                sites.add(image, &label, bound);
+            }
+        }
+        if let Some(Ok(audit)) = &self.audit {
+            for (label, bound) in audit.roots(policy) {
+                sites.add(image, &label, bound);
+            }
+        }
+        sites
+    }
+}
+
+/// What a runtime check in a thread reads: the image and what is shared,
+/// all by reference.
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    image: &'a crate::stack::Image,
+    shared: &'a Shared,
+    policy: &'a StackPolicy,
+    profile: &'a Profile,
+    critical_section_hart: u32,
+    clock: oer_tools_image_report::steps::Clock<'a>,
+}
+
+/// One check's piece of the outcome and the time it took.
+struct Piece {
+    outcome: CheckOutcome,
+    step: oer_tools_image_report::steps::Step,
+}
+
+impl Context<'_> {
+    /// `check` run as the step `name`, into a piece of its own.
+    fn timed(
+        self,
+        name: &str,
+        check: impl FnOnce(Self, &mut CheckOutcome) -> Result<()>,
+    ) -> Result<Piece> {
+        let start = (self.clock)();
+        let mut outcome = CheckOutcome::default();
+        check(self, &mut outcome)?;
+        Ok(Piece {
+            outcome,
+            step: oer_tools_image_report::steps::Step {
+                name: name.to_owned(),
+                took: (self.clock)().saturating_sub(start),
+            },
+        })
+    }
+}
+
+/// The cores and the critical section's confinement: memory-safety
+/// prerequisites, independent of the optional checks.
+fn cores_and_critical_section(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
+    let cores = crate::stack::cores::audit_runtime(context.image, context.policy, context.profile)?;
+    let section = crate::critical_section::audit_runtime(
+        context.image,
+        context.policy,
+        &context.shared.interrupts,
+        context.critical_section_hart,
+    )?;
+    piece.add(Part::CriticalSection { section });
+    piece.add(Part::Cores { cores });
+    Ok(())
+}
+
+/// The instructions that mask interrupts and the longest stretches: reports
+/// that decide nothing.
+fn masks_and_stretches(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
+    let image = context.image;
+    let masks = crate::interrupt_masks::sites(image)?;
+    let roots: Vec<(String, u32)> = context
+        .shared
+        .levels()
+        .into_iter()
+        .map(|(label, bound)| (label, bound.root))
+        .chain(
+            image
+                .resolutions
+                .task_roots()
+                .iter()
+                .enumerate()
+                .map(|(index, &root)| (format!("T{index}"), root)),
+        )
+        .collect();
+    // In the order the bundle lists them.
+    piece.add(Part::Masks {
+        masks: crate::interrupt_masks::part(&masks),
+    });
+    piece.add(Part::Stretches {
+        stretches: crate::stretches::part(image, &roots, &masks),
+    });
+    Ok(())
+}
+
+/// The interrupt check, held to `required`.
+fn interrupts_check(
+    context: Context<'_>,
+    required: crate::interrupts::Required,
+    piece: &mut CheckOutcome,
+) {
+    let (image, stacks) = (context.image, &context.shared.interrupts);
+    let result = ran((|| -> Result<()> {
+        let mut measured = oer_tools_image_report::memory::Measurements::default();
+        sizes::interrupts(&mut measured, image, stacks)?;
+        piece.sizes = Some(measured);
+        let levels = context.shared.levels();
+        let report = crate::stack::reachability::Report::new(image, context.policy);
+        let roots = levels
+            .iter()
+            .map(|(label, bound)| report.root(label, bound))
+            .collect::<Result<Vec<_>>>()?;
+        crate::stack::rom::audit_forbidden(
+            image,
+            forbidden_rom(context.profile),
+            levels.iter().map(|(label, bound)| (label.clone(), *bound)),
+        )?;
+        piece.add(report.part(StackReport::Interrupt, roots, Vec::new()));
+        // A report beside the interrupt stack's; it decides nothing.
+        match crate::stack::profile::profiles(image, &levels) {
+            Ok(profiles) => piece.add(Part::StackProfiles {
+                stack: StackReport::Interrupt,
+                profiles,
+            }),
+            Err(error) => piece.warnings.push(format!(
+                "{}: {error}",
+                StackReport::Interrupt.profile_file()
+            )),
+        }
+        let placement = crate::interrupts::InterruptPlacement::of(image, stacks, context.profile)?;
+        // A report beside the placement; it decides nothing.
+        match crate::hot_reach::part(image, stacks, &placement) {
+            Ok(reach) => piece.add(Part::HotReach { reach }),
+            Err(error) => piece
+                .warnings
+                .push(format!("runtime-hot-reach.txt: {error}")),
+        }
+        let linked = &context.shared.linked;
+        piece.add(Part::InterruptStack {
+            stack: Box::new(stacks.part(
+                placement.code(),
+                Some(placement.data()),
+                Some(linked.clone()),
+            )),
+        });
+        piece.add(Part::InterruptPlacement {
+            placement: Box::new(placement.part(linked.clone())),
+        });
+        piece.warnings.extend(stacks.check(required)?);
+        Ok(())
+    })());
+    piece.results.push((INTERRUPTS.to_owned(), result));
+}
+
+/// The task stacks' check, on their shared audit.
+fn stack_check(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
+    let image = context.image;
+    let result = match &context.shared.audit {
+        Some(Ok(audit)) => ran((|| -> Result<()> {
+            piece
+                .coverage_reviews
+                .extend(audit.coverage.applied.iter().cloned());
+            crate::stack::rom::audit_forbidden(
+                image,
+                forbidden_rom(context.profile),
+                audit.roots(context.policy),
+            )?;
+            let mut measured = oer_tools_image_report::memory::Measurements::default();
+            for stack in &audit.stacks {
+                sizes::task(&mut measured, image, stack)?;
+            }
+            piece.sizes = Some(measured);
+            piece.add(Part::TaskStacks {
+                elf: CheckedElf::Runtime,
+                stacks: audit.record(),
+            });
+            piece.add(audit.reachability(image, context.policy, StackReport::Runtime)?);
+            // A report beside the stack's; it decides nothing.
+            match crate::stack::profile::profiles(image, &audit.roots(context.policy)) {
+                Ok(profiles) => piece.add(Part::StackProfiles {
+                    stack: StackReport::Runtime,
+                    profiles,
+                }),
+                Err(error) => piece
+                    .warnings
+                    .push(format!("{}: {error}", StackReport::Runtime.profile_file())),
+            }
+            piece.warnings.extend(audit.check()?);
+            Ok(())
+        })()),
+        Some(Err(error)) => CheckResult::Failed(error.to_string()),
+        None => CheckResult::Failed("the task stacks' audit did not run".to_owned()),
+    };
+    piece.results.push((STACK.to_owned(), result));
+    Ok(())
+}
+
+/// The panic check of `elf` over `roots`, held to `contract`, or the result
+/// that stands in for it when the roots or the contract are missing.
+fn panics_of(
+    image: &crate::stack::Image,
+    contract: Option<&panics::Contract>,
+    elf: CheckedElf,
+    roots: std::result::Result<Vec<panics::Root>, CheckResult>,
+    outcome: &mut CheckOutcome,
+) {
+    let result = match (roots, contract) {
+        (Err(result), _) => result,
+        (Ok(_), None) => CheckResult::MissingContract(
+            "the image build supplies no panic contract (crate layers and budget)".to_owned(),
+        ),
+        (Ok(roots), Some(contract)) => {
+            let report = panics::Report {
+                elf,
+                roots,
+                names: &image.names,
+            };
+            outcome.add(Part::Panics {
+                elf,
+                panics: report.part(contract),
+            });
+            outcome.warnings.extend(report.warnings(contract));
+            CheckResult::Passed
+        }
+    };
+    outcome.results.push((PANICS.to_owned(), result));
+}
+
+/// The frame check of `elf`, held to `policy`'s move limit.
+fn frames_of(
+    image: &crate::stack::Image,
+    policy: &StackPolicy,
+    elf: CheckedElf,
+    outcome: &mut CheckOutcome,
+) {
+    let (part, audit) = crate::stack::frames::audit(image, policy, elf);
+    outcome.add(part);
+    let result = ran(audit.map(|warnings| outcome.warnings.extend(warnings)));
+    outcome.results.push((FRAMES.to_owned(), result));
+}
+
 fn ran(analysis: Result<()>) -> CheckResult {
     match analysis {
         Ok(()) => CheckResult::Passed,
@@ -384,14 +724,24 @@ impl Gates {
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
+        let outcome = self.runtime_parts(parent, input)?;
+        outcome.write(input.fs, input.output)?;
+        Ok(outcome)
+    }
+
+    /// The runtime's checks, their parts kept and no report written.
+    fn runtime_parts(
+        &self,
+        parent: oer_tools_os_process::Parent,
+        input: &CheckInput<'_>,
+    ) -> Result<CheckOutcome> {
         let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let mut outcome = CheckOutcome::default();
         let mut image_profile = input.policy.runtime_profile(input.profile)?;
         // The image linker sized each task stack; its range is exactly that
         // size.
-        let linked_task_stack =
-            linker::strict::Placement::read(input.fs, input.output)?.task_stacks;
-        for allocation in &linked_task_stack {
+        let linked = linker::strict::Placement::read(input.fs, input.output)?;
+        for allocation in &linked.task_stacks {
             let names = [
                 format!("__runtime_cpu{}_task_stack_bottom", allocation.hart),
                 format!("__runtime_cpu{}_task_stack_top", allocation.hart),
@@ -447,337 +797,180 @@ impl Gates {
                 .results
                 .push((FRAMES.to_owned(), missing(chip("[rom] ELF"))));
         }
-        {
-            // One analysis serves the frame, task-stack and interrupt checks.
-            match crate::stack::Image::read(
-                parent,
-                input.fs,
-                input.root,
-                profile,
-                input.elf,
-                crate::stack::Link {
-                    stage: oer_chips_family_facts::generate::Stage::Runtime,
-                    taken: input.taken,
-                    installed: input.installed,
-                },
-            )
-            .and_then(|mut image| {
-                image.hold_irq_stacks_to(input.policy)?;
-                Ok(image)
-            }) {
-                Ok(image) => {
-                    laps.lap("runtime: image analysis");
-                    outcome
-                        .warnings
-                        .extend(image.not_decoded_warning("runtime"));
-                    // These are memory-safety prerequisites, independent of optional
-                    // product/diagnostic checks and their reporting policy.
-                    let cores = crate::stack::cores::audit_runtime(&image, input.policy, profile)?;
-                    let interrupt_stacks = crate::interrupts::interrupt_stacks_of(&image)?;
-                    let critical_section = crate::critical_section::audit_runtime(
-                        &image,
-                        input.policy,
-                        &interrupt_stacks,
-                        input.critical_section_hart,
-                    )?;
-                    outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::CriticalSection {
-                            section: critical_section,
-                        },
-                    )?;
-                    outcome.add(input.fs, input.output, Part::Cores { cores })?;
-                    laps.lap("runtime: cores and critical section");
-                    let masks = crate::interrupt_masks::sites(&image)?;
-                    // A report beside the masks; it decides nothing.
-                    let stretch_roots: Vec<(String, u32)> = interrupt_stacks
-                        .harts
-                        .iter()
-                        .flat_map(|hart| {
-                            hart.levels
-                                .iter()
-                                .map(move |level| {
-                                    (
-                                        format!("hart{}-P{}", hart.core, level.level),
-                                        level.bound.root,
-                                    )
-                                })
-                                .chain([(
-                                    format!("hart{}-exception", hart.core),
-                                    hart.exception.bound.root,
-                                )])
-                        })
-                        .chain(
-                            image
-                                .resolutions
-                                .task_roots()
-                                .iter()
-                                .enumerate()
-                                .map(|(index, &root)| (format!("T{index}"), root)),
-                        )
-                        .collect();
-                    // In the order the bundle lists them.
-                    outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::Masks {
-                            masks: crate::interrupt_masks::part(&masks),
-                        },
-                    )?;
-                    outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::Stretches {
-                            stretches: crate::stretches::part(&image, &stretch_roots, &masks),
-                        },
-                    )?;
-                    laps.lap("runtime: interrupt masks and stretches");
-                    outcome.sizes = Some(sizes::measure(&image, profile)?);
-                    outcome
+        // One analysis serves every check: the image is read once and
+        // handed out by reference, never changed after.
+        let image = crate::stack::Image::read(
+            parent,
+            input.fs,
+            input.root,
+            profile,
+            input.elf,
+            crate::stack::Link {
+                stage: oer_chips_family_facts::generate::Stage::Runtime,
+                taken: input.taken,
+                installed: input.installed,
+            },
+        )
+        .and_then(|mut image| {
+            image.hold_irq_stacks_to(input.policy)?;
+            Ok(image)
+        })
+        .map_err(|error| {
+            format!("critical-section prerequisite: image analysis failed: {error}")
+        })?;
+        laps.lap("runtime: image analysis");
+        outcome
+            .warnings
+            .extend(image.not_decoded_warning("runtime"));
+        // What several checks read, computed once before any runs: the
+        // interrupt stacks (a prerequisite of every runtime image), what the
+        // image linker placed, the task stacks' audit and the roots.
+        let shared = Shared::of(&image, input, &linked, stack_runs)?;
+        let interrupt_check = self.interrupts.filter(|_| interrupts_run);
+        let interrupt_roots =
+            interrupt_check.map(|_| panics::interrupt_roots(&image, &shared.interrupts));
+        let stack_roots = shared
+            .audit
+            .as_ref()
+            .and_then(|audit| audit.as_ref().ok())
+            .map(|audit| panics::stack_roots(&image, audit, input.policy));
+        laps.lap("runtime: the shared analyses");
+        // Each check is a function of the image and what is shared, run in a
+        // thread of its own; their pieces are gathered in a fixed order.
+        let context = Context {
+            image: &image,
+            shared: &shared,
+            policy: input.policy,
+            profile,
+            critical_section_hart: input.critical_section_hart,
+            clock: input.clock,
+        };
+        let pieces: Vec<Result<Piece>> = std::thread::scope(|scope| {
+            let mut threads = Vec::new();
+            threads.push(scope.spawn(|| {
+                context.timed(
+                    "runtime: cores and critical section",
+                    cores_and_critical_section,
+                )
+            }));
+            threads.push(scope.spawn(|| {
+                context.timed(
+                    "runtime: interrupt masks and stretches",
+                    masks_and_stretches,
+                )
+            }));
+            threads.push(scope.spawn(|| {
+                context.timed("runtime: sizes", |context, piece| {
+                    piece.sizes = Some(sizes::measure(context.image, context.profile)?);
+                    piece
                         .rom_summaries
-                        .extend(image.analysis.summaries.iter().cloned());
-                    laps.lap("runtime: sizes");
-                    if frames_run {
-                        self.frames_of(&image, input, CheckedElf::Runtime, &mut outcome);
-                        laps.lap("runtime: frames");
-                    }
-                    let mut sites = crate::stack::sites::Report::default();
-                    let mut interrupt_roots = None;
-                    let mut stack_roots = None;
-                    if let Some(required) = self.interrupts.filter(|_| interrupts_run) {
-                        let result = ran((|| -> Result<()> {
-                            let stacks = interrupt_stacks;
-                            interrupt_roots = Some(panics::interrupt_roots(&image, &stacks));
-                            if let Some(measured) = &mut outcome.sizes {
-                                sizes::interrupts(measured, &image, &stacks)?;
-                            }
-
-                            // Each hart's levels and its exception: the roots of
-                            // the interrupt stack's reports.
-                            let levels: Vec<(String, &oer_tools_image_stack::Bound)> = stacks
-                                .harts
-                                .iter()
-                                .flat_map(|hart| {
-                                    hart.levels
-                                        .iter()
-                                        .map(|level| {
-                                            (
-                                                format!("hart{}-P{}", hart.core, level.level),
-                                                &level.bound,
-                                            )
-                                        })
-                                        .chain([(
-                                            format!("hart{}-exception", hart.core),
-                                            &hart.exception.bound,
-                                        )])
-                                })
-                                .collect();
-                            let report =
-                                crate::stack::reachability::Report::new(&image, input.policy);
-                            let roots = levels
-                                .iter()
-                                .map(|(label, bound)| report.root(label, bound))
-                                .collect::<Result<Vec<_>>>()?;
-                            for (label, bound) in &levels {
-                                sites.add(&image, label, bound);
-                            }
-                            crate::stack::rom::audit_forbidden(
-                                &image,
-                                forbidden_rom(profile),
-                                levels.iter().map(|(label, bound)| (label.clone(), *bound)),
-                            )?;
-                            outcome.add(
-                                input.fs,
-                                input.output,
-                                report.part(StackReport::Interrupt, roots, Vec::new()),
-                            )?;
-                            // A report beside the interrupt stack's; it decides nothing.
-                            match crate::stack::profile::profiles(&image, &levels) {
-                                Ok(profiles) => outcome.add(
-                                    input.fs,
-                                    input.output,
-                                    Part::StackProfiles {
-                                        stack: StackReport::Interrupt,
-                                        profiles,
-                                    },
-                                )?,
-                                Err(error) => outcome.warnings.push(format!(
-                                    "{}: {error}",
-                                    StackReport::Interrupt.profile_file()
-                                )),
-                            }
-                            let placement = crate::interrupts::InterruptPlacement::of(
-                                &image, &stacks, profile,
-                            )?;
-                            // A report beside the placement; it decides nothing.
-                            match crate::hot_reach::part(&image, &stacks, &placement) {
-                                Ok(reach) => {
-                                    outcome.add(
-                                        input.fs,
-                                        input.output,
-                                        Part::HotReach { reach },
-                                    )?;
-                                }
-                                Err(error) => outcome
-                                    .warnings
-                                    .push(format!("runtime-hot-reach.txt: {error}")),
-                            }
-                            let linked =
-                                crate::linker::strict::Placement::read(input.fs, input.output)?;
-                            let linked = linked.linked();
-                            outcome.add(
-                                input.fs,
-                                input.output,
-                                Part::InterruptStack {
-                                    stack: Box::new(stacks.part(
-                                        placement.code(),
-                                        Some(placement.data()),
-                                        Some(linked.clone()),
-                                    )),
-                                },
-                            )?;
-                            outcome.add(
-                                input.fs,
-                                input.output,
-                                Part::InterruptPlacement {
-                                    placement: Box::new(placement.part(linked)),
-                                },
-                            )?;
-                            outcome.warnings.extend(stacks.check(required)?);
-                            Ok(())
-                        })());
-                        outcome.results.push((INTERRUPTS.to_owned(), result));
-                        laps.lap("runtime: interrupts");
-                    }
-                    if stack_runs {
-                        let result = ran((|| -> Result<()> {
-                            let warnings = (|| -> Result<Vec<String>> {
-                                let mut audit = crate::stack::StackAudit::of(
-                                    input.fs,
-                                    &image,
-                                    input.policy,
-                                    &input.policy.runtime_task_stacks(),
-                                )?;
-                                outcome
-                                    .coverage_reviews
-                                    .extend(audit.coverage.applied.iter().cloned());
-                                stack_roots =
-                                    Some(panics::stack_roots(&image, &audit, input.policy));
-                                crate::stack::rom::audit_forbidden(
-                                    &image,
-                                    forbidden_rom(input.profile),
-                                    audit.roots(input.policy),
-                                )?;
-                                for allocation in &linked_task_stack {
-                                    audit.size_sources.insert(
-                                        allocation.hart,
-                                        linker::task_stack::SizeSource::of(allocation),
-                                    );
-                                }
-                                if let Some(measured) = &mut outcome.sizes {
-                                    for stack in &audit.stacks {
-                                        sizes::task(measured, &image, stack)?;
-                                    }
-                                }
-                                for (label, bound) in audit.roots(input.policy) {
-                                    sites.add(&image, &label, bound);
-                                }
-                                outcome.add(
-                                    input.fs,
-                                    input.output,
-                                    Part::TaskStacks {
-                                        elf: CheckedElf::Runtime,
-                                        stacks: audit.record(),
-                                    },
-                                )?;
-                                outcome.add(
-                                    input.fs,
-                                    input.output,
-                                    audit.reachability(
-                                        &image,
-                                        input.policy,
-                                        StackReport::Runtime,
-                                    )?,
-                                )?;
-                                // A report beside the stack's; it decides nothing.
-                                match crate::stack::profile::profiles(
-                                    &image,
-                                    &audit.roots(input.policy),
-                                ) {
-                                    Ok(profiles) => outcome.add(
-                                        input.fs,
-                                        input.output,
-                                        Part::StackProfiles {
-                                            stack: StackReport::Runtime,
-                                            profiles,
-                                        },
-                                    )?,
-                                    Err(error) => outcome.warnings.push(format!(
-                                        "{}: {error}",
-                                        StackReport::Runtime.profile_file()
-                                    )),
-                                }
-                                audit.check()
-                            })();
-                            outcome.warnings.extend(warnings?);
-                            Ok(())
-                        })());
-                        outcome.results.push((STACK.to_owned(), result));
-                        laps.lap("runtime: stack");
-                    }
-                    if !sites.is_empty() {
-                        outcome.add(
-                            input.fs,
-                            input.output,
-                            Part::IndirectSites {
-                                elf: CheckedElf::Runtime,
-                                sites: sites.part(),
-                            },
-                        )?;
-                        laps.lap("runtime: indirect sites");
-                    }
-                    if self.panics {
-                        let roots =
-                            match (stack_runs && interrupts_run, stack_roots, interrupt_roots) {
-                                (false, _, _) => Err(missing(
-                                    "the panic check counts the roots of the stack and interrupts \
-                                 checks, which do not both run"
-                                        .to_owned(),
-                                )),
-                                (true, Some(mut stack), Some(interrupts)) => {
-                                    stack.extend(interrupts);
-                                    Ok(stack)
-                                }
-                                (true, _, _) => Err(CheckResult::Failed(
-                                    "the stack or interrupts analysis did not reach its roots"
-                                        .to_owned(),
-                                )),
-                            };
-                        // A report beside the panic sites, from the same
-                        // analysis and roots; it decides nothing.
-                        let reach = roots.as_ref().ok().map(Vec::as_slice);
-                        match copies::part(&image, input.root, reach) {
-                            Ok(copies) => {
-                                outcome.add(input.fs, input.output, Part::Copies { copies })?;
-                            }
-                            Err(error) => outcome
-                                .warnings
-                                .push(format!("runtime-copies.txt: {error}")),
-                        }
-                        laps.lap("runtime: copies");
-                        self.panics_of(&image, input, CheckedElf::Runtime, roots, &mut outcome);
-                        laps.lap("runtime: panics");
-                    }
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "critical-section prerequisite: image analysis failed: {error}"
-                    )
-                    .into());
-                }
+                        .extend(context.image.analysis.summaries.iter().cloned());
+                    Ok(())
+                })
+            }));
+            if frames_run {
+                threads.push(scope.spawn(|| {
+                    context.timed("runtime: frames", |context, piece| {
+                        frames_of(context.image, context.policy, CheckedElf::Runtime, piece);
+                        Ok(())
+                    })
+                }));
             }
+            if let Some(required) = interrupt_check {
+                threads.push(scope.spawn(move || {
+                    context.timed("runtime: interrupts", move |context, piece| {
+                        interrupts_check(context, required, piece);
+                        Ok(())
+                    })
+                }));
+            }
+            if stack_runs {
+                threads.push(scope.spawn(|| context.timed("runtime: stack", stack_check)));
+            }
+            if self.panics {
+                let roots = match (stack_runs && interrupts_run, &stack_roots, &interrupt_roots) {
+                    (false, _, _) => Err(missing(
+                        "the panic check counts the roots of the stack and interrupts \
+                         checks, which do not both run"
+                            .to_owned(),
+                    )),
+                    (true, Some(stack), Some(interrupts)) => {
+                        let mut roots = stack.clone();
+                        roots.extend(interrupts.iter().cloned());
+                        Ok(roots)
+                    }
+                    (true, _, _) => Err(CheckResult::Failed(
+                        "the stack or interrupts analysis did not reach its roots".to_owned(),
+                    )),
+                };
+                let reach = roots.clone();
+                threads.push(scope.spawn(move || {
+                    context.timed("runtime: copies", move |context, piece| {
+                        // A report beside the panic sites, from the same analysis
+                        // and roots; it decides nothing.
+                        match copies::part(
+                            context.image,
+                            input.root,
+                            reach.as_ref().ok().map(Vec::as_slice),
+                        ) {
+                            Ok(copies) => piece.add(Part::Copies { copies }),
+                            Err(error) => {
+                                piece.warnings.push(format!("runtime-copies.txt: {error}"))
+                            }
+                        }
+                        Ok(())
+                    })
+                }));
+                threads.push(scope.spawn(move || {
+                    context.timed("runtime: panics", move |context, piece| {
+                        panics_of(
+                            context.image,
+                            input.panics,
+                            CheckedElf::Runtime,
+                            roots,
+                            piece,
+                        );
+                        Ok(())
+                    })
+                }));
+            }
+            threads
+                .into_iter()
+                .map(|thread| {
+                    thread
+                        .join()
+                        .unwrap_or_else(|_| Err("a check's thread panicked".into()))
+                })
+                .collect()
+        });
+        laps.lap("runtime: the checks, in threads (their span)");
+        // The indirect sites the interrupt stacks' and the task stacks'
+        // roots take, a part of their own after the stack's.
+        let sites = shared.sites(&image, interrupt_check.is_some(), input.policy);
+        let mut pieces = pieces.into_iter().collect::<Result<Vec<Piece>>>()?;
+        // The pieces before the copies', the sites, then the rest.
+        let copies_at = pieces
+            .iter()
+            .position(|piece| piece.step.name == "runtime: copies")
+            .unwrap_or(pieces.len());
+        let rest = pieces.split_off(copies_at);
+        let mut steps = Vec::new();
+        for piece in pieces {
+            steps.push(piece.step);
+            outcome.absorb(piece.outcome);
         }
+        if !sites.is_empty() {
+            outcome.add(Part::IndirectSites {
+                elf: CheckedElf::Runtime,
+                sites: sites.part(),
+            });
+        }
+        for piece in rest {
+            steps.push(piece.step);
+            outcome.absorb(piece.outcome);
+        }
+        laps.lap("runtime: indirect sites");
+        laps.extend(steps);
         if self.panics && !outcome.results.iter().any(|(name, _)| name == PANICS) {
             outcome.results.push((
                 PANICS.to_owned(),
@@ -806,7 +999,7 @@ impl Gates {
                         rom: &rom,
                     };
                     let placement = crate::placement::audit(&contract, input.elf, input.flat)?;
-                    outcome.add(input.fs, input.output, Part::Placement { placement })?;
+                    outcome.add(Part::Placement { placement });
                     Ok(())
                 })()),
                 _ => missing(chip("[memory] map or [placement] contract")),
@@ -829,6 +1022,17 @@ impl Gates {
 
     /// Check a staged boot's bootstrap ELF.
     pub fn bootstrap(
+        &self,
+        parent: oer_tools_os_process::Parent,
+        input: &CheckInput<'_>,
+    ) -> Result<CheckOutcome> {
+        let outcome = self.bootstrap_parts(parent, input)?;
+        outcome.write(input.fs, input.output)?;
+        Ok(outcome)
+    }
+
+    /// The bootstrap's checks, their parts kept and no report written.
+    fn bootstrap_parts(
         &self,
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
@@ -893,7 +1097,7 @@ impl Gates {
             .extend(image.not_decoded_warning("bootstrap"));
         laps.lap("bootstrap: sizes");
         if self.frames {
-            self.frames_of(&image, input, CheckedElf::Bootstrap, &mut outcome);
+            frames_of(&image, input.policy, CheckedElf::Bootstrap, &mut outcome);
             laps.lap("bootstrap: frames");
         }
         if !self.stack {
@@ -975,42 +1179,26 @@ impl Gates {
                 for (label, bound) in audit.roots(input.policy) {
                     sites.add(&image, &label, bound);
                 }
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    Part::TaskStacks {
-                        elf: CheckedElf::Bootstrap,
-                        stacks: audit.record(),
-                    },
-                )?;
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    audit.reachability(&image, input.policy, StackReport::Bootstrap)?,
-                )?;
+                outcome.add(Part::TaskStacks {
+                    elf: CheckedElf::Bootstrap,
+                    stacks: audit.record(),
+                });
+                outcome.add(audit.reachability(&image, input.policy, StackReport::Bootstrap)?);
                 // A report beside the stack's; it decides nothing.
                 match crate::stack::profile::profiles(&image, &audit.roots(input.policy)) {
-                    Ok(profiles) => outcome.add(
-                        input.fs,
-                        input.output,
-                        Part::StackProfiles {
-                            stack: StackReport::Bootstrap,
-                            profiles,
-                        },
-                    )?,
+                    Ok(profiles) => outcome.add(Part::StackProfiles {
+                        stack: StackReport::Bootstrap,
+                        profiles,
+                    }),
                     Err(error) => outcome.warnings.push(format!(
                         "{}: {error}",
                         StackReport::Bootstrap.profile_file()
                     )),
                 }
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    Part::IndirectSites {
-                        elf: CheckedElf::Bootstrap,
-                        sites: sites.part(),
-                    },
-                )?;
+                outcome.add(Part::IndirectSites {
+                    elf: CheckedElf::Bootstrap,
+                    sites: sites.part(),
+                });
                 audit.check().map(Some)
             })() {
                 Ok(Some(warnings)) => {
@@ -1031,61 +1219,16 @@ impl Gates {
                     "the bootstrap stack analysis did not reach its root".to_owned(),
                 )
             });
-            self.panics_of(&image, input, CheckedElf::Bootstrap, roots, &mut outcome);
+            panics_of(
+                &image,
+                input.panics,
+                CheckedElf::Bootstrap,
+                roots,
+                &mut outcome,
+            );
             laps.lap("bootstrap: panics");
         }
         Ok(outcome)
-    }
-
-    /// The panic check of `elf` over `roots`, or the result that stands in
-    /// for it when the roots are missing.
-    fn panics_of(
-        &self,
-        image: &crate::stack::Image,
-        input: &CheckInput<'_>,
-        elf: CheckedElf,
-        roots: std::result::Result<Vec<panics::Root>, CheckResult>,
-        outcome: &mut CheckOutcome,
-    ) {
-        let result = match (roots, input.panics) {
-            (Err(result), _) => result,
-            (Ok(_), None) => CheckResult::MissingContract(
-                "the image build supplies no panic contract (crate layers and budget)".to_owned(),
-            ),
-            (Ok(roots), Some(contract)) => ran((|| -> Result<()> {
-                let report = panics::Report {
-                    elf,
-                    roots,
-                    names: &image.names,
-                };
-                outcome.add(
-                    input.fs,
-                    input.output,
-                    Part::Panics {
-                        elf,
-                        panics: report.part(contract),
-                    },
-                )?;
-                outcome.warnings.extend(report.warnings(contract));
-                Ok(())
-            })()),
-        };
-        outcome.results.push((PANICS.to_owned(), result));
-    }
-
-    fn frames_of(
-        &self,
-        image: &crate::stack::Image,
-        input: &CheckInput<'_>,
-        elf: CheckedElf,
-        outcome: &mut CheckOutcome,
-    ) {
-        let (part, audit) = crate::stack::frames::audit(image, input.policy, elf);
-        let result = ran(outcome
-            .add(input.fs, input.output, part)
-            .and(audit)
-            .map(|warnings| outcome.warnings.extend(warnings)));
-        outcome.results.push((FRAMES.to_owned(), result));
     }
 }
 

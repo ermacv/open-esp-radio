@@ -28,7 +28,7 @@ pub mod sites;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oer_chips_family_facts::generate::{RootKind, Stage};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -256,7 +256,7 @@ impl FromIterator<(u32, String)> for Names {
 /// machine code every stack bound resolves indirect sites with.
 pub struct Image {
     pub traps: oer_tools_image_stack::TrapFact,
-    pub elf: Rc<[u8]>,
+    pub elf: Arc<[u8]>,
     pub analysis: Analysis,
     /// The image's own functions.
     pub functions: Vec<Function>,
@@ -288,6 +288,14 @@ pub struct Image {
     /// nothing of.
     pub not_decoded: Vec<String>,
 }
+
+// The image and the interrupt stacks are read from several threads at
+// once: they hold no reader that fills itself on demand.
+const _: fn() = || {
+    fn shared<T: Send + Sync>() {}
+    shared::<Image>();
+    shared::<crate::interrupts::InterruptStacks>();
+};
 
 impl Image {
     /// The warning that names what of its declared set the image's analysis
@@ -439,7 +447,7 @@ impl Image {
         let mut control = crate::stack::budget::of_image();
         // The image's bytes move into the buffer the DWARF readers share,
         // which copies them once.
-        let elf: Rc<[u8]> = Rc::from(elf);
+        let elf: Arc<[u8]> = Arc::from(elf);
         let facts = ImageFacts::new(&elf, &[], &mut control)?;
         // The image's own set, read where it was opened: an image that
         // declares none is refused before anything is decoded.
@@ -638,9 +646,13 @@ impl Image {
     /// `address`.
     /// An unresolved site's label: the function and offset that hold it,
     /// and its source line where the DWARF has one.
-    pub(crate) fn site_at(&self, address: u32) -> Result<String> {
+    pub(crate) fn site_at(
+        &self,
+        lines: &oer_tools_image_stack::Lines,
+        address: u32,
+    ) -> Result<String> {
         let function = self.function_at(address);
-        Ok(match self.dwarf.source_line(address)? {
+        Ok(match lines.source_line(address)? {
             Some(line) => format!("{function} ({line})"),
             None => function,
         })
@@ -775,6 +787,9 @@ impl StackAudit {
     ) -> Result<Self> {
         let coverage = CoveragePolicy::load(fs, policy.stacks()?.coverage_policy)?
             .coverage(&image.functions, &image.stack_sizes)?;
+        // The lines the unresolved sites' labels ask for, from a reader of
+        // this audit's own.
+        let lines = oer_tools_image_stack::Lines::of(&image.elf)?;
         let (bounds, task_bounds) = {
             let mut bounds = Vec::new();
             let mut ranges: Vec<(u64, u64, &str)> = Vec::new();
@@ -816,7 +831,7 @@ impl StackAudit {
                 let mut unresolved = walked
                     .unresolved
                     .iter()
-                    .map(|&(site, reason)| Ok((reason, site, image.site_at(site)?)))
+                    .map(|&(site, reason)| Ok((reason, site, image.site_at(&lines, site)?)))
                     .collect::<Result<Vec<_>>>()?;
                 unresolved.sort();
                 bounds.push(StackBound {

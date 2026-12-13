@@ -1,20 +1,21 @@
 use super::*;
-use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[test]
 fn each_lap_is_the_time_since_the_one_before() {
-    let now = Cell::new(Duration::from_millis(5));
-    let clock = || now.get();
+    // The test's clock, in milliseconds. ORDERING: one thread reads it.
+    let now = AtomicU64::new(5);
+    let clock = || Duration::from_millis(now.load(Ordering::Relaxed));
     let mut laps = Laps::start(&clock);
-    now.set(Duration::from_millis(12));
+    now.store(12, Ordering::Relaxed);
     laps.lap("analysis");
     // A step measured elsewhere stands for the time since the last lap.
-    now.set(Duration::from_millis(15));
+    now.store(15, Ordering::Relaxed);
     laps.extend([Step {
         name: "link".into(),
         took: Duration::from_millis(100),
     }]);
-    now.set(Duration::from_millis(23));
+    now.store(23, Ordering::Relaxed);
     laps.lap(String::from("frames"));
     assert_eq!(
         laps.steps(),

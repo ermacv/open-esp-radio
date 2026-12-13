@@ -214,6 +214,12 @@ fn bound(
     entry_frame: u64,
 ) -> Result<()> {
     let mut holes = BTreeSet::new();
+    // A reader of lines of its own, where a hole asks for one.
+    let lines = if bound.unresolved.is_empty() {
+        None
+    } else {
+        Some(oer_tools_image_stack::Lines::of(&image.elf)?)
+    };
     for &(site, reason) in &bound.unresolved {
         let (function, offset) = match image.analysis.functions.range(..=site).next_back() {
             Some((&start, facts)) if site - start < facts.function.size => (
@@ -225,7 +231,10 @@ fn bound(
         holes.insert(Hole {
             function,
             offset,
-            inline_chain: image.dwarf.inline_chain(site)?,
+            inline_chain: match &lines {
+                Some(lines) => lines.inline_chain(site)?,
+                None => Vec::new(),
+            },
             reason: reason.to_string(),
         });
     }

@@ -126,7 +126,7 @@ pub use cha::{
 };
 pub use contexts::{HartStack, LevelStack, Stacks, Vector, exception_copies, interrupt_stacks};
 pub use dwarf::locations::LocationQueries;
-pub use dwarf::{Dwarf, Marked, Returned, read as read_debug, read_locations};
+pub use dwarf::{Dwarf, Lines, Marked, Returned, read as read_debug, read_locations};
 use image::ReadOnlyTables;
 pub use image::{Function, stack_sizes};
 pub use interrupts::{
@@ -538,7 +538,7 @@ pub struct Bound {
     pub reached: BTreeSet<u32>,
     /// One actually traversed edge per non-root function, recorded at first
     /// discovery. Shared when interrupt vectors reuse a handler's bound.
-    pub predecessors: std::rc::Rc<BTreeMap<u32, Predecessor>>,
+    pub predecessors: std::sync::Arc<BTreeMap<u32, Predecessor>>,
 }
 
 /// The first edge by which a root's walk discovered a function.
@@ -1310,7 +1310,7 @@ impl Analysis {
             assumptions: walk.assumptions,
             sites: walk.sites,
             reached,
-            predecessors: std::rc::Rc::new(walk.predecessors),
+            predecessors: std::sync::Arc::new(walk.predecessors),
         })
     }
 

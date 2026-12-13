@@ -51,8 +51,7 @@ pub fn task_poll_resolutions(
             )
     };
     let marked = dwarf.poll_boundaries();
-    if let Some(&start) = marked.inlined.first() {
-        let chain = dwarf.inline_chain(start)?;
+    if let Some((&start, chain)) = marked.inlined.first_key_value() {
         return Err(invalid(format!(
             "a task poll boundary is inlined at {start:#010x} ({}): its task's code \
              would count as the executor's",

@@ -666,10 +666,11 @@ fn image_refusals(
 
 fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<u32, String>> {
     let mut names = image.names.labels();
+    let lines = oer_tools_image_stack::Lines::of(&image.elf)?;
     for hart in harts {
         for level in hart.levels.iter().chain([&hart.exception]) {
             for &(site, _) in &level.bound.unresolved {
-                names.insert(site, image.site_at(site)?);
+                names.insert(site, image.site_at(&lines, site)?);
             }
         }
     }
@@ -773,6 +774,8 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         contract,
         ..
     } = image;
+    // The lines this check asks for, from a reader of its own.
+    let lines = oer_tools_image_stack::Lines::of(elf)?;
     let contract = contract
         .as_ref()
         .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
@@ -850,7 +853,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
                         .iter()
                         .filter_map(|transfer| {
                             let target = transfer.target?;
-                            let own = dwarf
+                            let own = lines
                                 .inline_chain(transfer.site)
                                 .map_or(true, |chain| chain.len() <= 1);
                             own.then_some(target)
@@ -861,7 +864,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             (slot, calls)
         })
         .collect();
-    let level_writers = level_writers(dwarf, interrupts)?;
+    let level_writers = level_writers(dwarf, &lines, interrupts)?;
 
     let inputs = Stacks {
         table: &table,
@@ -1272,6 +1275,7 @@ fn handler_code(
 /// chain must hold one of the writer's contexts.
 fn level_writers(
     dwarf: &Dwarf,
+    lines: &oer_tools_image_stack::Lines,
     interrupts: &oer_chips_family_facts::InterruptContract,
 ) -> Result<Vec<String>> {
     let writers: Vec<&str> = interrupts
@@ -1288,7 +1292,7 @@ fn level_writers(
             problems.push(format!("the DWARF shows no copy of `{writer}`"));
         }
         for &start in starts {
-            let chain = dwarf.inline_chain(start)?;
+            let chain = lines.inline_chain(start)?;
             if !chain.iter().any(|function| contexts.contains(function)) {
                 problems.push(format!(
                     "`{writer}` at {start:#010x} runs inside {}",

@@ -99,7 +99,7 @@ impl Fixture {
     fn function(&mut self, start: u32, end: u32) -> usize {
         self.die(gimli::DW_TAG_subprogram, true, &range(start, end))
     }
-    fn finish(mut self) -> Rc<[u8]> {
+    fn finish(mut self) -> Arc<[u8]> {
         self.end();
         let length = (self.info.len() - 4) as u32;
         self.info[..4].copy_from_slice(&length.to_le_bytes());
@@ -118,10 +118,10 @@ impl Fixture {
         // A link of it at zero: a static executable.
         let mut bytes = object.write().unwrap();
         bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
-        Rc::from(bytes)
+        Arc::from(bytes)
     }
 }
-fn read_fixture(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
+fn read_fixture(elf: &Arc<[u8]>) -> (Dwarf, TypeFacts) {
     read(elf, &mut Work::new(u64::MAX)).unwrap()
 }
 
@@ -131,7 +131,7 @@ fn every_pc() -> LocationQueries {
 }
 
 /// [`read_fixture`] with the locations [`every_pc`] asks for.
-fn read_typed(elf: &Rc<[u8]>) -> (Dwarf, TypeFacts) {
+fn read_typed(elf: &Arc<[u8]>) -> (Dwarf, TypeFacts) {
     let (dwarf, mut types) = read_fixture(elf);
     read_locations(&mut types, &every_pc(), &mut Work::new(u64::MAX)).unwrap();
     (dwarf, types)
@@ -603,7 +603,7 @@ fn a_return_follows_origins_and_specifications_and_says_unknown_where_dwarf_does
     assert_eq!(dwarf.returned(100), Returned::Unknown);
 }
 
-fn local_image(start: u32, register: u8, count: usize) -> Rc<[u8]> {
+fn local_image(start: u32, register: u8, count: usize) -> Arc<[u8]> {
     let mut fixture = Fixture::new();
     let ty = fixture.ty("word");
     fixture.function(start, start + 16);

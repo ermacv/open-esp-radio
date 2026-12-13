@@ -383,11 +383,11 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         taken: &oer_tools_image_stack::taken::Fact::default(),
         installed: &[],
     };
-    let gates = crate::Gates::all(crate::interrupts::Required::Product);
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         let mut outcome = crate::CheckOutcome::default();
-        gates.frames_of(&image, &input, elf, &mut outcome);
-        gates.panics_of(&image, &input, elf, Ok(roots.clone()), &mut outcome);
+        crate::frames_of(&image, input.policy, elf, &mut outcome);
+        crate::panics_of(&image, input.panics, elf, Ok(roots.clone()), &mut outcome);
+        outcome.write(input.fs, input.output).unwrap();
         assert!(outcome.results.iter().all(|(_, result)| result.passes()));
         assert_eq!(outcome.warnings.len(), Layer::ALL.len() + 2);
         let name = if elf == CheckedElf::Runtime {
