@@ -72,10 +72,13 @@ pub struct InterruptStacks {
     /// and all their resolved callees. This path must survive cache loss even
     /// when the image has no interrupt that deliberately panics.
     pub panic_code: HandlerCode,
-    /// Static references from the image hook and its resolved callees into
-    /// cached memory, by function, instruction site and referenced address.
-    /// Compiler-created constants count just like named state or tables.
-    pub panic_hook_data: Vec<(u32, u32, u64)>,
+    /// Static references into cached data of the code that must not depend
+    /// on the cache: each hardware level's strict code, the exception
+    /// entry's, and the panic entry's and hook's reach. By function,
+    /// instruction site and referenced address; compiler-created constants
+    /// count just like named state or tables. The image linker moves what
+    /// they reach into SRAM, and any left fails every policy.
+    pub terminal_data: Vec<(u32, u32, u64)>,
     /// The chip's address map and interrupt contract the bounds are held to.
     pub contract: Contract,
     /// The image's interrupt table, with each entry's class.
@@ -168,14 +171,20 @@ impl InterruptStacks {
     /// and partial bounds as warnings; each hart's proven part must still fit
     /// the usable interrupt stack with the margin.
     pub fn check(&self, required: Required) -> Result<Vec<String>> {
-        if let Some((function, site, target)) = self.panic_hook_data.first() {
-            return Err(format!(
-                "the panic hook references cached memory at {target:#010x} from {} \
-                 at {site:#010x}:\n{}",
-                self.name(*function),
-                self.render()
-            )
-            .into());
+        if !self.terminal_data.is_empty() {
+            let mut text = format!(
+                "the strict code of hardware handlers and of the terminal path references \
+                 cached data ({} references):",
+                self.terminal_data.len()
+            );
+            for (function, site, target) in &self.terminal_data {
+                let _ = write!(
+                    text,
+                    "\n  {} at {site:#010x} references {target:#010x}",
+                    self.name(*function)
+                );
+            }
+            return Err(text.into());
         }
         if let Some(function) = self.panic_code.cached.first() {
             return Err(format!(
@@ -607,10 +616,10 @@ impl InterruptStacks {
         }
         let _ = writeln!(
             out,
-            "panic hook data: {} static references into cached memory",
-            self.panic_hook_data.len()
+            "hardware and terminal data: {} static references into cached memory",
+            self.terminal_data.len()
         );
-        for (function, site, target) in self.panic_hook_data.iter().take(SHOWN) {
+        for (function, site, target) in self.terminal_data.iter().take(SHOWN) {
             let _ = writeln!(
                 out,
                 "  {} at {site:#010x} references {target:#010x}",
@@ -963,16 +972,18 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         ));
     }
     let misplaced = classes::misplaced(&table);
-    let panic_hook_data = match panic_hook(names) {
-        Some(address) => cached_hook_references(
-            &oer_tools_analysis_elf::Executable::read(elf)?,
+    let terminal_data = terminal_data(
+        &ImageCode {
+            elf: &oer_tools_analysis_elf::Executable::read(elf)?,
             functions,
-            &analysis.bound_with(address, resolutions)?.reached,
-            &contract.memory,
-            &mut |function| value_accesses(&facts, function),
-        )?,
-        None => Vec::new(),
-    };
+            analysis,
+            names,
+            resolutions,
+            memory: &contract.memory,
+        },
+        &code_placement,
+        &mut |function| value_accesses(&facts, function),
+    )?;
     Ok(InterruptStacks {
         resources: image.resources.clone(),
         allocations: allocation::read(
@@ -996,7 +1007,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         handler_code: interrupt_code,
         code_placement,
         panic_code,
-        panic_hook_data,
+        terminal_data,
         contract: contract.clone(),
         table,
         misplaced,
@@ -1178,48 +1189,53 @@ impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
     }
 }
 
+/// What [`terminal_data`] reads of an image: its linked file and
+/// functions, its analysis and names, and the memory map.
+pub(crate) struct ImageCode<'a> {
+    pub(crate) elf: &'a oer_tools_analysis_elf::Executable<'a>,
+    pub(crate) functions: &'a [oer_tools_image_stack::Function],
+    pub(crate) analysis: &'a Analysis,
+    pub(crate) names: &'a crate::stack::Names,
+    pub(crate) resolutions: &'a oer_tools_image_stack::Resolutions,
+    pub(crate) memory: &'a oer_chips_family_facts::Memory,
+}
+
 /// The references into cached data of the code that must not depend on the
 /// cache: each hardware level's strict code, the exception entry's strict
 /// code, the panic entry's reach and the panic hook's (the fatal path lies
-/// in these). Code targets are not data and are left out.
-pub(crate) fn terminal_and_hardware_data(
-    image: &Image,
-    stacks: &InterruptStacks,
+/// in these), each as its function, its instruction site and the address
+/// it reaches, the exact accesses by `accesses`. Code targets are not data
+/// and are left out.
+pub(crate) fn terminal_data(
+    image: &ImageCode<'_>,
+    code_placement: &CodePlacement,
+    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(u32, u64)>>,
 ) -> Result<Vec<(u32, u32, u64)>> {
-    let contract = image
-        .contract
-        .as_ref()
-        .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
     let mut reached = BTreeSet::new();
-    for context in &stacks.code_placement.contexts {
+    for context in &code_placement.contexts {
         if matches!(context.class, None | Some(Class::Hardware)) {
             reached.extend(context.strict.iter().copied());
         }
     }
     reached.extend(panic_reached(
-        &image.analysis,
-        &image.names,
-        &image.resolutions,
+        image.analysis,
+        image.names,
+        image.resolutions,
     )?);
-    if let Some(hook) = panic_hook(&image.names) {
-        reached.extend(image.analysis.bound_with(hook, &image.resolutions)?.reached);
+    if let Some(hook) = panic_hook(image.names) {
+        reached.extend(image.analysis.bound_with(hook, image.resolutions)?.reached);
     }
-    let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
-    let facts = ImageFacts::new(&image.elf, &[], &mut crate::stack::budget::of_image())?;
-    let code: Vec<_> = elf
+    let code: Vec<_> = image
+        .elf
         .sections()
         .filter(|section| section.executable)
         .collect();
-    Ok(cached_hook_references(
-        &elf,
-        &image.functions,
-        &reached,
-        &contract.memory,
-        &mut |function| value_accesses(&facts, function),
-    )?
-    .into_iter()
-    .filter(|(_, _, target)| !code.iter().any(|section| section.contains(*target)))
-    .collect())
+    Ok(
+        cached_hook_references(image.elf, image.functions, &reached, image.memory, accesses)?
+            .into_iter()
+            .filter(|(_, _, target)| !code.iter().any(|section| section.contains(*target)))
+            .collect(),
+    )
 }
 
 /// The image's panic hook, found by any of its names: an alias that sorts
@@ -1398,7 +1414,7 @@ pub(crate) mod tests {
             handler_code: HandlerCode::default(),
             code_placement: CodePlacement::default(),
             panic_code: HandlerCode::default(),
-            panic_hook_data: Vec::new(),
+            terminal_data: Vec::new(),
             contract: contract(),
             table: Vec::new(),
             misplaced: Vec::new(),
@@ -1682,17 +1698,17 @@ pub(crate) mod tests {
         report
             .names
             .insert(hook, "oer_platform_panic_hook".to_owned());
-        report.panic_hook_data = vec![(hook, hook + 4, constant)];
+        report.terminal_data = vec![(hook, hook + 4, constant)];
         assert!(report.panic_code.cached.is_empty());
         for policy in [Required::Product, Required::Diagnostic] {
             let error = report.check(policy).unwrap_err().to_string();
             assert!(
-                error.contains("panic hook references cached memory"),
+                error.contains("terminal path references cached data"),
                 "{error}"
             );
             assert!(error.contains("oer_platform_panic_hook"), "{error}");
         }
-        report.panic_hook_data.clear();
+        report.terminal_data.clear();
         assert!(report.check(Required::Product).is_ok());
     }
 

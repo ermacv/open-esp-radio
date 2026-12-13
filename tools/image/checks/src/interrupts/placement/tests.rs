@@ -410,3 +410,203 @@ fn executable(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
     bytes
 }
+
+/// An image whose code lies in cached memory, with retained relocations:
+/// a hardware handler, an executor's and a level task's strict code each
+/// making a cached data address, and the panic hook making a cached code
+/// address (a callee passed on) and a cached data address beside it. The
+/// placement names `classes`' contexts, each strict over its function.
+mod terminal {
+    use super::*;
+    use crate::interrupts::code::{CodePlacement, ContextCode};
+    use crate::interrupts::{Class, ImageCode, Required, terminal_data};
+
+    const HANDLER: u64 = 0;
+    const EXECUTOR: u64 = 8;
+    const TASK: u64 = 16;
+    const HOOK: u64 = 24;
+    const CALLEE: u64 = 32;
+
+    struct Fixture {
+        bytes: Vec<u8>,
+        text: u64,
+        data: u64,
+    }
+
+    fn fixture() -> Fixture {
+        let stacks = stacks(Vec::new());
+        let psram = u64::from(stacks.contract.memory.psram.unwrap().origin());
+        let text_address = psram + 0x2000;
+        let data = psram + 0x100;
+        let mut writer = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        let text = writer.section_id(StandardSection::Text);
+        writer.append_section_data(text, &[0; 40], 4);
+        let callee = symbol(
+            &mut writer,
+            "callee",
+            text_address + CALLEE,
+            8,
+            object::SymbolKind::Text,
+        );
+        let datum = |writer: &mut Object<'_>, name: &str, offset: u64| {
+            symbol(writer, name, data + offset, 4, object::SymbolKind::Data)
+        };
+        let cell = datum(&mut writer, "handler_cell", 0);
+        let executor = datum(&mut writer, "executor_cell", 0x10);
+        let task = datum(&mut writer, "task_cell", 0x20);
+        let constant = datum(&mut writer, "hook_constant", 0x30);
+        for (at, symbol) in [
+            (HANDLER, cell),
+            (EXECUTOR, executor),
+            (TASK, task),
+            (HOOK, callee),
+            (HOOK + 4, constant),
+        ] {
+            writer
+                .add_relocation(
+                    text,
+                    Relocation {
+                        // A linked file's relocation is at its address.
+                        offset: text_address + at,
+                        symbol,
+                        addend: 0,
+                        flags: RelocationFlags::Elf {
+                            r_type: object::elf::R_RISCV_HI20,
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        let mut bytes = writer.write().unwrap();
+        // object::write emits relocatables: give .text its cached address.
+        let index = oer_tools_analysis_elf::Object::read(&bytes)
+            .unwrap()
+            .contents()
+            .section_by_name(".text")
+            .unwrap()
+            .index;
+        let headers = u32::from_le_bytes(bytes[32..36].try_into().unwrap()) as usize;
+        let width = u16::from_le_bytes(bytes[46..48].try_into().unwrap()) as usize;
+        let at = headers + index * width + 12;
+        bytes[at..at + 4].copy_from_slice(&u32::try_from(text_address).unwrap().to_le_bytes());
+        Fixture {
+            bytes: executable(bytes),
+            text: text_address,
+            data,
+        }
+    }
+
+    /// The references `terminal_data` gives for the fixture, its contexts
+    /// of `classes` (`None` the exception) each strict over the function at
+    /// its offset, with the panic hook named `hook`.
+    fn references(classes: &[(Option<Class>, u64)], hook: &str) -> (Fixture, Vec<(u32, u32, u64)>) {
+        let fixture = fixture();
+        let address = |offset: u64| u32::try_from(fixture.text + offset).unwrap();
+        let functions: Vec<Function> = [
+            (HANDLER, "handler"),
+            (EXECUTOR, "executor_poll"),
+            (TASK, "level_task"),
+            (HOOK, hook),
+            (CALLEE, "callee"),
+        ]
+        .into_iter()
+        .map(|(offset, name)| Function {
+            address: address(offset),
+            size: 8,
+            names: vec![name.to_owned()],
+            section: 1,
+        })
+        .collect();
+        let analysis = Analysis {
+            traps: Default::default(),
+            functions: functions
+                .iter()
+                .map(|function| {
+                    let mut facts = crate::interrupts::fixture::facts(function.address, 8);
+                    facts.function = function.clone();
+                    (function.address, facts)
+                })
+                .collect(),
+            code: Vec::new(),
+            summaries: BTreeSet::new(),
+        };
+        let names: crate::stack::Names = functions
+            .iter()
+            .map(|function| (function.address, function.names[0].clone()))
+            .collect();
+        let placement = CodePlacement {
+            contexts: classes
+                .iter()
+                .enumerate()
+                .map(|(level, &(class, offset))| ContextCode {
+                    hart: 0,
+                    level: u32::try_from(level).unwrap(),
+                    class,
+                    strict: BTreeSet::from([address(offset)]),
+                    tasks: BTreeSet::new(),
+                    task_roots: BTreeSet::new(),
+                    cached_paths: BTreeMap::new(),
+                    panics: Vec::new(),
+                })
+                .collect(),
+            ..CodePlacement::default()
+        };
+        let elf = Executable::read(&fixture.bytes).unwrap();
+        let memory = stacks(Vec::new()).contract.memory;
+        // The fixture's code is zeros: no access, every address as made.
+        let references = terminal_data(
+            &ImageCode {
+                elf: &elf,
+                functions: &functions,
+                analysis: &analysis,
+                names: &names,
+                resolutions: &oer_tools_image_stack::Resolutions::new(),
+                memory: &memory,
+            },
+            &placement,
+            &mut |_| Ok(Vec::new()),
+        )
+        .unwrap();
+        (fixture, references)
+    }
+
+    #[test]
+    fn a_hardware_handler_s_cached_data_is_refused() {
+        let (fixture, references) = references(&[(Some(Class::Hardware), HANDLER)], "other");
+        let handler = u32::try_from(fixture.text + HANDLER).unwrap();
+        assert_eq!(references, [(handler, handler, fixture.data)]);
+        let mut report = stacks(Vec::new());
+        report.terminal_data = references;
+        for policy in [Required::Product, Required::Diagnostic] {
+            let error = report.check(policy).unwrap_err().to_string();
+            assert!(error.contains("references cached data"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_executor_s_or_a_level_task_s_cached_data_is_not_this_gate_s() {
+        let (_, references) = references(
+            &[
+                (Some(Class::Executor), EXECUTOR),
+                (Some(Class::LevelTask), TASK),
+            ],
+            "other",
+        );
+        assert!(references.is_empty(), "{references:x?}");
+    }
+
+    #[test]
+    fn the_exception_s_strict_code_is_this_gate_s() {
+        let (fixture, references) = references(&[(None, HANDLER)], "other");
+        assert_eq!(references.len(), 1);
+        assert_eq!(references[0].2, fixture.data);
+    }
+
+    #[test]
+    fn the_hook_passes_a_code_address_on_but_refuses_the_data_beside_it() {
+        let (fixture, references) = references(&[], "oer_platform_panic_hook");
+        let hook = u32::try_from(fixture.text + HOOK).unwrap();
+        // The callee's address, made at HOOK, is code: not refused.
+        assert_eq!(references, [(hook, hook + 4, fixture.data + 0x30)]);
+    }
+}
