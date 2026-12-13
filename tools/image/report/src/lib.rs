@@ -41,6 +41,7 @@ pub mod hot;
 pub mod interrupts;
 pub mod masks;
 pub mod memory;
+pub mod page;
 pub mod panics;
 pub mod placement;
 pub mod sites;

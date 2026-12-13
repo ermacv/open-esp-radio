@@ -276,6 +276,11 @@ fn one(
         oer_tools_os_durable::jsonl::Durability::Cached,
     )?;
     crate::write_over(fs, &output.join(FILE), &record.to_bytes()?)?;
+    crate::write_over(
+        fs,
+        &output.join(oer_tools_image_report::page::FILE),
+        oer_tools_image_report::page::render(&record).as_bytes(),
+    )?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
 }

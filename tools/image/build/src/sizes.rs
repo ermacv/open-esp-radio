@@ -218,6 +218,11 @@ pub(crate) fn publish(
     };
     contents(&mut measured.memory, fs, output)?;
     crate::write_over(fs, &output.join(FILE), &measured.to_bytes()?)?;
+    crate::write_over(
+        fs,
+        &output.join(oer_tools_image_report::page::FILE),
+        oer_tools_image_report::page::render(&measured).as_bytes(),
+    )?;
     Ok(measured)
 }
 

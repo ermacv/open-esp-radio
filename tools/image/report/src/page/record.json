@@ -1,0 +1,4406 @@
+{
+ "schema": 2,
+ "provenance": {
+  "commit": "7c8ceb56f1656269665343f4d5e44bb9db147ae0",
+  "dirty": false,
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6",
+  "chip": "esp32s31",
+  "package": "oer-hil-probes-esp32s31-rx-ring",
+  "binary": "oer-hil-probes-esp32s31-rx-ring",
+  "target": "riscv32imafc-unknown-none-elf",
+  "profile": "firmware",
+  "profile_settings": "{ inherits = \"release\", opt-level = \"s\", panic = \"abort\", strip = false }\nrelease: { codegen-units = 1, debug = true, lto = \"fat\", opt-level = 3 }",
+  "features": [],
+  "default_features": true,
+  "instrumentation": [
+   "cpu-load"
+  ],
+  "purpose": "Flash",
+  "layout_seed": null,
+  "configuration_sha256": {},
+  "stack_policy": "chips/esp32s31/facts/stack.toml",
+  "stack_policy_sources": {
+   "chips/esp32s31/facts/stack.toml": "3bad6f32f83ed8845cfe10ff7f29f3b2ea18d732b6b761d72badef04592567da"
+  },
+  "flags": {}
+ },
+ "memory": {
+  "type_min_bytes": 256,
+  "elfs": {
+   "bootstrap": {
+    "sections": {
+     ".bss": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 788544288,
+      "bytes": 126996
+     },
+     ".code_bench.iram": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": false,
+      "address": 788541760,
+      "bytes": 0
+     },
+     ".data": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 788541760,
+      "bytes": 0
+     },
+     ".data.wifi": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 788544288,
+      "bytes": 0
+     },
+     ".eh_frame": {
+      "memory": "flash",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 1074073600,
+      "bytes": 112
+     },
+     ".flash.appdesc": {
+      "memory": "flash",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 1073741856,
+      "bytes": 256
+     },
+     ".flash.rodata": {
+      "memory": "flash",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 1073742112,
+      "bytes": 234865
+     },
+     ".flash.tuning.reference": {
+      "memory": "flash",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 1074004000,
+      "bytes": 69600
+     },
+     ".rodata": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 788541760,
+      "bytes": 2528
+     },
+     ".rtc_fast.boot_stage": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 771784676,
+      "bytes": 4
+     },
+     ".rtc_fast.persistent": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 771751936,
+      "bytes": 0
+     },
+     ".rwtext": {
+      "memory": "sram",
+      "class": "code",
+      "filler": [],
+      "nobits": false,
+      "executable": true,
+      "writable": false,
+      "address": 788529152,
+      "bytes": 12568
+     },
+     ".stack": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 788671296,
+      "bytes": 361600
+     }
+    },
+    "totals": {
+     "flash": {
+      "code": 0,
+      "read_only": 304833,
+      "filler": 0,
+      "ram": 0
+     },
+     "sram": {
+      "code": 12568,
+      "read_only": 2528,
+      "filler": 0,
+      "ram": 503696
+     }
+    },
+    "allocated_stacks": {
+     "bootstrap stack": 361600
+    },
+    "bounds": {
+     "bootstrap stack": {
+      "root": "bootstrap_main",
+      "bytes": 960,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 288
+     }
+    },
+    "frames": {
+     "<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>> as oer_chips_family_boot::flash::FlashTimingRegisters>::apply_timing": [
+      16
+     ],
+     "<oer_chips_esp32s31_hal::system::boot::psram::PsramRegisters<oer_portable_mmio::Fixed<542121984>, oer_portable_mmio::Fixed<542126080>, oer_portable_mmio::Fixed<542654464>> as oer_chips_family_boot::psram::PsramControllerRegisters>::configure_cache_access": [
+      0
+     ],
+     "<oer_chips_family_boot::mmu::MmuWindow>::locate": [
+      0
+     ]
+    },
+    "types": {
+     "[oer_portable_memory::dma_bytes::DmaBytes<128>; 2]": 256,
+     "[oer_portable_memory::dma_bytes::DmaBytes<1568>; 2]": 3136,
+     "[portable_atomic::imp::fallback::utils::CachePadded<portable_atomic::imp::fallback::seq_lock::SeqLock>; 67]": 4288
+    },
+    "resources": {
+     "work_units": 25894478,
+     "work_limit": 1000000000,
+     "partial_functions": 259,
+     "partial_bounds": 0
+    }
+   },
+   "runtime": {
+    "sections": {
+     ".bss": {
+      "memory": "psram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 1342494144,
+      "bytes": 6720
+     },
+     ".critical.bss": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 788583040,
+      "bytes": 1920
+     },
+     ".critical.data": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": true,
+      "address": 788582336,
+      "bytes": 676
+     },
+     ".critical.rodata": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 788581696,
+      "bytes": 608
+     },
+     ".data": {
+      "memory": "psram",
+      "class": "writable",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": true,
+      "address": 1342455408,
+      "bytes": 22240
+     },
+     ".dma.bss": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 788584960,
+      "bytes": 8448
+     },
+     ".dma.data": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": true,
+      "address": 788584960,
+      "bytes": 0
+     },
+     ".dram2_uninit.unsupported": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": false,
+      "address": 771751936,
+      "bytes": 0
+     },
+     ".hot.1.text": {
+      "memory": "sram",
+      "class": "code",
+      "filler": [],
+      "nobits": false,
+      "executable": true,
+      "writable": false,
+      "address": 788579392,
+      "bytes": 2276
+     },
+     ".hot.text": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 788579392,
+      "bytes": 0
+     },
+     ".hot.text.end": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 788581668,
+      "bytes": 0
+     },
+     ".irq_stacks": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 788529152,
+      "bytes": 31184
+     },
+     ".isr.text": {
+      "memory": "sram",
+      "class": "code",
+      "filler": [],
+      "nobits": false,
+      "executable": true,
+      "writable": false,
+      "address": 788560384,
+      "bytes": 19004
+     },
+     ".psram.noinit": {
+      "memory": "psram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 1342477696,
+      "bytes": 0
+     },
+     ".psram.task_stacks": {
+      "memory": "psram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 1342477696,
+      "bytes": 16448
+     },
+     ".rodata": {
+      "memory": "psram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": false,
+      "address": 1342436208,
+      "bytes": 19192
+     },
+     ".rtc_fast.boot_stage": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 771784676,
+      "bytes": 4
+     },
+     ".rtc_fast.bss": {
+      "memory": "sram",
+      "class": "read_only",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": false,
+      "address": 771751936,
+      "bytes": 0
+     },
+     ".rtc_fast.persistent": {
+      "memory": "sram",
+      "class": "writable",
+      "filler": [],
+      "nobits": true,
+      "executable": false,
+      "writable": true,
+      "address": 771751936,
+      "bytes": 636
+     },
+     ".runtime.header": {
+      "memory": "psram",
+      "class": "writable",
+      "filler": [],
+      "nobits": false,
+      "executable": false,
+      "writable": true,
+      "address": 1342242816,
+      "bytes": 48
+     },
+     ".runtime.payload_end": {
+      "memory": "psram",
+      "class": "filler",
+      "filler": [
+       {
+        "address": 1342477648,
+        "bytes": 1,
+        "contract": "runtime minimum payload boundary"
+       }
+      ],
+      "nobits": false,
+      "executable": false,
+      "writable": true,
+      "address": 1342477648,
+      "bytes": 1
+     },
+     ".text": {
+      "memory": "psram",
+      "class": "code",
+      "filler": [],
+      "nobits": false,
+      "executable": true,
+      "writable": false,
+      "address": 1342265600,
+      "bytes": 170606
+     }
+    },
+    "totals": {
+     "psram": {
+      "code": 170606,
+      "read_only": 19192,
+      "filler": 1,
+      "ram": 45456
+     },
+     "sram": {
+      "code": 21280,
+      "read_only": 608,
+      "filler": 0,
+      "ram": 64756
+     }
+    },
+    "allocated_stacks": {
+     "CPU0 task stack": 14736,
+     "irq hart 0": 31184
+    },
+    "bounds": {
+     "CPU0 task stack": {
+      "root": "runtime_main",
+      "bytes": 13392,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 6512
+     },
+     "irq hart 0": {
+      "root": "nested IRQ levels + exception",
+      "bytes": 24624,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 6528
+     },
+     "irq hart 0 level 0": {
+      "root": "oer_exception_handler",
+      "bytes": 2080,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 656
+     },
+     "irq hart 0 level 1": {
+      "root": "__oer_interrupt_h0_l41",
+      "bytes": 1072,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 416
+     },
+     "irq hart 0 level 2": {
+      "root": "__oer_interrupt_h0_l17",
+      "bytes": 14672,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 6528
+     },
+     "irq hart 0 level 3": {
+      "root": "__oer_interrupt_h0_l20",
+      "bytes": 2496,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 896
+     },
+     "irq hart 0 level 4": {
+      "root": "__oer_interrupt_h0_l19",
+      "bytes": 144,
+      "complete": true,
+      "holes": [],
+      "assumptions": [],
+      "maximum_frame": 96
+     }
+    },
+    "frames": {
+     "<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::Slice> as serde_core::ser::SerializeStruct>::serialize_field::<core::option::Option<oer_hil_services_radio_pair::AnomalySeen>>": [
+      32
+     ],
+     "<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::Slice> as serde_core::ser::SerializeStruct>::serialize_field::<core::option::Option<u32>>": [
+      32
+     ],
+     "<&mut postcard::ser::serializer::Serializer<postcard::ser::flavors::Slice> as serde_core::ser::SerializeStruct>::serialize_field::<oer_hil_services_radio_pair::Interrupts>": [
+      48
+     ]
+    },
+    "types": {
+     "((oer_chips_esp32s31_radio_phy::owner::RfOpen<oer_chips_esp32s31_radio_phy::target_port::owner::PhyParts<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBook>, oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay>>, u32, u32, u32, core::option::Option<u8>), oer_chips_esp32s31_hal::system::owner::RadioAccess, oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocksOn, oer_portable_memory::occupied::Occupied<oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters<oer_chips_esp32s31_hal::radio::ieee80211::registers::Chip>>>, oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled, oer_hil_probes_esp32s31_rx_ring::radio::Sources, oer_chips_esp32s31_hal::radio::ieee80211::init::MacColdStartConfig, oer_protocols_ieee80211_wire::channel::Ghz2_4Channel, oer_chips_esp32s31_hal::system::owner::MacInterruptEnable, oer_chips_esp32s31_hal::system::owner::MacPowerInterruptRegisters, [u8; 6], oer_hil_probes_esp32s31_rx_ring::radio::Held)": 504,
+     "(heapless::vec::VecInner<oer_hil_services_radio_pair::Reading, usize, heapless::vec::storage::VecStorageInner<[core::mem::maybe_uninit::MaybeUninit<oer_hil_services_radio_pair::Reading>; 32]>>, heapless::vec::VecInner<oer_hil_services_radio_pair::Reading, usize, heapless::vec::storage::VecStorageInner<[core::mem::maybe_uninit::MaybeUninit<oer_hil_services_radio_pair::Reading>; 32]>>)": 776,
+     "(oer_chips_esp32s31_radio_phy::owner::RfOpen<oer_chips_esp32s31_radio_phy::target_port::owner::PhyParts<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBook>, oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay>>, u32, u32, heapless::vec::VecInner<oer_hil_services_radio_pair::Reading, usize, heapless::vec::storage::VecStorageInner<[core::mem::maybe_uninit::MaybeUninit<oer_hil_services_radio_pair::Reading>; 32]>>)": 412
+    },
+    "resources": {
+     "work_units": 67642500,
+     "work_limit": 1000000000,
+     "partial_functions": 222,
+     "partial_bounds": 0
+    }
+   }
+  },
+  "image_files": {
+   "application.bin": 331936,
+   "runtime.bin": 234833
+  },
+  "embedded_payloads": [
+   {
+    "source_file": "runtime.bin",
+    "elf": "bootstrap",
+    "section": ".flash.rodata",
+    "address": 1073742144,
+    "bytes": 234833,
+    "sha256": "02e30a842ee64e6f05924d8cb134e8de578d74db3b4fee4ec1aeee5d3ff50626"
+   }
+  ]
+ },
+ "analysis": {
+  "state": "analyzed",
+  "gates": [
+   {
+    "elf": "runtime",
+    "check": "frames",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   },
+   {
+    "elf": "runtime",
+    "check": "stack",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   },
+   {
+    "elf": "runtime",
+    "check": "interrupts",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   },
+   {
+    "elf": "runtime",
+    "check": "placement",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   },
+   {
+    "elf": "runtime",
+    "check": "panics",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   },
+   {
+    "elf": "bootstrap",
+    "check": "frames",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   },
+   {
+    "elf": "bootstrap",
+    "check": "stack",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   },
+   {
+    "elf": "bootstrap",
+    "check": "panics",
+    "verdict": {
+     "verdict": "passed",
+     "result": {
+      "result": "holds"
+     }
+    }
+   }
+  ],
+  "warnings": [
+   "the runtime image declares names the decoder does not decode: zcmt, zce",
+   "frame `oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}` is 6528 bytes, above the 4096-byte move limit",
+   "frame `oer_hil_probes_esp32s31_rx_ring::image::main` is 6464 bytes, above the 4096-byte move limit",
+   "hart 0's interrupt guard needs exception 2080 + largest frame 6528 bytes, more than its 4096 bytes (reported only):\nInterrupt guards (bytes; E includes the exception entry)\nhart\tguard\tE\tlargest frame\tE + frame\tspare\tfunction\n0\t4096\t2080\t6528\t8608\t-4512\toer_hil_probes_esp32s31_rx_ring::image::registe"
+  ],
+  "parts": [
+   {
+    "part": "critical-section",
+    "section": {
+     "hart": 0,
+     "roots": [
+      {
+       "label": "hart0-P2-handler:0x2f00be88",
+       "verdict": "declared-hart"
+      },
+      {
+       "label": "hart0-P4-handler:0x2f00be90",
+       "verdict": "declared-hart"
+      },
+      {
+       "label": "hart0-P4-handler:0x2f00bf04",
+       "verdict": "declared-hart"
+      },
+      {
+       "label": "hart0-P3-handler:0x2f00c064",
+       "verdict": "declared-hart"
+      }
+     ],
+     "callers": []
+    }
+   },
+   {
+    "part": "cores",
+    "cores": {
+     "cores": [
+      {
+       "core": 0,
+       "task": {
+        "used": {
+         "bytes": 14736
+        }
+       },
+       "interrupt": {
+        "used": {
+         "bytes": 31184
+        }
+       }
+      },
+      {
+       "core": 1,
+       "task": "unused",
+       "interrupt": "unused"
+      }
+     ],
+     "starters": []
+    }
+   },
+   {
+    "part": "masks",
+    "masks": {
+     "sites": [
+      {
+       "address": 788560568,
+       "found": {
+        "found": "mask",
+        "instruction": "csrrc zero, 0x300, t1",
+        "does": "clears-mstatus-bits"
+       },
+       "function": "_start_trap"
+      },
+      {
+       "address": 788560776,
+       "found": {
+        "found": "mask",
+        "instruction": "csrrc zero, 0x300, t1",
+        "does": "clears-mstatus-bits"
+       },
+       "function": "_runtime_irq_h0_l1"
+      },
+      {
+       "address": 788561000,
+       "found": {
+        "found": "mask",
+        "instruction": "csrrc zero, 0x300, t1",
+        "does": "clears-mstatus-bits"
+       },
+       "function": "_runtime_irq_h0_l2"
+      },
+      {
+       "address": 788561224,
+       "found": {
+        "found": "mask",
+        "instruction": "csrrc zero, 0x300, t1",
+        "does": "clears-mstatus-bits"
+       },
+       "function": "_runtime_irq_h0_l3"
+      }
+     ]
+    }
+   },
+   {
+    "part": "stretches",
+    "stretches": {
+     "roots": [
+      {
+       "label": "hart0-P1",
+       "function": "__oer_interrupt_h0_l41",
+       "stretch": {
+        "instructions": 93,
+        "at_least": true,
+        "functions": [
+         {
+          "function": "oer_chips_family_platform_executor::executor::pend::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+          "own": 42,
+          "entered": 1
+         },
+         {
+          "function": "__oer_interrupt_h0_l41",
+          "own": 40,
+          "entered": 1
+         },
+         {
+          "function": "oer_chips_family_platform_executor::chip::line::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+          "own": 11,
+          "entered": 1
+         }
+        ],
+        "loops": [
+         {
+          "head": "__oer_interrupt_h0_l41+0x18",
+          "instructions": 8,
+          "calls": false
+         }
+        ],
+        "open": []
+       }
+      },
+      {
+       "label": "hart0-P2",
+       "function": "__oer_interrupt_h0_l17",
+       "stretch": {
+        "instructions": 287367,
+        "at_least": true,
+        "functions": [
+         {
+          "function": "oer_chips_esp32s31_radio_phy::executor::wait::poll::poll_ended::<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ri",
+          "own": 48184,
+          "entered": 1268
+         },
+         {
+          "function": "compiler_builtins::mem::memcpy",
+          "own": 47094,
+          "entered": 501
+         },
+         {
+          "function": "oer_chips_esp32s31_hal::peripherals::analog_bus::write::<oer_portable_mmio::Fixed<537982976>, oer_chips_esp32s31_radio_phy::executor::wait::poll::Observed<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyCl",
+          "own": 28782,
+          "entered": 351
+         },
+         {
+          "function": "oer_chips_esp32s31_hal::peripherals::analog_bus::read::<oer_portable_mmio::Fixed<537982976>, oer_chips_esp32s31_radio_phy::executor::wait::poll::Observed<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClo",
+          "own": 18711,
+          "entered": 297
+         }
+        ],
+        "loops": [
+         {
+          "head": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}+0x1628",
+          "instructions": 979,
+          "calls": true
+         },
+         {
+          "head": "oer_chips_esp32s31_radio_phy::tx::dc_offset::tx_dc::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system::cy",
+          "instructions": 271,
+          "calls": true
+         },
+         {
+          "head": "<oer_chips_esp32s31_radio_phy::rx::gain::Search<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBo",
+          "instructions": 250,
+          "calls": true
+         },
+         {
+          "head": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}+0x872",
+          "instructions": 240,
+          "calls": true
+         }
+        ],
+        "open": []
+       }
+      },
+      {
+       "label": "hart0-P3",
+       "function": "__oer_interrupt_h0_l20",
+       "stretch": {
+        "instructions": 1985,
+        "at_least": true,
+        "functions": [
+         {
+          "function": "compiler_builtins::mem::memcpy",
+          "own": 564,
+          "entered": 6
+         },
+         {
+          "function": "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+          "own": 480,
+          "entered": 1
+         },
+         {
+          "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>",
+          "own": 214,
+          "entered": 1
+         },
+         {
+          "function": "oer_chips_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+          "own": 156,
+          "entered": 1
+         }
+        ],
+        "loops": [
+         {
+          "head": "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+          "instructions": 322,
+          "calls": true
+         },
+         {
+          "head": "oer_chips_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+          "instructions": 16,
+          "calls": false
+         },
+         {
+          "head": "compiler_builtins::mem::memcpy+0xf0",
+          "instructions": 10,
+          "calls": false
+         },
+         {
+          "head": "oer_chips_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+          "instructions": 8,
+          "calls": false
+         }
+        ],
+        "open": []
+       }
+      },
+      {
+       "label": "hart0-P4",
+       "function": "__oer_interrupt_h0_l19",
+       "stretch": {
+        "instructions": 147,
+        "at_least": true,
+        "functions": [
+         {
+          "function": "__oer_interrupt_h0_l19",
+          "own": 90,
+          "entered": 1
+         },
+         {
+          "function": "<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen",
+          "own": 57,
+          "entered": 1
+         }
+        ],
+        "loops": [
+         {
+          "head": "<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen+0x74",
+          "instructions": 9,
+          "calls": false
+         },
+         {
+          "head": "__oer_interrupt_h0_l19+0x18",
+          "instructions": 8,
+          "calls": false
+         },
+         {
+          "head": "<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen+0x38",
+          "instructions": 6,
+          "calls": false
+         },
+         {
+          "head": "__oer_interrupt_h0_l19+0x7e",
+          "instructions": 4,
+          "calls": false
+         }
+        ],
+        "open": []
+       }
+      }
+     ],
+     "masked": [
+      {
+       "address": 788560568,
+       "instruction": "csrrc zero, 0x300, t1",
+       "function": "_start_trap",
+       "path": {
+        "path": "stretch",
+        "stretch": {
+         "instructions": 8,
+         "at_least": false,
+         "functions": [
+          {
+           "function": "_start_trap",
+           "own": 5,
+           "entered": 1
+          },
+          {
+           "function": "oer_chips_family_platform_runtime::trap::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>",
+           "own": 1,
+           "entered": 1
+          },
+          {
+           "function": "oer_chips_esp32s31_hal::system::cores::fatal::<oer_chips_family_platform_runtime::trap::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>::{closure#0}>",
+           "own": 1,
+           "entered": 1
+          },
+          {
+           "function": "oer_exception_handler",
+           "own": 1,
+           "entered": 1
+          }
+         ],
+         "loops": [],
+         "open": []
+        }
+       }
+      },
+      {
+       "address": 788560776,
+       "instruction": "csrrc zero, 0x300, t1",
+       "function": "_runtime_irq_h0_l1",
+       "path": {
+        "path": "stretch",
+        "stretch": {
+         "instructions": 6,
+         "at_least": false,
+         "functions": [
+          {
+           "function": "_runtime_irq_h0_l1",
+           "own": 6,
+           "entered": 1
+          }
+         ],
+         "loops": [],
+         "open": []
+        }
+       }
+      },
+      {
+       "address": 788561000,
+       "instruction": "csrrc zero, 0x300, t1",
+       "function": "_runtime_irq_h0_l2",
+       "path": {
+        "path": "stretch",
+        "stretch": {
+         "instructions": 6,
+         "at_least": false,
+         "functions": [
+          {
+           "function": "_runtime_irq_h0_l2",
+           "own": 6,
+           "entered": 1
+          }
+         ],
+         "loops": [],
+         "open": []
+        }
+       }
+      },
+      {
+       "address": 788561224,
+       "instruction": "csrrc zero, 0x300, t1",
+       "function": "_runtime_irq_h0_l3",
+       "path": {
+        "path": "stretch",
+        "stretch": {
+         "instructions": 6,
+         "at_least": false,
+         "functions": [
+          {
+           "function": "_runtime_irq_h0_l3",
+           "own": 6,
+           "entered": 1
+          }
+         ],
+         "loops": [],
+         "open": []
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "part": "frames",
+    "elf": "runtime",
+    "frames": {
+     "limit": 4096,
+     "recorded": 404,
+     "above": [
+      {
+       "function": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+       "bytes": 6528,
+       "excepted": false
+      },
+      {
+       "function": "oer_hil_probes_esp32s31_rx_ring::image::main",
+       "bytes": 6464,
+       "excepted": false
+      }
+     ],
+     "exceptions": [],
+     "errors": []
+    }
+   },
+   {
+    "part": "reachability",
+    "stack": "interrupt",
+    "reachability": {
+     "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",
+     "observed": [],
+     "unmatched": [
+      "* as core::fmt::Binary>::fmt*",
+      "* as core::fmt::Debug>::fmt*",
+      "* as core::fmt::Display>::fmt*",
+      "* as core::fmt::LowerExp>::fmt*"
+     ],
+     "roots": [
+      {
+       "label": "hart0-P1",
+       "entry": 788578564,
+       "entry_function": "__oer_interrupt_h0_l41",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      },
+      {
+       "label": "hart0-P2",
+       "entry": 788577928,
+       "entry_function": "__oer_interrupt_h0_l17",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      },
+      {
+       "label": "hart0-P3",
+       "entry": 788578404,
+       "entry_function": "__oer_interrupt_h0_l20",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      },
+      {
+       "label": "hart0-P4",
+       "entry": 788578052,
+       "entry_function": "__oer_interrupt_h0_l19",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      }
+     ],
+     "omitted": []
+    }
+   },
+   {
+    "part": "stack-profiles",
+    "stack": "interrupt",
+    "profiles": {
+     "near_percent": 10,
+     "roots": [
+      {
+       "kind": "read",
+       "label": "hart0-P1",
+       "bound": 976,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 976,
+        "steps": [
+         {
+          "function": "__oer_interrupt_h0_l41",
+          "address": 788578564,
+          "frame": 16,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_platform_executor::executor::pend::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+          "address": 788571686,
+          "frame": 16,
+          "entry": 16,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>",
+          "address": 788571870,
+          "frame": 0,
+          "entry": 32,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_esp32s31_hal::system::cores::fatal::<oer_chips_family_platform_runtime::fatal::reset_recording<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>::{closure#0}>",
+          "address": 788573248,
+          "frame": 0,
+          "entry": 32,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>::{closure#0}",
+         "address": 788574434,
+         "frame": 384,
+         "cost": 384
+        },
+        {
+         "function": "oer_chips_esp32s31_hal::system::cores::fatal_with::<oer_chips_esp32s31_hal::system::cores::mask_threshold, oer_chips_esp32s31_hal::system::cores::disable_interrupts, oer_chips_esp32s31_hal::system::cores::current_hart, oer_chips_family_platform_runtime::fatal::reset_recording<oer_chips_esp32s31_hal:",
+         "address": 788573218,
+         "frame": 32,
+         "cost": 32
+        },
+        {
+         "function": "oer_chips_family_platform_executor::executor::pend::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+         "address": 788571686,
+         "frame": 16,
+         "cost": 16
+        },
+        {
+         "function": "oer_portable_diagnostics::console::hex_digits::<8>",
+         "address": 788573060,
+         "frame": 64,
+         "cost": 16
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>::{closure#0}",
+         "unavoidable": [],
+         "chain": {
+          "depth": 64,
+          "steps": [
+           {
+            "function": "__oer_interrupt_h0_l41",
+            "address": 788578564,
+            "frame": 16,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::executor::pend::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+            "address": 788571686,
+            "frame": 16,
+            "entry": 16,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>",
+            "address": 788571870,
+            "frame": 0,
+            "entry": 32,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_esp32s31_hal::system::cores::fatal::<oer_chips_family_platform_runtime::fatal::reset_recording<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>::{closure#0}>",
+            "address": 788573248,
+            "frame": 0,
+            "entry": 32,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_chips_esp32s31_hal::system::cores::fatal_with::<oer_chips_esp32s31_hal::system::cores::mask_threshold, oer_chips_esp32s31_hal::system::cores::disable_interrupts, oer_chips_esp32s31_hal::system::cores::current_hart, oer_chips_family_platform_runtime::fatal::reset_recording<oer_chips_esp32s31_hal:",
+         "unavoidable": [],
+         "chain": {
+          "depth": 32,
+          "steps": [
+           {
+            "function": "__oer_interrupt_h0_l41",
+            "address": 788578564,
+            "frame": 16,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::executor::pend::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+            "address": 788571686,
+            "frame": 16,
+            "entry": 16,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 494,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 248,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 242,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 16,
+         "at_least": false
+        }
+       ]
+      },
+      {
+       "kind": "read",
+       "label": "hart0-P2",
+       "bound": 14576,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 14576,
+        "steps": [
+         {
+          "function": "__oer_interrupt_h0_l17",
+          "address": 788577928,
+          "frame": 0,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+          "address": 1342310288,
+          "frame": 1760,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}>",
+          "address": 1342297350,
+          "frame": 0,
+          "entry": 1760,
+          "recursion": false
+         },
+         {
+          "function": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+          "address": 1342360826,
+          "frame": 6528,
+          "entry": 1760,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+         "address": 1342360826,
+         "frame": 6528,
+         "cost": 6528
+        },
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::pair::cause_and_power",
+         "address": 1342388610,
+         "frame": 2912,
+         "cost": 2112
+        },
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::pair::up",
+         "address": 1342389084,
+         "frame": 3360,
+         "cost": 2112
+        },
+        {
+         "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+         "address": 1342310288,
+         "frame": 1760,
+         "cost": 1760
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+         "unavoidable": [],
+         "chain": {
+          "depth": 4064,
+          "steps": [
+           {
+            "function": "__oer_interrupt_h0_l17",
+            "address": 788577928,
+            "frame": 0,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+            "address": 1342310288,
+            "frame": 1760,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "<oer_portable_memory::exchange::Answering<oer_hil_services_radio_pair::ReceiverCommand, oer_hil_probes_esp32s31_rx_ring::image::Outcome, oer_chips_family_platform_executor::level::LevelNotify<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_pr",
+            "address": 1342359944,
+            "frame": 64,
+            "entry": 1760,
+            "recursion": false
+           },
+           {
+            "function": "core::panicking::panic_const::panic_const_async_fn_resumed",
+            "address": 788578850,
+            "frame": 16,
+            "entry": 1824,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "unavoidable": [
+          "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>"
+         ],
+         "chain": {
+          "depth": 4016,
+          "steps": [
+           {
+            "function": "__oer_interrupt_h0_l17",
+            "address": 788577928,
+            "frame": 0,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+            "address": 1342310288,
+            "frame": 1760,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::image::refuse",
+            "address": 1342403310,
+            "frame": 816,
+            "entry": 1760,
+            "recursion": false
+           },
+           {
+            "function": "<oer_portable_memory::exchange::Reply<oer_hil_probes_esp32s31_rx_ring::image::Outcome>>::answer",
+            "address": 1342384466,
+            "frame": 32,
+            "entry": 2576,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 232622,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 33805,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 1,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 1,
+         "at_least": false
+        }
+       ]
+      },
+      {
+       "kind": "read",
+       "label": "hart0-P3",
+       "bound": 2400,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 2400,
+        "steps": [
+         {
+          "function": "__oer_interrupt_h0_l20",
+          "address": 788578404,
+          "frame": 0,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>",
+          "address": 1342312836,
+          "frame": 160,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "core::panicking::panic_const::panic_const_async_fn_resumed",
+          "address": 788578850,
+          "frame": 16,
+          "entry": 160,
+          "recursion": false
+         },
+         {
+          "function": "core::panicking::panic_fmt",
+          "address": 788578804,
+          "frame": 32,
+          "entry": 176,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "address": 788571874,
+         "frame": 896,
+         "cost": 832
+        },
+        {
+         "function": "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>::{closure#2}>::{clo",
+         "address": 788573702,
+         "frame": 368,
+         "cost": 352
+        },
+        {
+         "function": "<oer_portable_diagnostics::fault::Record>::sum",
+         "address": 788576060,
+         "frame": 416,
+         "cost": 352
+        },
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::diagnostic::record",
+         "address": 788576424,
+         "frame": 384,
+         "cost": 352
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "unavoidable": [],
+         "chain": {
+          "depth": 1568,
+          "steps": [
+           {
+            "function": "__oer_interrupt_h0_l20",
+            "address": 788578404,
+            "frame": 0,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>",
+            "address": 1342312836,
+            "frame": 160,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::task::wake_data::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+            "address": 1342420188,
+            "frame": 16,
+            "entry": 160,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::task::wake::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+            "address": 1342420270,
+            "frame": 32,
+            "entry": 160,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::reset_fault<oer_chips_esp32s31_hal::system::platform::port::Port>::{closure#0}>::{closure#0}",
+         "unavoidable": [],
+         "chain": {
+          "depth": 1136,
+          "steps": [
+           {
+            "function": "__oer_interrupt_h0_l20",
+            "address": 788578404,
+            "frame": 0,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>",
+            "address": 1342312836,
+            "frame": 160,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::task::wake_data::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+            "address": 1342420188,
+            "frame": 16,
+            "entry": 160,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::task::wake::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+            "address": 1342420270,
+            "frame": 32,
+            "entry": 160,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 2036,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 1000,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 4,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 2,
+         "at_least": false
+        }
+       ]
+      },
+      {
+       "kind": "read",
+       "label": "hart0-P4",
+       "bound": 48,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 48,
+        "steps": [
+         {
+          "function": "__oer_interrupt_h0_l19",
+          "address": 788578052,
+          "frame": 32,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen",
+          "address": 788577768,
+          "frame": 16,
+          "entry": 32,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "__oer_interrupt_h0_l19",
+         "address": 788578052,
+         "frame": 32,
+         "cost": 32
+        },
+        {
+         "function": "<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen",
+         "address": 788577768,
+         "frame": 16,
+         "cost": 16
+        }
+       ],
+       "next": [
+        {
+         "avoided": "__oer_interrupt_h0_l19",
+         "unavoidable": [
+          "<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen"
+         ],
+         "chain": null
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 1,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 1,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 1,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 1,
+         "at_least": false
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "part": "hot-reach",
+    "reach": {
+     "interrupt_code": [],
+     "interrupt_data": {
+      "functions": [
+       [
+        "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+        42
+       ],
+       [
+        "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+        23
+       ],
+       [
+        "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+        12
+       ],
+       [
+        "<oer_chips_family_platform_executor::level::place::LevelPlace<oer_hil_probes_esp32s31_rx_ring::image::RadioStart, oer_hil_probes_esp32s31_rx_ring::image::session_future::{closure#0}, oer_hil_probes_esp32s31_rx_ring::image::RadioStart, oer_chips_esp32s31_hal::system::platform::interrupt_controller::T",
+        11
+       ]
+      ]
+     },
+     "hot_functions": 1,
+     "hot_code": [
+      {
+       "place": "psram",
+       "function": "<oer_chips_family_drivers_receive_list::Walk<16, oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter>>>::c",
+       "chain": [
+        "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "<oer_chips_family_drivers_receive_list::Walk<16, oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter>>>::c"
+       ]
+      },
+      {
+       "place": "psram",
+       "function": "<oer_chips_family_drivers_receive_list::Walk<16, oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter>>>::l",
+       "chain": [
+        "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "<oer_chips_family_drivers_receive_list::Walk<16, oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter>>>::l"
+       ]
+      },
+      {
+       "place": "psram",
+       "function": "<oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter> as oer_chips_family_drivers_receive_list::Port<16>>:",
+       "chain": [
+        "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "<oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter> as oer_chips_family_drivers_receive_list::Port<16>>:"
+       ]
+      },
+      {
+       "place": "psram",
+       "function": "<oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter> as oer_chips_family_drivers_receive_list::Port<16>>:",
+       "chain": [
+        "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "<oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter> as oer_chips_family_drivers_receive_list::Port<16>>:"
+       ]
+      }
+     ],
+     "hot_data": {
+      "functions": [
+       [
+        "<oer_chips_family_drivers_receive_list::Walk<16, oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter>>>::c",
+        10
+       ],
+       [
+        "<oer_chips_family_drivers_receive_list::Walk<16, oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter>>>::l",
+        10
+       ],
+       [
+        "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        5
+       ],
+       [
+        "<oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_chips_esp32s31_hal::system::cycles::CycleCounter> as oer_chips_family_drivers_receive_list::Port<16>>:",
+        4
+       ]
+      ]
+     },
+     "unreached_sram": []
+    }
+   },
+   {
+    "part": "interrupt-stack",
+    "stack": {
+     "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",
+     "traps": "traps: Terminal; hart 0 entry 0x2f007a00 -> handler 0x2f00c1f0",
+     "expression_limited_functions": 0,
+     "allocations": [
+      {
+       "row": "allocated",
+       "core": 0,
+       "bound": {
+        "bound": 24624
+       },
+       "margin": 2463,
+       "margin_percent": 10,
+       "guard": 4096,
+       "allocated": {
+        "bytes": 31184
+       },
+       "source": "proven bound"
+      }
+     ],
+     "guards": [
+      {
+       "row": "measured",
+       "core": 0,
+       "guard": 4096,
+       "exception": {
+        "bound": 2080
+       },
+       "largest": [
+        6528,
+        "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}"
+       ],
+       "unknown": []
+      }
+     ],
+     "level_writers": {
+      "levels": "checked"
+     },
+     "classes": {
+      "entries": [
+       {
+        "handler": "__oer_interrupt_h0_l40",
+        "entry": "source 65",
+        "core": 0,
+        "level": 1,
+        "class": "hardware"
+       },
+       {
+        "handler": "__oer_interrupt_h0_l18",
+        "entry": "source 25",
+        "core": 0,
+        "level": 4,
+        "class": "hardware"
+       },
+       {
+        "handler": "__oer_interrupt_h0_l19",
+        "entry": "source 120",
+        "core": 0,
+        "level": 4,
+        "class": "hardware"
+       },
+       {
+        "handler": "__oer_interrupt_h0_l41",
+        "entry": "source 2",
+        "core": 0,
+        "level": 1,
+        "class": "hardware"
+       }
+      ],
+      "misplaced": [],
+      "hardware": [],
+      "strict_data": [
+       {
+        "subject": "hart 0 P1 (hardware)",
+        "references": 0,
+        "writable": [],
+        "read_only": []
+       },
+       {
+        "subject": "hart 0 P2 (level task)",
+        "references": 0,
+        "writable": [],
+        "read_only": []
+       },
+       {
+        "subject": "hart 0 P3 (level task)",
+        "references": 0,
+        "writable": [],
+        "read_only": []
+       },
+       {
+        "subject": "hart 0 P4 (hardware)",
+        "references": 0,
+        "writable": [],
+        "read_only": []
+       }
+      ],
+      "panics": [
+       {
+        "context": "hart 0 P1 (hardware)",
+        "calls": []
+       },
+       {
+        "context": "hart 0 P2 (level task)",
+        "calls": []
+       },
+       {
+        "context": "hart 0 P3 (level task)",
+        "calls": []
+       },
+       {
+        "context": "hart 0 P4 (hardware)",
+        "calls": []
+       }
+      ]
+     },
+     "handler_code": {
+      "float": [],
+      "panics": [
+       {
+        "caller": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+        "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
+       },
+       {
+        "caller": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_hil_probes_esp32s31_rx_ring::radio::bring_up<oer_hil_probes_esp32s31_rx_ring::radio::Unobserved>::{closure#0}>",
+        "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
+       },
+       {
+        "caller": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_chips_esp32s31_radio_phy::target_port::owner::select_channel<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system:",
+        "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
+       },
+       {
+        "caller": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_chips_esp32s31_radio_phy::target_port::owner::wake<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system::cycles::C",
+        "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
+       }
+      ],
+      "cached": [
+       "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "oer_chips_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+       "<oer_chips_esp32s31_radio_phy::rx::gain::Search<oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBo",
+       "<oer_chips_family_platform_executor::level::place::LevelPlace<oer_chips_esp32s31_radio_ieee80211_port::KeeperStart<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_interrupt_table::pend::Pend<oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ri"
+      ]
+     },
+     "code": {
+      "strict_functions": 0,
+      "strict_bytes": 0,
+      "by_level": [
+       {
+        "context": "hart 0 P1 (hardware)",
+        "functions": 0,
+        "bytes": 0
+       },
+       {
+        "context": "hart 0 P2 (level task)",
+        "functions": 0,
+        "bytes": 0
+       },
+       {
+        "context": "hart 0 P3 (level task)",
+        "functions": 0,
+        "bytes": 0
+       },
+       {
+        "context": "hart 0 P4 (hardware)",
+        "functions": 0,
+        "bytes": 0
+       }
+      ],
+      "task_functions": 230,
+      "task_bytes": 111050,
+      "task_roots": [
+       "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+       "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>"
+      ]
+     },
+     "data": {
+      "references": 552,
+      "objects": 182,
+      "object_bytes": 22384,
+      "sram_usable": 524288,
+      "sram_placed": 64176
+     },
+     "cached_paths": [],
+     "panic_code_cached": [],
+     "terminal_data": [],
+     "harts": [
+      {
+       "core": 0,
+       "bound": {
+        "bound": 24624
+       },
+       "usable": {
+        "bytes": 27088
+       },
+       "state": "proven",
+       "assumptions": [],
+       "drops": [],
+       "levels": [
+        {
+         "label": "level 1 (hardware)",
+         "bound": {
+          "bound": 1072
+         },
+         "frame": 96,
+         "path": [
+          [
+           16,
+           "__oer_interrupt_h0_l41"
+          ],
+          [
+           16,
+           "oer_chips_family_platform_executor::executor::pend::<oer_chips_esp32s31_platform_runtime::Esp32s31>"
+          ],
+          [
+           0,
+           "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>"
+          ],
+          [
+           0,
+           "oer_chips_esp32s31_hal::system::cores::fatal::<oer_chips_family_platform_runtime::fatal::reset_recording<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>::{closure#0}>"
+          ]
+         ],
+         "unresolved": []
+        },
+        {
+         "label": "level 2 (level task)",
+         "bound": {
+          "bound": 14672
+         },
+         "frame": 96,
+         "path": [
+          [
+           0,
+           "__oer_interrupt_h0_l17"
+          ],
+          [
+           1760,
+           "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>"
+          ],
+          [
+           0,
+           "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}>"
+          ],
+          [
+           6528,
+           "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}"
+          ]
+         ],
+         "unresolved": []
+        },
+        {
+         "label": "level 3 (level task)",
+         "bound": {
+          "bound": 2496
+         },
+         "frame": 96,
+         "path": [
+          [
+           0,
+           "__oer_interrupt_h0_l20"
+          ],
+          [
+           160,
+           "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>"
+          ],
+          [
+           16,
+           "core::panicking::panic_const::panic_const_async_fn_resumed"
+          ],
+          [
+           32,
+           "core::panicking::panic_fmt"
+          ]
+         ],
+         "unresolved": []
+        },
+        {
+         "label": "level 4 (hardware)",
+         "bound": {
+          "bound": 144
+         },
+         "frame": 96,
+         "path": [
+          [
+           32,
+           "__oer_interrupt_h0_l19"
+          ],
+          [
+           16,
+           "<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen"
+          ]
+         ],
+         "unresolved": []
+        }
+       ]
+      }
+     ],
+     "linked": {
+      "functions": [
+       {
+        "name": "oer_chips_family_platform_runtime::trap::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime4trap6handleNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNvNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring10diagnostic9exceptionEB2h_",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       },
+       {
+        "name": "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>::{closure#2}>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime5fatal13reset_claimedNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNCINvNtB4_5panic6handleB1c_NCNvNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5image11___oer_panic0Es0_0EB2T_",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       },
+       {
+        "name": "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::trap::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>::{closure#0}::{closure#1}>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime5fatal13reset_claimedNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNCNCINvNtB4_4trap6handleB1c_NvNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring10diagnostic9exceptionE0s_0EB2S_",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       },
+       {
+        "name": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::fatal::reset<oer_chips_esp32s31_hal::system::platform::port::Port>::{closure#0}>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime5fatal15reset_recordingNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNCINvB2_5resetB1e_E0ECs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       }
+      ],
+      "objects": [
+       {
+        "section": ".bss..L_MergedGlobals.1523",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "zero",
+        "section_bytes": 1856,
+        "symbols": [
+         ".L_MergedGlobals.1523",
+         "_RNvNvMsE_NtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5imageNtB7_10Interrupts4take5TAKEN",
+         "_RNvNvXsA_NtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5imageNtB7_10ConsoleUsbNtCsj4lJvr0zHSi_41oer_chips_family_platform_interrupt_table5Entry7storage7STORAGE",
+         "_RNvNvXsC_NtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5imageNtB7_8AppAlarmNtCsj4lJvr0zHSi_41oer_chips_family_platform_interrupt_table5Entry7storage7STORAGE"
+        ],
+        "reached_by": [
+         "<oer_portable_diagnostics::fifo::FifoWriter<oer_chips_family_drivers_usb_serial_jtag::ownership::Fifo<oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::Endpoint<oer_portable_mmio::Fixed<540610560>>>>>::emit",
+         "__oer_interrupt_h0_l18",
+         "__oer_interrupt_h0_l19",
+         "__oer_interrupt_h0_l40"
+        ]
+       },
+       {
+        "section": ".data..L_MergedGlobals",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "initialized",
+        "section_bytes": 12,
+        "symbols": [
+         ".L_MergedGlobals",
+         "_RNvNtNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring7receive6stamps12GAP_SHORTEST",
+         "_RNvNtNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring7receive6stamps12LEAST_SPARES",
+         "_RNvNtNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring7receive6stamps13SPAN_SHORTEST"
+        ],
+        "reached_by": [
+         "__oer_interrupt_h0_l19"
+        ]
+       },
+       {
+        "section": ".rodata..Lanon.54b6d39b069c3c519d645a6135bcff69.81",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "read-only",
+        "section_bytes": 11,
+        "symbols": [
+         ".Lanon.54b6d39b069c3c519d645a6135bcff69.81"
+        ],
+        "reached_by": [
+         "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>"
+        ]
+       },
+       {
+        "section": ".rodata..Lanon.550c1be49760f1f80050684d4cf99027.0",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "read-only",
+        "section_bytes": 316,
+        "symbols": [
+         ".Lanon.550c1be49760f1f80050684d4cf99027.0"
+        ],
+        "reached_by": [
+         "<oer_portable_diagnostics::fault::Record>::new",
+         "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>::{closure#2}>::{clo",
+         "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::trap::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>::{closure#0}::{closure#1}>::{c",
+         "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>::{closure#0}"
+        ]
+       }
+      ],
+      "unplaced": []
+     }
+    }
+   },
+   {
+    "part": "interrupt-placement",
+    "placement": {
+     "code": {
+      "strict_functions": 0,
+      "strict_bytes": 0,
+      "by_level": [
+       {
+        "context": "hart 0 P1 (hardware)",
+        "functions": 0,
+        "bytes": 0
+       },
+       {
+        "context": "hart 0 P2 (level task)",
+        "functions": 0,
+        "bytes": 0
+       },
+       {
+        "context": "hart 0 P3 (level task)",
+        "functions": 0,
+        "bytes": 0
+       },
+       {
+        "context": "hart 0 P4 (hardware)",
+        "functions": 0,
+        "bytes": 0
+       }
+      ],
+      "task_functions": 230,
+      "task_bytes": 111050,
+      "task_roots": [
+       "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+       "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>"
+      ]
+     },
+     "functions": [
+      {
+       "name": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+       "address": 1342360826,
+       "size": 17448,
+       "levels": [
+        "hart 0 P2"
+       ],
+       "krate": "oer_hil_probes_esp32s31_rx_ring",
+       "role": "task"
+      },
+      {
+       "name": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "address": 1342266024,
+       "size": 10880,
+       "levels": [
+        "hart 0 P2"
+       ],
+       "krate": "oer_chips_esp32s31_radio_phy",
+       "role": "task"
+      },
+      {
+       "name": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_hil_probes_esp32s31_rx_ring::radio::prepare::{closure#0}>",
+       "address": 1342291898,
+       "size": 4484,
+       "levels": [
+        "hart 0 P2"
+       ],
+       "krate": "oer_hil_probes_esp32s31_rx_ring",
+       "role": "task"
+      },
+      {
+       "name": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_hil_probes_esp32s31_rx_ring::image::track_now::{closure#0}>",
+       "address": 1342297846,
+       "size": 3612,
+       "levels": [
+        "hart 0 P2"
+       ],
+       "krate": "oer_hil_probes_esp32s31_rx_ring",
+       "role": "task"
+      }
+     ],
+     "by_region": [
+      [
+       "sram",
+       62,
+       7740
+      ],
+      [
+       "rom",
+       0,
+       0
+      ],
+      [
+       "psram",
+       0,
+       0
+      ],
+      [
+       "flash",
+       0,
+       0
+      ]
+     ],
+     "cached_paths": [],
+     "references": [
+      {
+       "name": "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+       "function": 788579392,
+       "site": 788581512,
+       "target": 1342436308,
+       "object": null
+      },
+      {
+       "name": "oer_chips_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_chips_family_platform_executor::level::LevelRaise<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+       "function": 788579392,
+       "site": 788581516,
+       "target": 1342436308,
+       "object": null
+      },
+      {
+       "name": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "function": 1342266024,
+       "site": 1342266060,
+       "target": 1342436208,
+       "object": null
+      },
+      {
+       "name": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "function": 1342266024,
+       "site": 1342266064,
+       "target": 1342436208,
+       "object": null
+      }
+     ],
+     "objects": [
+      {
+       "address": 1342440508,
+       "size": 16,
+       "names": [
+        ".Lanon.54b6d39b069c3c519d645a6135bcff69.1"
+       ]
+      },
+      {
+       "address": 1342440524,
+       "size": 16,
+       "names": [
+        ".Lanon.54b6d39b069c3c519d645a6135bcff69.3"
+       ]
+      },
+      {
+       "address": 1342440540,
+       "size": 16,
+       "names": [
+        ".Lanon.54b6d39b069c3c519d645a6135bcff69.6"
+       ]
+      },
+      {
+       "address": 1342440556,
+       "size": 16,
+       "names": [
+        ".Lanon.54b6d39b069c3c519d645a6135bcff69.7"
+       ]
+      }
+     ],
+     "sram": {
+      "origin": 788529152,
+      "end": 789053440,
+      "usable": 524288,
+      "source": "chips/esp32s31/facts/chip.toml [memory] internal-sram, the ROM's reserves of [rom] sram included: stage two calls no ROM function",
+      "ranges": [
+       {
+        "name": "__runtime_isr_start..__runtime_isr_end",
+        "start": 788560384,
+        "end": 788579388
+       },
+       {
+        "name": "__runtime_critical_data_start..__runtime_critical_bss_end",
+        "start": 788581696,
+        "end": 788584960
+       },
+       {
+        "name": "__runtime_dma_data_start..__runtime_dma_bss_end",
+        "start": 788584960,
+        "end": 788593408
+       },
+       {
+        "name": "__runtime_cpu0_irq_stack_bottom..__runtime_cpu0_irq_stack_top",
+        "start": 788529152,
+        "end": 788560336
+       }
+      ],
+      "placed": 64176
+     },
+     "linked": {
+      "functions": [
+       {
+        "name": "oer_chips_family_platform_runtime::trap::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime4trap6handleNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNvNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring10diagnostic9exceptionEB2h_",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       },
+       {
+        "name": "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>::{closure#2}>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime5fatal13reset_claimedNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNCINvNtB4_5panic6handleB1c_NCNvNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5image11___oer_panic0Es0_0EB2T_",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       },
+       {
+        "name": "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::trap::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>::{closure#0}::{closure#1}>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime5fatal13reset_claimedNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNCNCINvNtB4_4trap6handleB1c_NvNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring10diagnostic9exceptionE0s_0EB2S_",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       },
+       {
+        "name": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::fatal::reset<oer_chips_esp32s31_hal::system::platform::port::Port>::{closure#0}>",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "section": ".text._RINvNtCs6ct4T7gNC26_33oer_chips_family_platform_runtime5fatal15reset_recordingNtNtNtNtCs7XgHXFwI5dA_22oer_chips_esp32s31_hal6system8platform4port4PortNCINvB2_5resetB1e_E0ECs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring",
+        "size": 2,
+        "section_bytes": 8,
+        "other_symbols": [
+         ".L0 ",
+         ".L0 ",
+         ".L0 ",
+         ".L0 "
+        ]
+       }
+      ],
+      "objects": [
+       {
+        "section": ".bss..L_MergedGlobals.1523",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "zero",
+        "section_bytes": 1856,
+        "symbols": [
+         ".L_MergedGlobals.1523",
+         "_RNvNvMsE_NtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5imageNtB7_10Interrupts4take5TAKEN",
+         "_RNvNvXsA_NtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5imageNtB7_10ConsoleUsbNtCsj4lJvr0zHSi_41oer_chips_family_platform_interrupt_table5Entry7storage7STORAGE",
+         "_RNvNvXsC_NtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring5imageNtB7_8AppAlarmNtCsj4lJvr0zHSi_41oer_chips_family_platform_interrupt_table5Entry7storage7STORAGE"
+        ],
+        "reached_by": [
+         "<oer_portable_diagnostics::fifo::FifoWriter<oer_chips_family_drivers_usb_serial_jtag::ownership::Fifo<oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::Endpoint<oer_portable_mmio::Fixed<540610560>>>>>::emit",
+         "__oer_interrupt_h0_l18",
+         "__oer_interrupt_h0_l19",
+         "__oer_interrupt_h0_l40"
+        ]
+       },
+       {
+        "section": ".data..L_MergedGlobals",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "initialized",
+        "section_bytes": 12,
+        "symbols": [
+         ".L_MergedGlobals",
+         "_RNvNtNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring7receive6stamps12GAP_SHORTEST",
+         "_RNvNtNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring7receive6stamps12LEAST_SPARES",
+         "_RNvNtNtCs25BsQExb1Zx_31oer_hil_probes_esp32s31_rx_ring7receive6stamps13SPAN_SHORTEST"
+        ],
+        "reached_by": [
+         "__oer_interrupt_h0_l19"
+        ]
+       },
+       {
+        "section": ".rodata..Lanon.54b6d39b069c3c519d645a6135bcff69.81",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "read-only",
+        "section_bytes": 11,
+        "symbols": [
+         ".Lanon.54b6d39b069c3c519d645a6135bcff69.81"
+        ],
+        "reached_by": [
+         "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>"
+        ]
+       },
+       {
+        "section": ".rodata..Lanon.550c1be49760f1f80050684d4cf99027.0",
+        "file": "/home/user/open-esp-radio/target/worktrees/analysis/target/fw/cargo-cpu-load/riscv32imafc-unknown-none-elf/firmware/deps/oer_hil_probes_esp32s31_rx_ring-45d9c7a9f96d8177.oer_hil_probes_esp32s31_rx_ring.18591c068ef695a5-cgu.0.rcgu.o",
+        "fill": "read-only",
+        "section_bytes": 316,
+        "symbols": [
+         ".Lanon.550c1be49760f1f80050684d4cf99027.0"
+        ],
+        "reached_by": [
+         "<oer_portable_diagnostics::fault::Record>::new",
+         "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>::{closure#2}>::{clo",
+         "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::trap::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::diagnostic::exception>::{closure#0}::{closure#1}>::{c",
+         "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_executor::chip::current_hart<oer_chips_esp32s31_platform_runtime::Esp32s31>::{closure#0}>::{closure#0}"
+        ]
+       }
+      ],
+      "unplaced": []
+     }
+    }
+   },
+   {
+    "part": "task-stacks",
+    "elf": "runtime",
+    "stacks": {
+     "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",
+     "expression_limited_functions": 0,
+     "traps": "traps: Terminal; hart 0 entry 0x2f007a00 -> handler 0x2f00c1f0",
+     "declared_roots": [
+      {
+       "address": 1342265600,
+       "kind": "StageEntry",
+       "symbol": "_runtime_start"
+      },
+      {
+       "address": 788560384,
+       "kind": "ExceptionEntry",
+       "symbol": "_start_trap"
+      },
+      {
+       "address": 788560592,
+       "kind": "VectorEntry { hart: 0, line: 1 }",
+       "symbol": "_runtime_irq_h0_l1"
+      },
+      {
+       "address": 788560816,
+       "kind": "VectorEntry { hart: 0, line: 2 }",
+       "symbol": "_runtime_irq_h0_l2"
+      }
+     ],
+     "layout_bounds": [
+      {
+       "symbol": "__runtime_cpu0_irq_stack_bottom",
+       "address": 788529152
+      },
+      {
+       "symbol": "__runtime_cpu0_irq_stack_top",
+       "address": 788560336
+      },
+      {
+       "symbol": "__runtime_cpu0_task_stack_bottom",
+       "address": 1342479360
+      },
+      {
+       "symbol": "__runtime_cpu0_task_stack_top",
+       "address": 1342494096
+      }
+     ],
+     "bodiless": [
+      {
+       "kind": "Constructor",
+       "count": 29
+      }
+     ],
+     "refusals": [],
+     "coverage": {
+      "functions": 465,
+      "measured": 404,
+      "reviewed": [
+       {
+        "address": 788560384,
+        "name": "_start_trap",
+        "category": "Assembly"
+       },
+       {
+        "address": 788560592,
+        "name": "_runtime_irq_h0_l1",
+        "category": "Assembly"
+       },
+       {
+        "address": 788560816,
+        "name": "_runtime_irq_h0_l2",
+        "category": "Assembly"
+       },
+       {
+        "address": 788561040,
+        "name": "_runtime_irq_h0_l3",
+        "category": "Assembly"
+       }
+      ],
+      "unreviewed": []
+     },
+     "stacks": [
+      {
+       "name": "CPU0 task stack",
+       "root": "runtime_main",
+       "storage": "`__runtime_cpu0_task_stack_bottom`..`__runtime_cpu0_task_stack_top`",
+       "capacity": 14736,
+       "minimum_free_bytes": 0,
+       "depth": {
+        "state": "bound",
+        "bytes": 13392
+       },
+       "assumptions": [],
+       "path": [
+        {
+         "frame": 0,
+         "function": "runtime_main"
+        },
+        {
+         "frame": 6512,
+         "function": "oer_hil_probes_esp32s31_rx_ring::image::main"
+        },
+        {
+         "frame": 128,
+         "function": "<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>>::run::<oer_hil_probes_esp32s31_rx_ring::image::AppTasks, (), oer_hil_probes_esp32s31_rx_ring::image::WakeToken, oer_chips_esp32s31_hal::system::platform::interrupt_controller::InterruptControll"
+        },
+        {
+         "frame": 3312,
+         "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>"
+        }
+       ],
+       "unresolved": [],
+       "reasons": []
+      }
+     ],
+     "handoff": null,
+     "allocations": [
+      {
+       "stack": "CPU0 task stack",
+       "bytes": 14736,
+       "source": "its proven bound with the margin"
+      }
+     ]
+    }
+   },
+   {
+    "part": "reachability",
+    "stack": "runtime",
+    "reachability": {
+     "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",
+     "observed": [],
+     "unmatched": [
+      "* as core::fmt::Binary>::fmt*",
+      "* as core::fmt::Debug>::fmt*",
+      "* as core::fmt::Display>::fmt*",
+      "* as core::fmt::LowerExp>::fmt*"
+     ],
+     "roots": [
+      {
+       "label": "CPU0",
+       "entry": 1342416524,
+       "entry_function": "runtime_main",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      },
+      {
+       "label": "T0",
+       "entry": 1342302898,
+       "entry_function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      },
+      {
+       "label": "T1",
+       "entry": 1342309994,
+       "entry_function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::watchdog::start::{closure#0}>",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      },
+      {
+       "label": "T2",
+       "entry": 1342310288,
+       "entry_function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      }
+     ],
+     "omitted": []
+    }
+   },
+   {
+    "part": "stack-profiles",
+    "stack": "runtime",
+    "profiles": {
+     "near_percent": 10,
+     "roots": [
+      {
+       "kind": "read",
+       "label": "CPU0",
+       "bound": 13392,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 13392,
+        "steps": [
+         {
+          "function": "runtime_main",
+          "address": 1342416524,
+          "frame": 0,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_hil_probes_esp32s31_rx_ring::image::main",
+          "address": 1342392742,
+          "frame": 6512,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>>::run::<oer_hil_probes_esp32s31_rx_ring::image::AppTasks, (), oer_hil_probes_esp32s31_rx_ring::image::WakeToken, oer_chips_esp32s31_hal::system::platform::interrupt_controller::InterruptControll",
+          "address": 1342279812,
+          "frame": 128,
+          "entry": 6512,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+          "address": 1342302898,
+          "frame": 3312,
+          "entry": 6640,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::image::main",
+         "address": 1342392742,
+         "frame": 6512,
+         "cost": 6512
+        },
+        {
+         "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+         "address": 1342302898,
+         "frame": 3312,
+         "cost": 1184
+        },
+        {
+         "function": "oer_protocols_hil_agent::console::feed_byte::<oer_hil_agent::esp32s31::Platform, oer_hil_services_radio_pair::ReceiverRequest, oer_hil_probes_esp32s31_rx_ring::image::Observing, oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_ch",
+         "address": 1342354474,
+         "frame": 1072,
+         "cost": 1072
+        },
+        {
+         "function": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "address": 788571874,
+         "frame": 896,
+         "cost": 896
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+         "unavoidable": [
+          "oer_hil_probes_esp32s31_rx_ring::image::main"
+         ],
+         "chain": {
+          "depth": 12208,
+          "steps": [
+           {
+            "function": "runtime_main",
+            "address": 1342416524,
+            "frame": 0,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::image::main",
+            "address": 1342392742,
+            "frame": 6512,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::pair::cold",
+            "address": 1342392250,
+            "frame": 2768,
+            "entry": 6512,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::pair::cause_and_power",
+            "address": 1342388610,
+            "frame": 2912,
+            "entry": 9280,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_hil_probes_esp32s31_rx_ring::pair::cause_and_power",
+         "unavoidable": [
+          "oer_hil_probes_esp32s31_rx_ring::image::main"
+         ],
+         "chain": {
+          "depth": 9296,
+          "steps": [
+           {
+            "function": "runtime_main",
+            "address": 1342416524,
+            "frame": 0,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::image::main",
+            "address": 1342392742,
+            "frame": 6512,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::pair::cold",
+            "address": 1342392250,
+            "frame": 2768,
+            "entry": 6512,
+            "recursion": false
+           },
+           {
+            "function": "memcpy",
+            "address": 788579272,
+            "frame": 0,
+            "entry": 9280,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 202686,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 169776,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 58831,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 24,
+         "at_least": false
+        }
+       ]
+      },
+      {
+       "kind": "read",
+       "label": "T0",
+       "bound": 6752,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 6752,
+        "steps": [
+         {
+          "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+          "address": 1342302898,
+          "frame": 3312,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_protocols_hil_agent::console::feed_byte::<oer_hil_agent::esp32s31::Platform, oer_hil_services_radio_pair::ReceiverRequest, oer_hil_probes_esp32s31_rx_ring::image::Observing, oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_ch",
+          "address": 1342354474,
+          "frame": 1072,
+          "entry": 3312,
+          "recursion": false
+         },
+         {
+          "function": "oer_protocols_hil_agent::console::send::<oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>, oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbEndpoint<oer_portable_mmio::Fixed<5",
+          "address": 1342354004,
+          "frame": 16,
+          "entry": 4384,
+          "recursion": false
+         },
+         {
+          "function": "oer_protocols_hil_agent::console::write_whole::<oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>, oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbEndpoint<oer_portable_mmio::",
+          "address": 1342353372,
+          "frame": 48,
+          "entry": 4400,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+         "address": 1342302898,
+         "frame": 3312,
+         "cost": 3312
+        },
+        {
+         "function": "oer_protocols_hil_agent::console::feed_byte::<oer_hil_agent::esp32s31::Platform, oer_hil_services_radio_pair::ReceiverRequest, oer_hil_probes_esp32s31_rx_ring::image::Observing, oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_ch",
+         "address": 1342354474,
+         "frame": 1072,
+         "cost": 1072
+        },
+        {
+         "function": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "address": 788571874,
+         "frame": 896,
+         "cost": 896
+        },
+        {
+         "function": "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>::{closure#2}>::{clo",
+         "address": 788573702,
+         "frame": 368,
+         "cost": 352
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_protocols_hil_agent::console::feed_byte::<oer_hil_agent::esp32s31::Platform, oer_hil_services_radio_pair::ReceiverRequest, oer_hil_probes_esp32s31_rx_ring::image::Observing, oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_ch",
+         "unavoidable": [],
+         "chain": {
+          "depth": 5680,
+          "steps": [
+           {
+            "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+            "address": 1342302898,
+            "frame": 3312,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_protocols_hil_agent::console::tell::<oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>, oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbEndpoint<oer_portable_mmio::Fixed<5",
+            "address": 1342354240,
+            "frame": 16,
+            "entry": 3312,
+            "recursion": false
+           },
+           {
+            "function": "oer_protocols_hil_agent::console::write_whole::<oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>, oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbEndpoint<oer_portable_mmio::",
+            "address": 1342353372,
+            "frame": 48,
+            "entry": 3328,
+            "recursion": false
+           },
+           {
+            "function": "<oer_chips_family_drivers_usb_serial_jtag::endpoint::Endpoint<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>, oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbEndpoint<oer_portable_mmio::Fixed<540610560>>>>::wait::{closure#0}",
+            "address": 1342359496,
+            "frame": 64,
+            "entry": 3376,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "unavoidable": [],
+         "chain": {
+          "depth": 4960,
+          "steps": [
+           {
+            "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::host::start::{closure#0}>",
+            "address": 1342302898,
+            "frame": 3312,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::image::fail::<32>",
+            "address": 1342282484,
+            "frame": 16,
+            "entry": 3312,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_runtime::fatal::boot_failure::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::fail<32>::{closure#0}>",
+            "address": 1342313914,
+            "frame": 16,
+            "entry": 3328,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_esp32s31_hal::system::cores::fatal::<oer_chips_family_platform_runtime::fatal::boot_failure<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::fail<32>::{closure#0}>::{closure#0}>",
+            "address": 1342318520,
+            "frame": 0,
+            "entry": 3344,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 169869,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 100299,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 37996,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 24,
+         "at_least": false
+        }
+       ]
+      },
+      {
+       "kind": "read",
+       "label": "T1",
+       "bound": 2304,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 2304,
+        "steps": [
+         {
+          "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::watchdog::start::{closure#0}>",
+          "address": 1342309994,
+          "frame": 64,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "core::panicking::panic_const::panic_const_async_fn_resumed",
+          "address": 788578850,
+          "frame": 16,
+          "entry": 64,
+          "recursion": false
+         },
+         {
+          "function": "core::panicking::panic_fmt",
+          "address": 788578804,
+          "frame": 32,
+          "entry": 80,
+          "recursion": false
+         },
+         {
+          "function": "__rustc::rust_begin_unwind",
+          "address": 788574740,
+          "frame": 0,
+          "entry": 112,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "address": 788571874,
+         "frame": 896,
+         "cost": 768
+        },
+        {
+         "function": "oer_chips_family_platform_runtime::fatal::reset_claimed::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::handle<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>::{closure#2}>::{clo",
+         "address": 788573702,
+         "frame": 368,
+         "cost": 352
+        },
+        {
+         "function": "<oer_portable_diagnostics::fault::Record>::sum",
+         "address": 788576060,
+         "frame": 416,
+         "cost": 352
+        },
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::diagnostic::record",
+         "address": 788576424,
+         "frame": 384,
+         "cost": 352
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "unavoidable": [],
+         "chain": {
+          "depth": 1536,
+          "steps": [
+           {
+            "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::watchdog::start::{closure#0}>",
+            "address": 1342309994,
+            "frame": 64,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "<oer_portable_embassy_time::WaitUntil as core::future::future::Future>::poll",
+            "address": 1342429530,
+            "frame": 16,
+            "entry": 64,
+            "recursion": false
+           },
+           {
+            "function": "_embassy_time_schedule_wake",
+            "address": 1342416092,
+            "frame": 64,
+            "entry": 80,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::time_driver::rearm::<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_portable_trace::observe::Noop>",
+            "address": 1342302354,
+            "frame": 0,
+            "entry": 144,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_chips_family_platform_runtime::fatal::reset_recording::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_chips_family_platform_runtime::panic::reset_fault<oer_chips_esp32s31_hal::system::platform::port::Port>::{closure#0}>::{closure#0}",
+         "unavoidable": [],
+         "chain": {
+          "depth": 1104,
+          "steps": [
+           {
+            "function": "oer_chips_family_platform_executor::task::poll_task::<<oer_hil_probes_esp32s31_rx_ring::image::AppTasks>::watchdog::start::{closure#0}>",
+            "address": 1342309994,
+            "frame": 64,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "<oer_portable_embassy_time::WaitUntil as core::future::future::Future>::poll",
+            "address": 1342429530,
+            "frame": 16,
+            "entry": 64,
+            "recursion": false
+           },
+           {
+            "function": "_embassy_time_schedule_wake",
+            "address": 1342416092,
+            "frame": 64,
+            "entry": 80,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::time_driver::rearm::<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_portable_trace::observe::Noop>",
+            "address": 1342302354,
+            "frame": 0,
+            "entry": 144,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 2266,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 500,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 2,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 1,
+         "at_least": false
+        }
+       ]
+      },
+      {
+       "kind": "read",
+       "label": "T2",
+       "bound": 14576,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 14576,
+        "steps": [
+         {
+          "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+          "address": 1342310288,
+          "frame": 1760,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}>",
+          "address": 1342297350,
+          "frame": 0,
+          "entry": 1760,
+          "recursion": false
+         },
+         {
+          "function": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+          "address": 1342360826,
+          "frame": 6528,
+          "entry": 1760,
+          "recursion": false
+         },
+         {
+          "function": "oer_hil_probes_esp32s31_rx_ring::pair::up",
+          "address": 1342389084,
+          "frame": 3360,
+          "entry": 8288,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+         "address": 1342360826,
+         "frame": 6528,
+         "cost": 6528
+        },
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::pair::cause_and_power",
+         "address": 1342388610,
+         "frame": 2912,
+         "cost": 2112
+        },
+        {
+         "function": "oer_hil_probes_esp32s31_rx_ring::pair::up",
+         "address": 1342389084,
+         "frame": 3360,
+         "cost": 2112
+        },
+        {
+         "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+         "address": 1342310288,
+         "frame": 1760,
+         "cost": 1760
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_hil_probes_esp32s31_rx_ring::image::registered::{closure#0}",
+         "unavoidable": [],
+         "chain": {
+          "depth": 4064,
+          "steps": [
+           {
+            "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+            "address": 1342310288,
+            "frame": 1760,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "<oer_portable_memory::exchange::Answering<oer_hil_services_radio_pair::ReceiverCommand, oer_hil_probes_esp32s31_rx_ring::image::Outcome, oer_chips_family_platform_executor::level::LevelNotify<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_pr",
+            "address": 1342359944,
+            "frame": 64,
+            "entry": 1760,
+            "recursion": false
+           },
+           {
+            "function": "core::panicking::panic_const::panic_const_async_fn_resumed",
+            "address": 788578850,
+            "frame": 16,
+            "entry": 1824,
+            "recursion": false
+           },
+           {
+            "function": "core::panicking::panic_fmt",
+            "address": 788578804,
+            "frame": 32,
+            "entry": 1840,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+         "unavoidable": [],
+         "chain": {
+          "depth": 4016,
+          "steps": [
+           {
+            "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+            "address": 1342310288,
+            "frame": 1760,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_hil_probes_esp32s31_rx_ring::image::refuse",
+            "address": 1342403310,
+            "frame": 816,
+            "entry": 1760,
+            "recursion": false
+           },
+           {
+            "function": "<oer_portable_memory::exchange::Reply<oer_hil_probes_esp32s31_rx_ring::image::Outcome>>::answer",
+            "address": 1342384466,
+            "frame": 32,
+            "entry": 2576,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_executor::task::wake_data::<oer_chips_esp32s31_platform_runtime::Esp32s31>",
+            "address": 1342420188,
+            "frame": 16,
+            "entry": 2608,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 232622,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 33805,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 1,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 1,
+         "at_least": false
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "part": "indirect-sites",
+    "elf": "runtime",
+    "sites": {
+     "roots": [
+      {
+       "label": "hart0-P1",
+       "root": "__oer_interrupt_h0_l41",
+       "state": "proven",
+       "sites": [],
+       "by_fact": []
+      },
+      {
+       "label": "hart0-P2",
+       "root": "__oer_interrupt_h0_l17",
+       "state": "proven",
+       "sites": [
+        {
+         "site": 1342312470,
+         "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::image::RadioLevel>",
+         "offset": 2182,
+         "targets": 3,
+         "facts": [
+          "Classes"
+         ],
+         "assumptions": []
+        },
+        {
+         "site": 1342351830,
+         "function": "<oer_chips_esp32s31_radio_ieee80211_port::port::Receive<oer_chips_family_platform_executor::level::LevelLine<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel, oer_chips_esp32s31_hal::system::platform::interrupt_controller::TaskControl<0>>, oer_portable_memory::arena::Handle<oer_hil_probes_esp32",
+         "offset": 550,
+         "targets": 3,
+         "facts": [
+          "Classes"
+         ],
+         "assumptions": []
+        },
+        {
+         "site": 1342360256,
+         "function": "<oer_portable_memory::exchange::Answering<oer_hil_services_radio_pair::ReceiverCommand, oer_hil_probes_esp32s31_rx_ring::image::Outcome, oer_chips_family_platform_executor::level::LevelNotify<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_pr",
+         "offset": 312,
+         "targets": 2,
+         "facts": [
+          "Classes"
+         ],
+         "assumptions": []
+        },
+        {
+         "site": 1342360620,
+         "function": "<oer_portable_memory::exchange::Answering<oer_hil_services_radio_pair::ReceiverCommand, oer_hil_probes_esp32s31_rx_ring::image::Outcome, oer_chips_family_platform_executor::level::LevelNotify<oer_chips_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_pr",
+         "offset": 676,
+         "targets": 2,
+         "facts": [
+          "Classes"
+         ],
+         "assumptions": []
+        }
+       ],
+       "by_fact": [
+        [
+         "Classes",
+         29
+        ]
+       ]
+      },
+      {
+       "label": "hart0-P3",
+       "root": "__oer_interrupt_h0_l20",
+       "state": "proven",
+       "sites": [
+        {
+         "site": 1342313770,
+         "function": "oer_chips_family_platform_executor::level::level_entry::<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel>",
+         "offset": 934,
+         "targets": 2,
+         "facts": [
+          "Classes"
+         ],
+         "assumptions": []
+        }
+       ],
+       "by_fact": [
+        [
+         "Classes",
+         1
+        ]
+       ]
+      },
+      {
+       "label": "hart0-P4",
+       "root": "__oer_interrupt_h0_l19",
+       "state": "proven",
+       "sites": [],
+       "by_fact": []
+      }
+     ],
+     "totals": {
+      "sites": 34,
+      "by_fact": [
+       [
+        "Classes",
+        34
+       ]
+      ],
+      "by_assumption": [],
+      "proven": 34
+     }
+    }
+   },
+   {
+    "part": "copies",
+    "copies": {
+     "entries": [
+      {
+       "name": "memcpy",
+       "address": 788579272,
+       "size": 8
+      },
+      {
+       "name": "memmove",
+       "address": 1342436050,
+       "size": 8
+      }
+     ],
+     "roots": [
+      "CPU0",
+      "T0",
+      "T1",
+      "T2"
+     ],
+     "sites": [
+      {
+       "site": 788572206,
+       "returns": 788572210,
+       "entry": "memcpy",
+       "caller": {
+        "name": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+        "address": 788571874,
+        "size": 794
+       },
+       "bytes": null,
+       "source": [
+        "chips/family/platform/runtime/src/panic.rs:429",
+        "chips/family/platform/runtime/src/panic.rs:321",
+        "chips/family/platform/runtime/src/panic.rs:395",
+        "chips/family/platform/runtime/src/panic.rs:419"
+       ],
+       "roots": [
+        "CPU0",
+        "T0",
+        "T1",
+        "T2"
+       ],
+       "repeated": {
+        "kind": "yes",
+        "function": {
+         "name": "<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>>::run::<oer_hil_probes_esp32s31_rx_ring::image::AppTasks, (), oer_hil_probes_esp32s31_rx_ring::image::WakeToken, oer_chips_esp32s31_hal::system::platform::interrupt_controller::InterruptControll",
+         "address": 1342279812
+        },
+        "head": 1342280902,
+        "calls": 5
+       },
+       "hot": null
+      },
+      {
+       "site": 788572316,
+       "returns": 788572320,
+       "entry": "memcpy",
+       "caller": {
+        "name": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+        "address": 788571874,
+        "size": 794
+       },
+       "bytes": 48,
+       "source": [
+        "chips/family/platform/runtime/src/panic.rs:121",
+        "chips/family/platform/runtime/src/panic.rs:346",
+        "chips/family/platform/runtime/src/panic.rs:395",
+        "chips/family/platform/runtime/src/panic.rs:419"
+       ],
+       "roots": [
+        "CPU0",
+        "T0",
+        "T1",
+        "T2"
+       ],
+       "repeated": {
+        "kind": "yes",
+        "function": {
+         "name": "<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>>::run::<oer_hil_probes_esp32s31_rx_ring::image::AppTasks, (), oer_hil_probes_esp32s31_rx_ring::image::WakeToken, oer_chips_esp32s31_hal::system::platform::interrupt_controller::InterruptControll",
+         "address": 1342279812
+        },
+        "head": 1342280902,
+        "calls": 5
+       },
+       "hot": null
+      },
+      {
+       "site": 788572332,
+       "returns": 788572336,
+       "entry": "memcpy",
+       "caller": {
+        "name": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+        "address": 788571874,
+        "size": 794
+       },
+       "bytes": 64,
+       "source": [
+        "chips/family/platform/runtime/src/panic.rs:122",
+        "chips/family/platform/runtime/src/panic.rs:346",
+        "chips/family/platform/runtime/src/panic.rs:395",
+        "chips/family/platform/runtime/src/panic.rs:419"
+       ],
+       "roots": [
+        "CPU0",
+        "T0",
+        "T1",
+        "T2"
+       ],
+       "repeated": {
+        "kind": "yes",
+        "function": {
+         "name": "<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>>::run::<oer_hil_probes_esp32s31_rx_ring::image::AppTasks, (), oer_hil_probes_esp32s31_rx_ring::image::WakeToken, oer_chips_esp32s31_hal::system::platform::interrupt_controller::InterruptControll",
+         "address": 1342279812
+        },
+        "head": 1342280902,
+        "calls": 5
+       },
+       "hot": null
+      },
+      {
+       "site": 788572516,
+       "returns": 788572520,
+       "entry": "memcpy",
+       "caller": {
+        "name": "oer_chips_family_platform_runtime::panic::handle::<oer_chips_esp32s31_hal::system::platform::port::Port, oer_hil_probes_esp32s31_rx_ring::image::__oer_panic::{closure#0}>",
+        "address": 788571874,
+        "size": 794
+       },
+       "bytes": 316,
+       "source": [
+        "portable/diagnostics/src/fault.rs:145",
+        "portable/diagnostics/src/fault.rs:126",
+        "chips/family/platform/runtime/src/panic.rs:340",
+        "chips/family/platform/runtime/src/panic.rs:395"
+       ],
+       "roots": [
+        "CPU0",
+        "T0",
+        "T1",
+        "T2"
+       ],
+       "repeated": {
+        "kind": "yes",
+        "function": {
+         "name": "<oer_chips_family_platform_executor::executor::Executor<oer_chips_esp32s31_platform_runtime::Esp32s31, 0>>::run::<oer_hil_probes_esp32s31_rx_ring::image::AppTasks, (), oer_hil_probes_esp32s31_rx_ring::image::WakeToken, oer_chips_esp32s31_hal::system::platform::interrupt_controller::InterruptControll",
+         "address": 1342279812
+        },
+        "head": 1342280902,
+        "calls": 5
+       },
+       "hot": null
+      }
+     ]
+    }
+   },
+   {
+    "part": "panics",
+    "elf": "runtime",
+    "panics": {
+     "layers": [
+      {
+       "name": "pac",
+       "sites": 0,
+       "budget": 0
+      },
+      {
+       "name": "hal",
+       "sites": 0,
+       "budget": 15
+      },
+      {
+       "name": "chips",
+       "sites": 0,
+       "budget": 310
+      },
+      {
+       "name": "portable",
+       "sites": 0,
+       "budget": 1
+      }
+     ],
+     "hardware": {
+      "name": "hardware",
+      "sites": 0,
+      "budget": 1
+     },
+     "resumed": 87,
+     "warnings": [
+      "runtime reaches 0 panic sites in the hal layer, under its budget of 15: lower `panic-budget.runtime.hal` to 0",
+      "runtime reaches 0 panic sites in the chips layer, under its budget of 310: lower `panic-budget.runtime.chips` to 0",
+      "runtime reaches 0 panic sites in the portable layer, under its budget of 1: lower `panic-budget.runtime.portable` to 0",
+      "runtime reaches 0 panic sites in the firmware layer, under its budget of 23: lower `panic-budget.runtime.firmware` to 0"
+     ],
+     "roots": [
+      {
+       "label": "CPU0",
+       "hardware": false,
+       "by_layer": [],
+       "resumed": 27
+      },
+      {
+       "label": "T0",
+       "hardware": false,
+       "by_layer": [],
+       "resumed": 26
+      },
+      {
+       "label": "T1",
+       "hardware": false,
+       "by_layer": [],
+       "resumed": 1
+      },
+      {
+       "label": "T2",
+       "hardware": false,
+       "by_layer": [],
+       "resumed": 58
+      }
+     ],
+     "sites": [
+      {
+       "class": "compiler-async-fn-resumed",
+       "caller": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "site": 1342266610,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      },
+      {
+       "class": "compiler-async-fn-resumed",
+       "caller": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "site": 1342266648,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      },
+      {
+       "class": "compiler-async-fn-resumed",
+       "caller": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "site": 1342276754,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      },
+      {
+       "class": "compiler-async-fn-resumed",
+       "caller": "oer_chips_esp32s31_radio_phy::target_port::registration::registration::<oer_chips_esp32s31_radio_phy::target_executor::RomShortDelay, oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<oer_chips_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_chips_esp32",
+       "site": 1342276770,
+       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
+       "roots": [
+        "T2",
+        "hart0-P2"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "part": "placement",
+    "placement": {
+     "profile": "psram-code-psram-data",
+     "image": {
+      "start": 1342242816,
+      "end": 1342477649
+     },
+     "text": {
+      "start": 1342265600,
+      "end": 1342436206
+     },
+     "ranges": [
+      {
+       "start_name": "__runtime_data_start",
+       "end_name": "__runtime_data_bss_end",
+       "span": {
+        "start": 1342455408,
+        "end": 1342500864
+       }
+      },
+      {
+       "start_name": "__runtime_isr_start",
+       "end_name": "__runtime_isr_end",
+       "span": {
+        "start": 788560384,
+        "end": 788579388
+       }
+      },
+      {
+       "start_name": "__runtime_critical_data_start",
+       "end_name": "__runtime_critical_bss_end",
+       "span": {
+        "start": 788581696,
+        "end": 788584960
+       }
+      },
+      {
+       "start_name": "__runtime_dma_data_start",
+       "end_name": "__runtime_dma_bss_end",
+       "span": {
+        "start": 788584960,
+        "end": 788593408
+       }
+      }
+     ],
+     "interrupt_handlers": [
+      "sram",
+      "rom"
+     ]
+    }
+   },
+   {
+    "part": "bootstrap-placement",
+    "placement": {
+     "code_bytes": 12568,
+     "constant_bytes": 2528
+    }
+   },
+   {
+    "part": "frames",
+    "elf": "bootstrap",
+    "frames": {
+     "limit": 4096,
+     "recorded": 41,
+     "above": [],
+     "exceptions": [],
+     "errors": []
+    }
+   },
+   {
+    "part": "task-stacks",
+    "elf": "bootstrap",
+    "stacks": {
+     "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",
+     "expression_limited_functions": 0,
+     "traps": "traps: Unknown (a: unchecked exception entry missing for hart Some(0))",
+     "declared_roots": [
+      {
+       "address": 788529152,
+       "kind": "StageEntry",
+       "symbol": "_start"
+      },
+      {
+       "address": 788529252,
+       "kind": "ExceptionEntry",
+       "symbol": "_bootstrap_trap"
+      }
+     ],
+     "layout_bounds": [],
+     "bodiless": [
+      {
+       "kind": "Constructor",
+       "count": 1
+      }
+     ],
+     "refusals": [],
+     "coverage": {
+      "functions": 48,
+      "measured": 41,
+      "reviewed": [
+       {
+        "address": 788529152,
+        "name": "_start",
+        "category": "Assembly"
+       },
+       {
+        "address": 788529238,
+        "name": "_bootstrap_enable_fpu",
+        "category": "Assembly"
+       },
+       {
+        "address": 788529252,
+        "name": "_bootstrap_trap",
+        "category": "Assembly"
+       },
+       {
+        "address": 788541178,
+        "name": "memcmp",
+        "category": "CompilerRuntime"
+       }
+      ],
+      "unreviewed": []
+     },
+     "stacks": [
+      {
+       "name": "bootstrap stack",
+       "root": "bootstrap_main",
+       "storage": "`_stack_end`..`_stack_start`",
+       "capacity": 361600,
+       "minimum_free_bytes": 4096,
+       "depth": {
+        "state": "bound",
+        "bytes": 960
+       },
+       "assumptions": [],
+       "path": [
+        {
+         "frame": 32,
+         "function": "bootstrap_main"
+        },
+        {
+         "frame": 240,
+         "function": "oer_chips_family_platform_bootstrap::startup::run::<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>"
+        },
+        {
+         "frame": 288,
+         "function": "oer_chips_family_boot::flash::tune::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_esp32s31_hal::system::boot::clock::ClockRegisters<oer_portable_mmio::Fixed<542666752>, oer_portable_mmio::Fixed<544215"
+        },
+        {
+         "frame": 256,
+         "function": "oer_chips_family_boot::flash::sweep::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_esp32s31_hal::system::boot::cache::CacheRegisters<oer_portable_mmio::Fixed<738197504>>, oer_chips_family_platform_boo"
+        }
+       ],
+       "unresolved": [],
+       "reasons": []
+      }
+     ],
+     "handoff": {
+      "symbol": "_runtime_start",
+      "entry": 1342265600,
+      "sites": [
+       {
+        "site": 788531146,
+        "function": "oer_chips_family_platform_bootstrap::runtime::hand_off::<oer_chips_esp32s31_hal::system::platform::port::Port, 1342265600, oer_chips_family_platform_bootstrap::startup::run<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_m"
+       }
+      ]
+     },
+     "allocations": []
+    }
+   },
+   {
+    "part": "reachability",
+    "stack": "bootstrap",
+    "reachability": {
+     "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",
+     "observed": [],
+     "unmatched": [
+      "* as core::fmt::Binary>::fmt*",
+      "* as core::fmt::Debug>::fmt*",
+      "* as core::fmt::Display>::fmt*",
+      "* as core::fmt::LowerExp>::fmt*"
+     ],
+     "roots": [
+      {
+       "label": "bootstrap",
+       "entry": 788540516,
+       "entry_function": "bootstrap_main",
+       "witnesses": [],
+       "holes": [],
+       "assumptions": []
+      }
+     ],
+     "omitted": []
+    }
+   },
+   {
+    "part": "stack-profiles",
+    "stack": "bootstrap",
+    "profiles": {
+     "near_percent": 10,
+     "roots": [
+      {
+       "kind": "read",
+       "label": "bootstrap",
+       "bound": 960,
+       "proven": true,
+       "installed": 0,
+       "worst": {
+        "depth": 960,
+        "steps": [
+         {
+          "function": "bootstrap_main",
+          "address": 788540516,
+          "frame": 32,
+          "entry": 0,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_platform_bootstrap::startup::run::<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>",
+          "address": 788531214,
+          "frame": 240,
+          "entry": 32,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_boot::flash::tune::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_esp32s31_hal::system::boot::clock::ClockRegisters<oer_portable_mmio::Fixed<542666752>, oer_portable_mmio::Fixed<544215",
+          "address": 788537554,
+          "frame": 288,
+          "entry": 272,
+          "recursion": false
+         },
+         {
+          "function": "oer_chips_family_boot::flash::sweep::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_esp32s31_hal::system::boot::cache::CacheRegisters<oer_portable_mmio::Fixed<738197504>>, oer_chips_family_platform_boo",
+          "address": 788538328,
+          "frame": 256,
+          "entry": 560,
+          "recursion": false
+         }
+        ]
+       },
+       "costs": [
+        {
+         "function": "oer_chips_family_boot::flash::tune::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_esp32s31_hal::system::boot::clock::ClockRegisters<oer_portable_mmio::Fixed<542666752>, oer_portable_mmio::Fixed<544215",
+         "address": 788537554,
+         "frame": 288,
+         "cost": 288
+        },
+        {
+         "function": "oer_chips_family_platform_bootstrap::startup::run::<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>",
+         "address": 788531214,
+         "frame": 240,
+         "cost": 240
+        },
+        {
+         "function": "oer_chips_family_boot::flash::sweep::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_esp32s31_hal::system::boot::cache::CacheRegisters<oer_portable_mmio::Fixed<738197504>>, oer_chips_family_platform_boo",
+         "address": 788538328,
+         "frame": 256,
+         "cost": 224
+        },
+        {
+         "function": "oer_chips_family_boot::flash::read::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_family_drivers_system_timer::Monotonic<oer_chips_esp32s31_hal::peripherals::system_timer::SystimerCounter<oer_portable",
+         "address": 788536682,
+         "frame": 144,
+         "cost": 96
+        }
+       ],
+       "next": [
+        {
+         "avoided": "oer_chips_family_boot::flash::tune::<oer_chips_esp32s31_hal::system::boot::flash::FlashRegisters<oer_portable_mmio::Fixed<542113792>, oer_portable_mmio::Fixed<542117888>>, oer_chips_esp32s31_hal::system::boot::clock::ClockRegisters<oer_portable_mmio::Fixed<542666752>, oer_portable_mmio::Fixed<544215",
+         "unavoidable": [],
+         "chain": {
+          "depth": 432,
+          "steps": [
+           {
+            "function": "bootstrap_main",
+            "address": 788540516,
+            "frame": 32,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_bootstrap::startup::run::<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>",
+            "address": 788531214,
+            "frame": 240,
+            "entry": 32,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_bootstrap::runtime::stage::<oer_chips_family_platform_bootstrap::startup::run<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>::{closure#6}>",
+            "address": 788529778,
+            "frame": 112,
+            "entry": 272,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_bootstrap::runtime::reached::<oer_chips_esp32s31_hal::system::platform::port::Port>",
+            "address": 788530832,
+            "frame": 16,
+            "entry": 384,
+            "recursion": false
+           }
+          ]
+         }
+        },
+        {
+         "avoided": "oer_chips_family_platform_bootstrap::runtime::stage::<oer_chips_family_platform_bootstrap::startup::run<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>::{closure#6}>",
+         "unavoidable": [
+          "oer_chips_family_platform_bootstrap::startup::run::<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>"
+         ],
+         "chain": {
+          "depth": 400,
+          "steps": [
+           {
+            "function": "bootstrap_main",
+            "address": 788540516,
+            "frame": 32,
+            "entry": 0,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_platform_bootstrap::startup::run::<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_main::{closure#0}>",
+            "address": 788531214,
+            "frame": 240,
+            "entry": 32,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_boot::cache::publish_code::<oer_chips_esp32s31_hal::system::boot::cache::CacheRegisters<oer_portable_mmio::Fixed<738197504>>, oer_chips_family_drivers_system_timer::Monotonic<oer_chips_esp32s31_hal::peripherals::system_timer::SystimerCounter<oer_portable_mmio::Fixed<540643328>>, 16>",
+            "address": 788535064,
+            "frame": 64,
+            "entry": 272,
+            "recursion": false
+           },
+           {
+            "function": "oer_chips_family_boot::cache::run::<oer_chips_esp32s31_hal::system::boot::cache::CacheRegisters<oer_portable_mmio::Fixed<738197504>>, oer_chips_family_drivers_system_timer::Monotonic<oer_chips_esp32s31_hal::peripherals::system_timer::SystimerCounter<oer_portable_mmio::Fixed<540643328>>, 16>>",
+            "address": 788536272,
+            "frame": 64,
+            "entry": 336,
+            "recursion": false
+           }
+          ]
+         }
+        }
+       ],
+       "shares": [
+        {
+         "percent": 50,
+         "chains": 83,
+         "at_least": false
+        },
+        {
+         "percent": 75,
+         "chains": 51,
+         "at_least": false
+        },
+        {
+         "percent": 90,
+         "chains": 18,
+         "at_least": false
+        },
+        {
+         "percent": 100,
+         "chains": 6,
+         "at_least": false
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "part": "indirect-sites",
+    "elf": "bootstrap",
+    "sites": {
+     "roots": [
+      {
+       "label": "bootstrap",
+       "root": "bootstrap_main",
+       "state": "proven",
+       "sites": [
+        {
+         "site": 788531146,
+         "function": "oer_chips_family_platform_bootstrap::runtime::hand_off::<oer_chips_esp32s31_hal::system::platform::port::Port, 1342265600, oer_chips_family_platform_bootstrap::startup::run<oer_chips_esp32s31_platform_bootstrap::profile::startup::S31, 1342265600, 1, oer_chips_esp32s31_platform_bootstrap::bootstrap_m",
+         "offset": 180,
+         "targets": 1,
+         "facts": [
+          "ValueAnalysis"
+         ],
+         "assumptions": []
+        }
+       ],
+       "by_fact": [
+        [
+         "ValueAnalysis",
+         1
+        ]
+       ]
+      }
+     ],
+     "totals": {
+      "sites": 1,
+      "by_fact": [
+       [
+        "ValueAnalysis",
+        1
+       ]
+      ],
+      "by_assumption": [],
+      "proven": 1
+     }
+    }
+   },
+   {
+    "part": "panics",
+    "elf": "bootstrap",
+    "panics": {
+     "layers": [
+      {
+       "name": "pac",
+       "sites": 0,
+       "budget": 0
+      },
+      {
+       "name": "hal",
+       "sites": 0,
+       "budget": 0
+      },
+      {
+       "name": "chips",
+       "sites": 0,
+       "budget": 0
+      },
+      {
+       "name": "portable",
+       "sites": 0,
+       "budget": 0
+      }
+     ],
+     "hardware": {
+      "name": "hardware",
+      "sites": 0,
+      "budget": 0
+     },
+     "resumed": 0,
+     "warnings": [
+      "bootstrap reaches 0 panic sites in the unnamed layer, under its budget of 2: lower `panic-budget.bootstrap.unnamed` to 0"
+     ],
+     "roots": [
+      {
+       "label": "bootstrap",
+       "hardware": false,
+       "by_layer": [],
+       "resumed": 0
+      }
+     ],
+     "sites": []
+    }
+   },
+   {
+    "part": "bootstrap-loader",
+    "loader": {
+     "mapped_segments": 2
+    }
+   }
+  ]
+ },
+ "steps": [
+  {
+   "name": "runtime: cargo build (cargo's figure)",
+   "took": {
+    "secs": 27,
+    "nanos": 580000000
+   }
+  },
+  {
+   "name": "runtime link: the inputs' inspection",
+   "took": {
+    "secs": 0,
+    "nanos": 24974332
+   }
+  },
+  {
+   "name": "runtime link: the specification",
+   "took": {
+    "secs": 0,
+    "nanos": 812466
+   }
+  },
+  {
+   "name": "runtime link: the first link",
+   "took": {
+    "secs": 0,
+    "nanos": 49784985
+   }
+  },
+  {
+   "name": "runtime link: the analysis after the first link",
+   "took": {
+    "secs": 4,
+    "nanos": 560046555
+   }
+  },
+  {
+   "name": "runtime link: the second link",
+   "took": {
+    "secs": 0,
+    "nanos": 50214956
+   }
+  },
+  {
+   "name": "runtime link: the analysis after the last link",
+   "took": {
+    "secs": 4,
+    "nanos": 144180330
+   }
+  },
+  {
+   "name": "runtime link: the placement's record",
+   "took": {
+    "secs": 0,
+    "nanos": 69882154
+   }
+  },
+  {
+   "name": "runtime: its snapshot, flattening and packing",
+   "took": {
+    "secs": 0,
+    "nanos": 122704629
+   }
+  },
+  {
+   "name": "runtime: image analysis",
+   "took": {
+    "secs": 4,
+    "nanos": 78949333
+   }
+  },
+  {
+   "name": "runtime: the shared analyses",
+   "took": {
+    "secs": 0,
+    "nanos": 146268930
+   }
+  },
+  {
+   "name": "runtime: the checks, in threads (their span)",
+   "took": {
+    "secs": 1,
+    "nanos": 916941955
+   }
+  },
+  {
+   "name": "runtime: indirect sites",
+   "took": {
+    "secs": 0,
+    "nanos": 328507
+   }
+  },
+  {
+   "name": "runtime: cores and critical section",
+   "took": {
+    "secs": 0,
+    "nanos": 30035269
+   }
+  },
+  {
+   "name": "runtime: interrupt masks and stretches",
+   "took": {
+    "secs": 0,
+    "nanos": 463509130
+   }
+  },
+  {
+   "name": "runtime: sizes",
+   "took": {
+    "secs": 0,
+    "nanos": 251156902
+   }
+  },
+  {
+   "name": "runtime: frames",
+   "took": {
+    "secs": 0,
+    "nanos": 867340
+   }
+  },
+  {
+   "name": "runtime: interrupts",
+   "took": {
+    "secs": 0,
+    "nanos": 475755185
+   }
+  },
+  {
+   "name": "runtime: stack",
+   "took": {
+    "secs": 0,
+    "nanos": 40761973
+   }
+  },
+  {
+   "name": "runtime: copies",
+   "took": {
+    "secs": 1,
+    "nanos": 911584852
+   }
+  },
+  {
+   "name": "runtime: panics",
+   "took": {
+    "secs": 0,
+    "nanos": 133496
+   }
+  },
+  {
+   "name": "runtime: placement",
+   "took": {
+    "secs": 0,
+    "nanos": 40476542
+   }
+  },
+  {
+   "name": "bootstrap: cargo build (cargo's figure)",
+   "took": {
+    "secs": 6,
+    "nanos": 610000000
+   }
+  },
+  {
+   "name": "bootstrap link: the inputs' inspection",
+   "took": {
+    "secs": 0,
+    "nanos": 10899490
+   }
+  },
+  {
+   "name": "bootstrap link: the link",
+   "took": {
+    "secs": 0,
+    "nanos": 17927916
+   }
+  },
+  {
+   "name": "bootstrap: its snapshot",
+   "took": {
+    "secs": 0,
+    "nanos": 719373
+   }
+  },
+  {
+   "name": "bootstrap: cache-off placement",
+   "took": {
+    "secs": 0,
+    "nanos": 526789
+   }
+  },
+  {
+   "name": "the large values' and the taken reports",
+   "took": {
+    "secs": 0,
+    "nanos": 63267396
+   }
+  },
+  {
+   "name": "bootstrap: image analysis",
+   "took": {
+    "secs": 1,
+    "nanos": 288026128
+   }
+  },
+  {
+   "name": "bootstrap: sizes",
+   "took": {
+    "secs": 0,
+    "nanos": 12629028
+   }
+  },
+  {
+   "name": "bootstrap: frames",
+   "took": {
+    "secs": 0,
+    "nanos": 372020
+   }
+  },
+  {
+   "name": "bootstrap: stack",
+   "took": {
+    "secs": 0,
+    "nanos": 28129621
+   }
+  },
+  {
+   "name": "bootstrap: panics",
+   "took": {
+    "secs": 0,
+    "nanos": 10595
+   }
+  },
+  {
+   "name": "the application's encoding",
+   "took": {
+    "secs": 0,
+    "nanos": 4217084
+   }
+  },
+  {
+   "name": "the boot files' encoding",
+   "took": {
+    "secs": 0,
+    "nanos": 3085570
+   }
+  }
+ ]
+}
