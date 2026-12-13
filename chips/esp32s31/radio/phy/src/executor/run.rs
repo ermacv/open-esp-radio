@@ -25,6 +25,14 @@ use crate::calibration::registration::{
 pub trait PhyRegisterPort {
     type Error;
 
+    /// `phy_rf_init`, whole: its procedure over `state`'s record and cold
+    /// results. The radio's failure is the inner answer, its site in the
+    /// record.
+    fn rf_init<'a>(
+        &'a mut self,
+        state: &'a mut crate::PhyState,
+    ) -> impl Future<Output = Result<Result<(), crate::fault::PhyFault>, Self::Error>> + 'a;
+
     /// The baseband, whole: its program over `state`'s places, tuning to
     /// `channel`; a wait of its hardware that runs out is
     /// written to the state's record. The radio's failure is the inner
@@ -91,6 +99,15 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
             .map_err(PhyRegisterRunError::Transition)?
         {
             PhyRegisterLocalStep::StateAdvanced => {}
+            PhyRegisterLocalStep::Rf => {
+                let result = port
+                    .rf_init(state)
+                    .await
+                    .map_err(PhyRegisterRunError::Port)?;
+                transition
+                    .advance_external(state, PhyRegisterCompletion::Rf(result))
+                    .map_err(PhyRegisterRunError::Transition)?;
+            }
             PhyRegisterLocalStep::Baseband { channel } => {
                 let result = port
                     .baseband(state, channel)

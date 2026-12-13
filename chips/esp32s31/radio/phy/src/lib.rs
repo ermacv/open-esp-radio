@@ -166,12 +166,8 @@ pub use target_port::{
     observe_temperature_with_hal, register_state,
 };
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
-// Value results of registration children that protocol reports and hardware
-// evidence carry. The transitions that produce them stay crate-private.
-#[cfg(oer_trace)]
-pub use calibration::registration::{
-    FrequencyCalibrationDiagnostics, RfCalibrationDiagnostics, RfpllCalibrationPoint,
-};
+// The registration's results and refusals; its transition stays
+// crate-private.
 pub use calibration::registration::{
     PhyRegisterBindingError, PhyRegisterFailure, PhyRegisterOutcome, PhyRegisterStage,
 };
@@ -197,10 +193,7 @@ pub use target_port::{
 };
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
-    analog::{
-        dcode::PhyDcodeOutcome, pbus::PhyPbusClearOutcome, rfpll::TableFrequency,
-        temperature::PhyTemperatureOutcome,
-    },
+    analog::{dcode::PhyDcodeOutcome, rfpll::TableFrequency, temperature::PhyTemperatureOutcome},
     channel::{ChannelRequest, PhyChipChannelFailure, REGISTRATION_CHANNEL, channel_number},
     rx::{
         gain::PhyRxGainInitOutcome,

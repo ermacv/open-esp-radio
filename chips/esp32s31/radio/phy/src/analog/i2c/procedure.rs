@@ -21,8 +21,8 @@ use oer_portable_time::Duration;
 
 use super::{
     Byte, FieldValue, FilterDcapParameters, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot,
-    PhyRfInitPrefixRead, RfpllChargePumpOutcome, RoutedField, analog_i2c, read_byte, read_field,
-    write_byte, write_field,
+    RfpllChargePumpOutcome, RoutedField, analog_i2c, read_byte, read_field, write_byte,
+    write_field,
 };
 use crate::{
     executor::wait::{
@@ -252,27 +252,34 @@ const SAR2_INITIAL_CODE: RoutedField = routed_field!(
     analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR
 );
 
-/// One of the prefix's reads of the analog bus.
+/// The charge pump's value byte, the command memory's parameter 0x18e.
 ///
 /// # Errors
 ///
 /// [`PhyFault::AnalogBus`]: a wait ran out; the record keeps its byte and
 /// `site`.
-pub(crate) fn prefix_read<K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn read_parameter_18e<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    read: PhyRfInitPrefixRead,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<u8, PhyFault> {
-    match read {
-        PhyRfInitPrefixRead::Parameter18e => {
-            read_byte(counter, registers, CHARGE_PUMP_VALUE_BYTE, record, site)
-        }
-        PhyRfInitPrefixRead::Sar2InitialCode => {
-            read_field(counter, registers, SAR2_INITIAL_CODE, record, site)
-        }
-    }
+    read_byte(counter, registers, CHARGE_PUMP_VALUE_BYTE, record, site)
+}
+
+/// The SAR2's initial code, whose zero asks for the SAR2's initialization.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: a wait ran out; the record keeps its byte and
+/// `site`.
+pub(crate) fn read_sar2_initial_code<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<u8, PhyFault> {
+    read_field(counter, registers, SAR2_INITIAL_CODE, record, site)
 }
 
 /// Rev0 ROM `phy_adc_rate_set`, whole: the rate's analog field, then its

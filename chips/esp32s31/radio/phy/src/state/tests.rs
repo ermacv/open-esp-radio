@@ -328,7 +328,7 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
     );
     let rc = crate::analog::i2c::RcCalibration::of(45);
     let parameter = crate::analog::i2c::PhyRfInitParameterSnapshot::new(rc, 0x5a);
-    state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::of_parts(
+    state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         parameter,
         [0x2a, 0x35, 0x36],
     ));
@@ -364,7 +364,7 @@ fn the_calibration_snapshot_reads_committed_state() {
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes });
     let snapshot = state.calibration_snapshot();
     assert_eq!(snapshot.common.dcode, codes);
-    state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::of_parts(
+    state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::of(41),
             0,

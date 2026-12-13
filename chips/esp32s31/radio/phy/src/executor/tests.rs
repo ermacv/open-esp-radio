@@ -25,6 +25,14 @@ struct StopAfterFirstMmio {
 impl PhyRegisterPort for StopAfterFirstMmio {
     type Error = u8;
 
+    async fn rf_init<'a>(
+        &'a mut self,
+        _state: &'a mut crate::PhyState,
+    ) -> Result<Result<(), crate::fault::PhyFault>, u8> {
+        // The run stops at its first MMIO edge, before the RF init.
+        Err(0xfd)
+    }
+
     async fn baseband<'a>(
         &'a mut self,
         _state: &'a mut crate::PhyState,

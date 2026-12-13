@@ -34,9 +34,9 @@ use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs_by};
 
 use super::{
     Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,
-    PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, PhyRfInitPrefixRead,
-    RC_CALIBRATION_BOUND, SdmStability, adc_rate, analog_i2c, configuration_bound, filter_dcap,
-    i2c_configuration, i2c_init1, open_i2c_power, open_i2c_xpd, prefix_read, rc_calibration,
+    PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, RC_CALIBRATION_BOUND, SdmStability,
+    adc_rate, analog_i2c, configuration_bound, filter_dcap, i2c_configuration, i2c_init1,
+    open_i2c_power, open_i2c_xpd, rc_calibration, read_parameter_18e, read_sar2_initial_code,
     rfpll_charge_pump,
 };
 use crate::{
@@ -515,52 +515,59 @@ fn the_filter_and_i2c_init1_are_their_tables_over_their_parameters() {
     }
 }
 
+/// The charge pump's value byte is read whole; the SAR2's initial code is
+/// a field of its byte. Each ends at its bus's stuck command.
 #[test]
-fn a_prefix_read_reads_its_byte_or_its_field() {
+fn the_prefix_s_reads_read_their_byte_and_their_field() {
     let field =
         analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR;
-    for read in [
-        PhyRfInitPrefixRead::Parameter18e,
-        PhyRfInitPrefixRead::Sar2InitialCode,
-    ] {
-        let found = Cell::new(None);
-        same_order(
-            || idle(HostIdle::AtFirstRead),
-            |counter, hardware| {
-                let mut record = PhyRecord::CLEAN;
-                found.set(Some(prefix_read(
-                    counter,
-                    hardware,
-                    read,
-                    &mut record,
-                    SITE,
-                )));
-            },
-            |counter, hardware| match read {
-                // The charge pump's value byte, whole.
-                PhyRfInitPrefixRead::Parameter18e => {
-                    read_byte(
-                        counter,
-                        hardware,
-                        analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS,
-                    );
-                }
-                // The SAR2's initial code, a field of its byte.
-                PhyRfInitPrefixRead::Sar2InitialCode => {
-                    read_field(counter, hardware, field);
-                }
-            },
-        );
-        let expected = match read {
-            PhyRfInitPrefixRead::Parameter18e => ANSWERED,
-            PhyRfInitPrefixRead::Sar2InitialCode => field.extract(ANSWERED),
-        };
-        assert_eq!(found.get(), Some(Ok(expected)), "{read:?}");
-        on(stuck(0), |timer, hardware, record| {
-            prefix_read(timer, hardware, read, record, SITE)
-        })
-        .ends_at_the_bus(1, SITE);
-    }
+    let found = Cell::new(None);
+    same_order(
+        || idle(HostIdle::AtFirstRead),
+        |counter, hardware| {
+            let mut record = PhyRecord::CLEAN;
+            found.set(Some(read_parameter_18e(
+                counter,
+                hardware,
+                &mut record,
+                SITE,
+            )));
+        },
+        |counter, hardware| {
+            read_byte(
+                counter,
+                hardware,
+                analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS,
+            );
+        },
+    );
+    assert_eq!(found.get(), Some(Ok(ANSWERED)));
+    on(stuck(0), |timer, hardware, record| {
+        read_parameter_18e(timer, hardware, record, SITE)
+    })
+    .ends_at_the_bus(1, SITE);
+
+    let found = Cell::new(None);
+    same_order(
+        || idle(HostIdle::AtFirstRead),
+        |counter, hardware| {
+            let mut record = PhyRecord::CLEAN;
+            found.set(Some(read_sar2_initial_code(
+                counter,
+                hardware,
+                &mut record,
+                SITE,
+            )));
+        },
+        |counter, hardware| {
+            read_field(counter, hardware, field);
+        },
+    );
+    assert_eq!(found.get(), Some(Ok(field.extract(ANSWERED))));
+    on(stuck(0), |timer, hardware, record| {
+        read_sar2_initial_code(timer, hardware, record, SITE)
+    })
+    .ends_at_the_bus(1, SITE);
 }
 
 // ---------------------------------------------------------------------------

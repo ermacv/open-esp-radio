@@ -115,29 +115,44 @@ fn apply_profile_invariant_error_restores_the_exact_parent_phase() {
     );
 }
 
+/// The RF init's phase asks for its procedure, takes only its completion
+/// and goes on: to the baseband on its end, to the cleanup on its fault.
 #[test]
-fn wrong_rf_completion_preserves_the_exact_child_owner() {
+fn the_rf_phase_asks_for_its_procedure_and_takes_its_answer() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
     let mut transition = PhyRegisterTransition::production();
-    transition.phase = Some(super::Phase::Rf(
-        crate::calibration::cold::PhyRfColdInit::new(),
-    ));
-
+    transition.phase = Some(super::Phase::Rf);
     assert_eq!(
-        transition.advance_external(
-            &mut phy,
-            PhyRegisterCompletion::Rf(
-                crate::analog::i2c::PhyRfInitPrefixCompletion::BbpllCalibrationConfigured,
-            )
-        ),
+        transition.step_local(&mut phy).unwrap(),
+        PhyRegisterLocalStep::Rf
+    );
+    assert_eq!(
+        transition.advance_external(&mut phy, PhyRegisterCompletion::Baseband(Ok(()))),
         Err(super::PhyRegisterTransitionError::WrongCompletion)
     );
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::External(PhyRegisterAction::Rf(
-            crate::analog::i2c::PhyRfInitPrefixAction::ConfigureFeBbClock,
-        ))
+        PhyRegisterLocalStep::Rf
     );
+    let mut failed = PhyRegisterTransition::production();
+    failed.phase = Some(super::Phase::Rf);
+    transition
+        .advance_external(&mut phy, PhyRegisterCompletion::Rf(Ok(())))
+        .unwrap();
+    assert!(matches!(transition.phase, Some(super::Phase::Baseband)));
+    failed
+        .advance_external(
+            &mut phy,
+            PhyRegisterCompletion::Rf(Err(crate::fault::PhyFault::Pbus)),
+        )
+        .unwrap();
+    assert!(matches!(
+        failed.phase,
+        Some(super::Phase::Cleanup {
+            step: super::TailStep::CalibrationClockOff,
+            failure: PhyRegisterFailure::Rf(crate::fault::PhyFault::Pbus),
+        })
+    ));
 }
 
 /// The baseband's phase asks for its program, takes only its completion
@@ -372,27 +387,6 @@ fn stuck_i2c_reset_fails_only_after_bounded_async_samples_and_cleans_up() {
 fn success_tail_releases_the_radio_and_completes() {
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::production());
     let mut transition = PhyRegisterTransition::production();
-    #[cfg(oer_trace)]
-    let point = super::RfpllCalibrationPoint {
-        lock_observed: false,
-        initial_cap: 0,
-        final_cap: 0,
-        accepted_cap_samples: 0,
-    };
-    #[cfg(oer_trace)]
-    let diagnostics = Some(super::RfCalibrationDiagnostics {
-        charge_pump_locked: false,
-        frequency: super::FrequencyCalibrationDiagnostics {
-            nominal: point,
-            low: point,
-            high: point,
-            table_entries: 0,
-        },
-    });
-    #[cfg(oer_trace)]
-    {
-        transition.rf_calibration = diagnostics;
-    }
     transition.phase = Some(super::Phase::Tail(super::TailStep::BbpllOff));
     complete_mmio(
         &mut transition,
@@ -418,10 +412,7 @@ fn success_tail_releases_the_radio_and_completes() {
         },
     );
     complete_force(&mut transition, &mut phy, ForceTxRx::Release);
-    let outcome = PhyRegisterOutcome {
-        #[cfg(oer_trace)]
-        rf_calibration: diagnostics,
-    };
+    let outcome = PhyRegisterOutcome;
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::Complete(outcome)
@@ -650,7 +641,7 @@ fn the_profile_step_clears_what_a_state_held() {
     phy.apply_rx_saturation(crate::rx::saturation::PhyRxSaturation {
         saturated_samples: 1,
     });
-    phy.write_cold_results_for_tests(crate::calibration::cold::ColdResults::of_parts(
+    phy.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::of(45),
             0x5a,

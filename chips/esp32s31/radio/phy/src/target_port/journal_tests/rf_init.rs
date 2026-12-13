@@ -1,0 +1,362 @@
+//! `phy_rf_init`'s procedure on the journal over the devices' models: its
+//! calls in the vendor's order, the SAR2's branch, the results written once
+//! at its end, a fault that ends it.
+
+use oer_chips_esp32s31_hal::{
+    radio::{
+        domain::PhyHardware,
+        phy::{
+            analog_i2c as hal_analog_i2c,
+            devices::{
+                Accumulators, Activity, AnalogAsWritten, AnalogMaster, AnalogSpace, Estimator,
+                EstimatorScript, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
+                PhyDevices, Readiness, Signal, WifiBaseband,
+            },
+            i2c::{
+                self as hal_i2c, Address, PhyAdcRate,
+                PhyI2cConfigurationOperation as Configuration, analog_i2c,
+            },
+            power_detector,
+            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            temperature,
+        },
+    },
+    system::owner::SharedPhyAccess,
+    types::PhyBbpllCalibration,
+};
+use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
+
+use crate::{
+    PhyConfig, PhyState, RomShortDelay,
+    analog::{
+        crystal_duty::{FIRST_PASS, crystal_duty},
+        frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init},
+        i2c::{
+            PhyRfInitParameterSnapshot, adc_rate, configure_i2c_master_command_memory, filter_dcap,
+            i2c_configuration, i2c_init1, open_i2c_xpd, rc_calibration, read_parameter_18e,
+            read_sar2_initial_code, rfpll_charge_pump,
+        },
+        pbus::pbus_clear,
+    },
+    calibration::cold::ColdResults,
+    executor::wait::{Kind, delay},
+    fault::PhyFault,
+    record::{PhyRecord, WaitSite},
+    target_port::{PhyTargetPortError, TargetCompleter},
+};
+
+type Hardware<'a, 'b, A> =
+    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+
+/// The SAR2's initial code the analog space answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Sar2 {
+    /// Zero: the SAR2 asks for its initialization.
+    Zero,
+    /// Not zero: the SAR2 keeps its code.
+    Set,
+}
+
+/// The analog registers as written, but the SDM's sample, which reads
+/// stable at once, and the SAR2's initial code, which reads as `sar2`.
+struct Analog {
+    written: AnalogAsWritten,
+    sar2: Sar2,
+}
+
+/// The SAR2's initial code's field.
+const SAR2_CODE: hal_i2c::Field =
+    analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR;
+
+impl AnalogSpace for Analog {
+    fn written(&self, address: Address, byte: u8, now: u32) {
+        self.written.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: u32) -> u8 {
+        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
+            crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
+        } else if address == SAR2_CODE.address() && self.sar2 == Sar2::Set {
+            0xff
+        } else {
+            self.written.answer(address, now)
+        }
+    }
+}
+
+type Devices = PhyDevices<AsWritten, Analog>;
+
+/// Every wait over at its first read, the estimator ready with a steady
+/// signal (made up for a test), the SAR2's code as `sar2` says.
+fn models(sar2: Sar2) -> Devices {
+    let mut devices = PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            Analog {
+                written: AnalogAsWritten::new(0),
+                sar2,
+            },
+        ),
+        AsWritten,
+    );
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.estimator = Estimator::new(EstimatorScript {
+        ready: Readiness::After(0),
+        activity: Activity::First(0),
+        accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
+        signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
+    });
+    devices
+}
+
+/// `run` over the chip's blocks of `log`, TSENS idle (the procedure's
+/// cold acquisition takes it), from a new state, which it is lent; the state after it with its answer.
+fn over<A: Answers, T>(
+    log: &mut JournalLog<A>,
+    run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
+) -> (T, PhyState) {
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let timer = super::Stepping(log.time());
+    let mut state = PhyState::new(PhyConfig::production());
+    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+        super::run(run(&timer, hardware, &mut state))
+    })
+    .expect("each memory holds its block's window");
+    (answer, state)
+}
+
+/// The procedure over `log`'s models: its answer and the state after it.
+fn procedure<A: Answers>(
+    log: &mut JournalLog<A>,
+) -> (Result<Result<(), PhyFault>, PhyTargetPortError>, PhyState) {
+    over(log, async |timer, hardware, state| {
+        crate::target_port::rf_init::rf_init(
+            &TargetCompleter::<RomShortDelay, _>::new(timer),
+            hardware,
+            state,
+        )
+        .await
+    })
+}
+
+/// The vendor's `phy_rf_init`, its calls written out in its order up to
+/// the PBUS clear (SOURCE: pinned libphy `phy_rf_init`): the front end's
+/// clocks and power, the BBPLL calibration, the bias registers, the analog
+/// supply, 10 µs, the clear. The clear's answer.
+async fn vendor_until_clear<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    record: &mut PhyRecord,
+) -> Result<(), PhyFault> {
+    const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
+    hardware.open_frontend_baseband_internal_clocks();
+    hal_analog_i2c::enable_frontend_baseband_power(hardware);
+    hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
+    i2c_configuration(timer, hardware, Configuration::BiasRegisters, record, I2C)?;
+    open_i2c_xpd::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdOpenI2c)
+        .await
+        .expect("the timer waits")?;
+    delay::<RomShortDelay, _>(timer, Kind::Settle, 10)
+        .await
+        .expect("the timer waits");
+    pbus_clear::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdPbusClear)
+}
+
+/// The vendor's `phy_rf_init` from the clear on, its calls written out in
+/// its order (SOURCE: pinned libphy `phy_rf_init`, Blobray
+/// `function-records`): the I2C clock, the BBPLL's I2C, the ADC rate, the
+/// master's registers, the power detector, the front end, the temperature
+/// sensor, the TX power background, the RC calibration and its DCAP, the
+/// charge pump's byte, the first I2C stage, the charge pump, the command
+/// memory, the SAR2's code and its initialization when zero, the front
+/// end's update, the crystal duty, the channel frequency. The results the
+/// vendor keeps: the parameters and the three duties.
+async fn vendor_from_clear<A: Answers>(
+    timer: &super::Stepping<'_>,
+    hardware: &mut Hardware<'_, '_, A>,
+    record: &mut PhyRecord,
+) -> Result<ColdResults, PhyFault> {
+    const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
+    hal_i2c::configure_clock_selection(hardware);
+    i2c_configuration(
+        timer,
+        hardware,
+        Configuration::EnableBbpllCalibration,
+        record,
+        I2C,
+    )?;
+    adc_rate(timer, hardware, PhyAdcRate::High, record, I2C)?;
+    hal_i2c::configure_master_registers(hardware);
+    power_detector::initialize_registers(hardware).expect("the power detector initializes");
+    crate::hardware::configure_phy_front_end_registers(hardware);
+    temperature::initialize(hardware, || {
+        <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
+            timer,
+            temperature::SAR_I2C_RESET_SETTLE,
+        );
+    })
+    .expect("the sensor initializes");
+    power_detector::configure_background(hardware);
+    i2c_configuration(
+        timer,
+        hardware,
+        Configuration::RcCalibrationSettings,
+        record,
+        I2C,
+    )?;
+    let rc =
+        rc_calibration::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdRcCalibration)
+            .await
+            .expect("the timer waits")?;
+    filter_dcap(timer, hardware, rc.filter_dcap(), record, I2C)?;
+    let parameter =
+        PhyRfInitParameterSnapshot::new(rc, read_parameter_18e(timer, hardware, record, I2C)?);
+    i2c_init1(timer, hardware, parameter, record, I2C)?;
+    let pump =
+        rfpll_charge_pump::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdChargePump)?;
+    let parameter = parameter.with_parameter_18e(pump.parameter_18e);
+    configure_i2c_master_command_memory(hardware, parameter);
+    if read_sar2_initial_code(timer, hardware, record, I2C)? == 0 {
+        i2c_configuration(
+            timer,
+            hardware,
+            Configuration::Sar2Initialization,
+            record,
+            I2C,
+        )?;
+    }
+    crate::hardware::configure_phy_front_end_update(hardware);
+    let duty = crystal_duty::<RomShortDelay, _>(
+        timer,
+        hardware,
+        FIRST_PASS,
+        record,
+        WaitSite::CrystalDuty,
+    )?;
+    channel_frequency_init::<RomShortDelay, _>(
+        timer,
+        hardware,
+        PhyChannelFrequencyInitRequest {
+            middle_xtal_duty: duty.low_frequency.best_candidate,
+            outer_xtal_duty: duty.high_frequency.best_candidate,
+        },
+        record,
+    )?;
+    Ok(ColdResults::new(
+        parameter,
+        [
+            duty.initial_duty,
+            duty.low_frequency.best_candidate,
+            duty.high_frequency.best_candidate,
+        ],
+    ))
+}
+
+/// The vendor's results over `sar2`'s models: what it kept.
+fn vendor_results(sar2: Sar2) -> ColdResults {
+    let mut log = JournalLog::new(models(sar2));
+    let (results, _) = over(&mut log, async |timer, hardware, _state| {
+        let mut record = PhyRecord::CLEAN;
+        vendor_until_clear(timer, hardware, &mut record).await?;
+        vendor_from_clear(timer, hardware, &mut record).await
+    });
+    results.expect("the vendor's run ends")
+}
+
+/// The procedure's journal is the vendor's order on either SAR2 code and
+/// ends at the vendor's time, its waits the vendor's; it ends done, and it
+/// writes its results whole into the state's place: the parameters, then
+/// the initial duty, the low pass's and the high pass's bests, as the
+/// vendor keeps them.
+#[test]
+fn the_procedure_is_the_vendor_s_order_and_writes_its_results_at_its_end() {
+    for sar2 in [Sar2::Zero, Sar2::Set] {
+        let ours = core::cell::Cell::new(None);
+        let vendor = core::cell::Cell::new(None);
+        let difference = compare_runs(
+            || models(sar2),
+            |log| {
+                let (answer, state) = procedure(log);
+                ours.set(Some(log.time().now()));
+                assert_eq!(answer, Ok(Ok(())), "{sar2:?}");
+                let expected = vendor_results(sar2);
+                assert_eq!(
+                    state.rf_init_parameter_snapshot(),
+                    expected.parameter(),
+                    "{sar2:?}"
+                );
+                assert_eq!(
+                    state.calibration_snapshot().common.xtal_duty,
+                    expected.xtal_duty(),
+                    "{sar2:?}"
+                );
+            },
+            |log| {
+                let (answer, _) = over(log, async |timer, hardware, _state| {
+                    let mut record = PhyRecord::CLEAN;
+                    vendor_until_clear(timer, hardware, &mut record).await?;
+                    vendor_from_clear(timer, hardware, &mut record).await
+                });
+                assert!(answer.is_ok(), "{sar2:?}");
+                vendor.set(Some(log.time().now()));
+            },
+        );
+        assert_eq!(difference, None, "{sar2:?}");
+        assert_eq!(ours.get(), vendor.get(), "{sar2:?}: the end's time");
+    }
+}
+
+/// The SAR2's initialization runs on a zero code alone: the two codes'
+/// journals part, and the zero's is the longer.
+#[test]
+fn the_sar2_is_initialized_on_a_zero_code_alone() {
+    let length = |sar2| {
+        let mut log = JournalLog::new(models(sar2));
+        let (answer, _) = procedure(&mut log);
+        assert_eq!(answer, Ok(Ok(())));
+        log.accesses().len()
+    };
+    assert!(length(Sar2::Zero) > length(Sar2::Set));
+}
+
+/// A force test of the clear that never ends ends the procedure at the
+/// clear: its fault, the record's site, nothing after it on the journal,
+/// and the results' place as the registration made it.
+#[test]
+fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
+    let stuck = || {
+        let mut devices = models(Sar2::Zero);
+        devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::devices::Pbus::new(PbusScript::Idle(
+            HostIdle::NeverAfterCommand,
+        ));
+        devices
+    };
+    let difference = compare_runs(
+        stuck,
+        |log| {
+            let (answer, state) = procedure(log);
+            assert_eq!(answer, Ok(Err(PhyFault::Pbus)));
+            assert_eq!(
+                state.record().last().map(|last| last.site),
+                Some(WaitSite::ColdPbusClear)
+            );
+            let unmeasured = ColdResults::UNMEASURED;
+            assert_eq!(state.rf_init_parameter_snapshot(), unmeasured.parameter());
+            assert_eq!(
+                state.calibration_snapshot().common.xtal_duty,
+                unmeasured.xtal_duty()
+            );
+        },
+        |log| {
+            let (answer, _) = over(log, async |timer, hardware, _state| {
+                let mut record = PhyRecord::CLEAN;
+                vendor_until_clear(timer, hardware, &mut record).await
+            });
+            assert_eq!(answer, Err(PhyFault::Pbus));
+        },
+    );
+    assert_eq!(difference, None);
+}

@@ -53,7 +53,6 @@ pub enum PhyRegisterAction {
         host: Host,
         sample: u16,
     },
-    Rf(crate::analog::i2c::PhyRfInitPrefixAction),
     /// The temperature read, whole: its driver runs
     /// [`crate::analog::temperature::temperature`].
     Temperature,
@@ -73,7 +72,6 @@ pub enum PhyRegisterStage {
     ForceTxRx,
     Delay,
     I2cMasterResetSample,
-    Rf,
     Temperature,
     FinalI2cRead,
 }
@@ -86,7 +84,6 @@ impl PhyRegisterAction {
             Self::ForceTxRx(_) => PhyRegisterStage::ForceTxRx,
             Self::DelayMicros { .. } => PhyRegisterStage::Delay,
             Self::SampleI2cMasterReset { .. } => PhyRegisterStage::I2cMasterResetSample,
-            Self::Rf(_) => PhyRegisterStage::Rf,
             Self::Temperature => PhyRegisterStage::Temperature,
             Self::ReadFinalI2c { .. } => PhyRegisterStage::FinalI2cRead,
         }
@@ -106,7 +103,9 @@ pub enum PhyRegisterCompletion {
         sample: u16,
         busy: bool,
     },
-    Rf(crate::analog::i2c::PhyRfInitPrefixCompletion),
+    /// `phy_rf_init`'s procedure, whole: its end, or the radio's failure
+    /// with its site in the record.
+    Rf(Result<(), crate::fault::PhyFault>),
     /// The baseband's program, whole: its end, or the radio's failure with
     /// its site in the record.
     Baseband(Result<(), crate::calibration::baseband::PhyBbInitFailure>),
@@ -126,7 +125,8 @@ pub enum PhyRegisterFailure {
         host: Host,
         samples: u16,
     },
-    Rf(crate::analog::i2c::PhyRfInitPrefixOutcome),
+    /// `phy_rf_init`'s procedure; the record keeps the fault's site.
+    Rf(crate::fault::PhyFault),
     Baseband(crate::calibration::baseband::PhyBbInitFailure),
     /// The temperature read; the record keeps
     /// [`crate::record::WaitSite::RegistrationTemperature`].
@@ -134,16 +134,17 @@ pub enum PhyRegisterFailure {
     FinalI2cDeadlineExceeded,
 }
 
+/// A registration that ended done.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRegisterOutcome {
-    /// Observed RF calibration results; completion alone does not imply PLL lock.
-    #[cfg(oer_trace)]
-    pub rf_calibration: Option<RfCalibrationDiagnostics>,
-}
+pub struct PhyRegisterOutcome;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterLocalStep {
     StateAdvanced,
+    /// `phy_rf_init`, whole: the caller runs its procedure over the
+    /// state's record and cold results and completes with
+    /// [`PhyRegisterCompletion::Rf`].
+    Rf,
     /// The baseband, whole: the caller runs its program over the state's
     /// places, tuning to `channel`, and completes with
     /// [`PhyRegisterCompletion::Baseband`].
@@ -190,7 +191,7 @@ enum TailStep {
 enum Phase {
     Prelude(PreludeStep),
     ApplyProfile,
-    Rf(crate::calibration::cold::PhyRfColdInit),
+    Rf,
     Baseband,
     Temperature,
     Tail(TailStep),
@@ -207,8 +208,6 @@ enum Phase {
 pub struct PhyRegisterTransition {
     config: Option<crate::state::PhyConfig>,
     channel: crate::channel::ChannelRequest,
-    #[cfg(oer_trace)]
-    rf_calibration: Option<RfCalibrationDiagnostics>,
     phase: Option<Phase>,
 }
 
@@ -220,8 +219,6 @@ impl PhyRegisterTransition {
         Self {
             config: Some(config),
             channel,
-            #[cfg(oer_trace)]
-            rf_calibration: None,
             phase: Some(Phase::Prelude(PreludeStep::Prepare)),
         }
     }
@@ -236,10 +233,6 @@ impl PhyRegisterTransition {
 
     /// The outcome of a completed transition; every other transition is
     /// returned unchanged.
-    #[expect(
-        clippy::result_large_err,
-        reason = "failure must return the unique allocation-free registration owner"
-    )]
     pub fn into_completed(self) -> Result<PhyRegisterOutcome, Self> {
         match self.phase {
             Some(Phase::Complete(outcome)) => Ok(outcome),
@@ -354,30 +347,10 @@ impl PhyRegisterTransition {
                 self.phase = Some(Phase::Prelude(step));
                 Ok(PhyRegisterLocalStep::External(action))
             }
-            Phase::Rf(mut transition) => match transition.step_local(state) {
-                crate::calibration::cold::PhyColdLocalStep::External(action) => {
-                    self.phase = Some(Phase::Rf(transition));
-                    Ok(PhyRegisterLocalStep::External(PhyRegisterAction::Rf(
-                        action,
-                    )))
-                }
-                crate::calibration::cold::PhyColdLocalStep::Complete(outcome) => {
-                    let successful = matches!(
-                        outcome,
-                        crate::analog::i2c::PhyRfInitPrefixOutcome::ChannelFrequencyInitialized { .. }
-                    );
-                    #[cfg(oer_trace)]
-                    {
-                        self.rf_calibration = RfCalibrationDiagnostics::from_outcome(outcome);
-                    }
-                    if successful {
-                        self.phase = Some(Phase::Baseband);
-                    } else {
-                        self.begin_cleanup(PhyRegisterFailure::Rf(outcome));
-                    }
-                    Ok(PhyRegisterLocalStep::StateAdvanced)
-                }
-            },
+            Phase::Rf => {
+                self.phase = Some(Phase::Rf);
+                Ok(PhyRegisterLocalStep::Rf)
+            }
             Phase::Baseband => {
                 self.phase = Some(Phase::Baseband);
                 Ok(PhyRegisterLocalStep::Baseband {
@@ -548,14 +521,12 @@ impl PhyRegisterTransition {
             ) if completed.action
                 == (PhyRegisterMmioAction::SetCalibrationClock { enabled: true }) =>
             {
-                Phase::Rf(crate::calibration::cold::PhyRfColdInit::new())
+                Phase::Rf
             }
-            (Phase::Rf(mut transition), PhyRegisterCompletion::Rf(completed)) => {
-                if let Err(error) = transition.advance_external(state, completed) {
-                    self.phase = Some(Phase::Rf(transition));
-                    return Err(error.into());
-                }
-                Phase::Rf(transition)
+            (Phase::Rf, PhyRegisterCompletion::Rf(Ok(()))) => Phase::Baseband,
+            (Phase::Rf, PhyRegisterCompletion::Rf(Err(fault))) => {
+                self.begin_cleanup(PhyRegisterFailure::Rf(fault));
+                return Ok(());
             }
             (Phase::Baseband, PhyRegisterCompletion::Baseband(Ok(()))) => {
                 Phase::Tail(TailStep::CalibrationClockOff)
@@ -616,10 +587,7 @@ impl PhyRegisterTransition {
             (
                 Phase::Tail(TailStep::Release),
                 PhyRegisterCompletion::TxRxForced(crate::analog::pbus::ForceTxRx::Release),
-            ) => Phase::Complete(PhyRegisterOutcome {
-                #[cfg(oer_trace)]
-                rf_calibration: self.rf_calibration,
-            }),
+            ) => Phase::Complete(PhyRegisterOutcome),
             (
                 Phase::Cleanup {
                     step: TailStep::CalibrationClockOff,
@@ -688,19 +656,6 @@ impl PhyRegisterTransition {
         };
         self.phase = Some(next);
         Ok(())
-    }
-}
-
-impl From<crate::calibration::cold::PhyColdTransitionError> for PhyRegisterTransitionError {
-    fn from(error: crate::calibration::cold::PhyColdTransitionError) -> Self {
-        match error {
-            crate::calibration::cold::PhyColdTransitionError::WrongCompletion => {
-                Self::WrongCompletion
-            }
-            crate::calibration::cold::PhyColdTransitionError::AlreadyComplete => {
-                Self::AlreadyComplete
-            }
-        }
     }
 }
 
@@ -831,7 +786,6 @@ pub enum PhyRegisterExternalBinding {
     ForceTxRx(crate::analog::pbus::ForceTxRx),
     Timer(PhyRegisterTimerBinding),
     ResetSample(PhyRegisterResetSampleBinding),
-    Rf(crate::calibration::cold::PhyColdExternalBinding),
     /// The temperature read, whole: its driver runs
     /// [`crate::analog::temperature::temperature`].
     Temperature,
@@ -851,11 +805,6 @@ impl PhyRegisterExternalBinding {
             PhyRegisterAction::SampleI2cMasterReset { host, sample } => Ok(Self::ResetSample(
                 PhyRegisterResetSampleBinding::new(host, sample),
             )),
-            PhyRegisterAction::Rf(action) => {
-                crate::calibration::cold::PhyColdExternalBinding::lower(action)
-                    .map(Self::Rf)
-                    .map_err(|_| PhyRegisterBindingError::UnsupportedAction)
-            }
             PhyRegisterAction::Temperature => Ok(Self::Temperature),
             PhyRegisterAction::ReadFinalI2c { byte } => Ok(Self::FinalI2c(byte)),
         }
@@ -864,10 +813,3 @@ impl PhyRegisterExternalBinding {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(oer_trace)]
-mod diagnostics;
-#[cfg(oer_trace)]
-pub use diagnostics::{
-    FrequencyCalibrationDiagnostics, RfCalibrationDiagnostics, RfpllCalibrationPoint,
-};
