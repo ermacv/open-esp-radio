@@ -271,8 +271,10 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
     let builds = std::cell::RefCell::new(Vec::new());
     let error = build(
         oer_tools_os_process::Parent::test_owner(),
-        &fs,
-        &std::time::Duration::default,
+        super::Environment {
+            fs: &fs,
+            clock: &std::time::Duration::default,
+        },
         lease(&spec.output),
         &spec,
         &profile,
@@ -350,8 +352,10 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         cached[text_address..text_address + 4].copy_from_slice(&address.to_le_bytes());
         let error = build(
             oer_tools_os_process::Parent::test_owner(),
-            &fs,
-            &std::time::Duration::default,
+            super::Environment {
+                fs: &fs,
+                clock: &std::time::Duration::default,
+            },
             lease(&spec.output),
             &spec,
             &profile,

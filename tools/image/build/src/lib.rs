@@ -203,8 +203,10 @@ pub fn build(parent: oer_tools_os_process::Parent, spec: &ImageSpec) -> Result<B
     let clock = || origin.elapsed();
     staged::build(
         parent,
-        &oer_tools_os_durable::Host,
-        &clock,
+        staged::Environment {
+            fs: &oer_tools_os_durable::Host,
+            clock: &clock,
+        },
         lease,
         spec,
         &profile,

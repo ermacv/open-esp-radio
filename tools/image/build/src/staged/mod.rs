@@ -102,11 +102,18 @@ pub(crate) struct Declared<'a> {
     pub(crate) hot: Option<oer_tools_image_checks::linker::hot::Level>,
 }
 
-/// Build `spec` in `fs` into the output `lease` holds.
+/// What a build runs in: the file system its files are in and the clock
+/// its steps are measured by.
+#[derive(Clone, Copy)]
+pub(crate) struct Environment<'a> {
+    pub(crate) fs: &'a dyn FileSystem,
+    pub(crate) clock: oer_tools_image_report::steps::Clock<'a>,
+}
+
+/// Build `spec` in `environment` into the output `lease` holds.
 pub(crate) fn build<H: Hold>(
     parent: oer_tools_os_process::Parent,
-    fs: &dyn FileSystem,
-    clock: oer_tools_image_report::steps::Clock<'_>,
+    environment: Environment<'_>,
     lease: Lease<H>,
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
@@ -122,6 +129,7 @@ pub(crate) fn build<H: Hold>(
         panics,
         hot,
     } = declared;
+    let Environment { fs, clock } = environment;
     let root = spec.root.as_path();
     let bootstrap_package = profile.bootstrap_package();
     let flash = profile.facts.flash.clone().ok_or("no flash map")?;
