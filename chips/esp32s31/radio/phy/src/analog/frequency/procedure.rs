@@ -222,6 +222,14 @@ pub(crate) fn channel_frequency_init<
         // (+0xb6, +0xd4): the table's capacitors are the calibrated ones
         // read again, not the runs' selections (registers 1 and 2, which
         // the search writes; registers 5 and 7 are the calibration's).
+        // REDUNDANT: each read again of the calibrated capacitor
+        // (registers 5 and 7) after an outer run: on two boards at both
+        // frequencies it equalled the run's selection (`final_cap`; s31-a
+        // 278/278 at 0x960 and 231/231 at 0x9a0, s31-b 281/281 and
+        // 234/234; branch measure/671-a-caps, radio-pair run
+        // 1797193492149606361, leases #2574-#2577, 2026-12-13). Not known:
+        // other boards, other temperatures, and whether the calibration can
+        // settle on another value than the selection; so the reads stay.
         let low = set_frequency::<D, _>(counter, registers, point(0x960), record, SITE)?;
         let low_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
         let high = set_frequency::<D, _>(counter, registers, point(0x9a0), record, SITE)?;
