@@ -234,7 +234,21 @@ pub struct PhyRecord {
     waits: Waits,
     vertices: Vertices,
     rx_dc: RxDcSearches,
+    trial: Trial,
 }
+
+/// TRIAL (measure/671, not merged): words a stand run reads, outside the
+/// record's equality.
+#[derive(Clone, Copy, Debug)]
+pub struct Trial(pub [u16; 15]);
+
+impl PartialEq for Trial {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Trial {}
 
 impl PhyRecord {
     /// No wait ran out and every search found its vertex.
@@ -242,7 +256,20 @@ impl PhyRecord {
         waits: Waits::Clean,
         vertices: Vertices::Found,
         rx_dc: RxDcSearches::Converged,
+        trial: Trial([0; 15]),
     };
+
+    /// TRIAL: the stand run's words.
+    pub const fn trial(&self) -> [u16; 15] {
+        self.trial.0
+    }
+
+    /// TRIAL: word `at` set, when it lies in the record.
+    pub(crate) fn note_trial(&mut self, at: usize, value: u16) {
+        if let Some(word) = self.trial.0.get_mut(at) {
+            *word = value;
+        }
+    }
 
     /// The waits that ran out, saturating.
     pub const fn count(&self) -> u16 {
