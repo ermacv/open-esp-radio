@@ -280,7 +280,7 @@ fn a_relocation_enters_the_token_of_the_instruction_that_holds_its_offset() {
         (6, [false, false, true]),
         // Past the body: in no instruction.
         (8, [false, false, false]),
-        (usize::MAX, [false, false, false]),
+        (u32::MAX as usize, [false, false, false]),
     ] {
         let tokens = local(offset);
         assert_eq!(tokens.len(), 3, "{offset}");

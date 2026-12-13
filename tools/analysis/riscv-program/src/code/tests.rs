@@ -252,7 +252,7 @@ fn a_function_at_an_address_beyond_rv32_is_refused() {
         functions(&Executable::read(&bytes).unwrap())
             .unwrap_err()
             .to_string(),
-        "symbol beyond RV32"
+        "symbol value 0xfffffffffffffff8 lies beyond RV32's 32 bits"
     );
 }
 
