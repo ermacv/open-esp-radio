@@ -857,10 +857,16 @@ pub(super) mod bounds {
         assert_eq!(micros(power::POWER_CONTROL_POINT_BOUND), point);
         // Three channels, each its table frequency (1 + 10 + 9 999), its
         // byte write and its point; the two reference codes' two
-        // measurements of two conversions.
+        // measurements of two conversions; the first channel's frequency
+        // and byte again after them.
         assert_eq!(
             micros(power::TX_POWER_BOUND),
-            enter + exit + 3 * ((1 + 10 + 9_999) + 2 * 20 + point) + 2 * 4 * tone
+            enter
+                + exit
+                + 3 * ((1 + 10 + 9_999) + 2 * 20 + point)
+                + 2 * 4 * tone
+                + (1 + 10 + 9_999)
+                + 2 * 20
         );
         assert_eq!(
             micros(power_detector::PWDET_BOUND),
