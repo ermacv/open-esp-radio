@@ -139,6 +139,11 @@ fn registered_accesses(
         ))
     })
     .expect("each memory holds its block's window");
+    // A registration that ends done answers the channel its channel step
+    // tuned: the registration's.
+    let answer = answer.map(|channel| {
+        assert_eq!(channel, crate::channel::REGISTRATION_CHANNEL);
+    });
     (answer, log.accesses())
 }
 

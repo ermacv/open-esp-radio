@@ -160,7 +160,8 @@ pub(crate) fn reset_wake_i2c_master<
 }
 
 /// Execute current-vendor retained RF wake against the existing registered
-/// calibration state, through any route's shared-PHY borrow.
+/// calibration state on the tuned `channel`, the closed guard's, through
+/// any route's shared-PHY borrow.
 ///
 /// The parent transition enforces exact child order. Every child is finite;
 /// completion is published only after frequency control, BBPLL, force-TX/RX
@@ -173,12 +174,13 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
      ),
     registers: &mut impl PhyInitializationAccess,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
 ) -> Result<(), PhyTargetPortError> {
     use crate::lifecycle::{PhyRfWakeAction, PhyRfWakeCompletion, PhyRfWakeOperation};
     use oer_chips_esp32s31_hal::radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation};
 
     let init_parameters = state.rf_init_parameter_snapshot();
-    let crate::channel::ChannelRequest { frequency, width } = state.current_wifi_request();
+    let crate::channel::ChannelRequest { frequency, width } = channel;
     let frequency_index = crate::analog::frequency::phy_frequency_channel_index(frequency);
     let frequency_mhz = frequency.mhz();
     let tx_cap = crate::channel::retained_tx_cap_value(

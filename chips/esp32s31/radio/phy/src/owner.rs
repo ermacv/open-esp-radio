@@ -81,13 +81,19 @@ impl<S: Parts> Drop for Core<S> {
 /// }
 /// ```
 #[must_use = "letting the guard go takes the PHY down"]
-pub struct RfOpen<S: Parts>(pub(crate) Core<S>);
+pub struct RfOpen<S: Parts>(
+    pub(crate) Core<S>,
+    pub(crate) crate::channel::ChannelRequest,
+);
 
 /// The guard that RF is closed while the registration stays: made by a
 /// close's end, with the PHY module's clocks released. Letting it go takes
 /// the PHY down.
 #[must_use = "letting the guard go takes the PHY down"]
-pub struct RfClosed<S: Parts>(pub(crate) Core<S>);
+pub struct RfClosed<S: Parts>(
+    pub(crate) Core<S>,
+    pub(crate) crate::channel::ChannelRequest,
+);
 
 macro_rules! registered_guard {
     ($guard:ident) => {
@@ -97,10 +103,21 @@ macro_rules! registered_guard {
                 self.0.parts.state()
             }
 
+            /// The channel tuned last: the registration's channel step's,
+            /// then each channel selection's. The guard is its one holder.
+            pub const fn channel(&self) -> crate::channel::ChannelRequest {
+                self.1
+            }
+
+            /// The cap the tuned channel puts on every rate's target.
+            pub fn channel_power_cap(&self) -> crate::PhyChannelPowerCap {
+                self.state().channel_power_cap(self.1)
+            }
+
             /// The registered state's calibration results now: a diagnostic
             /// report, made once a call.
             pub fn calibration_snapshot(&self) -> crate::PhyCalibrationSnapshot {
-                self.state().calibration_snapshot()
+                self.state().calibration_snapshot(self.1)
             }
 
             /// Select the calibration tracking's thermal threshold for the
@@ -117,6 +134,46 @@ macro_rules! registered_guard {
 
 registered_guard!(RfOpen);
 registered_guard!(RfClosed);
+
+impl<S: Parts> RfOpen<S> {
+    /// A channel tuned by `tune` over the parts: the guard holds `request`
+    /// from its success on, and the channel it held before on a failure.
+    pub(crate) async fn tune<E>(
+        &mut self,
+        request: crate::channel::ChannelRequest,
+        tune: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<(), E>,
+    ) -> Result<(), E> {
+        tune(self.0.parts(), request).await?;
+        self.1 = request;
+        Ok(())
+    }
+
+    /// RF closed by `close` over the parts: the core and the channel move
+    /// to the closed guard; a failure drops the core, which takes the PHY
+    /// down.
+    pub(crate) fn close_with<E>(
+        mut self,
+        close: impl FnOnce(&mut S) -> Result<(), E>,
+    ) -> Result<RfClosed<S>, E> {
+        close(self.0.parts())?;
+        let RfOpen(core, channel) = self;
+        Ok(RfClosed(core, channel))
+    }
+}
+
+impl<S: Parts> RfClosed<S> {
+    /// RF woken by `wake` over the parts on the channel the guard holds:
+    /// the core and the channel move to the open guard; a failure drops
+    /// the core, which takes the PHY down.
+    pub(crate) async fn wake_with<E>(
+        mut self,
+        wake: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<(), E>,
+    ) -> Result<RfOpen<S>, E> {
+        wake(self.0.parts(), self.1).await?;
+        let RfClosed(core, channel) = self;
+        Ok(RfOpen(core, channel))
+    }
+}
 
 /// The parts of a test's core: a count of its stops and a state.
 #[cfg(test)]

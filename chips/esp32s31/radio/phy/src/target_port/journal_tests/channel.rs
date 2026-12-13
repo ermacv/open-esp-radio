@@ -33,12 +33,6 @@ const REQUEST: ChannelRequest = ChannelRequest {
     width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
 };
 
-/// Channel 3 at the bandwidth image 1: a state tuned before the program.
-const CHANNEL_3: ChannelRequest = ChannelRequest {
-    frequency: crate::analog::rfpll::table_frequency!(3),
-    width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove,
-};
-
 /// The three depths of forced TX/RX a caller holds: none (a selected or
 /// switched channel), one (the registration's and the tracking's restore),
 /// two (no caller today; the pairs touch no hardware).
@@ -341,7 +335,6 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
             ready,
             |log| {
                 let (answer, state) = over_on(on, log, async |timer, hardware, state| {
-                    state.apply_tuned(before);
                     channel::<RomShortDelay, _, _, _>(
                         timer,
                         hardware,
@@ -352,11 +345,10 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
                     )
                 });
                 assert_eq!(answer, Ok(()));
-                assert_eq!(state.channel_power_cap(), cap, "{request:?}");
+                assert_eq!(state.channel_power_cap(request), cap, "{request:?}");
             },
             |log| {
                 let (answer, _) = over_on(on, log, async |timer, hardware, state| {
-                    state.apply_tuned(before);
                     vendor_order(timer, hardware, state, depth, request, On).await
                 });
                 assert_eq!(answer, Ok(()));
@@ -396,7 +388,7 @@ fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
                     request,
                 );
                 assert_eq!(answer, Ok(()));
-                caps.push(state.channel_power_cap());
+                caps.push(state.channel_power_cap(request));
             }
             caps
         },
@@ -591,8 +583,10 @@ fn channel_14_runs_the_program_and_tunes() {
                 )
             });
             assert_eq!(answer, Ok(()));
-            assert_eq!(state.current_wifi_request(), fourteen);
-            assert_eq!(state.channel_power_cap(), crate::PhyChannelPowerCap::None);
+            assert_eq!(
+                state.channel_power_cap(fourteen),
+                crate::PhyChannelPowerCap::None
+            );
         },
         |log| {
             let (answer, _) = over(log, async |timer, hardware, state| {
@@ -612,14 +606,13 @@ fn channel_14_runs_the_program_and_tunes() {
     assert_eq!(difference, None);
 }
 
-/// The program writes what it tuned and the temperature it read into the
-/// state, and answers what it tuned; a fault after the temperature keeps
-/// the temperature written and the channel not.
+/// The program writes the temperature it read into the state; a fault
+/// after the temperature keeps it written. The channel is the open radio's
+/// guard's, not the state's.
 #[test]
-fn the_program_writes_the_tuned_channel_and_its_temperature() {
+fn the_program_writes_the_temperature_it_read() {
     let mut log = JournalLog::new(ready());
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        state.apply_tuned(CHANNEL_3);
         channel::<RomShortDelay, _, _, _>(
             timer,
             hardware,
@@ -630,7 +623,6 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
         )
     });
     assert_eq!(answer, Ok(()));
-    assert_eq!(state.current_wifi_request(), REQUEST);
     let read = state.temperature_observation().value;
 
     let mut log = JournalLog::new(models(
@@ -638,7 +630,6 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
         FrequencyReadiness::Never,
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        state.apply_tuned(CHANNEL_3);
         state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
             temperature: read.wrapping_add(7),
             sensor_index: 2,
@@ -656,7 +647,6 @@ fn the_program_writes_the_tuned_channel_and_its_temperature() {
     });
     assert!(answer.is_err());
     assert_eq!(state.temperature_observation().value, read);
-    assert_eq!(state.current_wifi_request(), CHANNEL_3);
 }
 
 /// The program at the outermost depth over `make`'s models, on a counter

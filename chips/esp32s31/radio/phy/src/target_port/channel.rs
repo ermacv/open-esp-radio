@@ -215,7 +215,6 @@ where
             )
         },
     )?;
-    state.apply_tuned(request);
     Ok(())
 }
 

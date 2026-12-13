@@ -361,13 +361,14 @@ impl Family {
         }
     }
 
-    /// Our procedure over `hardware` and the `state` our registration
-    /// left, its waits on `counter`.
+    /// Our procedure over `hardware`, the `state` our registration left
+    /// and the `tuned` channel it answered, its waits on `counter`.
     fn ours(
         self,
         counter: &Counting<'_, Devices>,
         hardware: &mut PhyHardware<'_, JournalPlacement<'_, Devices, Mark>>,
         state: &mut PhyState,
+        tuned: oer_chips_esp32s31_radio_phy::ChannelRequest,
     ) -> Option<Result<String, String>> {
         let mut grant = Grant::default();
         match self {
@@ -432,7 +433,7 @@ impl Family {
                     .rfpll_threshold_override();
                 Some(
                     rfpll::<RomShortDelay, _, _, _>(
-                        counter, hardware, &mut grant, state, threshold,
+                        counter, hardware, &mut grant, state, tuned, threshold,
                     )
                     .map(|corrected| {
                         format!("corrected {corrected}, grant edges {:?}", grant.edges)
@@ -459,7 +460,7 @@ impl Family {
                     .map_err(|fault| format!("{fault:?}")),
             ),
             Self::TrackTxPower => Some(
-                tx_power::<RomShortDelay, _, _, _>(counter, hardware, &mut grant, state)
+                tx_power::<RomShortDelay, _, _, _>(counter, hardware, &mut grant, state, tuned)
                     .map(|tracked| format!("tracked {tracked}, grant edges {:?}", grant.edges))
                     .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
             ),
@@ -477,6 +478,7 @@ impl Family {
                         &mut grant,
                         &mut NoopPhyTargetObserver,
                         state,
+                        tuned,
                         threshold,
                     )
                     .map(|progress| format!("{progress:?}, grant edges {:?}", grant.edges))
@@ -495,6 +497,7 @@ impl Family {
                         &mut grant,
                         &mut NoopPhyTargetObserver,
                         state,
+                        tuned,
                         policy,
                     )
                     .map(|outcome| format!("{outcome:?}, grant edges {:?}", grant.edges))
@@ -553,10 +556,10 @@ pub fn compare(
         let mut state = PhyState::new(PhyConfig::production());
         let ended = with_hardware(&ours_log, memories, |hardware| {
             match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
-                Some(Ok(())) => {
+                Some(Ok(tuned)) => {
                     begins = ours_log.entries().len();
                     ours_start = registration::state(&ours_log);
-                    family.ours(&counter, hardware, &mut state)
+                    family.ours(&counter, hardware, &mut state, tuned)
                 }
                 Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),
                 None => Some(Err(format!(

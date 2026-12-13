@@ -386,23 +386,18 @@ fn the_program_writes_its_results_into_the_state() {
         found_dac: 15,
     });
     state.commit_rx_gain_tables();
-    state.apply_tuned(crate::channel::ChannelRequest {
-        frequency: crate::analog::rfpll::table_frequency!(1),
-        width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
-    });
-    let before = state.calibration_snapshot();
+    let before = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     let mut log = JournalLog::new(models());
     assert_eq!(program_on(&mut log, &mut state), Ok(Ok(())));
-    let after = state.calibration_snapshot();
+    let after = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     // The run's values on these models.
     assert_eq!(
         (
             after.wifi.rx_iq_coefficient,
             after.wifi.rx_saturation,
             after.common.rxcal_reference_temperature,
-            after.wifi.calibration_channel,
         ),
-        (0, crate::rx::saturation::RxSaturation::Clear, -48, 11)
+        (0, crate::rx::saturation::RxSaturation::Clear, -48)
     );
     // Each differs from its mark.
     assert_ne!(after.wifi.rx_iq_coefficient, before.wifi.rx_iq_coefficient);
@@ -410,10 +405,6 @@ fn the_program_writes_its_results_into_the_state() {
     assert_ne!(
         after.common.rxcal_reference_temperature,
         before.common.rxcal_reference_temperature
-    );
-    assert_ne!(
-        after.wifi.calibration_channel,
-        before.wifi.calibration_channel
     );
 }
 

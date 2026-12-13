@@ -105,7 +105,10 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
             })
             .map(|()| oer_chips_esp32s31_hal::radio::phy::temperature::release(hardware));
         let woken = run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
-            &timer, hardware, &mut state,
+            &timer,
+            hardware,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
         ));
         Outcomes { closed, woken }
     })
@@ -120,7 +123,10 @@ fn wake<A: Answers>(log: &mut JournalLog<A, Mark>) {
     let mut state = PhyState::new(PhyConfig::production());
     let woken = with_hardware(log, memories, |hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
-            &timer, hardware, &mut state,
+            &timer,
+            hardware,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
         ))
     })
     .expect("each memory holds its block's window");
@@ -431,13 +437,13 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
     assert_eq!(difference, None);
 }
 
-/// The wake ends with the synthesizer at the state's channel: its control
-/// word's channel index is the channel's.
+/// The wake ends with the synthesizer at the channel it is handed: its
+/// control word's channel index is the channel's.
 #[test]
 fn the_wake_restores_the_state_s_channel() {
     let mut log = JournalLog::marked(ready_at_once());
     wake(&mut log);
-    let channel = PhyState::new(PhyConfig::production()).current_wifi_request();
+    let channel = crate::channel::REGISTRATION_CHANNEL;
     assert_eq!(
         log.answers().fe.frequency.channel_index(),
         Some(crate::analog::frequency::phy_frequency_channel_index(
@@ -452,7 +458,10 @@ fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
     let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
-            timer, hardware, &mut state,
+            timer,
+            hardware,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
         ))
     })
 }
@@ -535,7 +544,10 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
         let timer = AtEnd(Marking::new(log));
         with_hardware(log, memories, |hardware| {
             run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
-                &timer, hardware, &mut state,
+                &timer,
+                hardware,
+                &mut state,
+                crate::channel::REGISTRATION_CHANNEL,
             ))
         })
         .expect("each memory holds its block's window")

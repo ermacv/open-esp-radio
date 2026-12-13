@@ -9,7 +9,7 @@ use super::{
 };
 
 /// Run the registration over `state`, which its owner's place holds, on
-/// the registration's channel, the vendor's 11.
+/// the registration's channel, the vendor's 11, which it answers once tuned.
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register_state<R, D, O>(
     timer: &(
@@ -20,7 +20,7 @@ pub async fn register_state<R, D, O>(
     registers: &mut R,
     state: &mut PhyState,
     mut observer: O,
-) -> Result<(), PhyRegisterFailed>
+) -> Result<crate::channel::ChannelRequest, PhyRegisterFailed>
 where
     R: PhyInitializationAccess,
     D: PhyShortDelay,
@@ -37,7 +37,8 @@ where
     )
     .await
     {
-        Ok(Ok(())) => Ok(()),
+        // The registration's channel step tuned this channel.
+        Ok(Ok(())) => Ok(crate::channel::REGISTRATION_CHANNEL),
         Ok(Err(failure)) => Err(PhyRegisterFailed::Radio(failure)),
         Err(error) => Err(PhyRegisterFailed::Port(error)),
     }

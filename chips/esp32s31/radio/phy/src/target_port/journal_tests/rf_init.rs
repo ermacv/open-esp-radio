@@ -297,7 +297,10 @@ fn the_procedure_is_the_vendor_s_order_and_writes_its_results_at_its_end() {
                     "{sar2:?}"
                 );
                 assert_eq!(
-                    state.calibration_snapshot().common.xtal_duty,
+                    state
+                        .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+                        .common
+                        .xtal_duty,
                     expected.xtal_duty(),
                     "{sar2:?}"
                 );
@@ -358,7 +361,10 @@ fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
             let unmeasured = ColdResults::UNMEASURED;
             assert_eq!(state.rf_init_parameter_snapshot(), unmeasured.parameter());
             assert_eq!(
-                state.calibration_snapshot().common.xtal_duty,
+                state
+                    .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+                    .common
+                    .xtal_duty,
                 unmeasured.xtal_duty()
             );
         },
