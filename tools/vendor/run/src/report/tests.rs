@@ -4,7 +4,7 @@ use super::*;
 use crate::pbus_clear::CASES;
 use oer_chips_esp32s31_radio_phy::record::PhyRecord;
 use oer_portable_mmio::HostTooSmall;
-use oer_tools_analysis_journal_run::planes::{Mark, view};
+use oer_tools_analysis_journal_run::planes::{LeftOut, Mark, Omission, view};
 use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 
@@ -139,7 +139,7 @@ fn registration_of(
         vendor_state: Default::default(),
         procedures: None,
         vendor_calls: crate::blocks::calls(vendor),
-        ours_omitted: crate::blocks::omitted(ours),
+        marks: crate::blocks::marks(ours, vendor, &OVERRIDES),
         spans: None,
     }
 }
@@ -534,6 +534,36 @@ fn read(value: u32) -> Entry<Mark> {
     })
 }
 
+/// The weak function these cases' vendor's runs call, and its
+/// replacement's bound.
+static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
+    function: "weak_fn",
+    replaced_by: "the product's weak_fn",
+    ours_at_most: 3,
+}];
+
+/// Our mark of the vendor's `function`'s operation left out, the owner's
+/// word given.
+const fn given(function: &'static str) -> Entry<Mark> {
+    Entry::Mark(Mark::Omitted(Omission {
+        function,
+        accesses: LeftOut::ReadsAndWrites,
+        word: OwnersWord::Given,
+    }))
+}
+
+/// The same, the owner's word awaited.
+const fn awaited(function: &'static str) -> Entry<Mark> {
+    Entry::Mark(Mark::Omitted(Omission {
+        function,
+        accesses: LeftOut::ReadsAndWrites,
+        word: OwnersWord::Awaited,
+    }))
+}
+
+/// The vendor's run's mark of a call of the weak function.
+const OVERRIDDEN: Entry<Mark> = Entry::Mark(Mark::Overridden("weak_fn"));
+
 /// A registration of `ours` against `vendor`, both run to their end.
 fn registered_both(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> (String, Verdict) {
     registered(&registration_of(
@@ -559,7 +589,7 @@ fn a_comparison_in_which_neither_side_makes_an_access_compares_nothing() {
 
 #[test]
 fn a_declared_omission_admits_the_vendor_s_accesses_at_its_mark_and_is_the_same() {
-    let ours = [write(1), Entry::Mark(Mark::Omitted("vendor_fn")), write(2)];
+    let ours = [write(1), given("vendor_fn"), write(2)];
     let vendor = [write(1), read(7), write(2)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Same, "{out}");
@@ -573,13 +603,7 @@ fn a_declared_omission_admits_the_vendor_s_accesses_at_its_mark_and_is_the_same(
 fn an_omission_that_looks_like_our_next_access_is_admitted() {
     // The vendor reads the word to keep it, then reads it again to change
     // it; ours reads it once.
-    let ours = [
-        write(1),
-        Entry::Mark(Mark::Omitted("vendor_fn")),
-        read(7),
-        write(2),
-        write(3),
-    ];
+    let ours = [write(1), given("vendor_fn"), read(7), write(2), write(3)];
     let vendor = [write(1), read(7), read(7), write(2), write(3)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Same, "{out}");
@@ -587,7 +611,7 @@ fn an_omission_that_looks_like_our_next_access_is_admitted() {
 
 #[test]
 fn a_mark_that_names_another_function_admits_nothing() {
-    let ours = [write(1), Entry::Mark(Mark::Omitted("other_fn")), write(2)];
+    let ours = [write(1), given("other_fn"), write(2)];
     let vendor = [write(1), read(7), write(2)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Differs, "{out}");
@@ -596,7 +620,7 @@ fn a_mark_that_names_another_function_admits_nothing() {
 
 #[test]
 fn a_mark_where_the_vendor_leaves_nothing_out_parts() {
-    let ours = [write(1), Entry::Mark(Mark::Omitted("vendor_fn")), write(2)];
+    let ours = [write(1), given("vendor_fn"), write(2)];
     let vendor = [write(1), write(2)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Differs, "{out}");
@@ -605,7 +629,7 @@ fn a_mark_where_the_vendor_leaves_nothing_out_parts() {
 
 #[test]
 fn a_mark_admits_no_more_than_its_bound_and_once() {
-    let ours = [write(1), Entry::Mark(Mark::Omitted("vendor_fn")), write(2)];
+    let ours = [write(1), given("vendor_fn"), write(2)];
     let mut vendor = vec![write(1)];
     vendor.extend((0..9).map(read));
     vendor.push(write(2));
@@ -615,7 +639,7 @@ fn a_mark_admits_no_more_than_its_bound_and_once() {
     // admitted.
     let ours = [
         write(1),
-        Entry::Mark(Mark::Omitted("vendor_fn")),
+        given("vendor_fn"),
         write(2),
         write(3),
         write(4),
@@ -634,4 +658,116 @@ fn a_mark_admits_no_more_than_its_bound_and_once() {
     ];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Differs, "{out}");
+}
+
+#[test]
+fn an_omission_awaiting_the_owner_s_word_is_admitted_and_not_the_same() {
+    let ours = [write(1), awaited("vendor_fn"), write(2)];
+    let vendor = [write(1), read(7), write(2)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(out.contains("left out at 1 marks (1 accesses"), "{out}");
+    assert!(out.contains("awaiting the owner's word"), "{out}");
+    assert!(!out.contains("part in"), "the planes are the same: {out}");
+}
+
+#[test]
+fn a_mark_admits_only_within_its_reach_of_our_accesses() {
+    // Four of our accesses after the mark the vendor's read is admitted;
+    // five after, it is not.
+    let mut ours = vec![write(1), given("vendor_fn")];
+    ours.extend((2..6).map(write));
+    ours.push(write(9));
+    let mut vendor: Vec<Entry<Mark>> = (1..6).map(write).collect();
+    vendor.extend([read(7), write(9)]);
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    ours.insert(6, write(6));
+    vendor.insert(5, write(6));
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+}
+
+#[test]
+fn two_marks_with_fewer_shared_accesses_between_than_after_explain_their_block() {
+    // The vendor clears the word before its delay and reads it before its
+    // set; ours does neither, and two shared accesses lie between.
+    let ours = [
+        write(1),
+        awaited("vendor_fn"),
+        write(2),
+        write(3),
+        given("vendor_fn"),
+        write(4),
+        write(5),
+    ];
+    let vendor = [
+        write(1),
+        read(7),
+        write(0),
+        write(2),
+        write(3),
+        read(7),
+        write(4),
+        write(5),
+    ];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "the word awaited: {out}");
+    assert!(!out.contains("part in"), "{out}");
+    assert!(!out.contains("declared and not left out"), "{out}");
+}
+
+#[test]
+fn a_block_of_writes_is_explained_where_other_reads_part_its_accesses() {
+    // The vendor clears the word, and reads another that ours does not:
+    // the reads part, the write is declared.
+    let ours = [write(1), given("vendor_fn"), write(2), write(3)];
+    let vendor = [write(1), write(0), write(2), read(5), write(3)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(out.contains("accesses part in 1 block "), "{out}");
+    assert!(out.contains("writes   the same"), "{out}");
+    assert!(out.contains("left out at 1 marks"), "{out}");
+}
+
+#[test]
+fn a_call_of_an_overridden_function_admits_ours_up_to_its_bound() {
+    let vendor = [write(1), OVERRIDDEN, write(2)];
+    let ours = [write(1), read(7), write(8), write(2)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(
+        out.contains("overridden: the vendor's model runs libphy's weak weak_fn, ours the product's weak_fn: at 1 calls ours made 2 accesses"),
+        "{out}"
+    );
+    // Four of ours where three are declared.
+    let ours = [write(1), read(7), write(8), read(7), write(8), write(2)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    // A call where ours makes nothing more parts nothing.
+    let (out, verdict) = registered_both(&[write(1), write(2)], &vendor);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(out.contains("admits no access of ours"), "{out}");
+}
+
+#[test]
+fn ours_without_the_vendor_s_call_of_the_overridden_function_parts() {
+    let ours = [write(1), read(7), write(2)];
+    let (out, verdict) = registered_both(&ours, &[write(1), write(2)]);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+}
+
+#[test]
+fn a_mark_of_reads_admits_no_write() {
+    let reads = Entry::Mark(Mark::Omitted(Omission {
+        function: "vendor_fn",
+        accesses: LeftOut::Reads,
+        word: OwnersWord::Given,
+    }));
+    let ours = [write(1), reads, write(2)];
+    let (out, verdict) = registered_both(&ours, &[write(1), read(7), write(2)]);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    let (out, verdict) = registered_both(&ours, &[write(1), write(0), write(2)]);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(out.contains("declared and not left out"), "{out}");
 }

@@ -13,6 +13,7 @@ const HELD: Calls<'static> = Calls {
     answered: &[],
     marked: &[],
     span: None,
+    overridden: &[],
 };
 /// No call taken.
 const NOTHING: Calls<'static> = Calls {
@@ -20,6 +21,7 @@ const NOTHING: Calls<'static> = Calls {
     answered: &[],
     marked: &[],
     span: None,
+    overridden: &[],
 };
 /// An answered function's address in these tests, and its answer.
 const ANSWERED: (u32, u32) = (0x4000_2000, 40);
@@ -224,6 +226,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
             answered: &[ANSWERED],
             marked: &[],
             span: None,
+            overridden: &[],
         },
         &mut quiet,
     );
@@ -550,6 +553,7 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
             answered: &[],
             marked: &[PARENT],
             span: None,
+            overridden: &[],
         },
         &mut quiet,
     );
@@ -594,6 +598,7 @@ fn the_calls_of_each_marked_function_are_marked_when_one_calls_another() {
             answered: &[],
             marked: &[OUTER, INNER],
             span: None,
+            overridden: &[],
         },
         &mut quiet,
     );
@@ -636,6 +641,7 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
             answered: &[],
             marked: &[],
             span: Some(SPAN),
+            overridden: &[],
         },
         &mut at_edge,
     );
@@ -669,6 +675,40 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
             (Mark::SpanEnded, 2),
             (Mark::SpanBegan, 3),
             (Mark::SpanEnded, 4),
+        ]
+    );
+}
+
+#[test]
+fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
+    const WEAK: u32 = 0x4000_8000;
+    const OTHER: u32 = 0x4000_9000;
+    let log = log();
+    let mut quiet = |_: Mark, _: &AsWritten| {};
+    let mut bus = JournalBus::new(
+        &log,
+        Calls {
+            hold: None,
+            answered: &[],
+            marked: &[],
+            span: None,
+            overridden: &[(WEAK, "weak")],
+        },
+        &mut quiet,
+    );
+    let mut registers = Registers::new();
+    registers.set(Reg::RA, CODE + 0x40);
+    // A call of the weak function is marked and left to its code; a jump
+    // inside it and a call of another function are not marked.
+    assert_eq!(bus.call(WEAK, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(WEAK + 0x8, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(OTHER, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(WEAK, &mut registers), Called::NotTaken);
+    assert_eq!(
+        log.entries(),
+        [
+            Entry::Mark(Mark::Overridden("weak")),
+            Entry::Mark(Mark::Overridden("weak")),
         ]
     );
 }

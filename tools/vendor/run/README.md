@@ -139,28 +139,47 @@ same as well. Nothing names a register or a range exempt: what a span
 leaves out is what its procedure does. A case that names no span is
 compared as before.
 
-## Operations left out by decision
+## Declarations
 
-An operation the vendor makes and ours leaves out by decision (a departure
-under `CLAUDE.md`'s `REDUNDANT:` rule) is declared in the PHY: a variant of
-`executor::wait::Omitted` names the vendor's function that makes it, the
-stand record that shows the hardware without it, and the owner's word.
-Where the vendor makes it, ours calls `WaitTally::omitted`, which does
-nothing on hardware; our counter marks `Mark::Omitted` with the function's
-name. No address is in this tool.
+Two kinds of difference are declared where they arise, and what they
+explain is not compared.
 
-Before the planes are compared, each block of the plane of every access is
-read from its start, taken back over the accesses both sides share before
-it (the operation left out may look like ours that follows it). The two
-sides are the same access for access, but where a mark of ours stands just
-before our next access. There the vendor's next accesses, each made in the
-function the mark names, at most eight, after which the two sides are the
-same again for four accesses or to the block's end, are admitted. Each mark
-admits once. A block every access of which is so explained is declared:
-its admitted accesses leave the vendor's view, and every plane is compared
-without them. A block not so explained stays a block and parts. The report
-names each function, its marks and the accesses admitted. A mark that
-admits nothing parts: the declaration no longer holds.
+**An operation left out by decision.** An operation the vendor makes and
+ours leaves out (a departure under `CLAUDE.md`'s `REDUNDANT:` rule) is
+declared in the PHY: a variant of `executor::wait::Omitted` names the
+vendor's function that makes it, the accesses it is made of (reads, or
+reads and writes), the stand record that shows the hardware without it,
+and the owner's word, given or awaited. Where the vendor makes it, ours
+calls `WaitTally::omitted`, which does nothing on hardware; our counter
+marks `Mark::Omitted`. No address is in this tool.
+
+**A fault of the vendor's model.** A weak function of the vendor's library
+that the product's link replaces by its own, and the vendor's model runs
+as it is, is declared here (`registration::OVERRIDES`): its name, the
+replacement with its source, and the accesses of ours one call admits at
+most. The vendor's run marks each call of it, `Mark::Overridden`; ours
+runs the replacement. This is no departure of ours.
+
+Before the planes are compared, each block of the plane of every access
+is walked, taken back over the accesses both sides share before it (the
+operation left out may look like ours that follows it). The two sides are
+the same access for access, but where a mark admits the other side's
+accesses: a mark of ours at most eight of the vendor's next, each made in
+the function it names and of the kind it names; a mark of the vendor's at
+most its declaration's count of ours. A mark admits within four of its own
+side's accesses after it, once. Every way of so explaining a block is
+tried; a block explained whole is declared, its admitted accesses (with the
+time between them) leave their side's view, and every plane is compared
+without them. A block of writes whose accesses' block other accesses part
+is walked on its own, by the marks left, and its admitted writes leave the
+view. A block not so explained stays a block and parts.
+
+The report names each declaration, its marks and the accesses admitted. A
+mark of ours that admits nothing parts: the declaration no longer holds,
+or another difference stands in its block. An operation left out whose
+owner's word is awaited is admitted, and keeps the comparison from the
+same. A call of an overridden function at which ours makes nothing more
+(the replacement found its work done) is named and parts nothing.
 
 ## The report and its exit code
 

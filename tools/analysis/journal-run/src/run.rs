@@ -97,6 +97,10 @@ pub struct Calls<'c> {
     /// "same result": a call to it is marked [`Mark::SpanBegan`], its return
     /// [`Mark::SpanEnded`].
     pub span: Option<u32>,
+    /// The first address of each weak function the product's link
+    /// replaces by its own, with its name: a call to it is marked
+    /// [`Mark::Overridden`], and its own code runs.
+    pub overridden: &'c [(u32, &'static str)],
 }
 
 /// The run's bus onto a journal.
@@ -265,6 +269,11 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
                 }
                 _ => {}
             }
+        }
+        if let Some(&(_, name)) = self.calls.overridden.iter().find(|&&(at, _)| at == target) {
+            self.flush();
+            self.waited = None;
+            self.mark(Mark::Overridden(name));
         }
         if let Some(&(_, answer)) = self.calls.answered.iter().find(|&&(at, _)| at == target) {
             registers.set(Reg::A0, answer);

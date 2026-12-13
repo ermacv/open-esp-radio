@@ -129,8 +129,9 @@ pub enum Span {
 /// An operation of the vendor's that ours leaves out by decision: a
 /// departure under the `REDUNDANT:` rule, each variant with the vendor's
 /// function that makes it, the stand record that shows the hardware
-/// without it, and the owner's word that ours leaves it out. Our code says
-/// where with [`WaitTally::omitted`], at the place the vendor makes it.
+/// without it, and the owner's word that ours leaves it out, or that the
+/// word is awaited ([`OwnersWord`]). Our code says where with
+/// [`WaitTally::omitted`], at the place the vendor makes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Omitted {
     /// The read of the RX DCO's control word (`fe+0x434`) that the
@@ -150,6 +151,41 @@ pub enum Omitted {
     ///
     /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
     RxDcoControlSavedByDcoStep,
+    /// The read of `PMU.IMM_HP_CK_POWER_0` and the write of the word with
+    /// its baseband I2C power tie (bit 28) zero that the vendor's
+    /// `phy_open_i2c_xpd_new` makes before its delay; ours writes nothing
+    /// there, the tie being a write trigger
+    /// (`oer_chips_esp32s31_hal::radio::phy::analog_i2c`, its `REDUNDANT:`
+    /// mark).
+    ///
+    /// SOURCE: the stand record HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212
+    /// (the word read zero after a write of bit 28 and after the vendor's
+    /// clearing write); the owner's word is awaited; the comparison that
+    /// shows it: `cargo vendor-run registration`.
+    BbI2cTieReleasedBeforeOpen,
+    /// The read of the same word that the vendor's `phy_open_i2c_xpd_new`
+    /// makes before it writes the tie set; ours writes the trigger without
+    /// reading the word.
+    ///
+    /// SOURCE: as [`Self::BbI2cTieReleasedBeforeOpen`].
+    BbI2cTieReadBeforeSet,
+}
+
+/// The accesses an [`Omitted`] operation is made of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeftOut {
+    Reads,
+    ReadsAndWrites,
+}
+
+/// Whether the owner has given the word that ours leaves an [`Omitted`]
+/// operation out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnersWord {
+    /// Given: the variant cites where.
+    Given,
+    /// Awaited: ours departs, and the departure waits for the word.
+    Awaited,
 }
 
 impl Omitted {
@@ -158,6 +194,29 @@ impl Omitted {
         match self {
             Self::RxDcoControlSavedByRxGainTable => "phy_set_rx_gain_table",
             Self::RxDcoControlSavedByDcoStep => "phy_pbus_rx_dco_cal_1step_new",
+            Self::BbI2cTieReleasedBeforeOpen | Self::BbI2cTieReadBeforeSet => {
+                "phy_open_i2c_xpd_new"
+            }
+        }
+    }
+
+    /// The accesses the operation is made of.
+    pub const fn left_out(self) -> LeftOut {
+        match self {
+            Self::RxDcoControlSavedByRxGainTable
+            | Self::RxDcoControlSavedByDcoStep
+            | Self::BbI2cTieReadBeforeSet => LeftOut::Reads,
+            Self::BbI2cTieReleasedBeforeOpen => LeftOut::ReadsAndWrites,
+        }
+    }
+
+    /// Whether the owner's word for the departure is given.
+    pub const fn owners_word(self) -> OwnersWord {
+        match self {
+            Self::RxDcoControlSavedByRxGainTable | Self::RxDcoControlSavedByDcoStep => {
+                OwnersWord::Given
+            }
+            Self::BbI2cTieReleasedBeforeOpen | Self::BbI2cTieReadBeforeSet => OwnersWord::Awaited,
         }
     }
 }
