@@ -222,13 +222,12 @@ golden!(
     |b| {
         ops::set_wifi_baseband_agc_update_mode(
             &mut b,
-            oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque::Initialization,
+            super::WifiBasebandAgcUpdate::Initialization,
         );
     },
-    [
-        (0, &[(0x0018, 0x00000800)]),
-        (u32::MAX, &[(0x0018, 0xffffcfff)])
-    ]
+    // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION: `phy_bb_reg_init` ORs
+    // bit 11 alone; bits 12 and 13 are kept.
+    [(0, &[(0x0018, 0x00000800)]), (u32::MAX, &[])]
 );
 
 golden!(
@@ -236,7 +235,10 @@ golden!(
     ModemSysconRadio,
     modem_syscon,
     |b| {
-        ops::set_wifi_baseband_agc_update_mode(&mut b, oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque::RegisterUpdatesEnabled);
+        ops::set_wifi_baseband_agc_update_mode(
+            &mut b,
+            super::WifiBasebandAgcUpdate::RegisterUpdatesEnabled,
+        );
     },
     [(0, &[(0x0018, 0x00003800)]), (u32::MAX, &[])]
 );
@@ -1395,7 +1397,7 @@ owner_golden!(
     },
     [
         (0, &[("modem_syscon_radio", 0x0018, 0x00000800)]),
-        (u32::MAX, &[("modem_syscon_radio", 0x0018, 0xffffcfff)])
+        (u32::MAX, &[])
     ]
 );
 

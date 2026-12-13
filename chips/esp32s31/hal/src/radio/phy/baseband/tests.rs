@@ -4,7 +4,6 @@
 
 use oer_chips_esp32s31_pac::{
     fe::adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque},
-    modem_syscon::wifi_bb_cfg::Bits11_13Opaque,
     wifi_bb::baseband_watchdog_enable::WatchdogResetEnable,
 };
 use oer_portable_bounded::bits::U32;
@@ -221,7 +220,7 @@ fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its
             });
             ops::initialize_baseband_middle(&mut blocks.phy_baseband_config_oracle);
             blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
-                w.set_bits_11_13_opaque(Bits11_13Opaque::Initialization);
+                w.set_bit_11_opaque();
             });
             ops::initialize_baseband_tail(&mut blocks.phy_baseband_config_oracle);
         },

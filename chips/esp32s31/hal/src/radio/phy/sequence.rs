@@ -16,7 +16,7 @@ pub(crate) fn update_agc<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     agc::update_baseband_registers(&mut parts.phy_agc_oracle);
     modem::set_wifi_baseband_agc_update_mode(
         &mut parts.modem_syscon_radio,
-        oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque::RegisterUpdatesEnabled,
+        crate::radio::modem::WifiBasebandAgcUpdate::RegisterUpdatesEnabled,
     );
 }
 pub(crate) fn begin_rxiq_root_correction<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
@@ -41,7 +41,7 @@ pub(crate) fn initialize_baseband<P: RadioPlacement>(parts: &mut RadioPhyParts<P
     bb::initialize_baseband_middle(&mut parts.phy_baseband_config_oracle);
     modem::set_wifi_baseband_agc_update_mode(
         &mut parts.modem_syscon_radio,
-        oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque::Initialization,
+        crate::radio::modem::WifiBasebandAgcUpdate::Initialization,
     );
     bb::initialize_baseband_tail(&mut parts.phy_baseband_config_oracle);
 }
