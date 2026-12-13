@@ -614,18 +614,17 @@ impl Gates {
                                 &image, &stacks, profile,
                             )?;
                             // A report beside the placement; it decides nothing.
-                            match crate::hot_reach::render(&image, &stacks, &placement) {
-                                Ok(report) => {
-                                    crate::write_over(
+                            match crate::hot_reach::part(&image, &stacks, &placement) {
+                                Ok(reach) => {
+                                    outcome.add(
                                         input.fs,
-                                        input.output.join(crate::hot_reach::REPORT),
-                                        report,
+                                        input.output,
+                                        Part::HotReach { reach },
                                     )?;
-                                    outcome.reports.push(crate::hot_reach::REPORT.to_owned());
                                 }
                                 Err(error) => outcome
                                     .warnings
-                                    .push(format!("{}: {error}", crate::hot_reach::REPORT)),
+                                    .push(format!("runtime-hot-reach.txt: {error}")),
                             }
                             let linked =
                                 crate::linker::strict::Placement::read(input.fs, input.output)?;

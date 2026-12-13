@@ -37,6 +37,7 @@ macro_rules! push_line {
 
 pub mod copies;
 pub mod harts;
+pub mod hot;
 pub mod masks;
 pub mod memory;
 pub mod panics;
@@ -189,6 +190,9 @@ pub enum Part {
     },
     /// The runtime's memory copy call sites.
     Copies { copies: copies::Copies },
+    /// The runtime's hot code calling cold, and SRAM code nothing hot
+    /// reaches.
+    HotReach { reach: hot::HotReach },
 }
 
 /// The stacks a stack report covers.
@@ -260,6 +264,7 @@ impl Part {
                 CheckedElf::Bootstrap => "bootstrap-panics.txt",
             },
             Self::Copies { .. } => "runtime-copies.txt",
+            Self::HotReach { .. } => "runtime-hot-reach.txt",
         }
     }
 
@@ -277,6 +282,7 @@ impl Part {
             Self::IndirectSites { sites, .. } => sites.render(),
             Self::Panics { panics, .. } => panics.render(),
             Self::Copies { copies } => copies.render(),
+            Self::HotReach { reach } => reach.render(),
         }
     }
 }
