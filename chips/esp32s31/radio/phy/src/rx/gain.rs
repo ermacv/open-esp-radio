@@ -350,7 +350,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 )?;
             }
             let request = PhyRxDcCalibrationRequest {
-                shared_radio: bank == PhyRxGainDcBank::Shared,
+                bank,
                 stage: PhyRxDcCalibrationStage::Baseband,
                 control: SEARCH_CONTROL,
                 initial: if index == 0 {
@@ -396,7 +396,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 SITE,
             )?;
             let request = PhyRxDcCalibrationRequest {
-                shared_radio: false,
+                bank: PhyRxGainDcBank::Wifi,
                 stage: PhyRxDcCalibrationStage::Radio,
                 control: SEARCH_CONTROL,
                 initial: current,
@@ -468,7 +468,11 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                         D::settle(counter, SEARCH_SETTLE);
                         let minimum = PhyRxDcMinimumRequest {
                             control: request.control,
-                            mode: u8::from(baseband),
+                            mode: if baseband {
+                                crate::calibration::estimator::PhyDcIqEstimateMode::Baseband
+                            } else {
+                                crate::calibration::estimator::PhyDcIqEstimateMode::Radio
+                            },
                             rx_saturation: request.rx_saturation,
                             previous: if baseband && !high {
                                 policy.low

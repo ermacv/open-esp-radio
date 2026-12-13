@@ -21,8 +21,8 @@ pub enum PhyRxDcCalibrationStage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcCalibrationRequest {
-    /// Selects the Wi-Fi (`false`) or shared-radio (`true`) calibration bank.
-    pub shared_radio: bool,
+    /// The calibration bank the search fills.
+    pub bank: PhyRxGainDcBank,
     pub stage: PhyRxDcCalibrationStage,
     pub control: u16,
     pub initial: [u16; 2],
@@ -132,7 +132,7 @@ impl PhyRxDcCalibrationPolicyState {
                 estimate.i.wrapping_sub(self.low.i),
                 estimate.q.wrapping_sub(self.low.q),
                 estimate.power.max(self.low.power),
-                if request.shared_radio {
+                if request.bank == PhyRxGainDcBank::Shared {
                     SHARED_BASEBAND_SHIFT
                 } else {
                     WIFI_BASEBAND_SHIFT
@@ -147,7 +147,7 @@ impl PhyRxDcCalibrationPolicyState {
                 correction_i = 0;
                 correction_q = 0;
             }
-            if !request.shared_radio && request.gain_index > 1 {
+            if request.bank == PhyRxGainDcBank::Wifi && request.gain_index > 1 {
                 correction_i = saturate_signed_5(correction_i);
                 correction_q = saturate_signed_5(correction_q);
             }
@@ -207,7 +207,9 @@ pub(super) const fn calibration_threshold(
 ) -> i32 {
     match request.stage {
         PhyRxDcCalibrationStage::Radio => (population as i32).wrapping_mul(2).wrapping_add(1),
-        PhyRxDcCalibrationStage::Baseband if request.shared_radio => SHARED_BASEBAND_THRESHOLD,
+        PhyRxDcCalibrationStage::Baseband if matches!(request.bank, PhyRxGainDcBank::Shared) => {
+            SHARED_BASEBAND_THRESHOLD
+        }
         PhyRxDcCalibrationStage::Baseband => WIFI_BASEBAND_THRESHOLD,
     }
 }

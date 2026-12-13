@@ -211,28 +211,36 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
         }
     }
     let arm = crate::tx::calibration::TONE_ARM;
-    let mut power = [0_i16; 2];
-    for (first, power) in [true, false].into_iter().zip(power.iter_mut()) {
-        crate::hardware::configure_phy_txiq_mis_power(
-            registers,
-            first,
-            request.polarity,
-            request.attenuation,
-            request.selector,
-        );
-        D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
-        *power = tx_iq_linear_power::<D, K>(
-            counter,
-            registers,
-            request.reference_codes,
-            arm,
-            record,
-            site,
-        )?;
-    }
+    // The head of `phy_txiq_get_mis_pwr`: both writes of the first
+    // polarity, then its sample.
+    registers.configure_txiq_mismatch_power_first(
+        request.polarity,
+        request.attenuation,
+        request.selector,
+    );
+    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    let first = tx_iq_linear_power::<D, K>(
+        counter,
+        registers,
+        request.reference_codes,
+        arm,
+        record,
+        site,
+    )?;
+    // Then bits 27:24 alone for the second, and its sample.
+    registers.configure_txiq_mismatch_power_second(request.polarity);
+    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    let second = tx_iq_linear_power::<D, K>(
+        counter,
+        registers,
+        request.reference_codes,
+        arm,
+        record,
+        site,
+    )?;
     Ok(PhyTxIqMisPowerOutcome {
         identity: request.identity,
-        power,
+        power: [first, second],
     })
 }
 
@@ -409,12 +417,14 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
     type Fault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), PhyFault> {
-        crate::hardware::configure_phy_txiq_correction(self.registers, true);
+        // ROM `phy_rfcal_txiq`'s prefix.
+        self.registers.begin_tx_iq_correction();
         Ok(())
     }
 
     fn take_down(&mut self) -> Option<PhyFault> {
-        crate::hardware::configure_phy_txiq_correction(self.registers, false);
+        // ROM `phy_rfcal_txiq`'s suffix.
+        self.registers.end_tx_iq_correction();
         None
     }
 }

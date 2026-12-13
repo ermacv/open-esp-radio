@@ -37,7 +37,7 @@ pub struct PhyRxDcoOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcMinimumRequest {
     pub control: u16,
-    pub mode: u8,
+    pub mode: crate::calibration::estimator::PhyDcIqEstimateMode,
     /// Rust-owned replacement for `phy_param[0x1ae] == 1`.
     pub rx_saturation: crate::rx::saturation::RxSaturation,
     /// Estimate the caller's output slot holds before the search. ROM
@@ -337,9 +337,8 @@ fn rx_dco_rounds<
             registers,
             PhyDcIqEstimateRequest {
                 iteration,
-                chain: 1,
                 control: RX_DCO_CONTROL,
-                mode: 0,
+                mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
             },
             record,
             site,
@@ -415,7 +414,6 @@ pub(crate) fn rx_dc_minimum<
             registers,
             PhyDcIqEstimateRequest {
                 iteration: policy.attempts,
-                chain: 1,
                 control: request.control,
                 mode: request.mode,
             },

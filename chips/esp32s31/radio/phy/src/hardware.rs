@@ -252,38 +252,6 @@ pub(crate) fn configure_phy_calibration_tone_wide(
     }
 }
 
-/// Enter or leave the TX-IQ coefficient calibration register mode.
-///
-/// Reference: complete ROM `phy_rfcal_txiq` prefix and suffix. Each branch is
-/// one finite read/modify/write and owns no software state.
-pub(crate) fn configure_phy_txiq_correction(registers: &mut impl SharedPhyAccess, begin: bool) {
-    if begin {
-        registers.begin_tx_iq_correction();
-    } else {
-        registers.end_tx_iq_correction();
-    }
-}
-
-/// Configure one of the two mismatch-power polarities.
-///
-/// The first branch reproduces both writes at the head of
-/// `phy_txiq_get_mis_pwr`; the second branch changes only bits 27:24 after
-/// the first linear-power sample. The two-microsecond intervals remain
-/// separate async actions in `phy_txiq`.
-pub(crate) fn configure_phy_txiq_mis_power(
-    registers: &mut impl SharedPhyAccess,
-    first: bool,
-    polarity: oer_chips_esp32s31_hal::types::TxIqMismatchPolarity,
-    attenuation: u8,
-    selector: u16,
-) {
-    if first {
-        registers.configure_txiq_mismatch_power_first(polarity, attenuation, selector);
-    } else {
-        registers.configure_txiq_mismatch_power_second(polarity);
-    }
-}
-
 /// Publish one bounded TX-IQ gain or phase coefficient.
 pub(crate) fn configure_phy_txiq_coefficient(
     registers: &mut impl SharedPhyAccess,
