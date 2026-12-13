@@ -847,12 +847,24 @@ pub fn stop_calibration_tone_paths<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     });
 }
 
-/// Enter the TX-IQ coefficient calibration register mode.
+/// Enter the TX-IQ coefficient calibration register mode: the low bit set,
+/// then the high bit cleared, each by its own fresh RMW.
 pub fn begin_tx_iq_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
-    // SOURCE: ROM_REV0_PHY_RFCAL_TXIQ, S31_ESP_PACS_SVD.
+    // SOURCE: libphy `phy_rfcal_txiq`'s prefix (Blobray `register-accesses
+    // --function phy_rfcal_txiq`: a store of bit 13 one, then one of bit 14
+    // zero, each after its own load), S31_ESP_PACS_SVD.
+    // REDUNDANT: the store of the low bit, which already holds one: the
+    // front end's initialization set it (`phy_fe_reg_init`) and nothing
+    // between clears it (oer-notes/research/671-five-blocks-read-2026-12-13.md,
+    // E; the vendor run reads 0x0000e000 before and after it). Not known:
+    // whether the word's write acts beyond its value; no observable of it
+    // was read, so the store stays.
     bb.fe.modify_iq_correction_aux(|w| {
-        w.set_tx_iq_correction_mode_low()
-            .clear_tx_iq_correction_mode_high();
+        w.set_tx_iq_correction_mode_low();
+    });
+    // SOURCE: libphy `phy_rfcal_txiq`'s prefix, as above.
+    bb.fe.modify_iq_correction_aux(|w| {
+        w.clear_tx_iq_correction_mode_high();
     });
 }
 
@@ -864,12 +876,24 @@ pub fn end_tx_iq_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     });
 }
 
-/// Select the RX-IQ calibration mode with one fresh RMW.
+/// Select the RX-IQ calibration mode: the low bit set, then the high bit
+/// cleared, each by its own fresh RMW.
 pub fn configure_rx_iq_calibration_mode<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
-    // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, S31_ESP_PACS_SVD.
+    // SOURCE: libphy `phy_rfcal_rxiq`'s prefix (Blobray `register-accesses
+    // --function phy_rfcal_rxiq --address 0x20100438`: a store of bit 29
+    // one, then one of bit 30 zero, each after its own load),
+    // S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
-        w.set_rx_iq_correction_mode_low()
-            .clear_rx_iq_correction_mode_high();
+        w.set_rx_iq_correction_mode_low();
+    });
+    // REDUNDANT: the second store, the word's value written again: the RX
+    // IQ root's entry (`phy_rxiq_cal_init`) left the low bit one and the
+    // high bit zero, so both stores write 0xa0000000 over 0xa0000000
+    // (oer-notes/research/671-eight-write-blocks-2026-12-13.md, block 8).
+    // Not known: whether the word's write acts beyond its value; no
+    // observable of it was read, so the store stays.
+    bb.fe.modify_iq_correction_control(|w| {
+        w.clear_rx_iq_correction_mode_high();
     });
 }
 

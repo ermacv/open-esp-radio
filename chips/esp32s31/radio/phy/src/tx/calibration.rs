@@ -262,6 +262,46 @@ pub(crate) fn enter_debug<
     Ok(())
 }
 
+/// `phy_pbus_set_dco`: the four DCO points forced again with the
+/// parameters' codes, the last four of the entry's force tests
+/// ([`tx_debug_pbus`]).
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: a force test ran out; the tests after it do not
+/// run and the record keeps its command and `site`.
+pub(crate) fn force_dco<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxCalibrationParameters,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), PhyFault> {
+    for index in TX_DEBUG_PBUS_COUNT - DCO_POINTS..TX_DEBUG_PBUS_COUNT {
+        crate::analog::pbus::force(
+            counter,
+            registers,
+            tx_debug_pbus(index, parameters),
+            record,
+            site,
+        )?;
+    }
+    Ok(())
+}
+
+/// The DCO points [`force_dco`] forces.
+const DCO_POINTS: u8 = 4;
+
+/// The longest [`force_dco`] spins: its four force tests, each at its
+/// longest.
+#[cfg(test)]
+pub(crate) const FORCE_DCO_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        DCO_POINTS as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros(),
+    );
+
 /// The calibration path on: the TX clock, the power detector and its
 /// calibration mode.
 pub(crate) fn calibration_path_on(

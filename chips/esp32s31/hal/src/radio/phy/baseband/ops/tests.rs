@@ -641,8 +641,10 @@ mod operations {
             },
             |bb| {
                 bb.fe.modify_iq_correction_aux(|w| {
-                    w.set_tx_iq_correction_mode_low()
-                        .clear_tx_iq_correction_mode_high();
+                    w.set_tx_iq_correction_mode_low();
+                });
+                bb.fe.modify_iq_correction_aux(|w| {
+                    w.clear_tx_iq_correction_mode_high();
                 });
                 bb.fe.modify_iq_correction_aux(|w| {
                     w.set_tx_iq_correction_mode_high();
@@ -653,15 +655,17 @@ mod operations {
 
     #[test]
     fn the_rx_iq_calibration_mode_sets_its_low_bit_and_clears_its_high_bit() {
-        // SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR, one fresh read.
+        // SOURCE: libphy `phy_rfcal_rxiq`, two fresh reads.
         same_on_baseband(
             |bb| {
                 ops::configure_rx_iq_calibration_mode(bb);
             },
             |bb| {
                 bb.fe.modify_iq_correction_control(|w| {
-                    w.set_rx_iq_correction_mode_low()
-                        .clear_rx_iq_correction_mode_high();
+                    w.set_rx_iq_correction_mode_low();
+                });
+                bb.fe.modify_iq_correction_control(|w| {
+                    w.clear_rx_iq_correction_mode_high();
                 });
             },
         );

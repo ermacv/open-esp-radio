@@ -29,7 +29,8 @@ impl<T: SharedPhyAccess + ?Sized> AnalogI2cPowerAccess for PowerPort<'_, T> {
     // after a write of bit 28 and after the vendor's clearing write. Not
     // known: whether a write of zero in bit 28 acts on the tie it drives;
     // no observable of the tie was read, so the release stays a write of
-    // nothing, as the trigger class gives it.
+    // nothing, as the trigger class gives it. The owner's word, 2026-12-13:
+    // the departure is accepted (tasks/671).
     fn set_bb_i2c_power_tie(&mut self, enabled: bool) {
         if enabled {
             SharedPhyAccess::tie_baseband_i2c_power(self.0);

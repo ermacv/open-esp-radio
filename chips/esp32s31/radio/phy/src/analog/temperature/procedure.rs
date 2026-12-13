@@ -183,7 +183,8 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     let dac = read_field(counter, registers, DAC, record, site)?;
     let current = if dac == RESET_DAC {
         // The vendor reads its table past its end here; ours primes the
-        // first range's DAC.
+        // first range's DAC (SOURCE: `RESET_DAC`'s). The owner's word,
+        // 2026-12-13: the departure is accepted (tasks/671).
         counter.departed(Departure::TsensDacPrimedAtReset);
         write_field(counter, registers, Range::Dac5.dac_value(), record, site)?;
         Range::Dac5
