@@ -3,7 +3,6 @@
 
 use super::{HartStack, InterruptStacks};
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 
 #[derive(Default)]
 struct Frames {
@@ -100,52 +99,47 @@ impl InterruptStacks {
         None
     }
 
-    pub(super) fn render_guards(&self) -> String {
-        let mut out = String::from(
-            "Interrupt guards (bytes; E includes the exception entry)\nhart\tguard\tE\tlargest frame\tE + frame\tspare\tfunction\n",
-        );
-        for hart in &self.harts {
-            if self.guard_declined(hart.core) {
-                let _ = writeln!(out, "{}	{}", hart.core, self.declined_loss(hart.core));
-                continue;
-            }
-            let frames = self.hart_frames(hart);
-            let guard = match self.guard_bytes(hart.core) {
-                Ok(guard) => guard,
-                Err(error) => {
-                    let _ = writeln!(out, "hart {}: {error}", hart.core);
-                    continue;
+    /// Each hart's guard against its exception entry and largest frame, as
+    /// the record holds it.
+    pub(super) fn guards(&self) -> Vec<oer_tools_image_report::interrupts::Guard> {
+        use oer_tools_image_report::interrupts::{Depth, Guard};
+        self.harts
+            .iter()
+            .map(|hart| {
+                if self.guard_declined(hart.core) {
+                    return Guard::Declined {
+                        core: hart.core,
+                        loss: self.declined_loss(hart.core),
+                    };
                 }
-            };
-            let exception = hart.exception.bytes.unwrap_or(hart.exception.partial);
-            let (largest, function) = frames
-                .largest
-                .map_or((0, "—".to_owned()), |(address, bytes)| {
-                    (bytes, self.name(address))
-                });
-            let total = exception.saturating_add(largest);
-            let partial = if hart.exception.bytes.is_none() || !frames.unknown.is_empty() {
-                " + ?"
-            } else {
-                ""
-            };
-            let spare = i128::from(guard) - i128::from(total);
-            let _ = writeln!(
-                out,
-                "{}\t{guard}\t{exception}{}\t{largest}\t{total}{partial}\t{spare}{}\t{function}",
-                hart.core,
-                if hart.exception.bytes.is_none() {
-                    " + ?"
-                } else {
-                    ""
-                },
-                if partial.is_empty() { "" } else { " (at most)" }
-            );
-            for address in frames.unknown {
-                let _ = writeln!(out, "  unknown frame: {}", self.name(address));
-            }
-        }
-        out
+                let frames = self.hart_frames(hart);
+                let guard = match self.guard_bytes(hart.core) {
+                    Ok(guard) => guard,
+                    Err(error) => {
+                        return Guard::Unknown {
+                            core: hart.core,
+                            error: error.to_string(),
+                        };
+                    }
+                };
+                Guard::Measured {
+                    core: hart.core,
+                    guard,
+                    exception: match hart.exception.bytes {
+                        Some(bytes) => Depth::Bound(bytes),
+                        None => Depth::Partial(hart.exception.partial),
+                    },
+                    largest: frames
+                        .largest
+                        .map(|(address, bytes)| (bytes, self.name(address))),
+                    unknown: frames
+                        .unknown
+                        .into_iter()
+                        .map(|address| self.name(address))
+                        .collect(),
+                }
+            })
+            .collect()
     }
 }
 

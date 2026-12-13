@@ -62,7 +62,10 @@ pub struct InterruptStack {
     pub classes: Classes,
     pub handler_code: HandlerCode,
     pub code: CodeSummary,
-    pub data: DataSummary,
+    /// The cached data and the SRAM, where the placement was measured; none
+    /// where the stacks are reported alone (the image linker's report, a
+    /// refusal's text).
+    pub data: Option<DataSummary>,
     /// The strict handler paths into cached memory.
     pub cached_paths: Vec<CachedPath>,
     /// The panic path's functions in cached memory.
@@ -71,8 +74,9 @@ pub struct InterruptStack {
     /// memory.
     pub terminal_data: Vec<TerminalReference>,
     pub harts: Vec<Hart>,
-    /// What the image linker placed.
-    pub linked: Linked,
+    /// What the image linker placed; none where the stacks are reported
+    /// alone.
+    pub linked: Option<Linked>,
 }
 
 /// One hart's interrupt stack allocation.
@@ -87,7 +91,7 @@ pub enum Allocation {
         /// The margin added to the bound; none where the sum overflows.
         margin: Option<u64>,
         margin_percent: u32,
-        guard: u64,
+        guard: u32,
         allocated: Measured,
         source: String,
     },
@@ -103,7 +107,7 @@ pub enum Guard {
     Unknown { core: u32, error: String },
     Measured {
         core: u32,
-        guard: u64,
+        guard: u32,
         exception: Depth,
         /// The largest frame and its function; none where no frame is known.
         largest: Option<(u64, String)>,
@@ -118,7 +122,9 @@ pub enum Guard {
 pub enum LevelWriters {
     Checked,
     /// Not checked, and why.
-    NotChecked { problems: Vec<String> },
+    NotChecked {
+        problems: Vec<String>,
+    },
 }
 
 /// The table's entries by class, and what breaches a class.
@@ -341,10 +347,9 @@ impl Linked {
             .functions
             .iter()
             .fold(0_u64, |sum, function| sum.saturating_add(function.size));
-        let data = self
-            .objects
-            .iter()
-            .fold(0_u64, |sum, object| sum.saturating_add(object.section_bytes));
+        let data = self.objects.iter().fold(0_u64, |sum, object| {
+            sum.saturating_add(object.section_bytes)
+        });
         let mut out = format!(
             "strict code placed by the image linker: {} functions, {code} bytes\n",
             self.functions.len()
@@ -456,7 +461,9 @@ impl DataSummary {
 }
 
 fn render_paths(out: &mut String, paths: &[CachedPath]) {
-    out.push_str("Strict cached handler paths\nfunction\tcrate\taddress\tsize\treached from\tpath\n");
+    out.push_str(
+        "Strict cached handler paths\nfunction\tcrate\taddress\tsize\treached from\tpath\n",
+    );
     for path in paths {
         let steps: Vec<String> = path
             .path
@@ -528,10 +535,9 @@ impl Classes {
                 }
             }
         }
-        let panics = self
-            .panics
-            .iter()
-            .fold(0_usize, |sum, context| sum.saturating_add(context.calls.len()));
+        let panics = self.panics.iter().fold(0_usize, |sum, context| {
+            sum.saturating_add(context.calls.len())
+        });
         push_line!(
             out,
             "strict code panics (reported only): {panics} calls into the panic machinery"
@@ -546,6 +552,49 @@ impl Classes {
             }
         }
     }
+}
+
+/// The guards' table: each hart's guard against its exception entry and
+/// largest frame.
+pub fn render_guards(guards: &[Guard]) -> String {
+    let mut out = String::from(
+        "Interrupt guards (bytes; E includes the exception entry)\nhart\tguard\tE\tlargest frame\tE + frame\tspare\tfunction\n",
+    );
+    for guard in guards {
+        match guard {
+            Guard::Declined { core, loss } => push_line!(out, "{core}\t{loss}"),
+            Guard::Unknown { core, error } => push_line!(out, "hart {core}: {error}"),
+            Guard::Measured {
+                core,
+                guard,
+                exception,
+                largest,
+                unknown,
+            } => {
+                let (exception_bytes, exception_partial) = match exception {
+                    Depth::Bound(bytes) => (*bytes, false),
+                    Depth::Partial(bytes) => (*bytes, true),
+                };
+                let (frame, function) = largest
+                    .as_ref()
+                    .map_or((0, "—"), |(bytes, name)| (*bytes, name.as_str()));
+                let total = exception_bytes.saturating_add(frame);
+                let partial = exception_partial || !unknown.is_empty();
+                let spare = i128::from(*guard).saturating_sub(i128::from(total));
+                push_line!(
+                    out,
+                    "{core}\t{guard}\t{exception_bytes}{}\t{frame}\t{total}{}\t{spare}{}\t{function}",
+                    if exception_partial { " + ?" } else { "" },
+                    if partial { " + ?" } else { "" },
+                    if partial { " (at most)" } else { "" }
+                );
+                for name in unknown {
+                    push_line!(out, "  unknown frame: {name}");
+                }
+            }
+        }
+    }
+    out
 }
 
 impl InterruptStack {
@@ -583,43 +632,7 @@ impl InterruptStack {
                 ),
             }
         }
-        out.push_str(
-            "Interrupt guards (bytes; E includes the exception entry)\nhart\tguard\tE\tlargest frame\tE + frame\tspare\tfunction\n",
-        );
-        for guard in &self.guards {
-            match guard {
-                Guard::Declined { core, loss } => push_line!(out, "{core}\t{loss}"),
-                Guard::Unknown { core, error } => push_line!(out, "hart {core}: {error}"),
-                Guard::Measured {
-                    core,
-                    guard,
-                    exception,
-                    largest,
-                    unknown,
-                } => {
-                    let (exception_bytes, exception_partial) = match exception {
-                        Depth::Bound(bytes) => (*bytes, false),
-                        Depth::Partial(bytes) => (*bytes, true),
-                    };
-                    let (frame, function) = largest
-                        .as_ref()
-                        .map_or((0, "—"), |(bytes, name)| (*bytes, name.as_str()));
-                    let total = exception_bytes.saturating_add(frame);
-                    let partial = exception_partial || !unknown.is_empty();
-                    let spare = i128::from(*guard).saturating_sub(i128::from(total));
-                    push_line!(
-                        out,
-                        "{core}\t{guard}\t{exception_bytes}{}\t{frame}\t{total}{}\t{spare}{}\t{function}",
-                        if exception_partial { " + ?" } else { "" },
-                        if partial { " + ?" } else { "" },
-                        if partial { " (at most)" } else { "" }
-                    );
-                    for name in unknown {
-                        push_line!(out, "  unknown frame: {name}");
-                    }
-                }
-            }
-        }
+        out.push_str(&render_guards(&self.guards));
         match &self.level_writers {
             LevelWriters::Checked => push_line!(
                 out,
@@ -643,7 +656,9 @@ impl InterruptStack {
             code.cached.len()
         );
         self.code.render(&mut out);
-        self.data.render(&mut out);
+        if let Some(data) = &self.data {
+            data.render(&mut out);
+        }
         for (function, site) in code.float.iter().take(SHOWN) {
             push_line!(out, "  floating point at {site:#010x} in {function}");
         }
@@ -727,7 +742,9 @@ impl InterruptStack {
                 }
             }
         }
-        out.push_str(&self.linked.summary());
+        if let Some(linked) = &self.linked {
+            out.push_str(&linked.summary());
+        }
         out
     }
 }
@@ -931,3 +948,6 @@ impl InterruptPlacement {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;

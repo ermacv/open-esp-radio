@@ -225,6 +225,7 @@ fn one_name_s_sections_move_together_and_each_fill_has_its_fragment() {
     assert_eq!(placement.moved_bytes().unwrap(), 16);
     assert!(
         placement
+            .linked()
             .render()
             .contains(".data.cell\tapp.o\tinitialized\t12")
     );
@@ -281,9 +282,10 @@ fn an_address_no_symbol_names_stays_and_is_reported() {
         unplaced: selection.unplaced,
         ..Placement::default()
     };
-    assert!(placement.render().contains("0x9000\thandler"));
+    assert!(placement.linked().render().contains("0x9000\thandler"));
     assert!(
         placement
+            .linked()
             .summary()
             .contains("1 addresses no input section holds")
     );

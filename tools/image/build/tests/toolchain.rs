@@ -527,9 +527,7 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
             let (_, report) = result.unwrap();
             assert_eq!(
                 report,
-                Some(oer_tools_image_report::placement::BootstrapLoader {
-                    mapped_segments: 2
-                })
+                Some(oer_tools_image_report::placement::BootstrapLoader { mapped_segments: 2 })
             );
         } else {
             let error = result.unwrap_err().to_string();

@@ -341,7 +341,7 @@ fn sram_inventory_reads_placement_symbols_sections_and_the_boundary_source() {
 fn summaries_and_full_report_headings_are_stable() {
     let (stacks, analysis) = inventory();
     let (functions, _) = cached_functions(&analysis, &stacks);
-    let code_summary = stacks
+    let code = stacks
         .code_placement
         .summary(|address| stacks.name(address));
     let placement = InterruptPlacement {
@@ -354,26 +354,27 @@ fn summaries_and_full_report_headings_are_stable() {
             ranges: Vec::new(),
             placed: 1024,
         },
-        code_summary: code_summary.clone(),
-        strict_totals: stacks.code_placement.totals(),
-        strict_paths: stacks
-            .code_placement
-            .render_paths(|address| stacks.name(address)),
+        code: code.clone(),
+        by_region: stacks.code_placement.totals(),
+        paths: stacks.code_placement.paths(|address| stacks.name(address)),
     };
-    let expected = "strict handler code in cached memory: 0 functions, 0 bytes; by level: none\nexecutor task code in PSRAM: 0 functions, 0 bytes; tasks: none\ncached handler data: 0 references to 0 objects, 0 bytes\nSRAM: usable 2048, placed 1024, free 1024 bytes\n";
-    assert_eq!(placement.summary(), expected);
-    let full = stacks.render_with_placement(&placement);
+    let code_lines = "strict handler code in cached memory: 0 functions, 0 bytes; by level: none\nexecutor task code in PSRAM: 0 functions, 0 bytes; tasks: none\n";
+    let data_lines = "cached handler data: 0 references to 0 objects, 0 bytes\nSRAM: usable 2048, placed 1024, free 1024 bytes\n";
+    // The stacks' report with the placement adds the data and SRAM lines
+    // after the code's, and nothing else.
+    let full = stacks
+        .part(placement.code(), Some(placement.data()), None)
+        .render();
     let original = stacks.render();
-    assert_eq!(full.replacen(expected, &code_summary, 1), original);
-    let after = full
-        .split_once("handler code: ")
-        .unwrap()
-        .1
-        .split_once('\n')
-        .unwrap()
-        .1;
-    assert!(after.starts_with(expected));
-    let report = placement.render();
+    assert_eq!(
+        full.replacen(&format!("{code_lines}{data_lines}"), code_lines, 1),
+        original
+    );
+    assert!(original.contains(code_lines));
+    let report = placement
+        .part(oer_tools_image_report::interrupts::Linked::default())
+        .render();
+    assert!(report.starts_with(&format!("{code_lines}{data_lines}")));
     let headings: Vec<_> = report
         .split("\n\n")
         .skip(1)
@@ -390,6 +391,9 @@ fn summaries_and_full_report_headings_are_stable() {
             "Cached handler data objects",
             "Data accounting: 0 references without a sized data symbol; object bytes cover sized objects only. Code targets are excluded. Aliases of the same address and size count once; interior addresses count the whole object. Only static references from resolved handler code are measured.",
             "SRAM accounting",
+            "strict code placed by the image linker: 0 functions, 0 bytes",
+            "Strict code placed by the image linker (whole input sections)",
+            "Strict data placed by the image linker (whole input sections)",
         ]
     );
     assert!(report.contains("beta\t1\t28\nalpha\t1\t12\n"));

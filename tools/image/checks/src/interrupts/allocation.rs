@@ -4,7 +4,6 @@ use super::{InterruptStacks, Result};
 use oer_chips_family_facts::{InterruptContract, Memory};
 use oer_tools_analysis_elf::{Executable, StorageBounds};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 #[derive(Clone, Debug)]
 pub struct LinkedStack {
@@ -67,47 +66,57 @@ impl InterruptStacks {
             .ok_or_else(|| format!("hart {hart}'s IRQ stack lacks its guard contract").into())
     }
 
-    pub(super) fn render_allocations(&self) -> String {
-        let mut out = String::from(
-            "Interrupt stack allocations (bytes)\nhart\tbound\tmargin\tguard\tallocated\tsize source\n",
-        );
-        for hart in &self.harts {
-            let guard = match self.guard_bytes(hart.core) {
-                Ok(guard) => guard,
-                Err(error) => {
-                    let _ = writeln!(out, "hart {}: {error}", hart.core);
-                    continue;
-                }
-            };
-            let bytes = hart.bytes.unwrap_or(hart.partial);
-            let partial = if hart.bytes.is_some() { "" } else { " + ?" };
-            let margin = self.contract.irq_stack_with_margin(bytes).map_or_else(
-                |_| "overflow".to_owned(),
-                |total| (total - bytes).to_string(),
-            );
-            let source = if self
-                .allocations
-                .get(&hart.core)
-                .is_some_and(|stack| stack.from_bound)
-            {
-                match crate::stack::conditions(&hart.assumptions(), !hart.level_drops().is_empty())
+    /// Each hart's interrupt stack allocation, as the record holds it.
+    pub(super) fn allocations(&self) -> Vec<oer_tools_image_report::interrupts::Allocation> {
+        use oer_tools_image_report::interrupts::{Allocation, Depth, Measured};
+        self.harts
+            .iter()
+            .map(|hart| {
+                let guard = match self.guard_bytes(hart.core) {
+                    Ok(guard) => guard,
+                    Err(error) => {
+                        return Allocation::Unknown {
+                            core: hart.core,
+                            error: error.to_string(),
+                        };
+                    }
+                };
+                let bytes = hart.bytes.unwrap_or(hart.partial);
+                let source = if self
+                    .allocations
+                    .get(&hart.core)
+                    .is_some_and(|stack| stack.from_bound)
                 {
-                    None => "proven bound".to_owned(),
-                    Some(conditions) => format!("conditional bound ({conditions})"),
+                    match crate::stack::conditions(
+                        &hart.assumptions(),
+                        !hart.level_drops().is_empty(),
+                    ) {
+                        None => "proven bound".to_owned(),
+                        Some(conditions) => format!("conditional bound ({conditions})"),
+                    }
+                } else {
+                    "declared size".to_owned()
+                };
+                Allocation::Allocated {
+                    core: hart.core,
+                    bound: match hart.bytes {
+                        Some(bytes) => Depth::Bound(bytes),
+                        None => Depth::Partial(hart.partial),
+                    },
+                    margin: self
+                        .contract
+                        .irq_stack_with_margin(bytes)
+                        .ok()
+                        .map(|total| total.saturating_sub(bytes)),
+                    margin_percent: self.contract.irq_margin_percent,
+                    guard,
+                    allocated: match self.allocated_bytes(hart.core) {
+                        Ok(bytes) => Measured::Bytes(u64::from(bytes)),
+                        Err(error) => Measured::Unknown(error.to_string()),
+                    },
+                    source,
                 }
-            } else {
-                "declared size".to_owned()
-            };
-            let _ = writeln!(
-                out,
-                "{}\t{bytes}{partial}\t{margin} ({}%)\t{}\t{}\t{source}",
-                hart.core,
-                self.contract.irq_margin_percent,
-                guard,
-                self.allocated_bytes(hart.core)
-                    .map_or_else(|error| error.to_string(), |bytes| bytes.to_string())
-            );
-        }
-        out
+            })
+            .collect()
     }
 }

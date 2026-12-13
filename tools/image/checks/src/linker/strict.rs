@@ -387,73 +387,49 @@ impl Placement {
         Ok(bytes)
     }
 
-    pub fn summary(&self) -> String {
-        let mut text = format!(
-            "strict code placed by the image linker: {} functions, {} bytes\n",
-            self.functions.len(),
-            self.functions
+    /// What the image linker placed, as the record holds it.
+    pub fn linked(&self) -> oer_tools_image_report::interrupts::Linked {
+        use oer_tools_image_report::interrupts::{
+            Fill as Recorded, Linked, LinkedFunction, LinkedObject, Unplaced as Left,
+        };
+        Linked {
+            functions: self
+                .functions
                 .iter()
-                .map(|function| function.size)
-                .sum::<u64>()
-        );
-        let _ = writeln!(
-            text,
-            "strict data placed by the image linker: {} input sections, {} bytes; \
-             {} addresses no input section holds",
-            self.objects.len(),
-            self.objects
+                .map(|function| LinkedFunction {
+                    name: function.name.clone(),
+                    file: function.file.clone(),
+                    section: function.section.clone(),
+                    size: function.size,
+                    section_bytes: function.section_bytes,
+                    other_symbols: function.other_symbols.clone(),
+                })
+                .collect(),
+            objects: self
+                .objects
                 .iter()
-                .map(|object| object.section_bytes)
-                .sum::<u64>(),
-            self.unplaced.len()
-        );
-        text
-    }
-
-    pub fn render(&self) -> String {
-        let mut text = self.summary();
-        text.push_str("\nStrict code placed by the image linker (whole input sections)\nname\tinput file\tinput section\tsize\tsection bytes before relaxation\tother symbols of the section\n");
-        for function in &self.functions {
-            let _ = writeln!(
-                text,
-                "{}\t{}\t{}\t{}\t{}\t{}",
-                function.name,
-                function.file,
-                function.section,
-                function.size,
-                function.section_bytes,
-                function.other_symbols.join(", ")
-            );
+                .map(|object| LinkedObject {
+                    section: object.section.clone(),
+                    file: object.file.clone(),
+                    fill: match object.fill {
+                        Fill::ReadOnly => Recorded::ReadOnly,
+                        Fill::Initialized => Recorded::Initialized,
+                        Fill::Zero => Recorded::Zero,
+                    },
+                    section_bytes: object.section_bytes,
+                    symbols: object.symbols.clone(),
+                    reached_by: object.reached_by.clone(),
+                })
+                .collect(),
+            unplaced: self
+                .unplaced
+                .iter()
+                .map(|unplaced| Left {
+                    address: unplaced.address,
+                    reached_by: unplaced.reached_by.clone(),
+                })
+                .collect(),
         }
-        text.push_str("\nStrict data placed by the image linker (whole input sections)\ninput section\tinput file\tcontents\tsection bytes\tsymbols of the section\treached by\n");
-        for object in &self.objects {
-            let _ = writeln!(
-                text,
-                "{}\t{}\t{}\t{}\t{}\t{}",
-                object.section,
-                object.file,
-                match object.fill {
-                    Fill::ReadOnly => "read-only",
-                    Fill::Initialized => "initialized",
-                    Fill::Zero => "zero-filled",
-                },
-                object.section_bytes,
-                object.symbols.join(", "),
-                object.reached_by.join(", ")
-            );
-        }
-        if !self.unplaced.is_empty() {
-            text.push_str("\nAddresses the strict code reaches that no input section holds (left in place)\naddress\treached by\n");
-            for unplaced in &self.unplaced {
-                let _ = writeln!(
-                    text,
-                    "{:#x}\t{}",
-                    unplaced.address,
-                    unplaced.reached_by.join(", ")
-                );
-            }
-        }
-        text
     }
 
     /// Relaxation after relocation can change the final function sizes:
