@@ -406,12 +406,13 @@ pub(crate) fn tx_gain_memory_entry(
 /// exit.
 pub(crate) fn publish_phy_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
-    bank: bool,
     image: &crate::channel::PhyWifiTxGainImage,
 ) {
     use oer_chips_esp32s31_hal::radio::phy::memory;
-    let hardware_base = memory::read_table_memory_base_index(registers);
-    let memory_base = hardware_base.wrapping_add(if bank { 32 } else { 0 });
+    // The Wi-Fi bank's entries begin at the table memory's base; the bank
+    // 32 entries above it is the Bluetooth gain's
+    // (`publish_bluetooth_tx_gain_memory`).
+    let memory_base = memory::read_table_memory_base_index(registers);
     let mut entry = Some(TxGainEntry::FIRST);
     while let Some(at) = entry {
         memory::program_gain_memory_entry(registers, tx_gain_memory_entry(image, memory_base, at));

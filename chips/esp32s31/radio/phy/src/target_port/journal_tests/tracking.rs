@@ -298,7 +298,7 @@ fn transmit_inner<A: Answers>(
     .expect("the power detector's restore slot is free")
     .map_err(Failure::TxDcPwdet)?;
     let image = state.wifi_tracking_gain_image(TUNED.frequency, state.wifi_tx_gain_base());
-    crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
+    crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
     Ok(())
 }

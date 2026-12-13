@@ -5,6 +5,14 @@
 //! and stores through `g_phyFuns` and `phy_param` are ABI plumbing, not part
 //! of the radio algorithm.
 //!
+//! The sensor's range is not set by a registration: `phy_set_tsens_range`,
+//! the one reader of `phy_param[22]` (+4; Blobray `field-accesses --offset
+//! 22 --width 1`, pins `esp32s31/libphy` and `esp32s31/rom`), is reached
+//! only through the ROM's function table (`phy_get_romfunc_addr`) and is
+//! none of the functions the registration's vendor run enters
+//! (oer-notes/research/671-registration-path-table-2026-12-13.md,
+//! section 3). Nothing here reads that cell.
+//!
 //! A DAC outside the sensor's table is the hardware's fault instead of the
 //! ROM's out-of-bounds default index. The reset value zero is handled
 //! apart: a cold start on hardware observed it before the first baseband
