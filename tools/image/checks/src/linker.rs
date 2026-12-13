@@ -300,8 +300,10 @@ pub fn run(
         fs,
         &mut laps,
         &mut arguments,
-        &sections,
-        &data,
+        strict::InputSections {
+            code: &sections,
+            data: &data,
+        },
         handed.spec.as_deref(),
         |arguments| run_linker(parent, arguments),
     ) {
@@ -314,7 +316,11 @@ pub fn run(
     if code != 0 {
         return code;
     }
-    match handed.steps.as_deref().map(|file| write_steps(fs, file, laps.steps())) {
+    match handed
+        .steps
+        .as_deref()
+        .map(|file| write_steps(fs, file, laps.steps()))
+    {
         Some(Err(error)) => {
             eprintln!("oer-image-linker: the steps' times: {error}");
             1
@@ -345,8 +351,7 @@ fn link(
     fs: &dyn FileSystem,
     laps: &mut oer_tools_image_report::steps::Laps<'_>,
     arguments: &mut Vec<OsString>,
-    sections: &[InputSection],
-    data: &[InputSection],
+    sections: strict::InputSections<'_>,
     spec: Option<&Path>,
     mut run_linker: impl FnMut(&[OsString]) -> i32,
 ) -> crate::Result<i32> {
@@ -406,18 +411,8 @@ fn link(
     if code != 0 {
         return Ok(code);
     }
-    let mut placement = strict::analyze(
-        parent,
-        fs,
-        &spec,
-        directory,
-        &output,
-        strict::InputSections {
-            code: sections,
-            data,
-        },
-        &mut inputs,
-    )?;
+    let mut placement =
+        strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
     laps.lap("the analysis after the first link");
     if !placement.functions.is_empty()
         || !placement.objects.is_empty()
@@ -471,7 +466,7 @@ fn link(
         &spec,
         &output,
         &mut placement,
-        data,
+        sections.data,
         &mut inputs,
     )?;
     laps.lap("the analysis after the last link");
