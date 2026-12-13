@@ -1593,13 +1593,6 @@ fn power_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) {
     pair::power_words_into(readings, observed, platform);
 }
 
-/// The radio's power and clock words as they are.
-fn power_words(radio: &Radio) -> pair::PowerReadings {
-    let observed = radio.observe_power();
-    let platform = radio.observe_platform_clocks(&observed.1);
-    pair::power_words(observed, platform)
-}
-
 /// The power words after a take-down. The last release leaves the modem's
 /// register bus clock off (`tasks/474`), so the modem's words read
 /// unreadable: the probe opens the clock for one more reading by its own
@@ -1627,7 +1620,11 @@ fn taken_down_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) 
             oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Enabled,
         );
     });
-    let opened = power_words(radio);
+    let mut opened = Some(pair::PowerReadings::new());
+    power_words_into(&mut opened, radio);
+    let Some(opened) = opened else {
+        return;
+    };
     bus.modify_modem_ctrl0(|w| {
         w.set_reg_modem_clk_en(
             oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Disabled,

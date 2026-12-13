@@ -704,8 +704,14 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
 type Reply<'a> = crate::radio::Done<'a, Outcome>;
 
 /// Gives a command's result through its permit.
-fn answer(done: Reply<'_>, body: impl Into<Answer>) {
-    done.answer(Outcome::Answer(body.into()));
+///
+/// The body is made by `body` inside this function's own frame, never
+/// inlined into its caller's: a command's answer and the outcome around it
+/// lie here, once, not in a slot of each arm of the caller's `match`
+/// (tasks/676).
+#[inline(never)]
+fn answer<B: Into<Answer>>(done: Reply<'_>, body: impl FnOnce() -> B) {
+    done.answer(Outcome::Answer(body().into()));
 }
 
 /// Answer `request` with its endpoint's refusal. The registration's waits
@@ -717,22 +723,22 @@ fn refuse(
     book: &crate::radio::WaitBook,
 ) {
     match request {
-        SenderCommand::RegistrationWaits(_) => answer(identity, book.registration()),
-        SenderCommand::PhySearches(_) => answer(identity, service::Searches::Refused(refusal)),
+        SenderCommand::RegistrationWaits(_) => answer(identity, || book.registration()),
+        SenderCommand::PhySearches(_) => answer(identity, || service::Searches::Refused(refusal)),
         SenderCommand::SnapshotUp(_) => {
-            answer(identity, service::SnapshotPage::Refused(refusal));
+            answer(identity, || service::SnapshotPage::Refused(refusal));
         }
-        SenderCommand::BringUp(_) => answer(identity, service::BroughtUp::Refused(refusal)),
+        SenderCommand::BringUp(_) => answer(identity, || service::BroughtUp::Refused(refusal)),
         SenderCommand::ReceiveCounters(_) => {
-            answer(identity, service::Counters::Refused(refusal));
+            answer(identity, || service::Counters::Refused(refusal));
         }
-        SenderCommand::Stop(_) => answer(identity, service::Stopped::Refused(refusal)),
-        SenderCommand::Target(_) => answer(identity, service::Targeted::Refused(refusal)),
-        SenderCommand::Round(_) => answer(identity, service::Sent::Refused(refusal)),
-        SenderCommand::Single(_) => answer(identity, service::SentOne::Refused(refusal)),
-        SenderCommand::Burst(_) => answer(identity, service::Bursted::Refused(refusal)),
+        SenderCommand::Stop(_) => answer(identity, || service::Stopped::Refused(refusal)),
+        SenderCommand::Target(_) => answer(identity, || service::Targeted::Refused(refusal)),
+        SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
+        SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
+        SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
-            answer(identity, service::LevelRestarted::Refused(refusal));
+            answer(identity, || service::LevelRestarted::Refused(refusal));
         }
     }
 }
@@ -914,49 +920,46 @@ async fn worker(
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
-            answer(
-                bring,
-                service::BroughtUp::Failed(service::Failure { phase, index }),
-            );
+            answer(bring, || {
+                service::BroughtUp::Failed(service::Failure { phase, index })
+            });
             return down(inbox, &book).await.map(|never| match never {});
         }
     };
-    answer(
-        bring,
-        service::BroughtUp::Up {
-            station,
-            ap,
-            register_micros,
-            register_polls,
-            channel_micros,
-            temperature_dac,
-            record: crate::radio::phy_record_of(open.state().record()),
-        },
-    );
+    answer(bring, || service::BroughtUp::Up {
+        station,
+        ap,
+        register_micros,
+        register_polls,
+        channel_micros,
+        temperature_dac,
+        record: crate::radio::phy_record_of(open.state().record()),
+    });
     let mut up = pair::Readings::new();
     pair::up(&mut up, reset, &mut open);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
+    // The last round's ends, written by the rounds where they are kept.
+    let mut cases = heapless::Vec::new();
     let mut steps = Steps::Open;
     loop {
         let (request, id) = inbox.next().await;
         match request {
             SenderCommand::SnapshotUp(request) => {
                 let power = transmit::queue_power(&mut access);
-                answer(id, pair::page_with(&up, &power, request.page));
+                answer(id, || pair::page_with(&up, &power, request.page));
             }
-            SenderCommand::RegistrationWaits(_) => answer(id, book.registration()),
+            SenderCommand::RegistrationWaits(_) => answer(id, || book.registration()),
             SenderCommand::PhySearches(_) => {
-                answer(id, crate::radio::searches_of(open.state().record()));
+                answer(id, || crate::radio::searches_of(open.state().record()));
             }
             SenderCommand::BringUp(_) => {
-                answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
+                answer(id, || service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
             SenderCommand::LevelRestart(_) => {
-                answer(id, service::LevelRestarted::Refused(Refusal::AlreadyUp));
+                answer(id, || service::LevelRestarted::Refused(Refusal::AlreadyUp));
             }
-            SenderCommand::ReceiveCounters(_) => answer(
-                id,
+            SenderCommand::ReceiveCounters(_) => answer(id, || {
                 pair::counters(
                     &access,
                     Some({
@@ -973,29 +976,29 @@ async fn worker(
                             controls.map(pair::seat),
                         )
                     }),
-                ),
-            ),
+                )
+            }),
             SenderCommand::Target(_) if matches!(steps, Steps::Failed) => {
-                answer(id, service::Targeted::Refused(Refusal::StepFailed));
+                answer(id, || service::Targeted::Refused(Refusal::StepFailed));
             }
             SenderCommand::Round(_) if matches!(steps, Steps::Failed) => {
-                answer(id, service::Sent::Refused(Refusal::StepFailed));
+                answer(id, || service::Sent::Refused(Refusal::StepFailed));
             }
             SenderCommand::Single(_) if matches!(steps, Steps::Failed) => {
-                answer(id, service::SentOne::Refused(Refusal::StepFailed));
+                answer(id, || service::SentOne::Refused(Refusal::StepFailed));
             }
             SenderCommand::Burst(_) if matches!(steps, Steps::Failed) => {
-                answer(id, service::Bursted::Refused(Refusal::StepFailed));
+                answer(id, || service::Bursted::Refused(Refusal::StepFailed));
             }
             SenderCommand::Burst(request) => {
                 let Some(peer) = receiver else {
-                    answer(id, service::Bursted::Refused(Refusal::NoReceiver));
+                    answer(id, || service::Bursted::Refused(Refusal::NoReceiver));
                     continue;
                 };
                 if let service::To::Receiver { length } = request.to
                     && !service::SINGLE_LENGTHS.contains(&length)
                 {
-                    answer(id, service::Bursted::Refused(Refusal::LengthOutOfRange));
+                    answer(id, || service::Bursted::Refused(Refusal::LengthOutOfRange));
                     continue;
                 }
                 let (mut ended, mut acknowledged, mut reclaimed) = (0_u16, 0_u16, 0_u16);
@@ -1056,19 +1059,15 @@ async fn worker(
                     }
                 }
                 match failure {
-                    None => answer(
-                        id,
-                        service::Bursted::Sent {
-                            ended,
-                            acknowledged,
-                            reclaimed,
-                        },
-                    ),
+                    None => answer(id, || service::Bursted::Sent {
+                        ended,
+                        acknowledged,
+                        reclaimed,
+                    }),
                     Some((phase, index)) => {
-                        answer(
-                            id,
-                            service::Bursted::Failed(service::Failure { phase, index }),
-                        );
+                        answer(id, || {
+                            service::Bursted::Failed(service::Failure { phase, index })
+                        });
                         // As after a failed single: the frame may still be
                         // the hardware's.
                         steps = Steps::Failed;
@@ -1077,11 +1076,11 @@ async fn worker(
             }
             SenderCommand::Single(request) => {
                 let Some(peer) = receiver else {
-                    answer(id, service::SentOne::Refused(Refusal::NoReceiver));
+                    answer(id, || service::SentOne::Refused(Refusal::NoReceiver));
                     continue;
                 };
                 if !service::SINGLE_LENGTHS.contains(&request.length) {
-                    answer(id, service::SentOne::Refused(Refusal::LengthOutOfRange));
+                    answer(id, || service::SentOne::Refused(Refusal::LengthOutOfRange));
                     continue;
                 }
                 match transmit::single(
@@ -1102,17 +1101,13 @@ async fn worker(
                 )
                 .await
                 {
-                    Ok(ended) => answer(
-                        id,
-                        service::SentOne::Ended {
-                            status: ended.status,
-                        },
-                    ),
+                    Ok(ended) => answer(id, || service::SentOne::Ended {
+                        status: ended.status,
+                    }),
                     Err((phase, index)) => {
-                        answer(
-                            id,
-                            service::SentOne::Failed(service::Failure { phase, index }),
-                        );
+                        answer(id, || {
+                            service::SentOne::Failed(service::Failure { phase, index })
+                        });
                         // As after a failed round: the frame may still be
                         // the hardware's.
                         steps = Steps::Failed;
@@ -1121,15 +1116,17 @@ async fn worker(
             }
             SenderCommand::Target(request) => {
                 receiver = Some(request.receiver);
-                answer(id, service::Targeted::Targeted);
+                answer(id, || service::Targeted::Targeted);
             }
             SenderCommand::Round(request) => {
                 let Some(peer) = receiver else {
-                    answer(id, service::Sent::Refused(Refusal::NoReceiver));
+                    answer(id, || service::Sent::Refused(Refusal::NoReceiver));
                     continue;
                 };
                 let began = EmbassyClock.now();
-                let sent = amsdu::series(
+                // The rounds polled in a frame of their own; their ends
+                // written into the task's place (tasks/676).
+                let sent = apart!(amsdu::series(
                     amsdu::AmsduParts {
                         frames: &frames,
                         ordinary: &mut ordinary,
@@ -1139,8 +1136,8 @@ async fn worker(
                     },
                     &mut access,
                     &timer,
-                )
-                .await;
+                    &mut cases,
+                ));
                 let micros = u32::try_from(
                     EmbassyClock
                         .now()
@@ -1149,11 +1146,13 @@ async fn worker(
                 )
                 .unwrap_or(u32::MAX);
                 match sent {
-                    Ok(cases) => answer(id, service::Sent::Sent { cases, micros }),
+                    Ok(()) => answer(id, || service::Sent::Sent {
+                        cases: cases.clone(),
+                        micros,
+                    }),
                     Err(stop) => {
                         let (phase, index) = stop.failure;
-                        answer(
-                            id,
+                        answer(id, || {
                             service::Sent::Failed(service::RoundFailure {
                                 failure: service::Failure { phase, index },
                                 round: stop.round,
@@ -1161,8 +1160,8 @@ async fn worker(
                                 micros,
                                 bound_millis: transmit::COMPLETION_MS,
                                 queue: transmit::queue_state(&mut access),
-                            }),
-                        );
+                            })
+                        });
                         // The frame may still be the hardware's: no round
                         // runs again; the counters, the snapshots and the
                         // stop still answer.
@@ -1188,13 +1187,10 @@ async fn worker(
                         .as_micros(),
                 )
                 .unwrap_or(u32::MAX);
-                answer(
-                    id,
-                    service::Stopped::Stopped {
-                        micros,
-                        keeper: None,
-                    },
-                );
+                answer(id, || service::Stopped::Stopped {
+                    micros,
+                    keeper: None,
+                });
                 return down(inbox, &book).await.map(|never| match never {});
             }
         }

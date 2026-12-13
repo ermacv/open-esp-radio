@@ -712,12 +712,12 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let (mut clocked, first) = powered.enable_clocks(open.radio());
     // Written where they are held for the run, not carried back by value
     // (tasks/676).
-    held.powered = {
+    {
         let radio = open.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
-        crate::pair::power_words(observed, platform)
-    };
+        crate::pair::power_words_into(&mut held.powered, observed, platform);
+    }
     held.coex = Some(coexisting);
     let dac = FirstDac::default();
     let (mut open, _pass) = track_if_due(open, timer, &dac)?;

@@ -155,17 +155,6 @@ fn cause_and_power(
     power(readings, observed, platform);
 }
 
-/// The power, clock and reset words alone, as [`cold`] reads them: a
-/// power turn's and a wake's.
-pub(crate) fn power_words(
-    observed: (RadioPowerWords, ModemBus<'_>),
-    platform: ChipClockWords,
-) -> PowerReadings {
-    let mut readings = PowerReadings::new();
-    power(&mut readings, observed, platform);
-    readings
-}
-
 /// The power, clock and reset words written into `readings`, emptied
 /// first: a power turn's and a wake's, in the place they are kept.
 pub(crate) fn power_words_into(
