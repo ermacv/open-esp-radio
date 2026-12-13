@@ -16,17 +16,16 @@ mod baseband;
 pub mod calibration;
 pub(crate) mod channel;
 pub(crate) mod pass;
+mod rf_init;
 pub(crate) mod tracking;
 
 use crate::{
     PhyRegisterRunError,
-    analog::i2c::PhyRfInitPrefixCompletion,
     calibration::{
         bluetooth::{
             PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
             PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
         },
-        cold::PhyColdExternalBinding,
         registration::{
             PhyRegisterCompletion, PhyRegisterExternalBinding, PhyRegisterOutcome,
             PhyRegisterTransition,
@@ -140,14 +139,11 @@ impl PhyTargetObserver for NoopPhyTargetObserver {}
 /// Operation counts produced by one PHY registration run.
 ///
 /// Each count saturates: a count that reached its type's top stays there.
-/// `rf_operations` grows only while below `RF_OPERATION_LIMIT`, so it ends
-/// at that limit at most.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PhyTargetPortCounters {
     pub mmio: u16,
     pub delays: u16,
     pub reset_samples: u16,
-    pub rf_operations: u32,
     /// Completed baseband port operations; the retained RX program is one child.
     pub baseband_operations: u32,
 }
@@ -494,138 +490,6 @@ impl<
         })
         .await
     }
-
-    async fn complete_rf(
-        &self,
-        binding: PhyColdExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        record: &mut PhyRecord,
-    ) -> Result<PhyRfInitPrefixCompletion, PhyTargetPortError> {
-        match binding {
-            PhyColdExternalBinding::I2cConfiguration(operation) => Ok(
-                PhyRfInitPrefixCompletion::I2cConfigured(crate::analog::i2c::i2c_configuration(
-                    self.timer,
-                    registers,
-                    operation,
-                    record,
-                    WaitSite::ColdI2cConfiguration,
-                )),
-            ),
-            PhyColdExternalBinding::OpenI2cXpd => Ok(PhyRfInitPrefixCompletion::OpenI2cXpd(
-                crate::analog::i2c::open_i2c_xpd::<D, _>(
-                    self.timer,
-                    registers,
-                    record,
-                    WaitSite::ColdOpenI2c,
-                )
-                .await?,
-            )),
-            PhyColdExternalBinding::AdcRate(rate) => Ok(PhyRfInitPrefixCompletion::AdcRate(
-                crate::analog::i2c::adc_rate(
-                    self.timer,
-                    registers,
-                    rate,
-                    record,
-                    WaitSite::ColdI2cConfiguration,
-                ),
-            )),
-            PhyColdExternalBinding::RcCalibration => Ok(PhyRfInitPrefixCompletion::RcCalibration(
-                crate::analog::i2c::rc_calibration::<D, _>(
-                    self.timer,
-                    registers,
-                    record,
-                    WaitSite::ColdRcCalibration,
-                )
-                .await?,
-            )),
-            PhyColdExternalBinding::FilterDcap(parameters) => Ok(
-                PhyRfInitPrefixCompletion::FilterDcap(crate::analog::i2c::filter_dcap(
-                    self.timer,
-                    registers,
-                    parameters,
-                    record,
-                    WaitSite::ColdI2cConfiguration,
-                )),
-            ),
-            PhyColdExternalBinding::Read(read) => Ok(PhyRfInitPrefixCompletion::Read(
-                crate::analog::i2c::prefix_read(
-                    self.timer,
-                    registers,
-                    read,
-                    record,
-                    WaitSite::ColdI2cConfiguration,
-                ),
-            )),
-            PhyColdExternalBinding::I2cInit1(parameter) => Ok(PhyRfInitPrefixCompletion::I2cInit1(
-                crate::analog::i2c::i2c_init1(
-                    self.timer,
-                    registers,
-                    parameter,
-                    record,
-                    WaitSite::ColdI2cConfiguration,
-                ),
-            )),
-            PhyColdExternalBinding::RfpllChargePump => {
-                Ok(PhyRfInitPrefixCompletion::RfpllChargePump(
-                    crate::analog::i2c::rfpll_charge_pump::<D, _>(
-                        self.timer,
-                        registers,
-                        record,
-                        WaitSite::ColdChargePump,
-                    ),
-                ))
-            }
-            PhyColdExternalBinding::Mmio(binding) => binding
-                .execute_target(registers, || {
-                    D::settle(
-                        self.timer,
-                        oer_chips_esp32s31_hal::radio::phy::temperature::SAR_I2C_RESET_SETTLE,
-                    );
-                })
-                .map_err(|error| match error {
-                    crate::calibration::cold::PhyColdLoweringError::HardwareRestoreInvariant => {
-                        PhyTargetPortError::HardwareInvariant
-                    }
-                    crate::calibration::cold::PhyColdLoweringError::UnsupportedAction => {
-                        PhyTargetPortError::UnexpectedBinding
-                    }
-                }),
-            PhyColdExternalBinding::PbusClear => Ok(PhyRfInitPrefixCompletion::PbusClear(
-                crate::analog::pbus::PhyPbusClearOutcome::of(
-                    crate::analog::pbus::pbus_clear::<D, _>(
-                        self.timer,
-                        registers,
-                        record,
-                        WaitSite::ColdPbusClear,
-                    ),
-                ),
-            )),
-            PhyColdExternalBinding::CrystalDuty(parameters) => {
-                Ok(PhyRfInitPrefixCompletion::XtalDuty(
-                    crate::analog::crystal_duty::crystal_duty::<D, _>(
-                        self.timer,
-                        registers,
-                        parameters,
-                        record,
-                        WaitSite::CrystalDuty,
-                    ),
-                ))
-            }
-            PhyColdExternalBinding::ChannelFrequencyInit(request) => {
-                Ok(PhyRfInitPrefixCompletion::ChannelFrequency(
-                    crate::analog::frequency::channel_frequency_init::<D, _>(
-                        self.timer, registers, request, record,
-                    ),
-                ))
-            }
-            PhyColdExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                binding
-                    .into_elapsed_completion()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)
-            }
-        }
-    }
 }
 
 impl<'a, P, R, D, T, O> TargetPhyRegisterPort<'a, P, R, D, T, O> {
@@ -656,6 +520,18 @@ impl<
 > PhyRegisterPort for TargetPhyRegisterPort<'_, P, R, D, T, O>
 {
     type Error = PhyTargetPortError;
+
+    async fn rf_init<'a>(
+        &'a mut self,
+        state: &'a mut PhyState,
+    ) -> Result<Result<(), crate::fault::PhyFault>, Self::Error> {
+        rf_init::rf_init(
+            &TargetCompleter::<D, T>::new(self.timer),
+            self.registers,
+            state,
+        )
+        .await
+    }
 
     async fn baseband<'a>(
         &'a mut self,
@@ -700,17 +576,6 @@ impl<
             PhyRegisterExternalBinding::ResetSample(binding) => {
                 self.counters.reset_samples = self.counters.reset_samples.saturating_add(1);
                 Ok(binding.execute_target(self.registers))
-            }
-            PhyRegisterExternalBinding::Rf(binding) => {
-                if self.counters.rf_operations >= RF_OPERATION_LIMIT {
-                    Err(PhyTargetPortError::RfOperationLimit)
-                } else {
-                    let completion = TargetCompleter::<D, T>::new(self.timer)
-                        .complete_rf(binding, self.registers, record)
-                        .await?;
-                    self.counters.rf_operations = self.counters.rf_operations.saturating_add(1);
-                    Ok(PhyRegisterCompletion::Rf(completion))
-                }
             }
             PhyRegisterExternalBinding::Temperature => Ok(PhyRegisterCompletion::Temperature(
                 crate::analog::temperature::temperature(

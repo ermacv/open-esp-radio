@@ -91,10 +91,6 @@ where
 }
 
 #[inline(never)]
-#[expect(
-    clippy::result_large_err,
-    reason = "a registration's failure is its report, made once an operation"
-)]
 fn finish_registration(
     transition: PhyRegisterTransition,
     result: Result<PhyRegisterOutcome, PhyRegisterRunError<PhyTargetPortError>>,

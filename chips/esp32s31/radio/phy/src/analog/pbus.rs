@@ -205,32 +205,6 @@ pub(crate) fn work_mode<D: PhyShortDelay, K: SettleCounter + ?Sized>(
     }
 }
 
-/// What a whole clear ended in, a parent's input: done, or a force test
-/// ran out, which one the record keeps.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyPbusClearOutcome {
-    Cleared,
-    ForceTestTimedOut,
-}
-
-impl PhyPbusClearOutcome {
-    /// The clear's result as its parent's input.
-    pub(crate) const fn of(cleared: Result<(), PhyFault>) -> Self {
-        match cleared {
-            Ok(()) => Self::Cleared,
-            Err(
-                PhyFault::Pbus
-                | PhyFault::AnalogBus
-                | PhyFault::FrequencyReady
-                | PhyFault::TemperatureDac
-                | PhyFault::EstimatorReady
-                | PhyFault::SarReady
-                | PhyFault::TxDcReady,
-            ) => Self::ForceTestTimedOut,
-        }
-    }
-}
-
 /// Which sequence of `phy_force_txrx_off` a call runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ForceTxRx {

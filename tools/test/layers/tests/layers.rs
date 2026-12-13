@@ -6929,11 +6929,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
-        "chips/esp32s31/radio/phy/src/analog/i2c.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6941,11 +6936,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/bluetooth.rs",
         2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/cold.rs",
-        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -9504,12 +9494,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "only a trace build reports samples",
     ),
     (
-        "chips/esp32s31/radio/phy/src/calibration/registration.rs",
-        "clippy::result_large_err",
-        1,
-        "failure must return the unique allocation-free registration owner",
-    ),
-    (
         "chips/esp32s31/radio/phy/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -9550,12 +9534,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::indexing_slicing",
         2,
         "the one home of a table's read by its index: reduced below the table's length",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/target_port/domain.rs",
-        "clippy::result_large_err",
-        1,
-        "a registration's failure is its report, made once an operation",
     ),
     (
         "chips/family/app/src/lib.rs",

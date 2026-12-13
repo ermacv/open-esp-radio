@@ -112,7 +112,7 @@ fn the_calibration_snapshot_is_the_live_state_s() {
     // A later write to the registered state is in the next snapshot: the
     // reading is of the state as it is, not of the registration's end.
     open.0.parts().state_mut().write_cold_results_for_tests(
-        crate::calibration::cold::ColdResults::of_parts(
+        crate::calibration::cold::ColdResults::new(
             crate::analog::i2c::PhyRfInitParameterSnapshot::new(
                 crate::analog::i2c::RcCalibration::of(45),
                 0,
