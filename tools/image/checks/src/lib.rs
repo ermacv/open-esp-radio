@@ -196,9 +196,6 @@ fn forbidden_rom(profile: &oer_tools_chip_profile::Profile) -> &[oer_chips_famil
     profile.facts.rom.as_ref().map_or(&[], |rom| &rom.forbidden)
 }
 
-/// The placement report in an image bundle.
-pub const PLACEMENT_REPORT: &str = "placement.txt";
-
 /// An audit of the runtime ELF that the caller adds to the checks.
 pub type Audit = Box<dyn Fn(&oer_tools_analysis_elf::Executable<'_>) -> Result<()> + Send + Sync>;
 
@@ -628,28 +625,25 @@ impl Gates {
                             }
                             let linked =
                                 crate::linker::strict::Placement::read(input.fs, input.output)?;
-                            crate::write_over(
+                            let linked = linked.linked();
+                            outcome.add(
                                 input.fs,
-                                input.output.join(crate::interrupts::INTERRUPT_REPORT),
-                                format!(
-                                    "{}{}",
-                                    stacks.render_with_placement(&placement),
-                                    linked.summary()
-                                ),
+                                input.output,
+                                Part::InterruptStack {
+                                    stack: Box::new(stacks.part(
+                                        placement.code(),
+                                        Some(placement.data()),
+                                        Some(linked.clone()),
+                                    )),
+                                },
                             )?;
-                            outcome
-                                .reports
-                                .push(crate::interrupts::INTERRUPT_REPORT.to_owned());
-                            crate::write_over(
+                            outcome.add(
                                 input.fs,
-                                input
-                                    .output
-                                    .join(crate::interrupts::INTERRUPT_PLACEMENT_REPORT),
-                                format!("{}\n{}", placement.render(), linked.render()),
+                                input.output,
+                                Part::InterruptPlacement {
+                                    placement: Box::new(placement.part(linked)),
+                                },
                             )?;
-                            outcome
-                                .reports
-                                .push(crate::interrupts::INTERRUPT_PLACEMENT_REPORT.to_owned());
                             outcome.warnings.extend(stacks.check(required)?);
                             Ok(())
                         })());
@@ -811,9 +805,8 @@ impl Gates {
                         interrupts: profile.facts.interrupts.as_ref(),
                         rom: &rom,
                     };
-                    let report = crate::placement::audit(&contract, input.elf, input.flat)?;
-                    crate::write_over(input.fs, input.output.join(PLACEMENT_REPORT), report)?;
-                    outcome.reports.push(PLACEMENT_REPORT.to_owned());
+                    let placement = crate::placement::audit(&contract, input.elf, input.flat)?;
+                    outcome.add(input.fs, input.output, Part::Placement { placement })?;
                     Ok(())
                 })()),
                 _ => missing(chip("[memory] map or [placement] contract")),

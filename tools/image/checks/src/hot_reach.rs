@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_image_report::hot::{CachedData, HotReach, Place, Reached, Unreached};
+use oer_tools_image_report::hot::{CachedData, HotReach, Reached, Unreached};
 
 use crate::Result;
 use crate::interrupts::code::Location;
@@ -74,17 +74,6 @@ pub(crate) fn unreached_sram(
         .collect()
 }
 
-/// Where `location` is, as the record names it.
-fn place(location: Location) -> Place {
-    match location {
-        Location::Sram => Place::Sram,
-        Location::Rom => Place::Rom,
-        Location::Psram => Place::Psram,
-        Location::Flash => Place::Flash,
-        Location::Other => Place::Other,
-    }
-}
-
 /// The record's part of `image`, its interrupt stacks and their placement.
 ///
 /// # Errors
@@ -119,7 +108,7 @@ pub(crate) fn part(
             (
                 context,
                 Reached {
-                    place: place(located(function)),
+                    place: located(function).place(),
                     function: image.function_at(function),
                     chain: names(image, path),
                 },
@@ -146,7 +135,7 @@ pub(crate) fn part(
     let hot_code = cold
         .iter()
         .map(|found| Reached {
-            place: place(found.location),
+            place: found.location.place(),
             function: image.function_at(found.function),
             chain: names(image, &found.chain),
         })

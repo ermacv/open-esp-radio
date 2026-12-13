@@ -6,7 +6,7 @@ use oer_tools_image_stack::{
     Analysis, Class, Function, HartStack, Resolutions, Stacks, task_poll_sites,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Role {
@@ -53,6 +53,18 @@ impl Location {
 
     pub(super) fn cached(self) -> bool {
         matches!(self, Self::Psram | Self::Flash)
+    }
+
+    /// Where it is, as the record names it.
+    pub(crate) fn place(self) -> oer_tools_image_report::hot::Place {
+        use oer_tools_image_report::hot::Place;
+        match self {
+            Self::Sram => Place::Sram,
+            Self::Rom => Place::Rom,
+            Self::Psram => Place::Psram,
+            Self::Flash => Place::Flash,
+            Self::Other => Place::Other,
+        }
     }
 }
 
@@ -269,104 +281,107 @@ impl CodePlacement {
         })
     }
 
-    pub(super) fn summary(&self, name: impl Fn(u32) -> String) -> String {
+    /// The strict code in cached memory by context and in all, and the
+    /// executor task code in PSRAM, as the record holds them.
+    pub(super) fn summary(
+        &self,
+        name: impl Fn(u32) -> String,
+    ) -> oer_tools_image_report::interrupts::CodeSummary {
+        use oer_tools_image_report::interrupts::{CodeSummary, LevelCode};
         let count = |addresses: &BTreeSet<u32>| {
-            let functions: Vec<_> = addresses
+            addresses
                 .iter()
                 .filter_map(|address| self.functions.get(address))
                 .filter(|function| function.role == Role::Strict && function.location.cached())
-                .collect();
-            (
-                functions.len(),
-                functions
-                    .iter()
-                    .map(|function| u64::from(function.size))
-                    .sum::<u64>(),
-            )
+                .fold((0_usize, 0_u64), |(functions, bytes), function| {
+                    (
+                        functions.saturating_add(1),
+                        bytes.saturating_add(u64::from(function.size)),
+                    )
+                })
         };
-        let strict: Vec<_> = self
-            .functions
-            .values()
-            .filter(|function| function.role == Role::Strict && function.location.cached())
-            .collect();
-        let tasks: Vec<_> = self
-            .functions
-            .values()
-            .filter(|function| function.role == Role::Task && function.location == Location::Psram)
-            .collect();
-        let mut levels: Vec<_> = self
+        let total = |keep: &dyn Fn(&PlacedFunction) -> bool| {
+            self.functions
+                .values()
+                .filter(|function| keep(function))
+                .fold((0_usize, 0_u64), |(functions, bytes), function| {
+                    (
+                        functions.saturating_add(1),
+                        bytes.saturating_add(u64::from(function.size)),
+                    )
+                })
+        };
+        let (strict_functions, strict_bytes) =
+            total(&|function| function.role == Role::Strict && function.location.cached());
+        let (task_functions, task_bytes) =
+            total(&|function| function.role == Role::Task && function.location == Location::Psram);
+        let mut by_level: Vec<LevelCode> = self
             .contexts
             .iter()
             .map(|context| {
                 let (functions, bytes) = count(&context.strict);
-                format!("{context}: {functions} functions, {bytes} bytes")
+                LevelCode {
+                    context: context.to_string(),
+                    functions,
+                    bytes,
+                }
             })
             .collect();
         if !self.panic.is_empty() {
             let (functions, bytes) = count(&self.panic);
-            levels.push(format!("panic path: {functions} functions, {bytes} bytes"));
+            by_level.push(LevelCode {
+                context: "panic path".to_owned(),
+                functions,
+                bytes,
+            });
         }
         let roots: BTreeSet<_> = self
             .contexts
             .iter()
             .flat_map(|context| context.task_roots.iter().copied())
             .collect();
-        format!(
-            "strict handler code in cached memory: {} functions, {} bytes; by level: {}\nexecutor task code in PSRAM: {} functions, {} bytes; tasks: {}\n",
-            strict.len(),
-            strict
-                .iter()
-                .map(|function| u64::from(function.size))
-                .sum::<u64>(),
-            if levels.is_empty() {
-                "none".into()
-            } else {
-                levels.join("; ")
-            },
-            tasks.len(),
-            tasks
-                .iter()
-                .map(|function| u64::from(function.size))
-                .sum::<u64>(),
-            if roots.is_empty() {
-                "none".into()
-            } else {
-                roots.into_iter().map(name).collect::<Vec<_>>().join(", ")
-            }
-        )
+        CodeSummary {
+            strict_functions,
+            strict_bytes,
+            by_level,
+            task_functions,
+            task_bytes,
+            task_roots: roots.into_iter().map(name).collect(),
+        }
     }
 
-    pub(super) fn totals(&self) -> String {
-        let mut out = "Strict handler code by region\nregion\tfunctions\tbytes\n".to_owned();
-        for location in [
+    /// The strict code by region, in the regions' order.
+    pub(super) fn totals(&self) -> Vec<(oer_tools_image_report::hot::Place, usize, u64)> {
+        [
             Location::Sram,
             Location::Rom,
             Location::Psram,
             Location::Flash,
             Location::Other,
-        ] {
-            let functions: Vec<_> = self
+        ]
+        .into_iter()
+        .map(|location| {
+            let (functions, bytes) = self
                 .functions
                 .values()
                 .filter(|function| function.role == Role::Strict && function.location == location)
-                .collect();
-            let _ = writeln!(
-                out,
-                "{location}\t{}\t{}",
-                functions.len(),
-                functions
-                    .iter()
-                    .map(|function| u64::from(function.size))
-                    .sum::<u64>()
-            );
-        }
-        out
+                .fold((0_usize, 0_u64), |(functions, bytes), function| {
+                    (
+                        functions.saturating_add(1),
+                        bytes.saturating_add(u64::from(function.size)),
+                    )
+                });
+            (location.place(), functions, bytes)
+        })
+        .collect()
     }
 
-    pub(super) fn render_paths(&self, name: impl Fn(u32) -> String) -> String {
-        let mut out =
-            "Strict cached handler paths\nfunction\tcrate\taddress\tsize\treached from\tpath\n"
-                .to_owned();
+    /// Each strict function in cached memory and the path to it, by context.
+    pub(super) fn paths(
+        &self,
+        name: impl Fn(u32) -> String,
+    ) -> Vec<oer_tools_image_report::interrupts::CachedPath> {
+        let mut paths = Vec::new();
         for context in &self.contexts {
             for (&address, path) in &context.cached_paths {
                 let label = name(address);
@@ -374,23 +389,22 @@ impl CodePlacement {
                     .split("::")
                     .next()
                     .unwrap_or(&label)
-                    .trim_start_matches('<');
-                let size = self
-                    .functions
-                    .get(&address)
-                    .map_or(0, |function| function.size);
-                let path = path
-                    .iter()
-                    .map(|address| format!("{} ({address:#010x})", name(*address)))
-                    .collect::<Vec<_>>()
-                    .join(" -> ");
-                let _ = writeln!(
-                    out,
-                    "{label}\t{krate}\t{address:#010x}\t{size}\t{context}\t{path}"
-                );
+                    .trim_start_matches('<')
+                    .to_owned();
+                paths.push(oer_tools_image_report::interrupts::CachedPath {
+                    krate,
+                    address,
+                    size: self
+                        .functions
+                        .get(&address)
+                        .map_or(0, |function| function.size),
+                    context: context.to_string(),
+                    path: path.iter().map(|&step| (name(step), step)).collect(),
+                    function: label,
+                });
             }
         }
-        out
+        paths
     }
 }
 

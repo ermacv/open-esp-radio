@@ -11,10 +11,8 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 use oer_chips_family_facts::{
     HandlerRegion, InterruptContract, Memory, Placement, Presence, Region, RegionName, Symbols,
 };
+use oer_tools_image_report::placement::{BootstrapPlacement, NamedSpan, Placement as Placed, Span};
 use std::{collections::BTreeMap, fs, path::Path};
-
-/// Mandatory for every staged bootstrap, including a diagnostic build.
-pub const BOOTSTRAP_REPORT: &str = "bootstrap-placement.txt";
 
 /// The bootstrap may suspend instruction fetch while tuning flash. Its
 /// complete executable image and ordinary constants must therefore be in
@@ -24,7 +22,8 @@ pub const BOOTSTRAP_REPORT: &str = "bootstrap-placement.txt";
 /// non-executable section on the shared script's exact allowlist. `elf` is
 /// the linked bootstrap's bytes; this is the API the image pipeline and the
 /// shared script's link tests (`tests/placement.rs`) stand behind.
-pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<String> {
+/// Mandatory for every staged bootstrap, including a diagnostic build.
+pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<BootstrapPlacement> {
     let elf = oer_tools_analysis_riscv_program::rv32::executable(elf)?;
     let mut violations = Vec::new();
     let mut code_bytes = 0_u64;
@@ -92,9 +91,10 @@ pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<String> {
         )
         .into());
     }
-    Ok(format!(
-        "bootstrap cache-off placement: code={code_bytes} constants={constant_bytes} bytes in SRAM\nresult=PASS\n"
-    ))
+    Ok(BootstrapPlacement {
+        code_bytes,
+        constant_bytes,
+    })
 }
 
 /// What the placement check reads besides the image.
@@ -108,8 +108,9 @@ pub struct Contract<'a> {
 }
 
 /// Audit the ELF `elf` and, when the contract names a flattened image, its
-/// flattened `binary` against `contract`; returns the placement report.
-pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Result<String> {
+/// flattened `binary` against `contract`; returns what the record holds of
+/// the placement.
+pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Result<Placed> {
     let (memory, placement) = (contract.memory, contract.placement);
     let bytes = fs::read(elf)?;
     let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes)?;
@@ -127,7 +128,13 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
                 .into()
         })
     };
-    let mut report = format!("profile={}\n", placement.name);
+    let mut report = Placed {
+        profile: placement.name.to_string(),
+        image: None,
+        text: None,
+        ranges: Vec::new(),
+        interrupt_handlers: None,
+    };
     let mut violations = Vec::new();
     if let Some(image) = &placement.image {
         let binary = binary
@@ -141,7 +148,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
                 "the image {start:#010x}..{end:#010x} is not the {binary_bytes}-byte flat file at {origin:#010x}"
             ));
         }
-        report.push_str(&format!("image={start:#010x}..{end:#010x}\n"));
+        report.image = Some(Span { start, end });
     }
     if let Some(entry) = &placement.entry {
         let at = symbol(&entry.symbol)?;
@@ -153,7 +160,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
                 entry.symbol
             ));
         }
-        report.push_str(&format!("text={start:#010x}..{end:#010x}\n"));
+        report.text = Some(Span { start, end });
     }
     for rule in &placement.range {
         let [start_name, end_name] = &rule.range;
@@ -174,9 +181,11 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
                 bounds.capacity
             ));
         }
-        report.push_str(&format!(
-            "{start_name}..{end_name}={start:#010x}..{end:#010x}\n"
-        ));
+        report.ranges.push(NamedSpan {
+            start_name: start_name.clone(),
+            end_name: end_name.clone(),
+            span: Span { start, end },
+        });
     }
     for rule in &placement.symbol {
         let within = region(rule.region)?;
@@ -242,10 +251,13 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
             &regions,
             &placement.interrupt_handlers,
         ));
-        report.push_str(&format!(
-            "interrupt-handlers={}\n",
-            joined(&placement.interrupt_handlers, ",")
-        ));
+        report.interrupt_handlers = Some(
+            placement
+                .interrupt_handlers
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        );
     }
     if !violations.is_empty() {
         return Err(format!(
@@ -256,7 +268,6 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
         .into());
     }
     audit_stack_swap_entries(&elf, &symbols, &placement.stack_swap, set)?;
-    report.push_str("result=PASS\n");
     Ok(report)
 }
 

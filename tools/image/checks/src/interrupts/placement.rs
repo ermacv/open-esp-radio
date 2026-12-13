@@ -8,10 +8,9 @@ use oer_tools_analysis_elf::{Executable, SymbolKind};
 use oer_tools_chip_profile::Profile;
 use oer_tools_image_stack::{Analysis, HartStack};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Write as _};
+use std::fmt;
 
-/// The full interrupt placement inventory in an image bundle.
-pub const INTERRUPT_PLACEMENT_REPORT: &str = "interrupt-placement.txt";
+use oer_tools_image_report::interrupts as recorded;
 
 /// One hart and priority; zero denotes its exception path.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -160,9 +159,9 @@ pub struct InterruptPlacement {
     references: Vec<DataReference>,
     objects: BTreeMap<(u64, u64), DataObject>,
     sram: Sram,
-    code_summary: String,
-    strict_totals: String,
-    strict_paths: String,
+    code: recorded::CodeSummary,
+    by_region: Vec<(oer_tools_image_report::hot::Place, usize, u64)>,
+    paths: Vec<recorded::CachedPath>,
 }
 
 impl InterruptPlacement {
@@ -208,127 +207,95 @@ impl InterruptPlacement {
             references,
             objects,
             sram: Sram::of(&elf, profile, stacks.contract.memory.sram),
-            code_summary: stacks
+            code: stacks
                 .code_placement
                 .summary(|address| stacks.name(address)),
-            strict_totals: stacks.code_placement.totals(),
-            strict_paths: stacks
-                .code_placement
-                .render_paths(|address| stacks.name(address)),
+            by_region: stacks.code_placement.totals(),
+            paths: stacks.code_placement.paths(|address| stacks.name(address)),
         })
     }
 
-    fn data_bytes(&self) -> u64 {
-        self.objects.values().map(|object| object.size).sum()
+    /// The cached handler data and the SRAM, as the interrupt stack's report
+    /// sums them up.
+    pub fn data(&self) -> recorded::DataSummary {
+        recorded::DataSummary {
+            references: self.references.len(),
+            objects: self.objects.len(),
+            object_bytes: self
+                .objects
+                .values()
+                .fold(0_u64, |sum, object| sum.saturating_add(object.size)),
+            sram_usable: u64::from(self.sram.region.length()),
+            sram_placed: self.sram.placed,
+        }
     }
 
-    /// The code partition, data and SRAM lines following `handler code:`.
-    pub fn summary(&self) -> String {
-        format!(
-            "{}cached handler data: {} references to {} objects, {} bytes\nSRAM: usable {}, placed {}, free {} bytes\n",
-            self.code_summary,
-            self.references.len(),
-            self.objects.len(),
-            self.data_bytes(),
-            self.sram.region.length(),
-            self.sram.placed,
-            self.sram.free(),
-        )
+    /// The strict code of the contexts, as the interrupt stack's report
+    /// sums it up.
+    pub fn code(&self) -> recorded::CodeSummary {
+        self.code.clone()
     }
 
-    /// Complete lists, with deterministic ordering and no truncation.
-    pub fn render(&self) -> String {
-        let mut out = self.summary();
-        out.push_str(
-            "\nCached handler functions (size descending)\nname\taddress\tsize\tlevels\tcrate\tclass\n",
-        );
-        let mut crates: BTreeMap<&str, Total> = BTreeMap::new();
-        for function in &self.functions {
-            let levels = function
-                .levels
+    /// The record's part, with what the image linker placed (`linked`).
+    pub fn part(&self, linked: recorded::Linked) -> recorded::InterruptPlacement {
+        recorded::InterruptPlacement {
+            code: self.code.clone(),
+            functions: self
+                .functions
                 .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(
-                out,
-                "{}\t{:#010x}\t{}\t{}\t{}\t{}",
-                function.name,
-                function.address,
-                function.size,
-                levels,
-                function.krate,
-                function.role
-            );
-            let total = crates.entry(&function.krate).or_default();
-            total.functions += 1;
-            total.bytes += u64::from(function.size);
+                .map(|function| recorded::CachedFunction {
+                    name: function.name.clone(),
+                    address: function.address,
+                    size: function.size,
+                    levels: function.levels.iter().map(ToString::to_string).collect(),
+                    krate: function.krate.clone(),
+                    role: match function.role {
+                        Role::Strict => recorded::Role::Strict,
+                        Role::Task => recorded::Role::Task,
+                    },
+                })
+                .collect(),
+            by_region: self.by_region.clone(),
+            cached_paths: self.paths.clone(),
+            references: self
+                .references
+                .iter()
+                .map(|reference| recorded::DataReference {
+                    name: reference.name.clone(),
+                    function: reference.function,
+                    site: reference.site,
+                    target: reference.target,
+                    object: reference.object,
+                })
+                .collect(),
+            objects: self
+                .objects
+                .values()
+                .map(|object| recorded::DataObject {
+                    address: object.address,
+                    size: object.size,
+                    names: object.names.iter().cloned().collect(),
+                })
+                .collect(),
+            sram: recorded::Sram {
+                origin: self.sram.region.origin(),
+                end: self.sram.region.end(),
+                usable: u64::from(self.sram.region.length()),
+                source: self.sram.source.clone(),
+                ranges: self
+                    .sram
+                    .ranges
+                    .iter()
+                    .map(|range| recorded::SramRange {
+                        name: range.name.clone(),
+                        start: range.start,
+                        end: range.end,
+                    })
+                    .collect(),
+                placed: self.sram.placed,
+            },
+            linked,
         }
-        out.push_str("\nCached handler code by crate\ncrate\tfunctions\tbytes\n");
-        let mut crates: Vec<_> = crates.into_iter().collect();
-        crates.sort_by(|(a, x), (b, y)| y.bytes.cmp(&x.bytes).then(a.cmp(b)));
-        for (krate, total) in crates {
-            let _ = writeln!(out, "{krate}\t{}\t{}", total.functions, total.bytes);
-        }
-        out.push('\n');
-        out.push_str(&self.strict_totals);
-        out.push('\n');
-        out.push_str(&self.strict_paths);
-        out.push_str("\nCached handler data references\nfunction\tfunction address\tsite\ttarget\tobject address\tobject size\tobject names\n");
-        for reference in &self.references {
-            let _ = write!(
-                out,
-                "{}\t{:#010x}\t{:#010x}\t{:#010x}\t",
-                reference.name, reference.function, reference.site, reference.target
-            );
-            match reference.object.and_then(|key| self.objects.get(&key)) {
-                Some(object) => {
-                    let _ = writeln!(
-                        out,
-                        "{:#010x}\t{}\t{}",
-                        object.address,
-                        object.size,
-                        object.names.iter().cloned().collect::<Vec<_>>().join(" | ")
-                    );
-                }
-                None => out.push_str("?\t?\tno sized data symbol\n"),
-            }
-        }
-        out.push_str("\nCached handler data objects\naddress\tsize\tnames\n");
-        for object in self.objects.values() {
-            let _ = writeln!(
-                out,
-                "{:#010x}\t{}\t{}",
-                object.address,
-                object.size,
-                object.names.iter().cloned().collect::<Vec<_>>().join(" | ")
-            );
-        }
-        let unknown = self
-            .references
-            .iter()
-            .filter(|reference| reference.object.is_none())
-            .count();
-        let _ = writeln!(
-            out,
-            "\nData accounting: {unknown} references without a sized data symbol; object bytes cover sized objects only. Code targets are excluded. Aliases of the same address and size count once; interior addresses count the whole object. Only static references from resolved handler code are measured."
-        );
-        out.push_str("\nSRAM accounting\n");
-        let _ = writeln!(
-            out,
-            "usable range: {:#010x}..{:#010x}\nboundary source: {}\nPlaced bytes are the union of placement ranges and allocated SRAM sections, including NOLOAD IRQ stacks and DMA; overlaps count once.\nname\tstart\tend",
-            self.sram.region.origin(),
-            self.sram.region.end(),
-            self.sram.source
-        );
-        for range in &self.sram.ranges {
-            let _ = writeln!(
-                out,
-                "{}\t{:#010x}\t{:#010x}",
-                range.name, range.start, range.end
-            );
-        }
-        out
     }
 }
 

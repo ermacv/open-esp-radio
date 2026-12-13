@@ -525,7 +525,10 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
         );
         if split {
             let (_, report) = result.unwrap();
-            assert!(report.unwrap().contains("mapped-segments=2 expected=2"));
+            assert_eq!(
+                report,
+                Some(oer_tools_image_report::placement::BootstrapLoader { mapped_segments: 2 })
+            );
         } else {
             let error = result.unwrap_err().to_string();
             assert!(

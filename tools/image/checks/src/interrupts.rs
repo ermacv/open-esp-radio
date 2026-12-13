@@ -20,7 +20,9 @@ use crate::stack::{ADMITTED, Image, contract::Contract};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
 mod placement;
-pub use placement::{INTERRUPT_PLACEMENT_REPORT, InterruptPlacement};
+pub use placement::InterruptPlacement;
+
+use oer_tools_image_report::interrupts as recorded;
 mod classes;
 pub use classes::{Breach, CachedData, Finding};
 pub(crate) mod code;
@@ -34,6 +36,8 @@ pub use allocation::LinkedStack;
 
 /// The interrupt stacks' report in an image build's output directory.
 pub const INTERRUPT_REPORT: &str = "interrupt-stack.txt";
+/// The interrupt placement's report, which a refusal names.
+pub const INTERRUPT_PLACEMENT_REPORT: &str = "interrupt-placement.txt";
 
 /// Each hart's interrupt stack of the runtime ELF `elf`.
 pub struct InterruptStacks {
@@ -110,9 +114,6 @@ pub struct HandlerCode {
     /// while the cache is off.
     pub cached: Vec<u32>,
 }
-
-/// Sites of each kind the report lists.
-const SHOWN: usize = 10;
 
 /// The interrupt gate's policy for code placement and stack bounds, apart
 /// from the analysis, which always reports all it can.
@@ -427,93 +428,65 @@ impl InterruptStacks {
     }
 
     /// Each table entry's class, the breaches of the hardware class and the
-    /// panic sites of strict code.
-    fn render_classes(&self) -> String {
-        let mut out = String::new();
-        let _ = writeln!(
-            out,
-            "classes: {} entries, {} misplaced, {} hardware-class breaches",
-            self.table
+    /// panic sites of strict code, as the record holds them.
+    fn classes(&self) -> recorded::Classes {
+        recorded::Classes {
+            entries: self
+                .table
                 .iter()
-                .filter(|entry| entry.handler.is_some())
-                .count(),
-            self.misplaced.len(),
-            self.hardware.len()
-        );
-        for entry in self.table.iter() {
-            let Some(handler) = entry.handler else {
-                continue;
-            };
-            let _ = writeln!(
-                out,
-                "  {} ({entry}): core {} level {}, {}",
-                self.name(handler),
-                entry.core,
-                entry.level,
-                entry.class()
-            );
+                .filter_map(|entry| {
+                    let handler = entry.handler?;
+                    Some(recorded::ClassEntry {
+                        handler: self.name(handler),
+                        entry: entry.to_string(),
+                        core: entry.core,
+                        level: entry.level,
+                        class: entry.class().to_string(),
+                    })
+                })
+                .collect(),
+            misplaced: self.misplaced.clone(),
+            hardware: self
+                .hardware
+                .iter()
+                .map(|finding| recorded::Breach {
+                    subject: finding.subject.clone(),
+                    function: self.name(finding.function),
+                    site: finding.site,
+                    breach: finding.breach.to_string(),
+                })
+                .collect(),
+            strict_data: self
+                .strict_data
+                .iter()
+                .map(|data| recorded::StrictData {
+                    subject: data.subject.clone(),
+                    references: data.references,
+                    writable: data.writable.iter().cloned().collect(),
+                    read_only: data.read_only.iter().cloned().collect(),
+                })
+                .collect(),
+            panics: self
+                .code_placement
+                .contexts
+                .iter()
+                .map(|context| recorded::ContextPanics {
+                    context: context.to_string(),
+                    calls: context
+                        .panics
+                        .iter()
+                        .map(|&(caller, callee)| self.call(caller, callee))
+                        .collect(),
+                })
+                .collect(),
         }
-        for problem in &self.misplaced {
-            let _ = writeln!(out, "  misplaced: {problem}");
+    }
+
+    fn call(&self, caller: u32, callee: u32) -> recorded::Call {
+        recorded::Call {
+            caller: self.name(caller),
+            callee: self.name(callee),
         }
-        for finding in &self.hardware {
-            let _ = writeln!(
-                out,
-                "  {}: {} at {:#010x} {}",
-                finding.subject,
-                self.name(finding.function),
-                finding.site,
-                finding.breach
-            );
-        }
-        for data in &self.strict_data {
-            if data.references == 0 {
-                continue;
-            }
-            let _ = writeln!(
-                out,
-                "strict cached data of {} (reported only): {} references, {} writable objects, {} \
-                 read-only objects",
-                data.subject,
-                data.references,
-                data.writable.len(),
-                data.read_only.len()
-            );
-            for (kind, objects) in [("writable", &data.writable), ("read-only", &data.read_only)] {
-                if !objects.is_empty() {
-                    let _ = writeln!(
-                        out,
-                        "    {kind}: {}",
-                        objects.iter().cloned().collect::<Vec<_>>().join(", ")
-                    );
-                }
-            }
-        }
-        let panics: usize = self
-            .code_placement
-            .contexts
-            .iter()
-            .map(|context| context.panics.len())
-            .sum();
-        let _ = writeln!(
-            out,
-            "strict code panics (reported only): {panics} calls into the panic machinery"
-        );
-        for context in &self.code_placement.contexts {
-            if context.panics.is_empty() {
-                continue;
-            }
-            let _ = writeln!(out, "  {context}: {}", context.panics.len());
-            for (caller, callee) in &context.panics {
-                let _ = writeln!(
-                    out,
-                    "    {} calls {}",
-                    self.name(*caller),
-                    self.name(*callee)
-                );
-            }
-        }
-        out
     }
 
     /// Whether the level `level` of hart `core` is a `Hardware` context.
@@ -528,18 +501,15 @@ impl InterruptStacks {
             .unwrap_or_else(|| format!("{address:#010x}"))
     }
 
-    /// Each hart's bound, its levels and their critical paths.
-    pub fn render(&self) -> String {
-        self.render_report(None)
-    }
-
-    /// The stack report with placement measurements after its handler inventory.
-    pub fn render_with_placement(&self, placement: &InterruptPlacement) -> String {
-        self.render_report(Some(placement))
-    }
-
-    fn render_report(&self, placement: Option<&InterruptPlacement>) -> String {
-        let name = |address: u32| self.name(address);
+    /// The record's part: each hart's bound, its levels and their critical
+    /// paths, with the strict `code` and the cached `data` of the
+    /// placement, and what the image linker placed (`linked`).
+    pub fn part(
+        &self,
+        code: recorded::CodeSummary,
+        data: Option<recorded::DataSummary>,
+        linked: Option<recorded::Linked>,
+    ) -> recorded::InterruptStack {
         let mut resources = (*self.resources).clone();
         if self.expression_limited_functions != 0 {
             resources
@@ -548,149 +518,134 @@ impl InterruptStacks {
                     oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
-        let mut out = crate::stack::budget::header(&resources);
-        let _ = writeln!(out, "{}", self.traps);
-        if self.expression_limited_functions != 0 {
-            let _ = writeln!(
-                out,
-                "expression limits: {} functions",
-                self.expression_limited_functions
-            );
-        }
-        out.push_str(&self.render_allocations());
-        out.push_str(&self.render_guards());
-        if self.level_writers.is_empty() {
-            let _ = writeln!(
-                out,
-                "levels: checked, every CLIC level and route writer runs in start-up or the table"
-            );
-        } else {
-            let _ = writeln!(out, "levels: not checked");
-            for problem in &self.level_writers {
-                let _ = writeln!(out, "  {problem}");
-            }
-        }
-        out.push_str(&self.render_classes());
-        let code = &self.handler_code;
-        let _ = writeln!(
-            out,
-            "handler code: {} floating-point sites, {} calls into the panic machinery, {} \
-             functions in cached memory",
-            code.float.len(),
-            code.panics.len(),
-            code.cached.len()
-        );
-        if let Some(placement) = placement {
-            out.push_str(&placement.summary());
-        } else {
-            out.push_str(&self.code_placement.summary(name));
-        }
-        for (function, site) in code.float.iter().take(SHOWN) {
-            let _ = writeln!(
-                out,
-                "  floating point at {site:#010x} in {}",
-                name(*function)
-            );
-        }
-        for (caller, callee) in code.panics.iter().take(SHOWN) {
-            let _ = writeln!(out, "  {} calls {}", name(*caller), name(*callee));
-        }
-        for function in code.cached.iter().take(SHOWN) {
-            let _ = writeln!(out, "  in cached memory: {}", name(*function));
-        }
-        if self
-            .code_placement
-            .contexts
+        let name = |address: u32| self.name(address);
+        let depth = |bytes: Option<u64>, partial: u64| match bytes {
+            Some(bytes) => recorded::Depth::Bound(bytes),
+            None => recorded::Depth::Partial(partial),
+        };
+        let harts = self
+            .harts
             .iter()
-            .any(|context| !context.cached_paths.is_empty())
-        {
-            out.push_str(&self.code_placement.render_paths(name));
-        }
-        let _ = writeln!(
-            out,
-            "panic code: {} functions in cached memory",
-            self.panic_code.cached.len()
-        );
-        for function in self.panic_code.cached.iter().take(SHOWN) {
-            let _ = writeln!(out, "  in cached memory: {}", name(*function));
-        }
-        let _ = writeln!(
-            out,
-            "hardware and terminal data: {} static references into cached memory",
-            self.terminal_data.len()
-        );
-        for (function, site, target) in self.terminal_data.iter().take(SHOWN) {
-            let _ = writeln!(
-                out,
-                "  {} at {site:#010x} references {target:#010x}",
-                name(*function)
-            );
-        }
-        for hart in &self.harts {
-            let _ = writeln!(
-                out,
-                "hart {}: {} of {} usable bytes, {}",
-                hart.core,
-                hart.bytes
-                    .map_or(format!("{} + ?", hart.partial), |bytes| bytes.to_string()),
-                self.usable_bytes(hart.core)
-                    .map_or_else(|error| error.to_string(), |bytes| bytes.to_string()),
-                crate::stack::bound_state(
+            .map(|hart| recorded::Hart {
+                core: hart.core,
+                bound: depth(hart.bytes, hart.partial),
+                usable: match self.usable_bytes(hart.core) {
+                    Ok(bytes) => recorded::Measured::Bytes(u64::from(bytes)),
+                    Err(error) => recorded::Measured::Unknown(error.to_string()),
+                },
+                state: crate::stack::bound_state(
                     hart.bytes,
                     &hart.assumptions(),
-                    !hart.level_drops().is_empty()
-                )
-            );
-            for assumption in hart.assumptions() {
-                let _ = writeln!(out, "  assumes {assumption}");
-            }
-            let drops = hart.level_drops();
-            if drops.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "  nesting: checked, no handler can lower the interrupt level"
-                );
+                    !hart.level_drops().is_empty(),
+                ),
+                assumptions: hart
+                    .assumptions()
+                    .into_iter()
+                    .map(|assumption| assumption.to_string())
+                    .collect(),
+                drops: hart
+                    .level_drops()
+                    .into_iter()
+                    .map(|(site, drop)| (site, drop.to_string()))
+                    .collect(),
+                levels: hart
+                    .levels
+                    .iter()
+                    .chain([&hart.exception])
+                    .map(|level| recorded::Level {
+                        label: if level.level == 0 {
+                            format!("exception x{}", hart.exception_copies)
+                        } else {
+                            format!(
+                                "level {} ({})",
+                                level.level,
+                                classes::context_class(&self.table, hart.core, level.level)
+                            )
+                        },
+                        bound: depth(level.bytes, level.partial),
+                        frame: level.frame,
+                        path: level
+                            .bound
+                            .path
+                            .iter()
+                            .map(|&(function, frame)| (frame, name(function)))
+                            .collect(),
+                        unresolved: level
+                            .bound
+                            .unresolved
+                            .iter()
+                            .map(|(site, reason)| recorded::Unresolved {
+                                reason: reason.to_string(),
+                                site: *site,
+                                function: name(*site),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        recorded::InterruptStack {
+            analysis_resources: crate::stack::budget::resources_json(&resources),
+            traps: self.traps.to_string(),
+            expression_limited_functions: self.expression_limited_functions,
+            allocations: self.allocations(),
+            guards: self.guards(),
+            level_writers: if self.level_writers.is_empty() {
+                recorded::LevelWriters::Checked
             } else {
-                let _ = writeln!(
-                    out,
-                    "  nesting: conditional, a level may nest in itself where a handler lowers \
-                     the interrupt level:"
-                );
-                for (site, drop) in drops {
-                    let _ = writeln!(out, "    {drop} at {site:#010x}");
+                recorded::LevelWriters::NotChecked {
+                    problems: self.level_writers.clone(),
                 }
-            }
-            for level in hart.levels.iter().chain([&hart.exception]) {
-                let label = if level.level == 0 {
-                    format!("exception x{}", hart.exception_copies)
-                } else {
-                    format!(
-                        "level {} ({})",
-                        level.level,
-                        classes::context_class(&self.table, hart.core, level.level)
-                    )
-                };
-                let _ = writeln!(
-                    out,
-                    "  {label}: {} (entry frame {})",
-                    level
-                        .bytes
-                        .map_or(format!("{} + ?", level.partial), |bytes| bytes.to_string()),
-                    level.frame
-                );
-                for (function, frame) in &level.bound.path {
-                    let _ = writeln!(out, "    {frame:>6} {}", name(*function));
-                }
-                for (site, reason) in &level.bound.unresolved {
-                    let _ = writeln!(
-                        out,
-                        "    unresolved {reason} at {site:#010x} in {}",
-                        name(*site)
-                    );
-                }
-            }
+            },
+            classes: self.classes(),
+            handler_code: recorded::HandlerCode {
+                float: self
+                    .handler_code
+                    .float
+                    .iter()
+                    .map(|&(function, site)| (name(function), site))
+                    .collect(),
+                panics: self
+                    .handler_code
+                    .panics
+                    .iter()
+                    .map(|&(caller, callee)| self.call(caller, callee))
+                    .collect(),
+                cached: self.handler_code.cached.iter().map(|&f| name(f)).collect(),
+            },
+            code,
+            data,
+            cached_paths: self.code_placement.paths(name),
+            panic_code_cached: self.panic_code.cached.iter().map(|&f| name(f)).collect(),
+            terminal_data: self
+                .terminal_data
+                .iter()
+                .map(|&(function, site, target)| recorded::TerminalReference {
+                    function: name(function),
+                    site,
+                    target,
+                })
+                .collect(),
+            harts,
+            linked,
         }
-        out
+    }
+
+    /// The report of the stacks alone (the image linker's, a refusal's
+    /// text): their code as the code placement sums it up, no data
+    /// measured, nothing linked.
+    pub fn render(&self) -> String {
+        self.part(
+            self.code_placement.summary(|address| self.name(address)),
+            None,
+            None,
+        )
+        .render()
+    }
+
+    /// The guards' table alone.
+    fn render_guards(&self) -> String {
+        recorded::render_guards(&self.guards())
     }
 }
 

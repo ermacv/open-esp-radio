@@ -34,8 +34,8 @@ fn the_symbol_table_selects_unlikely_and_assembly_sections_without_guessing() {
         let plan = Placement::select(&[requested("strict")], &inputs, 12).unwrap();
         assert_eq!(plan.fragment(), format!("\"actual.o\"(\"{name}\");\n"));
         assert_eq!(plan.functions[0].other_symbols, ["co_resident"]);
-        assert!(plan.render().contains("co_resident"));
-        assert!(plan.render().contains("whole input sections"));
+        assert!(plan.linked().render().contains("co_resident"));
+        assert!(plan.linked().render().contains("whole input sections"));
     }
 }
 
@@ -95,7 +95,7 @@ fn no_strict_functions_produce_an_empty_fragment_even_without_free_sram() {
     let plan = Placement::select(&[], &[section(".text", &["ordinary"], 4)], 0).unwrap();
     assert_eq!(plan.fragment(), "");
     assert_eq!(
-        plan.summary(),
+        plan.linked().summary(),
         "strict code placed by the image linker: 0 functions, 0 bytes\n\
          strict data placed by the image linker: 0 input sections, 0 bytes; \
          0 addresses no input section holds\n"

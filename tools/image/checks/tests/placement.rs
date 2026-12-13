@@ -171,6 +171,7 @@ fn the_bootstrap_script_places_out_of_line_code_and_constants_in_sram() {
     assert!(
         bootstrap(SRAM, FLASH, &bytes)
             .unwrap()
+            .render()
             .contains("result=PASS")
     );
     let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
