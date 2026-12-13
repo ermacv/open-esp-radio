@@ -124,6 +124,8 @@ pub enum HostScript {
         commands: &'static [usize],
         busy: Duration,
     },
+    /// Each host idle as its own [`HostIdle`] says, host 0's first.
+    PerHost([HostIdle; 2]),
 }
 
 /// One host's state.
@@ -244,6 +246,11 @@ impl<S: AnalogSpace> AnalogMaster<S> {
         let state = self.state(host);
         let idle = match self.script {
             HostScript::Idle(idle) => idle.idle(read.now, state.command_at),
+            HostScript::PerHost([zero, one]) => match host {
+                Host::Host0 => zero,
+                Host::Host1 => one,
+            }
+            .idle(read.now, state.command_at),
             HostScript::StuckFrom(command) => self.commands.get() <= command,
             HostScript::BusyAfter { commands, busy } => {
                 let published = self.commands.get();

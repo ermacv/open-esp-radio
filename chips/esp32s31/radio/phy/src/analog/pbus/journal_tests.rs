@@ -551,52 +551,27 @@ fn the_restore_writes_the_rom_s_twelve_group_boundaries() {
     assert_eq!(difference, None);
 }
 
-/// A parent of the test: its inputs name the ending and the command.
-struct Parent(ForceTest);
-
-impl super::ParentForceTest for Parent {
-    type Completion = Result<ForceTest, ForceTest>;
-
-    fn command(&self) -> ForceTest {
-        self.0
-    }
-
-    fn completed(self) -> Self::Completion {
-        Ok(self.0)
-    }
-
-    fn timed_out(self) -> Self::Completion {
-        Err(self.0)
-    }
-}
-
 #[test]
-fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
+fn a_force_test_runs_on_the_bus_and_answers_its_ending() {
     let command = CLEAR[3];
     let run = |idle| {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
         let mut record = PhyRecord::CLEAN;
         let (completion, _) = timed(&mut log, |counter, hardware| {
-            super::force_for_parent(
-                counter,
-                hardware,
-                Parent(command),
-                &mut record,
-                WaitSite::TxIq,
-            )
+            super::force(counter, hardware, command, &mut record, WaitSite::TxIq)
         });
         let pbus = &log.answers().fe.pbus;
         (completion, record, (pbus.commands(), pbus.open()))
     };
-    // Idle: the command published and closed, the parent's completed input.
+    // Idle: the command published and closed, done.
     let (completion, record, end) = run(HostIdle::AfterEachCommand(LAST_READ));
-    assert_eq!(completion, Ok(command));
+    assert_eq!(completion, Ok(()));
     assert_eq!(record, PhyRecord::CLEAN);
     assert_eq!(end, (1, false));
-    // Never idle: the command left open, recorded at the parent's site, the
-    // parent's timed-out input.
+    // Never idle: the command left open, recorded at the caller's site, the
+    // PBUS fault.
     let (completion, record, end) = run(HostIdle::Never);
-    assert_eq!(completion, Err(command));
+    assert_eq!(completion, Err(crate::fault::PhyFault::Pbus));
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
         Some((WaitSite::TxIq, Transaction::Pbus(command)))

@@ -150,7 +150,7 @@ impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
 /// The prelude inside the force's level: the frequency module's reset, the
 /// hardware frequency control off and its 2 µs, each I2C master reset when
 /// busy (`phy_i2c_master_reset`). The master that stays busy, if one does.
-async fn before_calibration<D, T, R>(
+pub(super) async fn before_calibration<D, T, R>(
     timer: &T,
     registers: &mut R,
 ) -> Result<Result<(), Host>, PhyTargetPortError>

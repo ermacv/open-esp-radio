@@ -13,6 +13,7 @@ use oer_portable_cooperate::CooperativeTimer as Timer;
 use core::marker::PhantomData;
 
 mod baseband;
+mod bluetooth;
 pub mod calibration;
 pub(crate) mod channel;
 pub(crate) mod pass;
@@ -21,12 +22,7 @@ mod rf_init;
 pub(crate) mod tracking;
 
 use crate::{
-    calibration::bluetooth::{
-        PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
-        PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
-    },
     channel::ChannelRequest,
-    record::{PhyRecord, WaitSite},
     state::PhyState,
     target_executor::{PhyTargetPortError, read_i2c_direct, write_i2c_direct},
     tracking::parameters::PhyParamTrackingOutcome,
@@ -51,9 +47,7 @@ pub use radio_lifecycle::{
 #[cfg(test)]
 mod journal_tests;
 
-use oer_chips_esp32s31_hal::system::owner::{
-    PhyInitializationAccess, SharedPhyAccess, SharedPhyContext,
-};
+use oer_chips_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
 
 /// The maintaining owner's PHY grant-protect request.
 ///
@@ -239,172 +233,6 @@ impl<
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
 > TargetCompleter<'_, D, T>
 {
-    async fn complete_bluetooth_tx_power(
-        &self,
-        binding: PhyBluetoothTxPowerExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        record: &mut PhyRecord,
-    ) -> Result<PhyBluetoothTxPowerCompletion, PhyTargetPortError> {
-        match binding {
-            PhyBluetoothTxPowerExternalBinding::I2c(operation) => {
-                use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlFailure;
-                oer_chips_esp32s31_hal::radio::phy::i2c::run_bluetooth_tx_power_control(
-                    registers,
-                    operation,
-                    crate::executor::wait::poll::observed(
-                        self.timer,
-                        crate::executor::wait::Polled::BusCommand,
-                    ),
-                )
-                .map(PhyBluetoothTxPowerCompletion::I2cControl)
-                .map_err(|failure| match failure {
-                    // A bus wait that ran out is its edge's timeout, as it
-                    // was through the old transaction; no site of the record
-                    // names this operation.
-                    BluetoothTxPowerControlFailure::Bus(_) => {
-                        PhyTargetPortError::HardwareEdgeTimedOut
-                    }
-                    BluetoothTxPowerControlFailure::TemperatureUnavailable
-                    | BluetoothTxPowerControlFailure::RestorePending
-                    | BluetoothTxPowerControlFailure::RestoreNotPending => {
-                        PhyTargetPortError::HardwareInvariant
-                    }
-                })
-            }
-            PhyBluetoothTxPowerExternalBinding::Prepare(parameters) => {
-                Ok(PhyBluetoothTxPowerCompletion::Prepare(
-                    crate::tx::calibration::enter_tx_calibration(
-                        self.timer,
-                        registers,
-                        parameters,
-                        record,
-                        WaitSite::TxCalibrationEnvironment,
-                    ),
-                ))
-            }
-            PhyBluetoothTxPowerExternalBinding::Cleanup => {
-                Ok(PhyBluetoothTxPowerCompletion::Cleanup(
-                    crate::tx::calibration::exit_tx_calibration::<D, _>(
-                        self.timer,
-                        registers,
-                        record,
-                        WaitSite::TxCalibrationEnvironment,
-                    ),
-                ))
-            }
-            PhyBluetoothTxPowerExternalBinding::Pbus(binding) => {
-                Ok(crate::analog::pbus::force_for_parent(
-                    self.timer,
-                    registers,
-                    binding,
-                    record,
-                    WaitSite::BluetoothTxPower,
-                ))
-            }
-            PhyBluetoothTxPowerExternalBinding::ReadPbus(binding) => {
-                Ok(binding.execute_target(registers))
-            }
-            PhyBluetoothTxPowerExternalBinding::Calibration { parameters } => {
-                // The Bluetooth step's power place is this frame's; the
-                // completion carries the four bytes the step reads of it.
-                let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
-                Ok(PhyBluetoothTxPowerCompletion::Calibration(
-                    crate::tx::power::tx_power::<D, _>(
-                        self.timer,
-                        registers,
-                        &parameters,
-                        crate::tx::power::PhyTxPowerMode::Bluetooth,
-                        &mut place,
-                        record,
-                        WaitSite::TxPower,
-                    )
-                    .map(|written| {
-                        crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome::of(
-                            written.place(),
-                        )
-                    }),
-                ))
-            }
-        }
-    }
-
-    async fn complete_bluetooth_tx_gain(
-        &self,
-        binding: PhyBluetoothTxGainInitExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        record: &mut PhyRecord,
-    ) -> Result<PhyBluetoothTxGainInitCompletion, PhyTargetPortError> {
-        match binding {
-            PhyBluetoothTxGainInitExternalBinding::Rfpll(frequency) => {
-                Ok(PhyBluetoothTxGainInitCompletion::Rfpll(
-                    crate::analog::rfpll::set_table_frequency::<D, _>(
-                        self.timer,
-                        registers,
-                        frequency,
-                        record,
-                        WaitSite::BluetoothTxGainFrequency,
-                    ),
-                ))
-            }
-            PhyBluetoothTxGainInitExternalBinding::TxCap(capacitance) => {
-                Ok(PhyBluetoothTxGainInitCompletion::TxCap(
-                    crate::tx::power::bluetooth_tx_cap(self.timer, registers, capacitance, record),
-                ))
-            }
-            PhyBluetoothTxGainInitExternalBinding::TxDc => {
-                // COPY: as the power's, the three Bluetooth rows (24 bytes)
-                // into the completion.
-                let mut place = crate::tx::dc_offset::TxDc::UNMEASURED;
-                Ok(PhyBluetoothTxGainInitCompletion::TxDc(
-                    crate::tx::dc_offset::tx_dc::<D, _>(
-                        self.timer,
-                        registers,
-                        crate::tx::dc_offset::PhyTxDcMode::Bluetooth,
-                        &mut place,
-                        record,
-                        WaitSite::TxDcOffset,
-                    )
-                    .map(|written| written.place().power_detector_rows()),
-                ))
-            }
-            PhyBluetoothTxGainInitExternalBinding::TxPower(binding) => {
-                Ok(PhyBluetoothTxGainInitCompletion::TxPower(
-                    self.complete_bluetooth_tx_power(binding, registers, record)
-                        .await?,
-                ))
-            }
-            PhyBluetoothTxGainInitExternalBinding::TxDcPwdet { parameters } => {
-                // COPY: the rows in and out of this frame's place (24 bytes
-                // each way), as the Bluetooth step's machine carries them.
-                let mut place =
-                    crate::tx::dc_offset::TxDc::with_power_detector_rows(parameters.dco);
-                Ok(PhyBluetoothTxGainInitCompletion::TxDcPwdet(
-                    calibration::tx_dc_pwdet::<D, _, _>(
-                        self.timer,
-                        registers,
-                        &mut place,
-                        crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth,
-                        &mut crate::tx::sar::Unwatched,
-                        record,
-                    )?
-                    .map(|total_measurements| {
-                        crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-                            dco: place.power_detector_rows(),
-                            total_measurements,
-                        }
-                    }),
-                ))
-            }
-            PhyBluetoothTxGainInitExternalBinding::ForceTxRx(force) => {
-                crate::analog::pbus::force_txrx::<D, _>(self.timer, registers, force);
-                Ok(PhyBluetoothTxGainInitCompletion::TxRxForced(force))
-            }
-            PhyBluetoothTxGainInitExternalBinding::Publish(binding) => {
-                Ok(binding.execute_target(registers))
-            }
-        }
-    }
-
     async fn select_channel_hal<P, O: PhyTargetObserver>(
         &self,
         state: &mut PhyState,

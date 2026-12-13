@@ -369,6 +369,28 @@ fn a_busy_sample_is_one_read_of_the_host_s_busy_bit() {
     }
 }
 
+/// A script of each host's own: host 1 busy while host 0 is idle, and the
+/// reverse.
+#[test]
+fn each_host_reads_busy_as_its_own_script_says() {
+    for (scripts, busy) in [
+        ([HostIdle::AtFirstRead, HostIdle::Never], (false, true)),
+        ([HostIdle::Never, HostIdle::AtFirstRead], (true, false)),
+    ] {
+        let found = same(
+            || scripted(HostScript::PerHost(scripts)),
+            |master, _| (is_busy(master, Host::Host0), is_busy(master, Host::Host1)),
+            |master, _| {
+                (
+                    master.read_i2c0_ctrl().i2c0_busy(),
+                    master.read_i2c1_ctrl().i2c1_busy(),
+                )
+            },
+        );
+        assert_eq!(found, busy, "{scripts:?}");
+    }
+}
+
 #[test]
 fn the_data_is_one_read_of_the_host_s_data_field() {
     // A read command published on each host, then its data: the register's
