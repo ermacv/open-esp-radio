@@ -87,6 +87,144 @@ pub fn calls(entries: &[Entry<Mark>]) -> Vec<(usize, u32)> {
         .collect()
 }
 
+/// Each operation of the vendor's our record marks as left out by
+/// decision ([`Mark::Omitted`]): its record entry and the vendor's function
+/// that makes it.
+pub fn omitted(entries: &[Entry<Mark>]) -> Vec<(usize, &'static str)> {
+    entries
+        .iter()
+        .enumerate()
+        .filter_map(|(at, entry)| match entry {
+            Entry::Mark(Mark::Omitted(function)) => Some((at, *function)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a declared omission admitted in a block: the vendor's function and
+/// how many of its accesses ours left out there.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Admitted {
+    /// The mark's record entry in ours.
+    pub at: usize,
+    pub function: &'static str,
+    /// The record entries of the vendor's accesses it admitted.
+    pub vendor: Vec<usize>,
+}
+
+/// The accesses of the vendor's a declared omission may admit at one mark.
+const ADMITTED_AT_MOST: usize = 8;
+
+/// The accesses after an admission that must be the same on both sides
+/// (or as many as the block has left) for the admission to stand.
+const AGREED_AFTER: usize = 4;
+
+/// Whether `block` is declared: its two sides the same access for access,
+/// but where our record holds a mark of [`omitted`] just before our next
+/// access and the vendor's next accesses, each made in the function the
+/// mark names (`function_of`, by the vendor's record entry), are the
+/// operation ours leaves out: at most [`ADMITTED_AT_MOST`] of them, after
+/// which the two sides are the same again for [`AGREED_AFTER`] accesses or
+/// to the block's end. At a mark the admission is tried first: the
+/// operation left out may look like ours that follows it (a read of the
+/// word ours then reads). Each mark admits once. The block is declared
+/// where every access of both sides is so explained; what each mark
+/// admitted, in order. None where any access is not.
+pub fn declared<'f>(
+    block: &Block,
+    (ours, vendor): (&[Item], &[Item]),
+    marks: &[(usize, &'static str)],
+    function_of: impl Fn(usize) -> Option<&'f str>,
+) -> Option<Vec<Admitted>> {
+    // The block's start goes back over the accesses both sides share before
+    // it, as many as an admission may take: the operation left out may be
+    // the same as ours that follows it, which the block's cut counts shared.
+    let back = (0..=ADMITTED_AT_MOST)
+        .take_while(|&back| {
+            back == 0
+                || match (
+                    block.ours.start.checked_sub(back).and_then(|at| ours.get(at)),
+                    block.vendor.start.checked_sub(back).and_then(|at| vendor.get(at)),
+                ) {
+                    (Some((_, a)), Some((_, b))) => a == b,
+                    _ => false,
+                }
+        })
+        .last()
+        .unwrap_or(0);
+    let ours_start = block.ours.start.saturating_sub(back);
+    let vendor_start = block.vendor.start.saturating_sub(back);
+    let ours_items = ours.get(ours_start..block.ours.end)?;
+    let vendor_items = vendor.get(vendor_start..block.vendor.end)?;
+    // Our entry before the walk's first access, below which a mark is not
+    // the block's.
+    let before = ours_start
+        .checked_sub(1)
+        .and_then(|at| ours.get(at))
+        .map(|(entry, _)| *entry);
+    let agree = |i: usize, j: usize| {
+        let ours_after = ours_items.get(i..).unwrap_or_default();
+        let vendor_after = vendor_items.get(j..).unwrap_or_default();
+        let length = AGREED_AFTER.min(ours_after.len()).min(vendor_after.len());
+        (length == AGREED_AFTER || ours_after.len() == vendor_after.len())
+            && ours_after
+                .iter()
+                .zip(vendor_after)
+                .take(length)
+                .all(|((_, a), (_, b))| a == b)
+    };
+    let mut admitted = Vec::new();
+    let mut used = std::collections::BTreeSet::new();
+    let (mut i, mut j) = (0_usize, 0_usize);
+    loop {
+        let next_ours = ours_items.get(i);
+        // The mark between our last access and our next (or the block's
+        // end), not used yet.
+        let low = i
+            .checked_sub(1)
+            .and_then(|at| ours_items.get(at))
+            .map(|(entry, _)| *entry)
+            .or(before);
+        let high = next_ours.map(|(entry, _)| *entry);
+        let mark = marks.iter().find(|(entry, _)| {
+            low.is_none_or(|low| *entry > low)
+                && high.is_none_or(|high| *entry < high)
+                && !used.contains(entry)
+        });
+        if let Some(&(at, function)) = mark {
+            let rest = vendor_items.get(j..).unwrap_or_default();
+            let skip = (1..=ADMITTED_AT_MOST.min(rest.len())).find(|&count| {
+                rest.get(..count).unwrap_or_default().iter().all(|(entry, _)| {
+                    function_of(*entry) == Some(function)
+                }) && agree(i, j.saturating_add(count))
+            });
+            if let Some(count) = skip {
+                used.insert(at);
+                admitted.push(Admitted {
+                    at,
+                    function,
+                    vendor: rest
+                        .get(..count)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|(entry, _)| *entry)
+                        .collect(),
+                });
+                j = j.saturating_add(count);
+                continue;
+            }
+        }
+        match (next_ours, vendor_items.get(j)) {
+            (None, None) => return Some(admitted),
+            (Some((_, a)), Some((_, b))) if a == b => {
+                i = i.saturating_add(1);
+                j = j.saturating_add(1);
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// How a block's two sides differ, as far as the accesses tell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {

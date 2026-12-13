@@ -4,7 +4,7 @@
 
 use core::cell::{Cell, RefCell};
 
-use oer_chips_esp32s31_radio_phy::executor::wait::{Edge, Polled, Span, WaitTally, Waited};
+use oer_chips_esp32s31_radio_phy::executor::wait::{Edge, Omitted, Polled, Span, WaitTally, Waited};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
@@ -91,6 +91,12 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
             (Span::TxDcPowerDetector, Edge::Ended) => self.log.mark(Mark::SpanEnded),
         }
         self.edges.borrow_mut().push(self.log.answers().analog());
+    }
+
+    /// The place of an operation of the vendor's that ours leaves out is
+    /// marked with the vendor's function that makes it.
+    fn omitted(&self, omitted: Omitted) {
+        self.log.mark(Mark::Omitted(omitted.vendor_function()));
     }
 }
 

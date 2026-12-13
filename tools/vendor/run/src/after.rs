@@ -611,6 +611,7 @@ pub fn compare(
             .parent()
             .map(|_| procedures::split(ours_entries, vendor_entries)),
         vendor_calls: crate::blocks::calls(vendor_entries),
+        ours_omitted: crate::blocks::omitted(ours_entries),
         // The edges each registration marked are before the entry's.
         spans: span.map(|_| {
             Spans::of(

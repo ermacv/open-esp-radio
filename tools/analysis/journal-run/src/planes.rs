@@ -64,6 +64,10 @@ pub enum Mark {
     /// That procedure ends: natively its counter says so; on the machine,
     /// the call's return.
     SpanEnded,
+    /// A procedure run natively, through its counter: here the vendor makes
+    /// an operation ours leaves out by decision, in the function named. It
+    /// asks nothing of time and is no access.
+    Omitted(&'static str),
 }
 
 /// How a wait ended.
@@ -136,7 +140,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             // of time itself.
             Entry::Mark(Mark::PollBegan) => at.saturating_add(1),
             // A call names a procedure's start; it asks nothing of time.
-            Entry::Mark(Mark::Called(_) | Mark::SpanBegan | Mark::SpanEnded) => {
+            Entry::Mark(
+                Mark::Called(_) | Mark::SpanBegan | Mark::SpanEnded | Mark::Omitted(_),
+            ) => {
                 at.saturating_add(1)
             }
             // A poll found ready at its first read with no settle before

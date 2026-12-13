@@ -280,6 +280,10 @@ pub struct Compared {
     /// Each call the vendor's run marked, by its record entry: where the
     /// comparison cuts the vendor's record into procedures.
     pub vendor_calls: Vec<(usize, u32)>,
+    /// Each operation of the vendor's that ours marks as left out by
+    /// decision, by its record entry, with the vendor's function that makes
+    /// it.
+    pub ours_omitted: Vec<(usize, &'static str)>,
     /// The spans of kind "same result", where the case names them.
     pub spans: Option<Spans>,
 }
@@ -437,6 +441,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,
         vendor_calls: crate::blocks::calls(&vendor_entries),
+        ours_omitted: crate::blocks::omitted(&ours_entries),
         spans: span.map(|_| {
             Spans::of(
                 Record {

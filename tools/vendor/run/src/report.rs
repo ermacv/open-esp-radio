@@ -21,13 +21,23 @@ use oer_tools_test_journal::Access;
 #[cfg(test)]
 mod tests;
 
-/// A comparison's exit code: 0 same, 1 differs, 2 stopped.
+/// A comparison's exit code: 0 same, 1 differs, 2 stopped, 3 nothing
+/// compared.
 pub const fn code(verdict: Verdict) -> u8 {
     match verdict {
         Verdict::Same => 0,
         Verdict::Differs => 1,
         Verdict::Stopped => 2,
+        Verdict::NothingCompared => 3,
     }
+}
+
+/// Whether either side made an access: a comparison of two records with
+/// none compares nothing.
+fn any_access(ours: &[Viewed], vendor: &[Viewed]) -> bool {
+    ours.iter()
+        .chain(vendor)
+        .any(|viewed| matches!(viewed.entry, Planed::Access(_)))
 }
 
 fn ends<'n>(
@@ -229,6 +239,9 @@ pub fn case<'n>(
     );
     if !ran {
         Verdict::Stopped
+    } else if !any_access(&compared.ours_view, &compared.vendor_view) {
+        out.push_str("  nothing compared: neither side made an access\n");
+        Verdict::NothingCompared
     } else if same_state && !parted {
         planes
     } else {
@@ -300,6 +313,91 @@ fn parts<'n>(
         }
     }
     parted
+}
+
+/// The operations of the vendor's our record marks as left out by decision
+/// (`omitted`), found on the plane of every access: each block the marks
+/// explain whole ([`blocks::declared`]), and the marks that left nothing
+/// out. The admitted accesses leave the vendor's view before the planes
+/// are compared.
+pub struct Declared {
+    pub admitted: Vec<blocks::Admitted>,
+    /// Each mark no block's admission used: its record entry and function.
+    pub unused: Vec<(usize, &'static str)>,
+}
+
+impl Declared {
+    /// What `omitted` declares of the two views, the vendor's cut at its
+    /// `calls` and its accesses' functions named through `functions` and
+    /// `names`.
+    pub fn of<'n>(
+        (ours_view, vendor_view): (&[Viewed], &[Viewed]),
+        (calls, omitted): (&[(usize, u32)], &[(usize, &'static str)]),
+        names: &impl Fn(u32) -> Option<&'n str>,
+        functions: &[(usize, u32)],
+    ) -> Self {
+        let function_of = |entry: usize| {
+            let after = functions.partition_point(|(start, _)| *start <= entry);
+            after
+                .checked_sub(1)
+                .and_then(|at| functions.get(at))
+                .and_then(|(_, address)| names(*address))
+        };
+        let (ours, vendor) = (
+            blocks::items(ours_view, Plane::Accesses),
+            blocks::items(vendor_view, Plane::Accesses),
+        );
+        let mut admitted = Vec::new();
+        for block in blocks::blocks(&ours, &vendor, calls) {
+            if let Some(found) = blocks::declared(&block, (&ours, &vendor), omitted, function_of) {
+                admitted.extend(found);
+            }
+        }
+        let unused = omitted
+            .iter()
+            .filter(|(entry, _)| !admitted.iter().any(|one| one.at == *entry))
+            .copied()
+            .collect();
+        Self { admitted, unused }
+    }
+
+    /// `view` without the vendor's accesses the declarations admitted.
+    pub fn vendor_view(&self, view: &[Viewed]) -> Vec<Viewed> {
+        let left_out: std::collections::BTreeSet<usize> = self
+            .admitted
+            .iter()
+            .flat_map(|one| one.vendor.iter().copied())
+            .collect();
+        view.iter()
+            .filter(|viewed| !left_out.contains(&viewed.at))
+            .cloned()
+            .collect()
+    }
+
+    /// Write the declarations to `out`; whether a mark left nothing out,
+    /// which parts.
+    fn report(&self, out: &mut String) -> bool {
+        let mut by_function: std::collections::BTreeMap<&str, (usize, usize)> =
+            std::collections::BTreeMap::new();
+        for one in &self.admitted {
+            let count = by_function.entry(one.function).or_default();
+            *count = (
+                count.0.saturating_add(1),
+                count.1.saturating_add(one.vendor.len()),
+            );
+        }
+        for (function, (marks, accesses)) in &by_function {
+            out.push_str(&format!(
+                "  declared the vendor's {function} left out at {marks} marks ({accesses} accesses, not compared)\n"
+            ));
+        }
+        for (entry, function) in &self.unused {
+            out.push_str(&format!(
+                "  declared and not left out: our mark at #{entry} names the vendor's {function}, and no access of it is left out there\n"
+            ));
+        }
+        !self.unused.is_empty()
+    }
 }
 
 /// One block: where it lies, its counts and kind, how its border after it
@@ -436,6 +534,17 @@ pub fn registration<'n>(
         ),
         |(ours, vendor)| (ours.as_slice(), vendor.as_slice()),
     );
+    // The operations ours leaves out by decision leave the vendor's view
+    // before anything is compared.
+    let declared = Declared::of(
+        (ours_view, vendor_view),
+        (&compared.vendor_calls, &compared.ours_omitted),
+        names,
+        &compared.vendor.labels,
+    );
+    let vendor_kept = declared.vendor_view(vendor_view);
+    let vendor_view = vendor_kept.as_slice();
+    let unused_marks = declared.report(out);
     let planes = planes_report::planes(
         out,
         Side {
@@ -467,7 +576,10 @@ pub fn registration<'n>(
     }
     if !(ours_ran && vendor_ran) {
         Verdict::Stopped
-    } else if same_state && same_spans && !parted {
+    } else if !any_access(&compared.ours_view, &compared.vendor_view) {
+        out.push_str("  nothing compared: neither side made an access\n");
+        Verdict::NothingCompared
+    } else if same_state && same_spans && !parted && !unused_marks {
         planes
     } else {
         Verdict::Differs

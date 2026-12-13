@@ -104,6 +104,12 @@ pub trait WaitTally {
     /// comparison with the vendor's run compares the result, not the
     /// accesses. Only a tally that marks a journal does anything here.
     fn span(&self, _span: Span, _edge: Edge) {}
+    /// Here the vendor makes an operation ours leaves out by decision
+    /// ([`Omitted`]): a comparison with the vendor's run admits the
+    /// vendor's accesses at this place, in the function the variant names,
+    /// and nothing else. Only a tally that marks a journal does anything
+    /// here.
+    fn omitted(&self, _omitted: Omitted) {}
 }
 
 /// A procedure that departs from the vendor's order but not from its
@@ -118,6 +124,42 @@ pub enum Span {
     /// `research/653-dense-scan-2026-12-12.md`): the leakage left by the
     /// vendor's code and by a parabola's is the same within the noise.
     TxDcPowerDetector,
+}
+
+/// An operation of the vendor's that ours leaves out by decision: a
+/// departure under the `REDUNDANT:` rule, each variant with the vendor's
+/// function that makes it, the stand record that shows the hardware
+/// without it, and the owner's word that ours leaves it out. Our code says
+/// where with [`WaitTally::omitted`], at the place the vendor makes it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Omitted {
+    /// The read of the RX DCO's control word (`fe+0x434`) that the
+    /// vendor's `phy_set_rx_gain_table` makes to write the word back after
+    /// its calibration; ours writes back the value every calibration
+    /// leaves, without reading it first.
+    ///
+    /// SOURCE: the stand record HW_S31_RX_DCO_CONTROL_ZERO_20261203 (the
+    /// field is 0 at every point a stand run read it, a calibration's own
+    /// included); the owner's word: `CLAUDE.md`, "Set up, take down" (a
+    /// stop keeps nothing a set-up read in order to write it back), and
+    /// oer-notes `tasks/648` ("no as found"); the comparison that shows the
+    /// read: `cargo vendor-run track-calibration-forced`.
+    RxDcoControlSavedByRxGainTable,
+    /// The same read, made by the vendor's
+    /// `phy_pbus_rx_dco_cal_1step_new` before each of its searches.
+    ///
+    /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
+    RxDcoControlSavedByDcoStep,
+}
+
+impl Omitted {
+    /// The vendor's function that makes the operation.
+    pub const fn vendor_function(self) -> &'static str {
+        match self {
+            Self::RxDcoControlSavedByRxGainTable => "phy_set_rx_gain_table",
+            Self::RxDcoControlSavedByDcoStep => "phy_pbus_rx_dco_cal_1step_new",
+        }
+    }
 }
 
 /// An edge of a [`Span`].
@@ -178,6 +220,9 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     fn span(&self, span: Span, edge: Edge) {
         (**self).span(span, edge);
     }
+    fn omitted(&self, omitted: Omitted) {
+        (**self).omitted(omitted);
+    }
 }
 
 /// The PHY's timer beside its settle counter: what an executor gives the
@@ -234,6 +279,9 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn span(&self, span: Span, edge: Edge) {
         self.tally.span(span, edge);
+    }
+    fn omitted(&self, omitted: Omitted) {
+        self.tally.omitted(omitted);
     }
 }
 
