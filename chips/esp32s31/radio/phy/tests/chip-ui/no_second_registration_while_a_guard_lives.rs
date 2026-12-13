@@ -20,13 +20,11 @@ pub async fn again<'a, T>(
         + oer_portable_clock::Clock
         + WaitTally,
 {
-    let mut platform = ();
-    let Ok(registered) = oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _, _>(
+    let Ok(registered) = oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _>(
         timer,
         radio,
         right,
         memory,
-        &mut platform,
         NoopPhyTargetObserver,
     )
     .await
@@ -36,12 +34,11 @@ pub async fn again<'a, T>(
     let open = registered.open;
     let _ = &other;
     #[cfg(ui_reject)]
-    let _again = oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _, _>(
+    let _again = oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _>(
         timer,
         radio, // ui-error: E0499
         other.0,
         other.1,
-        &mut platform,
         NoopPhyTargetObserver,
     );
     let _ = open.state();

@@ -13,13 +13,13 @@ use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{Owed, PhyTakeDown, RadioDomain, Written};
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
-use super::domain::{PhyRegisterFailed, register_state};
 use super::{
-    PhyParamTrackingOutcome, PhyRegisterOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay,
-    PhyState, PhyTargetObserver, PhyTargetPortCounters, PhyTargetPortError, SharedPhyAccess,
-    TargetPhyParamTrackingError, radio_lifecycle, read_i2c_direct, select_phy_channel_with_hal,
+    PhyParamTrackingOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState,
+    PhyTargetObserver, PhyTargetPortError, SharedPhyAccess, TargetPhyParamTrackingError,
+    radio_lifecycle, read_i2c_direct, select_phy_channel_with_hal,
     switch_phy_channel_with_hal_and_mac_restart, write_i2c_direct,
 };
+use super::{domain::register_state, registration::PhyRegisterFailed};
 use crate::channel::ChannelRequest;
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
 
@@ -96,10 +96,6 @@ where
 {
     /// RF is open.
     pub open: RfOpen<'a, T, D>,
-    /// The registration's outcome.
-    pub outcome: PhyRegisterOutcome,
-    /// The port's counters.
-    pub counters: PhyTargetPortCounters,
     /// What the restore slot owed at the take, written back: not needed
     /// after a cold start or a take-down.
     pub restore_at_take: Written,
@@ -157,12 +153,11 @@ pub struct ChannelFailure {
 /// `PHY_CALIBRATION` is released after it whatever its outcome, and `PHY`
 /// stays held while RF is open.
 #[must_use = "PHY registration must be driven to a terminal result"]
-pub async fn register<'a, T, D, P, O>(
+pub async fn register<'a, T, D, O>(
     timer: &'a T,
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
-    platform: &mut P,
     observer: O,
 ) -> Result<Registered<'a, T, D>, RegistrationFailure>
 where
@@ -192,9 +187,8 @@ where
     });
     let parts = core.parts();
     parts.radio.enable_calibration_clocks(parts.right);
-    let result = register_state::<P, _, D, O>(
+    let result = register_state::<_, D, O>(
         timer,
-        platform,
         &mut parts.radio.phy_hardware(parts.right),
         parts.state,
         observer,
@@ -202,15 +196,10 @@ where
     .await;
     parts.radio.release_calibration_clocks(parts.right);
     match result {
-        Ok(registration) => {
-            registration.witness.spend();
-            Ok(Registered {
-                open: crate::owner::RfOpen(core),
-                outcome: registration.outcome,
-                counters: registration.counters,
-                restore_at_take,
-            })
-        }
+        Ok(()) => Ok(Registered {
+            open: crate::owner::RfOpen(core),
+            restore_at_take,
+        }),
         Err(failure) => Err(RegistrationFailure { failure }),
     }
 }

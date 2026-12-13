@@ -347,15 +347,7 @@ pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers
     hardware: &mut R,
     state: &mut PhyState,
 ) -> Result<(), PhyRegisterFailed> {
-    register_state::<(), _, RomShortDelay, _>(
-        counter,
-        &mut (),
-        hardware,
-        state,
-        NoopPhyTargetObserver,
-    )
-    .await
-    .map(|_registered| ())
+    register_state::<_, RomShortDelay, _>(counter, hardware, state, NoopPhyTargetObserver).await
 }
 
 /// The vendor's calls taken: the hold, the answered names, and the

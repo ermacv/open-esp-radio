@@ -1,0 +1,249 @@
+//! `register_chipv7_phy`'s procedure on the journal over the devices'
+//! models: it ends done, and each way out takes down the levels it is
+//! inside of, in the reverse of their set-up, and none it did not reach.
+
+use oer_chips_esp32s31_hal::{
+    radio::{
+        domain::PhyHardware,
+        phy::{
+            devices::{
+                Accumulators, Activity, AnalogAsWritten, AnalogMaster, AnalogSpace, Comparator,
+                Conversion, Estimator, EstimatorScript, FrequencyReadiness, FrequencySynthesizer,
+                HostScript, Measurement, Pbus, PbusScript, PhyDevices, Readiness, Samples, Sar,
+                SarScript, Signal, TxDcMeasurement, TxDcScript, WifiBaseband,
+            },
+            frequency,
+            i2c::{self as hal_i2c, Address, Host, analog_i2c},
+            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+        },
+    },
+    system::owner::SharedPhyAccess,
+    types::{PhyBbpllCalibration, PhyFrequencyControl},
+};
+use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Region};
+use std::vec::Vec;
+
+use crate::{
+    PhyConfig, PhyState, RomShortDelay,
+    analog::pbus::{ForceTxRx, force_txrx},
+    fault::PhyFault,
+    target_port::{
+        NoopPhyTargetObserver,
+        registration::{PhyRegisterFailed, PhyRegisterFailure},
+    },
+};
+
+type Hardware<'a, 'b, A> =
+    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+
+/// The analog registers as written, but the SDM's sample, which reads
+/// stable at once.
+struct SdmStable(AnalogAsWritten);
+
+impl AnalogSpace for SdmStable {
+    fn written(&self, address: Address, byte: u8, now: u32) {
+        self.0.written(address, byte, now);
+    }
+
+    fn answer(&self, address: Address, now: u32) -> u8 {
+        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
+            crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
+        } else {
+            self.0.answer(address, now)
+        }
+    }
+}
+
+type Devices = PhyDevices<AsWritten, SdmStable>;
+
+/// The models of a whole registration, the analog hosts as `hosts` says:
+/// every wait over at its first read, the SAR's sample moving, the TX DC's
+/// comparators cycling, the estimator ready with a steady signal (made up
+/// for a test).
+fn models(hosts: HostIdle) -> Devices {
+    let mut devices = PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(HostScript::Idle(hosts), SdmStable(AnalogAsWritten::new(0))),
+        AsWritten,
+    );
+    devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+    devices.fe.sar = Sar::new(SarScript {
+        ready: Conversion::After(0),
+        samples: Samples::Cycling {
+            base: 0x0f0,
+            step: 37,
+            period: 211,
+        },
+    });
+    devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
+        ready: Measurement::After(0),
+        i: Comparator::Cycling {
+            every: 3,
+            from: 0,
+            until: 1,
+        },
+        q: Comparator::Cycling {
+            every: 5,
+            from: 0,
+            until: 2,
+        },
+    });
+    devices.fe.estimator = Estimator::new(EstimatorScript {
+        ready: Readiness::After(0),
+        activity: Activity::First(0),
+        accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
+        signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
+    });
+    devices
+}
+
+/// Where an access went, and which way.
+type Place = (Region, usize, Direction);
+
+/// The registration over `log`'s models, from a new state: its answer and
+/// the places of its accesses.
+fn registered(devices: Devices) -> (Result<(), PhyRegisterFailed>, Vec<Place>) {
+    let mut log = JournalLog::new(devices);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let timer = super::Stepping(log.time());
+    let mut state = PhyState::new(PhyConfig::production());
+    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+        super::run(crate::target_port::register_state::<_, RomShortDelay, _>(
+            &timer,
+            hardware,
+            &mut state,
+            NoopPhyTargetObserver,
+        ))
+    })
+    .expect("each memory holds its block's window");
+    let places = log
+        .accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect();
+    (answer, places)
+}
+
+/// The places of `writes`' accesses on a journal of its own.
+fn places_of(writes: impl FnOnce(&mut Hardware<'_, '_, Devices>)) -> Vec<Place> {
+    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    with_hardware(log, memories, writes).expect("each memory holds its block's window");
+    log.accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect()
+}
+
+/// The force's level's take-down: the hardware frequency control, the
+/// force's release.
+fn force_down() -> Vec<Place> {
+    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let timer = super::Stepping(log.time());
+    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+        frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+        force_txrx::<RomShortDelay, _>(&timer, hardware, ForceTxRx::Release);
+    })
+    .expect("each memory holds its block's window");
+    log.accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect()
+}
+
+/// The BBPLL calibration's take-down.
+fn bbpll_down() -> Vec<Place> {
+    places_of(|hardware| {
+        hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+    })
+}
+
+/// The calibration clock's take-down.
+fn clock_down() -> Vec<Place> {
+    places_of(|hardware| hardware.disable_phy_calibration_clock())
+}
+
+/// `places` ends with `tail`.
+fn ends_with(places: &[Place], tail: &[Place]) -> bool {
+    places.len() >= tail.len() && places[places.len() - tail.len()..] == *tail
+}
+
+/// `places` holds `part` somewhere, its accesses in a row.
+fn holds(places: &[Place], part: &[Place]) -> bool {
+    !part.is_empty() && places.windows(part.len()).any(|window| window == part)
+}
+
+/// On the models the registration ends done, and its last accesses are the
+/// BBPLL calibration's take-down, the final read, then the force's level's
+/// take-down, as the vendor's parent ends.
+#[test]
+fn the_registration_ends_done_and_its_tail_is_the_vendor_s() {
+    let (answer, places) = registered(models(HostIdle::AtFirstRead));
+    assert_eq!(answer, Ok(()));
+    assert!(ends_with(&places, &force_down()));
+    let before = &places[..places.len() - force_down().len()];
+    assert!(holds(before, &bbpll_down()));
+    assert!(holds(before, &clock_down()));
+}
+
+/// A master that stays busy after its reset ends the registration in the
+/// prelude: the force's level is taken down, and neither the calibration
+/// clock nor the BBPLL calibration, which it did not reach, is written.
+#[test]
+fn a_busy_master_ends_the_prelude_with_the_force_s_take_down_alone() {
+    let (answer, places) = registered(models(HostIdle::Never));
+    assert_eq!(
+        answer,
+        Err(PhyRegisterFailed::Radio(
+            PhyRegisterFailure::I2cMasterResetTimedOut { host: Host::Host0 }
+        ))
+    );
+    assert!(ends_with(&places, &force_down()));
+    assert!(!holds(&places, &clock_down()));
+    assert!(!holds(&places, &bbpll_down()));
+}
+
+/// A fault of `phy_rf_init` (its PBUS clear's force test never ends) takes
+/// down the calibration clock, then the BBPLL calibration, then the
+/// force's level, in that order at the end.
+#[test]
+fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
+    let mut devices = models(HostIdle::AtFirstRead);
+    devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::NeverAfterCommand));
+    let (answer, places) = registered(devices);
+    assert_eq!(
+        answer,
+        Err(PhyRegisterFailed::Radio(PhyRegisterFailure::Rf(
+            PhyFault::Pbus
+        )))
+    );
+    let tail: Vec<Place> = [clock_down(), bbpll_down(), force_down()].concat();
+    assert!(ends_with(&places, &tail));
+}
+
+/// The windows of `places` that are `part`.
+fn count(places: &[Place], part: &[Place]) -> usize {
+    places
+        .windows(part.len())
+        .filter(|window| *window == part)
+        .count()
+}
+
+/// A master busy at its first sample is pulsed and waited for: the
+/// registration ends done, and its journal holds one pulse of a host's
+/// reset more than the journal of masters idle at once.
+#[test]
+fn a_busy_master_is_pulsed_and_waited_for() {
+    let (answer, busy) = registered(models(HostIdle::After(
+        oer_portable_time::Duration::from_micros(500),
+    )));
+    assert_eq!(answer, Ok(()));
+    let (_, idle) = registered(models(HostIdle::AtFirstRead));
+    let pulse = places_of(|hardware| hal_i2c::pulse_master_reset(hardware, Host::Host0));
+    assert!(count(&busy, &pulse) > count(&idle, &pulse));
+}

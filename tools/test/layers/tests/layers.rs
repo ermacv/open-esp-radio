@@ -6939,11 +6939,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/calibration/registration.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/lifecycle.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6975,11 +6970,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/bluetooth.rs",
         3,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/registration.rs",
-        2,
         BY_PHY_PROGRAMS,
     ),
     (

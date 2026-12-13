@@ -16,23 +16,16 @@ mod baseband;
 pub mod calibration;
 pub(crate) mod channel;
 pub(crate) mod pass;
+mod registration;
 mod rf_init;
 pub(crate) mod tracking;
 
 use crate::{
-    PhyRegisterRunError,
-    calibration::{
-        bluetooth::{
-            PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
-            PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
-        },
-        registration::{
-            PhyRegisterCompletion, PhyRegisterExternalBinding, PhyRegisterOutcome,
-            PhyRegisterTransition,
-        },
+    calibration::bluetooth::{
+        PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
+        PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
     },
     channel::ChannelRequest,
-    executor::{PhyRegisterPort, run_phy_register},
     record::{PhyRecord, WaitSite},
     state::PhyState,
     target_executor::{PhyTargetPortError, read_i2c_direct, write_i2c_direct},
@@ -46,7 +39,10 @@ pub use owner::{
     switch_channel, track, wake,
 };
 mod domain;
-pub use domain::{PhyRegisterFailed, Registration, register_state};
+pub use domain::register_state;
+pub use registration::{
+    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailed, PhyRegisterFailure,
+};
 
 mod radio_lifecycle;
 pub use radio_lifecycle::{
@@ -135,54 +131,6 @@ pub trait PhyTargetObserver {
 pub struct NoopPhyTargetObserver;
 
 impl PhyTargetObserver for NoopPhyTargetObserver {}
-
-/// Operation counts produced by one PHY registration run.
-///
-/// Each count saturates: a count that reached its type's top stays there.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct PhyTargetPortCounters {
-    pub mmio: u16,
-    pub delays: u16,
-    pub reset_samples: u16,
-    /// Completed baseband port operations; the retained RX program is one child.
-    pub baseband_operations: u32,
-}
-
-/// Failure from the concrete target registration runner.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TargetPhyRegisterError {
-    Run(PhyRegisterRunError<PhyTargetPortError>),
-    MissingCompletedModelOwner,
-}
-
-/// Private witness a completed registration spends.
-///
-/// The field is private to this module, so no sibling module can mint it even
-/// though the proof constructor can name the type through crate visibility.
-pub(crate) struct TargetRegistrationWitness {
-    sealed: (),
-}
-
-impl TargetRegistrationWitness {
-    const fn new() -> Self {
-        Self { sealed: () }
-    }
-
-    /// Spend the witness on the registered handle it is the proof of.
-    pub(crate) const fn spend(self) {
-        let Self { sealed: () } = self;
-    }
-}
-
-/// Complete target-side implementation of the registration graph port.
-pub struct TargetPhyRegisterPort<'a, P, R, D, T, O = NoopPhyTargetObserver> {
-    platform: &'a mut P,
-    registers: &'a mut R,
-    observer: O,
-    counters: PhyTargetPortCounters,
-    timer: &'a T,
-    short: PhantomData<D>,
-}
 
 /// How a tracking pass failed: its child's error, the record keeping its
 /// site.
@@ -489,124 +437,6 @@ impl<
                 .await
         })
         .await
-    }
-}
-
-impl<'a, P, R, D, T, O> TargetPhyRegisterPort<'a, P, R, D, T, O> {
-    /// Bind the complete target port to disjoint platform and PHY borrows.
-    pub fn new(platform: &'a mut P, registers: &'a mut R, timer: &'a T, observer: O) -> Self {
-        Self {
-            platform,
-            registers,
-            observer,
-            counters: PhyTargetPortCounters::default(),
-            timer,
-            short: PhantomData,
-        }
-    }
-
-    /// Snapshot operation counts without releasing the radio borrow.
-    pub const fn counters(&self) -> PhyTargetPortCounters {
-        self.counters
-    }
-}
-
-impl<
-    P,
-    R: PhyInitializationAccess,
-    D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    O: PhyTargetObserver,
-> PhyRegisterPort for TargetPhyRegisterPort<'_, P, R, D, T, O>
-{
-    type Error = PhyTargetPortError;
-
-    async fn rf_init<'a>(
-        &'a mut self,
-        state: &'a mut PhyState,
-    ) -> Result<Result<(), crate::fault::PhyFault>, Self::Error> {
-        rf_init::rf_init(
-            &TargetCompleter::<D, T>::new(self.timer),
-            self.registers,
-            state,
-        )
-        .await
-    }
-
-    async fn baseband<'a>(
-        &'a mut self,
-        state: &'a mut PhyState,
-        channel: ChannelRequest,
-    ) -> Result<Result<(), crate::calibration::baseband::PhyBbInitFailure>, Self::Error> {
-        let result = baseband::baseband(
-            &TargetCompleter::<D, T>::new(self.timer),
-            self.registers,
-            &mut self.observer,
-            state,
-            channel,
-        )
-        .await?;
-        if result.is_ok() {
-            self.counters.baseband_operations = self.counters.baseband_operations.saturating_add(1);
-        }
-        Ok(result)
-    }
-
-    async fn complete<'b>(
-        &'b mut self,
-        binding: PhyRegisterExternalBinding,
-        record: &'b mut PhyRecord,
-    ) -> Result<PhyRegisterCompletion, Self::Error> {
-        match binding {
-            PhyRegisterExternalBinding::Mmio(binding) => {
-                self.counters.mmio = self.counters.mmio.saturating_add(1);
-                Ok(PhyRegisterCompletion::Mmio(
-                    binding.execute_target(self.platform, self.registers),
-                ))
-            }
-            PhyRegisterExternalBinding::ForceTxRx(force) => {
-                crate::analog::pbus::force_txrx::<D, _>(self.timer, self.registers, force);
-                Ok(PhyRegisterCompletion::TxRxForced(force))
-            }
-            PhyRegisterExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                self.counters.delays = self.counters.delays.saturating_add(1);
-                Ok(binding.into_completion())
-            }
-            PhyRegisterExternalBinding::ResetSample(binding) => {
-                self.counters.reset_samples = self.counters.reset_samples.saturating_add(1);
-                Ok(binding.execute_target(self.registers))
-            }
-            PhyRegisterExternalBinding::Temperature => Ok(PhyRegisterCompletion::Temperature(
-                crate::analog::temperature::temperature(
-                    self.timer,
-                    self.registers,
-                    record,
-                    WaitSite::RegistrationTemperature,
-                ),
-            )),
-            // The final read, one transaction of the analog bus: its value,
-            // or the deadline its wait ran out at, which the registration
-            // answers with its own failure.
-            PhyRegisterExternalBinding::FinalI2c(byte) => Ok(
-                match oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
-                    oer_chips_esp32s31_hal::radio::phy::registers::analog_master(self.registers),
-                    byte,
-                    crate::executor::wait::poll::observed(
-                        self.timer,
-                        crate::executor::wait::Polled::BusCommand,
-                    ),
-                ) {
-                    Ok(value) => PhyRegisterCompletion::FinalI2cRead {
-                        address: byte.address(),
-                        value,
-                    },
-                    Err(_) => PhyRegisterCompletion::FinalI2cDeadlineExceeded {
-                        address: byte.address(),
-                    },
-                },
-            ),
-        }
     }
 }
 

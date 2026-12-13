@@ -158,20 +158,6 @@ pub use analog::dcode::dcode;
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::pbus::PhyForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
-pub use target_port::channel::channel;
-pub use target_port::pass::pass;
-pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
-pub use target_port::{
-    PhyRfCloseTemperatureFailure, Registration, execute_rf_close_with_hal,
-    observe_temperature_with_hal, register_state,
-};
-pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
-// The registration's results and refusals; its transition stays
-// crate-private.
-pub use calibration::registration::{
-    PhyRegisterBindingError, PhyRegisterFailure, PhyRegisterOutcome, PhyRegisterStage,
-};
-pub use executor::PhyRegisterRunError;
 pub use executor::wait::PhyShortDelay;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
@@ -182,6 +168,9 @@ pub use state::{
 };
 pub use target_executor::PhyTargetPortError;
 pub use target_executor::RomShortDelay;
+pub use target_port::channel::channel;
+pub use target_port::pass::pass;
+pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
 pub use target_port::{
     ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
     TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
@@ -189,8 +178,13 @@ pub use target_port::{
 };
 pub use target_port::{
     NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,
-    PhyTargetPortCounters, TargetPhyParamTrackingError, TargetPhyRegisterError,
+    TargetPhyParamTrackingError,
 };
+pub use target_port::{
+    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailure, PhyRfCloseTemperatureFailure,
+    execute_rf_close_with_hal, observe_temperature_with_hal, register_state,
+};
+pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
     analog::{dcode::PhyDcodeOutcome, rfpll::TableFrequency, temperature::PhyTemperatureOutcome},

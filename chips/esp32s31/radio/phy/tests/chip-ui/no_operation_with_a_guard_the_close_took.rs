@@ -17,12 +17,11 @@ pub async fn after_close<'a, T>(
         + WaitTally,
 {
     let mut platform = ();
-    let Ok(registered) = oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _, _>(
+    let Ok(registered) = oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _>(
         timer,
         radio,
         right,
         memory,
-        &mut platform,
         NoopPhyTargetObserver,
     )
     .await

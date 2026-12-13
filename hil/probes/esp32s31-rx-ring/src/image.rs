@@ -2527,7 +2527,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     Taken::Registration { polls } => {
                         let (ended, taken, began) = {
                             let register = core::pin::pin!(crate::radio::register(
-                                timer, radio, right, memory, platform
+                                timer, radio, right, memory
                             ));
                             let (ended, taken) = polled_at_most(register, polls).await;
                             (ended, taken, cycles.sample())
