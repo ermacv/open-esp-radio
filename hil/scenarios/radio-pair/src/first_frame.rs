@@ -236,8 +236,14 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
         other => return Ok(Boot::Incomplete(format!("sender: single: {other:?}"))),
     };
     if units_down(&keeper) != 1 {
+        // TRIAL (tasks/674): the window's units and the frame's end beside
+        // the keeper's record, so an extra unit is named.
+        let window = match &windowed {
+            Windowed::Counted { counts, foreign, .. } => format!("{counts:?} foreign {foreign:?}"),
+            other => format!("{other:?}"),
+        };
         return Ok(Boot::Incomplete(format!(
-            "the keeper sent {} units down for one frame of {length}: {keeper:?}",
+            "the keeper sent {} units down for one frame of {length}: {keeper:?}; status {status}; window {window}",
             units_down(&keeper)
         )));
     }
