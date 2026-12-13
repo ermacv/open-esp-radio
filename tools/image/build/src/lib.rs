@@ -582,11 +582,15 @@ pub(crate) fn apply_outcome(
             verdict,
         });
     }
-    bundle.reports.extend(outcome.reports);
+    bundle
+        .reports
+        .extend(outcome.parts.iter().map(|part| part.file().to_owned()));
     bundle.rom_summaries.extend(outcome.rom_summaries);
     bundle.coverage_reviews.extend(outcome.coverage_reviews);
     record.analyzed.warnings.extend(outcome.warnings);
-    record.analyzed.parts.extend(outcome.parts);
+    for part in outcome.parts {
+        oer_tools_image_report::place(&mut record.analyzed.parts, part);
+    }
     if failed.is_empty() {
         return Ok(());
     }
