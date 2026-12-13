@@ -36,6 +36,12 @@ pub const PHY_FREQUENCY_TABLE_FIRST_CODE: u16 = 0x960;
 // `phy_get_freq_mem_param(2)` packs three distinct values: the low byte is
 // the kind-2 I2C-memory base (0x12), the middle byte is the stride (7), and
 // the high byte is the RF-record base (0x20 = 0x12 + 2 * 7).
+// The vendor reads FE +0x028 (or +0x024 for kind 0) before each of its 95
+// frequency-memory writes and takes these fields from the word it wrote
+// itself (`phy_freq_reg_init`); ours takes them from these constants and
+// does not read the word back ("a register the code wrote is not read
+// again"). The 95 writes are the vendor's values
+// (oer-notes/research/671-access-blocks-2026-12-13.md, family 2).
 const PHY_FREQUENCY_I2C_MEMORY_BASE: u8 = 0x12;
 const PHY_RF_FREQUENCY_MEMORY_BASE: u8 = 0x20;
 const PHY_FREQUENCY_MEMORY_ENTRY_STRIDE: u16 = 7;
