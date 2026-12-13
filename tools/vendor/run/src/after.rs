@@ -144,9 +144,14 @@ const PHY_PARAM_9: Argument = Argument::Byte {
     offset: 9,
 };
 
-/// The debug policy's two bytes of the forced pass: the calibration's own
-/// threshold (bit 1 of the first), zero.
+/// The debug policy's two bytes of the forced pass and the forced
+/// calibration track: the calibration's own threshold (bit 1 of the
+/// first), zero.
 const FORCED_DEBUG: [u8; 2] = [2, 0];
+
+/// The debug policy's two bytes of the forced RFPLL track: the RFPLL's own
+/// threshold (bit 0 of the first), zero.
+const FORCED_RFPLL_DEBUG: [u8; 2] = [1, 0];
 
 /// A family whose entry runs after the registration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -169,12 +174,20 @@ pub enum Family {
     /// The tracking's children, as `phy_param_track_tot` calls them:
     /// `phy_rfpll_cap_track_new` against `rfpll`.
     TrackRfpll,
+    /// `phy_rfpll_cap_track_new` after `phy_track_temp_debug(1, 0)` set
+    /// its threshold to zero, against `rfpll` with the same debug policy:
+    /// the correction is due.
+    TrackRfpllForced,
     /// `phy_tx_i2c_track` against `tracking::i2c::track`.
     TrackWifiI2c,
     /// `phy_wifi_track_tx_power_new` against `tx_power`.
     TrackTxPower,
     /// `phy_cal_param_track` against `calibration`.
     TrackCalibration,
+    /// `phy_cal_param_track` after `phy_track_temp_debug(2, 0)` set its
+    /// threshold to zero, against `calibration` with the same debug
+    /// policy: both its branches are due.
+    TrackCalibrationForced,
 }
 
 impl Family {
@@ -186,10 +199,10 @@ impl Family {
             Self::Pass | Self::PassForced => "phy_param_track_tot",
             Self::TxDc => "phy_txdc_cal_init",
             Self::Dcode => "phy_dcode_cal_init",
-            Self::TrackRfpll => "phy_rfpll_cap_track_new",
+            Self::TrackRfpll | Self::TrackRfpllForced => "phy_rfpll_cap_track_new",
             Self::TrackWifiI2c => "phy_tx_i2c_track",
             Self::TrackTxPower => "phy_wifi_track_tx_power_new",
-            Self::TrackCalibration => "phy_cal_param_track",
+            Self::TrackCalibration | Self::TrackCalibrationForced => "phy_cal_param_track",
         }
     }
 
@@ -207,9 +220,15 @@ impl Family {
             Self::TxDc => "oer_chips_esp32s31_radio_phy::tx_dc",
             Self::Dcode => "oer_chips_esp32s31_radio_phy::dcode",
             Self::TrackRfpll => "oer_chips_esp32s31_radio_phy::rfpll",
+            Self::TrackRfpllForced => {
+                "oer_chips_esp32s31_radio_phy::PhyState::set_temperature_tracking_debug, rfpll"
+            }
             Self::TrackWifiI2c => "oer_chips_esp32s31_radio_phy::tracking::i2c::track",
             Self::TrackTxPower => "oer_chips_esp32s31_radio_phy::tx_power",
             Self::TrackCalibration => "oer_chips_esp32s31_radio_phy::calibration",
+            Self::TrackCalibrationForced => {
+                "oer_chips_esp32s31_radio_phy::PhyState::set_temperature_tracking_debug, calibration"
+            }
         }
     }
 
@@ -264,10 +283,10 @@ impl Family {
                 (A2, Argument::Value(0)),
                 (A3, Argument::Value(0)),
             ],
-            Self::TrackRfpll => &[(Reg::A0, PHY_PARAM_9)],
+            Self::TrackRfpll | Self::TrackRfpllForced => &[(Reg::A0, PHY_PARAM_9)],
             Self::TrackWifiI2c | Self::Dcode => &[],
             Self::TrackTxPower => &[(Reg::A0, Argument::Value(1)), (Reg::A1, PHY_PARAM_9)],
-            Self::TrackCalibration => &[
+            Self::TrackCalibration | Self::TrackCalibrationForced => &[
                 (Reg::A0, PHY_PARAM_9),
                 (Reg::A1, Argument::Value(1)),
                 (A2, Argument::Value(0)),
@@ -295,6 +314,20 @@ impl Family {
                     (Reg::A1, FORCED_DEBUG[1] as u32),
                 ],
             )],
+            Self::TrackRfpllForced => &[(
+                "phy_track_temp_debug",
+                &[
+                    (Reg::A0, FORCED_RFPLL_DEBUG[0] as u32),
+                    (Reg::A1, FORCED_RFPLL_DEBUG[1] as u32),
+                ],
+            )],
+            Self::TrackCalibrationForced => &[(
+                "phy_track_temp_debug",
+                &[
+                    (Reg::A0, FORCED_DEBUG[0] as u32),
+                    (Reg::A1, FORCED_DEBUG[1] as u32),
+                ],
+            )],
             _ => &[],
         }
     }
@@ -304,6 +337,7 @@ impl Family {
     pub const fn parent(self) -> Option<&'static str> {
         match self {
             Self::PassForced => Some("phy_cal_param_track"),
+            Self::TrackCalibrationForced => Some("phy_cal_param_track"),
             _ => None,
         }
     }
@@ -313,13 +347,14 @@ impl Family {
     /// calibration runs the TX DC search through the power detector.
     pub const fn span(self) -> Option<&'static str> {
         match self {
-            Self::PassForced => Some(span::FUNCTION),
+            Self::PassForced | Self::TrackCalibrationForced => Some(span::FUNCTION),
             Self::Close
             | Self::Channel(_)
             | Self::Pass
             | Self::TxDc
             | Self::Dcode
             | Self::TrackRfpll
+            | Self::TrackRfpllForced
             | Self::TrackWifiI2c
             | Self::TrackTxPower
             | Self::TrackCalibration => None,
@@ -385,7 +420,13 @@ impl Family {
                     .map_err(|fault| format!("{fault:?}, record {record:?}")),
                 )
             }
-            Self::TrackRfpll => {
+            Self::TrackRfpll | Self::TrackRfpllForced => {
+                if self == Self::TrackRfpllForced {
+                    state.set_temperature_tracking_debug(
+                        FORCED_RFPLL_DEBUG[0],
+                        FORCED_RFPLL_DEBUG[1],
+                    );
+                }
                 let threshold = state
                     .temperature_tracking_debug()
                     .rfpll_threshold_override();
@@ -422,7 +463,10 @@ impl Family {
                     .map(|tracked| format!("tracked {tracked}, grant edges {:?}", grant.edges))
                     .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
             ),
-            Self::TrackCalibration => {
+            Self::TrackCalibration | Self::TrackCalibrationForced => {
+                if self == Self::TrackCalibrationForced {
+                    state.set_temperature_tracking_debug(FORCED_DEBUG[0], FORCED_DEBUG[1]);
+                }
                 let threshold = state
                     .temperature_tracking_debug()
                     .calibration_threshold_override();

@@ -121,6 +121,10 @@ enum Comparison {
     /// The library's `phy_rfpll_cap_track_new` from the registration's
     /// memory, against our `track_rfpll` after our registration.
     TrackRfpll,
+    /// The library's `phy_rfpll_cap_track_new` after
+    /// `phy_track_temp_debug(1, 0)`, against our `track_rfpll` with the
+    /// same debug policy: the correction due.
+    TrackRfpllForced,
     /// The library's `phy_tx_i2c_track`, against our `track_wifi_i2c`.
     TrackWifiI2c,
     /// The library's `phy_wifi_track_tx_power_new`, against our
@@ -129,6 +133,14 @@ enum Comparison {
     /// The library's `phy_cal_param_track`, against our
     /// `track_calibration`.
     TrackCalibration,
+    /// The library's `phy_cal_param_track` after `phy_track_temp_debug(2,
+    /// 0)`, against our `track_calibration` with the same debug policy:
+    /// both its branches due. The power detector reads a parabola over the
+    /// forced DCO codes, its least as `detector` says.
+    TrackCalibrationForced {
+        #[arg(long, value_enum, default_value_t = registration::Detector::Near)]
+        detector: registration::Detector,
+    },
 }
 
 impl Comparison {
@@ -136,7 +148,9 @@ impl Comparison {
     /// through it is compared, every sample zero elsewhere.
     const fn detector(&self) -> registration::Detector {
         match self {
-            Self::Registration { detector } | Self::PassForced { detector } => *detector,
+            Self::Registration { detector }
+            | Self::PassForced { detector }
+            | Self::TrackCalibrationForced { detector } => *detector,
             _ => registration::Detector::Quiet,
         }
     }
@@ -152,9 +166,11 @@ impl Comparison {
             Self::PassForced { .. } => Some(after::Family::PassForced),
             Self::TxDc => Some(after::Family::TxDc),
             Self::TrackRfpll => Some(after::Family::TrackRfpll),
+            Self::TrackRfpllForced => Some(after::Family::TrackRfpllForced),
             Self::TrackWifiI2c => Some(after::Family::TrackWifiI2c),
             Self::TrackTxPower => Some(after::Family::TrackTxPower),
             Self::TrackCalibration => Some(after::Family::TrackCalibration),
+            Self::TrackCalibrationForced { .. } => Some(after::Family::TrackCalibrationForced),
         }
     }
 }
@@ -220,9 +236,11 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             Comparison::PassForced { .. } => "pass-forced",
             Comparison::TxDc => "tx-dc",
             Comparison::TrackRfpll => "track-rfpll",
+            Comparison::TrackRfpllForced => "track-rfpll-forced",
             Comparison::TrackWifiI2c => "track-wifi-i2c",
             Comparison::TrackTxPower => "track-tx-power",
             Comparison::TrackCalibration => "track-calibration",
+            Comparison::TrackCalibrationForced { .. } => "track-calibration-forced",
         },
     ));
     match cli.comparison {
@@ -259,9 +277,11 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
         | Comparison::PassForced { .. }
         | Comparison::TxDc
         | Comparison::TrackRfpll
+        | Comparison::TrackRfpllForced
         | Comparison::TrackWifiI2c
         | Comparison::TrackTxPower
-        | Comparison::TrackCalibration => {
+        | Comparison::TrackCalibration
+        | Comparison::TrackCalibrationForced { .. } => {
             let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
             out.push_str(&library_pin);
             let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
