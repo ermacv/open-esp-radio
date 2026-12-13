@@ -138,6 +138,19 @@ enum Command {
         #[arg(long = "add-base")]
         additional: Vec<std::path::PathBuf>,
     },
+    /// Compare two image records: memory, stacks and their deepest chains,
+    /// the interrupt table, the gates, and the panic sites, indirect sites
+    /// and repeated copies that came and went; the steps' times as figures.
+    /// Each side is a record (report.json) or an image's output directory.
+    /// Prints text, or with `--html` a page with both columns; keeps
+    /// nothing. Exit 0 when compared, 1 for unreadable input.
+    Compare {
+        base: std::path::PathBuf,
+        head: std::path::PathBuf,
+        /// Print the comparison as one self-contained page.
+        #[arg(long)]
+        html: bool,
+    },
     /// Reanalyse saved ELF bundles into a separate summary tree; never builds.
     SizesRefresh {
         input: std::path::PathBuf,
@@ -295,6 +308,29 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
                     oer_tools_image_build::sizes::compare_composition(&base, &additional, &head)?
                 };
                 print!("{}", result.output);
+                return Ok(ExitCode::SUCCESS);
+            }
+            Command::Compare { base, head, html } => {
+                let read = |path: &std::path::Path| {
+                    let path = if path.is_dir() {
+                        path.join(oer_tools_image_report::FILE)
+                    } else {
+                        path.to_path_buf()
+                    };
+                    std::fs::read(&path)
+                        .map_err(|error| format!("{}: {error}", path.display()))
+                        .and_then(|bytes| {
+                            oer_tools_image_report::Report::from_bytes(&bytes)
+                                .map_err(|error| format!("{}: {error}", path.display()))
+                        })
+                };
+                let (base, head) = (read(&base)?, read(&head)?);
+                let comparison = oer_tools_image_report::compare::compare(&base, &head);
+                if html {
+                    print!("{}", comparison.page(&base, &head));
+                } else {
+                    print!("{}", comparison.render(&base, &head));
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             Command::SizesRefresh {

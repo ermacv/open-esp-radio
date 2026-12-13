@@ -76,7 +76,7 @@ pub fn short(name: &str, width: usize) -> String {
 }
 
 /// `name` shortened, whole in its hover.
-fn named(name: &str, width: usize) -> String {
+pub(crate) fn named(name: &str, width: usize) -> String {
     format!(
         "<span title=\"{}\">{}</span>",
         escape(name),
@@ -98,7 +98,7 @@ pub fn grouped(value: u64) -> String {
 }
 
 /// `bytes` in KiB with one decimal.
-fn kib(bytes: u64) -> String {
+pub(crate) fn kib(bytes: u64) -> String {
     let tenths = bytes.saturating_mul(10) / 1024;
     format!("{}.{} KB", tenths / 10, tenths % 10)
 }
@@ -128,7 +128,7 @@ fn bar(value: u64, most: u64, class: &str, tip: &str) -> String {
 
 /// A table of bars: each row's label (HTML), value and hover; the value
 /// printed beside its bar.
-fn bars(rows: &[(String, u64, String)], unit: &str) -> String {
+pub(crate) fn bars(rows: &[(String, u64, String)], unit: &str) -> String {
     let most = rows.iter().map(|(_, value, _)| *value).max().unwrap_or(0);
     let mut out = String::from("<table class=\"bars\"><tbody>");
     for (label, value, tip) in rows {
@@ -156,7 +156,7 @@ fn tile(figure: &str, label: &str, state: &str) -> String {
     )
 }
 
-const STYLE: &str = "\
+pub(crate) const STYLE: &str = "\
 :root{color-scheme:light dark;--surface:#fff;--panel:#f6f6f4;--line:#e3e3df;--text:#191919;--text2:#666;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--free:#e9e9e6;--track:#d9dde3;--good:#1a7f37;--warn:#9a6700;--bad:#b3261e}\
 @media (prefers-color-scheme:dark){:root{--surface:#191919;--panel:#222;--line:#333;--text:#efefef;--text2:#9c9c9c;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--free:#2c2c2c;--track:#3a4048;--good:#3fb950;--warn:#d29922;--bad:#f47067}}\
 body{margin:0;background:var(--surface);color:var(--text);font:14px/1.45 system-ui,sans-serif}\
@@ -237,7 +237,7 @@ fn gates(out: &mut String, analyzed: &Analyzed) {
     out.push_str("</tbody></table>");
 }
 
-fn finding_text(finding: &Finding) -> String {
+pub(crate) fn finding_text(finding: &Finding) -> String {
     match finding {
         Finding::Failed(why) => why.clone(),
         Finding::MissingContract(why) => format!("missing contract: {why}"),
@@ -611,7 +611,7 @@ fn guards(out: &mut String, guards: &[Guard]) {
 }
 
 /// The runtime's task stack profiles.
-fn task_profiles(analyzed: &Analyzed) -> Vec<&RootProfile> {
+pub(crate) fn task_profiles(analyzed: &Analyzed) -> Vec<&RootProfile> {
     analyzed
         .parts
         .iter()
