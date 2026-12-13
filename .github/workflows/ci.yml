@@ -232,17 +232,19 @@ jobs:
           }
           cargo check --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware)
       - name: Image build
-        # Every probe whose manifest declares its task stacks proven, built
-        # as an image, whose build proves them; `cargo fw probe` refuses it.
-        # Each at both levels: the product's size and speed (level 3), each
-        # of which must link with its proofs.
+        # Every probe whose task stacks are sized from their proven bounds
+        # (its manifest declares no `task-stack`), built as an image with the
+        # linked image's checks: its link proves the bounds or fails. Each at
+        # both levels: the product's size and speed (level 3), each of which
+        # must link with its proofs.
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
             | select(.manifest_path | contains("/hil/probes/"))
-            | select(.metadata."open-radio"."task-stack" == "proven")
+            | select(.metadata."open-radio"."task-stack" == null)
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
+            [ -n "$image" ] || continue
             cargo fw build "$image"
             cargo fw build "$image" --level speed
           done <<<"$images"
@@ -290,14 +292,16 @@ jobs:
       - name: Probe images
         # Compile every probe, including board self-checks, without vendor pins.
         # Discover packages from the workspace so new probes join this check;
-        # one that declares its task stacks proven is the image build's.
+        # one whose task stacks are sized from their bounds is the image
+        # build's; here the ones that declare their task stacks' sizes.
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           packages=$(jq -r '.packages[]
             | select(.manifest_path | contains("/hil/probes/"))
-            | select(.metadata."open-radio"."task-stack" != "proven")
+            | select(.metadata."open-radio"."task-stack" != null)
             | .name' <<<"$meta")
           while read -r package; do
+            [ -n "$package" ] || continue
             cargo fw probe "$package"
           done <<<"$packages"
       - name: Image reports
