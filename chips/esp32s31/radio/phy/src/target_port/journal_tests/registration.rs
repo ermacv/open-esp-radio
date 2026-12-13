@@ -61,10 +61,15 @@ type Devices = PhyDevices<AsWritten, SdmStable>;
 /// comparators cycling, the estimator ready with a steady signal (made up
 /// for a test).
 fn models(hosts: HostIdle) -> Devices {
+    models_of(HostScript::Idle(hosts))
+}
+
+/// [`models`] with the analog hosts as `hosts` says.
+fn models_of(hosts: HostScript) -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AnalogMaster::new(HostScript::Idle(hosts), SdmStable(AnalogAsWritten::new(0))),
+        AnalogMaster::new(hosts, SdmStable(AnalogAsWritten::new(0))),
         AsWritten,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
@@ -104,6 +109,22 @@ type Place = (Region, usize, Direction);
 /// The registration over `log`'s models, from a new state: its answer and
 /// the places of its accesses.
 fn registered(devices: Devices) -> (Result<(), PhyRegisterFailed>, Vec<Place>) {
+    let (answer, accesses) = registered_accesses(devices);
+    let places = accesses
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect();
+    (answer, places)
+}
+
+/// The registration over `devices`, from a new state: its answer and its
+/// accesses, their values with them.
+fn registered_accesses(
+    devices: Devices,
+) -> (
+    Result<(), PhyRegisterFailed>,
+    Vec<oer_tools_test_journal::Access>,
+) {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
@@ -118,12 +139,7 @@ fn registered(devices: Devices) -> (Result<(), PhyRegisterFailed>, Vec<Place>) {
         ))
     })
     .expect("each memory holds its block's window");
-    let places = log
-        .accesses()
-        .iter()
-        .map(|access| (access.region, access.offset, access.direction))
-        .collect();
-    (answer, places)
+    (answer, log.accesses())
 }
 
 /// The places of `writes`' accesses on a journal of its own.
@@ -246,4 +262,96 @@ fn a_busy_master_is_pulsed_and_waited_for() {
     let (_, idle) = registered(models(HostIdle::AtFirstRead));
     let pulse = places_of(|hardware| hal_i2c::pulse_master_reset(hardware, Host::Host0));
     assert!(count(&busy, &pulse) > count(&idle, &pulse));
+}
+
+/// The second master busy after its reset while the first is idle: the
+/// prelude checks both hosts, and the registration ends there, naming
+/// host 1, with the force's take-down alone.
+#[test]
+fn a_busy_second_master_ends_the_prelude_naming_it() {
+    let (answer, places) = registered(models_of(HostScript::PerHost([
+        HostIdle::AtFirstRead,
+        HostIdle::Never,
+    ])));
+    assert_eq!(
+        answer,
+        Err(PhyRegisterFailed::Radio(
+            PhyRegisterFailure::I2cMasterResetTimedOut { host: Host::Host1 }
+        ))
+    );
+    assert!(ends_with(&places, &force_down()));
+    assert!(!holds(&places, &bbpll_down()));
+}
+
+/// The prelude over masters idle at once ends no sooner than two
+/// microseconds after its start: the vendor's wait after the software
+/// frequency control.
+///
+/// SOURCE: pinned libphy `register_chipv7_phy`: `ets_delay_us(2)` after the
+/// frequency control (oer-notes/research/671-registration-path-table-2026-12-13.md).
+#[test]
+fn the_prelude_ends_two_microseconds_after_its_start() {
+    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let timer = super::Stepping(log.time());
+    let start = log.time().now();
+    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+        super::run(crate::target_port::registration::before_calibration::<
+            RomShortDelay,
+            _,
+            _,
+        >(&timer, hardware))
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(answer, Ok(Ok(())));
+    // The wait's settle reads the counter as it goes: at least its two
+    // microseconds.
+    assert!(log.time().now().wrapping_sub(start) >= 2);
+}
+
+/// The value each write of one BBPLL calibration mode leaves, by place.
+fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_tools_test_journal::Access> {
+    let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+        hal_i2c::configure_bbpll_calibration(hardware, mode);
+    })
+    .expect("each memory holds its block's window");
+    log.accesses()
+        .into_iter()
+        .filter(|access| access.direction == Direction::Write)
+        .collect()
+}
+
+/// The BBPLL calibration's take-down writes its disabled mode: after a
+/// registration that ends done, the bits by which the two modes differ
+/// hold the disabled mode's in the last value written to their word.
+#[test]
+fn the_bbpll_calibration_is_left_disabled() {
+    let (answer, accesses) = registered_accesses(models(HostIdle::AtFirstRead));
+    assert_eq!(answer, Ok(()));
+    let disabled = bbpll_writes(PhyBbpllCalibration::Disabled);
+    let enabled = bbpll_writes(PhyBbpllCalibration::Enabled);
+    assert_eq!(disabled.len(), enabled.len());
+    let mut compared = 0;
+    for (off, on) in disabled.iter().zip(&enabled) {
+        let mode = off.value ^ on.value;
+        if mode == 0 {
+            continue;
+        }
+        compared += 1;
+        let last = accesses.iter().rev().find(|access| {
+            access.direction == Direction::Write
+                && access.region == off.region
+                && access.offset == off.offset
+        });
+        assert_eq!(
+            last.map(|access| access.value & mode),
+            Some(off.value & mode),
+            "{off:?}"
+        );
+    }
+    assert!(compared > 0, "the two modes differ in some bit");
 }
