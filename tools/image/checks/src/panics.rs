@@ -20,20 +20,14 @@
 //! below the budget are warnings; no site count fails the build.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use oer_tools_image_stack::Analysis;
 
 use crate::Result;
 use oer_tools_image_bundle::CheckedElf;
 
-/// The runtime ELF's panic report.
-pub const RUNTIME_REPORT: &str = "runtime-panics.txt";
-/// The bootstrap ELF's panic report.
-pub const BOOTSTRAP_REPORT: &str = "bootstrap-panics.txt";
-
 const ASYNC_FN_RESUMED: &str = "core::panicking::panic_const::panic_const_async_fn_resumed";
-const COMPILER_RESUMED: &str = "compiler-async-fn-resumed";
+use oer_tools_image_report::panics::COMPILER_RESUMED;
 
 /// The crate layer a function belongs to.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -495,98 +489,82 @@ impl Report<'_> {
         warnings
     }
 
-    /// The report: the counts and budget by layer, each root's sites by
-    /// layer, compiler resumed-future checks separately, and every site with
-    /// the roots that reach it.
-    pub fn render(&self, contract: &Contract) -> String {
-        let mut out = String::new();
+    /// The record's part: the counts and budget by layer, each root's sites
+    /// by layer, compiler resumed-future checks separately, and every site
+    /// with the roots that reach it.
+    pub fn part(&self, contract: &Contract) -> oer_tools_image_report::panics::Panics {
+        use oer_tools_image_report::panics::{Budgeted, PanicRoot, PanicSite};
         let counts = self.counts(contract);
-        let total: usize = counts.values().sum();
-        let _ = writeln!(
-            out,
-            "panic sites (excluding compiler resumed-future checks, distinct over all roots): {total}"
-        );
-        let _ = writeln!(out, "layer\tsites\tbudget");
-        for layer in Layer::ALL {
-            let _ = writeln!(
-                out,
-                "{layer}\t{}\t{}",
-                counts.get(&layer).copied().unwrap_or(0),
-                contract.budget.of(self.elf, layer)
-            );
-        }
-        let _ = writeln!(
-            out,
-            "{HARDWARE}\t{}\t{}",
-            self.hardware_sites().len(),
-            contract.budget.hardware(self.elf)
-        );
-        let resumed = self
-            .all_sites()
+        let resumed_of = |sites: &mut dyn Iterator<Item = &Site>| {
+            sites.filter(|site| self.async_fn_resumed(site)).count()
+        };
+        let roots = self
+            .roots
             .iter()
-            .filter(|site| self.async_fn_resumed(site))
-            .count();
-        let _ = writeln!(out, "{COMPILER_RESUMED}\t{resumed}\texcluded");
-        for warning in self.warnings(contract) {
-            let _ = writeln!(out, "warning: {warning}");
-        }
-        let _ = writeln!(out, "roots:");
-        for root in &self.roots {
-            let mut by_layer: BTreeMap<Layer, usize> = BTreeMap::new();
-            let resumed = root
-                .sites
-                .iter()
-                .filter(|site| self.async_fn_resumed(site))
-                .count();
-            for site in &root.sites {
-                if self.async_fn_resumed(site) {
-                    continue;
+            .map(|root| {
+                let mut by_layer: BTreeMap<Layer, usize> = BTreeMap::new();
+                for site in &root.sites {
+                    if self.async_fn_resumed(site) {
+                        continue;
+                    }
+                    let count = by_layer.entry(self.layer(contract, site)).or_insert(0);
+                    *count = count.saturating_add(1);
                 }
-                *by_layer.entry(self.layer(contract, site)).or_insert(0) += 1;
-            }
-            let _ = writeln!(
-                out,
-                "  {}{}: {}{}; {COMPILER_RESUMED} {resumed}",
-                root.label,
-                if root.hardware { " (hardware)" } else { "" },
-                by_layer.values().sum::<usize>(),
-                if by_layer.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        " ({})",
-                        by_layer
-                            .iter()
-                            .map(|(layer, count)| format!("{layer} {count}"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
+                PanicRoot {
+                    label: root.label.clone(),
+                    hardware: root.hardware,
+                    by_layer: by_layer
+                        .into_iter()
+                        .map(|(layer, count)| (layer.key().to_owned(), count))
+                        .collect(),
+                    resumed: resumed_of(&mut root.sites.iter()),
                 }
-            );
-        }
-        let _ = writeln!(out, "sites:");
-        for site in self.all_sites() {
-            let roots: Vec<&str> = self
-                .roots
-                .iter()
-                .filter(|root| root.sites.contains(&site))
-                .map(|root| root.label.as_str())
-                .collect();
-            let _ = writeln!(
-                out,
-                "  {}\t{} at {:#010x} calls {}\t[{}]",
-                if self.async_fn_resumed(&site) {
+            })
+            .collect();
+        let all = self.all_sites();
+        let sites = all
+            .iter()
+            .map(|site| PanicSite {
+                class: if self.async_fn_resumed(site) {
                     COMPILER_RESUMED.to_owned()
                 } else {
-                    self.layer(contract, &site).to_string()
+                    self.layer(contract, site).key().to_owned()
                 },
-                self.name(site.caller),
-                site.site,
-                self.name(site.entry),
-                roots.join(", ")
-            );
+                caller: self.name(site.caller),
+                site: site.site,
+                entry: self.name(site.entry),
+                roots: self
+                    .roots
+                    .iter()
+                    .filter(|root| root.sites.contains(site))
+                    .map(|root| root.label.clone())
+                    .collect(),
+            })
+            .collect();
+        oer_tools_image_report::panics::Panics {
+            layers: Layer::ALL
+                .into_iter()
+                .map(|layer| Budgeted {
+                    name: layer.key().to_owned(),
+                    sites: counts.get(&layer).copied().unwrap_or(0),
+                    budget: contract.budget.of(self.elf, layer),
+                })
+                .collect(),
+            hardware: Budgeted {
+                name: HARDWARE.to_owned(),
+                sites: self.hardware_sites().len(),
+                budget: contract.budget.hardware(self.elf),
+            },
+            resumed: resumed_of(&mut all.iter()),
+            warnings: self.warnings(contract),
+            roots,
+            sites,
         }
-        out
+    }
+
+    /// The text report of [`Report::part`].
+    pub fn render(&self, contract: &Contract) -> String {
+        self.part(contract).render()
     }
 }
 

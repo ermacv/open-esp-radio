@@ -764,13 +764,13 @@ impl Gates {
                         // A report beside the panic sites, from the same
                         // analysis and roots; it decides nothing.
                         let reach = roots.as_ref().ok().map(Vec::as_slice);
-                        match copies::write(input.fs, &image, input.root, input.output, reach) {
-                            Ok(()) => outcome.reports.extend(
-                                [copies::RUNTIME_REPORT, copies::RUNTIME_JSON].map(str::to_owned),
-                            ),
+                        match copies::part(&image, input.root, reach) {
+                            Ok(copies) => {
+                                outcome.add(input.fs, input.output, Part::Copies { copies })?;
+                            }
                             Err(error) => outcome
                                 .warnings
-                                .push(format!("{}: {error}", copies::RUNTIME_REPORT)),
+                                .push(format!("runtime-copies.txt: {error}")),
                         }
                         laps.lap("runtime: copies");
                         self.panics_of(&image, input, CheckedElf::Runtime, roots, &mut outcome);
@@ -1066,12 +1066,14 @@ impl Gates {
                     roots,
                     names: &image.names,
                 };
-                let name = match elf {
-                    CheckedElf::Runtime => panics::RUNTIME_REPORT,
-                    CheckedElf::Bootstrap => panics::BOOTSTRAP_REPORT,
-                };
-                crate::write_over(input.fs, input.output.join(name), report.render(contract))?;
-                outcome.reports.push(name.to_owned());
+                outcome.add(
+                    input.fs,
+                    input.output,
+                    Part::Panics {
+                        elf,
+                        panics: report.part(contract),
+                    },
+                )?;
                 outcome.warnings.extend(report.warnings(contract));
                 Ok(())
             })()),

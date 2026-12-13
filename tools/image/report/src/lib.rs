@@ -35,9 +35,11 @@ macro_rules! push_line {
     }};
 }
 
+pub mod copies;
 pub mod harts;
 pub mod masks;
 pub mod memory;
+pub mod panics;
 pub mod sites;
 pub mod stack;
 pub mod steps;
@@ -180,6 +182,13 @@ pub enum Part {
         elf: CheckedElf,
         sites: sites::IndirectSites,
     },
+    /// The panic sites one ELF's roots reach.
+    Panics {
+        elf: CheckedElf,
+        panics: panics::Panics,
+    },
+    /// The runtime's memory copy call sites.
+    Copies { copies: copies::Copies },
 }
 
 /// The stacks a stack report covers.
@@ -246,6 +255,11 @@ impl Part {
                 CheckedElf::Runtime => "runtime-indirect-sites.txt",
                 CheckedElf::Bootstrap => "bootstrap-indirect-sites.txt",
             },
+            Self::Panics { elf, .. } => match elf {
+                CheckedElf::Runtime => "runtime-panics.txt",
+                CheckedElf::Bootstrap => "bootstrap-panics.txt",
+            },
+            Self::Copies { .. } => "runtime-copies.txt",
         }
     }
 
@@ -261,6 +275,8 @@ impl Part {
             Self::Masks { masks } => masks.render(),
             Self::Stretches { stretches } => stretches.render(),
             Self::IndirectSites { sites, .. } => sites.render(),
+            Self::Panics { panics, .. } => panics.render(),
+            Self::Copies { copies } => copies.render(),
         }
     }
 }
