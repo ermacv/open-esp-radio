@@ -1213,6 +1213,107 @@ mod crystal_duty {
     /// Two passes, at 0x988 and 0x9b0, in the vendor's order. The
     /// candidate of least power wins, the first of equals; the second pass
     /// restores the first's winner.
+    /// A counter that keeps each departure a run marks, beside the number
+    /// of the journal's entries before it; it counts no wait.
+    struct Departing<'l> {
+        log: &'l JournalLog<Crystal>,
+        marks: core::cell::RefCell<std::vec::Vec<(crate::executor::wait::Departure, usize)>>,
+    }
+
+    impl oer_portable_settle::SettleCounter for Departing<'_> {
+        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+            limit.micros()
+        }
+        fn sample(&self) -> u32 {
+            self.log.time().sample()
+        }
+    }
+
+    impl crate::executor::wait::WaitTally for Departing<'_> {
+        const COUNTS: bool = false;
+        fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
+        fn polled(
+            &self,
+            _kind: crate::executor::wait::Polled,
+            _reads: u32,
+            _ready: bool,
+            _taken: u64,
+        ) {
+        }
+        fn departed(&self, departure: crate::executor::wait::Departure) {
+            self.marks
+                .borrow_mut()
+                .push((departure, self.log.entries().len()));
+        }
+    }
+
+    /// Each pass marks its departure from the vendor's saved RX DC control
+    /// word once, at its opening, where the vendor reads the word to write
+    /// it back at the pass's end.
+    #[test]
+    fn each_pass_marks_its_departure_at_its_opening() {
+        let mut log = JournalLog::new(crystal(
+            0x05,
+            Readiness::After(0),
+            Power::Dip(5),
+            PbusScript::Idle(HostIdle::AtFirstRead),
+        ));
+        let memories = RadioMemories::new(&mut log, 0);
+        let log = &log;
+        let counter = Departing {
+            log,
+            marks: core::cell::RefCell::new(std::vec::Vec::new()),
+        };
+        let mut record = PhyRecord::CLEAN;
+        let result = with_hardware(log, memories, |hardware| {
+            oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+                .expect("TSENS is idle");
+            crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
+                &counter,
+                hardware,
+                PARAMETER,
+                &mut record,
+                WaitSite::CrystalDuty,
+            )
+        })
+        .expect("each memory holds its block's window");
+        assert!(result.is_ok(), "{result:?}");
+        let marks = counter.marks.into_inner();
+        assert_eq!(
+            marks
+                .iter()
+                .map(|(departure, _)| *departure)
+                .collect::<std::vec::Vec<_>>(),
+            [crate::executor::wait::Departure::RxDcoControlSavedByCrystalDuty; 2]
+        );
+        // Each mark opens its pass: the first command of the analog bus
+        // after it is the pass's first, the path field's read before its
+        // write, the same in both passes.
+        let entries = log.entries();
+        let opening: std::vec::Vec<_> = marks
+            .iter()
+            .map(|(_, at)| {
+                entries.iter().skip(*at).find_map(|entry| match entry {
+                    oer_tools_test_journal::Entry::Access(access)
+                        if access.direction == oer_tools_test_journal::Direction::Write =>
+                    {
+                        oer_chips_esp32s31_hal::radio::phy::devices::command_of(access)
+                    }
+                    _ => None,
+                })
+            })
+            .collect();
+        assert_eq!(opening.first(), opening.get(1));
+        assert_eq!(
+            opening
+                .first()
+                .copied()
+                .flatten()
+                .map(|command| command.direction),
+            Some(oer_chips_esp32s31_hal::peripherals::analog_bus::model::ReadWrite::Read)
+        );
+    }
+
     #[test]
     fn two_passes_search_their_candidates_and_the_least_power_wins() {
         // The initial duty puts the first candidate in each of its three

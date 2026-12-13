@@ -313,6 +313,21 @@ pub struct Command {
     pub byte: u8,
 }
 
+/// The command one access of a host's control word holds, read alone: a
+/// write's as written, a read's byte as the word was found (a busy poll's
+/// data field too); `None` for every other access. The order of a
+/// record's accesses is [`bus_view`]'s.
+pub fn command_of(access: &Access) -> Option<Command> {
+    let host = control_word(access)?;
+    let (direction, address, byte) = command(access.value, host)?;
+    Some(Command {
+        host,
+        direction,
+        address,
+        byte,
+    })
+}
+
 /// One entry of the bus's view beside the record's accesses: a command of
 /// the bus, or a mark of the test.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -556,6 +556,7 @@ const fn departed_after(
     before: usize,
 ) -> Entry<Mark> {
     Entry::Mark(Mark::Departed(Departure {
+        name: "test",
         vendor_function: function,
         vendor_kinds: kinds,
         vendor_at_most: vendor,

@@ -322,6 +322,10 @@ fn parts<'n>(
 pub struct Declared {
     /// Each admission, with the plane whose block it explains.
     pub admitted: Vec<(Plane, blocks::Admitted)>,
+    /// Each pair of accesses a derivation explains (ours, the vendor's
+    /// record entries), with its plane: the TSENS DAC's values after its
+    /// departure ([`crate::derived`]).
+    pub derived: Vec<(Plane, (usize, usize))>,
     /// Each mark no block's admission used.
     pub unused: Vec<blocks::Marked>,
 }
@@ -353,6 +357,11 @@ impl Declared {
         // accesses' block other accesses part is explained on its own,
         // by the marks the first left.
         let mut admitted: Vec<(Plane, blocks::Admitted)> = Vec::new();
+        let mut derived: Vec<(Plane, (usize, usize))> = Vec::new();
+        let (ours_all, vendor_all) = (
+            blocks::items(ours_view, Plane::Accesses),
+            blocks::items(vendor_view, Plane::Accesses),
+        );
         for plane in [Plane::Accesses, Plane::Writes] {
             let left: Vec<blocks::Marked> = marks
                 .iter()
@@ -361,8 +370,10 @@ impl Declared {
                 .collect();
             let declared_so_far = Self {
                 admitted: admitted.clone(),
+                derived: derived.clone(),
                 unused: Vec::new(),
             };
+
             let (ours, vendor) = (
                 blocks::items(&declared_so_far.view(ours_view, true), plane),
                 blocks::items(&declared_so_far.view(vendor_view, false), plane),
@@ -372,6 +383,18 @@ impl Declared {
                     blocks::declared(&block, (&ours, &vendor), (&left, plane), made_in)
                 {
                     admitted.extend(found.into_iter().map(|one| (plane, one)));
+                } else if let Some(after) = following(&admitted)
+                    && let Some(pairs) = crate::derived::explained(
+                        &block,
+                        (&ours, &vendor),
+                        (&ours_all, &vendor_all),
+                        after,
+                    )
+                {
+                    derived.extend(pairs.into_iter().map(|pair| (plane, pair)));
+                } else {
+                    // The block stays a parting: neither a departure's
+                    // marks nor a derivation explain it.
                 }
             }
         }
@@ -380,7 +403,11 @@ impl Declared {
             .filter(|mark| !admitted.iter().any(|(_, one)| one.mark == **mark))
             .copied()
             .collect();
-        Self { admitted, unused }
+        Self {
+            admitted,
+            derived,
+            unused,
+        }
     }
 
     /// `view` of ours (`ours`) or of the vendor's without what the
@@ -404,11 +431,17 @@ impl Declared {
                 }
             })
             .collect();
+        let derived: std::collections::BTreeSet<usize> = self
+            .derived
+            .iter()
+            .map(|(_, (ours_at, vendor_at))| if ours { *ours_at } else { *vendor_at })
+            .collect();
         view.iter()
             .filter(|viewed| {
-                !ranges
-                    .iter()
-                    .any(|(first, last)| (*first..=*last).contains(&viewed.at))
+                !derived.contains(&viewed.at)
+                    && !ranges
+                        .iter()
+                        .any(|(first, last)| (*first..=*last).contains(&viewed.at))
             })
             .cloned()
             .collect()
@@ -447,6 +480,15 @@ impl Declared {
                 "  departed: ours departs from the vendor's {function} at {marks} marks, the owner's word given (the vendor's {vendor} accesses and ours {ours}, not compared)\n"
             ));
         }
+        let derived: std::collections::BTreeSet<(usize, usize)> =
+            self.derived.iter().map(|(_, pair)| *pair).collect();
+        if !derived.is_empty() {
+            out.push_str(&format!(
+                "  derived: the TSENS DAC after {}: {} pairs of accesses differ only in the DAC, each side's the selection from its own range (not compared)\n",
+                crate::derived::AFTER,
+                derived.len()
+            ));
+        }
         for ((function, replaced_by), (calls, accesses)) in &overridden {
             out.push_str(&format!(
                 "  overridden: the vendor's model runs libphy's weak {function}, ours {replaced_by}: at {calls} calls ours made {accesses} accesses, not compared\n"
@@ -472,6 +514,19 @@ impl Declared {
         }
         unused_departed
     }
+}
+
+/// Our admitted mark of the departure a derivation follows, as far as the
+/// walk has admitted: a block before it explains nothing by it.
+fn following(admitted: &[(Plane, blocks::Admitted)]) -> Option<usize> {
+    admitted
+        .iter()
+        .find_map(|(_, one)| match one.mark.declaration {
+            blocks::Declaration::Departed(departure) if departure.name == crate::derived::AFTER => {
+                Some(one.mark.at)
+            }
+            _ => None,
+        })
 }
 
 /// One block: where it lies, its counts and kind, how its border after it

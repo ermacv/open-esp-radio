@@ -26,6 +26,7 @@ mod procedure;
 #[cfg(test)]
 pub(crate) use procedure::TEMPERATURE_BOUND;
 pub(crate) use procedure::temperature;
+pub use procedure::{TemperatureRange, selected_from};
 
 /// A temperature read: the temperature, the index of the range it was read
 /// in, the DAC it left the sensor at, and the DAC it found on the bus (zero,

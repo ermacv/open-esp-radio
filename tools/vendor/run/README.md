@@ -156,6 +156,20 @@ mark and that place. Ours calls `WaitTally::departed` there, which does
 nothing on hardware; our counter marks `Mark::Departed`. No address is in
 this tool.
 
+**A value derived from a departure.** Where a departure leaves the two
+sides in another state, and the same accesses that follow differ only in a
+value that state gives, the difference is declared here
+(`src/derived.rs`), not in our code: our code cannot know what the vendor
+holds. One is declared, the TSENS DAC after `TsensDacPrimedAtReset`. A
+pair of the analog bus's control words naming the DAC's register and
+differing only in the DAC field's bits (the places are the register
+model's) is explained where each side's write is the selection
+(`oer_chips_esp32s31_radio_phy::selected_from`) from the DAC that side
+last read and the code it last read, the code the same on both; where
+each side's read is the DAC that side last wrote; and where both lie after
+our admitted mark of the departure. Any other difference, or the same one
+before the departure, stays a block. The explained pairs leave both views.
+
 **A fault of the vendor's model.** A weak function of the vendor's library
 that the product's link replaces by its own, and the vendor's model runs
 as it is, is declared here (`registration::OVERRIDES`): its name, the

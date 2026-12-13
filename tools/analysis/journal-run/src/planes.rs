@@ -79,6 +79,8 @@ pub enum Mark {
 /// comparison admits at its place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Departure {
+    /// The departure's name, as its declaration names it.
+    pub name: &'static str,
     /// The vendor's function, or the procedure, its accesses are made in.
     pub vendor_function: &'static str,
     /// The kinds of the vendor's accesses.
