@@ -855,6 +855,26 @@ fn check_object(
     zeroed: &[String],
     inspection: &mut Inspection,
 ) -> Result<(), String> {
+    // The object's symbols, read once and held by the section each lies
+    // in, in the symbol table's order.
+    let mut by_section: std::collections::BTreeMap<usize, Vec<strict::InputSymbol>> =
+        std::collections::BTreeMap::new();
+    for symbol in file
+        .symbols()
+        .filter(|symbol| !symbol.name.is_empty())
+        .filter(|symbol| !is_mapping_symbol(symbol.name.as_bytes()))
+    {
+        if let oer_tools_analysis_elf::Place::InSection { section, offset } = symbol.place {
+            by_section
+                .entry(section)
+                .or_default()
+                .push(strict::InputSymbol {
+                    name: symbol.name.to_owned(),
+                    offset,
+                    size: symbol.size,
+                });
+        }
+    }
     for section in file.sections() {
         if section.allocated && section.size > 0 {
             let input = InputSection {
@@ -874,22 +894,7 @@ fn check_object(
                 } else {
                     strict::Pieces::Merged
                 },
-                symbols: file
-                    .symbols()
-                    .filter(|symbol| !symbol.name.is_empty())
-                    .filter(|symbol| !is_mapping_symbol(symbol.name.as_bytes()))
-                    .filter_map(|symbol| match symbol.place {
-                        oer_tools_analysis_elf::Place::InSection {
-                            section: index,
-                            offset,
-                        } if index == section.index => Some(strict::InputSymbol {
-                            name: symbol.name.to_owned(),
-                            offset,
-                            size: symbol.size,
-                        }),
-                        _ => None,
-                    })
-                    .collect(),
+                symbols: by_section.remove(&section.index).unwrap_or_default(),
             };
             if section.executable {
                 inspection.sections.push(input);
