@@ -16,7 +16,7 @@ ELF's memory into it. `cargo fw sizes` reads it.
 | `schema` | The format, `1`; a reader refuses another |
 | `provenance` | Commit and dirty status, rustc's verbose version, chip, package and binary, target, profile and its settings, features, default features, instrumentation classes, purpose, layout seed, configuration digests, stack policy and its sources' digests, compiler flags with the checkout normalized to `$ROOT`. Values that may contain stand credentials are SHA-256 digests |
 | `memory` | `type_min_bytes`, the type inventory's threshold (`memory::TYPE_MIN_BYTES`, 256 B); `elfs`, each ELF's measurements by name (`runtime`, `bootstrap`; [format](../checks/README.md#size-summary-format)); `image_files`, the sizes of `runtime.bin` and the application; `embedded_payloads`, the runtime copy the bootstrap embeds |
-| `analysis` | `{"state": "analyzed", "gates": [...], "warnings": [...]}`, or `{"state": "not-analyzed", "reason": "..."}` |
+| `analysis` | `{"state": "analyzed", "gates": [...], "warnings": [...], "parts": [...]}`, or `{"state": "not-analyzed", "reason": "..."}` |
 
 Each gate is one requested check of one ELF (`elf`: `runtime` or
 `bootstrap`; `check`: its name) with its `verdict`:
@@ -30,6 +30,18 @@ Each gate is one requested check of one ELF (`elf`: `runtime` or
 `warnings` are what the checks passed with: partial or conditional bounds,
 frames above their limit, budgets to lower. `Report::warnings` gives what a
 build prints: each gate that does not apply or reports only, then these.
+
+`parts` hold what the checks found that a text report beside the image
+shows, each part its report's, in the order the checks made them. The text
+report is the part's render (`Part::render`, under `Part::file`); the record
+holds no report's text.
+
+| `part` | Report | Content |
+| --- | --- | --- |
+| `stack-profiles` (`stack`: `runtime`, `bootstrap`, `interrupt`) | `<stack>-stack-profile.txt` | For each root of the stack report: its bound, the worst chain's steps, the cost of each function near the bound, the next chains and the shares of chains; or that the profile's worst chain differs from the bound |
+| `frames` (`elf`) | `<elf>-frames.txt` | The move limit, the frames recorded and above it, the frame exceptions with the frame each excepts, and the declarations' errors; the check's warnings or failure are read from these |
+| `reachability` (`stack`) | `<stack>-reachability.txt` | The observed functions and the unmatched selectors; for each root its entry, the first-discovery witness of each observed function it reaches, its holes and assumptions |
+| `task-stacks` (`elf`) | `runtime-stack.txt`, `bootstrap-stack.txt` | The analysis' resources, trap entries, declared roots, layout bounds, bodiless calls, the compiler facts' refusals, frame coverage; each task stack's bound (`bound` or `partial`), assumptions, deepest path and unresolved sites against its storage; the stage-two hand-off; each allocation's source |
 
 A record a size refresh writes (`cargo fw sizes-refresh`) has the memory of a
 saved build measured again and its analysis `not-analyzed`: the refresh runs

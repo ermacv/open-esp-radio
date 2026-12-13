@@ -4,9 +4,16 @@
 //! Each part prints its text report ([`Profiles::render`],
 //! [`Frames::render`], [`Reachability::render`], [`TaskStacks::render`]).
 
-use std::fmt::Write as _;
-
 use serde::{Deserialize, Serialize};
+
+/// Append a line to the `String` `out`: what `writeln!` does to one, which
+/// cannot fail.
+macro_rules! push_line {
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
 
 /// The profiles of the roots of one stack report: for each, what makes up
 /// its bound.
@@ -97,7 +104,7 @@ impl Profiles {
                     bound,
                     found,
                 } => {
-                    let _ = writeln!(
+                    push_line!(
                         out,
                         "\n{label}: the profile's worst chain reaches {found} bytes, the bound \
                          {bound}: no profile"
@@ -114,54 +121,57 @@ impl Profiles {
                     shares,
                 } => {
                     let state = if *proven { "proven" } else { "partial + ?" };
-                    let _ = writeln!(out, "\n{label}: {bound} bytes, {state}");
+                    push_line!(out, "\n{label}: {bound} bytes, {state}");
                     if *installed != 0 {
-                        let _ = writeln!(out, "  installed trap entries on top: {installed} bytes");
+                        push_line!(out, "  installed trap entries on top: {installed} bytes");
                     }
-                    let _ = writeln!(
+                    push_line!(
                         out,
                         "  worst chain (frame, depth at entry, depth at its deepest):"
                     );
                     render_steps(&mut out, worst);
-                    let _ = writeln!(
+                    push_line!(
                         out,
                         "  cost (the bound less the bound with that frame zero), functions of the \
                          chains within {near_percent} % of the bound:"
                     );
                     for cost in costs {
-                        let _ = writeln!(
+                        push_line!(
                             out,
                             "    {:>7} {:>7} {}",
-                            cost.cost, cost.frame, cost.function
+                            cost.cost,
+                            cost.frame,
+                            cost.function
                         );
                     }
                     for (index, next) in next.iter().enumerate() {
                         let rank = if index == 0 { "second" } else { "third" };
                         for unavoidable in &next.unavoidable {
-                            let _ = writeln!(out, "  every chain passes {unavoidable}");
+                            push_line!(out, "  every chain passes {unavoidable}");
                         }
                         match &next.chain {
                             Some(found) => {
-                                let _ = writeln!(
+                                push_line!(
                                     out,
                                     "  {rank} chain, avoiding {}: {} bytes",
-                                    next.avoided, found.depth
+                                    next.avoided,
+                                    found.depth
                                 );
                                 render_steps(&mut out, found);
                             }
                             None => {
-                                let _ =
-                                    writeln!(out, "  {rank} chain: none avoids the frames above");
+                                push_line!(out, "  {rank} chain: none avoids the frames above");
                             }
                         }
                     }
-                    let _ = writeln!(out, "  root-to-leaf chains reaching a share of the bound:");
+                    push_line!(out, "  root-to-leaf chains reaching a share of the bound:");
                     for share in shares {
                         let at_least = if share.at_least { "at least " } else { "" };
-                        let _ = writeln!(
+                        push_line!(
                             out,
                             "    {:>3} %  {at_least}{}",
-                            share.percent, share.chains
+                            share.percent,
+                            share.chains
                         );
                     }
                 }
@@ -178,7 +188,7 @@ fn render_steps(out: &mut String, chain: &ChainRecord) {
         } else {
             ""
         };
-        let _ = writeln!(
+        push_line!(
             out,
             "    {:>7} {:>7} {:>7} {}{mark}",
             step.frame,
@@ -275,28 +285,33 @@ impl Frames {
             } else {
                 "over limit"
             };
-            let _ = writeln!(out, "{}\t{status}\t{}", frame.bytes, frame.function);
+            push_line!(out, "{}\t{status}\t{}", frame.bytes, frame.function);
         }
         out.push_str("\nFrame exceptions (bytes)\nframe\tceiling\tspare\tfunction\treason\n");
         for exception in &self.exceptions {
-            let spare = i128::from(exception.ceiling_bytes) - i128::from(exception.bytes);
-            let _ = writeln!(
+            // Two u64s' difference always fits an i128.
+            let spare =
+                i128::from(exception.ceiling_bytes).saturating_sub(i128::from(exception.bytes));
+            push_line!(
                 out,
                 "{}\t{}\t{spare}\t{}\t{}",
-                exception.bytes, exception.ceiling_bytes, exception.function, exception.reason
+                exception.bytes,
+                exception.ceiling_bytes,
+                exception.function,
+                exception.reason
             );
         }
         for error in &self.errors {
-            let _ = writeln!(out, "error: {error}");
+            push_line!(out, "error: {error}");
         }
         match self.check() {
             Ok(warnings) => {
                 for warning in warnings {
-                    let _ = writeln!(out, "warning: {warning}");
+                    push_line!(out, "warning: {warning}");
                 }
             }
             Err(error) => {
-                let _ = writeln!(out, "failed: {error}");
+                push_line!(out, "failed: {error}");
             }
         }
         out
@@ -389,7 +404,7 @@ impl Reachability {
             self.render_root(&mut out, root);
         }
         for omitted in &self.omitted {
-            let _ = writeln!(out, "{omitted}");
+            push_line!(out, "{omitted}");
         }
         out
     }
@@ -404,7 +419,7 @@ impl Reachability {
                 "unknown"
             }
         };
-        let _ = writeln!(
+        push_line!(
             out,
             "root\t{}\tverdict={}\tpaths={}\tholes={}\tentry={:#010x} {}",
             root.label,
@@ -419,7 +434,7 @@ impl Reachability {
                 .witnesses
                 .iter()
                 .find(|witness| witness.target == observed.address);
-            let _ = writeln!(
+            push_line!(
                 out,
                 "  {}\t{:#010x}\t{}",
                 verdict(witness.is_some()),
@@ -427,33 +442,39 @@ impl Reachability {
                 observed.aliases.join(" | ")
             );
             if let Some(witness) = witness {
-                let _ = writeln!(
+                push_line!(
                     out,
                     "    witness: {:#010x} {}",
-                    root.entry, root.entry_function
+                    root.entry,
+                    root.entry_function
                 );
                 for step in &witness.steps {
-                    let _ = writeln!(
+                    push_line!(
                         out,
                         "      {:#010x} --{:#010x}--> {:#010x} {}",
-                        step.caller, step.site, step.callee, step.callee_function
+                        step.caller,
+                        step.site,
+                        step.callee,
+                        step.callee_function
                     );
                 }
             }
         }
         for pattern in &self.unmatched {
-            let _ = writeln!(out, "  {}\tlinked=0\tselector={pattern}", verdict(false));
+            push_line!(out, "  {}\tlinked=0\tselector={pattern}", verdict(false));
         }
         // Root holes apply to every unknown target; print the full list once.
         for hole in &root.holes {
-            let _ = writeln!(
+            push_line!(
                 out,
                 "  hole\t{:#010x}\t{}\t{}",
-                hole.site, hole.reason, hole.function
+                hole.site,
+                hole.reason,
+                hole.function
             );
         }
         for assumption in &root.assumptions {
-            let _ = writeln!(out, "  assumption\t{assumption}");
+            push_line!(out, "  assumption\t{assumption}");
         }
         out.push('\n');
     }
@@ -653,18 +674,22 @@ impl TaskStack {
             Some(headroom) => format!("{headroom} bytes of headroom"),
             None => format!("{} bytes over", used.saturating_sub(budget)),
         };
-        let _ = writeln!(
+        push_line!(
             out,
             "{}: `{}` needs {bytes} bytes, {state}; budget {budget} bytes ({} bytes of {} \
              less {} bytes free), {headroom}",
-            self.name, self.root, self.capacity, self.storage, self.minimum_free_bytes
+            self.name,
+            self.root,
+            self.capacity,
+            self.storage,
+            self.minimum_free_bytes
         );
         for assumption in &self.assumptions {
-            let _ = writeln!(out, "  assumes {}", assumption.description);
+            push_line!(out, "  assumes {}", assumption.description);
         }
-        let _ = writeln!(out, "  deepest path:");
+        push_line!(out, "  deepest path:");
         for step in &self.path {
-            let _ = writeln!(out, "    {:>6} {}", step.frame, step.function);
+            push_line!(out, "    {:>6} {}", step.frame, step.function);
         }
         if !self.unresolved.is_empty() {
             let reasons = self
@@ -673,16 +698,19 @@ impl TaskStack {
                 .map(|reason| format!("{} {}", reason.count, reason.reason))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let _ = writeln!(
+            push_line!(
                 out,
                 "  unresolved: {} ({reasons}); a hole may reach deeper",
                 self.unresolved.len()
             );
             for unresolved in &self.unresolved {
-                let _ = writeln!(
+                push_line!(
                     out,
                     "    {} at {:#010x} in {} (needs: {})",
-                    unresolved.reason, unresolved.site, unresolved.function, unresolved.needs
+                    unresolved.reason,
+                    unresolved.site,
+                    unresolved.function,
+                    unresolved.needs
                 );
             }
         }
@@ -696,30 +724,32 @@ impl TaskStacks {
     pub fn render(&self) -> String {
         let mut out = format!("analysis_resources: {}\n", self.analysis_resources);
         if self.expression_limited_functions != 0 {
-            let _ = writeln!(
+            push_line!(
                 out,
                 "expression limits: {} functions",
                 self.expression_limited_functions
             );
         }
-        let _ = writeln!(out, "{}", self.traps);
-        let _ = writeln!(
+        push_line!(out, "{}", self.traps);
+        push_line!(
             out,
             "declared roots: {} installed where their kinds say",
             self.declared_roots.len()
         );
         for root in &self.declared_roots {
-            let _ = writeln!(
+            push_line!(
                 out,
                 "  {:#010x} {} {}",
-                root.address, root.kind, root.symbol
+                root.address,
+                root.kind,
+                root.symbol
             );
         }
-        let _ = writeln!(out, "layout bounds: {}", self.layout_bounds.len());
+        push_line!(out, "layout bounds: {}", self.layout_bounds.len());
         for bound in &self.layout_bounds {
-            let _ = writeln!(out, "  {:#010x} {}", bound.address, bound.symbol);
+            push_line!(out, "  {:#010x} {}", bound.address, bound.symbol);
         }
-        let _ = writeln!(
+        push_line!(
             out,
             "calls without a body anywhere (counted, no code): {}",
             self.bodiless
@@ -728,12 +758,12 @@ impl TaskStacks {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        let _ = writeln!(out, "compiler facts' refusals: {}", self.refusals.len());
+        push_line!(out, "compiler facts' refusals: {}", self.refusals.len());
         for refusal in &self.refusals {
-            let _ = writeln!(out, "  {refusal}");
+            push_line!(out, "  {refusal}");
         }
         let coverage = &self.coverage;
-        let _ = writeln!(
+        push_line!(
             out,
             "frame coverage: {} of {} functions have a compiler frame record; {} reviewed, {} \
              unreviewed",
@@ -743,34 +773,39 @@ impl TaskStacks {
             coverage.unreviewed.len()
         );
         for reviewed in &coverage.reviewed {
-            let _ = writeln!(
+            push_line!(
                 out,
                 "  reviewed {} {:#010x} {}",
-                reviewed.category, reviewed.address, reviewed.name
+                reviewed.category,
+                reviewed.address,
+                reviewed.name
             );
         }
         for problem in &coverage.unreviewed {
-            let _ = writeln!(out, "  unreviewed {problem}");
+            push_line!(out, "  unreviewed {problem}");
         }
         for stack in &self.stacks {
             out.push_str(&stack.render());
         }
         if let Some(handoff) = &self.handoff {
-            let _ = writeln!(
+            push_line!(
                 out,
                 "path end: stage-two entry `{}` ({:#010x}); it installs its stack pointer before \
                  any stack access",
-                handoff.symbol, handoff.entry
+                handoff.symbol,
+                handoff.entry
             );
             for site in &handoff.sites {
-                let _ = writeln!(out, "  jump at {:#010x} in {}", site.site, site.function);
+                push_line!(out, "  jump at {:#010x} in {}", site.site, site.function);
             }
         }
         for allocated in &self.allocations {
-            let _ = writeln!(
+            push_line!(
                 out,
                 "{}: {} bytes allocated from {}",
-                allocated.stack, allocated.bytes, allocated.source
+                allocated.stack,
+                allocated.bytes,
+                allocated.source
             );
         }
         out
