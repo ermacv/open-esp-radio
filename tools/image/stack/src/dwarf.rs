@@ -27,7 +27,6 @@ pub(crate) type Entry<'d> = gimli::DebuggingInformationEntry<Reader<'d>>;
 
 /// The debug information of one ELF.
 pub struct Dwarf {
-    symbolizer: Symbolizer,
     /// What the function entered at each address returns, where the DWARF
     /// states it.
     returns: BTreeMap<u32, Return>,
@@ -52,7 +51,9 @@ pub struct Dwarf {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Marked {
     pub out_of_line: BTreeSet<u32>,
-    pub inlined: BTreeSet<u32>,
+    /// Each inlined copy's start, with its inline chain (innermost first,
+    /// then the function it is inlined in), read once with the DWARF.
+    pub inlined: BTreeMap<u32, Vec<String>>,
 }
 
 /// What the DWARF states a function returns.
@@ -193,12 +194,16 @@ pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
         }
     }
     copies.resolve_origins(control)?;
-    let marked = returns.marked(crate::TASK_POLL_MARK, control)?;
+    let mut marked = returns.marked(crate::TASK_POLL_MARK, control)?;
+    // The inlined boundaries' chains, read now: the tables the image keeps
+    // hold no reader of lines.
+    let lines = Lines::of(elf)?;
+    for (&start, chain) in &mut marked.inlined {
+        *chain = lines.inline_chain(start)?;
+    }
     let mut types = types.finish();
     types.source = Some(elf.clone());
-    let symbolizer = Symbolizer::shared(elf.clone()).map_err(|error| invalid(error.to_string()))?;
     let mut out = Dwarf {
-        symbolizer,
         returns: BTreeMap::new(),
         noreturn: BTreeMap::new(),
         paths: copies.paths,
@@ -444,8 +449,8 @@ impl<'d> Returns<'d> {
             }
         }
         for &(start, origin) in &self.inlined {
-            if self.chain_marked(origin, control)? && !marked.inlined.contains(&start) {
-                marked.inlined.insert(start);
+            if self.chain_marked(origin, control)? && !marked.inlined.contains_key(&start) {
+                marked.inlined.insert(start, Vec::new());
             }
         }
         Ok(marked)
@@ -632,7 +637,24 @@ impl Copies {
     }
 }
 
-impl Dwarf {
+/// The source lines and inline chains of an image's code: a reader of its
+/// own over the image's shared bytes, whose lazily read units are its
+/// holder's alone. The image's [`Dwarf`] tables hold none, so that the
+/// image is read from several threads; a check that asks for lines makes
+/// its own.
+pub struct Lines {
+    symbolizer: Symbolizer,
+}
+
+impl Lines {
+    /// The lines of the ELF `elf`.
+    pub fn of(elf: &Arc<[u8]>) -> Result<Self> {
+        Ok(Self {
+            symbolizer: Symbolizer::shared(elf.clone())
+                .map_err(|error| invalid(error.to_string()))?,
+        })
+    }
+
     /// The functions inlined at `address`, innermost first, then the
     /// function they are inlined in, by their demangled paths; empty where
     /// the DWARF covers no code.
@@ -661,7 +683,9 @@ impl Dwarf {
                 _ => None,
             }))
     }
+}
 
+impl Dwarf {
     /// The copies of the executor's task poll boundaries: the subprograms
     /// a parameter of type [`crate::TASK_POLL_MARK`] marks.
     pub fn poll_boundaries(&self) -> &Marked {

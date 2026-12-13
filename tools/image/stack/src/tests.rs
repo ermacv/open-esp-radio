@@ -3351,13 +3351,14 @@ fn a_bound_assumes_what_the_resolutions_it_takes_assume() {
 fn every_inlined_copy_of_a_function_is_found_with_its_callers() {
     let elf = fixture("writer");
     let (dwarf, _) = debug(&elf);
+    let reader = crate::Lines::of(&std::sync::Arc::from(&elf[..])).unwrap();
     let found = dwarf.instances(&["main::writer", "main::absent"]);
     assert!(found["main::absent"].is_empty());
     let callers: BTreeSet<String> = found["main::writer"]
         .iter()
         .map(|&start| {
             // The chain at a copy's start may begin inside what it inlines.
-            let chain = dwarf.inline_chain(start).unwrap();
+            let chain = reader.inline_chain(start).unwrap();
             let at = chain
                 .iter()
                 .position(|f| f == "main::writer")
@@ -3600,7 +3601,7 @@ fn shared_sections_give_the_inline_chain_copied_ones_give() {
     // bytes; the copying one reads each section's own copy.
     for name in ["waker", "writer"] {
         let elf = fixture(name);
-        let (dwarf, _) = debug(&elf);
+        let reader = crate::Lines::of(&std::sync::Arc::from(&elf[..])).unwrap();
         let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
         let mut inlined = 0;
         for function in functions(&elf).unwrap() {
@@ -3613,7 +3614,7 @@ fn shared_sections_give_the_inline_chain_copied_ones_give() {
                     .map(|name| crate::dwarf::plain(&name))
                     .collect();
                 assert_eq!(
-                    dwarf.inline_chain(address).unwrap(),
+                    reader.inline_chain(address).unwrap(),
                     expected,
                     "{address:#010x}"
                 );
@@ -3903,7 +3904,7 @@ fn a_zcmp_pop_writes_its_list_so_an_earlier_load_is_not_the_call_target() {
 #[test]
 fn a_source_line_is_the_innermost_frame_s_file_and_line() {
     let elf = fixture("writer");
-    let (dwarf, _) = debug(&elf);
+    let reader = crate::Lines::of(&std::sync::Arc::from(&elf[..])).unwrap();
     let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
     let mut lines = 0;
     for function in functions(&elf).unwrap() {
@@ -3917,7 +3918,7 @@ fn a_source_line_is_the_innermost_frame_s_file_and_line() {
                     _ => None,
                 });
             assert_eq!(
-                dwarf.source_line(address).unwrap(),
+                reader.source_line(address).unwrap(),
                 expected,
                 "{address:#010x}"
             );
@@ -3926,7 +3927,7 @@ fn a_source_line_is_the_innermost_frame_s_file_and_line() {
     }
     assert!(lines > 0, "the fixture names lines");
     // No code at the address: no line.
-    assert_eq!(dwarf.source_line(0xffff_fffc).unwrap(), None);
+    assert_eq!(reader.source_line(0xffff_fffc).unwrap(), None);
 }
 
 /// `jalr zero, 0(a1)`: a jump through a register that is neither link

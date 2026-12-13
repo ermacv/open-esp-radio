@@ -126,7 +126,7 @@ pub use cha::{
 };
 pub use contexts::{HartStack, LevelStack, Stacks, Vector, exception_copies, interrupt_stacks};
 pub use dwarf::locations::LocationQueries;
-pub use dwarf::{Dwarf, Marked, Returned, read as read_debug, read_locations};
+pub use dwarf::{Dwarf, Lines, Marked, Returned, read as read_debug, read_locations};
 use image::ReadOnlyTables;
 pub use image::{Function, stack_sizes};
 pub use interrupts::{

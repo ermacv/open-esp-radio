@@ -289,6 +289,14 @@ pub struct Image {
     pub not_decoded: Vec<String>,
 }
 
+// The image and the interrupt stacks are read from several threads at
+// once: they hold no reader that fills itself on demand.
+const _: fn() = || {
+    fn shared<T: Send + Sync>() {}
+    shared::<Image>();
+    shared::<crate::interrupts::InterruptStacks>();
+};
+
 impl Image {
     /// The warning that names what of its declared set the image's analysis
     /// reads nothing of; none where the decoder decodes all of it.
@@ -638,9 +646,13 @@ impl Image {
     /// `address`.
     /// An unresolved site's label: the function and offset that hold it,
     /// and its source line where the DWARF has one.
-    pub(crate) fn site_at(&self, address: u32) -> Result<String> {
+    pub(crate) fn site_at(
+        &self,
+        lines: &oer_tools_image_stack::Lines,
+        address: u32,
+    ) -> Result<String> {
         let function = self.function_at(address);
-        Ok(match self.dwarf.source_line(address)? {
+        Ok(match lines.source_line(address)? {
             Some(line) => format!("{function} ({line})"),
             None => function,
         })
@@ -775,6 +787,9 @@ impl StackAudit {
     ) -> Result<Self> {
         let coverage = CoveragePolicy::load(fs, policy.stacks()?.coverage_policy)?
             .coverage(&image.functions, &image.stack_sizes)?;
+        // The lines the unresolved sites' labels ask for, from a reader of
+        // this audit's own.
+        let lines = oer_tools_image_stack::Lines::of(&image.elf)?;
         let (bounds, task_bounds) = {
             let mut bounds = Vec::new();
             let mut ranges: Vec<(u64, u64, &str)> = Vec::new();
@@ -816,7 +831,7 @@ impl StackAudit {
                 let mut unresolved = walked
                     .unresolved
                     .iter()
-                    .map(|&(site, reason)| Ok((reason, site, image.site_at(site)?)))
+                    .map(|&(site, reason)| Ok((reason, site, image.site_at(&lines, site)?)))
                     .collect::<Result<Vec<_>>>()?;
                 unresolved.sort();
                 bounds.push(StackBound {
