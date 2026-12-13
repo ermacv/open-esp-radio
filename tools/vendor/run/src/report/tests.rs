@@ -4,7 +4,7 @@ use super::*;
 use crate::pbus_clear::CASES;
 use oer_chips_esp32s31_radio_phy::record::PhyRecord;
 use oer_portable_mmio::HostTooSmall;
-use oer_tools_analysis_journal_run::planes::{LeftOut, Mark, Omission, view};
+use oer_tools_analysis_journal_run::planes::{Departure, Kinds, Mark, view};
 use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 
@@ -542,23 +542,32 @@ static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
     ours_at_most: 3,
 }];
 
-/// Our mark of the vendor's `function`'s operation left out, the owner's
-/// word given.
-const fn given(function: &'static str) -> Entry<Mark> {
-    Entry::Mark(Mark::Omitted(Omission {
-        function,
-        accesses: LeftOut::ReadsAndWrites,
-        word: OwnersWord::Given,
+/// Our mark of a departure: at most `vendor` of the vendor's accesses of
+/// `kinds` made in `function`, and at most `ours` of ours in their place,
+/// right after the mark.
+const fn departed(function: &'static str, kinds: Kinds, vendor: usize, ours: usize) -> Entry<Mark> {
+    departed_after(function, (kinds, vendor, ours), 0)
+}
+
+/// The same, after `before` of our accesses.
+const fn departed_after(
+    function: &'static str,
+    (kinds, vendor, ours): (Kinds, usize, usize),
+    before: usize,
+) -> Entry<Mark> {
+    Entry::Mark(Mark::Departed(Departure {
+        vendor_function: function,
+        vendor_kinds: kinds,
+        vendor_at_most: vendor,
+        ours_at_most: ours,
+        ours_before: before,
     }))
 }
 
-/// The same, the owner's word awaited.
-const fn awaited(function: &'static str) -> Entry<Mark> {
-    Entry::Mark(Mark::Omitted(Omission {
-        function,
-        accesses: LeftOut::ReadsAndWrites,
-        word: OwnersWord::Awaited,
-    }))
+/// Our mark of a departure that leaves out at most eight of the vendor's
+/// accesses made in `function`, and makes none in their place.
+const fn left_out(function: &'static str) -> Entry<Mark> {
+    departed(function, Kinds::ReadsAndWrites, 8, 0)
 }
 
 /// The vendor's run's mark of a call of the weak function.
@@ -588,13 +597,13 @@ fn a_comparison_in_which_neither_side_makes_an_access_compares_nothing() {
 }
 
 #[test]
-fn a_declared_omission_admits_the_vendor_s_accesses_at_its_mark_and_is_the_same() {
-    let ours = [write(1), given("vendor_fn"), write(2)];
+fn a_departure_admits_the_vendor_s_accesses_at_its_mark_and_is_the_same() {
+    let ours = [write(1), left_out("vendor_fn"), write(2)];
     let vendor = [write(1), read(7), write(2)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Same, "{out}");
     assert!(
-        out.contains("declared the vendor's vendor_fn left out at 1 marks (1 accesses"),
+        out.contains("departed: ours departs from the vendor's vendor_fn at 1 marks, the owner's word given (the vendor's 1 accesses and ours 0"),
         "{out}"
     );
 }
@@ -603,7 +612,7 @@ fn a_declared_omission_admits_the_vendor_s_accesses_at_its_mark_and_is_the_same(
 fn an_omission_that_looks_like_our_next_access_is_admitted() {
     // The vendor reads the word to keep it, then reads it again to change
     // it; ours reads it once.
-    let ours = [write(1), given("vendor_fn"), read(7), write(2), write(3)];
+    let ours = [write(1), left_out("vendor_fn"), read(7), write(2), write(3)];
     let vendor = [write(1), read(7), read(7), write(2), write(3)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Same, "{out}");
@@ -611,25 +620,25 @@ fn an_omission_that_looks_like_our_next_access_is_admitted() {
 
 #[test]
 fn a_mark_that_names_another_function_admits_nothing() {
-    let ours = [write(1), given("other_fn"), write(2)];
+    let ours = [write(1), left_out("other_fn"), write(2)];
     let vendor = [write(1), read(7), write(2)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Differs, "{out}");
-    assert!(out.contains("declared and not left out: our mark at #1 names the vendor's other_fn"));
+    assert!(out.contains("departed and not admitted: our mark at #1 names the vendor's other_fn"));
 }
 
 #[test]
 fn a_mark_where_the_vendor_leaves_nothing_out_parts() {
-    let ours = [write(1), given("vendor_fn"), write(2)];
+    let ours = [write(1), left_out("vendor_fn"), write(2)];
     let vendor = [write(1), write(2)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Differs, "{out}");
-    assert!(out.contains("declared and not left out"), "{out}");
+    assert!(out.contains("departed and not admitted"), "{out}");
 }
 
 #[test]
 fn a_mark_admits_no_more_than_its_bound_and_once() {
-    let ours = [write(1), given("vendor_fn"), write(2)];
+    let ours = [write(1), left_out("vendor_fn"), write(2)];
     let mut vendor = vec![write(1)];
     vendor.extend((0..9).map(read));
     vendor.push(write(2));
@@ -639,7 +648,7 @@ fn a_mark_admits_no_more_than_its_bound_and_once() {
     // admitted.
     let ours = [
         write(1),
-        given("vendor_fn"),
+        left_out("vendor_fn"),
         write(2),
         write(3),
         write(4),
@@ -661,31 +670,26 @@ fn a_mark_admits_no_more_than_its_bound_and_once() {
 }
 
 #[test]
-fn an_omission_awaiting_the_owner_s_word_is_admitted_and_not_the_same() {
-    let ours = [write(1), awaited("vendor_fn"), write(2)];
-    let vendor = [write(1), read(7), write(2)];
-    let (out, verdict) = registered_both(&ours, &vendor);
-    assert_eq!(verdict, Verdict::Differs, "{out}");
-    assert!(out.contains("left out at 1 marks (1 accesses"), "{out}");
-    assert!(out.contains("awaiting the owner's word"), "{out}");
-    assert!(!out.contains("part in"), "the planes are the same: {out}");
-}
-
-#[test]
-fn a_mark_admits_only_within_its_reach_of_our_accesses() {
-    // Four of our accesses after the mark the vendor's read is admitted;
-    // five after, it is not.
-    let mut ours = vec![write(1), given("vendor_fn")];
-    ours.extend((2..6).map(write));
-    ours.push(write(9));
-    let mut vendor: Vec<Entry<Mark>> = (1..6).map(write).collect();
-    vendor.extend([read(7), write(9)]);
-    let (out, verdict) = registered_both(&ours, &vendor);
+fn a_mark_admits_only_at_the_place_it_names() {
+    // The vendor's read lies after one of our accesses past the mark.
+    let ours = [
+        write(1),
+        departed_after("vendor_fn", (Kinds::Reads, 1, 0), 1),
+        write(2),
+        write(3),
+        write(4),
+    ];
+    let at = |place: usize| {
+        let mut vendor = vec![write(1), write(2), write(3), write(4)];
+        vendor.insert(place, read(7));
+        registered_both(&ours, &vendor)
+    };
+    let (out, verdict) = at(2);
     assert_eq!(verdict, Verdict::Same, "{out}");
-    ours.insert(6, write(6));
-    vendor.insert(5, write(6));
-    let (out, verdict) = registered_both(&ours, &vendor);
-    assert_eq!(verdict, Verdict::Differs, "{out}");
+    for place in [1, 3] {
+        let (out, verdict) = at(place);
+        assert_eq!(verdict, Verdict::Differs, "{place}: {out}");
+    }
 }
 
 #[test]
@@ -694,10 +698,10 @@ fn two_marks_with_fewer_shared_accesses_between_than_after_explain_their_block()
     // set; ours does neither, and two shared accesses lie between.
     let ours = [
         write(1),
-        awaited("vendor_fn"),
+        left_out("vendor_fn"),
         write(2),
         write(3),
-        given("vendor_fn"),
+        left_out("vendor_fn"),
         write(4),
         write(5),
     ];
@@ -712,22 +716,21 @@ fn two_marks_with_fewer_shared_accesses_between_than_after_explain_their_block()
         write(5),
     ];
     let (out, verdict) = registered_both(&ours, &vendor);
-    assert_eq!(verdict, Verdict::Differs, "the word awaited: {out}");
-    assert!(!out.contains("part in"), "{out}");
-    assert!(!out.contains("declared and not left out"), "{out}");
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(!out.contains("departed and not admitted"), "{out}");
 }
 
 #[test]
 fn a_block_of_writes_is_explained_where_other_reads_part_its_accesses() {
     // The vendor clears the word, and reads another that ours does not:
     // the reads part, the write is declared.
-    let ours = [write(1), given("vendor_fn"), write(2), write(3)];
+    let ours = [write(1), left_out("vendor_fn"), write(2), write(3)];
     let vendor = [write(1), write(0), write(2), read(5), write(3)];
     let (out, verdict) = registered_both(&ours, &vendor);
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("accesses part in 1 block "), "{out}");
     assert!(out.contains("writes   the same"), "{out}");
-    assert!(out.contains("left out at 1 marks"), "{out}");
+    assert!(out.contains("at 1 marks"), "{out}");
 }
 
 #[test]
@@ -759,15 +762,95 @@ fn ours_without_the_vendor_s_call_of_the_overridden_function_parts() {
 
 #[test]
 fn a_mark_of_reads_admits_no_write() {
-    let reads = Entry::Mark(Mark::Omitted(Omission {
-        function: "vendor_fn",
-        accesses: LeftOut::Reads,
-        word: OwnersWord::Given,
-    }));
+    let reads = departed("vendor_fn", Kinds::Reads, 8, 0);
     let ours = [write(1), reads, write(2)];
     let (out, verdict) = registered_both(&ours, &[write(1), read(7), write(2)]);
     assert_eq!(verdict, Verdict::Same, "{out}");
     let (out, verdict) = registered_both(&ours, &[write(1), write(0), write(2)]);
     assert_eq!(verdict, Verdict::Differs, "{out}");
-    assert!(out.contains("declared and not left out"), "{out}");
+    assert!(out.contains("departed and not admitted"), "{out}");
+}
+
+#[test]
+fn a_departure_admits_ours_in_the_place_of_the_vendor_s() {
+    // Block 5's shape: ours primes (two accesses the vendor does not
+    // make), both read the same, then the two sides' field writes read and
+    // write other values.
+    let ours = [
+        write(1),
+        departed("vendor_fn", Kinds::ReadsAndWrites, 0, 2),
+        write(5),
+        read(5),
+        read(9),
+        departed("vendor_fn", Kinds::ReadsAndWrites, 3, 3),
+        read(5),
+        write(15),
+        read(15),
+        write(2),
+    ];
+    let vendor = [write(1), read(9), read(0), write(11), read(11), write(2)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(
+        out.contains("at 2 marks, the owner's word given (the vendor's 3 accesses and ours 5"),
+        "{out}"
+    );
+    // One access of ours more than the second mark declares.
+    let mut more = ours.to_vec();
+    more.insert(8, read(15));
+    let (out, verdict) = registered_both(&more, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    // A prime the vendor's side makes too is no departure: its mark
+    // admits nothing.
+    let primed = [
+        write(1),
+        write(5),
+        read(5),
+        read(9),
+        read(0),
+        write(11),
+        read(11),
+        write(2),
+    ];
+    let (out, verdict) = registered_both(&ours, &primed);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+}
+
+/// The procedure the vendor's run marked a call of in the case below.
+const PROCEDURE: u32 = 0x4000_0800;
+
+/// The vendor's code at [`CODE`] is a helper; [`PROCEDURE`] is named.
+fn helper_in_procedure(pc: u32) -> Option<&'static str> {
+    match pc {
+        CODE => Some("helper_fn"),
+        PROCEDURE => Some("procedure_fn"),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_departure_admits_the_vendor_s_accesses_made_by_a_helper_of_its_procedure() {
+    let vendor = [
+        Entry::Mark(Mark::Called(PROCEDURE)),
+        write(1),
+        write(0),
+        write(2),
+    ];
+    let compared = |function| {
+        registration_of(
+            Ok(Some(Ok("registered".to_owned()))),
+            &[write(1), left_out(function), write(2)],
+            &vendor,
+            returned(),
+        )
+    };
+    for (function, same) in [
+        ("procedure_fn", true),
+        ("helper_fn", true),
+        ("other_fn", false),
+    ] {
+        let mut out = String::new();
+        let verdict = registration(&mut out, &compared(function), &helper_in_procedure);
+        assert_eq!(verdict == Verdict::Same, same, "{function}: {out}");
+    }
 }

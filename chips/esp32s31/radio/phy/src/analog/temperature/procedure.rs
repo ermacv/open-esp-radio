@@ -14,7 +14,7 @@ use oer_portable_settle::SettleCounter;
 use super::{PhyTemperatureOutcome, temperature_from_code};
 use crate::{
     analog::i2c::{FieldValue, RoutedField, analog_i2c, read_field, write_field},
-    executor::wait::WaitTally,
+    executor::wait::{Departure, WaitTally},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
 };
@@ -182,6 +182,9 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
 ) -> Result<PhyTemperatureOutcome, PhyFault> {
     let dac = read_field(counter, registers, DAC, record, site)?;
     let current = if dac == RESET_DAC {
+        // The vendor reads its table past its end here; ours primes the
+        // first range's DAC.
+        counter.departed(Departure::TsensDacPrimedAtReset);
         write_field(counter, registers, Range::Dac5.dac_value(), record, site)?;
         Range::Dac5
     } else {
@@ -196,6 +199,10 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     let code = oer_chips_esp32s31_hal::radio::phy::temperature::read_code(registers);
     let temperature = temperature_from_code(code, current.calibration());
     let next = current.selected(temperature);
+    if dac == RESET_DAC {
+        // After the prime the two sides select from other ranges.
+        counter.departed(Departure::TsensDacSelectedAfterPrime);
+    }
     if !current.holds(temperature) {
         write_field(counter, registers, next.dac_value(), record, site)?;
     }

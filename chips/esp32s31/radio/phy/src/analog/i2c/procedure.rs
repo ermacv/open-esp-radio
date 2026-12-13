@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     executor::wait::{
-        Kind, Omitted, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
+        Departure, Kind, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
         poll::{poll_ended, poll_started},
     },
     fault::PhyFault,
@@ -92,10 +92,10 @@ pub(crate) async fn open_i2c_xpd<
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<Result<SdmStability, PhyFault>, PhyWaitRefused> {
+    super::configure_open_i2c_pre_delay(registers);
     // The vendor reads the power word here and writes its tie zero; ours
     // writes nothing, the tie being a write trigger.
-    timer.omitted(Omitted::BbI2cTieReleasedBeforeOpen);
-    super::configure_open_i2c_pre_delay(registers);
+    timer.departed(Departure::BbI2cTieReleasedBeforeOpen);
     delay::<D, T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS).await?;
     Ok(open_i2c_power::<D, T>(timer, registers, record, site))
 }
@@ -121,9 +121,9 @@ pub(crate) fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?S
             panic!("the backend completes the SDM poll's hold");
         }
     }
-    // The vendor reads the power word here before it writes the tie set;
-    // ours writes the trigger without reading.
-    counter.omitted(Omitted::BbI2cTieReadBeforeSet);
+    // The vendor reads the power word before it writes the tie set, after
+    // the RF circuits' power; ours writes the trigger without reading.
+    counter.departed(Departure::BbI2cTieReadBeforeSet);
     super::configure_open_i2c_power_and_pulse(registers);
     let started = poll_started(counter);
     let mut reads = 0_u32;

@@ -64,10 +64,10 @@ pub enum Mark {
     /// That procedure ends: natively its counter says so; on the machine,
     /// the call's return.
     SpanEnded,
-    /// A procedure run natively, through its counter: here the vendor makes
-    /// an operation ours leaves out by decision. It asks nothing of time
-    /// and is no access.
-    Omitted(Omission),
+    /// A procedure run natively, through its counter: here ours departs
+    /// from the vendor's operations by the owner's word. It asks nothing of
+    /// time and is no access.
+    Departed(Departure),
     /// The machine: a call of a weak function the run names
     /// ([`crate::run::Calls::overridden`]), which the product's link
     /// replaces by its own and the run does not. It asks nothing of time
@@ -75,28 +75,27 @@ pub enum Mark {
     Overridden(&'static str),
 }
 
-/// An operation of the vendor's ours leaves out by decision: the vendor's
-/// function that makes it, the accesses it is made of, and whether the
-/// owner's word is given.
+/// A departure of ours from the vendor's operations: the accesses a
+/// comparison admits at its place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Omission {
-    pub function: &'static str,
-    pub accesses: LeftOut,
-    pub word: OwnersWord,
+pub struct Departure {
+    /// The vendor's function, or the procedure, its accesses are made in.
+    pub vendor_function: &'static str,
+    /// The kinds of the vendor's accesses.
+    pub vendor_kinds: Kinds,
+    /// The vendor's accesses, at most.
+    pub vendor_at_most: usize,
+    /// Our accesses in their place, at most.
+    pub ours_at_most: usize,
+    /// Our accesses between the mark and that place.
+    pub ours_before: usize,
 }
 
-/// The accesses an operation left out is made of.
+/// The kinds of access a [`Departure`] admits of the vendor's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LeftOut {
+pub enum Kinds {
     Reads,
     ReadsAndWrites,
-}
-
-/// Whether the owner has given the word for a departure.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OwnersWord {
-    Given,
-    Awaited,
 }
 
 /// How a wait ended.
@@ -173,7 +172,7 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
                 Mark::Called(_)
                 | Mark::SpanBegan
                 | Mark::SpanEnded
-                | Mark::Omitted(_)
+                | Mark::Departed(_)
                 | Mark::Overridden(_),
             ) => at.saturating_add(1),
             // A poll found ready at its first read with no settle before
