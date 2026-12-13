@@ -1317,8 +1317,9 @@ state and the proofs of RF open and closed (the
 This section describes what the build holds.
 
 - **PHY.** Nothing calibrates before the owner's `register`, which fills the
-  state's place and runs `run_phy_register` over it: cold calibration or the
-  admitted cache path. Its result is the registered handle and `RfOpen`.
+  state's place and runs the registration's procedure over it, a full
+  calibration inside its levels (the force's, the BBPLL calibration's, the
+  calibration clock's). Its result is the registered handle and `RfOpen`.
   `close` takes `RfOpen` and gives `RfClosed`, `wake` the reverse; the
   channel and a tracking pass take `RfOpen` and give it back. The owner asks
   `tracking_due(&PhyState, now)` after every registration and every wake and

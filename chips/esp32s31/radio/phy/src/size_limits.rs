@@ -2,7 +2,7 @@
 
 use core::mem::size_of;
 
-use crate::{PhyState, calibration::registration::PhyRegisterTransition};
+use crate::PhyState;
 
 // These are reviewed RV32 budgets, rounded above the 1.97.1 layouts rather
 // than snapshots of compiler-selected padding. A transition that crosses a
@@ -12,12 +12,9 @@ use crate::{PhyState, calibration::registration::PhyRegisterTransition};
 // a return to an opaque 508-byte state without making compiler padding part
 // of the API.
 const PHY_STATE_LIMIT: usize = 384;
-const PHY_REGISTER_TRANSITION_LIMIT: usize = 2_560;
 
 const _: () = {
-    if size_of::<PhyState>() > PHY_STATE_LIMIT
-        || size_of::<PhyRegisterTransition>() > PHY_REGISTER_TRANSITION_LIMIT
-    {
+    if size_of::<PhyState>() > PHY_STATE_LIMIT {
         panic!("a PHY state outgrew its size limit");
     }
 };

@@ -263,9 +263,10 @@ in the state when it ends; a pass that does not end records none, so the
 next answer is still due. The period is the vendor's source interval, not a
 measured maximum thermally safe deferral.
 
-Nothing calibrates before the owner's `register`, which runs
-[`run_phy_register`](src/executor/run.rs) over the state it lent: the cold
-graph or its admitted cache path. A wake after RF close restores the
+Nothing calibrates before the owner's `register`, which runs the
+registration's procedure ([`registration`](src/target_port/registration.rs),
+`register_chipv7_phy` as one text inside its three levels) over the state
+it lent; every registration calibrates in full. A wake after RF close restores the
 retained registration without calibration. `EmbassyClock` uses the
 executor's SYSTIMER timer service: Alarm0 at P3 acknowledges and pends P2,
 which dispatches timers and polls tasks. The power detector's conversions

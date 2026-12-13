@@ -394,21 +394,16 @@ pub(crate) async fn register<'a, 't>(
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
-    platform: &mut (),
 ) -> Result<(RfOpen<'a, 't>, u32), Failure> {
-    let registration = core::pin::pin!(oer_chips_esp32s31_radio_phy::register::<
-        _,
-        RomShortDelay,
-        _,
-        _,
-    >(
-        timer,
-        radio,
-        right,
-        memory,
-        platform,
-        NoopPhyTargetObserver,
-    ));
+    let registration = core::pin::pin!(
+        oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _>(
+            timer,
+            radio,
+            right,
+            memory,
+            NoopPhyTargetObserver,
+        )
+    );
     let (registered, polls) = counted(registration).await;
     let registered = registered.map_err(|_| (phase::REGISTER, 0))?;
     Ok((registered.open, polls))
@@ -640,7 +635,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let _before = timer.tally().take();
     observer.before_registration(radio, right);
     let began = timer.now();
-    let registered = register(timer, radio, right, memory, platform).await;
+    let registered = register(timer, radio, right, memory).await;
     let register_micros = micros_between(began, timer.now());
     // The registration's waits are kept whether it completed or failed.
     timer.tally().registered();

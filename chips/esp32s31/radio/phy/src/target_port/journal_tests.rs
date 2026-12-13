@@ -797,6 +797,7 @@ mod baseband;
 mod channel;
 mod iq;
 mod receive;
+mod registration;
 mod rf_init;
 mod tracking;
 mod transmit;
