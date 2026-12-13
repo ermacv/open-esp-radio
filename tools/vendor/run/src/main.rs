@@ -27,6 +27,7 @@ mod blocks;
 mod derived;
 mod init_data;
 mod ours;
+mod pair;
 mod pbus_clear;
 mod procedures;
 mod registration;
@@ -102,6 +103,10 @@ enum Command {
     /// The pinned artifacts the comparisons read, one id a line (for
     /// `cargo pins fetch --chip esp32s31`).
     Pins,
+    /// A trial pair (oer-notes `tasks/683`): the ROM's
+    /// `phy_tsens_temp_read` against our temperature read, each case at
+    /// the bus's level, and whether ours is what the pair states.
+    PairTsens,
 }
 
 /// The comparisons: each names the vendor's function, our procedure and
@@ -482,6 +487,78 @@ fn all(
     Ok((table::markdown(&rows, base.as_ref()), 0))
 }
 
+/// The trial pair's cases: each side's steps, and whether ours is what the
+/// pair states from the vendor's.
+fn pair_tsens(root: Option<&std::path::Path>) -> Result<(String, u8), String> {
+    let checkout = match root {
+        Some(root) => Checkout::new(root),
+        None => Checkout::discover("vendor-run"),
+    }
+    .map_err(|error| error.to_string())?;
+    let sram = oer_tools_chip_profile::Profile::tracked(CHIP)
+        .map_err(|error| error.to_string())?
+        .facts
+        .memory
+        .map(|memory| (memory.internal_sram.origin(), memory.internal_sram.end()))
+        .ok_or("the chip's facts state no memory")?;
+    let (rom_path, rom_pin) = pinned(&checkout.root, ROM)?;
+    let rom_bytes = read(&rom_path)?;
+    let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
+        .map_err(|error| format!("the ROM: {error}"))?;
+    let script = link::script(
+        link::defined(&elf),
+        &registration::OUTSIDE,
+        sram.0,
+        registration::FUNCTION,
+        LINKED_FAMILIES,
+    )
+    .map_err(|error| error.to_string())?;
+    let directory = checkout.root.join("target/vendor-run/registration");
+    let library =
+        link::link(&library_path, &script, &directory).map_err(|error| error.to_string())?;
+    let rom = pair::started(
+        Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
+            .map_err(|error| error.to_string())?,
+    )?;
+    let entry = rom
+        .function(pair::FUNCTION)
+        .ok_or_else(|| format!("the image has no `{}`", pair::FUNCTION))?;
+    let installer = rom
+        .function(pair::INSTALLER)
+        .ok_or_else(|| format!("the image has no `{}`", pair::INSTALLER))?;
+    let rom_pin = format!("{rom_pin}{library_pin}");
+    let mut out = format!(
+        "vendor-run pair-tsens\n{rom_pin}  vendor {} @ {entry:#010x}\n",
+        pair::FUNCTION
+    );
+    let mut all = true;
+    for case in pair::CASES {
+        let ran = pair::run(&rom, (installer, entry), rom.function(HOLD), case);
+        let expected = pair::expected_ours(case, &ran.vendor);
+        let same = expected == ran.ours;
+        all &= same;
+        out.push_str(&format!(
+            "case DAC {} code {}: vendor {:?}; ours {} the pair's statement\n",
+            case.dac,
+            case.code,
+            ran.vendor_end,
+            if same { "is" } else { "is NOT" }
+        ));
+        for (side, steps) in [
+            ("vendor", &ran.vendor),
+            ("ours", &ran.ours),
+            ("expected", &expected),
+        ] {
+            out.push_str(&format!("  {side}:\n"));
+            for step in steps.iter() {
+                out.push_str(&format!("    {}\n", pair::text(step)));
+            }
+        }
+    }
+    Ok((out, u8::from(!all)))
+}
+
 fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)
@@ -496,6 +573,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             .map(|(text, judged)| (text, report::code(judged.verdict))),
         Command::All { out, since } => all(cli.root.as_deref(), out.as_deref(), since.as_deref()),
         Command::Pins => Ok((format!("{ROM}\n{LIBRARY}\n{}\n", init_data::ARTIFACT), 0)),
+        Command::PairTsens => pair_tsens(cli.root.as_deref()),
     }
 }
 
