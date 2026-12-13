@@ -76,6 +76,12 @@ pub struct InterruptStacks {
     /// cached memory, by function, instruction site and referenced address.
     /// Compiler-created constants count just like named state or tables.
     pub panic_hook_data: Vec<(u32, u32, u64)>,
+    /// Static references into cached memory of the code that must not
+    /// depend on the cache: each hardware level's strict code, the
+    /// exception entry's, and the panic entry's and hook's reach. By
+    /// function, instruction site and referenced address; the image linker
+    /// moves what they reach into SRAM.
+    pub terminal_data: Vec<(u32, u32, u64)>,
     /// The chip's address map and interrupt contract the bounds are held to.
     pub contract: Contract,
     /// The image's interrupt table, with each entry's class.
@@ -229,6 +235,21 @@ impl InterruptStacks {
             }
         }
         let mut warnings = Vec::new();
+        if !self.terminal_data.is_empty() {
+            let mut text = format!(
+                "the strict code of hardware handlers and of the terminal path references \
+                 cached data ({} references; reported, not yet a gate):",
+                self.terminal_data.len()
+            );
+            for (function, site, target) in &self.terminal_data {
+                let _ = write!(
+                    text,
+                    "\n  {} at {site:#010x} references {target:#010x}",
+                    self.name(*function)
+                );
+            }
+            warnings.push(text);
+        }
         if let Some(first) = self.hardware.first() {
             match required {
                 Required::Product => {
@@ -617,6 +638,18 @@ impl InterruptStacks {
                 name(*function)
             );
         }
+        let _ = writeln!(
+            out,
+            "hardware and terminal data: {} static references into cached memory",
+            self.terminal_data.len()
+        );
+        for (function, site, target) in self.terminal_data.iter().take(SHOWN) {
+            let _ = writeln!(
+                out,
+                "  {} at {site:#010x} references {target:#010x}",
+                name(*function)
+            );
+        }
         for hart in &self.harts {
             let _ = writeln!(
                 out,
@@ -973,6 +1006,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         )?,
         None => Vec::new(),
     };
+    let terminal_data = terminal_data(image, &code_placement, &facts)?;
     Ok(InterruptStacks {
         resources: image.resources.clone(),
         allocations: allocation::read(
@@ -997,6 +1031,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         code_placement,
         panic_code,
         panic_hook_data,
+        terminal_data,
         contract: contract.clone(),
         table,
         misplaced,
@@ -1181,17 +1216,19 @@ impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
 /// The references into cached data of the code that must not depend on the
 /// cache: each hardware level's strict code, the exception entry's strict
 /// code, the panic entry's reach and the panic hook's (the fatal path lies
-/// in these). Code targets are not data and are left out.
-pub(crate) fn terminal_and_hardware_data(
+/// in these), each as its function, its instruction site and the address
+/// it reaches. Code targets are not data and are left out.
+fn terminal_data(
     image: &Image,
-    stacks: &InterruptStacks,
+    code_placement: &CodePlacement,
+    facts: &ImageFacts<'_>,
 ) -> Result<Vec<(u32, u32, u64)>> {
     let contract = image
         .contract
         .as_ref()
         .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
     let mut reached = BTreeSet::new();
-    for context in &stacks.code_placement.contexts {
+    for context in &code_placement.contexts {
         if matches!(context.class, None | Some(Class::Hardware)) {
             reached.extend(context.strict.iter().copied());
         }
@@ -1205,7 +1242,6 @@ pub(crate) fn terminal_and_hardware_data(
         reached.extend(image.analysis.bound_with(hook, &image.resolutions)?.reached);
     }
     let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
-    let facts = ImageFacts::new(&image.elf, &[], &mut crate::stack::budget::of_image())?;
     let code: Vec<_> = elf
         .sections()
         .filter(|section| section.executable)
@@ -1215,7 +1251,7 @@ pub(crate) fn terminal_and_hardware_data(
         &image.functions,
         &reached,
         &contract.memory,
-        &mut |function| value_accesses(&facts, function),
+        &mut |function| value_accesses(facts, function),
     )?
     .into_iter()
     .filter(|(_, _, target)| !code.iter().any(|section| section.contains(*target)))
@@ -1399,6 +1435,7 @@ pub(crate) mod tests {
             code_placement: CodePlacement::default(),
             panic_code: HandlerCode::default(),
             panic_hook_data: Vec::new(),
+            terminal_data: Vec::new(),
             contract: contract(),
             table: Vec::new(),
             misplaced: Vec::new(),

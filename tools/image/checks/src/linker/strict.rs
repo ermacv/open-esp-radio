@@ -613,7 +613,7 @@ fn data_selection(
     data: &[InputSection],
 ) -> Result<data::Selection> {
     let mut reached: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
-    for (function, _, address) in crate::interrupts::terminal_and_hardware_data(image, stacks)? {
+    for &(function, _, address) in &stacks.terminal_data {
         reached.entry(address).or_default().insert(
             image
                 .names
