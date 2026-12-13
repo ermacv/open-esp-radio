@@ -114,16 +114,19 @@ async fn rounds(
         }
     }
     cases.clear();
-    cases.extend(
-        CASES
-            .iter()
-            .zip(&ends)
-            .map(|(case, row)| service::CaseEnds {
-                tag: case.tag(),
-                acknowledged: row.map(|ends| ends[0]),
-                timeouts: row.map(|ends| ends[1]),
-                other: row.iter().map(|ends| ends[2]).fold(0, u32::saturating_add),
-            }),
-    );
+    // At most one end per case: `cases` holds every case, so no push is
+    // refused.
+    for each in CASES
+        .iter()
+        .zip(&ends)
+        .map(|(case, row)| service::CaseEnds {
+            tag: case.tag(),
+            acknowledged: row.map(|ends| ends[0]),
+            timeouts: row.map(|ends| ends[1]),
+            other: row.iter().map(|ends| ends[2]).fold(0, u32::saturating_add),
+        })
+    {
+        let _full = cases.push(each);
+    }
     Ok(())
 }

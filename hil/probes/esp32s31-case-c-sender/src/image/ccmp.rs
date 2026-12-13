@@ -131,24 +131,27 @@ pub(super) async fn series(
     }
     let mut first = [0_u32; service::BEFORE];
     cases.clear();
-    cases.extend(
-        CASES
-            .iter()
-            .zip(ends)
-            .filter(|(case, _)| case.qos())
-            .map(|(case, row)| service::CaseEnds {
-                tag: case.tag(),
-                acknowledged: {
-                    first[0] = row[0];
-                    first
-                },
-                timeouts: {
-                    let mut timeouts = [0_u32; service::BEFORE];
-                    timeouts[0] = row[1];
-                    timeouts
-                },
-                other: row[2],
-            }),
-    );
+    // At most one end per case: `cases` holds every case, so no push is
+    // refused.
+    for each in CASES
+        .iter()
+        .zip(ends)
+        .filter(|(case, _)| case.qos())
+        .map(|(case, row)| service::CaseEnds {
+            tag: case.tag(),
+            acknowledged: {
+                first[0] = row[0];
+                first
+            },
+            timeouts: {
+                let mut timeouts = [0_u32; service::BEFORE];
+                timeouts[0] = row[1];
+                timeouts
+            },
+            other: row[2],
+        })
+    {
+        let _full = cases.push(each);
+    }
     Ok(())
 }
