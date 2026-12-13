@@ -3,7 +3,7 @@
 //! shows our models' register accesses and nothing of the vendor's bytes.
 
 use oer_tools_analysis_journal_run::{
-    planes::{OwnersWord, Planed, Viewed},
+    planes::{Planed, Viewed},
     report::{self as planes_report, Side, Verdict, made_in},
     run,
 };
@@ -317,7 +317,7 @@ fn parts<'n>(
 
 /// What the declarations' marks explain, found on the plane of every
 /// access: each block they explain whole ([`blocks::declared`]), and the
-/// marks of ours that left nothing out. The admitted accesses leave their
+/// marks of ours that admitted nothing. The admitted accesses leave their
 /// side's view before the planes are compared.
 pub struct Declared {
     /// Each admission, with the plane whose block it explains.
@@ -329,19 +329,25 @@ pub struct Declared {
 impl Declared {
     /// What `marks` declare of the two views, the vendor's cut at its
     /// `calls` and its accesses' functions named through `functions` and
-    /// `names`.
+    /// `names`: an access of the vendor's is made in a function where the
+    /// code that made it lies in it, or it lies in the procedure (`calls`)
+    /// the function names.
     pub fn of<'n>(
         (ours_view, vendor_view): (&[Viewed], &[Viewed]),
         (calls, marks): (&[(usize, u32)], &[blocks::Marked]),
         names: &impl Fn(u32) -> Option<&'n str>,
         functions: &[(usize, u32)],
     ) -> Self {
-        let function_of = |entry: usize| {
-            let after = functions.partition_point(|(start, _)| *start <= entry);
+        let last_before = |list: &[(usize, u32)], entry: usize| {
+            let after = list.partition_point(|(start, _)| *start <= entry);
             after
                 .checked_sub(1)
-                .and_then(|at| functions.get(at))
+                .and_then(|at| list.get(at))
                 .and_then(|(_, address)| names(*address))
+        };
+        let made_in = |entry: usize, function: &str| {
+            last_before(functions, entry) == Some(function)
+                || last_before(calls, entry) == Some(function)
         };
         // The plane of every access first; a block of writes whose
         // accesses' block other accesses part is explained on its own,
@@ -362,7 +368,8 @@ impl Declared {
                 blocks::items(&declared_so_far.view(vendor_view, false), plane),
             );
             for block in blocks::blocks(&ours, &vendor, calls) {
-                if let Some(found) = blocks::declared(&block, (&ours, &vendor), &left, function_of)
+                if let Some(found) =
+                    blocks::declared(&block, (&ours, &vendor), (&left, plane), made_in)
                 {
                     admitted.extend(found.into_iter().map(|one| (plane, one)));
                 }
@@ -384,16 +391,17 @@ impl Declared {
         let ranges: Vec<(usize, usize)> = self
             .admitted
             .iter()
-            .filter(|(_, one)| matches!(one.mark.declaration, Declaration::Overridden(_)) == ours)
-            .flat_map(|(plane, one)| match plane {
-                Plane::Accesses => one
-                    .entries
-                    .first()
-                    .zip(one.entries.last())
-                    .map(|(first, last)| (*first, *last))
-                    .into_iter()
-                    .collect::<Vec<_>>(),
-                Plane::Writes => one.entries.iter().map(|entry| (*entry, *entry)).collect(),
+            .flat_map(|(plane, one)| {
+                let entries = if ours { &one.ours } else { &one.vendor };
+                match plane {
+                    Plane::Accesses => entries
+                        .first()
+                        .zip(entries.last())
+                        .map(|(first, last)| (*first, *last))
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    Plane::Writes => entries.iter().map(|entry| (*entry, *entry)).collect(),
+                }
             })
             .collect();
         view.iter()
@@ -406,53 +414,52 @@ impl Declared {
             .collect()
     }
 
-    /// Write the declarations to `out`; whether they keep the comparison
-    /// from the same: a mark of ours that left nothing out, or an
-    /// operation left out whose owner's word is awaited.
+    /// Write the declarations to `out`; whether a mark of ours admitted
+    /// nothing, which keeps the comparison from the same.
     fn report(&self, out: &mut String) -> bool {
-        let mut omitted: std::collections::BTreeMap<(&str, bool), (usize, usize)> =
+        let mut departed: std::collections::BTreeMap<&str, (usize, usize, usize)> =
             std::collections::BTreeMap::new();
         let mut overridden: std::collections::BTreeMap<(&str, &str), (usize, usize)> =
             std::collections::BTreeMap::new();
         for (_, one) in &self.admitted {
-            let count = match one.mark.declaration {
-                Declaration::Omitted(omission) => omitted
-                    .entry((omission.function, omission.word == OwnersWord::Awaited))
-                    .or_default(),
-                Declaration::Overridden(declared) => overridden
-                    .entry((declared.function, declared.replaced_by))
-                    .or_default(),
-            };
-            *count = (
-                count.0.saturating_add(1),
-                count.1.saturating_add(one.entries.len()),
-            );
-        }
-        let mut awaited = false;
-        for ((function, awaits), (marks, accesses)) in &omitted {
-            out.push_str(&format!(
-                "  declared the vendor's {function} left out at {marks} marks ({accesses} accesses, not compared)\n"
-            ));
-            if *awaits {
-                awaited = true;
-                out.push_str(&format!(
-                    "           a departure of ours awaiting the owner's word: {function}'s left out accesses keep the comparison from the same\n"
-                ));
+            match one.mark.declaration {
+                Declaration::Departed(departure) => {
+                    let count = departed.entry(departure.vendor_function).or_default();
+                    *count = (
+                        count.0.saturating_add(1),
+                        count.1.saturating_add(one.vendor.len()),
+                        count.2.saturating_add(one.ours.len()),
+                    );
+                }
+                Declaration::Overridden(declared) => {
+                    let count = overridden
+                        .entry((declared.function, declared.replaced_by))
+                        .or_default();
+                    *count = (
+                        count.0.saturating_add(1),
+                        count.1.saturating_add(one.ours.len()),
+                    );
+                }
             }
+        }
+        for (function, (marks, vendor, ours)) in &departed {
+            out.push_str(&format!(
+                "  departed: ours departs from the vendor's {function} at {marks} marks, the owner's word given (the vendor's {vendor} accesses and ours {ours}, not compared)\n"
+            ));
         }
         for ((function, replaced_by), (calls, accesses)) in &overridden {
             out.push_str(&format!(
                 "  overridden: the vendor's model runs libphy's weak {function}, ours {replaced_by}: at {calls} calls ours made {accesses} accesses, not compared\n"
             ));
         }
-        let mut unused_omitted = false;
+        let mut unused_departed = false;
         for mark in &self.unused {
             match mark.declaration {
-                Declaration::Omitted(omission) => {
-                    unused_omitted = true;
+                Declaration::Departed(departure) => {
+                    unused_departed = true;
                     out.push_str(&format!(
-                        "  declared and not left out: our mark at #{} names the vendor's {}, and no block it stands in is explained whole by the marks\n",
-                        mark.at, omission.function
+                        "  departed and not admitted: our mark at #{} names the vendor's {}, and no block it stands in is explained whole by the marks\n",
+                        mark.at, departure.vendor_function
                     ));
                 }
                 // The replacement may find its work done and make no
@@ -463,7 +470,7 @@ impl Declared {
                 )),
             }
         }
-        unused_omitted || awaited
+        unused_departed
     }
 }
 

@@ -101,12 +101,11 @@ pub trait WaitTally {
     /// comparison with the vendor's run compares the result, not the
     /// accesses. Only a tally that marks a journal does anything here.
     fn span(&self, _span: Span, _edge: Edge) {}
-    /// Here the vendor makes an operation ours leaves out by decision
-    /// ([`Omitted`]): a comparison with the vendor's run admits the
-    /// vendor's accesses at this place, in the function the variant names,
-    /// and nothing else. Only a tally that marks a journal does anything
-    /// here.
-    fn omitted(&self, _omitted: Omitted) {}
+    /// Here ours departs from the vendor's operations ([`Departure`]): a
+    /// comparison with the vendor's run admits the accesses the variant
+    /// names at this place, and nothing else. Only a tally that marks a
+    /// journal does anything here.
+    fn departed(&self, _departure: Departure) {}
 }
 
 /// A procedure that departs from the vendor's order but not from its
@@ -123,14 +122,15 @@ pub enum Span {
     TxDcPowerDetector,
 }
 
-/// An operation of the vendor's that ours leaves out by decision: a
-/// departure under the `REDUNDANT:` rule, each variant with the vendor's
-/// function that makes it, the stand record that shows the hardware
-/// without it, and the owner's word that ours leaves it out, or that the
-/// word is awaited ([`OwnersWord`]). Our code says where with
-/// [`WaitTally::omitted`], at the place the vendor makes it.
+/// A departure of ours from the vendor's operations, accepted by the
+/// owner: at the place marked, the vendor makes accesses ours does not
+/// make, ours makes accesses in their place, or both. Each variant names
+/// the vendor's function (or the procedure it is made in), the stand record
+/// that shows the hardware with ours, and the owner's word; its
+/// [`Departure::accesses`] say what a comparison with the vendor's run
+/// admits there. Our code says where with [`WaitTally::departed`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Omitted {
+pub enum Departure {
     /// The read of the RX DCO's control word (`fe+0x434`) that the
     /// vendor's `phy_set_rx_gain_table` makes to write the word back after
     /// its calibration; ours writes back the value every calibration
@@ -157,8 +157,9 @@ pub enum Omitted {
     ///
     /// SOURCE: the stand record HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212
     /// (the word read zero after a write of bit 28 and after the vendor's
-    /// clearing write); the owner's word is awaited; the comparison that
-    /// shows it: `cargo vendor-run registration`.
+    /// clearing write); the owner's word, 2026-12-13: oer-notes
+    /// `tasks/671`, "The four departures decided" (block 1); the
+    /// comparison: `cargo vendor-run registration`.
     BbI2cTieReleasedBeforeOpen,
     /// The read of the same word that the vendor's `phy_open_i2c_xpd_new`
     /// makes before it writes the tie set; ours writes the trigger without
@@ -166,54 +167,84 @@ pub enum Omitted {
     ///
     /// SOURCE: as [`Self::BbI2cTieReleasedBeforeOpen`].
     BbI2cTieReadBeforeSet,
+    /// A cold start's DAC 0 primed to the first range's, DAC 5: one field
+    /// write of ours the vendor's `phy_tsens_temp_read` does not make (it
+    /// reads its five-entry table past its end).
+    ///
+    /// SOURCE: the stand record HIL_OPEN_PHY_COLD_2026_07_28 (a cold start
+    /// reaches the first temperature pass with DAC 0), ROM_REV0_PHY_TSENS
+    /// (the index past the table) and VENDOR_ORACLE_OPEN_TEMPERATURE_POWER
+    /// (the vendor's handoff writes DAC 5 first), at
+    /// `crate::analog::temperature`'s site; the owner's word, 2026-12-13:
+    /// oer-notes `tasks/671`, "The four departures decided" (block 5); the
+    /// comparison: `cargo vendor-run registration`.
+    TsensDacPrimedAtReset,
+    /// After that prime, the range's field write: ours selects from DAC 5,
+    /// the vendor from the entry it read past its table, so the two field
+    /// writes read and write other values.
+    ///
+    /// SOURCE: as [`Self::TsensDacPrimedAtReset`].
+    TsensDacSelectedAfterPrime,
 }
 
-/// The accesses an [`Omitted`] operation is made of.
+/// The accesses a comparison admits at a [`Departure`]'s place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LeftOut {
+pub struct Admits {
+    /// The vendor's function, or the procedure, its accesses are made in.
+    pub vendor_function: &'static str,
+    /// The kinds of the vendor's accesses.
+    pub vendor_kinds: Kinds,
+    /// The vendor's accesses, at most.
+    pub vendor_at_most: u8,
+    /// Our accesses in their place, at most.
+    pub ours_at_most: u8,
+    /// Our accesses between the mark and that place.
+    pub ours_before: u8,
+}
+
+/// The kinds of access a [`Departure`] admits of the vendor's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kinds {
     Reads,
     ReadsAndWrites,
 }
 
-/// Whether the owner has given the word that ours leaves an [`Omitted`]
-/// operation out.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OwnersWord {
-    /// Given: the variant cites where.
-    Given,
-    /// Awaited: ours departs, and the departure waits for the word.
-    Awaited,
-}
-
-impl Omitted {
-    /// The vendor's function that makes the operation.
-    pub const fn vendor_function(self) -> &'static str {
-        match self {
-            Self::RxDcoControlSavedByRxGainTable => "phy_set_rx_gain_table",
-            Self::RxDcoControlSavedByDcoStep => "phy_pbus_rx_dco_cal_1step_new",
-            Self::BbI2cTieReleasedBeforeOpen | Self::BbI2cTieReadBeforeSet => {
-                "phy_open_i2c_xpd_new"
+impl Departure {
+    /// What a comparison admits at the departure's place: the accesses of
+    /// the operations named, each a bus transaction or a word's access.
+    pub const fn accesses(self) -> Admits {
+        let (vendor_function, vendor_kinds, vendor_at_most, ours_at_most, ours_before) = match self
+        {
+            // One read of the word, before ours reads it.
+            Self::RxDcoControlSavedByRxGainTable => {
+                ("phy_set_rx_gain_table", Kinds::Reads, 1, 0, 0)
             }
-        }
-    }
-
-    /// The accesses the operation is made of.
-    pub const fn left_out(self) -> LeftOut {
-        match self {
-            Self::RxDcoControlSavedByRxGainTable
-            | Self::RxDcoControlSavedByDcoStep
-            | Self::BbI2cTieReadBeforeSet => LeftOut::Reads,
-            Self::BbI2cTieReleasedBeforeOpen => LeftOut::ReadsAndWrites,
-        }
-    }
-
-    /// Whether the owner's word for the departure is given.
-    pub const fn owners_word(self) -> OwnersWord {
-        match self {
-            Self::RxDcoControlSavedByRxGainTable | Self::RxDcoControlSavedByDcoStep => {
-                OwnersWord::Given
+            Self::RxDcoControlSavedByDcoStep => {
+                ("phy_pbus_rx_dco_cal_1step_new", Kinds::Reads, 1, 0, 0)
             }
-            Self::BbI2cTieReleasedBeforeOpen | Self::BbI2cTieReadBeforeSet => OwnersWord::Awaited,
+            // A read of the word and its write.
+            Self::BbI2cTieReleasedBeforeOpen => {
+                ("phy_open_i2c_xpd_new", Kinds::ReadsAndWrites, 2, 0, 0)
+            }
+            // One read of the word, after the RF circuits' power word
+            // is read and written.
+            Self::BbI2cTieReadBeforeSet => ("phy_open_i2c_xpd_new", Kinds::Reads, 1, 0, 2),
+            // Ours: a field write after the field's read, the host's
+            // two accesses and the bus's three.
+            Self::TsensDacPrimedAtReset => ("phy_tsens_temp_read", Kinds::ReadsAndWrites, 0, 5, 0),
+            // Both: the field read again (the host's two accesses, the
+            // command's two, its two reads) and its write (the host's
+            // two, the bus's three).
+            Self::TsensDacSelectedAfterPrime => {
+                ("phy_tsens_temp_read", Kinds::ReadsAndWrites, 11, 11, 0)
+            }
+        };
+        Admits {
+            vendor_function,
+            vendor_kinds,
+            vendor_at_most,
+            ours_at_most,
+            ours_before,
         }
     }
 }
@@ -276,8 +307,8 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     fn span(&self, span: Span, edge: Edge) {
         (**self).span(span, edge);
     }
-    fn omitted(&self, omitted: Omitted) {
-        (**self).omitted(omitted);
+    fn departed(&self, departure: Departure) {
+        (**self).departed(departure);
     }
 }
 
@@ -336,8 +367,8 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     fn span(&self, span: Span, edge: Edge) {
         self.tally.span(span, edge);
     }
-    fn omitted(&self, omitted: Omitted) {
-        self.tally.omitted(omitted);
+    fn departed(&self, departure: Departure) {
+        self.tally.departed(departure);
     }
 }
 

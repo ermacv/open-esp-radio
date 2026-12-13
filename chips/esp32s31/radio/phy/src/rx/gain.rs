@@ -207,7 +207,7 @@ fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sha
 ) -> Result<(), PhyFault> {
     // The vendor reads the control word here to write it back; ours
     // leaves it as every calibration leaves it.
-    counter.omitted(crate::executor::wait::Omitted::RxDcoControlSavedByRxGainTable);
+    counter.departed(crate::executor::wait::Departure::RxDcoControlSavedByRxGainTable);
     let dc = within(ControlCleared::new(&mut *registers), |root| {
         calibrate::<D, K, R>(counter, root.registers(), parameters.dc, tables, record)
     })?;
@@ -425,7 +425,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         let counter = self.counter;
         // The vendor reads the control word here to write it back; ours
         // leaves it as every calibration leaves it.
-        counter.omitted(crate::executor::wait::Omitted::RxDcoControlSavedByDcoStep);
+        counter.departed(crate::executor::wait::Departure::RxDcoControlSavedByDcoStep);
         within(ControlCleared::new(registers), |cleared| {
             let registers = cleared.registers();
             let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);

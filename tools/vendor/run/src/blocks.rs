@@ -30,7 +30,7 @@
 //! one procedure, the whole entry, and its block runs from the first
 //! parting to the last.
 
-use oer_tools_analysis_journal_run::planes::{LeftOut, Mark, Omission, Planed, Viewed};
+use oer_tools_analysis_journal_run::planes::{Departure, Kinds, Mark, Planed, Viewed};
 use oer_tools_test_journal::{Access, Direction, Entry};
 
 /// The accesses of the vendor's next procedure our record is searched for,
@@ -106,16 +106,17 @@ pub struct Override {
 /// not compared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Declaration {
-    /// Our mark ([`Mark::Omitted`]): the vendor's accesses, made in the
-    /// function it names, that ours leaves out by decision.
-    Omitted(Omission),
+    /// Our mark ([`Mark::Departed`]): a departure of ours, the owner's
+    /// word given: the vendor's accesses there, made in the function it
+    /// names and of the kinds it names, and ours in their place.
+    Departed(Departure),
     /// The vendor's mark ([`Mark::Overridden`]): our accesses, made by the
     /// replacement of the weak function the vendor's model runs.
     Overridden(&'static Override),
 }
 
 /// A mark of a declaration: its record entry, in ours for
-/// [`Declaration::Omitted`], in the vendor's for
+/// [`Declaration::Departed`], in the vendor's for
 /// [`Declaration::Overridden`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Marked {
@@ -126,7 +127,30 @@ pub struct Marked {
 impl Marked {
     /// Whether the mark is in our record.
     const fn ours(&self) -> bool {
-        matches!(self.declaration, Declaration::Omitted(_))
+        matches!(self.declaration, Declaration::Departed(_))
+    }
+
+    /// Its own side's accesses between the mark and the place of what it
+    /// admits.
+    const fn before(&self) -> usize {
+        match self.declaration {
+            Declaration::Departed(departure) => departure.ours_before,
+            Declaration::Overridden(_) => 0,
+        }
+    }
+
+    /// The most accesses the mark admits of either side.
+    const fn at_most(&self) -> usize {
+        match self.declaration {
+            Declaration::Departed(departure) => {
+                if departure.vendor_at_most > departure.ours_at_most {
+                    departure.vendor_at_most
+                } else {
+                    departure.ours_at_most
+                }
+            }
+            Declaration::Overridden(declared) => declared.ours_at_most,
+        }
     }
 }
 
@@ -142,9 +166,9 @@ pub fn marks(
         .iter()
         .enumerate()
         .filter_map(|(at, entry)| match entry {
-            Entry::Mark(Mark::Omitted(omission)) => Some(Marked {
+            Entry::Mark(Mark::Departed(departure)) => Some(Marked {
                 at,
-                declaration: Declaration::Omitted(*omission),
+                declaration: Declaration::Departed(*departure),
             }),
             _ => None,
         });
@@ -164,21 +188,14 @@ pub fn marks(
     ours_marks.chain(vendor_marks).collect()
 }
 
-/// What a mark admitted in a block: the other side's accesses, by their
+/// What a mark admitted in a block: each side's accesses, by their
 /// record entries.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Admitted {
     pub mark: Marked,
-    pub entries: Vec<usize>,
+    pub ours: Vec<usize>,
+    pub vendor: Vec<usize>,
 }
-
-/// The accesses of the vendor's a mark of ours may admit.
-const ADMITTED_AT_MOST: usize = 8;
-
-/// The accesses of its own side after a mark within which its admission
-/// stands: the operation left out lies next to the place marked, not
-/// further.
-const MARK_REACH: usize = 4;
 
 /// The marks one block may hold: a set of them is a word's bits.
 const MARKS_AT_MOST: usize = 64;
@@ -188,8 +205,13 @@ const MARKS_AT_MOST: usize = 64;
 enum Step {
     /// Both sides' next accesses are the same.
     Same,
-    /// The block's `mark` admits the other side's next `count` accesses.
-    Admit { mark: usize, count: usize },
+    /// The block's `mark` admits our next `ours` accesses and the
+    /// vendor's next `vendor`.
+    Admit {
+        mark: usize,
+        ours: usize,
+        vendor: usize,
+    },
 }
 
 /// A state of the walk: our next access, the vendor's next, the marks
@@ -205,26 +227,28 @@ struct Frame {
 }
 
 /// Whether `block` is declared: its two sides the same access for access,
-/// but where a mark admits the other side's accesses. A mark of ours
-/// ([`Declaration::Omitted`]) admits at most [`ADMITTED_AT_MOST`] of the
-/// vendor's next accesses, each made in the function it names
-/// (`function_of`, by the vendor's record entry) and of the kind it names
-/// (reads, or reads and writes); a mark of the vendor's
+/// but where a mark admits accesses. A mark of ours
+/// ([`Declaration::Departed`]) admits at most its count of the vendor's
+/// next accesses, each made in the function it names (`made_in`, by the
+/// vendor's record entry) and of the kinds it names, and at most its count
+/// of our next, one access at least; a mark of the vendor's
 /// ([`Declaration::Overridden`]) at most its override's count of our next
-/// accesses. Either admits within [`MARK_REACH`] of its own side's
-/// accesses after it, once. The block is first taken back over the
+/// accesses. Either admits once, after as many of its own side's accesses
+/// as the declaration names (on the plane of writes, after at most as
+/// many: a write's place among the accesses is not known there). The block is first taken back over the
 /// accesses both sides share before it, as many as a mark may admit: the
 /// operation left out may be the same as ours that follows it, which the
 /// block's cut counts shared. Every way of so explaining the block is
 /// tried; the first found, each mark's admission in order. None where no
 /// way explains every access.
-pub fn declared<'f>(
+pub fn declared(
     block: &Block,
     (ours, vendor): (&[Item], &[Item]),
-    marks: &[Marked],
-    function_of: impl Fn(usize) -> Option<&'f str>,
+    (marks, plane): (&[Marked], Plane),
+    made_in: impl Fn(usize, &str) -> bool,
 ) -> Option<Vec<Admitted>> {
-    let back = (0..=ADMITTED_AT_MOST)
+    let most = marks.iter().map(Marked::at_most).max().unwrap_or(0);
+    let back = (0..=most)
         .take_while(|&back| {
             back == 0
                 || match (
@@ -295,29 +319,48 @@ pub fn declared<'f>(
                 continue;
             }
             let own = if mark.ours() { i } else { j };
-            if own < *at || own > at.saturating_add(MARK_REACH) {
+            let place = at.saturating_add(mark.before());
+            let placed = match plane {
+                Plane::Accesses => own == place,
+                Plane::Writes => (*at..=place).contains(&own),
+            };
+            if !placed {
                 continue;
             }
+            let ours_left = ours_items.get(i..).unwrap_or_default().len();
             match mark.declaration {
-                Declaration::Omitted(omission) => {
-                    let rest = vendor_items.get(j..).unwrap_or_default();
-                    let made_there = rest
+                Declaration::Departed(departure) => {
+                    let made_there = vendor_items
+                        .get(j..)
+                        .unwrap_or_default()
                         .iter()
-                        .take(ADMITTED_AT_MOST)
+                        .take(departure.vendor_at_most)
                         .take_while(|(entry, access)| {
-                            function_of(*entry) == Some(omission.function)
-                                && (omission.accesses == LeftOut::ReadsAndWrites
+                            made_in(*entry, departure.vendor_function)
+                                && (departure.vendor_kinds == Kinds::ReadsAndWrites
                                     || access.direction == Direction::Read)
                         })
                         .count();
-                    steps.extend((1..=made_there).map(|count| Step::Admit { mark: index, count }));
+                    for vendor in 0..=made_there {
+                        for ours in 0..=departure.ours_at_most.min(ours_left) {
+                            if ours != 0 || vendor != 0 {
+                                steps.push(Step::Admit {
+                                    mark: index,
+                                    ours,
+                                    vendor,
+                                });
+                            }
+                        }
+                    }
                 }
                 Declaration::Overridden(declared) => {
-                    let rest = ours_items.get(i..).unwrap_or_default().len();
-                    steps.extend(
-                        (1..=declared.ours_at_most.min(rest))
-                            .map(|count| Step::Admit { mark: index, count }),
-                    );
+                    steps.extend((1..=declared.ours_at_most.min(ours_left)).map(|ours| {
+                        Step::Admit {
+                            mark: index,
+                            ours,
+                            vendor: 0,
+                        }
+                    }));
                 }
             }
         }
@@ -344,14 +387,11 @@ pub fn declared<'f>(
         };
         let next = match step {
             Step::Same => (i.saturating_add(1), j.saturating_add(1), used),
-            Step::Admit { mark, count } => {
+            Step::Admit { mark, ours, vendor } => {
                 let bit = 1_u64
                     .checked_shl(u32::try_from(mark).unwrap_or(u32::MAX))
                     .unwrap_or(0);
-                match local.get(mark) {
-                    Some((marked, _)) if marked.ours() => (i, j.saturating_add(count), used | bit),
-                    _ => (i.saturating_add(count), j, used | bit),
-                }
+                (i.saturating_add(ours), j.saturating_add(vendor), used | bit)
             }
         };
         if failed.contains(&next) {
@@ -375,24 +415,23 @@ fn admitted(
     path.windows(2)
         .filter_map(|pair| {
             let [before, after] = pair else { return None };
-            let Some(Step::Admit { mark, count }) = after.by else {
+            let Some(Step::Admit { mark, ours, vendor }) = after.by else {
                 return None;
             };
             let (marked, _) = local.get(mark)?;
             let (i, j, _) = before.state;
-            let (items, from) = if marked.ours() {
-                (vendor_items, j)
-            } else {
-                (ours_items, i)
-            };
-            Some(Admitted {
-                mark: *marked,
-                entries: items
+            let entries = |items: &[Item], from: usize, count: usize| {
+                items
                     .get(from..from.saturating_add(count))
                     .unwrap_or_default()
                     .iter()
                     .map(|(entry, _)| *entry)
-                    .collect(),
+                    .collect()
+            };
+            Some(Admitted {
+                mark: *marked,
+                ours: entries(ours_items, i, ours),
+                vendor: entries(vendor_items, j, vendor),
             })
         })
         .collect()

@@ -144,14 +144,17 @@ compared as before.
 Two kinds of difference are declared where they arise, and what they
 explain is not compared.
 
-**An operation left out by decision.** An operation the vendor makes and
-ours leaves out (a departure under `CLAUDE.md`'s `REDUNDANT:` rule) is
-declared in the PHY: a variant of `executor::wait::Omitted` names the
-vendor's function that makes it, the accesses it is made of (reads, or
-reads and writes), the stand record that shows the hardware without it,
-and the owner's word, given or awaited. Where the vendor makes it, ours
-calls `WaitTally::omitted`, which does nothing on hardware; our counter
-marks `Mark::Omitted`. No address is in this tool.
+**A departure of ours.** Where ours departs from the vendor's operations by
+the owner's word (an operation left out under `CLAUDE.md`'s `REDUNDANT:`
+rule, or one done differently), the PHY declares it: a variant of
+`executor::wait::Departure` names the stand record and the owner's word,
+and its `accesses()` what a comparison admits there: the vendor's function
+or the procedure its accesses are made in, their kinds (reads, or reads and
+writes) and count at most, the count of ours in their place at most (zero
+for an operation left out), and how many of our accesses lie between the
+mark and that place. Ours calls `WaitTally::departed` there, which does
+nothing on hardware; our counter marks `Mark::Departed`. No address is in
+this tool.
 
 **A fault of the vendor's model.** A weak function of the vendor's library
 that the product's link replaces by its own, and the vendor's model runs
@@ -163,23 +166,23 @@ runs the replacement. This is no departure of ours.
 Before the planes are compared, each block of the plane of every access
 is walked, taken back over the accesses both sides share before it (the
 operation left out may look like ours that follows it). The two sides are
-the same access for access, but where a mark admits the other side's
-accesses: a mark of ours at most eight of the vendor's next, each made in
-the function it names and of the kind it names; a mark of the vendor's at
-most its declaration's count of ours. A mark admits within four of its own
-side's accesses after it, once. Every way of so explaining a block is
-tried; a block explained whole is declared, its admitted accesses (with the
-time between them) leave their side's view, and every plane is compared
-without them. A block of writes whose accesses' block other accesses part
-is walked on its own, by the marks left, and its admitted writes leave the
-view. A block not so explained stays a block and parts.
+the same access for access, but where a mark admits accesses, once, at the
+place it names: a mark of ours the vendor's next accesses as its
+declaration bounds them, each made in its function (by the code that made
+it, or within the procedure of that name) and of its kinds, and ours in
+their place, one access at least; a mark of the vendor's its declaration's
+count of ours. Every way of so explaining a block is tried; a block
+explained whole is declared, its admitted accesses (with the time between
+them) leave their side's view, and every plane is compared without them.
+A block of writes whose accesses' block other accesses part is walked on
+its own by the marks left, a mark's place being at most as far as it
+names. A block not so explained stays a block and parts.
 
 The report names each declaration, its marks and the accesses admitted. A
 mark of ours that admits nothing parts: the declaration no longer holds,
-or another difference stands in its block. An operation left out whose
-owner's word is awaited is admitted, and keeps the comparison from the
-same. A call of an overridden function at which ours makes nothing more
-(the replacement found its work done) is named and parts nothing.
+or another difference stands in its block. A call of an overridden
+function at which ours makes nothing more (the replacement found its work
+done) is named and parts nothing.
 
 ## The report and its exit code
 
