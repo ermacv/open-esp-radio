@@ -112,7 +112,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Comp
         run::Calls {
             hold,
             answered: &[],
-            marked: None,
+            marked: &[],
             span: None,
         },
         &vendor_log,

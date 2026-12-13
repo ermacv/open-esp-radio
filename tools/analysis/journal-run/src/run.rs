@@ -89,10 +89,10 @@ pub struct Calls<'c> {
     pub hold: Option<u32>,
     /// Each address whose call returns, with the value it gives in `a0`.
     pub answered: &'c [(u32, u32)],
-    /// The extent (its first address and the one past its end) of the
-    /// function whose own calls are marked ([`Mark::Called`]): a call whose
-    /// return address lies in it.
-    pub marked: Option<(u32, u32)>,
+    /// The extents (each function's first address and the one past its
+    /// end) of the functions whose own calls are marked ([`Mark::Called`]):
+    /// a call whose return address lies in one of them.
+    pub marked: &'c [(u32, u32)],
     /// The first address of the function whose calls are spans of the kind
     /// "same result": a call to it is marked [`Mark::SpanBegan`], its return
     /// [`Mark::SpanEnded`].
@@ -117,9 +117,10 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     /// The address each run of entries was made from, with the index of
     /// the entry it begins at; the report names its function.
     labels: Vec<(usize, u32)>,
-    /// The return into the marked function of the call last marked, while
+    /// The return into each marked function of the call last marked from
+    /// it, in the order of `marked`, while
     /// no transfer went back into that function.
-    marked_return: Option<u32>,
+    marked_return: Vec<Option<u32>>,
     /// The return address of the span's call, while it runs.
     span_return: Option<u32>,
 }
@@ -127,7 +128,7 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
 impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
     /// The bus onto `log`, taking `calls`, telling `at_edge` each span's
     /// edge.
-    const fn new(log: &'l JournalLog<A, Mark>, calls: Calls<'l>, at_edge: &'l mut F) -> Self {
+    fn new(log: &'l JournalLog<A, Mark>, calls: Calls<'l>, at_edge: &'l mut F) -> Self {
         Self {
             log,
             calls,
@@ -136,7 +137,7 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
             samples: 0,
             waited: None,
             labels: Vec::new(),
-            marked_return: None,
+            marked_return: vec![None; calls.marked.len()],
             span_return: None,
         }
     }
@@ -242,15 +243,22 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             }
             _ => {}
         }
-        if let Some((start, end)) = self.calls.marked {
-            // The bus sees every transfer, its link written: a call of the
+        for (index, &(start, end)) in self.calls.marked.iter().enumerate() {
+            // The bus sees every transfer, its link written: a call of a
             // marked function links a return into it and leaves it; the
             // callee's own jumps keep that return, and its calls link
             // another. A transfer back into the function ends the callee.
+            let last = self.marked_return.get(index).copied().flatten();
             match registers.get(Reg::RA) {
-                _ if (start..end).contains(&target) => self.marked_return = None,
-                Some(back) if (start..end).contains(&back) && self.marked_return != Some(back) => {
-                    self.marked_return = Some(back);
+                _ if (start..end).contains(&target) => {
+                    if let Some(slot) = self.marked_return.get_mut(index) {
+                        *slot = None;
+                    }
+                }
+                Some(back) if (start..end).contains(&back) && last != Some(back) => {
+                    if let Some(slot) = self.marked_return.get_mut(index) {
+                        *slot = Some(back);
+                    }
                     self.flush();
                     self.waited = None;
                     self.mark(Mark::Called(target));

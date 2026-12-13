@@ -277,6 +277,9 @@ pub struct Compared {
     /// The entry by the procedures its parent calls, where the comparison
     /// splits it.
     pub procedures: Option<crate::procedures::Procedures>,
+    /// Each call the vendor's run marked, by its record entry: where the
+    /// comparison cuts the vendor's record into procedures.
+    pub vendor_calls: Vec<(usize, u32)>,
     /// The spans of kind "same result", where the case names them.
     pub spans: Option<Spans>,
 }
@@ -361,9 +364,41 @@ pub const fn calls(hold: Option<u32>, span: Option<u32>) -> run::Calls<'static> 
     run::Calls {
         hold,
         answered: &ANSWERED,
-        marked: None,
+        marked: &[],
         span,
     }
+}
+
+/// The vendor's functions whose calls cut the registration's record into
+/// procedures: the registration, its two procedures that call most (the
+/// RF's set-up and the baseband's), and theirs of more than a thousand
+/// accesses (`research/671-registration-path-table-2026-12-13.md`, tables
+/// 1b and 1c).
+pub const PARENTS: [&str; 10] = [
+    "register_chipv7_phy",
+    "phy_rf_init",
+    "phy_bb_init",
+    "phy_xtal_duty_cal_init",
+    "phy_tx_cap_init",
+    "phy_tx_pwctrl_init",
+    "phy_txiq_cal_init",
+    "phy_bt_tx_gain_init",
+    "phy_rxiq_cal_init",
+    "phy_set_rx_gain_table",
+];
+
+/// The extents of `names` in `image` (each function's first address and
+/// the one past its end), those it has.
+pub fn extents(image: &Image, names: &[&str]) -> Vec<(u32, u32)> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let start = image.function(name)?;
+            image
+                .function_at(start)
+                .map(|function| (start, function.end))
+        })
+        .collect()
 }
 
 /// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
@@ -389,11 +424,15 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
     let (vendor_log, _memories) = journal(detector);
     let vendor_start = state(&vendor_log);
     let mut vendor_edges = Vec::new();
+    let parents = extents(image, &PARENTS);
     let vendor = run::run(
         image,
         entry,
         &ARGUMENTS,
-        calls(hold, span),
+        run::Calls {
+            marked: &parents,
+            ..calls(hold, span)
+        },
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
     );
@@ -405,6 +444,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
         vendor,
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,
+        vendor_calls: crate::blocks::calls(&vendor_entries),
         spans: span.map(|_| {
             Spans::of(
                 Record {

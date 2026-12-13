@@ -9,6 +9,7 @@ use oer_tools_analysis_journal_run::{
 };
 use oer_tools_analysis_riscv_execute::Stop;
 
+use crate::blocks::{self, Block, Border, Item, Kind, Plane};
 use crate::procedures::{Procedures, Tally, WritesParted};
 use crate::{
     pbus_clear::Compared,
@@ -219,13 +220,164 @@ pub fn case<'n>(
         names,
     );
     let same_state = state(out, &compared.ours_state, &compared.vendor_state);
+    let parted = parts(
+        out,
+        (&compared.ours_view, &compared.vendor_view),
+        &[],
+        names,
+        &compared.vendor.labels,
+    );
     if !ran {
         Verdict::Stopped
-    } else if same_state {
+    } else if same_state && !parted {
         planes
     } else {
         Verdict::Differs
     }
+}
+
+/// The accesses each side prints before and after a block.
+const AROUND: usize = 3;
+/// The accesses of a block each side prints at most.
+const SHOWN: usize = 12;
+
+fn access(access: &Access) -> String {
+    let width = match access.width {
+        oer_tools_test_journal::Width::Word => "word",
+        oer_tools_test_journal::Width::Byte => "byte",
+    };
+    let direction = match access.direction {
+        oer_tools_test_journal::Direction::Read => "read ",
+        oer_tools_test_journal::Direction::Write => "write",
+    };
+    format!(
+        "{direction} {width} {}+{:#05x} = {:#010x}",
+        access.region.name(),
+        access.offset,
+        access.value
+    )
+}
+
+/// Write every block where the two sides' accesses and writes part, the
+/// vendor's procedures cut at its `calls`, each with its neighbourhood;
+/// whether any part.
+fn parts<'n>(
+    out: &mut String,
+    (ours_view, vendor_view): (&[Viewed], &[Viewed]),
+    calls: &[(usize, u32)],
+    names: &impl Fn(u32) -> Option<&'n str>,
+    vendor_functions: &[(usize, u32)],
+) -> bool {
+    let mut parted = false;
+    for plane in [Plane::Accesses, Plane::Writes] {
+        let (ours, vendor) = (
+            blocks::items(ours_view, plane),
+            blocks::items(vendor_view, plane),
+        );
+        let found = blocks::blocks(&ours, &vendor, calls);
+        out.push_str(&format!(
+            "  {:<8} {} (ours {}, vendor {}; the vendor's procedures: {})\n",
+            plane.name(),
+            match found.len() {
+                0 => "the same".to_owned(),
+                1 => "part in 1 block".to_owned(),
+                count => format!("part in {count} blocks"),
+            },
+            ours.len(),
+            vendor.len(),
+            calls.len().saturating_add(1)
+        ));
+        for (number, block) in found.iter().enumerate() {
+            parted = true;
+            block_text(
+                out,
+                number.saturating_add(1),
+                block,
+                (&ours, &vendor),
+                names,
+                vendor_functions,
+            );
+        }
+    }
+    parted
+}
+
+/// One block: where it lies, its counts and kind, how its border after it
+/// was found, and each side's accesses in it with those around it.
+fn block_text<'n>(
+    out: &mut String,
+    number: usize,
+    block: &Block,
+    (ours, vendor): (&[Item], &[Item]),
+    names: &impl Fn(u32) -> Option<&'n str>,
+    vendor_functions: &[(usize, u32)],
+) {
+    let procedure = |called: &Option<u32>| {
+        called.map_or_else(
+            || "the entry before any call".to_owned(),
+            |at| names(at).map_or_else(|| format!("{at:#010x}"), str::to_owned),
+        )
+    };
+    let kind = match block.kind {
+        Kind::OursOnly => "ours only".to_owned(),
+        Kind::VendorOnly => "the vendor's only".to_owned(),
+        Kind::Values(count) => format!("the same words, {count} values differ"),
+        Kind::Order => "the same accesses in another order".to_owned(),
+        Kind::Other => "other accesses".to_owned(),
+    };
+    let border = match block.border {
+        Border::Opening => "the next procedure found by its opening",
+        Border::NotFound => "no later procedure's opening found: to the end",
+    };
+    out.push_str(&format!(
+        "    block {number}, in {}: {kind}; ours {}, vendor {}; {border}\n",
+        block
+            .procedures
+            .iter()
+            .map(procedure)
+            .collect::<Vec<_>>()
+            .join(", "),
+        block.ours.len(),
+        block.vendor.len()
+    ));
+    let side = |out: &mut String,
+                label: &str,
+                items: &[Item],
+                range: &std::ops::Range<usize>,
+                functions: Option<&[(usize, u32)]>| {
+        out.push_str(&format!("      {label}:\n"));
+        let before = range.start.saturating_sub(AROUND)..range.start;
+        let after = range.end..range.end.saturating_add(AROUND).min(items.len());
+        let inside = range.start..range.end.min(range.start.saturating_add(SHOWN));
+        let line = |out: &mut String, mark: &str, index: usize| {
+            if let Some((entry, item)) = items.get(index) {
+                let place = functions.map_or_else(String::new, |functions| {
+                    format!("   in {}", made_in(names, functions, *entry))
+                });
+                out.push_str(&format!(
+                    "        {mark} #{entry:<7} {}{place}\n",
+                    access(item)
+                ));
+            }
+        };
+        for index in before {
+            line(out, " ", index);
+        }
+        for index in inside {
+            line(out, "|", index);
+        }
+        if range.len() > SHOWN {
+            out.push_str(&format!(
+                "        | … {} more\n",
+                range.len().saturating_sub(SHOWN)
+            ));
+        }
+        for index in after {
+            line(out, " ", index);
+        }
+    };
+    side(out, "ours", ours, &block.ours, None);
+    side(out, "vendor", vendor, &block.vendor, Some(vendor_functions));
 }
 
 /// The address a stop names, where it names one.
@@ -303,12 +455,19 @@ pub fn registration<'n>(
         .as_ref()
         .is_none_or(|compared| spans(out, compared));
     let same_state = state(out, &compared.ours_state, &compared.vendor_state);
+    let parted = parts(
+        out,
+        (ours_view, vendor_view),
+        &compared.vendor_calls,
+        names,
+        &compared.vendor.labels,
+    );
     if let Some(split) = &compared.procedures {
         procedures(out, split, names, &compared.vendor.labels);
     }
     if !(ours_ran && vendor_ran) {
         Verdict::Stopped
-    } else if same_state && same_spans {
+    } else if same_state && same_spans && !parted {
         planes
     } else {
         Verdict::Differs
