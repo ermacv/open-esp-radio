@@ -64,6 +64,39 @@ pub enum Mark {
     /// That procedure ends: natively its counter says so; on the machine,
     /// the call's return.
     SpanEnded,
+    /// A procedure run natively, through its counter: here the vendor makes
+    /// an operation ours leaves out by decision. It asks nothing of time
+    /// and is no access.
+    Omitted(Omission),
+    /// The machine: a call of a weak function the run names
+    /// ([`crate::run::Calls::overridden`]), which the product's link
+    /// replaces by its own and the run does not. It asks nothing of time
+    /// and is no access.
+    Overridden(&'static str),
+}
+
+/// An operation of the vendor's ours leaves out by decision: the vendor's
+/// function that makes it, the accesses it is made of, and whether the
+/// owner's word is given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Omission {
+    pub function: &'static str,
+    pub accesses: LeftOut,
+    pub word: OwnersWord,
+}
+
+/// The accesses an operation left out is made of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeftOut {
+    Reads,
+    ReadsAndWrites,
+}
+
+/// Whether the owner has given the word for a departure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnersWord {
+    Given,
+    Awaited,
 }
 
 /// How a wait ended.
@@ -136,9 +169,13 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             // of time itself.
             Entry::Mark(Mark::PollBegan) => at.saturating_add(1),
             // A call names a procedure's start; it asks nothing of time.
-            Entry::Mark(Mark::Called(_) | Mark::SpanBegan | Mark::SpanEnded) => {
-                at.saturating_add(1)
-            }
+            Entry::Mark(
+                Mark::Called(_)
+                | Mark::SpanBegan
+                | Mark::SpanEnded
+                | Mark::Omitted(_)
+                | Mark::Overridden(_),
+            ) => at.saturating_add(1),
             // A poll found ready at its first read with no settle before
             // it shows no wait, as a machine's read no repeat follows.
             Entry::Mark(Mark::Polled { reads, ready: true }) if reads <= 1 => at.saturating_add(1),

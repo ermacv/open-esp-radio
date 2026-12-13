@@ -4,11 +4,13 @@
 
 use core::cell::{Cell, RefCell};
 
-use oer_chips_esp32s31_radio_phy::executor::wait::{Edge, Polled, Span, WaitTally, Waited};
+use oer_chips_esp32s31_radio_phy::executor::wait::{
+    Edge, LeftOut, Omitted, OwnersWord, Polled, Span, WaitTally, Waited,
+};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
-use oer_tools_analysis_journal_run::planes::Mark;
+use oer_tools_analysis_journal_run::planes::{self, Mark, Omission};
 
 use crate::{registration::Models, span::Analog};
 
@@ -91,6 +93,22 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
             (Span::TxDcPowerDetector, Edge::Ended) => self.log.mark(Mark::SpanEnded),
         }
         self.edges.borrow_mut().push(self.log.answers().analog());
+    }
+
+    /// The place of an operation of the vendor's that ours leaves out is
+    /// marked with the vendor's function that makes it.
+    fn omitted(&self, omitted: Omitted) {
+        self.log.mark(Mark::Omitted(Omission {
+            function: omitted.vendor_function(),
+            accesses: match omitted.left_out() {
+                LeftOut::Reads => planes::LeftOut::Reads,
+                LeftOut::ReadsAndWrites => planes::LeftOut::ReadsAndWrites,
+            },
+            word: match omitted.owners_word() {
+                OwnersWord::Given => planes::OwnersWord::Given,
+                OwnersWord::Awaited => planes::OwnersWord::Awaited,
+            },
+        }));
     }
 }
 

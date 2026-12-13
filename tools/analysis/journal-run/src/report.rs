@@ -16,6 +16,9 @@ mod tests;
 pub enum Verdict {
     /// Both planes the same.
     Same,
+    /// Neither side made an access: nothing was compared, which is not
+    /// the same.
+    NothingCompared,
     /// A plane differs.
     Differs,
     /// A side did not run to its end.

@@ -30,7 +30,7 @@
 //! one procedure, the whole entry, and its block runs from the first
 //! parting to the last.
 
-use oer_tools_analysis_journal_run::planes::{Mark, Planed, Viewed};
+use oer_tools_analysis_journal_run::planes::{LeftOut, Mark, Omission, Planed, Viewed};
 use oer_tools_test_journal::{Access, Direction, Entry};
 
 /// The accesses of the vendor's next procedure our record is searched for,
@@ -83,6 +83,317 @@ pub fn calls(entries: &[Entry<Mark>]) -> Vec<(usize, u32)> {
         .filter_map(|(at, entry)| match entry {
             Entry::Mark(Mark::Called(target)) => Some((at, *target)),
             _ => None,
+        })
+        .collect()
+}
+
+/// A weak function of the vendor's library that the product's link
+/// replaces by its own and the vendor's model runs as it is: where the
+/// vendor's run calls it ([`Mark::Overridden`]), ours runs the
+/// replacement, whose accesses the vendor's model cannot make. A fault of
+/// the model, not a departure of ours.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Override {
+    /// The weak function's name.
+    pub function: &'static str,
+    /// The replacement the product links, with its source.
+    pub replaced_by: &'static str,
+    /// The accesses of ours one call admits at most.
+    pub ours_at_most: usize,
+}
+
+/// What a mark declares: where the other side's accesses are admitted,
+/// not compared.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Declaration {
+    /// Our mark ([`Mark::Omitted`]): the vendor's accesses, made in the
+    /// function it names, that ours leaves out by decision.
+    Omitted(Omission),
+    /// The vendor's mark ([`Mark::Overridden`]): our accesses, made by the
+    /// replacement of the weak function the vendor's model runs.
+    Overridden(&'static Override),
+}
+
+/// A mark of a declaration: its record entry, in ours for
+/// [`Declaration::Omitted`], in the vendor's for
+/// [`Declaration::Overridden`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Marked {
+    pub at: usize,
+    pub declaration: Declaration,
+}
+
+impl Marked {
+    /// Whether the mark is in our record.
+    const fn ours(&self) -> bool {
+        matches!(self.declaration, Declaration::Omitted(_))
+    }
+}
+
+/// Each declaration's mark: those of ours in `ours`, and each call of an
+/// overridden function the vendor's run marked in `vendor`, as
+/// `overrides` declares it.
+pub fn marks(
+    ours: &[Entry<Mark>],
+    vendor: &[Entry<Mark>],
+    overrides: &'static [Override],
+) -> Vec<Marked> {
+    let ours_marks = ours
+        .iter()
+        .enumerate()
+        .filter_map(|(at, entry)| match entry {
+            Entry::Mark(Mark::Omitted(omission)) => Some(Marked {
+                at,
+                declaration: Declaration::Omitted(*omission),
+            }),
+            _ => None,
+        });
+    let vendor_marks = vendor
+        .iter()
+        .enumerate()
+        .filter_map(|(at, entry)| match entry {
+            Entry::Mark(Mark::Overridden(function)) => overrides
+                .iter()
+                .find(|one| one.function == *function)
+                .map(|one| Marked {
+                    at,
+                    declaration: Declaration::Overridden(one),
+                }),
+            _ => None,
+        });
+    ours_marks.chain(vendor_marks).collect()
+}
+
+/// What a mark admitted in a block: the other side's accesses, by their
+/// record entries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Admitted {
+    pub mark: Marked,
+    pub entries: Vec<usize>,
+}
+
+/// The accesses of the vendor's a mark of ours may admit.
+const ADMITTED_AT_MOST: usize = 8;
+
+/// The accesses of its own side after a mark within which its admission
+/// stands: the operation left out lies next to the place marked, not
+/// further.
+const MARK_REACH: usize = 4;
+
+/// The marks one block may hold: a set of them is a word's bits.
+const MARKS_AT_MOST: usize = 64;
+
+/// One step of the walk of a block.
+#[derive(Clone, Copy)]
+enum Step {
+    /// Both sides' next accesses are the same.
+    Same,
+    /// The block's `mark` admits the other side's next `count` accesses.
+    Admit { mark: usize, count: usize },
+}
+
+/// A state of the walk: our next access, the vendor's next, the marks
+/// used.
+type State = (usize, usize, u64);
+
+/// A state on the walk's path, with the steps left to try from it and the
+/// step that reached it.
+struct Frame {
+    state: State,
+    steps: Vec<Step>,
+    by: Option<Step>,
+}
+
+/// Whether `block` is declared: its two sides the same access for access,
+/// but where a mark admits the other side's accesses. A mark of ours
+/// ([`Declaration::Omitted`]) admits at most [`ADMITTED_AT_MOST`] of the
+/// vendor's next accesses, each made in the function it names
+/// (`function_of`, by the vendor's record entry) and of the kind it names
+/// (reads, or reads and writes); a mark of the vendor's
+/// ([`Declaration::Overridden`]) at most its override's count of our next
+/// accesses. Either admits within [`MARK_REACH`] of its own side's
+/// accesses after it, once. The block is first taken back over the
+/// accesses both sides share before it, as many as a mark may admit: the
+/// operation left out may be the same as ours that follows it, which the
+/// block's cut counts shared. Every way of so explaining the block is
+/// tried; the first found, each mark's admission in order. None where no
+/// way explains every access.
+pub fn declared<'f>(
+    block: &Block,
+    (ours, vendor): (&[Item], &[Item]),
+    marks: &[Marked],
+    function_of: impl Fn(usize) -> Option<&'f str>,
+) -> Option<Vec<Admitted>> {
+    let back = (0..=ADMITTED_AT_MOST)
+        .take_while(|&back| {
+            back == 0
+                || match (
+                    block
+                        .ours
+                        .start
+                        .checked_sub(back)
+                        .and_then(|at| ours.get(at)),
+                    block
+                        .vendor
+                        .start
+                        .checked_sub(back)
+                        .and_then(|at| vendor.get(at)),
+                ) {
+                    (Some((_, a)), Some((_, b))) => a == b,
+                    _ => false,
+                }
+        })
+        .last()
+        .unwrap_or(0);
+    let ours_start = block.ours.start.saturating_sub(back);
+    let vendor_start = block.vendor.start.saturating_sub(back);
+    let ours_items = ours.get(ours_start..block.ours.end)?;
+    let vendor_items = vendor.get(vendor_start..block.vendor.end)?;
+    // A mark is the block's where it lies after the side's access before
+    // the walk and before its access after the block; its place is the
+    // count of the side's accesses of the walk before it.
+    let place = |all: &[Item], start: usize, end: usize, items: &[Item], at: usize| {
+        let after_before = start
+            .checked_sub(1)
+            .and_then(|before| all.get(before))
+            .is_none_or(|(entry, _)| at > *entry);
+        let before_after = all.get(end).is_none_or(|(entry, _)| at < *entry);
+        (after_before && before_after).then(|| items.partition_point(|(entry, _)| *entry < at))
+    };
+    let local: Vec<(Marked, usize)> = marks
+        .iter()
+        .filter_map(|mark| {
+            let placed = if mark.ours() {
+                place(ours, ours_start, block.ours.end, ours_items, mark.at)
+            } else {
+                place(
+                    vendor,
+                    vendor_start,
+                    block.vendor.end,
+                    vendor_items,
+                    mark.at,
+                )
+            };
+            placed.map(|at| (*mark, at))
+        })
+        .collect();
+    if local.is_empty() || local.len() > MARKS_AT_MOST {
+        return None;
+    }
+    let steps = |(i, j, used): State| {
+        let mut steps = Vec::new();
+        if let (Some((_, a)), Some((_, b))) = (ours_items.get(i), vendor_items.get(j))
+            && a == b
+        {
+            steps.push(Step::Same);
+        }
+        for (index, (mark, at)) in local.iter().enumerate() {
+            let bit = 1_u64
+                .checked_shl(u32::try_from(index).unwrap_or(u32::MAX))
+                .unwrap_or(0);
+            if used & bit != 0 {
+                continue;
+            }
+            let own = if mark.ours() { i } else { j };
+            if own < *at || own > at.saturating_add(MARK_REACH) {
+                continue;
+            }
+            match mark.declaration {
+                Declaration::Omitted(omission) => {
+                    let rest = vendor_items.get(j..).unwrap_or_default();
+                    let made_there = rest
+                        .iter()
+                        .take(ADMITTED_AT_MOST)
+                        .take_while(|(entry, access)| {
+                            function_of(*entry) == Some(omission.function)
+                                && (omission.accesses == LeftOut::ReadsAndWrites
+                                    || access.direction == Direction::Read)
+                        })
+                        .count();
+                    steps.extend((1..=made_there).map(|count| Step::Admit { mark: index, count }));
+                }
+                Declaration::Overridden(declared) => {
+                    let rest = ours_items.get(i..).unwrap_or_default().len();
+                    steps.extend(
+                        (1..=declared.ours_at_most.min(rest))
+                            .map(|count| Step::Admit { mark: index, count }),
+                    );
+                }
+            }
+        }
+        // The last pushed is tried first: the walk goes on alike first.
+        steps.reverse();
+        steps
+    };
+    let mut failed = std::collections::BTreeSet::new();
+    let start: State = (0, 0, 0);
+    let mut path = vec![Frame {
+        state: start,
+        steps: steps(start),
+        by: None,
+    }];
+    while let Some(frame) = path.last_mut() {
+        let (i, j, used) = frame.state;
+        if i == ours_items.len() && j == vendor_items.len() {
+            return Some(admitted(&path, &local, (ours_items, vendor_items)));
+        }
+        let Some(step) = frame.steps.pop() else {
+            failed.insert(frame.state);
+            path.pop();
+            continue;
+        };
+        let next = match step {
+            Step::Same => (i.saturating_add(1), j.saturating_add(1), used),
+            Step::Admit { mark, count } => {
+                let bit = 1_u64
+                    .checked_shl(u32::try_from(mark).unwrap_or(u32::MAX))
+                    .unwrap_or(0);
+                match local.get(mark) {
+                    Some((marked, _)) if marked.ours() => (i, j.saturating_add(count), used | bit),
+                    _ => (i.saturating_add(count), j, used | bit),
+                }
+            }
+        };
+        if failed.contains(&next) {
+            continue;
+        }
+        path.push(Frame {
+            state: next,
+            steps: steps(next),
+            by: Some(step),
+        });
+    }
+    None
+}
+
+/// What the admissions on `path` admitted, in order.
+fn admitted(
+    path: &[Frame],
+    local: &[(Marked, usize)],
+    (ours_items, vendor_items): (&[Item], &[Item]),
+) -> Vec<Admitted> {
+    path.windows(2)
+        .filter_map(|pair| {
+            let [before, after] = pair else { return None };
+            let Some(Step::Admit { mark, count }) = after.by else {
+                return None;
+            };
+            let (marked, _) = local.get(mark)?;
+            let (i, j, _) = before.state;
+            let (items, from) = if marked.ours() {
+                (vendor_items, j)
+            } else {
+                (ours_items, i)
+            };
+            Some(Admitted {
+                mark: *marked,
+                entries: items
+                    .get(from..from.saturating_add(count))
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|(entry, _)| *entry)
+                    .collect(),
+            })
         })
         .collect()
 }

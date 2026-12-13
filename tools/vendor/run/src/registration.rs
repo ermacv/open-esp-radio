@@ -280,6 +280,10 @@ pub struct Compared {
     /// Each call the vendor's run marked, by its record entry: where the
     /// comparison cuts the vendor's record into procedures.
     pub vendor_calls: Vec<(usize, u32)>,
+    /// Each declaration's mark: the operations of the vendor's ours leaves
+    /// out by decision, marked by ours, and each call of a function of
+    /// [`OVERRIDES`], marked by the vendor's run.
+    pub marks: Vec<crate::blocks::Marked>,
     /// The spans of kind "same result", where the case names them.
     pub spans: Option<Spans>,
 }
@@ -350,14 +354,44 @@ pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers
     register_state::<_, RomShortDelay, _>(counter, hardware, state, NoopPhyTargetObserver).await
 }
 
-/// The vendor's calls taken: the hold, the answered names, and the
-/// function whose calls are spans, where the case names one.
-pub const fn calls(hold: Option<u32>, span: Option<u32>) -> run::Calls<'static> {
+/// The weak functions of the vendor's library the product's link replaces
+/// by its own, which the vendor's model runs as they are.
+pub static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
+    function: "phy_set_tsens_power",
+    // SOURCE: ESP-IDF 4d80c1b2, `components/esp_phy/src/phy_override.c`,
+    // line 78: the strong `phy_set_tsens_power`, which acquires the
+    // temperature sensor's power; libphy's own is weak
+    // (oer-notes `research/671-eight-write-blocks-2026-12-13.md`, block 2).
+    replaced_by: "ESP-IDF's override (components/esp_phy/src/phy_override.c:78)",
+    // Its first acquisition, as ours runs it (the HAL's
+    // `radio::phy::temperature`): three read-modify-writes of the SAR I2C's
+    // power and reset word and three of the sensor's clock and reset word.
+    ours_at_most: 12,
+}];
+
+/// The first address of each function of [`OVERRIDES`] in `image`, with
+/// its name, those it has.
+pub fn overridden(image: &Image) -> Vec<(u32, &'static str)> {
+    OVERRIDES
+        .iter()
+        .filter_map(|one| image.function(one.function).map(|at| (at, one.function)))
+        .collect()
+}
+
+/// The vendor's calls taken: the hold, the answered names, the function
+/// whose calls are spans, where the case names one, and the overridden
+/// functions found in the image.
+pub const fn calls<'c>(
+    hold: Option<u32>,
+    span: Option<u32>,
+    overridden: &'c [(u32, &'static str)],
+) -> run::Calls<'c> {
     run::Calls {
         hold,
         answered: &ANSWERED,
         marked: &[],
         span,
+        overridden,
     }
 }
 
@@ -417,13 +451,14 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
     let vendor_start = state(&vendor_log);
     let mut vendor_edges = Vec::new();
     let parents = extents(image, &PARENTS);
+    let overridden = overridden(image);
     let vendor = run::run(
         image,
         entry,
         &ARGUMENTS,
         run::Calls {
             marked: &parents,
-            ..calls(hold, span)
+            ..calls(hold, span, &overridden)
         },
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
@@ -437,6 +472,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,
         vendor_calls: crate::blocks::calls(&vendor_entries),
+        marks: crate::blocks::marks(&ours_entries, &vendor_entries, &OVERRIDES),
         spans: span.map(|_| {
             Spans::of(
                 Record {
