@@ -323,7 +323,7 @@ fn parts<'n>(
 pub struct Declared {
     pub admitted: Vec<blocks::Admitted>,
     /// Each mark no block's admission used: its record entry and function.
-    pub unused: Vec<(usize, &'static str)>,
+    pub unused: Vec<blocks::Omission>,
 }
 
 impl Declared {
@@ -332,7 +332,7 @@ impl Declared {
     /// `names`.
     pub fn of<'n>(
         (ours_view, vendor_view): (&[Viewed], &[Viewed]),
-        (calls, omitted): (&[(usize, u32)], &[(usize, &'static str)]),
+        (calls, omitted): (&[(usize, u32)], &[blocks::Omission]),
         names: &impl Fn(u32) -> Option<&'n str>,
         functions: &[(usize, u32)],
     ) -> Self {

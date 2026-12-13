@@ -139,6 +139,7 @@ fn registration_of(
         vendor_state: Default::default(),
         procedures: None,
         vendor_calls: crate::blocks::calls(vendor),
+        ours_omitted: crate::blocks::omitted(ours),
         spans: None,
     }
 }
@@ -268,8 +269,14 @@ fn a_stop_s_address_is_printed_as_what_owns_it() {
 #[test]
 fn each_verdict_has_its_own_exit_code() {
     assert_eq!(
-        [Verdict::Same, Verdict::Differs, Verdict::Stopped].map(code),
-        [0, 1, 2]
+        [
+            Verdict::Same,
+            Verdict::Differs,
+            Verdict::Stopped,
+            Verdict::NothingCompared
+        ]
+        .map(code),
+        [0, 1, 2, 3]
     );
 }
 
@@ -515,4 +522,116 @@ fn a_word_parted_at_a_span_s_end_or_unpaired_spans_differ() {
     let (out, verdict) = registered(&spanned(&ours, &[]));
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("unpaired: ours 1, vendor 0"), "{out}");
+}
+
+fn read(value: u32) -> Entry<Mark> {
+    Entry::Access(Access {
+        region: STATUS,
+        offset: 8,
+        width: Width::Word,
+        direction: Direction::Read,
+        value,
+    })
+}
+
+/// A registration of `ours` against `vendor`, both run to their end.
+fn registered_both(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> (String, Verdict) {
+    registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        ours,
+        vendor,
+        returned(),
+    ))
+}
+
+#[test]
+fn a_comparison_in_which_neither_side_makes_an_access_compares_nothing() {
+    let only_time = [Entry::Mark(Mark::Hold(2))];
+    let (out, verdict) = registered_both(&only_time, &only_time);
+    assert_eq!(verdict, Verdict::NothingCompared, "{out}");
+    assert!(out.contains("nothing compared: neither side made an access"));
+    let (verdict, out) = judged(&compared(&[], &[], returned()));
+    assert_eq!(verdict, Verdict::NothingCompared, "{out}");
+    // One access on one side is compared, and differs.
+    let (_, verdict) = registered_both(&[write(1)], &only_time);
+    assert_eq!(verdict, Verdict::Differs);
+}
+
+#[test]
+fn a_declared_omission_admits_the_vendor_s_accesses_at_its_mark_and_is_the_same() {
+    let ours = [write(1), Entry::Mark(Mark::Omitted("vendor_fn")), write(2)];
+    let vendor = [write(1), read(7), write(2)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(
+        out.contains("declared the vendor's vendor_fn left out at 1 marks (1 accesses"),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_omission_that_looks_like_our_next_access_is_admitted() {
+    // The vendor reads the word to keep it, then reads it again to change
+    // it; ours reads it once.
+    let ours = [
+        write(1),
+        Entry::Mark(Mark::Omitted("vendor_fn")),
+        read(7),
+        write(2),
+        write(3),
+    ];
+    let vendor = [write(1), read(7), read(7), write(2), write(3)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+}
+
+#[test]
+fn a_mark_that_names_another_function_admits_nothing() {
+    let ours = [write(1), Entry::Mark(Mark::Omitted("other_fn")), write(2)];
+    let vendor = [write(1), read(7), write(2)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(out.contains("declared and not left out: our mark at #1 names the vendor's other_fn"));
+}
+
+#[test]
+fn a_mark_where_the_vendor_leaves_nothing_out_parts() {
+    let ours = [write(1), Entry::Mark(Mark::Omitted("vendor_fn")), write(2)];
+    let vendor = [write(1), write(2)];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(out.contains("declared and not left out"), "{out}");
+}
+
+#[test]
+fn a_mark_admits_no_more_than_its_bound_and_once() {
+    let ours = [write(1), Entry::Mark(Mark::Omitted("vendor_fn")), write(2)];
+    let mut vendor = vec![write(1)];
+    vendor.extend((0..9).map(read));
+    vendor.push(write(2));
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "nine accesses left out: {out}");
+    // One mark, two places the vendor's read stands: the second is not
+    // admitted.
+    let ours = [
+        write(1),
+        Entry::Mark(Mark::Omitted("vendor_fn")),
+        write(2),
+        write(3),
+        write(4),
+        write(5),
+        write(6),
+    ];
+    let vendor = [
+        write(1),
+        read(7),
+        write(2),
+        write(3),
+        write(4),
+        write(5),
+        read(7),
+        write(6),
+    ];
+    let (out, verdict) = registered_both(&ours, &vendor);
+    assert_eq!(verdict, Verdict::Differs, "{out}");
 }

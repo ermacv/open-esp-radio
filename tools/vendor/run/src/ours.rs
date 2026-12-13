@@ -4,7 +4,9 @@
 
 use core::cell::{Cell, RefCell};
 
-use oer_chips_esp32s31_radio_phy::executor::wait::{Edge, Omitted, Polled, Span, WaitTally, Waited};
+use oer_chips_esp32s31_radio_phy::executor::wait::{
+    Edge, Omitted, Polled, Span, WaitTally, Waited,
+};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 

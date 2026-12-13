@@ -140,9 +140,7 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             // of time itself.
             Entry::Mark(Mark::PollBegan) => at.saturating_add(1),
             // A call names a procedure's start; it asks nothing of time.
-            Entry::Mark(
-                Mark::Called(_) | Mark::SpanBegan | Mark::SpanEnded | Mark::Omitted(_),
-            ) => {
+            Entry::Mark(Mark::Called(_) | Mark::SpanBegan | Mark::SpanEnded | Mark::Omitted(_)) => {
                 at.saturating_add(1)
             }
             // A poll found ready at its first read with no settle before

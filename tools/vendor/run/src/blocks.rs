@@ -87,10 +87,14 @@ pub fn calls(entries: &[Entry<Mark>]) -> Vec<(usize, u32)> {
         .collect()
 }
 
-/// Each operation of the vendor's our record marks as left out by
-/// decision ([`Mark::Omitted`]): its record entry and the vendor's function
+/// An operation of the vendor's our record marks as left out by decision
+/// ([`Mark::Omitted`]): the mark's record entry and the vendor's function
 /// that makes it.
-pub fn omitted(entries: &[Entry<Mark>]) -> Vec<(usize, &'static str)> {
+pub type Omission = (usize, &'static str);
+
+/// Each operation of the vendor's our record marks as left out by
+/// decision.
+pub fn omitted(entries: &[Entry<Mark>]) -> Vec<Omission> {
     entries
         .iter()
         .enumerate()
@@ -133,7 +137,7 @@ const AGREED_AFTER: usize = 4;
 pub fn declared<'f>(
     block: &Block,
     (ours, vendor): (&[Item], &[Item]),
-    marks: &[(usize, &'static str)],
+    marks: &[Omission],
     function_of: impl Fn(usize) -> Option<&'f str>,
 ) -> Option<Vec<Admitted>> {
     // The block's start goes back over the accesses both sides share before
@@ -143,8 +147,16 @@ pub fn declared<'f>(
         .take_while(|&back| {
             back == 0
                 || match (
-                    block.ours.start.checked_sub(back).and_then(|at| ours.get(at)),
-                    block.vendor.start.checked_sub(back).and_then(|at| vendor.get(at)),
+                    block
+                        .ours
+                        .start
+                        .checked_sub(back)
+                        .and_then(|at| ours.get(at)),
+                    block
+                        .vendor
+                        .start
+                        .checked_sub(back)
+                        .and_then(|at| vendor.get(at)),
                 ) {
                     (Some((_, a)), Some((_, b))) => a == b,
                     _ => false,
@@ -194,9 +206,11 @@ pub fn declared<'f>(
         if let Some(&(at, function)) = mark {
             let rest = vendor_items.get(j..).unwrap_or_default();
             let skip = (1..=ADMITTED_AT_MOST.min(rest.len())).find(|&count| {
-                rest.get(..count).unwrap_or_default().iter().all(|(entry, _)| {
-                    function_of(*entry) == Some(function)
-                }) && agree(i, j.saturating_add(count))
+                rest.get(..count)
+                    .unwrap_or_default()
+                    .iter()
+                    .all(|(entry, _)| function_of(*entry) == Some(function))
+                    && agree(i, j.saturating_add(count))
             });
             if let Some(count) = skip {
                 used.insert(at);

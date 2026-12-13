@@ -283,7 +283,7 @@ pub struct Compared {
     /// Each operation of the vendor's that ours marks as left out by
     /// decision, by its record entry, with the vendor's function that makes
     /// it.
-    pub ours_omitted: Vec<(usize, &'static str)>,
+    pub ours_omitted: Vec<crate::blocks::Omission>,
     /// The spans of kind "same result", where the case names them.
     pub spans: Option<Spans>,
 }

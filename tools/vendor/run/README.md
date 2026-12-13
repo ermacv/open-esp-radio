@@ -139,6 +139,29 @@ same as well. Nothing names a register or a range exempt: what a span
 leaves out is what its procedure does. A case that names no span is
 compared as before.
 
+## Operations left out by decision
+
+An operation the vendor makes and ours leaves out by decision (a departure
+under `CLAUDE.md`'s `REDUNDANT:` rule) is declared in the PHY: a variant of
+`executor::wait::Omitted` names the vendor's function that makes it, the
+stand record that shows the hardware without it, and the owner's word.
+Where the vendor makes it, ours calls `WaitTally::omitted`, which does
+nothing on hardware; our counter marks `Mark::Omitted` with the function's
+name. No address is in this tool.
+
+Before the planes are compared, each block of the plane of every access is
+read from its start, taken back over the accesses both sides share before
+it (the operation left out may look like ours that follows it). The two
+sides are the same access for access, but where a mark of ours stands just
+before our next access. There the vendor's next accesses, each made in the
+function the mark names, at most eight, after which the two sides are the
+same again for four accesses or to the block's end, are admitted. Each mark
+admits once. A block every access of which is so explained is declared:
+its admitted accesses leave the vendor's view, and every plane is compared
+without them. A block not so explained stays a block and parts. The report
+names each function, its marks and the accesses admitted. A mark that
+admits nothing parts: the declaration no longer holds.
+
 ## The report and its exit code
 
 Each case prints both ends (ours: the result and the record; the vendor's:
@@ -152,6 +175,7 @@ of the time plane where they differ.
 | 0 | both planes the same in every case |
 | 1 | a plane differs |
 | 2 | a side stopped before its end, a callee-saved register changed, or the tool could not run |
+| 3 | both sides ran and neither made an access: nothing was compared, which is not the same |
 
 ## Comparisons
 
