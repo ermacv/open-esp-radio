@@ -235,6 +235,14 @@ pub fn frames_file(elf: CheckedElf) -> &'static str {
     }
 }
 
+/// The name of the report of `elf`'s panic sites.
+pub fn panics_file(elf: CheckedElf) -> &'static str {
+    match elf {
+        CheckedElf::Runtime => "runtime-panics.txt",
+        CheckedElf::Bootstrap => "bootstrap-panics.txt",
+    }
+}
+
 /// The name of the report of `elf`'s task stacks.
 pub fn task_stacks_file(elf: CheckedElf) -> &'static str {
     match elf {
@@ -259,10 +267,7 @@ impl Part {
                 CheckedElf::Runtime => "runtime-indirect-sites.txt",
                 CheckedElf::Bootstrap => "bootstrap-indirect-sites.txt",
             },
-            Self::Panics { elf, .. } => match elf {
-                CheckedElf::Runtime => "runtime-panics.txt",
-                CheckedElf::Bootstrap => "bootstrap-panics.txt",
-            },
+            Self::Panics { elf, .. } => panics_file(*elf),
             Self::Copies { .. } => "runtime-copies.txt",
             Self::HotReach { .. } => "runtime-hot-reach.txt",
         }
