@@ -177,6 +177,20 @@ mod power_attenuation {
         }
     }
 
+    /// The bounds' edges: a next attenuation of 120 or of 0 is measured
+    /// again; 121 returns 120 and -1 returns 0 at once, unmeasured.
+    #[test]
+    fn a_next_attenuation_on_a_bound_is_measured_and_one_past_it_returns() {
+        // 116 + 4 is 120: measured again, its error 0 ends there.
+        assert_eq!(attenuate(116, &[4, 0], &[116, 120]), ended(120, 2));
+        // 117 + 4 is 121: 120 at once.
+        assert_eq!(attenuate(117, &[4, 0], &[117]), ended(120, 1));
+        // 3 + (-4 * 3 / 4) is 0: measured again.
+        assert_eq!(attenuate(3, &[-4, 0], &[3, 0]), ended(0, 2));
+        // 3 + (-6 * 3 / 4) is -1: 0 at once.
+        assert_eq!(attenuate(3, &[-6, 0], &[3]), ended(0, 1));
+    }
+
     /// Outside it, a positive error moves the attenuation by itself and a
     /// negative one by three quarters of it, toward zero.
     #[test]
@@ -190,11 +204,15 @@ mod power_attenuation {
         }
     }
 
-    /// The attenuation stays within 0 and 120.
+    /// A move past 120 or below 0 returns that bound at once: no further
+    /// tone or conversion, as rev0 ROM `phy_get_power_atten` (+0x10c,
+    /// +0x110 to its epilogue). An attenuation at 120 that a positive
+    /// error moves on returns 120 the same way.
     #[test]
-    fn the_attenuation_stays_within_zero_and_one_hundred_twenty() {
-        assert_eq!(attenuate(118, &[10, 0], &[118, 120]), ended(120, 2));
-        assert_eq!(attenuate(2, &[-10, 0], &[2, 0]), ended(0, 2));
+    fn a_move_past_zero_or_one_hundred_twenty_returns_that_bound_at_once() {
+        assert_eq!(attenuate(118, &[10, 0], &[118]), ended(120, 1));
+        assert_eq!(attenuate(2, &[-10, 0], &[2]), ended(0, 1));
+        assert_eq!(attenuate(120, &[10, 11, 0], &[120]), ended(120, 1));
     }
 
     /// A power that rose while the attenuation rose sends the attenuation
@@ -204,12 +222,6 @@ mod power_attenuation {
         assert_eq!(attenuate(40, &[4, 5, 0], &[40, 44, 25]), ended(25, 3));
         // A power that did not rise keeps the attenuation measured.
         assert_eq!(attenuate(40, &[4, 4, 0], &[40, 44, 48]), ended(48, 3));
-        // An attenuation held at its limit did not rise: a rising power
-        // keeps it.
-        assert_eq!(
-            attenuate(120, &[10, 11, 0], &[120, 120, 120]),
-            ended(120, 3)
-        );
     }
 
     /// Six iterations at most: the attenuation the last one moved to.
