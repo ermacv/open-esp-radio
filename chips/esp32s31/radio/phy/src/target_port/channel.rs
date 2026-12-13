@@ -312,7 +312,15 @@ fn publish_wifi_gain<D, K, R>(
     // DATUM: the gain image, 186 bytes, built in this frame from the TX
     // chain's places and published whole.
     let image = wifi_tx_gain_image(state.tx_results(), tuned, state.wifi_tx_gain_base());
-    crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
+    // SOURCE: `phy_wifi_set_tx_gain_new` (+0x46) skips its publication when
+    // `phy_param[7]` is not 0; that byte is 0 in the pinned `phy_init.o`'s
+    // `.data.phy_param` and nothing writes it (Blobray `field-accesses
+    // --offset 7 --width 1`, pins `esp32s31/libphy` and `esp32s31/rom`;
+    // oer-notes/research/671-registration-path-table-2026-12-13.md,
+    // section 3), so the publication is unconditional. The analysis leaves
+    // 2 544 accesses with an unknown address: a write it cannot place is
+    // not excluded.
+    crate::hardware::publish_phy_tx_gain_memory(registers, &image);
     // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
     // nested inside this one: its enter selects nothing at any depth past
     // the outermost, its leave forces again at depth one.

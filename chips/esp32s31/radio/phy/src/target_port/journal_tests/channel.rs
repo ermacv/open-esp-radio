@@ -199,7 +199,7 @@ async fn vendor_order<A: Answers>(
         // Every request here is on the channel grid: its MHz is its channel's.
         frequency::configure_nrx_frequency(hardware, u32::from(request.frequency.mhz()));
         let image = crate::channel::wifi_tx_gain_image(state.tx_results(), request.frequency, 0);
-        crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
+        crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
         if let Some(force) = depth.nested().leave() {
             crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
         }
@@ -220,7 +220,7 @@ async fn vendor_order<A: Answers>(
                     baseband::PhyChannel14Field::OtherChannel
                 },
             );
-            crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
+            crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
             if let Some(force) = depth.nested().leave() {
                 crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
             }

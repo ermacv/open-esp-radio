@@ -17,10 +17,14 @@ use crate::{
 /// (4 beyond a reference delta of 7, else 2) is never selected.
 ///
 /// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
-/// `phy_param[0x1ab]` = 1, read by `phy_txpwr_cal_track_new`
-/// (oer-notes/research/620-step2-2026-12-07.md, section 2). The pairing
-/// of that byte with this choice is by its reader alone; the cell is
-/// marked "not traced" there.
+/// `phy_param[0x1ab]` = 1 (oer-notes/research/620-step2-2026-12-07.md,
+/// section 2); its one access in libphy and the rev0 ROM is the load in
+/// `phy_txpwr_cal_track_new` (+68) that selects the threshold, and nothing
+/// writes it (Blobray `field-accesses --offset 427 --width 1`, pins
+/// `esp32s31/libphy` and `esp32s31/rom`, `--abi riscv-integer
+/// --call-summaries`; oer-notes/research/671-registration-path-table-2026-12-13.md,
+/// section 3). The analysis leaves 2 544 accesses with an unknown address,
+/// so a write it cannot place is not excluded.
 const RELAXED_THRESHOLD: u8 = 10;
 
 /// Caller-owned inputs that the vendor reads from the shared `phy_param` image.
