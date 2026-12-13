@@ -75,6 +75,18 @@ fn summary() -> Report {
         },
     }
 }
+/// Write `report` into `directory` in `fs` as a build publishes it, the
+/// image files there measured.
+fn publish(mut report: Report, fs: &Memory, directory: &Path) {
+    super::super::contents(&mut report.memory, fs, directory).unwrap();
+    crate::write_over(
+        fs,
+        &directory.join(super::super::FILE),
+        &report.to_bytes().unwrap(),
+    )
+    .unwrap();
+}
+
 fn ram(bytes: u64) -> Section {
     Section {
         memory: Storage::Sram,
@@ -258,7 +270,7 @@ fn directory_comparison_is_read_only_and_reports_every_image() {
             oer_tools_os_durable::jsonl::Durability::Cached,
         )
         .unwrap();
-        super::super::publish(&summary(), &fs, &image).unwrap();
+        publish(summary(), &fs, &image);
         // A hidden directory is not searched.
         fs.put(&root.join(".hidden/report.json"), b"not read")
             .unwrap();
@@ -791,7 +803,7 @@ fn an_entry_removed_during_the_walk_is_absent_and_any_other_failure_is_kept() {
         oer_tools_os_durable::jsonl::Durability::Cached,
     )
     .unwrap();
-    super::super::publish(&summary(), &fs, &image).unwrap();
+    publish(summary(), &fs, &image);
     // Listed after `nested`: an image directory another job removes.
     oer_tools_os_durable::create_directories(
         &fs,

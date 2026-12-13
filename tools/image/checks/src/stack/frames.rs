@@ -2,27 +2,20 @@
 //! Missing records belong to the separate coverage check.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
-use oer_tools_chip_profile::policy::{FrameException, StackPolicy};
+use oer_tools_chip_profile::policy::StackPolicy;
+use oer_tools_image_report::Part;
+use oer_tools_image_report::stack::{Excepted, Frame, Frames};
 
 use super::{Image, Result};
 use oer_tools_image_bundle::CheckedElf;
 
-pub const RUNTIME_REPORT: &str = "runtime-frames.txt";
-pub const BOOTSTRAP_REPORT: &str = "bootstrap-frames.txt";
+/// One ELF's recorded frames against the move limit and the frame
+/// exceptions its policy declares, as the image's record holds them.
+pub struct FrameAudit;
 
-/// One ELF's recorded frames and the exceptions that were actually applied.
-pub struct FrameAudit<'a> {
-    limit: u64,
-    measured: usize,
-    above: Vec<(String, u64, bool)>,
-    exceptions: Vec<(&'a FrameException, u64)>,
-    errors: Vec<String>,
-}
-
-impl<'a> FrameAudit<'a> {
-    pub fn of(image: &Image, policy: &'a StackPolicy, elf: CheckedElf) -> Self {
+impl FrameAudit {
+    pub fn of(image: &Image, policy: &StackPolicy, elf: CheckedElf) -> Frames {
         let exceptions = match elf {
             CheckedElf::Runtime => &policy.frame_exceptions.runtime,
             CheckedElf::Bootstrap => &policy.frame_exceptions.bootstrap,
@@ -36,9 +29,9 @@ impl<'a> FrameAudit<'a> {
                     .insert(function.address);
             }
         }
-        let mut audit = Self {
+        let mut audit = Frames {
             limit: policy.max_move_bytes,
-            measured: image.stack_sizes.len(),
+            recorded: image.stack_sizes.len(),
             above: Vec::new(),
             exceptions: Vec::new(),
             errors: Vec::new(),
@@ -64,7 +57,12 @@ impl<'a> FrameAudit<'a> {
                 ));
                 continue;
             };
-            audit.exceptions.push((exception, bytes));
+            audit.exceptions.push(Excepted {
+                function: exception.function.clone(),
+                ceiling_bytes: exception.ceiling_bytes,
+                reason: exception.reason.clone(),
+                bytes,
+            });
             if bytes <= audit.limit {
                 audit.errors.push(format!(
                     "stale frame exception `{}`: frame {bytes} bytes is at or below the {}-byte limit; remove the exception",
@@ -80,95 +78,30 @@ impl<'a> FrameAudit<'a> {
         }
         for (&address, &bytes) in &image.stack_sizes {
             if bytes > audit.limit {
-                let name = image
+                let function = image
                     .names
                     .label(address)
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("{address:#010x}"));
-                audit.above.push((name, bytes, excepted.contains(&address)));
+                audit.above.push(Frame {
+                    function,
+                    bytes,
+                    excepted: excepted.contains(&address),
+                });
             }
         }
         audit
     }
-
-    /// Oversized frames and exception ceilings are warnings. Invalid or stale
-    /// exception declarations remain configuration errors.
-    pub fn check(&self) -> Result<Vec<String>> {
-        let mut warnings = Vec::new();
-        for (name, bytes, excepted) in &self.above {
-            if !excepted {
-                warnings.push(format!(
-                    "frame `{name}` is {bytes} bytes, above the {}-byte move limit",
-                    self.limit
-                ));
-            }
-        }
-        for (exception, bytes) in &self.exceptions {
-            if *bytes > exception.ceiling_bytes {
-                warnings.push(format!(
-                    "frame `{}` is {bytes} bytes, above its exception ceiling of {} bytes",
-                    exception.function, exception.ceiling_bytes
-                ));
-            }
-        }
-        if self.errors.is_empty() {
-            Ok(warnings)
-        } else {
-            Err(self.errors.join("\n").into())
-        }
-    }
-
-    pub fn render(&self) -> String {
-        let mut out = format!(
-            "Function frames (bytes): limit {}, recorded {}, above limit {}\nframe\tstatus\tfunction\n",
-            self.limit,
-            self.measured,
-            self.above.len()
-        );
-        for (name, bytes, excepted) in &self.above {
-            let status = if *excepted { "exception" } else { "over limit" };
-            let _ = writeln!(out, "{bytes}\t{status}\t{name}");
-        }
-        out.push_str("\nFrame exceptions (bytes)\nframe\tceiling\tspare\tfunction\treason\n");
-        for (exception, bytes) in &self.exceptions {
-            let spare = i128::from(exception.ceiling_bytes) - i128::from(*bytes);
-            let _ = writeln!(
-                out,
-                "{bytes}\t{}\t{spare}\t{}\t{}",
-                exception.ceiling_bytes, exception.function, exception.reason
-            );
-        }
-        for error in &self.errors {
-            let _ = writeln!(out, "error: {error}");
-        }
-        out
-    }
 }
 
+/// The frames of `image`'s `elf` under `policy` as a part of the record;
+/// the frames check's warnings, or its configuration errors.
 pub(crate) fn audit(
-    fs: &dyn oer_tools_os_durable::FileSystem,
     image: &Image,
     policy: &StackPolicy,
     elf: CheckedElf,
-    output: &std::path::Path,
-) -> Result<Vec<String>> {
-    let audit = FrameAudit::of(image, policy, elf);
-    let report = match elf {
-        CheckedElf::Runtime => RUNTIME_REPORT,
-        CheckedElf::Bootstrap => BOOTSTRAP_REPORT,
-    };
-    let result = audit.check();
-    let mut report_text = audit.render();
-    match &result {
-        Ok(warnings) => {
-            for warning in warnings {
-                let _ = writeln!(report_text, "warning: {warning}");
-            }
-        }
-        Err(error) => {
-            let _ = writeln!(report_text, "failed: {error}");
-        }
-    }
-    crate::write_over(fs, output.join(report), report_text)?;
-    result
+) -> (Part, Result<Vec<String>>) {
+    let frames = FrameAudit::of(image, policy, elf);
+    let result = frames.check().map_err(Into::into);
+    (Part::Frames { elf, frames }, result)
 }

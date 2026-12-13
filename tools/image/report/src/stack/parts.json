@@ -1,0 +1,116 @@
+[
+  {
+    "part": "frames",
+    "elf": "runtime",
+    "frames": {
+      "limit": 4096,
+      "recorded": 12,
+      "above": [
+        { "function": "app::big", "bytes": 6528, "excepted": false },
+        { "function": "app::excepted", "bytes": 5000, "excepted": true }
+      ],
+      "exceptions": [
+        { "function": "app::excepted", "ceiling_bytes": 4800, "reason": "a buffer", "bytes": 5000 }
+      ],
+      "errors": []
+    }
+  },
+  {
+    "part": "frames",
+    "elf": "bootstrap",
+    "frames": {
+      "limit": 4096,
+      "recorded": 3,
+      "above": [],
+      "exceptions": [],
+      "errors": ["frame exception `gone` matches 0 functions (expected exactly one)"]
+    }
+  },
+  {
+    "part": "reachability",
+    "stack": "runtime",
+    "reachability": {
+      "analysis_resources": "{\"work_units\":7}",
+      "observed": [
+        { "address": 4136, "aliases": ["app::render", "core::fmt::write"] },
+        { "address": 8192, "aliases": ["deeper"] }
+      ],
+      "unmatched": ["missing::function"],
+      "roots": [
+        {
+          "label": "CPU0",
+          "entry": 4096,
+          "entry_function": "main",
+          "witnesses": [
+            {
+              "target": 4136,
+              "steps": [
+                { "caller": 4096, "site": 4108, "callee": 4136, "callee_function": "core::fmt::write" }
+              ]
+            }
+          ],
+          "holes": [],
+          "assumptions": []
+        },
+        {
+          "label": "T0",
+          "entry": 12288,
+          "entry_function": "task",
+          "witnesses": [],
+          "holes": [ { "site": 12292, "reason": "register call", "function": "task" } ],
+          "assumptions": ["the executor invariant"]
+        }
+      ],
+      "omitted": ["IRQ contexts: no staged interrupt table; no IRQ completeness claim."]
+    }
+  },
+  {
+    "part": "task-stacks",
+    "elf": "bootstrap",
+    "stacks": {
+      "analysis_resources": "{\"work_units\":9}",
+      "expression_limited_functions": 2,
+      "traps": "trap entries: 1",
+      "declared_roots": [ { "address": 4096, "kind": "Entry", "symbol": "_start" } ],
+      "layout_bounds": [ { "symbol": "__stack_top", "address": 536870912 } ],
+      "bodiless": [ { "kind": "Rom", "count": 3 } ],
+      "refusals": ["0x00001000 jump table: its words"],
+      "coverage": {
+        "functions": 10,
+        "measured": 8,
+        "reviewed": [ { "address": 4096, "name": "_start", "category": "Assembly" } ],
+        "unreviewed": ["0x00002000 helper"]
+      },
+      "stacks": [
+        {
+          "name": "bootstrap stack",
+          "root": "bootstrap_main",
+          "storage": "`__stack_bottom`..`__stack_top`",
+          "capacity": 8192,
+          "minimum_free_bytes": 1024,
+          "depth": { "state": "partial", "bytes": 7500 },
+          "assumptions": [],
+          "path": [ { "frame": 16, "function": "bootstrap_main" }, { "frame": 32, "function": "leaf" } ],
+          "unresolved": [
+            { "reason": "register call", "site": 8196, "function": "leaf", "needs": "a known target" }
+          ],
+          "reasons": [ { "reason": "register call", "count": 1 } ]
+        },
+        {
+          "name": "CPU0 task stack",
+          "root": "runtime_main",
+          "storage": "`TASK`",
+          "capacity": 4096,
+          "minimum_free_bytes": 0,
+          "depth": { "state": "bound", "bytes": 512 },
+          "assumptions": [ { "name": "ExecutorInvariant", "description": "the executor invariant" } ],
+          "path": [],
+          "unresolved": [],
+          "reasons": []
+        }
+      ],
+      "handoff": { "symbol": "_runtime_start", "entry": 1342177280, "sites": [ { "site": 4200, "function": "hand_off" } ] },
+      "allocations": [ { "stack": "CPU0 task stack", "bytes": 4096, "source": "its proven bound" } ]
+    }
+  }
+]

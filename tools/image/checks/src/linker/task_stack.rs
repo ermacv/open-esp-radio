@@ -60,7 +60,9 @@ pub(super) fn report_and_select(
 ) -> Result<Vec<Allocation>> {
     crate::write_over(
         fs,
-        directory.join(crate::stack::RUNTIME_REPORT),
+        directory.join(oer_tools_image_report::task_stacks_file(
+            oer_tools_image_report::CheckedElf::Runtime,
+        )),
         audit.render().as_bytes(),
     )?;
     select(audit, policy, declared)
@@ -369,7 +371,9 @@ mod hart_tests {
                 assert!(error.contains(detail), "missing {detail}: {error}");
             }
             let report = out
-                .read(&directory.join(crate::stack::RUNTIME_REPORT))
+                .read(&directory.join(oer_tools_image_report::task_stacks_file(
+                    oer_tools_image_report::CheckedElf::Runtime,
+                )))
                 .unwrap();
             assert_eq!(String::from_utf8(report).unwrap(), audit.render());
         }

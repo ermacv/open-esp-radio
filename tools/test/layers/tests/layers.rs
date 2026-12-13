@@ -11394,12 +11394,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "tools/image/cli/src/main.rs",
         "clippy::cast_possible_wrap",
         1,

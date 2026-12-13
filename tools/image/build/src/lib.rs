@@ -550,12 +550,9 @@ pub(crate) fn apply_outcome(
     elf: CheckedElf,
     outcome: CheckOutcome,
     bundle: &mut oer_tools_image_bundle::ImageBundle,
-    record: &mut oer_tools_image_report::Report,
+    record: &mut sizes::Building,
 ) -> Result<()> {
-    use oer_tools_image_report::{Analysis, Enforcement, Gate, Verdict};
-    let Analysis::Analyzed { gates, warnings } = &mut record.analysis else {
-        return Err("the build's record was begun without its analysis".into());
-    };
+    use oer_tools_image_report::{Enforcement, Gate, Verdict};
     let mut failed = Vec::new();
     for name in checks.requested(elf) {
         let result = outcome
@@ -573,7 +570,7 @@ pub(crate) fn apply_outcome(
         if let Verdict::Refused(_) = verdict {
             failed.push(format!("{name} ({elf:?}): {}", verdict.result()));
         }
-        gates.push(Gate {
+        record.analyzed.gates.push(Gate {
             elf,
             check: name,
             verdict,
@@ -582,7 +579,8 @@ pub(crate) fn apply_outcome(
     bundle.reports.extend(outcome.reports);
     bundle.rom_summaries.extend(outcome.rom_summaries);
     bundle.coverage_reviews.extend(outcome.coverage_reviews);
-    warnings.extend(outcome.warnings);
+    record.analyzed.warnings.extend(outcome.warnings);
+    record.analyzed.parts.extend(outcome.parts);
     if failed.is_empty() {
         return Ok(());
     }

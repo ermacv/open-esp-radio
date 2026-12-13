@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub mod memory;
+pub mod stack;
 
 pub use oer_tools_image_bundle::{CheckResult, CheckedElf, Purpose};
 
@@ -106,16 +107,143 @@ pub struct EmbeddedPayload {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case", tag = "state")]
 pub enum Analysis {
-    Analyzed {
-        /// Every requested check of every ELF, in the order they ran.
-        gates: Vec<Gate>,
-        /// What the checks passed with: partial or conditional bounds,
-        /// frames above their limit, budgets to lower.
-        warnings: Vec<String>,
+    Analyzed(Analyzed),
+    NotAnalyzed { reason: String },
+}
+
+/// What the checks of an analysed image found.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Analyzed {
+    /// Every requested check of every ELF, in the order they ran.
+    pub gates: Vec<Gate>,
+    /// What the checks passed with: partial or conditional bounds,
+    /// frames above their limit, budgets to lower.
+    pub warnings: Vec<String>,
+    /// What the checks found that a report shows, each part its report's,
+    /// in the order the checks made them.
+    pub parts: Vec<Part>,
+}
+
+/// A part of the analysis: what one text report beside the image prints
+/// ([`Part::file`], [`Part::render`]).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "part", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Part {
+    /// What makes up each bound of one stack report.
+    StackProfiles {
+        stack: StackReport,
+        profiles: stack::Profiles,
     },
-    NotAnalyzed {
-        reason: String,
+    /// One ELF's recorded frames against the move limit.
+    Frames {
+        elf: CheckedElf,
+        frames: stack::Frames,
     },
+    /// Which observed functions one stack report's roots reach.
+    Reachability {
+        stack: StackReport,
+        reachability: stack::Reachability,
+    },
+    /// One ELF's task stacks.
+    TaskStacks {
+        elf: CheckedElf,
+        stacks: stack::TaskStacks,
+    },
+}
+
+/// The stacks a stack report covers.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StackReport {
+    /// The runtime's task stacks.
+    Runtime,
+    /// The bootstrap's stack.
+    Bootstrap,
+    /// The interrupt levels and the exception of each hart.
+    Interrupt,
+}
+
+impl StackReport {
+    /// The name of the report of the stacks' profiles.
+    pub fn profile_file(self) -> &'static str {
+        match self {
+            Self::Runtime => "runtime-stack-profile.txt",
+            Self::Bootstrap => "bootstrap-stack-profile.txt",
+            Self::Interrupt => "interrupt-stack-profile.txt",
+        }
+    }
+
+    /// The name of the report of what the stacks' roots reach.
+    pub fn reachability_file(self) -> &'static str {
+        match self {
+            Self::Runtime => "runtime-reachability.txt",
+            Self::Bootstrap => "bootstrap-reachability.txt",
+            Self::Interrupt => "interrupt-reachability.txt",
+        }
+    }
+}
+
+/// The name of the report of `elf`'s recorded frames.
+pub fn frames_file(elf: CheckedElf) -> &'static str {
+    match elf {
+        CheckedElf::Runtime => "runtime-frames.txt",
+        CheckedElf::Bootstrap => "bootstrap-frames.txt",
+    }
+}
+
+/// The name of the report of `elf`'s task stacks.
+pub fn task_stacks_file(elf: CheckedElf) -> &'static str {
+    match elf {
+        CheckedElf::Runtime => "runtime-stack.txt",
+        CheckedElf::Bootstrap => "bootstrap-stack.txt",
+    }
+}
+
+impl Part {
+    /// The name of the text report the part prints.
+    pub fn file(&self) -> &'static str {
+        match self {
+            Self::StackProfiles { stack, .. } => stack.profile_file(),
+            Self::Frames { elf, .. } => frames_file(*elf),
+            Self::Reachability { stack, .. } => stack.reachability_file(),
+            Self::TaskStacks { elf, .. } => task_stacks_file(*elf),
+        }
+    }
+
+    /// The text of the part's report.
+    pub fn render(&self) -> String {
+        match self {
+            Self::StackProfiles { profiles, .. } => profiles.render(),
+            Self::Frames { frames, .. } => frames.render(),
+            Self::Reachability { reachability, .. } => reachability.render(),
+            Self::TaskStacks { stacks, .. } => stacks.render(),
+        }
+    }
+}
+
+impl Analyzed {
+    /// What a build prints to warn its reader: each gate that does not
+    /// apply or that did not pass and reports only, then the warnings the
+    /// checks passed with.
+    pub fn warnings(&self) -> Vec<String> {
+        self.gates
+            .iter()
+            .filter_map(|gate| match &gate.verdict {
+                Verdict::Passed(Pass::NotApplicable(reason)) => {
+                    Some(format!("check `{}` does not apply: {reason}", gate.check))
+                }
+                Verdict::ReportOnly(_) => Some(format!(
+                    "check `{}` ({:?}) did not pass (reported only): {}",
+                    gate.check,
+                    gate.elf,
+                    gate.verdict.result()
+                )),
+                Verdict::Passed(Pass::Holds) | Verdict::Refused(_) => None,
+            })
+            .chain(self.warnings.iter().cloned())
+            .collect()
+    }
 }
 
 /// One requested check of one ELF and its verdict.
@@ -222,29 +350,13 @@ impl Report {
         Ok(report)
     }
 
-    /// What a build prints to warn its reader: each gate that does not
-    /// apply or that did not pass and reports only, then the warnings the
-    /// checks passed with.
+    /// What a build prints to warn its reader ([`Analyzed::warnings`]);
+    /// nothing for a record not analysed.
     pub fn warnings(&self) -> Vec<String> {
-        let Analysis::Analyzed { gates, warnings } = &self.analysis else {
-            return Vec::new();
-        };
-        gates
-            .iter()
-            .filter_map(|gate| match &gate.verdict {
-                Verdict::Passed(Pass::NotApplicable(reason)) => {
-                    Some(format!("check `{}` does not apply: {reason}", gate.check))
-                }
-                Verdict::ReportOnly(_) => Some(format!(
-                    "check `{}` ({:?}) did not pass (reported only): {}",
-                    gate.check,
-                    gate.elf,
-                    gate.verdict.result()
-                )),
-                Verdict::Passed(Pass::Holds) | Verdict::Refused(_) => None,
-            })
-            .chain(warnings.iter().cloned())
-            .collect()
+        match &self.analysis {
+            Analysis::Analyzed(analyzed) => analyzed.warnings(),
+            Analysis::NotAnalyzed { .. } => Vec::new(),
+        }
     }
 
     /// The record's bytes as [`FILE`] holds them: pretty JSON and a line end.

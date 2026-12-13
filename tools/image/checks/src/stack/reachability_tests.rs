@@ -52,13 +52,24 @@ fn an_independent_image_layout_keeps_chip_observers_and_can_add_its_own() {
     image.observed_functions = vec!["core::fmt::write".into()];
     let mut policy = watched();
     policy.observed_functions = vec!["deeper".into()];
-    let out = Report::new(&image, &policy).root("CPU0", &bound(&image));
+    let out = text(&Report::new(&image, &policy), "CPU0", &bound(&image));
     assert!(out.contains("verdict=reachable\tpaths=2"), "{out}");
     assert!(out.contains("core::fmt::write"), "{out}");
     assert!(out.contains("deeper"), "{out}");
     policy.observed_functions.push("core::fmt::write".into());
-    let out = Report::new(&image, &policy).root("CPU0", &bound(&image));
+    let out = text(&Report::new(&image, &policy), "CPU0", &bound(&image));
     assert!(out.contains("verdict=reachable\tpaths=2"), "{out}");
+}
+
+/// The text of the report of the root `label` of `bound` alone.
+fn text(report: &Report<'_>, label: &str, bound: &Bound) -> String {
+    report
+        .part(
+            oer_tools_image_report::StackReport::Runtime,
+            vec![report.root(label, bound).unwrap()],
+            Vec::new(),
+        )
+        .render()
 }
 
 fn bound(image: &Image) -> Bound {
@@ -82,7 +93,7 @@ fn a_shorter_branch_has_an_actual_witness_even_when_the_critical_path_omits_it()
     );
     assert_eq!(bound.witness(TEXT), Some(Vec::new()));
     let policy = watched();
-    let out = Report::new(&image, &policy).root("CPU0", &bound);
+    let out = text(&Report::new(&image, &policy), "CPU0", &bound);
     assert!(
         out.contains("root\tCPU0\tverdict=reachable\tpaths=1\tholes=0"),
         "{out}"
@@ -100,7 +111,7 @@ fn only_complete_roots_prove_unreachability_and_holes_never_supply_witnesses() {
         let image = graph(false, hole);
         let bound = bound(&image);
         assert_eq!(bound.witness(FORMATTER), None);
-        let out = Report::new(&image, &policy).root("bootstrap", &bound);
+        let out = text(&Report::new(&image, &policy), "bootstrap", &bound);
         let expected = if hole {
             "unknown"
         } else {
@@ -153,7 +164,7 @@ fn aliases_and_overlapping_selectors_count_one_implementation_and_missing_entrie
     policy
         .observed_functions
         .extend(["app::*".into(), "missing::function".into()]);
-    let out = Report::new(&image, &policy).root("CPU0", &bound(&image));
+    let out = text(&Report::new(&image, &policy), "CPU0", &bound(&image));
     assert!(out.contains("verdict=reachable\tpaths=1"), "{out}");
     assert!(out.contains("app::render | core::fmt::write"), "{out}");
     assert!(
@@ -161,7 +172,7 @@ fn aliases_and_overlapping_selectors_count_one_implementation_and_missing_entrie
         "{out}"
     );
     let image = graph(false, true);
-    let out = Report::new(&image, &policy).root("CPU0", &bound(&image));
+    let out = text(&Report::new(&image, &policy), "CPU0", &bound(&image));
     assert!(
         out.contains("unknown\tlinked=0\tselector=missing::function"),
         "{out}"
@@ -215,11 +226,11 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
     let harts = oer_tools_image_stack::interrupt_stacks(&image.analysis, &inputs).unwrap();
     let policy = watched();
     let report = Report::new(&image, &policy);
-    let first = report.root("hart0-P2", &harts[0].levels[0].bound);
-    let second = report.root("hart1-P2", &harts[1].levels[0].bound);
+    let first = text(&report, "hart0-P2", &harts[0].levels[0].bound);
+    let second = text(&report, "hart1-P2", &harts[1].levels[0].bound);
     assert!(first.contains("verdict=reachable\tpaths=1"), "{first}");
     assert!(!second.contains("verdict=reachable"), "{second}");
     assert_eq!(harts[1].levels[0].bound.witness(FORMATTER), None);
-    let bootstrap = report.root("bootstrap", &harts[0].levels[0].bound);
+    let bootstrap = text(&report, "bootstrap", &harts[0].levels[0].bound);
     assert!(bootstrap.contains("verdict=reachable\tpaths=1"));
 }

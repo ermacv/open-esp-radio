@@ -11,7 +11,7 @@ pub use compare::{Comparison, Verdict, compare_composition, compare_directories}
 pub use refresh::refresh;
 
 pub use oer_tools_image_report::FILE;
-use oer_tools_image_report::{Analysis, EmbeddedPayload, Provenance, Report, Sizes};
+use oer_tools_image_report::{Analysis, Analyzed, EmbeddedPayload, Provenance, Report, Sizes};
 
 /// The record a build of `spec` begins: its provenance, no memory yet and
 /// no gate.
@@ -20,7 +20,7 @@ pub(crate) fn record(
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
     instrumentation: &crate::instrumentation::Instrumentation,
-) -> Result<Report> {
+) -> Result<Building> {
     let mut git = Program::new("git");
     git.current_dir(&spec.root).args(["rev-parse", "HEAD"]);
     let commit = capture(parent, &mut git)?;
@@ -138,9 +138,8 @@ pub(crate) fn record(
 }
 
 /// The record a build with `provenance` begins: no memory yet and no gate.
-pub(crate) fn record_of(provenance: Provenance) -> Report {
-    Report {
-        schema: oer_tools_image_report::SCHEMA,
+pub(crate) fn record_of(provenance: Provenance) -> Building {
+    Building {
         provenance,
         memory: Sizes {
             type_min_bytes: oer_tools_image_report::memory::TYPE_MIN_BYTES,
@@ -148,16 +147,28 @@ pub(crate) fn record_of(provenance: Provenance) -> Report {
             image_files: BTreeMap::new(),
             embedded_payloads: Vec::new(),
         },
-        analysis: Analysis::Analyzed {
-            gates: Vec::new(),
-            warnings: Vec::new(),
-        },
+        analyzed: Analyzed::default(),
     }
+}
+
+/// The record a build fills: its provenance, each ELF's memory as the
+/// checks measure it, and what the checks found. It becomes the image's
+/// [`Report`] when it is published.
+#[derive(Clone, Debug)]
+pub(crate) struct Building {
+    pub(crate) provenance: Provenance,
+    pub(crate) memory: Sizes,
+    pub(crate) analyzed: Analyzed,
 }
 
 /// Record in `record` the compiler flags `command` built `elf` with, the
 /// checkout `root` normalized.
-pub(crate) fn flags(record: &mut Report, elf: &str, command: &Program, root: &Path) -> Result<()> {
+pub(crate) fn flags(
+    record: &mut Building,
+    elf: &str,
+    command: &Program,
+    root: &Path,
+) -> Result<()> {
     let mut flags = BTreeMap::new();
     for name in ["CARGO_ENCODED_RUSTFLAGS", "CFLAGS", "CXXFLAGS", "CC", "CXX"] {
         if let Some(value) = std::env::var_os(name) {
@@ -191,11 +202,16 @@ pub(crate) fn flags(record: &mut Report, elf: &str, command: &Program, root: &Pa
 /// Write `record` into `output` in `fs`, the image files there measured;
 /// the record as written.
 pub(crate) fn publish(
-    record: &Report,
+    record: &Building,
     fs: &dyn oer_tools_os_durable::FileSystem,
     output: &Path,
 ) -> Result<Report> {
-    let mut measured = record.clone();
+    let mut measured = Report {
+        schema: oer_tools_image_report::SCHEMA,
+        provenance: record.provenance.clone(),
+        memory: record.memory.clone(),
+        analysis: Analysis::Analyzed(record.analyzed.clone()),
+    };
     contents(&mut measured.memory, fs, output)?;
     crate::write_over(fs, &output.join(FILE), &measured.to_bytes()?)?;
     Ok(measured)
