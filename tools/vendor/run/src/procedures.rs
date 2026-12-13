@@ -3,7 +3,11 @@
 //! where they are the same in order and value, carry those starts onto our
 //! record. Each entry of a record belongs to the procedure of the write
 //! that follows it (a read before a write is the read of its procedure);
-//! the entries after the last write belong to the last procedure.
+//! the entries after the last write belong to the last procedure. The
+//! writes inside a span of kind "same result" ([`Mark::SpanBegan`] to
+//! [`Mark::SpanEnded`]) are not compared and carry no start: the span is
+//! compared by its state at its end, and its writes are tallied in the
+//! procedure of the first write after it.
 
 use std::collections::BTreeMap;
 
@@ -51,9 +55,66 @@ pub struct Procedure {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Procedures {
     Split(Vec<Procedure>),
-    /// The writes part at this index (of the writes), before the start of a
-    /// procedure: our record's procedures are not established.
-    WritesPart(usize),
+    /// The writes part before the start of a procedure: our record's
+    /// procedures are not established.
+    WritesPart(WritesParted),
+}
+
+/// Where the two sides' writes part: the index of the write (of the
+/// writes), the vendor's procedure it falls in (the function its parent
+/// called last before it; none: before the first call; ours is the same,
+/// its writes before it the vendor's), and each side's writes around it,
+/// each by its record entry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WritesParted {
+    pub at: usize,
+    pub called: Option<u32>,
+    pub ours: Vec<(usize, Access)>,
+    pub vendor: Vec<(usize, Access)>,
+}
+
+/// The compared writes of `entries` from write `at - AROUND` to write
+/// `at + AROUND`, each by its record entry.
+fn writes_around(entries: &[Entry<Mark>], at: usize) -> Vec<(usize, Access)> {
+    let around = oer_tools_analysis_journal_run::report::AROUND;
+    compared_writes(entries)
+        .into_iter()
+        .skip(at.saturating_sub(around))
+        .take(at.min(around).saturating_add(around).saturating_add(1))
+        .collect()
+}
+
+/// For each entry of `entries`, whether it is a write the split compares:
+/// a write outside every span.
+fn compared(entries: &[Entry<Mark>]) -> Vec<bool> {
+    let mut inside = false;
+    entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Mark(Mark::SpanBegan) => {
+                inside = true;
+                false
+            }
+            Entry::Mark(Mark::SpanEnded) => {
+                inside = false;
+                false
+            }
+            entry => !inside && write(entry).is_some(),
+        })
+        .collect()
+}
+
+/// The writes of `entries` the split compares, each by its record entry.
+fn compared_writes(entries: &[Entry<Mark>]) -> Vec<(usize, Access)> {
+    entries
+        .iter()
+        .zip(compared(entries))
+        .enumerate()
+        .filter_map(|(at, (entry, counted))| match entry {
+            Entry::Access(access) if counted => Some((at, *access)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn write(entry: &Entry<Mark>) -> Option<(Region, usize, u32)> {
@@ -69,15 +130,15 @@ fn write(entry: &Entry<Mark>) -> Option<(Region, usize, u32)> {
     }
 }
 
-/// For each entry, the number of writes before the next write at or after
-/// it: the index of the write that entry belongs with.
+/// For each entry, the number of compared writes before the next compared
+/// write at or after it: the index of the write that entry belongs with.
 fn next_write(entries: &[Entry<Mark>]) -> Vec<usize> {
     let mut writes: usize = 0;
-    entries
-        .iter()
-        .map(|entry| {
+    compared(entries)
+        .into_iter()
+        .map(|counted| {
             let at = writes;
-            if write(entry).is_some() {
+            if counted {
                 writes = writes.saturating_add(1);
             }
             at
@@ -160,21 +221,34 @@ pub fn split(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> Procedures {
     let mut starts = vec![0];
     let mut called = vec![None];
     let mut writes: usize = 0;
-    for entry in vendor {
+    for (entry, counted) in vendor.iter().zip(compared(vendor)) {
         match entry {
             Entry::Mark(Mark::Called(target)) => {
                 starts.push(writes);
                 called.push(Some(*target));
             }
-            entry if write(entry).is_some() => writes = writes.saturating_add(1),
+            _ if counted => writes = writes.saturating_add(1),
             _ => {}
         }
     }
     let last = starts.last().copied().unwrap_or(0);
-    let ours_writes: Vec<_> = ours.iter().filter_map(write).collect();
-    let vendor_writes: Vec<_> = vendor.iter().filter_map(write).collect();
-    if let Some(parted) = (0..last).find(|&at| ours_writes.get(at) != vendor_writes.get(at)) {
-        return Procedures::WritesPart(parted);
+    let values = |entries: &[Entry<Mark>]| -> Vec<(Region, usize, u32)> {
+        compared_writes(entries)
+            .iter()
+            .filter_map(|(_, access)| write(&Entry::Access(*access)))
+            .collect()
+    };
+    let (ours_writes, vendor_writes) = (values(ours), values(vendor));
+    if let Some(at) = (0..last).find(|&at| ours_writes.get(at) != vendor_writes.get(at)) {
+        let procedure = starts
+            .partition_point(|&start| start <= at)
+            .saturating_sub(1);
+        return Procedures::WritesPart(WritesParted {
+            at,
+            called: called.get(procedure).copied().flatten(),
+            ours: writes_around(ours, at),
+            vendor: writes_around(vendor, at),
+        });
     }
     let words = polled_words(ours);
     let ours = tally(ours, &starts, &words);

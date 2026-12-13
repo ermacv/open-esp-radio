@@ -107,9 +107,67 @@ fn each_entry_is_the_procedure_of_the_write_after_it() {
 fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
     let mut ours = ours();
     ours[2] = write(0x4, 9);
-    assert_eq!(split(&ours, &vendor()), Procedures::WritesPart(1));
+    // Write 1 parts: it falls in the child's procedure, and each side
+    // prints its writes 0 to 4 (AROUND after it; none before the first).
+    let Procedures::WritesPart(parted) = split(&ours, &vendor()) else {
+        panic!("the writes part before the last start");
+    };
+    assert_eq!((parted.at, parted.called), (1, Some(CHILD)));
+    let values = |writes: &[(usize, Access)]| -> Vec<(usize, u32)> {
+        writes
+            .iter()
+            .map(|(entry, access)| (*entry, access.value))
+            .collect()
+    };
+    assert_eq!(values(&parted.ours), [(0, 1), (2, 9), (8, 3), (10, 4)]);
+    assert_eq!(values(&parted.vendor), [(0, 1), (3, 2), (6, 3), (9, 4)]);
     // Writes that part after the last start do not.
     let mut ours = self::ours();
     ours[10] = write(0xc, 9);
     assert!(matches!(split(&ours, &vendor()), Procedures::Split(_)));
+}
+
+#[test]
+fn writes_inside_a_span_are_not_compared_and_carry_no_start() {
+    // Each side's child runs a span of its own writes, different in number
+    // and value; the writes outside it are the same, so the entry splits,
+    // and the other child starts at the same compared write on both sides.
+    let spanned = |inside: &[u32]| {
+        let mut entries = vec![write(0x0, 1)];
+        entries.push(Entry::Mark(Mark::SpanBegan));
+        entries.extend(inside.iter().map(|&value| write(0x10, value)));
+        entries.push(Entry::Mark(Mark::SpanEnded));
+        entries
+    };
+    let mut vendor = vec![Entry::Mark(Mark::Called(CHILD))];
+    vendor.extend(spanned(&[5, 6, 7]));
+    vendor.extend([Entry::Mark(Mark::Called(OTHER)), write(0xc, 4)]);
+    let mut ours = spanned(&[9]);
+    ours.push(write(0xc, 4));
+    let Procedures::Split(procedures) = split(&ours, &vendor) else {
+        panic!("the writes outside the span are the same");
+    };
+    assert_eq!(
+        procedures.iter().map(|p| p.called).collect::<Vec<_>>(),
+        [None, Some(CHILD), Some(OTHER)]
+    );
+    // The span's writes are tallied in the procedure of the first compared
+    // write after it: the other child's.
+    assert_eq!(
+        (procedures[1].ours.writes, procedures[1].vendor.writes),
+        (1, 1)
+    );
+    assert_eq!(
+        (procedures[2].ours.writes, procedures[2].vendor.writes),
+        (2, 4)
+    );
+    // A write outside the span that differs still parts, at its index
+    // among the compared writes.
+    let mut ours = spanned(&[9]);
+    ours[0] = write(0x0, 2);
+    ours.push(write(0xc, 4));
+    let Procedures::WritesPart(parted) = split(&ours, &vendor) else {
+        panic!("the first write differs");
+    };
+    assert_eq!((parted.at, parted.called), (0, Some(CHILD)));
 }

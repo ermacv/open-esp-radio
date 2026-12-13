@@ -163,7 +163,13 @@ begun (`Mark::PollBegan`, each a measurement our counter waits for),
 each side's reads of the words our side polls anywhere in the entry (the
 vendor's measurements, where the models answer ready at the first read),
 the waits and samples the view places, and the holds by length with their
-sum. Writes that part before a procedure's start leave the split out.
+sum. The writes inside a span of kind "same result" are not compared and
+carry no start: the span is compared by its state at its end, and its
+writes are tallied in the procedure of the first compared write after it.
+Writes that part before a procedure's start leave the split out; the
+report then names the write, the procedure the vendor's call began there,
+and each side's writes around it (`report::AROUND` before and after), each
+by its record entry, the vendor's in their functions.
 
 `registration` gives `init_data` (ESP-IDF's default table), a zeroed
 `cal_data` and `cal_mode` `PHY_RF_CAL_FULL`. Three of its waits have no

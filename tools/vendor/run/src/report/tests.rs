@@ -282,6 +282,14 @@ fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label(
             "  accesses differ at 1 (ours 2 entries, vendor 2)\n\
              \x20          ours   write word status+0x004 = 0x00000002\n\
              \x20          vendor write word status+0x004 = 0x00000003   in vendor_fn\n\
+             \x20          ours around it:\n\
+             \x20            #0       write word status+0x004 = 0x00000001\n\
+             \x20            #1       hold 1 µs\n\
+             \x20            #2       write word status+0x004 = 0x00000002\n\
+             \x20          vendor around it:\n\
+             \x20            #0       write word status+0x004 = 0x00000001   in vendor_fn\n\
+             \x20            #1       hold 2 µs   in vendor_fn\n\
+             \x20            #2       write word status+0x004 = 0x00000003   in vendor_fn\n\
              \x20 time     differs at 1 of 1 places\n\
              \x20   after access   1, in vendor_fn\n\
              \x20     ours   hold 1 µs\n\
@@ -343,6 +351,7 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
             vendor: tally(&[(1, 2), (10, 1)]),
         }]),
         &|pc| (pc == CODE).then_some("phy_set_rx_gain_table"),
+        &[],
     );
     assert!(
         out.contains("phy_set_rx_gain_table: writes 3/3, polls ours 1, reads 2/2"),
@@ -350,8 +359,39 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
     );
     assert!(out.contains("holds ours   2x1+1x10 = 12 us"), "{out}");
     let mut out = String::new();
-    procedures(&mut out, &Procedures::WritesPart(7), &|_| None);
-    assert!(out.contains("the writes part at write 7"), "{out}");
+    let write = |value| Access {
+        region: Region::new("fe", 0x2010_0000, 0x100),
+        offset: 0x34,
+        width: oer_tools_test_journal::Width::Word,
+        direction: oer_tools_test_journal::Direction::Write,
+        value,
+    };
+    procedures(
+        &mut out,
+        &Procedures::WritesPart(WritesParted {
+            at: 7,
+            called: Some(CODE),
+            ours: vec![(40, write(1)), (42, write(2))],
+            vendor: vec![(50, write(1)), (53, write(3))],
+        }),
+        &|pc| (pc == CODE).then_some("phy_set_rx_gain_table"),
+        &[(0, CODE), (52, 0x2f00_9000)],
+    );
+    assert!(
+        out.contains(
+            "the writes part at write 7, before a procedure's start, in phy_set_rx_gain_table"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("ours writes around it:\n             #40      write fe+0x034 = 0x00000001\n             #42      write fe+0x034 = 0x00000002\n"), "{out}");
+    assert!(
+        out.contains("#50      write fe+0x034 = 0x00000001   in phy_set_rx_gain_table\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("#53      write fe+0x034 = 0x00000003   in 0x2f009000\n"),
+        "{out}"
+    );
 }
 
 /// A registration whose spans the case names.
