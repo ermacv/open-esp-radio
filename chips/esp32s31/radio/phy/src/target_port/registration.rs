@@ -192,12 +192,12 @@ where
 /// the readiness retries longer than a short settle), so it holds off the
 /// tasks of its level and of every level below it for its whole length.
 ///
-/// - **Time:** 42 720 µs on the pair's receiver and 40 185 µs on its
-///   sender (`register-micros`, the pair's run of `fb6c39916`, leases
-///   #2544–#2547), its waits included.
+/// - **Time:** 41 734 µs on the pair's receiver and 39 479 µs on its
+///   sender (`register-micros`, the pair's run of `1d5010803`, leases
+///   #2549–#2552; 42 720 and 40 185 at `fb6c39916`), its waits included.
 /// - **Instructions:** the stretches' report gives roots, not procedures.
 ///   The radio level's root in rx-ring (`hart0-P2`, line 17) is at least
-///   294 286 instructions at `48edcac37`, and its longest path enters the
+///   294 280 instructions at `1d5010803`, and its longest path enters the
 ///   registration twice (a turn's take-down and its cold start), so one
 ///   registration is a part of that figure the report does not separate.
 /// - **What it holds off** in the pair's probes: the application's
