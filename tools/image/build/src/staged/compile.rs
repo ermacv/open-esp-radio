@@ -119,7 +119,7 @@ pub(crate) fn cargo(
                 previous_link,
                 &release.join(&spec.application.binary),
                 &specification,
-                &crate::compiler::linker_target(root).join("debug/oer-image-linker"),
+                &crate::compiler::linker_binary(root),
             )?;
         } else {
             build(false)?;

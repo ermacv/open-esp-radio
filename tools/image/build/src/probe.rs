@@ -226,7 +226,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
                 &images.borrow(),
                 &output,
                 &specification,
-                &crate::compiler::linker_target(root).join("debug/oer-image-linker"),
+                &crate::compiler::linker_binary(root),
             )
         },
     )?;

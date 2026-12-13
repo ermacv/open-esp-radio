@@ -108,8 +108,11 @@ pub struct Hot {
 
 /// The image's calls as the stack analysis knows them, by callee, and the
 /// functions with an indirect jump it did not follow.
-struct Calls<'a> {
-    analysis: &'a Analysis,
+struct Calls {
+    /// The innermost loop's head around each call or tail jump, by its
+    /// function and site; none where it lies in no loop. Computed once
+    /// for every transfer, before any walk asks.
+    heads: BTreeMap<(u32, u32), Option<u32>>,
     /// Each callee's callers, with the site of each call or tail jump.
     callers: BTreeMap<u32, Vec<(u32, u32)>>,
     /// Functions whose own graph may lack edges.
@@ -119,15 +122,17 @@ struct Calls<'a> {
     reached: Option<BTreeSet<u32>>,
 }
 
-impl<'a> Calls<'a> {
+impl Calls {
     /// The calls of `analysis`: its resolved transfers, and the targets
     /// `resolutions` give the others. A transfer of neither, a jump, leaves
     /// its function open, as a jump through `t0` that is no return does.
-    fn new(analysis: &'a Analysis, resolutions: &Resolutions, roots: Option<&[Root]>) -> Self {
+    fn new(analysis: &Analysis, resolutions: &Resolutions, roots: Option<&[Root]>) -> Self {
         let mut callers: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
         let mut open = BTreeSet::new();
+        let mut heads = BTreeMap::new();
         for (&caller, facts) in &analysis.functions {
             for transfer in &facts.transfers {
+                heads.insert((caller, transfer.site), facts.loop_head(transfer.site));
                 let targets: Vec<u32> = match transfer.target {
                     Some(target) => vec![target],
                     None => resolutions
@@ -161,7 +166,7 @@ impl<'a> Calls<'a> {
                 .collect()
         });
         Self {
-            analysis,
+            heads,
             callers,
             open,
             reached,
@@ -213,11 +218,7 @@ impl<'a> Calls<'a> {
             {
                 break;
             }
-            let head = self
-                .analysis
-                .functions
-                .get(&function)
-                .and_then(|facts| facts.loop_head(at));
+            let head = self.heads.get(&(function, at)).copied().flatten();
             if let Some(head) = head {
                 let found = Repeated::Yes {
                     function,
@@ -241,6 +242,10 @@ impl<'a> Calls<'a> {
 
     /// The nearest function in `hot` on the way up from `site` in `caller`.
     fn hot(&self, caller: u32, site: u32, hot: &[(u32, u32)]) -> Option<Hot> {
+        // No hot code: no walk up finds any.
+        if hot.is_empty() {
+            return None;
+        }
         self.up(caller, site)
             .find(|&(function, ..)| {
                 hot.iter()
