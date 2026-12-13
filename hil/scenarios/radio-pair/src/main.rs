@@ -875,6 +875,13 @@ fn t674_busy(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, SENDER, "t674-bursts", &bursts);
     keep(cx, RECEIVER, "t674-passes", &passes);
     keep(cx, RECEIVER, "t674-journals", &journals);
+    // A case that did not run its ten lives is no pass.
+    if journals.len() != 10 {
+        return Err(Failure::Fail(format!(
+            "{} of 10 lives journalled: {passes:?}",
+            journals.len()
+        )));
+    }
     Ok(())
 }
 
@@ -953,6 +960,13 @@ fn t674_pulsed(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, RECEIVER, "t674-pulsed-clocks", &sync);
     keep(cx, RECEIVER, "t674-pulsed-passes", &passes);
     keep(cx, RECEIVER, "t674-pulsed-journals", &journals);
+    // A case whose passes did not run is no pass.
+    if journals.len() < 10 {
+        return Err(Failure::Fail(format!(
+            "{} passes journalled: {passes:?}",
+            journals.len()
+        )));
+    }
     Ok(())
 }
 
