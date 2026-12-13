@@ -22,6 +22,7 @@ pub mod line;
 pub mod report;
 pub mod rule;
 pub mod surroundings;
+pub mod timed;
 pub mod unconverged;
 
 /// A search's stage.
