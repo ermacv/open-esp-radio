@@ -21,6 +21,7 @@ pub mod candidate;
 pub mod line;
 pub mod report;
 pub mod rule;
+pub mod surroundings;
 pub mod unconverged;
 
 /// A search's stage.
