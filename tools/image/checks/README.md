@@ -338,20 +338,18 @@ Run host regressions with `cargo test -p oer-tools-image-checks`.
 
 ## Size summary format
 
-`sizes.json` schema 2 is published by `oer-tools-image-build` beside the image's
-ELFs. The check outcome carries `sizes::Measurements` from the same `Image`
-used for checking. During a normal build, task bounds and context-specific
+Each ELF's memory is the image record's `memory.elfs`
+([image record](../report/README.md)), published by `oer-tools-image-build` in
+`report.json` beside the image's ELFs. The check outcome carries its
+`Measurements` (`sizes::measure`) from the same `Image` used for checking. During a normal build, task bounds and context-specific
 interrupt bounds are captured when the checks compute them; no second analysis
 or firmware compilation is run. The explicit refresh command reanalyses saved
 ELFs without compiling or changing the original reports.
 
-The top level contains `schema`, `type_min_bytes` (the constant
-`oer_tools_image_checks::sizes::TYPE_MIN_BYTES`, **256 B**), `provenance`, `elfs`
+The record's `memory` contains `type_min_bytes` (the constant
+`oer_tools_image_report::memory::TYPE_MIN_BYTES`, **256 B**), `elfs`
 (`runtime` and `bootstrap`), `image_files` and `embedded_payloads`. The latter
-records the byte-verified runtime copy excluded from the image code total. Provenance contains commit/dirty status, rustc's
-verbose version, chip, target, profile/settings, application/features, purpose,
-layout seed, configuration digests, compiler flags and stack policy source
-paths/digests. Values that may contain stand credentials are hashed.
+records the byte-verified runtime copy excluded from the image code total.
 
 Each ELF contains:
 

@@ -1,15 +1,16 @@
 use super::*;
-use oer_tools_image_checks::sizes::{
-    Hole, Memory as Storage, SectionClass, StackBound, TYPE_MIN_BYTES,
+use oer_tools_image_report::memory::{
+    Hole, Measurements, Memory as Storage, Section, SectionClass, StackBound, TYPE_MIN_BYTES,
 };
+use oer_tools_image_report::{Analysis, EmbeddedPayload, Sizes};
 use oer_tools_os_durable::Memory;
 
-fn summary() -> Summary {
-    Summary {
-        schema: super::super::SCHEMA,
-        type_min_bytes: TYPE_MIN_BYTES,
-        image_files: BTreeMap::new(),
-        embedded_payloads: Vec::new(),
+fn summary() -> Report {
+    Report {
+        schema: oer_tools_image_report::SCHEMA,
+        analysis: Analysis::NotAnalyzed {
+            reason: "a fixture of sizes".into(),
+        },
         provenance: Provenance {
             commit: "base".into(),
             dirty: false,
@@ -30,43 +31,48 @@ fn summary() -> Summary {
             stack_policy_sources: BTreeMap::new(),
             flags: BTreeMap::new(),
         },
-        elfs: BTreeMap::from([(
-            "runtime".into(),
-            Measurements {
-                sections: BTreeMap::from([
-                    (
-                        ".text".into(),
-                        Section {
-                            memory: Storage::Flash,
-                            class: SectionClass::Code,
-                            filler: vec![],
-                            nobits: false,
-                            executable: true,
-                            writable: false,
-                            address: 0x40000000,
-                            bytes: 4096,
+        memory: Sizes {
+            type_min_bytes: TYPE_MIN_BYTES,
+            image_files: BTreeMap::new(),
+            embedded_payloads: Vec::new(),
+            elfs: BTreeMap::from([(
+                "runtime".into(),
+                Measurements {
+                    sections: BTreeMap::from([
+                        (
+                            ".text".into(),
+                            Section {
+                                memory: Storage::Flash,
+                                class: SectionClass::Code,
+                                filler: vec![],
+                                nobits: false,
+                                executable: true,
+                                writable: false,
+                                address: 0x40000000,
+                                bytes: 4096,
+                            },
+                        ),
+                        (".data".into(), ram(100)),
+                        (".bss".into(), ram(200)),
+                    ]),
+                    allocated_stacks: BTreeMap::from([("boot".into(), 8192)]),
+                    types: BTreeMap::from([("fixture::Large<u32>".into(), 256)]),
+                    frames: BTreeMap::from([("fixture::poll<u32>".into(), vec![256])]),
+                    bounds: BTreeMap::from([(
+                        "boot".into(),
+                        StackBound {
+                            root: "main".into(),
+                            bytes: 2048,
+                            complete: false,
+                            holes: BTreeSet::from([hole("old")]),
+                            assumptions: BTreeSet::new(),
+                            maximum_frame: 256,
                         },
-                    ),
-                    (".data".into(), ram(100)),
-                    (".bss".into(), ram(200)),
-                ]),
-                allocated_stacks: BTreeMap::from([("boot".into(), 8192)]),
-                types: BTreeMap::from([("fixture::Large<u32>".into(), 256)]),
-                frames: BTreeMap::from([("fixture::poll<u32>".into(), vec![256])]),
-                bounds: BTreeMap::from([(
-                    "boot".into(),
-                    StackBound {
-                        root: "main".into(),
-                        bytes: 2048,
-                        complete: false,
-                        holes: BTreeSet::from([hole("old")]),
-                        assumptions: BTreeSet::new(),
-                        maximum_frame: 256,
-                    },
-                )]),
-                ..Measurements::default()
-            },
-        )]),
+                    )]),
+                    ..Measurements::default()
+                },
+            )]),
+        },
     }
 }
 fn ram(bytes: u64) -> Section {
@@ -89,8 +95,8 @@ fn hole(name: &str) -> Hole {
         reason: "register call".into(),
     }
 }
-fn runtime(summary: &mut Summary) -> &mut Measurements {
-    summary.elfs.get_mut("runtime").unwrap()
+fn runtime(summary: &mut Report) -> &mut Measurements {
+    summary.memory.elfs.get_mut("runtime").unwrap()
 }
 
 #[test]
@@ -229,11 +235,13 @@ fn new_and_removed_functions_and_types_are_named_even_at_zero_size() {
 fn code_growth_is_accumulated_across_elfs_and_sections() {
     let a = summary();
     let mut b = a.clone();
-    let mut second = a.elfs["runtime"].clone();
+    let mut second = a.memory.elfs["runtime"].clone();
     second.sections.get_mut(".text").unwrap().bytes += 600;
     let mut a = a;
-    a.elfs.insert("bootstrap".into(), a.elfs["runtime"].clone());
-    b.elfs.insert("bootstrap".into(), second);
+    a.memory
+        .elfs
+        .insert("bootstrap".into(), a.memory.elfs["runtime"].clone());
+    b.memory.elfs.insert("bootstrap".into(), second);
     runtime(&mut b).sections.get_mut(".text").unwrap().bytes += 600;
     assert_eq!(compare(&a, &b).unwrap().0, Verdict::Report);
 }
@@ -250,9 +258,9 @@ fn directory_comparison_is_read_only_and_reports_every_image() {
             oer_tools_os_durable::jsonl::Durability::Cached,
         )
         .unwrap();
-        summary().publish(&fs, &image).unwrap();
+        super::super::publish(&summary(), &fs, &image).unwrap();
         // A hidden directory is not searched.
-        fs.put(&root.join(".hidden/sizes.json"), b"not read")
+        fs.put(&root.join(".hidden/report.json"), b"not read")
             .unwrap();
     }
     let before = fs.names(Path::new("/sizes/head/nested/image")).unwrap();
@@ -273,7 +281,7 @@ fn directory_comparison_is_read_only_and_reports_every_image() {
     let error = compare_directories(&fs, base, head)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("missing sizes.json"), "{error}");
+    assert!(error.contains("missing report.json"), "{error}");
 }
 
 #[test]
@@ -334,8 +342,8 @@ fn linker_padding_growth_cancels_no_code_or_ram_budget() {
         .get_mut("arbitrary-tail")
         .unwrap()
         .bytes += 688;
-    a.image_files.insert("runtime.bin".into(), 65536);
-    b.image_files.insert("runtime.bin".into(), 65536);
+    a.memory.image_files.insert("runtime.bin".into(), 65536);
+    b.memory.image_files.insert("runtime.bin".into(), 65536);
     let (verdict, code, shown) = compare(&a, &b).unwrap();
     assert_eq!(verdict, Verdict::Report);
     assert_eq!(code, -466);
@@ -441,7 +449,7 @@ fn source_hole_identity_ignores_offsets_but_retains_chain_and_multiplicity() {
 #[test]
 fn embedded_runtime_is_counted_once_and_own_bootstrap_code_is_counted() {
     let mut a = summary();
-    a.elfs.insert(
+    a.memory.elfs.insert(
         "bootstrap".into(),
         Measurements {
             sections: BTreeMap::from([
@@ -451,7 +459,7 @@ fn embedded_runtime_is_counted_once_and_own_bootstrap_code_is_counted() {
             ..Measurements::default()
         },
     );
-    a.embedded_payloads.push(super::super::EmbeddedPayload {
+    a.memory.embedded_payloads.push(EmbeddedPayload {
         source_file: "runtime.bin".into(),
         elf: "bootstrap".into(),
         section: ".rodata".into(),
@@ -461,20 +469,22 @@ fn embedded_runtime_is_counted_once_and_own_bootstrap_code_is_counted() {
     });
     let mut b = a.clone();
     runtime(&mut b).sections.get_mut(".text").unwrap().bytes += 700;
-    b.elfs
+    b.memory
+        .elfs
         .get_mut("bootstrap")
         .unwrap()
         .sections
         .get_mut(".rodata")
         .unwrap()
         .bytes += 700;
-    b.embedded_payloads[0].bytes += 700;
+    b.memory.embedded_payloads[0].bytes += 700;
     assert_eq!(
         (compare(&a, &b).unwrap().0, compare(&a, &b).unwrap().1),
         (Verdict::Report, 700)
     );
     let mut b = a.clone();
-    b.elfs
+    b.memory
+        .elfs
         .get_mut("bootstrap")
         .unwrap()
         .sections
@@ -491,17 +501,17 @@ fn embedded_runtime_is_counted_once_and_own_bootstrap_code_is_counted() {
 fn old_or_mixed_schemas_are_errors() {
     let a = summary();
     let mut b = a.clone();
-    b.schema = 1;
+    b.schema = oer_tools_image_report::SCHEMA + 1;
     assert!(compare(&a, &b).is_err());
     let fs = Memory::new();
     let directory = Path::new("/image");
-    fs.put(&directory.join(super::super::FILE), br#"{"schema":1}"#)
+    fs.put(&directory.join(super::super::FILE), br#"{"schema":0}"#)
         .unwrap();
     assert!(
-        Summary::read(&fs, directory)
+        Report::read(&fs, directory)
             .unwrap_err()
             .to_string()
-            .contains("incompatible sizes schema")
+            .contains("format is not")
     );
 }
 
@@ -519,7 +529,7 @@ fn a_current_summary_without_its_instrumentation_is_refused() {
         &serde_json::to_vec(&value).unwrap(),
     )
     .unwrap();
-    let error = Summary::read(&fs, directory).unwrap_err().to_string();
+    let error = Report::read(&fs, directory).unwrap_err().to_string();
     assert!(error.contains("missing field `instrumentation`"), "{error}");
 }
 
@@ -545,20 +555,20 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
     bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
     fs.put(&directory.join("bootstrap.elf"), &bytes).unwrap();
     let mut s = summary();
-    s.contents(&fs, directory).unwrap();
-    assert_eq!(s.embedded_payloads.len(), 1);
-    let embedded = &s.embedded_payloads[0];
+    super::super::contents(&mut s.memory, &fs, directory).unwrap();
+    assert_eq!(s.memory.embedded_payloads.len(), 1);
+    let embedded = &s.memory.embedded_payloads[0];
     assert_eq!(embedded.section, ".arbitrary.placement");
     assert_eq!(
         (embedded.address, embedded.bytes),
         (17, payload.len() as u64)
     );
     assert_eq!(embedded.sha256, oer_tools_os_durable::sha256_bytes(payload));
-    assert_eq!(s.image_files["application.bin"], 11);
+    assert_eq!(s.memory.image_files["application.bin"], 11);
     fs.put(&directory.join("runtime.bin"), b"not the embedded runtime")
         .unwrap();
     assert!(
-        s.contents(&fs, directory)
+        super::super::contents(&mut s.memory, &fs, directory)
             .unwrap_err()
             .to_string()
             .contains("no byte-identical copy")
@@ -588,19 +598,19 @@ fn refresh_cannot_write_inside_its_input_tree() {
 fn embedded_runtime_alignment_is_not_own_bootstrap_code() {
     let mut a = summary();
     let mut rodata = psram_contents(4096, false);
-    rodata.filler.push(oer_tools_image_checks::sizes::Filler {
+    rodata.filler.push(oer_tools_image_report::memory::Filler {
         address: rodata.address + 2048,
         bytes: 2048,
         contract: "payload alignment".into(),
     });
-    a.elfs.insert(
+    a.memory.elfs.insert(
         "bootstrap".into(),
         Measurements {
             sections: BTreeMap::from([(".rodata".into(), rodata)]),
             ..Measurements::default()
         },
     );
-    a.embedded_payloads.push(super::super::EmbeddedPayload {
+    a.memory.embedded_payloads.push(EmbeddedPayload {
         source_file: "runtime.bin".into(),
         elf: "bootstrap".into(),
         section: ".rodata".into(),
@@ -610,8 +620,9 @@ fn embedded_runtime_alignment_is_not_own_bootstrap_code() {
     });
     let mut b = a.clone();
     runtime(&mut b).sections.get_mut(".text").unwrap().bytes += 700;
-    b.embedded_payloads[0].bytes += 700;
+    b.memory.embedded_payloads[0].bytes += 700;
     let filler = &mut b
+        .memory
         .elfs
         .get_mut("bootstrap")
         .unwrap()
@@ -780,7 +791,7 @@ fn an_entry_removed_during_the_walk_is_absent_and_any_other_failure_is_kept() {
         oer_tools_os_durable::jsonl::Durability::Cached,
     )
     .unwrap();
-    summary().publish(&fs, &image).unwrap();
+    super::super::publish(&summary(), &fs, &image).unwrap();
     // Listed after `nested`: an image directory another job removes.
     oer_tools_os_durable::create_directories(
         &fs,

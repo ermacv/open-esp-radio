@@ -121,6 +121,45 @@ fn empty_bundle() -> oer_tools_image_bundle::ImageBundle {
     oer_tools_image_bundle::ImageBundle::new(Path::new("/bundle"), &profile, flash, package_build())
 }
 
+/// A test build's record: no memory, an analysis without a gate yet.
+fn empty_record() -> oer_tools_image_report::Report {
+    let mut record = crate::sizes::record_of(oer_tools_image_report::Provenance {
+        commit: "commit".into(),
+        dirty: false,
+        rustc: "rustc".into(),
+        chip: "esp32s31".into(),
+        package: "image".into(),
+        binary: "image".into(),
+        target: "rv32".into(),
+        profile: "firmware".into(),
+        profile_settings: String::new(),
+        features: Vec::new(),
+        default_features: true,
+        instrumentation: Vec::new(),
+        purpose: oer_tools_image_bundle::Purpose::Analysis,
+        layout_seed: None,
+        configuration_sha256: Default::default(),
+        stack_policy: "stack.toml".into(),
+        stack_policy_sources: Default::default(),
+        flags: Default::default(),
+    });
+    record
+        .memory
+        .elfs
+        .insert("runtime".into(), Default::default());
+    record
+}
+
+/// The gates `record` holds.
+fn gates(record: &oer_tools_image_report::Report) -> &[oer_tools_image_report::Gate] {
+    match &record.analysis {
+        oer_tools_image_report::Analysis::Analyzed { gates, .. } => gates,
+        oer_tools_image_report::Analysis::NotAnalyzed { reason } => {
+            panic!("the record was not analysed: {reason}")
+        }
+    }
+}
+
 /// The build of a test's bundle: a package with its defaults.
 pub(crate) fn package_build() -> oer_tools_image_bundle::Build {
     oer_tools_image_bundle::Build::Package(oer_tools_image_bundle::BuildChoice {
@@ -144,6 +183,7 @@ fn outcome(results: &[(&str, CheckResult)]) -> CheckOutcome {
 fn passed_and_not_applicable_checks_are_recorded_and_pass() {
     let fs = bundle_fs();
     let mut bundle = empty_bundle();
+    let mut record = empty_record();
     let checks = requested(false);
     let results = [
         ("stack", CheckResult::Passed),
@@ -158,24 +198,24 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
+        &mut record,
     )
     .unwrap();
-    assert_eq!(bundle.checks.len(), 2);
-    assert_eq!(bundle.checks[1].check, "interrupts");
+    assert_eq!(gates(&record).len(), 2);
+    assert_eq!(gates(&record)[1].check, "interrupts");
     // The reason a property does not apply is kept, in the record and as
     // a warning.
-    assert_eq!(bundle.checks[1].result, results[1].1);
+    assert_eq!(gates(&record)[1].verdict.result(), results[1].1);
     assert!(
-        bundle
-            .warnings
+        record
+            .warnings()
             .iter()
             .any(|warning| warning.contains("no static interrupt table")),
         "{:?}",
-        bundle.warnings
+        record.warnings()
     );
     assert_eq!(
-        fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
-            .unwrap(),
+        fs.kind(&bundle.path(oer_tools_image_report::FILE)).unwrap(),
         None
     );
 }
@@ -184,6 +224,7 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
 fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
     let fs = bundle_fs();
     let mut bundle = empty_bundle();
+    let mut record = empty_record();
     let checks = requested(true);
     let results = [
         ("stack", CheckResult::Passed),
@@ -198,6 +239,7 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
+        &mut record,
     )
     .unwrap_err()
     .to_string();
@@ -212,16 +254,16 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
     assert!(!error.contains("stack"), "{error}");
     // Every requested result is recorded, machine-readable, beside the
     // failed build.
-    let written: Vec<CheckRecord> = serde_json::from_slice(
-        &fs.read(&bundle.path(oer_tools_image_bundle::files::CHECKS))
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(written, bundle.checks);
-    assert_eq!(written.len(), 3);
-    let interrupts = written.iter().find(|record| record.check == "interrupts");
+    let written: oer_tools_image_report::Report =
+        serde_json::from_slice(&fs.read(&bundle.path(oer_tools_image_report::FILE)).unwrap())
+            .unwrap();
+    assert_eq!(gates(&written), gates(&record));
+    assert_eq!(gates(&written).len(), 3);
+    let interrupts = gates(&written)
+        .iter()
+        .find(|gate| gate.check == "interrupts");
     assert!(matches!(
-        interrupts.map(|record| &record.result),
+        interrupts.map(|gate| gate.verdict.result()),
         Some(CheckResult::Failed(_))
     ));
 }
@@ -230,6 +272,7 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
 fn a_reported_check_that_does_not_pass_is_a_warning() {
     let fs = bundle_fs();
     let mut bundle = empty_bundle();
+    let mut record = empty_record();
     let checks = Gates {
         enforced: Enforced::Reported,
         ..requested(false)
@@ -241,28 +284,28 @@ fn a_reported_check_that_does_not_pass_is_a_warning() {
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
+        &mut record,
     )
     .unwrap();
-    assert_eq!(bundle.checks.len(), 2);
+    assert_eq!(gates(&record).len(), 2);
     assert!(
-        bundle
-            .warnings
+        record
+            .warnings()
             .iter()
             .any(|warning| warning.contains("stack") && warning.contains("no bound")),
         "{:?}",
-        bundle.warnings
+        record.warnings()
     );
     assert!(
-        bundle
-            .warnings
+        record
+            .warnings()
             .iter()
             .any(|warning| warning.contains("interrupts") && warning.contains("no result")),
         "{:?}",
-        bundle.warnings
+        record.warnings()
     );
     assert_eq!(
-        fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
-            .unwrap(),
+        fs.kind(&bundle.path(oer_tools_image_report::FILE)).unwrap(),
         None
     );
 }
@@ -430,6 +473,7 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
     ] {
         let fs = bundle_fs();
         let mut bundle = empty_bundle();
+        let mut record = empty_record();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
             ..requested(false)
@@ -444,6 +488,7 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
             CheckedElf::Runtime,
             outcome(&results),
             &mut bundle,
+            &mut record,
         )
         .unwrap_err()
         .to_string();
@@ -453,20 +498,18 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
         );
         assert!(!error.contains("task has no bound"), "{error}");
         assert!(
-            bundle
-                .warnings
+            record
+                .warnings()
                 .iter()
                 .any(|warning| warning.contains("stack")
                     && warning.contains("reported only")
                     && warning.contains("task has no bound"))
         );
-        let written: Vec<CheckRecord> = serde_json::from_slice(
-            &fs.read(&bundle.path(oer_tools_image_bundle::files::CHECKS))
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(written, bundle.checks);
-        assert_eq!(written.len(), 2);
+        let written: oer_tools_image_report::Report =
+            serde_json::from_slice(&fs.read(&bundle.path(oer_tools_image_report::FILE)).unwrap())
+                .unwrap();
+        assert_eq!(gates(&written), gates(&record));
+        assert_eq!(gates(&written).len(), 2);
     }
 }
 
@@ -479,6 +522,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
         ] {
             let fs = bundle_fs();
             let mut bundle = empty_bundle();
+            let mut record = empty_record();
             let checks = Gates {
                 enforced: Enforced::Only([Check::Frames, Check::Interrupts].into()),
                 ..Gates::all(oer_tools_image_checks::interrupts::Required::Product)
@@ -491,13 +535,19 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
             if let Some(result) = frame_result {
                 results.push(("frames", result));
             }
-            let error = apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle)
-                .unwrap_err()
-                .to_string();
+            let error = apply_outcome(
+                &fs,
+                &checks,
+                elf,
+                outcome(&results),
+                &mut bundle,
+                &mut record,
+            )
+            .unwrap_err()
+            .to_string();
             assert!(error.contains(&format!("frames ({elf:?})")), "{error}");
             assert_eq!(
-                fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
-                    .unwrap(),
+                fs.kind(&bundle.path(oer_tools_image_report::FILE)).unwrap(),
                 Some(Kind::File)
             );
         }
@@ -527,9 +577,14 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
             let mut reported = outcome(&results);
             reported.warnings = warnings.map(str::to_owned).into();
             let mut bundle = empty_bundle();
-            apply_outcome(&fs, &checks, elf, reported, &mut bundle).unwrap();
-            assert_eq!(bundle.warnings, warnings);
-            assert!(bundle.checks.iter().all(|record| record.result.passes()));
+            let mut record = empty_record();
+            apply_outcome(&fs, &checks, elf, reported, &mut bundle, &mut record).unwrap();
+            assert_eq!(record.warnings(), warnings);
+            assert!(
+                gates(&record)
+                    .iter()
+                    .all(|gate| gate.verdict.result().passes())
+            );
 
             let mut rejected = outcome(&results);
             rejected
@@ -541,7 +596,7 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
             // A failed stack check fails where the gates enforce it, and is
             // reported otherwise: the link refuses a task stack neither
             // proven nor declared.
-            let result = apply_outcome(&fs, &checks, elf, rejected, &mut bundle);
+            let result = apply_outcome(&fs, &checks, elf, rejected, &mut bundle, &mut record);
             if checks.enforced.requires(oer_tools_image_checks::STACK) {
                 let error = result.unwrap_err().to_string();
                 assert!(
@@ -551,12 +606,12 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
             } else {
                 result.unwrap();
                 assert!(
-                    bundle
-                        .warnings
+                    record
+                        .warnings()
                         .iter()
                         .any(|warning| warning.contains("proven stack exceeds its allocation")),
                     "{:?}",
-                    bundle.warnings
+                    record.warnings()
                 );
             }
         }
@@ -568,6 +623,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         let fs = bundle_fs();
         let mut bundle = empty_bundle();
+        let mut record = empty_record();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
             ..requested(true)
@@ -577,10 +633,18 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
             ("interrupts", CheckResult::Passed),
             ("placement", CheckResult::Failed("outside SRAM".into())),
         ];
-        apply_outcome(&fs, &checks, elf, outcome(&results), &mut bundle).unwrap();
+        apply_outcome(
+            &fs,
+            &checks,
+            elf,
+            outcome(&results),
+            &mut bundle,
+            &mut record,
+        )
+        .unwrap();
         assert!(
-            bundle
-                .warnings
+            record
+                .warnings()
                 .iter()
                 .any(|warning| warning.contains("stack")
                     && warning.contains("reported only")
@@ -588,8 +652,8 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
         );
         if elf == CheckedElf::Runtime {
             assert!(
-                bundle
-                    .warnings
+                record
+                    .warnings()
                     .iter()
                     .any(|warning| warning.contains("placement")
                         && warning.contains("reported only")
@@ -597,8 +661,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
             );
         }
         assert_eq!(
-            fs.kind(&bundle.path(oer_tools_image_bundle::files::CHECKS))
-                .unwrap(),
+            fs.kind(&bundle.path(oer_tools_image_report::FILE)).unwrap(),
             None
         );
     }
@@ -608,6 +671,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
 fn only_interrupts_passes_with_the_executor_invariant_warning() {
     let fs = bundle_fs();
     let mut bundle = empty_bundle();
+    let mut record = empty_record();
     let checks = Gates {
         enforced: Enforced::Only([Check::Interrupts].into()),
         ..Gates::of(&[Check::Interrupts])
@@ -615,9 +679,17 @@ fn only_interrupts_passes_with_the_executor_invariant_warning() {
     let warning = "hart 0's interrupt stack is conditional on the executor invariant";
     let mut result = outcome(&[("interrupts", CheckResult::Passed)]);
     result.warnings.push(warning.into());
-    apply_outcome(&fs, &checks, CheckedElf::Runtime, result, &mut bundle).unwrap();
-    assert_eq!(bundle.warnings, [warning]);
-    assert_eq!(bundle.checks[0].result, CheckResult::Passed);
+    apply_outcome(
+        &fs,
+        &checks,
+        CheckedElf::Runtime,
+        result,
+        &mut bundle,
+        &mut record,
+    )
+    .unwrap();
+    assert_eq!(record.warnings(), [warning]);
+    assert_eq!(gates(&record)[0].verdict.result(), CheckResult::Passed);
 }
 
 #[test]
@@ -629,6 +701,7 @@ fn only_all_enforces_the_callers_audit() {
     ] {
         let fs = bundle_fs();
         let mut bundle = empty_bundle();
+        let mut record = empty_record();
         let all = enforced == Enforced::All;
         let checks = Gates {
             enforced,
@@ -642,10 +715,11 @@ fn only_all_enforces_the_callers_audit() {
             CheckedElf::Runtime,
             outcome(&results),
             &mut bundle,
+            &mut record,
         );
         assert_eq!(result.is_err(), all);
-        assert_eq!(bundle.warnings.is_empty(), all);
-        assert_eq!(bundle.checks[0].result, results[0].1);
+        assert_eq!(record.warnings().is_empty(), all);
+        assert_eq!(gates(&record)[0].verdict.result(), results[0].1);
     }
 }
 
@@ -658,20 +732,22 @@ fn a_failed_stack_check_is_reported_unless_the_gates_enforce_it() {
         ..requested(false)
     };
     let mut bundle = empty_bundle();
+    let mut record = empty_record();
     apply_outcome(
         &fs,
         &checks,
         CheckedElf::Runtime,
         outcome(&results),
         &mut bundle,
+        &mut record,
     )
     .unwrap();
     assert!(
-        bundle
-            .warnings
+        record
+            .warnings()
             .iter()
             .any(|warning| warning.contains("unresolved sites")),
         "{:?}",
-        bundle.warnings
+        record.warnings()
     );
 }

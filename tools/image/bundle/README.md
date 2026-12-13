@@ -24,11 +24,11 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `image-linker.toml`, `strict-text.x`, `strict-rodata.x`, `strict-data.x`, `strict-bss.x`, `strict-placement.toml` | Runtime linker analysis inputs, the generated fragments of strict code and of the data it reaches, and the functions and data moved with their input sections |
 | `large-values.json`, `large-values.txt` | Compiler values above the move limit and workspace coverage |
 | `taken.json` | The image's taken-address fact: every unit's coverage, the bodies read and their direct calls, the callees without a body, targets, indirect calls, retypings and refusals, and the bodiless functions read in the toolchain's archives |
+| `report.json` | The image's record: provenance, each ELF's memory, each requested check's verdict (a check's result is `CheckResult`, of an ELF `CheckedElf`) and the warnings ([image record](../report/README.md)) |
 | `build.log` | Every step's standard error |
 
-The manifest uses schema 9 and records `purpose: Flash` or `Analysis`, the
-chip, the boot kind, the flash map, every requested check of every ELF with its
-result (`CheckRecord`, `CheckResult`, `CheckedElf`), the gate warnings and what
+The manifest uses schema 10 and records `purpose: Flash` or `Analysis`, the
+chip, the boot kind, the flash map, the reports by file name and what
 the application was built from (`build`): a package of the workspace with its
 choice (`Build::Package(BuildChoice)`: the features asked for, whether the
 defaults were on, the instrumentation classes they compiled), or an ESP-IDF

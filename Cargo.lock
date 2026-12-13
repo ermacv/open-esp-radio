@@ -2737,6 +2737,7 @@ dependencies = [
  "oer-tools-image-build",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
+ "oer-tools-image-report",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
@@ -2787,6 +2788,7 @@ dependencies = [
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
+ "oer-tools-image-report",
  "oer-tools-image-stack",
  "oer-tools-image-taken",
  "oer-tools-os-durable",
@@ -2829,6 +2831,7 @@ dependencies = [
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
+ "oer-tools-image-report",
  "oer-tools-image-stack",
  "oer-tools-os-durable",
  "oer-tools-os-process",
@@ -2855,6 +2858,7 @@ dependencies = [
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
+ "oer-tools-image-report",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
@@ -2898,6 +2902,16 @@ dependencies = [
  "oer-tools-image-checks",
  "oer-tools-os-durable",
  "oer-tools-os-process",
+]
+
+[[package]]
+name = "oer-tools-image-report"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-image-bundle",
+ "oer-tools-os-durable",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

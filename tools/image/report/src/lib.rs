@@ -1,0 +1,259 @@
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+//! An image's record: everything the image pipeline's checks and reports
+//! know about one image build, one typed value, written beside the image as
+//! [`FILE`]. What it holds:
+//!
+//! - the build's provenance;
+//! - the memory of each ELF, as the checks measure it ([`memory`]);
+//! - the analysis: each gate with its verdict and the warnings the checks
+//!   passed with, or why the image was not analysed.
+//!
+//! The image pipeline writes it. The size comparison (`cargo fw sizes`)
+//! reads it.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+pub mod memory;
+
+pub use oer_tools_image_bundle::{CheckResult, CheckedElf, Purpose};
+
+/// The record's file name, beside the image's bundle.
+pub const FILE: &str = "report.json";
+/// The record's format; a reader refuses another.
+pub const SCHEMA: u32 = 1;
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// One image build's record.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub schema: u32,
+    pub provenance: Provenance,
+    pub memory: Sizes,
+    pub analysis: Analysis,
+}
+
+/// What the image was built from and with.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provenance {
+    pub commit: String,
+    pub dirty: bool,
+    pub rustc: String,
+    pub chip: String,
+    pub package: String,
+    pub binary: String,
+    pub target: String,
+    pub profile: String,
+    pub profile_settings: String,
+    pub features: Vec<String>,
+    pub default_features: bool,
+    /// The instrumentation classes the build compiled, by name, from the
+    /// package's declaration and the features it enabled.
+    pub instrumentation: Vec<String>,
+    pub purpose: Purpose,
+    pub layout_seed: Option<u32>,
+    /// Values may contain stand credentials: record digests, never plaintext.
+    pub configuration_sha256: BTreeMap<String, Option<String>>,
+    pub stack_policy: String,
+    pub stack_policy_sources: BTreeMap<String, String>,
+    /// Actual compiler flags set on each Cargo command, with the checkout
+    /// prefix normalized so two checkouts can be compared.
+    pub flags: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// The memory of the image's ELF files and the sizes of its files.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sizes {
+    /// The type inventory's threshold ([`memory::TYPE_MIN_BYTES`]) the
+    /// measurements were taken with.
+    pub type_min_bytes: u64,
+    pub elfs: BTreeMap<String, memory::Measurements>,
+    pub image_files: BTreeMap<String, u64>,
+    pub embedded_payloads: Vec<EmbeddedPayload>,
+}
+
+/// A byte-verified copy of a payload already measured through its own ELF.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbeddedPayload {
+    pub source_file: String,
+    pub elf: String,
+    pub section: String,
+    pub address: u64,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// The analysis of the image: each gate's verdict and the warnings the
+/// checks passed with; or none, and why (a record a size refresh rewrites
+/// from an old build has its memory alone).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case", tag = "state")]
+pub enum Analysis {
+    Analyzed {
+        /// Every requested check of every ELF, in the order they ran.
+        gates: Vec<Gate>,
+        /// What the checks passed with: partial or conditional bounds,
+        /// frames above their limit, budgets to lower.
+        warnings: Vec<String>,
+    },
+    NotAnalyzed {
+        reason: String,
+    },
+}
+
+/// One requested check of one ELF and its verdict.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gate {
+    pub elf: CheckedElf,
+    pub check: String,
+    pub verdict: Verdict,
+}
+
+/// Whether a check that does not pass stops the build.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Enforcement {
+    Enforced,
+    ReportedOnly,
+}
+
+/// A gate's verdict.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "verdict", content = "result")]
+pub enum Verdict {
+    /// The check passed.
+    Passed(Pass),
+    /// The check did not pass and is enforced: the build failed.
+    Refused(Finding),
+    /// The check did not pass and reports only.
+    ReportOnly(Finding),
+}
+
+/// How a check passed.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "result", content = "reason")]
+pub enum Pass {
+    /// The image holds the property.
+    Holds,
+    /// The property does not apply to this image, for the reason given.
+    NotApplicable(String),
+}
+
+/// Why a check did not pass.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "result", content = "reason")]
+pub enum Finding {
+    /// The check ran and the image does not hold the property.
+    Failed(String),
+    /// The chip data or policy the check needs is absent.
+    MissingContract(String),
+}
+
+impl Verdict {
+    /// The verdict of a check's `result` under `enforcement`.
+    pub fn of(result: CheckResult, enforcement: Enforcement) -> Self {
+        let finding = match result {
+            CheckResult::Passed => return Self::Passed(Pass::Holds),
+            CheckResult::NotApplicable(reason) => return Self::Passed(Pass::NotApplicable(reason)),
+            CheckResult::Failed(reason) => Finding::Failed(reason),
+            CheckResult::MissingContract(what) => Finding::MissingContract(what),
+        };
+        match enforcement {
+            Enforcement::Enforced => Self::Refused(finding),
+            Enforcement::ReportedOnly => Self::ReportOnly(finding),
+        }
+    }
+
+    /// What the check found.
+    pub fn result(&self) -> CheckResult {
+        match self {
+            Self::Passed(Pass::Holds) => CheckResult::Passed,
+            Self::Passed(Pass::NotApplicable(reason)) => CheckResult::NotApplicable(reason.clone()),
+            Self::Refused(finding) | Self::ReportOnly(finding) => match finding {
+                Finding::Failed(reason) => CheckResult::Failed(reason.clone()),
+                Finding::MissingContract(what) => CheckResult::MissingContract(what.clone()),
+            },
+        }
+    }
+}
+
+impl Report {
+    /// The record of `directory` in `fs`, refused where its format is not
+    /// this reader's.
+    pub fn read(fs: &dyn oer_tools_os_durable::FileSystem, directory: &Path) -> Result<Self> {
+        Self::from_bytes(&fs.read(&directory.join(FILE))?)
+    }
+
+    /// The record `bytes` hold, refused where its format is not this
+    /// reader's or it measures no ELF.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value: serde_json::Value = serde_json::from_slice(bytes)?;
+        if value["schema"].as_u64() != Some(u64::from(SCHEMA)) {
+            return Err(format!(
+                "the image record's format is not {SCHEMA}; rebuild the image or refresh its \
+                 record with cargo fw sizes-refresh"
+            )
+            .into());
+        }
+        let report: Self = serde_json::from_value(value)?;
+        if report.memory.type_min_bytes != memory::TYPE_MIN_BYTES {
+            return Err("the image record's type inventory threshold is not this reader's".into());
+        }
+        if report.memory.elfs.is_empty() {
+            return Err("the image record measures no ELF".into());
+        }
+        Ok(report)
+    }
+
+    /// What a build prints to warn its reader: each gate that does not
+    /// apply or that did not pass and reports only, then the warnings the
+    /// checks passed with.
+    pub fn warnings(&self) -> Vec<String> {
+        let Analysis::Analyzed { gates, warnings } = &self.analysis else {
+            return Vec::new();
+        };
+        gates
+            .iter()
+            .filter_map(|gate| match &gate.verdict {
+                Verdict::Passed(Pass::NotApplicable(reason)) => {
+                    Some(format!("check `{}` does not apply: {reason}", gate.check))
+                }
+                Verdict::ReportOnly(_) => Some(format!(
+                    "check `{}` ({:?}) did not pass (reported only): {}",
+                    gate.check,
+                    gate.elf,
+                    gate.verdict.result()
+                )),
+                Verdict::Passed(Pass::Holds) | Verdict::Refused(_) => None,
+            })
+            .chain(warnings.iter().cloned())
+            .collect()
+    }
+
+    /// The record's bytes as [`FILE`] holds them: pretty JSON and a line end.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        let mut bytes = serde_json::to_vec_pretty(self)?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests;

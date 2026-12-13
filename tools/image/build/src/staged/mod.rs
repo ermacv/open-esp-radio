@@ -54,7 +54,9 @@ pub(crate) struct Compiled {
     runtime_crc32: u32,
     bootstrap_elf: PathBuf,
     values: crate::large_values::Report,
-    sizes: crate::sizes::Summary,
+    /// The image's record, its provenance begun and the runtime's memory
+    /// and gates in it.
+    sizes: oer_tools_image_report::Report,
 }
 
 /// The staged images' MMU page: bootstrap flash sources and stage two
@@ -84,7 +86,7 @@ pub(crate) fn build<H: Hold>(
     profile: &oer_tools_chip_profile::Profile,
     declared: Declared<'_>,
     compile: impl FnOnce(&CompileInput<'_>, &mut ImageBundle) -> Result<Compiled>,
-) -> Result<ImageBundle> {
+) -> Result<crate::Built> {
     let Declared {
         instrumentation,
         critical_section_hart,
@@ -201,7 +203,10 @@ pub(crate) fn build<H: Hold>(
             )
             .map_err(|error| log.failed("bootstrap checks", error))?;
         if let Some(measured) = &outcome.sizes {
-            sizes.elfs.insert("bootstrap".into(), measured.clone());
+            sizes
+                .memory
+                .elfs
+                .insert("bootstrap".into(), measured.clone());
         }
         crate::apply_outcome(
             fs,
@@ -209,6 +214,7 @@ pub(crate) fn build<H: Hold>(
             crate::CheckedElf::Bootstrap,
             outcome,
             &mut bundle,
+            &mut sizes,
         )?;
     }
 
@@ -227,9 +233,12 @@ pub(crate) fn build<H: Hold>(
         runtime_crc32,
     });
 
-    sizes.publish(fs, &output)?;
+    let report = crate::sizes::publish(&sizes, fs, &output)?;
     bundle.reports.push(crate::sizes::FILE.into());
-    building.publish(fs, bundle)
+    Ok(crate::Built {
+        bundle: building.publish(fs, bundle)?,
+        report,
+    })
 }
 
 /// The QIO application image of the bootstrap ELF `elf` for the partition

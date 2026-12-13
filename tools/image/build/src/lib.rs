@@ -100,7 +100,7 @@ use oer_tools_chip_profile::policy::StackPolicy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-use oer_tools_image_bundle::{CheckRecord, CheckResult, CheckedElf};
+use oer_tools_image_bundle::{CheckResult, CheckedElf};
 pub use oer_tools_image_checks::{Check, CheckInput, CheckOutcome, Enforced, Gates};
 
 /// What an image's code is optimised for: the product's size, or speed
@@ -184,10 +184,7 @@ impl Application {
 
 /// Build `spec`: the staged pipeline of its chip, with the instrumentation
 /// classes and the stack choices its application makes.
-pub fn build(
-    parent: oer_tools_os_process::Parent,
-    spec: &ImageSpec,
-) -> Result<oer_tools_image_bundle::ImageBundle> {
+pub fn build(parent: oer_tools_os_process::Parent, spec: &ImageSpec) -> Result<Built> {
     let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
@@ -218,6 +215,13 @@ pub fn build(
         },
         |input, bundle| staged::cargo(parent, input, bundle),
     )
+}
+
+/// What one image build made: its bundle and its record.
+#[derive(Debug)]
+pub struct Built {
+    pub bundle: oer_tools_image_bundle::ImageBundle,
+    pub report: oer_tools_image_report::Report,
 }
 
 /// A runtime check that produces no image for the link-time gates.
@@ -534,21 +538,24 @@ fn snapshot(source: &Path, output: &Path, name: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests;
 
-/// Fold the outcome of the checks of `elf` into `bundle`: every requested
-/// check's result into its `checks` record, the reports, summaries and
-/// warnings beside it. A requested check without a result, or with one that
-/// does not pass, fails the build if it is enforced (a warning otherwise),
-/// after the results are written to
-/// [`files::CHECKS`](oer_tools_image_bundle::files::CHECKS) in its directory in `fs`. An image
-/// that declares its task stacks proven (`enforce_stack`) is also held to its
-/// stack check.
+/// Fold the outcome of the checks of `elf` into `bundle` and `record`:
+/// every requested check's verdict and the warnings into the record, the
+/// reports and reviews into the bundle. A requested check that does not
+/// pass fails the build if it is enforced, after the record is written into
+/// the bundle's directory in `fs`; one that reports only is the record's
+/// [`Verdict::ReportOnly`](oer_tools_image_report::Verdict::ReportOnly).
 pub(crate) fn apply_outcome(
     fs: &dyn oer_tools_os_durable::FileSystem,
     checks: &Gates,
     elf: CheckedElf,
     outcome: CheckOutcome,
     bundle: &mut oer_tools_image_bundle::ImageBundle,
+    record: &mut oer_tools_image_report::Report,
 ) -> Result<()> {
+    use oer_tools_image_report::{Analysis, Enforcement, Gate, Verdict};
+    let Analysis::Analyzed { gates, warnings } = &mut record.analysis else {
+        return Err("the build's record was begun without its analysis".into());
+    };
     let mut failed = Vec::new();
     for name in checks.requested(elf) {
         let result = outcome
@@ -557,39 +564,28 @@ pub(crate) fn apply_outcome(
             .find(|(check, _)| *check == name)
             .map(|(_, result)| result.clone())
             .unwrap_or_else(|| CheckResult::Failed("the check produced no result".to_owned()));
-        if let CheckResult::NotApplicable(reason) = &result {
-            bundle
-                .warnings
-                .push(format!("check `{name}` does not apply: {reason}"));
+        let enforcement = if checks.enforced.requires(&name) {
+            Enforcement::Enforced
+        } else {
+            Enforcement::ReportedOnly
+        };
+        let verdict = Verdict::of(result, enforcement);
+        if let Verdict::Refused(_) = verdict {
+            failed.push(format!("{name} ({elf:?}): {}", verdict.result()));
         }
-        if !result.passes() {
-            if checks.enforced.requires(&name) {
-                failed.push(format!("{name} ({elf:?}): {result}"));
-            } else {
-                bundle.warnings.push(format!(
-                    "check `{name}` ({elf:?}) did not pass (reported only): {result}"
-                ));
-            }
-        }
-        bundle.checks.push(CheckRecord {
+        gates.push(Gate {
             elf,
             check: name,
-            result,
+            verdict,
         });
     }
     bundle.reports.extend(outcome.reports);
     bundle.rom_summaries.extend(outcome.rom_summaries);
     bundle.coverage_reviews.extend(outcome.coverage_reviews);
-    bundle.warnings.extend(outcome.warnings);
+    warnings.extend(outcome.warnings);
     if failed.is_empty() {
         return Ok(());
     }
-    let mut checks = serde_json::to_vec_pretty(&bundle.checks)?;
-    checks.push(b'\n');
-    write_over(
-        fs,
-        &bundle.path(oer_tools_image_bundle::files::CHECKS),
-        &checks,
-    )?;
+    sizes::publish(record, fs, &bundle.directory)?;
     Err(format!("requested checks did not pass: {}", failed.join("; ")).into())
 }

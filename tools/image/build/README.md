@@ -190,7 +190,7 @@ An application package names the highest hot level it takes,
 takes; absent, none). A probe declares it the same way. The pipeline
 passes it to the image linker, which places those levels in SRAM
 ([code placement](../../../docs/memory.md#code-placement)); the image's
-`sizes.json` gives each level's bytes as the section `.hot.<N>.text`.
+record (`report.json`) gives each level's bytes as the section `.hot.<N>.text`.
 
 An application package may declare instrumentation classes in its manifest,
 `[package.metadata.open-radio] instrumentation = ["trace"]`: `trace` (what
@@ -264,7 +264,8 @@ kernel's lock keeps no holder, so the refusal names none), empties the output
 and writes the bundle there, its manifest last
 ([publication](../bundle/README.md#publication)). A build that fails or is cut
 short writes no manifest: the output keeps its `build.log` and, when a
-requested check failed, `checks.json`, and loads as no bundle (``image `<name>` is
+requested check failed, the image's record (`report.json`) with each gate's
+verdict, and loads as no bundle (``image `<name>` is
 not built``) until the next build of that output writes it again.
 A catalog ESP-IDF build's bundle is made around its application and the
 bootloader and partition table of its own build, so a foreign application is
@@ -580,18 +581,23 @@ Run host regressions with `cargo test -p oer-tools-image-build`.
 
 ## Size summaries and verdicts
 
-App builds (including `--analysis`) and HIL image builds publish `sizes.json`
-next to `runtime.elf` and `bootstrap.elf`, listed in `bundle.json`'s reports.
-It observes the checks' existing image analysis; it changes neither the
-compiler flags, the ELF nor the checks' verdicts. The versioned format is
-specified in [the checks README](../checks/README.md#size-summary-format).
+App builds (including `--analysis`) and HIL image builds publish the image's
+record, `report.json` ([image record](../report/README.md)), next to
+`runtime.elf` and `bootstrap.elf`, listed in `bundle.json`'s reports: the
+build's provenance, each ELF's memory, and each requested check's verdict
+(`passed`, `refused` or `report-only`) with the warnings the checks passed
+with. A check that does not pass and is enforced fails the build after the
+record is written. The memory observes the checks' existing image analysis;
+it changes neither the compiler flags, the ELF nor the checks' verdicts. The
+memory's format is specified in [the checks
+README](../checks/README.md#size-summary-format).
 
 ```console
 cargo fw sizes target/before target/after
 ```
 
-This command recursively finds summaries in two output directories and builds
-nothing. Image sets and provenance must match: chip, package and binary, target,
+This command recursively finds records in two output directories and builds
+nothing; it reads their provenance and memory. Image sets and provenance must match: chip, package and binary, target,
 compiler, profile settings, flags, features, purpose, configuration and layout
 seed. Commit and dirty status identify the inputs; they need not match. Stack
 policy source digests are retained so a policy edit remains reviewable.
@@ -677,13 +683,17 @@ cargo fw sizes target/refreshed-base target/refreshed-head
 ```
 
 The input can be one bundle or an output tree. It is read-only; refreshed output
-contains only new `sizes.json` files. The command reads the original ELF and
+contains only new records (`report.json`), each with the saved build's
+provenance and its memory measured again, and its analysis `not-analyzed` with
+the reason: the refresh runs no check. A saved build's `report.json` is read,
+or, from before the record, its `sizes.json`. The command reads the original ELF and
 binary files, preserves original build provenance, and uses the usual analysis
 and its unchanged budgets. `--source-root` defaults to the current checkout;
 it must supply the original chip configuration and stack policy (recorded
 policy hashes must match). A separate checkout or an exported source tree can
 supply historical configuration. Existing analysis reports are neither parsed
-nor changed. Schemas 1 to 4 can be refreshed; comparison accepts schema 4 only.
+nor changed. `sizes.json` schemas 1 to 5 and the record's format can be
+refreshed; comparison accepts the record's format only.
 Schema 4 records no time limit in `resources`. Schema 3 records the build's
 instrumentation classes; a refresh of a schema 1
 or 2 summary, which did not, takes them from the source root's manifest for

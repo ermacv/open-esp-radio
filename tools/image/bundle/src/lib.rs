@@ -52,7 +52,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// The bundle's description, beside its files.
 pub const MANIFEST: &str = "bundle.json";
 /// Format of [`MANIFEST`].
-pub const SCHEMA: u32 = 9;
+pub const SCHEMA: u32 = 10;
 
 /// Whether a bundle may be written to a board.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -72,9 +72,6 @@ pub mod files {
     pub const OTADATA: &str = "otadata.bin";
     pub const PLACEMENT_REPORT: &str = "placement.txt";
     pub const BUILD_LOG: &str = "build.log";
-    /// The results of a build's requested checks when one of them failed:
-    /// the build then leaves no bundle, but its checks stay machine-readable.
-    pub const CHECKS: &str = "checks.json";
 }
 
 /// Which ELF of an image a check examined.
@@ -121,15 +118,6 @@ impl std::fmt::Display for CheckResult {
     }
 }
 
-/// One requested check of one ELF and its result.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CheckRecord {
-    pub elf: CheckedElf,
-    pub check: String,
-    pub result: CheckResult,
-}
-
 /// One build's outputs.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -159,11 +147,6 @@ pub struct ImageBundle {
     pub rom_summaries: BTreeSet<String>,
     /// The frame coverage reviews the stack checks applied.
     pub coverage_reviews: BTreeSet<String>,
-    /// Every requested check of every ELF with its result; empty when the
-    /// build requested none.
-    pub checks: Vec<CheckRecord>,
-    /// What the gates passed with: partial or conditional bounds.
-    pub warnings: Vec<String>,
     /// Every flash file's digest, in [`ImageBundle::segments`] order, as
     /// [`ImageBundle::publish`] recorded them.
     pub flash_files: Vec<FlashFile>,
@@ -293,8 +276,6 @@ impl ImageBundle {
             layout_seed: None,
             rom_summaries: BTreeSet::new(),
             coverage_reviews: BTreeSet::new(),
-            checks: Vec::new(),
-            warnings: Vec::new(),
             flash_files: Vec::new(),
             build,
         }

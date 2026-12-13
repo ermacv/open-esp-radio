@@ -400,8 +400,9 @@ fn build(
     )?;
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = default_features;
-    let bundle = oer_tools_image_build::build(parent, &spec)?;
-    for warning in &bundle.warnings {
+    let oer_tools_image_build::Built { bundle, report } =
+        oer_tools_image_build::build(parent, &spec)?;
+    for warning in report.warnings() {
         eprintln!("warning: {warning}");
     }
     Ok(bundle)

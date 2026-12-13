@@ -14,6 +14,7 @@ oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-image-build = { path = "../../image/build" }
 oer-tools-image-bundle = { path = "../../image/bundle" }
+oer-tools-image-report = { path = "../../image/report" }
 oer-tools-image-checks = { path = "../../image/checks" }
 oer-tools-lab-model = { path = "../../lab/model" }
 oer-tools-lab-records = { path = "../../lab/records" }

@@ -1,13 +1,20 @@
-//! Reanalyse saved ELF bundles; input directories remain read-only.
-use super::{FILE, Provenance, SCHEMA, Summary};
+//! Remeasure saved ELF bundles; input directories remain read-only.
+use super::FILE;
 use crate::Result;
 use oer_tools_image_bundle::files;
-use oer_tools_image_checks::sizes::{Measurements, TYPE_MIN_BYTES};
+use oer_tools_image_report::memory::TYPE_MIN_BYTES;
+use oer_tools_image_report::{Analysis, Provenance, Report, Sizes};
 use oer_tools_os_durable::Kind;
 use std::{collections::BTreeMap, path::Path};
 
-/// Regenerate summaries in a separate output tree, retaining original build
-/// provenance. `root` supplies the original image configuration, not binaries.
+/// A saved build's size summary before the record ([`FILE`]) held it.
+const LEGACY: &str = "sizes.json";
+/// The last format of [`LEGACY`].
+const LEGACY_SCHEMA: u64 = 5;
+
+/// Write records of the memory of saved builds in a separate output tree,
+/// retaining their original provenance: a record whose analysis is not run
+/// again. `root` supplies the original image configuration, not binaries.
 /// Every tree is in `fs`.
 pub fn refresh(
     parent: oer_tools_os_process::Parent,
@@ -23,13 +30,13 @@ pub fn refresh(
     }
     let count = visit(parent, fs, &input, &output, root)?;
     if count == 0 {
-        return Err(format!("no sizes.json in {}", input.display()).into());
+        return Err(format!("no {FILE} or {LEGACY} in {}", input.display()).into());
     }
     Ok(count)
 }
 
-/// The provenance a refresh keeps of `old`, a summary of schema 1 to
-/// [`SCHEMA`] at today's type threshold, which any other is refused. Schemas
+/// The provenance a refresh keeps of `old`, a [`LEGACY`] summary of schema 1
+/// to [`LEGACY_SCHEMA`] at today's type threshold, which any other is refused. Schemas
 /// 1 and 2 did not record the build's instrumentation classes: they are
 /// what `metadata` (`cargo metadata` of `root`, the original configuration
 /// the refresh is given) declares for the recorded package and features.
@@ -39,7 +46,7 @@ fn source_provenance(
     metadata: impl FnOnce() -> Result<serde_json::Value>,
 ) -> Result<serde_json::Value> {
     let schema = old["schema"].as_u64();
-    if !schema.is_some_and(|schema| (1..=u64::from(SCHEMA)).contains(&schema))
+    if !schema.is_some_and(|schema| (1..=LEGACY_SCHEMA).contains(&schema))
         || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES)
     {
         return Err("sizes-refresh: unsupported source schema or type threshold".into());
@@ -59,6 +66,36 @@ fn source_provenance(
         provenance["instrumentation"] = classes.into();
     }
     Ok(provenance)
+}
+
+/// The provenance of the saved build in `input` in `fs` and the names of
+/// the ELF files it measured: from its record ([`FILE`]) of this format,
+/// else from its [`LEGACY`] summary ([`source_provenance`], `metadata`
+/// supplying what an old one did not record).
+fn source(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    input: &Path,
+    metadata: impl FnOnce() -> Result<serde_json::Value>,
+) -> Result<(Provenance, Vec<String>)> {
+    let (provenance, elfs) = if fs.kind(&input.join(FILE))? == Some(Kind::File) {
+        let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(FILE))?)?;
+        if old["schema"].as_u64() != Some(u64::from(oer_tools_image_report::SCHEMA))
+            || old["memory"]["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES)
+        {
+            return Err("sizes-refresh: unsupported source schema or type threshold".into());
+        }
+        (old["provenance"].clone(), old["memory"]["elfs"].clone())
+    } else {
+        let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(LEGACY))?)?;
+        (source_provenance(&old, metadata)?, old["elfs"].clone())
+    };
+    let names = elfs
+        .as_object()
+        .ok_or("sizes-refresh: missing ELF inventory")?
+        .keys()
+        .cloned()
+        .collect();
+    Ok((serde_json::from_value(provenance)?, names))
 }
 
 /// The application an older summary's `provenance` records: its package,
@@ -116,7 +153,7 @@ fn visit(
     root: &Path,
 ) -> Result<usize> {
     let is_file = |path: &Path| -> Result<bool> { Ok(fs.kind(path)? == Some(Kind::File)) };
-    if is_file(&input.join(FILE))? {
+    if is_file(&input.join(FILE))? || is_file(&input.join(LEGACY))? {
         one(parent, fs, input, output, root)?;
         return Ok(1);
     }
@@ -148,10 +185,9 @@ fn one(
     output: &Path,
     root: &Path,
 ) -> Result<()> {
-    let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(FILE))?)?;
-    let provenance: Provenance = serde_json::from_value(source_provenance(&old, || {
+    let (provenance, names) = source(fs, input, || {
         crate::manifest::workspace_metadata(parent, root)
-    })?)?;
+    })?;
     for (name, hash) in &provenance.stack_policy_sources {
         if oer_tools_os_durable::sha256_file(fs, &root.join(name))? != *hash {
             return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
@@ -173,11 +209,7 @@ fn one(
         &mut oer_tools_os_durable::inputs::Inputs::default(),
     )?;
     let mut elfs = BTreeMap::new();
-    for name in old["elfs"]
-        .as_object()
-        .ok_or("sizes-refresh: missing ELF inventory")?
-        .keys()
-    {
+    for name in &names {
         let (file, bootstrap) = match name.as_str() {
             "runtime" => (files::RUNTIME_ELF, false),
             "bootstrap" => (files::BOOTSTRAP_ELF, true),
@@ -189,7 +221,7 @@ fn one(
         let stage = if bootstrap { "bootstrap" } else { "runtime" };
         elfs.insert(
             name.clone(),
-            Measurements::remeasure(
+            oer_tools_image_checks::sizes::remeasure(
                 parent,
                 oer_tools_image_checks::stack::Environment { fs },
                 root,
@@ -215,30 +247,33 @@ fn one(
     if elfs.is_empty() {
         return Err("sizes-refresh: no ELF measurements".into());
     }
-    let mut summary = Summary {
-        schema: SCHEMA,
-        type_min_bytes: TYPE_MIN_BYTES,
+    let mut record = Report {
+        schema: oer_tools_image_report::SCHEMA,
         provenance,
-        elfs,
-        image_files: BTreeMap::new(),
-        embedded_payloads: Vec::new(),
+        memory: Sizes {
+            type_min_bytes: TYPE_MIN_BYTES,
+            elfs,
+            image_files: BTreeMap::new(),
+            embedded_payloads: Vec::new(),
+        },
+        analysis: Analysis::NotAnalyzed {
+            reason: "a size refresh measures a saved build's memory; it runs no check".into(),
+        },
     };
-    summary.contents(fs, input)?;
+    super::contents(&mut record.memory, fs, input)?;
     oer_tools_os_durable::create_directories(
         fs,
         output,
         oer_tools_os_durable::jsonl::Durability::Cached,
     )?;
-    let mut bytes = serde_json::to_vec_pretty(&summary)?;
-    bytes.push(b'\n');
-    crate::write_over(fs, &output.join(FILE), &bytes)?;
+    crate::write_over(fs, &output.join(FILE), &record.to_bytes()?)?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SCHEMA, TYPE_MIN_BYTES, recorded_application, source_provenance};
+    use super::{LEGACY_SCHEMA as SCHEMA, TYPE_MIN_BYTES, recorded_application, source_provenance};
 
     /// A summary of `schema` whose build recorded `recorded`, if anything.
     fn summary(schema: u64, recorded: Option<serde_json::Value>) -> serde_json::Value {
@@ -273,7 +308,7 @@ mod tests {
         }
         // From schema 3 the summary recorded its classes: the manifest of
         // today's configuration, which declares others, is not read.
-        for schema in 3..=u64::from(SCHEMA) {
+        for schema in 3..=SCHEMA {
             let recorded = serde_json::json!(["debug-control"]);
             let provenance = source_provenance(&summary(schema, Some(recorded.clone())), || {
                 panic!("schema {schema}: the manifest is read")
@@ -285,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_schema_outside_one_to_today_s_or_another_threshold_is_refused() {
-        for schema in [0, u64::from(SCHEMA) + 1] {
+        for schema in [0, SCHEMA + 1] {
             let error = source_provenance(&summary(schema, None), metadata)
                 .unwrap_err()
                 .to_string();
@@ -294,7 +329,7 @@ mod tests {
                 "{schema}: {error}"
             );
         }
-        let mut other = summary(u64::from(SCHEMA), Some(serde_json::json!([])));
+        let mut other = summary(SCHEMA, Some(serde_json::json!([])));
         other["type_min_bytes"] = serde_json::json!(TYPE_MIN_BYTES + 1);
         assert!(source_provenance(&other, metadata).is_err());
     }

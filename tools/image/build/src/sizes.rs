@@ -1,8 +1,8 @@
-//! Versioned image size summaries and comparisons under the owner's rule #375.
+//! The image's record ([`oer_tools_image_report::Report`]): its provenance
+//! and memory, which the build begins and measures, and the size
+//! comparisons under the owner's rule #375.
 use crate::{ImageSpec, Result};
-use oer_tools_image_checks::sizes::Measurements;
 use oer_tools_os_process::{Parent, Program};
-use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 pub mod compare;
@@ -10,311 +10,255 @@ mod refresh;
 pub use compare::{Comparison, Verdict, compare_composition, compare_directories};
 pub use refresh::refresh;
 
-pub const FILE: &str = "sizes.json";
-pub const SCHEMA: u32 = 5;
+pub use oer_tools_image_report::FILE;
+use oer_tools_image_report::{Analysis, EmbeddedPayload, Provenance, Report, Sizes};
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Summary {
-    pub schema: u32,
-    pub type_min_bytes: u64,
-    pub provenance: Provenance,
-    pub elfs: BTreeMap<String, Measurements>,
-    pub image_files: BTreeMap<String, u64>,
-    pub embedded_payloads: Vec<EmbeddedPayload>,
-}
-
-/// A byte-verified copy of a payload already measured through its own ELF.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct EmbeddedPayload {
-    pub source_file: String,
-    pub elf: String,
-    pub section: String,
-    pub address: u64,
-    pub bytes: u64,
-    pub sha256: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Provenance {
-    pub commit: String,
-    pub dirty: bool,
-    pub rustc: String,
-    pub chip: String,
-    pub package: String,
-    pub binary: String,
-    pub target: String,
-    pub profile: String,
-    pub profile_settings: String,
-    pub features: Vec<String>,
-    pub default_features: bool,
-    /// The instrumentation classes the build compiled, by name, from the
-    /// package's declaration and the features it enabled. Schema 3 has it;
-    /// a refresh of an older summary derives it from the source root.
-    pub instrumentation: Vec<String>,
-    pub purpose: oer_tools_image_bundle::Purpose,
-    pub layout_seed: Option<u32>,
-    /// Values may contain stand credentials: record digests, never plaintext.
-    pub configuration_sha256: BTreeMap<String, Option<String>>,
-    pub stack_policy: String,
-    pub stack_policy_sources: BTreeMap<String, String>,
-    /// Actual compiler flags set on each Cargo command, with the checkout
-    /// prefix normalized so two checkouts can be compared.
-    pub flags: BTreeMap<String, BTreeMap<String, String>>,
-}
-
-impl Summary {
-    pub(crate) fn new(
-        parent: Parent,
-        spec: &ImageSpec,
-        profile: &oer_tools_chip_profile::Profile,
-        instrumentation: &crate::instrumentation::Instrumentation,
-    ) -> Result<Self> {
-        let mut git = Program::new("git");
-        git.current_dir(&spec.root).args(["rev-parse", "HEAD"]);
-        let commit = capture(parent, &mut git)?;
-        let dirty = !capture(
+/// The record a build of `spec` begins: its provenance, no memory yet and
+/// no gate.
+pub(crate) fn record(
+    parent: Parent,
+    spec: &ImageSpec,
+    profile: &oer_tools_chip_profile::Profile,
+    instrumentation: &crate::instrumentation::Instrumentation,
+) -> Result<Report> {
+    let mut git = Program::new("git");
+    git.current_dir(&spec.root).args(["rev-parse", "HEAD"]);
+    let commit = capture(parent, &mut git)?;
+    let dirty = !capture(
+        parent,
+        Program::new("git").current_dir(&spec.root).args([
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+        ]),
+    )?
+    .is_empty();
+    let rustc = capture(
+        parent,
+        oer_tools_repository_toolchain::command(
             parent,
-            Program::new("git").current_dir(&spec.root).args([
-                "status",
-                "--porcelain",
-                "--untracked-files=normal",
-            ]),
+            oer_tools_repository_toolchain::Tool::Rustc,
         )?
-        .is_empty();
-        let rustc = capture(
-            parent,
-            oer_tools_repository_toolchain::command(
-                parent,
-                oer_tools_repository_toolchain::Tool::Rustc,
-            )?
-            .current_dir(&spec.root)
-            .arg("-vV"),
-        )?;
-        let mut configuration_sha256: BTreeMap<String, Option<String>> = spec
-            .runtime_environment
+        .current_dir(&spec.root)
+        .arg("-vV"),
+    )?;
+    let mut configuration_sha256: BTreeMap<String, Option<String>> = spec
+        .runtime_environment
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.clone(),
+                value
+                    .as_ref()
+                    .map(|v| oer_tools_os_durable::sha256_bytes(v.as_bytes())),
+            )
+        })
+        .collect();
+    // Cargo's [env] defaults and ambient compiler configuration are part
+    // of the image too. Keep values private, including those set by a
+    // caller instead of by the runtime recipe.
+    let config: toml::Table = toml::from_str(&std::fs::read_to_string(
+        spec.root.join(".cargo/config.toml"),
+    )?)?;
+    let mut forced = BTreeMap::new();
+    if let Some(defaults) = config.get("env").and_then(toml::Value::as_table) {
+        for (name, setting) in defaults
             .iter()
-            .map(|(name, value)| {
-                (
-                    name.clone(),
-                    value
-                        .as_ref()
-                        .map(|v| oer_tools_os_durable::sha256_bytes(v.as_bytes())),
-                )
-            })
-            .collect();
-        // Cargo's [env] defaults and ambient compiler configuration are part
-        // of the image too. Keep values private, including those set by a
-        // caller instead of by the runtime recipe.
-        let config: toml::Table = toml::from_str(&std::fs::read_to_string(
-            spec.root.join(".cargo/config.toml"),
-        )?)?;
-        let mut forced = BTreeMap::new();
-        if let Some(defaults) = config.get("env").and_then(toml::Value::as_table) {
-            for (name, setting) in defaults
-                .iter()
-                .filter(|(name, _)| image_configuration(name))
-            {
-                let value = setting
-                    .as_str()
-                    .or_else(|| setting.get("value").and_then(toml::Value::as_str))
-                    .ok_or("invalid image environment setting")?;
-                let digest = Some(oer_tools_os_durable::sha256_bytes(value.as_bytes()));
-                configuration_sha256.insert(name.clone(), digest.clone());
-                if setting.get("force").and_then(toml::Value::as_bool) == Some(true) {
-                    forced.insert(name.clone(), digest);
-                }
+            .filter(|(name, _)| image_configuration(name))
+        {
+            let value = setting
+                .as_str()
+                .or_else(|| setting.get("value").and_then(toml::Value::as_str))
+                .ok_or("invalid image environment setting")?;
+            let digest = Some(oer_tools_os_durable::sha256_bytes(value.as_bytes()));
+            configuration_sha256.insert(name.clone(), digest.clone());
+            if setting.get("force").and_then(toml::Value::as_bool) == Some(true) {
+                forced.insert(name.clone(), digest);
             }
         }
-        for (name, value) in std::env::vars_os() {
-            if let Some(name) = name.to_str().filter(|name| image_configuration(name)) {
-                configuration_sha256.insert(
-                    name.into(),
-                    Some(oer_tools_os_durable::sha256_bytes(value.as_encoded_bytes())),
-                );
-            }
-        }
-        configuration_sha256.extend(forced);
-        let policy_path = spec.root.join(&spec.stack_policy);
-        let source = std::fs::read_to_string(&policy_path)?;
-        let policy: toml::Table = toml::from_str(&source)?;
-        let mut stack_policy_sources = BTreeMap::from([(
-            spec.stack_policy.to_string_lossy().into_owned(),
-            oer_tools_os_durable::sha256_bytes(source.as_bytes()),
-        )]);
-        if let Some(base) = policy.get("extends").and_then(toml::Value::as_str) {
-            let path = policy_path
-                .parent()
-                .ok_or("policy has no parent")?
-                .join(base);
-            let relative = path.strip_prefix(&spec.root)?;
-            stack_policy_sources.insert(
-                relative.to_string_lossy().into_owned(),
-                oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?,
+    }
+    for (name, value) in std::env::vars_os() {
+        if let Some(name) = name.to_str().filter(|name| image_configuration(name)) {
+            configuration_sha256.insert(
+                name.into(),
+                Some(oer_tools_os_durable::sha256_bytes(value.as_encoded_bytes())),
             );
         }
-        let manifest: toml::Table =
-            toml::from_str(&std::fs::read_to_string(spec.root.join("Cargo.toml"))?)?;
-        let profiles = manifest.get("profile").ok_or("missing Cargo profiles")?;
-        let level = spec.level.profile();
-        let profile_settings = profile_settings(profiles, level)?;
-        let mut features = spec.application.features.clone();
-        features.sort();
-        features.dedup();
-        Ok(Self {
-            schema: SCHEMA,
-            type_min_bytes: oer_tools_image_checks::sizes::TYPE_MIN_BYTES,
-            provenance: Provenance {
-                commit,
-                dirty,
-                rustc,
-                chip: spec.chip.clone(),
-                package: spec.application.package.clone(),
-                binary: spec.application.binary.clone(),
-                target: profile.facts.rust_target.clone(),
-                profile: level.into(),
-                profile_settings,
-                features,
-                default_features: spec.application.default_features,
-                instrumentation: instrumentation
-                    .classes()
-                    .map(|class| class.name().to_owned())
-                    .collect(),
-                purpose: spec.purpose,
-                layout_seed: spec.layout_seed.map(u32::from),
-                configuration_sha256,
-                stack_policy: spec.stack_policy.to_string_lossy().into_owned(),
-                stack_policy_sources,
-                flags: BTreeMap::new(),
-            },
+    }
+    configuration_sha256.extend(forced);
+    let policy_path = spec.root.join(&spec.stack_policy);
+    let source = std::fs::read_to_string(&policy_path)?;
+    let policy: toml::Table = toml::from_str(&source)?;
+    let mut stack_policy_sources = BTreeMap::from([(
+        spec.stack_policy.to_string_lossy().into_owned(),
+        oer_tools_os_durable::sha256_bytes(source.as_bytes()),
+    )]);
+    if let Some(base) = policy.get("extends").and_then(toml::Value::as_str) {
+        let path = policy_path
+            .parent()
+            .ok_or("policy has no parent")?
+            .join(base);
+        let relative = path.strip_prefix(&spec.root)?;
+        stack_policy_sources.insert(
+            relative.to_string_lossy().into_owned(),
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?,
+        );
+    }
+    let manifest: toml::Table =
+        toml::from_str(&std::fs::read_to_string(spec.root.join("Cargo.toml"))?)?;
+    let profiles = manifest.get("profile").ok_or("missing Cargo profiles")?;
+    let level = spec.level.profile();
+    let profile_settings = profile_settings(profiles, level)?;
+    let mut features = spec.application.features.clone();
+    features.sort();
+    features.dedup();
+    Ok(record_of(Provenance {
+        commit,
+        dirty,
+        rustc,
+        chip: spec.chip.clone(),
+        package: spec.application.package.clone(),
+        binary: spec.application.binary.clone(),
+        target: profile.facts.rust_target.clone(),
+        profile: level.into(),
+        profile_settings,
+        features,
+        default_features: spec.application.default_features,
+        instrumentation: instrumentation
+            .classes()
+            .map(|class| class.name().to_owned())
+            .collect(),
+        purpose: spec.purpose,
+        layout_seed: spec.layout_seed.map(u32::from),
+        configuration_sha256,
+        stack_policy: spec.stack_policy.to_string_lossy().into_owned(),
+        stack_policy_sources,
+        flags: BTreeMap::new(),
+    }))
+}
+
+/// The record a build with `provenance` begins: no memory yet and no gate.
+pub(crate) fn record_of(provenance: Provenance) -> Report {
+    Report {
+        schema: oer_tools_image_report::SCHEMA,
+        provenance,
+        memory: Sizes {
+            type_min_bytes: oer_tools_image_report::memory::TYPE_MIN_BYTES,
             elfs: BTreeMap::new(),
             image_files: BTreeMap::new(),
             embedded_payloads: Vec::new(),
-        })
+        },
+        analysis: Analysis::Analyzed {
+            gates: Vec::new(),
+            warnings: Vec::new(),
+        },
     }
+}
 
-    pub(crate) fn flags(&mut self, elf: &str, command: &Program, root: &Path) -> Result<()> {
-        let mut flags = BTreeMap::new();
-        for name in ["CARGO_ENCODED_RUSTFLAGS", "CFLAGS", "CXXFLAGS", "CC", "CXX"] {
-            if let Some(value) = std::env::var_os(name) {
-                flags.insert(
-                    name.into(),
-                    value
-                        .to_str()
-                        .ok_or("non-UTF-8 compiler flags")?
-                        .replace(root.to_str().ok_or("non-UTF-8 checkout path")?, "$ROOT"),
-                );
-            }
+/// Record in `record` the compiler flags `command` built `elf` with, the
+/// checkout `root` normalized.
+pub(crate) fn flags(record: &mut Report, elf: &str, command: &Program, root: &Path) -> Result<()> {
+    let mut flags = BTreeMap::new();
+    for name in ["CARGO_ENCODED_RUSTFLAGS", "CFLAGS", "CXXFLAGS", "CC", "CXX"] {
+        if let Some(value) = std::env::var_os(name) {
+            flags.insert(
+                name.into(),
+                value
+                    .to_str()
+                    .ok_or("non-UTF-8 compiler flags")?
+                    .replace(root.to_str().ok_or("non-UTF-8 checkout path")?, "$ROOT"),
+            );
         }
-        for (key, value) in command.get_envs() {
-            let key = key.to_str().ok_or("non-UTF-8 compiler environment name")?;
-            if (key.contains("FLAGS") || key.starts_with("OPEN_RADIO_"))
-                && let Some(value) = value
-            {
-                flags.insert(
-                    key.into(),
-                    value
-                        .to_str()
-                        .ok_or("non-UTF-8 compiler flags")?
-                        .replace(root.to_str().ok_or("non-UTF-8 checkout path")?, "$ROOT"),
-                );
-            }
-        }
-        self.provenance.flags.insert(elf.into(), flags);
-        Ok(())
     }
-
-    pub(crate) fn publish(
-        &self,
-        fs: &dyn oer_tools_os_durable::FileSystem,
-        output: &Path,
-    ) -> Result<()> {
-        let mut measured = self.clone();
-        measured.contents(fs, output)?;
-        let mut bytes = serde_json::to_vec_pretty(&measured)?;
-        bytes.push(b'\n');
-        crate::write_over(fs, &output.join(FILE), &bytes)
-    }
-
-    /// Measure the image files of `directory` in `fs` and the runtime copy
-    /// its bootstrap embeds.
-    fn contents(
-        &mut self,
-        fs: &dyn oer_tools_os_durable::FileSystem,
-        directory: &Path,
-    ) -> Result<()> {
-        use oer_tools_image_bundle::files;
-        use oer_tools_os_durable::Kind;
-        self.image_files.clear();
-        self.embedded_payloads.clear();
-        let is_file = |path: &Path| -> Result<bool> { Ok(fs.kind(path)? == Some(Kind::File)) };
-        for name in [files::RUNTIME_BIN, files::APPLICATION] {
-            let path = directory.join(name);
-            if is_file(&path)? {
-                self.image_files
-                    .insert(name.into(), fs.metadata(&path)?.len);
-            }
-        }
-        let bootstrap = directory.join(files::BOOTSTRAP_ELF);
-        let runtime = directory.join(files::RUNTIME_BIN);
-        if !is_file(&bootstrap)? || !is_file(&runtime)? {
-            return Ok(());
-        }
-        let payload = fs.read(&runtime)?;
-        if payload.is_empty() {
-            return Err("sizes: embedded runtime payload is empty".into());
-        }
-        let data = fs.read(&bootstrap)?;
-        let elf = oer_tools_analysis_elf::Executable::read(&data)?;
-        for section in elf
-            .sections()
-            .filter(|s| s.allocated && !s.writable && !s.nobits)
+    for (key, value) in command.get_envs() {
+        let key = key.to_str().ok_or("non-UTF-8 compiler environment name")?;
+        if (key.contains("FLAGS") || key.starts_with("OPEN_RADIO_"))
+            && let Some(value) = value
         {
-            for (offset, _) in section
-                .data
-                .windows(payload.len())
-                .enumerate()
-                .filter(|(_, bytes)| *bytes == payload.as_slice())
-            {
-                self.embedded_payloads.push(EmbeddedPayload {
-                    source_file: files::RUNTIME_BIN.into(),
-                    elf: "bootstrap".into(),
-                    section: section.name.into(),
-                    address: section.address + offset as u64,
-                    bytes: payload.len() as u64,
-                    sha256: oer_tools_os_durable::sha256_bytes(&payload),
-                });
-            }
+            flags.insert(
+                key.into(),
+                value
+                    .to_str()
+                    .ok_or("non-UTF-8 compiler flags")?
+                    .replace(root.to_str().ok_or("non-UTF-8 checkout path")?, "$ROOT"),
+            );
         }
-        if self.embedded_payloads.is_empty() {
-            return Err("sizes: bootstrap contains no byte-identical copy of runtime.bin".into());
-        }
-        if self.embedded_payloads.len() != 1 {
-            return Err("sizes: bootstrap runtime copy is ambiguous".into());
-        }
-        Ok(())
     }
+    record.provenance.flags.insert(elf.into(), flags);
+    Ok(())
+}
 
-    /// The summary `directory` in `fs` holds, refused where its schema or
-    /// type threshold is not this build's.
-    pub fn read(fs: &dyn oer_tools_os_durable::FileSystem, directory: &Path) -> Result<Self> {
-        let value: serde_json::Value = serde_json::from_slice(&fs.read(&directory.join(FILE))?)?;
-        if value["schema"].as_u64() != Some(u64::from(SCHEMA)) {
-            return Err("incompatible sizes schema; regenerate with cargo fw sizes-refresh".into());
+/// Write `record` into `output` in `fs`, the image files there measured;
+/// the record as written.
+pub(crate) fn publish(
+    record: &Report,
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    output: &Path,
+) -> Result<Report> {
+    let mut measured = record.clone();
+    contents(&mut measured.memory, fs, output)?;
+    crate::write_over(fs, &output.join(FILE), &measured.to_bytes()?)?;
+    Ok(measured)
+}
+
+/// Measure into `sizes` the image files of `directory` in `fs` and the
+/// runtime copy its bootstrap embeds.
+pub(crate) fn contents(
+    sizes: &mut Sizes,
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    directory: &Path,
+) -> Result<()> {
+    use oer_tools_image_bundle::files;
+    use oer_tools_os_durable::Kind;
+    sizes.image_files.clear();
+    sizes.embedded_payloads.clear();
+    let is_file = |path: &Path| -> Result<bool> { Ok(fs.kind(path)? == Some(Kind::File)) };
+    for name in [files::RUNTIME_BIN, files::APPLICATION] {
+        let path = directory.join(name);
+        if is_file(&path)? {
+            sizes
+                .image_files
+                .insert(name.into(), fs.metadata(&path)?.len);
         }
-        let summary: Self = serde_json::from_value(value)?;
-        if summary.schema != SCHEMA
-            || summary.type_min_bytes != oer_tools_image_checks::sizes::TYPE_MIN_BYTES
-        {
-            return Err("incompatible sizes schema or type inventory threshold".into());
-        }
-        if summary.elfs.is_empty() {
-            return Err("sizes summary has no ELF measurements".into());
-        }
-        Ok(summary)
     }
+    let bootstrap = directory.join(files::BOOTSTRAP_ELF);
+    let runtime = directory.join(files::RUNTIME_BIN);
+    if !is_file(&bootstrap)? || !is_file(&runtime)? {
+        return Ok(());
+    }
+    let payload = fs.read(&runtime)?;
+    if payload.is_empty() {
+        return Err("sizes: embedded runtime payload is empty".into());
+    }
+    let data = fs.read(&bootstrap)?;
+    let elf = oer_tools_analysis_elf::Executable::read(&data)?;
+    for section in elf
+        .sections()
+        .filter(|s| s.allocated && !s.writable && !s.nobits)
+    {
+        for (offset, _) in section
+            .data
+            .windows(payload.len())
+            .enumerate()
+            .filter(|(_, bytes)| *bytes == payload.as_slice())
+        {
+            sizes.embedded_payloads.push(EmbeddedPayload {
+                source_file: files::RUNTIME_BIN.into(),
+                elf: "bootstrap".into(),
+                section: section.name.into(),
+                address: section.address + offset as u64,
+                bytes: payload.len() as u64,
+                sha256: oer_tools_os_durable::sha256_bytes(&payload),
+            });
+        }
+    }
+    if sizes.embedded_payloads.is_empty() {
+        return Err("sizes: bootstrap contains no byte-identical copy of runtime.bin".into());
+    }
+    if sizes.embedded_payloads.len() != 1 {
+        return Err("sizes: bootstrap runtime copy is ambiguous".into());
+    }
+    Ok(())
 }
 
 fn image_configuration(name: &str) -> bool {
