@@ -218,33 +218,39 @@ where
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
-    let crate::owner::RfOpen(mut core, channel) = open;
-    let parts = core.parts();
-    let timer = parts.timer;
-    let closed = {
-        let mut registers = parts.radio.phy_hardware(parts.right);
-        let observed =
-            radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, parts.state);
-        match observed {
-            Ok(()) => radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, &mut registers)
-                .map(|()| {
-                    // SOURCE: linked IDF override releases TSENS and the last
-                    // peripheral SAR-I2C reference after phy_close_rf.
-                    oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
-                }),
-            Err(
-                PhyRfCloseTemperatureFailure::Recoverable(error)
-                | PhyRfCloseTemperatureFailure::HardwareAmbiguous(error),
-            ) => Err(error),
+    open.close_with(|parts| {
+        let timer = parts.timer;
+        let closed = {
+            let mut registers = parts.radio.phy_hardware(parts.right);
+            let observed =
+                radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, parts.state);
+            match observed {
+                Ok(()) => {
+                    radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, &mut registers).map(
+                        |()| {
+                            // SOURCE: linked IDF override releases TSENS and the
+                            // last peripheral SAR-I2C reference after
+                            // phy_close_rf.
+                            oer_chips_esp32s31_hal::radio::phy::temperature::release(
+                                &mut registers,
+                            );
+                        },
+                    )
+                }
+                Err(
+                    PhyRfCloseTemperatureFailure::Recoverable(error)
+                    | PhyRfCloseTemperatureFailure::HardwareAmbiguous(error),
+                ) => Err(error),
+            }
+        };
+        match closed {
+            Ok(()) => {
+                parts.radio.release_phy_clocks(parts.right);
+                Ok(())
+            }
+            Err(error) => Err(CloseFailure { error }),
         }
-    };
-    match closed {
-        Ok(()) => {
-            parts.radio.release_phy_clocks(parts.right);
-            Ok(crate::owner::RfClosed(core, channel))
-        }
-        Err(error) => Err(CloseFailure { error }),
-    }
+    })
 }
 
 /// Wake RF from the retained registration: a later first
@@ -260,22 +266,21 @@ where
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
-    let crate::owner::RfClosed(mut core, channel) = closed;
-    let parts = core.parts();
-    parts.radio.enable_phy_clocks(parts.right);
-    parts.radio.enable_calibration_clocks(parts.right);
-    let woken = radio_lifecycle::execute_rf_wake_with_hal::<D>(
-        parts.timer,
-        &mut parts.radio.phy_hardware(parts.right),
-        &mut *parts.state,
-        channel,
-    )
-    .await;
-    parts.radio.release_calibration_clocks(parts.right);
-    match woken {
-        Ok(()) => Ok(crate::owner::RfOpen(core, channel)),
-        Err(error) => Err(WakeFailure { error }),
-    }
+    closed
+        .wake_with(async |parts: &mut PhyParts<'a, T, D>, channel| {
+            parts.radio.enable_phy_clocks(parts.right);
+            parts.radio.enable_calibration_clocks(parts.right);
+            let woken = radio_lifecycle::execute_rf_wake_with_hal::<D>(
+                parts.timer,
+                &mut parts.radio.phy_hardware(parts.right),
+                &mut *parts.state,
+                channel,
+            )
+            .await;
+            parts.radio.release_calibration_clocks(parts.right);
+            woken.map_err(|error| WakeFailure { error })
+        })
+        .await
 }
 
 /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the channel
@@ -295,19 +300,19 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
-    let parts = open.0.parts();
-    let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
-    select_phy_channel_with_hal::<D, _, _>(
-        parts.timer,
-        parts.state,
-        request,
-        &mut channel,
-        observer,
-    )
-    .await
-    .map_err(|error| ChannelFailure { error })?;
-    // The channel tuned: the guard holds it from now on.
-    open.1 = request;
+    open.tune(request, async |parts: &mut PhyParts<'a, T, D>, request| {
+        let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
+        select_phy_channel_with_hal::<D, _, _>(
+            parts.timer,
+            parts.state,
+            request,
+            &mut channel,
+            observer,
+        )
+        .await
+        .map_err(|error| ChannelFailure { error })
+    })
+    .await?;
     Ok(open)
 }
 
@@ -327,19 +332,19 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
-    let parts = open.0.parts();
-    let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
-    switch_phy_channel_with_hal_and_mac_restart::<D, _, _>(
-        parts.timer,
-        parts.state,
-        request,
-        &mut channel,
-        observer,
-    )
-    .await
-    .map_err(|error| ChannelFailure { error })?;
-    // The channel tuned: the guard holds it from now on.
-    open.1 = request;
+    open.tune(request, async |parts: &mut PhyParts<'a, T, D>, request| {
+        let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
+        switch_phy_channel_with_hal_and_mac_restart::<D, _, _>(
+            parts.timer,
+            parts.state,
+            request,
+            &mut channel,
+            observer,
+        )
+        .await
+        .map_err(|error| ChannelFailure { error })
+    })
+    .await?;
     Ok(open)
 }
 

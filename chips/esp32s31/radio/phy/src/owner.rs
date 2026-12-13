@@ -135,6 +135,46 @@ macro_rules! registered_guard {
 registered_guard!(RfOpen);
 registered_guard!(RfClosed);
 
+impl<S: Parts> RfOpen<S> {
+    /// A channel tuned by `tune` over the parts: the guard holds `request`
+    /// from its success on, and the channel it held before on a failure.
+    pub(crate) async fn tune<E>(
+        &mut self,
+        request: crate::channel::ChannelRequest,
+        tune: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<(), E>,
+    ) -> Result<(), E> {
+        tune(self.0.parts(), request).await?;
+        self.1 = request;
+        Ok(())
+    }
+
+    /// RF closed by `close` over the parts: the core and the channel move
+    /// to the closed guard; a failure drops the core, which takes the PHY
+    /// down.
+    pub(crate) fn close_with<E>(
+        mut self,
+        close: impl FnOnce(&mut S) -> Result<(), E>,
+    ) -> Result<RfClosed<S>, E> {
+        close(self.0.parts())?;
+        let RfOpen(core, channel) = self;
+        Ok(RfClosed(core, channel))
+    }
+}
+
+impl<S: Parts> RfClosed<S> {
+    /// RF woken by `wake` over the parts on the channel the guard holds:
+    /// the core and the channel move to the open guard; a failure drops
+    /// the core, which takes the PHY down.
+    pub(crate) async fn wake_with<E>(
+        mut self,
+        wake: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<(), E>,
+    ) -> Result<RfOpen<S>, E> {
+        wake(self.0.parts(), self.1).await?;
+        let RfClosed(core, channel) = self;
+        Ok(RfOpen(core, channel))
+    }
+}
+
 /// The parts of a test's core: a count of its stops and a state.
 #[cfg(test)]
 pub(crate) struct Counted<'a> {
