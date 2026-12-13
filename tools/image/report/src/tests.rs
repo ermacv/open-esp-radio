@@ -30,6 +30,10 @@ fn record(analysis: Analysis) -> Report {
             embedded_payloads: Vec::new(),
         },
         analysis,
+        steps: vec![steps::Step {
+            name: "runtime: cargo build".into(),
+            took: std::time::Duration::from_millis(320),
+        }],
     }
 }
 

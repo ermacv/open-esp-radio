@@ -212,6 +212,8 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
                 },
                 "probe",
                 &output,
+                // A probe keeps no record: its compiles' times are not kept.
+                &mut Vec::new(),
             )?;
             *images.borrow_mut() = linked_images(&std::fs::read(
                 output.join("probe-compiler-artifacts.jsonl"),

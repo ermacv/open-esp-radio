@@ -63,8 +63,8 @@ impl<'a> BuildLog<'a> {
     }
 
     /// Run `command` as the step `description`, copying its standard error
-    /// to the terminal and the log.
-    pub fn run(&self, command: &mut Program, description: &str) -> Result<()> {
+    /// to the terminal and the log; the lines it printed there.
+    pub fn run(&self, command: &mut Program, description: &str) -> Result<Vec<String>> {
         use std::io::BufRead as _;
         eprintln!("==> {description}");
         self.append(&format!("==> {description}\n"))?;
@@ -101,7 +101,7 @@ impl<'a> BuildLog<'a> {
             }
             .into());
         }
-        Ok(())
+        Ok(lines)
     }
 
     /// Record an in-process step's failure in the log and name the log.

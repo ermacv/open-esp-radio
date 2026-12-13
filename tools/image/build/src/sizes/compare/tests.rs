@@ -11,6 +11,7 @@ fn summary() -> Report {
         analysis: Analysis::NotAnalyzed {
             reason: "a fixture of sizes".into(),
         },
+        steps: Vec::new(),
         provenance: Provenance {
             commit: "base".into(),
             dirty: false,

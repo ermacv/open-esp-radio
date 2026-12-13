@@ -68,6 +68,11 @@ fn source_provenance(
     Ok(provenance)
 }
 
+/// The record formats a refresh reads a saved build's provenance and ELF
+/// names from: the record's own, and the one before it, whose provenance
+/// and memory are the same (it had no steps' times).
+const SOURCE_SCHEMAS: [u64; 2] = [1, 2];
+
 /// The provenance of the saved build in `input` in `fs` and the names of
 /// the ELF files it measured: from its record ([`FILE`]) of this format,
 /// else from its [`LEGACY`] summary ([`source_provenance`], `metadata`
@@ -79,7 +84,9 @@ fn source(
 ) -> Result<(Provenance, Vec<String>)> {
     let (provenance, elfs) = if fs.kind(&input.join(FILE))? == Some(Kind::File) {
         let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(FILE))?)?;
-        if old["schema"].as_u64() != Some(u64::from(oer_tools_image_report::SCHEMA))
+        if !old["schema"]
+            .as_u64()
+            .is_some_and(|schema| SOURCE_SCHEMAS.contains(&schema))
             || old["memory"]["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES)
         {
             return Err("sizes-refresh: unsupported source schema or type threshold".into());
@@ -259,6 +266,8 @@ fn one(
         analysis: Analysis::NotAnalyzed {
             reason: "a size refresh measures a saved build's memory; it runs no check".into(),
         },
+        // A refresh builds nothing: it has no build step.
+        steps: Vec::new(),
     };
     super::contents(&mut record.memory, fs, input)?;
     oer_tools_os_durable::create_directories(

@@ -26,7 +26,11 @@ pub(crate) fn cargo(
         output,
         previous_link,
         log,
+        clock,
     } = *input;
+    let mut laps = oer_tools_image_report::steps::Laps::start(clock);
+    // Cargo's figure of each compile, the runtime's and the bootstrap's.
+    let mut compiles = Vec::new();
     let root = spec.root.as_path();
     let target = profile.facts.rust_target.as_str();
     let bootstrap_package = profile.bootstrap_package();
@@ -46,6 +50,9 @@ pub(crate) fn cargo(
         let mut runtime =
             crate::runtime_command(parent, spec, profile, "build", policy, instrumentation)?;
         runtime.env("CARGO_TARGET_DIR", &cache);
+        let link_steps = output.join(super::link_steps_file("runtime"));
+        crate::write_over(&Host, &link_steps, b"")?;
+        runtime.env(oer_tools_image_checks::linker::STEPS_ENV, &link_steps);
         crate::sizes::flags(&mut sizes, "runtime", &runtime, root)?;
         let strict = profile.facts.memory.is_some() && profile.facts.interrupts.is_some();
         let analysis = oer_tools_image_checks::linker::strict::Spec {
@@ -97,6 +104,7 @@ pub(crate) fn cargo(
                 },
                 "runtime",
                 output,
+                &mut compiles,
             )?;
             if let Some(line) = slot.release_beside().report("the runtime is built") {
                 eprintln!("warning: {line}");
@@ -116,6 +124,8 @@ pub(crate) fn cargo(
         } else {
             build(false)?;
         }
+        laps.extend(compiles.drain(..));
+        laps.extend(super::link_steps(&Host, &link_steps, "runtime")?);
         let elf = crate::snapshot(
             &release.join(&spec.application.binary),
             output,
@@ -156,6 +166,7 @@ pub(crate) fn cargo(
     let crc = pack_runtime(&staged.stage_two, &runtime_bin)
         .map_err(|error| log.failed("runtime packing", error))?;
     eprintln!("runtime_crc32={crc:08x}");
+    laps.lap("runtime: its snapshot, flattening and packing");
     {
         let checks = spec.checks.as_ref();
         let prerequisites = crate::Gates::default();
@@ -180,9 +191,13 @@ pub(crate) fn cargo(
                     panics: Some(panics),
                     taken: values.taken("runtime", None)?,
                     installed,
+                    clock,
                 },
             )
             .map_err(|error| log.failed("runtime checks", error))?;
+        let mut outcome = outcome;
+        laps.extend(std::mem::take(&mut outcome.steps));
+        sizes.steps.extend(laps.take());
         if let Some(measured) = &outcome.sizes {
             sizes.memory.elfs.insert("runtime".into(), measured.clone());
         }
@@ -226,6 +241,9 @@ pub(crate) fn cargo(
             crate::target_features::TargetFeatures::of(&profile.facts.isa, target)?,
         ),
     )?;
+    let link_steps = output.join(super::link_steps_file("bootstrap"));
+    crate::write_over(&Host, &link_steps, b"")?;
+    bootstrap.env(oer_tools_image_checks::linker::STEPS_ENV, &link_steps);
     crate::sizes::flags(&mut sizes, "bootstrap", &bootstrap, root)?;
     values.append(crate::large_values::build(
         parent,
@@ -239,7 +257,10 @@ pub(crate) fn cargo(
         },
         "bootstrap",
         output,
+        &mut compiles,
     )?);
+    laps.extend(compiles.drain(..));
+    laps.extend(super::link_steps(&Host, &link_steps, "bootstrap")?);
     let bootstrap_elf = crate::snapshot(
         &release.join(&bootstrap_package),
         output,
@@ -251,6 +272,8 @@ pub(crate) fn cargo(
     {
         eprintln!("warning: {line}");
     }
+    laps.lap("bootstrap: its snapshot");
+    sizes.steps.extend(laps.steps());
     Ok(Compiled {
         runtime_elf,
         runtime_crc32: crc,

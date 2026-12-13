@@ -272,6 +272,7 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
     let error = build(
         oer_tools_os_process::Parent::test_owner(),
         &fs,
+        &std::time::Duration::default,
         lease(&spec.output),
         &spec,
         &profile,
@@ -350,6 +351,7 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         let error = build(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
+            &std::time::Duration::default,
             lease(&spec.output),
             &spec,
             &profile,
@@ -522,4 +524,36 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
             0, 0, 0, 1
         ]
     );
+}
+
+#[test]
+fn a_stage_s_link_steps_are_read_under_its_name() {
+    use oer_tools_image_report::steps::Step;
+    let fs = Memory::new();
+    let file = Path::new("/out").join(super::link_steps_file("runtime"));
+    fs.put(
+        &file,
+        b"{\"name\":\"the first link\",\"took\":{\"secs\":1,\"nanos\":5}}\n\
+          {\"name\":\"the analysis after the first link\",\"took\":{\"secs\":0,\"nanos\":7}}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        super::link_steps(&fs, &file, "runtime").unwrap(),
+        [
+            Step {
+                name: "runtime link: the first link".into(),
+                took: std::time::Duration::new(1, 5),
+            },
+            Step {
+                name: "runtime link: the analysis after the first link".into(),
+                took: std::time::Duration::from_nanos(7),
+            },
+        ]
+    );
+    // No link ran (cargo found it fresh): no step.
+    fs.put(&file, b"").unwrap();
+    assert_eq!(super::link_steps(&fs, &file, "runtime").unwrap(), []);
+    // A line that is no step is refused.
+    fs.put(&file, b"the link\n").unwrap();
+    assert!(super::link_steps(&fs, &file, "runtime").is_err());
 }

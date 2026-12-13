@@ -46,6 +46,8 @@ pub(crate) struct CompileInput<'a> {
     /// output was emptied.
     previous_link: Option<&'a crate::strict::PreviousLink>,
     log: &'a BuildLog<'a>,
+    /// The clock each step's time is measured by.
+    clock: oer_tools_image_report::steps::Clock<'a>,
 }
 
 pub(crate) struct Compiled {
@@ -57,6 +59,29 @@ pub(crate) struct Compiled {
     /// The image's record, its provenance begun and the runtime's memory
     /// and gates in it.
     sizes: crate::sizes::Building,
+}
+
+/// The file each stage's links append their steps' times to
+/// ([`oer_tools_image_checks::linker::STEPS_ENV`]), in the output.
+pub(crate) fn link_steps_file(stage: &str) -> String {
+    format!("{stage}-link-steps.jsonl")
+}
+
+/// The steps the links of `stage` appended to `file` in `fs`, each named
+/// after its stage.
+pub(crate) fn link_steps(
+    fs: &dyn FileSystem,
+    file: &Path,
+    stage: &str,
+) -> Result<Vec<oer_tools_image_report::steps::Step>> {
+    String::from_utf8(fs.read(file)?)?
+        .lines()
+        .map(|line| {
+            let mut step: oer_tools_image_report::steps::Step = serde_json::from_str(line)?;
+            step.name = format!("{stage} link: {}", step.name);
+            Ok(step)
+        })
+        .collect()
 }
 
 /// The staged images' MMU page: bootstrap flash sources and stage two
@@ -81,6 +106,7 @@ pub(crate) struct Declared<'a> {
 pub(crate) fn build<H: Hold>(
     parent: oer_tools_os_process::Parent,
     fs: &dyn FileSystem,
+    clock: oer_tools_image_report::steps::Clock<'_>,
     lease: Lease<H>,
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
@@ -146,9 +172,12 @@ pub(crate) fn build<H: Hold>(
             output: &output,
             previous_link: previous_link.as_ref(),
             log: &log,
+            clock,
         },
         &mut bundle,
     )?;
+    // The compile measured its own steps into the record.
+    let mut laps = oer_tools_image_report::steps::Laps::start(clock);
     // Cache-off placement is a prerequisite for executing a bootstrap, not
     // a reported-only product gate. Audit even a reused ELF and a run/probe.
     let memory = profile
@@ -171,6 +200,7 @@ pub(crate) fn build<H: Hold>(
     bundle
         .reports
         .push(oer_tools_image_checks::placement::BOOTSTRAP_REPORT.into());
+    laps.lap("bootstrap: cache-off placement");
     values
         .publish(&output)
         .map_err(|error| format!("large-values report: {error}"))?;
@@ -181,8 +211,9 @@ pub(crate) fn build<H: Hold>(
         .publish_taken(&output)
         .map_err(|error| format!("taken report: {error}"))?;
     bundle.reports.push("taken.json".into());
+    laps.lap("the large values' and the taken reports");
     if let Some(checks) = &spec.checks {
-        let outcome = checks
+        let mut outcome = checks
             .bootstrap(
                 parent,
                 &crate::CheckInput {
@@ -199,6 +230,7 @@ pub(crate) fn build<H: Hold>(
                     taken: values.taken("bootstrap", None)?,
                     // The bootstrap installs no trap of the image's.
                     installed: &[],
+                    clock,
                 },
             )
             .map_err(|error| log.failed("bootstrap checks", error))?;
@@ -208,6 +240,8 @@ pub(crate) fn build<H: Hold>(
                 .elfs
                 .insert("bootstrap".into(), measured.clone());
         }
+        laps.extend(std::mem::take(&mut outcome.steps));
+        sizes.steps.extend(laps.take());
         crate::apply_outcome(
             fs,
             checks,
@@ -226,13 +260,17 @@ pub(crate) fn build<H: Hold>(
         bundle.reports.push(LOADER_REPORT.into());
     }
     write_new(fs, &bundle.application(), &application)?;
+    laps.lap("the application's encoding");
     encode_boot_files(fs, root, profile, &elf, &mut bundle)
         .map_err(|error| log.failed("encode the boot files", error))?;
+    laps.lap("the boot files' encoding");
+    // The record's own writing is its last step and is not in it.
     bundle.staged = Some(Staged {
         bootstrap_package: bootstrap_package.clone(),
         runtime_crc32,
     });
 
+    sizes.steps.extend(laps.steps());
     let report = crate::sizes::publish(&sizes, fs, &output)?;
     bundle.reports.push(crate::sizes::FILE.into());
     Ok(crate::Built {

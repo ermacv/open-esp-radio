@@ -16,7 +16,8 @@
 //! - the build's provenance;
 //! - the memory of each ELF, as the checks measure it ([`memory`]);
 //! - the analysis: each gate with its verdict and the warnings the checks
-//!   passed with, or why the image was not analysed.
+//!   passed with, or why the image was not analysed;
+//! - the time each step of the build took ([`steps`]).
 //!
 //! The image pipeline writes it. The size comparison (`cargo fw sizes`)
 //! reads it.
@@ -27,13 +28,14 @@ use std::path::Path;
 
 pub mod memory;
 pub mod stack;
+pub mod steps;
 
 pub use oer_tools_image_bundle::{CheckResult, CheckedElf, Purpose};
 
 /// The record's file name, beside the image's bundle.
 pub const FILE: &str = "report.json";
 /// The record's format; a reader refuses another.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -46,6 +48,9 @@ pub struct Report {
     pub provenance: Provenance,
     pub memory: Sizes,
     pub analysis: Analysis,
+    /// The time each step of the build took, in the order they ended
+    /// ([`steps`]); none for a record a size refresh rewrote.
+    pub steps: Vec<steps::Step>,
 }
 
 /// What the image was built from and with.

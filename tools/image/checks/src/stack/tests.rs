@@ -669,7 +669,14 @@ flash-xip = { access = "rx", kind = "cached" }
     let profile = oer_tools_chip_profile::Profile::load(&fs, chip, "esp32s31")
         .expect("the synthetic chip profile is valid");
     let directory = Path::new(POLICY_DIRECTORY);
+    // A clock that moves one millisecond each time it is read.
+    let ticks = std::cell::Cell::new(0_u64);
+    let clock = || {
+        ticks.set(ticks.get() + 1);
+        std::time::Duration::from_millis(ticks.get())
+    };
     let input = CheckInput {
+        clock: &clock,
         fs: &fs,
         root: directory,
         profile: &profile,
@@ -686,9 +693,24 @@ flash-xip = { access = "rx", kind = "cached" }
     for checks in [&[Check::Stack][..], &[Check::Frames][..]] {
         let image = fixture(bootstrap.clone(), &[&rom], &summaries, None)
             .expect("the synthetic bootstrap is valid");
+        let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let outcome = Gates::of(checks)
-            .bootstrap_image(&input, image)
+            .bootstrap_image(&input, image, &mut laps)
             .expect("the bootstrap checks run");
+        // Each check the gates ran is one step, by its name, in the
+        // order they ran; each took the one read of the clock it ended at.
+        let steps = laps.steps();
+        let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
+        if checks.contains(&Check::Stack) {
+            assert_eq!(names, ["bootstrap: sizes", "bootstrap: stack"]);
+        } else {
+            assert_eq!(names, ["bootstrap: sizes", "bootstrap: frames"]);
+        }
+        assert!(
+            steps
+                .iter()
+                .all(|step| step.took == std::time::Duration::from_millis(1))
+        );
         assert!(outcome.results.iter().all(|(_, result)| result.passes()));
         assert_eq!(outcome.rom_summaries, ["rom_dispatch".to_owned()].into());
         // Only the stack check applies the coverage review.

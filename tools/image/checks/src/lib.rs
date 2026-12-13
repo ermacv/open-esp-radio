@@ -146,6 +146,8 @@ pub struct CheckInput<'a> {
     pub taken: &'a oer_tools_image_stack::taken::Fact,
     /// The trap entries the image installs in place of the chip's.
     pub installed: &'a [crate::roots::InstalledTrap],
+    /// The clock each check's time is measured by.
+    pub clock: oer_tools_image_report::steps::Clock<'a>,
 }
 
 use oer_tools_image_report::{Part, StackReport};
@@ -169,6 +171,8 @@ pub struct CheckOutcome {
     /// The parts of the image's record the checks made, each written as
     /// its text report.
     pub parts: Vec<oer_tools_image_report::Part>,
+    /// The time each check took, by its name, in the order they ran.
+    pub steps: Vec<oer_tools_image_report::steps::Step>,
 }
 
 impl CheckOutcome {
@@ -383,6 +387,7 @@ impl Gates {
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
+        let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let mut outcome = CheckOutcome::default();
         let mut image_profile = input.policy.runtime_profile(input.profile)?;
         // The image linker sized each task stack; its range is exactly that
@@ -464,6 +469,7 @@ impl Gates {
                 Ok(image)
             }) {
                 Ok(image) => {
+                    laps.lap("runtime: image analysis");
                     outcome
                         .warnings
                         .extend(image.not_decoded_warning("runtime"));
@@ -487,6 +493,7 @@ impl Gates {
                         input.output.join(crate::stack::cores::REPORT),
                         cores,
                     )?;
+                    laps.lap("runtime: cores and critical section");
                     let masks = crate::interrupt_masks::sites(&image)?;
                     // A report beside the masks; it decides nothing.
                     let stretch_roots: Vec<(String, u32)> = interrupt_stacks
@@ -534,12 +541,15 @@ impl Gates {
                         ]
                         .map(str::to_owned),
                     );
+                    laps.lap("runtime: interrupt masks and stretches");
                     outcome.sizes = Some(sizes::measure(&image, profile)?);
                     outcome
                         .rom_summaries
                         .extend(image.analysis.summaries.iter().cloned());
+                    laps.lap("runtime: sizes");
                     if frames_run {
                         self.frames_of(&image, input, CheckedElf::Runtime, &mut outcome);
+                        laps.lap("runtime: frames");
                     }
                     let mut sites = crate::stack::sites::Report::default();
                     let mut interrupt_roots = None;
@@ -651,6 +661,7 @@ impl Gates {
                             Ok(())
                         })());
                         outcome.results.push((INTERRUPTS.to_owned(), result));
+                        laps.lap("runtime: interrupts");
                     }
                     if stack_runs {
                         let result = ran((|| -> Result<()> {
@@ -726,6 +737,7 @@ impl Gates {
                             Ok(())
                         })());
                         outcome.results.push((STACK.to_owned(), result));
+                        laps.lap("runtime: stack");
                     }
                     if !sites.roots.is_empty() {
                         sites.write(
@@ -741,6 +753,7 @@ impl Gates {
                             ]
                             .map(str::to_owned),
                         );
+                        laps.lap("runtime: indirect sites");
                     }
                     if self.panics {
                         let roots =
@@ -770,7 +783,9 @@ impl Gates {
                                 .warnings
                                 .push(format!("{}: {error}", copies::RUNTIME_REPORT)),
                         }
+                        laps.lap("runtime: copies");
                         self.panics_of(&image, input, CheckedElf::Runtime, roots, &mut outcome);
+                        laps.lap("runtime: panics");
                     }
                 }
                 Err(error) => {
@@ -816,6 +831,7 @@ impl Gates {
                 _ => missing(chip("[memory] map or [placement] contract")),
             };
             outcome.results.push((PLACEMENT.to_owned(), result));
+            laps.lap("runtime: placement");
         }
         if let Some(audit) = &self.audit {
             let result = ran((|| -> Result<()> {
@@ -824,7 +840,9 @@ impl Gates {
                 )?)
             })());
             outcome.results.push((AUDIT.to_owned(), result));
+            laps.lap("runtime: audit");
         }
+        outcome.steps = laps.steps();
         Ok(outcome)
     }
 
@@ -834,6 +852,7 @@ impl Gates {
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
+        let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let mut outcome = CheckOutcome::default();
         if !self.stack && !self.frames && !self.panics {
             return Ok(outcome);
@@ -871,13 +890,17 @@ impl Gates {
                 return Ok(outcome);
             }
         };
-        self.bootstrap_image(input, image)
+        laps.lap("bootstrap: image analysis");
+        let mut outcome = self.bootstrap_image(input, image, &mut laps)?;
+        outcome.steps = laps.steps();
+        Ok(outcome)
     }
 
     fn bootstrap_image(
         &self,
         input: &CheckInput<'_>,
         mut image: crate::stack::Image,
+        laps: &mut oer_tools_image_report::steps::Laps<'_>,
     ) -> Result<CheckOutcome> {
         let mut outcome = CheckOutcome {
             sizes: Some(sizes::measure(&image, input.profile)?),
@@ -887,8 +910,10 @@ impl Gates {
         outcome
             .warnings
             .extend(image.not_decoded_warning("bootstrap"));
+        laps.lap("bootstrap: sizes");
         if self.frames {
             self.frames_of(&image, input, CheckedElf::Bootstrap, &mut outcome);
+            laps.lap("bootstrap: frames");
         }
         if !self.stack {
             if self.panics {
@@ -1023,6 +1048,7 @@ impl Gates {
             }
         };
         outcome.results.push((STACK.to_owned(), result));
+        laps.lap("bootstrap: stack");
         if self.panics {
             let roots = stack_roots.ok_or_else(|| {
                 CheckResult::Failed(
@@ -1030,6 +1056,7 @@ impl Gates {
                 )
             });
             self.panics_of(&image, input, CheckedElf::Bootstrap, roots, &mut outcome);
+            laps.lap("bootstrap: panics");
         }
         Ok(outcome)
     }

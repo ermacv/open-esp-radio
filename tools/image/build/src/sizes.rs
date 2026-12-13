@@ -148,6 +148,7 @@ pub(crate) fn record_of(provenance: Provenance) -> Building {
             embedded_payloads: Vec::new(),
         },
         analyzed: Analyzed::default(),
+        steps: Vec::new(),
     }
 }
 
@@ -159,6 +160,8 @@ pub(crate) struct Building {
     pub(crate) provenance: Provenance,
     pub(crate) memory: Sizes,
     pub(crate) analyzed: Analyzed,
+    /// The time each step took, in the order they ended.
+    pub(crate) steps: Vec<oer_tools_image_report::steps::Step>,
 }
 
 /// Record in `record` the compiler flags `command` built `elf` with, the
@@ -211,6 +214,7 @@ pub(crate) fn publish(
         provenance: record.provenance.clone(),
         memory: record.memory.clone(),
         analysis: Analysis::Analyzed(record.analyzed.clone()),
+        steps: record.steps.clone(),
     };
     contents(&mut measured.memory, fs, output)?;
     crate::write_over(fs, &output.join(FILE), &measured.to_bytes()?)?;
