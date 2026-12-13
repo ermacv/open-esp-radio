@@ -47,7 +47,7 @@ fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> 
 
 fn judged(compared: &Compared) -> (Verdict, String) {
     let mut out = String::new();
-    let verdict = case(&mut out, compared, &one_function);
+    let verdict = case(&mut out, compared, &one_function).verdict;
     (verdict, out)
 }
 
@@ -65,7 +65,10 @@ fn both_planes_the_same_is_same() {
     let (verdict, out) = judged(&compared(&ours_run(), &vendor_run(), returned()));
     assert_eq!(verdict, Verdict::Same, "{out}");
     assert!(out.contains("accesses same (2 entries)"), "{out}");
-    assert!(out.contains("time     same (1 places)"), "{out}");
+    assert!(
+        out.contains("time     the same (1 places compared)"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -75,7 +78,14 @@ fn the_access_plane_alone_differing_differs() {
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("accesses differ at 1"), "{out}");
     assert!(out.contains("in vendor_fn"), "{out}");
-    assert!(out.contains("time     same"), "{out}");
+    // The place of time beside the parted access is its block's.
+    assert!(
+        out.contains(
+            "time     the same (0 places compared; in 1 parted blocks, with them, \
+             not compared: ours 1, vendor 1)"
+        ),
+        "{out}"
+    );
 }
 
 #[test]
@@ -84,7 +94,15 @@ fn the_time_plane_alone_differing_differs() {
     let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("accesses same"), "{out}");
-    assert!(out.contains("time     differs at 1 of 1 places"), "{out}");
+    assert!(
+        out.contains(
+            "  time     part at 1 place (1 places compared)\n\
+             \x20   after access 1 (the vendor's 1), in vendor_fn\n\
+             \x20     ours   hold 1 µs\n\
+             \x20     vendor hold 2 µs\n"
+        ),
+        "{out}"
+    );
     // A time plane one side lacks differs too.
     let (verdict, out) = judged(&compared(&ours_run(), &[write(1), write(2)], returned()));
     assert_eq!(verdict, Verdict::Differs, "{out}");
@@ -147,7 +165,7 @@ fn registration_of(
 /// The registration's report of `compared` and its verdict.
 fn registered(compared: &registration::Compared) -> (String, Verdict) {
     let mut out = String::new();
-    let verdict = registration(&mut out, compared, &one_function);
+    let verdict = registration(&mut out, compared, &one_function).verdict;
     (out, verdict)
 }
 
@@ -192,6 +210,50 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         returned(),
     ));
     assert_eq!(verdict, Verdict::Differs, "{out}");
+    // The same accesses, a hold of another length after the last: the
+    // time alone parts.
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &both,
+        &[write(1), Entry::Mark(Mark::Hold(3))],
+        returned(),
+    ));
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(
+        out.contains("  time     part at 1 place (1 places compared)\n"),
+        "{out}"
+    );
+    // Its counts: no block on either plane, one parting of time; the
+    // blocks' when the accesses part.
+    let counts = |vendor: &[Entry<Mark>]| {
+        registration(
+            &mut String::new(),
+            &registration_of(
+                Ok(Some(Ok("registered".to_owned()))),
+                &both,
+                vendor,
+                returned(),
+            ),
+            &one_function,
+        )
+        .counts
+    };
+    assert_eq!(
+        counts(&[write(1), Entry::Mark(Mark::Hold(3))]),
+        Counts {
+            access_blocks: 0,
+            write_blocks: 0,
+            time_partings: 1
+        }
+    );
+    assert_eq!(
+        counts(&[write(2), Entry::Mark(Mark::Hold(2))]),
+        Counts {
+            access_blocks: 1,
+            write_blocks: 1,
+            time_partings: 0
+        }
+    );
 }
 
 #[test]
@@ -298,10 +360,6 @@ fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label(
              \x20            #0       write word status+0x004 = 0x00000001   in vendor_fn\n\
              \x20            #1       hold 2 µs   in vendor_fn\n\
              \x20            #2       write word status+0x004 = 0x00000003   in vendor_fn\n\
-             \x20 time     differs at 1 of 1 places\n\
-             \x20   after access   1, in vendor_fn\n\
-             \x20     ours   hold 1 µs\n\
-             \x20     vendor hold 2 µs\n\
              \x20 state    same (0 words and 0 analog registers changed)\n\
              \x20 accesses part in 1 block (ours 2, vendor 2; the vendor's procedures: 1)\n\
              \x20   block 1, in the entry before any call: the same words, 1 values differ; ours 1, vendor 1; no later procedure's opening found: to the end\n\
@@ -318,7 +376,10 @@ fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label(
              \x20       | #2       write word status+0x004 = 0x00000002\n\
              \x20     vendor:\n\
              \x20         #0       write word status+0x004 = 0x00000001   in vendor_fn\n\
-             \x20       | #2       write word status+0x004 = 0x00000003   in vendor_fn\n"
+             \x20       | #2       write word status+0x004 = 0x00000003   in vendor_fn\n\
+             \x20 time     the same (0 places compared; in 1 parted blocks, with them, \
+             not compared: ours 1, vendor 1)\n\
+             \x20   in block 1: ours 1 places, vendor 1\n"
         ),
         "{out}"
     );
@@ -556,6 +617,7 @@ const fn departed_after(
     before: usize,
 ) -> Entry<Mark> {
     Entry::Mark(Mark::Departed(Departure {
+        name: "test",
         vendor_function: function,
         vendor_kinds: kinds,
         vendor_at_most: vendor,
@@ -850,7 +912,28 @@ fn a_departure_admits_the_vendor_s_accesses_made_by_a_helper_of_its_procedure() 
         ("other_fn", false),
     ] {
         let mut out = String::new();
-        let verdict = registration(&mut out, &compared(function), &helper_in_procedure);
+        let verdict = registration(&mut out, &compared(function), &helper_in_procedure).verdict;
         assert_eq!(verdict == Verdict::Same, same, "{function}: {out}");
     }
+}
+
+#[test]
+fn the_counts_of_several_cases_add() {
+    let one = Counts {
+        access_blocks: 1,
+        write_blocks: 2,
+        time_partings: 3,
+    };
+    assert_eq!(
+        one.and(Counts {
+            access_blocks: 10,
+            write_blocks: 20,
+            time_partings: 30
+        }),
+        Counts {
+            access_blocks: 11,
+            write_blocks: 22,
+            time_partings: 33
+        }
+    );
 }

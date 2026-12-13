@@ -111,7 +111,7 @@ manifest says so, `layer = "sans-io"` in `[package.metadata.open-radio]`
 mutated: their host tests are thin. A pull request of tests alone has no
 mutant in its diff; a run over code a diff does not touch is started by hand
 (`workflow_dispatch` with `mutants-package` and, optionally, `mutants-files`,
-globs of its files), and then the host and chip jobs do not run.
+globs of its files), and then the host, chip and vendor-run jobs do not run.
 
 It runs in two stages. `.cargo/mutants.toml` makes the first: the library's
 tests without the searches over every order of events (`--lib -- --skip

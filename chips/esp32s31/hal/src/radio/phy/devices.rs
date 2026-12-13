@@ -16,7 +16,7 @@ use oer_tools_test_journal::{Answers, Read, Region, Write};
 use crate::regions;
 
 pub use crate::peripherals::analog_bus::model::{
-    AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
+    AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, command_of,
 };
 
 pub use super::{
@@ -27,7 +27,7 @@ pub use super::{
     pbus::model::{ModemEnables, Pbus, PbusScript, Published, WifiBaseband},
     power_detector::model::{Conversion, Samples, Sar, SarScript},
 };
-pub use temperature::{SensorOutput, TemperatureSensor};
+pub use temperature::{SensorCode, SensorOutput, TemperatureSensor, code_of};
 
 mod temperature;
 

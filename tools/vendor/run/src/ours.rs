@@ -100,6 +100,7 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
     fn departed(&self, departure: Departure) {
         let admits = departure.accesses();
         self.log.mark(Mark::Departed(planes::Departure {
+            name: name(departure),
             vendor_function: admits.vendor_function,
             vendor_kinds: match admits.vendor_kinds {
                 Kinds::Reads => planes::Kinds::Reads,
@@ -109,6 +110,20 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
             ours_at_most: usize::from(admits.ours_at_most),
             ours_before: usize::from(admits.ours_before),
         }));
+    }
+}
+
+/// A departure's name, as a derivation that follows it names it
+/// ([`crate::derived`]).
+const fn name(departure: Departure) -> &'static str {
+    match departure {
+        Departure::RxDcoControlSavedByRxGainTable => "RxDcoControlSavedByRxGainTable",
+        Departure::RxDcoControlSavedByDcoStep => "RxDcoControlSavedByDcoStep",
+        Departure::RxDcoControlSavedByCrystalDuty => "RxDcoControlSavedByCrystalDuty",
+        Departure::BbI2cTieReleasedBeforeOpen => "BbI2cTieReleasedBeforeOpen",
+        Departure::BbI2cTieReadBeforeSet => "BbI2cTieReadBeforeSet",
+        Departure::TsensDacPrimedAtReset => "TsensDacPrimedAtReset",
+        Departure::TsensDacSelectedAfterPrime => "TsensDacSelectedAfterPrime",
     }
 }
 

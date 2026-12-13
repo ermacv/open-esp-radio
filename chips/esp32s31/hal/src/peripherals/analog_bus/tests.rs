@@ -26,7 +26,10 @@ use oer_tools_test_journal::{
 use super::{
     Fault, Master, ParallelPair, configure_clock_selection, configure_host_map,
     configure_master_registers, data, is_busy, load_command_memory,
-    model::{AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view},
+    model::{
+        AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
+        command_of,
+    },
     publish_command, publish_read_mask, pulse_master_reset, read_byte, read_field, routed,
     routed_field, select_parallel_host_map, set_bbpll_calibration, write_byte, write_field,
     write_parallel_pairs,
@@ -832,6 +835,40 @@ fn commands(log: &Log) -> std::vec::Vec<Command> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn a_control_word_s_access_holds_its_command_alone() {
+    let mut log = JournalLog::new(AnalogMaster::idle());
+    let memory = memory(&mut log);
+    let log = &log;
+    let mut master = master(log, memory);
+    let counter = log.time();
+    write_byte(Master::new(&mut master), BYTE, 0x5a, settle(counter)).expect("idle at once");
+    let entries = log.entries();
+    let accesses: std::vec::Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Access(access) => Some(*access),
+            Entry::Mark(_) => None,
+        })
+        .collect();
+    // The write that published the command holds it whole.
+    let publishing = accesses
+        .iter()
+        .find(|access| access.direction == Direction::Write && command_of(access).is_some());
+    let written = publishing.and_then(command_of);
+    assert_eq!(written, commands(log).first().copied());
+    assert_eq!(
+        written.map(|command| (command.direction, command.address, command.byte)),
+        Some((ReadWrite::Write, BYTE.address(), 0x5a))
+    );
+    // The same word of another block holds none.
+    let elsewhere = publishing.map(|access| oer_tools_test_journal::Access {
+        region: regions::lp_tsens::REGION,
+        ..*access
+    });
+    assert_eq!(elsewhere.as_ref().and_then(command_of), None);
 }
 
 #[test]

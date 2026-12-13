@@ -209,13 +209,13 @@ pub fn case<'n>(
     out: &mut String,
     compared: &Compared,
     names: &impl Fn(u32) -> Option<&'n str>,
-) -> Verdict {
+) -> Judged {
     out.push_str(&format!(
         "case   baseband {:?}, PBUS idle {:?}\n",
         compared.case.baseband, compared.case.idle
     ));
     let ran = ends(out, compared, names);
-    let planes = planes_report::planes(
+    let planes = planes_report::access_plane(
         out,
         Side {
             label: "ours",
@@ -237,15 +237,26 @@ pub fn case<'n>(
         names,
         &compared.vendor.labels,
     );
-    if !ran {
+    let time_partings = time(
+        out,
+        (&compared.ours_view, &compared.vendor_view),
+        &parted.of_accesses,
+        names,
+        &compared.vendor.labels,
+    );
+    let verdict = if !ran {
         Verdict::Stopped
     } else if !any_access(&compared.ours_view, &compared.vendor_view) {
         out.push_str("  nothing compared: neither side made an access\n");
         Verdict::NothingCompared
-    } else if same_state && !parted {
+    } else if same_state && !parted.any() && time_partings == 0 {
         planes
     } else {
         Verdict::Differs
+    };
+    Judged {
+        verdict,
+        counts: parted.counts(time_partings),
     }
 }
 
@@ -280,8 +291,8 @@ fn parts<'n>(
     calls: &[(usize, u32)],
     names: &impl Fn(u32) -> Option<&'n str>,
     vendor_functions: &[(usize, u32)],
-) -> bool {
-    let mut parted = false;
+) -> Parted {
+    let mut parted = Parted::default();
     for plane in [Plane::Accesses, Plane::Writes] {
         let (ours, vendor) = (
             blocks::items(ours_view, plane),
@@ -301,7 +312,6 @@ fn parts<'n>(
             calls.len().saturating_add(1)
         ));
         for (number, block) in found.iter().enumerate() {
-            parted = true;
             block_text(
                 out,
                 number.saturating_add(1),
@@ -311,8 +321,147 @@ fn parts<'n>(
                 vendor_functions,
             );
         }
+        match plane {
+            Plane::Accesses => parted.of_accesses = found,
+            Plane::Writes => parted.write_blocks = found.len(),
+        }
     }
     parted
+}
+
+/// The blocks [`parts`] found: the access plane's, and how many the
+/// writes' plane has.
+#[derive(Default)]
+struct Parted {
+    of_accesses: Vec<Block>,
+    write_blocks: usize,
+}
+
+impl Parted {
+    /// Whether a plane parts in a block.
+    const fn any(&self) -> bool {
+        !self.of_accesses.is_empty() || self.write_blocks > 0
+    }
+
+    /// The comparison's counts, with its time's `time_partings`.
+    const fn counts(&self, time_partings: usize) -> Counts {
+        Counts {
+            access_blocks: self.of_accesses.len(),
+            write_blocks: self.write_blocks,
+            time_partings,
+        }
+    }
+}
+
+/// A comparison's counts: its blocks on each plane and the places where
+/// its time parts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Counts {
+    pub access_blocks: usize,
+    pub write_blocks: usize,
+    pub time_partings: usize,
+}
+
+impl Counts {
+    /// These and `other` added: a comparison of several cases.
+    pub const fn and(self, other: Self) -> Self {
+        Self {
+            access_blocks: self.access_blocks.saturating_add(other.access_blocks),
+            write_blocks: self.write_blocks.saturating_add(other.write_blocks),
+            time_partings: self.time_partings.saturating_add(other.time_partings),
+        }
+    }
+}
+
+/// A comparison's verdict with its counts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Judged {
+    pub verdict: Verdict,
+    pub counts: Counts,
+}
+
+/// Write the time plane of `ours_view` and `vendor_view` to `out`, put by
+/// the access plane's `blocks` ([`crate::time`]): the places compared and
+/// each parting, with the vendor's function there; each parted block's
+/// places, not compared. The number of its partings.
+fn time<'n>(
+    out: &mut String,
+    (ours_view, vendor_view): (&[Viewed], &[Viewed]),
+    blocks: &[Block],
+    names: &impl Fn(u32) -> Option<&'n str>,
+    vendor_functions: &[(usize, u32)],
+) -> usize {
+    let (ours, vendor) = (
+        blocks::items(ours_view, Plane::Accesses),
+        blocks::items(vendor_view, Plane::Accesses),
+    );
+    let compared = crate::time::compare((ours_view, vendor_view), ours.len(), blocks);
+    let in_blocks = if compared.in_blocks.is_empty() {
+        String::new()
+    } else {
+        let (ours_in, vendor_in) =
+            compared
+                .in_blocks
+                .iter()
+                .fold((0_usize, 0_usize), |sum, one| {
+                    (
+                        sum.0.saturating_add(one.ours),
+                        sum.1.saturating_add(one.vendor),
+                    )
+                });
+        format!(
+            "; in {} parted blocks, with them, not compared: ours {ours_in}, vendor {vendor_in}",
+            compared.in_blocks.len()
+        )
+    };
+    out.push_str(&format!(
+        "  time     {} ({} places compared{in_blocks})\n",
+        match compared.partings.len() {
+            0 => "the same".to_owned(),
+            1 => "part at 1 place".to_owned(),
+            count => format!("part at {count} places"),
+        },
+        compared.compared
+    ));
+    let entries = |view: &[Viewed]| {
+        if view.is_empty() {
+            "nothing".to_owned()
+        } else {
+            view.iter()
+                .map(|entry| planes_report::viewed(Some(entry)))
+                .collect::<Vec<_>>()
+                .join("; ")
+        }
+    };
+    for parting in &compared.partings {
+        // The vendor's function: of its first entry there, or of the
+        // access before the place.
+        let at = parting.vendor.first().map(|entry| entry.at).or_else(|| {
+            parting
+                .vendor_after
+                .checked_sub(1)
+                .and_then(|index| vendor.get(index))
+                .map(|(entry, _)| *entry)
+        });
+        out.push_str(&format!(
+            "    after access {} (the vendor's {}){}\n      ours   {}\n      vendor {}\n",
+            parting.ours_after,
+            parting.vendor_after,
+            at.map_or_else(String::new, |at| format!(
+                ", in {}",
+                made_in(names, vendor_functions, at)
+            )),
+            entries(&parting.ours),
+            entries(&parting.vendor),
+        ));
+    }
+    for one in &compared.in_blocks {
+        out.push_str(&format!(
+            "    in block {}: ours {} places, vendor {}\n",
+            one.number, one.ours, one.vendor
+        ));
+    }
+    compared.partings.len()
 }
 
 /// What the declarations' marks explain, found on the plane of every
@@ -322,6 +471,10 @@ fn parts<'n>(
 pub struct Declared {
     /// Each admission, with the plane whose block it explains.
     pub admitted: Vec<(Plane, blocks::Admitted)>,
+    /// Each pair of accesses a derivation explains (ours, the vendor's
+    /// record entries), with its plane: the TSENS DAC's values after its
+    /// departure ([`crate::derived`]).
+    pub derived: Vec<(Plane, (usize, usize))>,
     /// Each mark no block's admission used.
     pub unused: Vec<blocks::Marked>,
 }
@@ -353,6 +506,11 @@ impl Declared {
         // accesses' block other accesses part is explained on its own,
         // by the marks the first left.
         let mut admitted: Vec<(Plane, blocks::Admitted)> = Vec::new();
+        let mut derived: Vec<(Plane, (usize, usize))> = Vec::new();
+        let (ours_all, vendor_all) = (
+            blocks::items(ours_view, Plane::Accesses),
+            blocks::items(vendor_view, Plane::Accesses),
+        );
         for plane in [Plane::Accesses, Plane::Writes] {
             let left: Vec<blocks::Marked> = marks
                 .iter()
@@ -361,8 +519,10 @@ impl Declared {
                 .collect();
             let declared_so_far = Self {
                 admitted: admitted.clone(),
+                derived: derived.clone(),
                 unused: Vec::new(),
             };
+
             let (ours, vendor) = (
                 blocks::items(&declared_so_far.view(ours_view, true), plane),
                 blocks::items(&declared_so_far.view(vendor_view, false), plane),
@@ -372,6 +532,18 @@ impl Declared {
                     blocks::declared(&block, (&ours, &vendor), (&left, plane), made_in)
                 {
                     admitted.extend(found.into_iter().map(|one| (plane, one)));
+                } else if let Some(after) = following(&admitted)
+                    && let Some(pairs) = crate::derived::explained(
+                        &block,
+                        (&ours, &vendor),
+                        (&ours_all, &vendor_all),
+                        after,
+                    )
+                {
+                    derived.extend(pairs.into_iter().map(|pair| (plane, pair)));
+                } else {
+                    // The block stays a parting: neither a departure's
+                    // marks nor a derivation explain it.
                 }
             }
         }
@@ -380,7 +552,11 @@ impl Declared {
             .filter(|mark| !admitted.iter().any(|(_, one)| one.mark == **mark))
             .copied()
             .collect();
-        Self { admitted, unused }
+        Self {
+            admitted,
+            derived,
+            unused,
+        }
     }
 
     /// `view` of ours (`ours`) or of the vendor's without what the
@@ -404,11 +580,17 @@ impl Declared {
                 }
             })
             .collect();
+        let derived: std::collections::BTreeSet<usize> = self
+            .derived
+            .iter()
+            .map(|(_, (ours_at, vendor_at))| if ours { *ours_at } else { *vendor_at })
+            .collect();
         view.iter()
             .filter(|viewed| {
-                !ranges
-                    .iter()
-                    .any(|(first, last)| (*first..=*last).contains(&viewed.at))
+                !derived.contains(&viewed.at)
+                    && !ranges
+                        .iter()
+                        .any(|(first, last)| (*first..=*last).contains(&viewed.at))
             })
             .cloned()
             .collect()
@@ -447,6 +629,15 @@ impl Declared {
                 "  departed: ours departs from the vendor's {function} at {marks} marks, the owner's word given (the vendor's {vendor} accesses and ours {ours}, not compared)\n"
             ));
         }
+        let derived: std::collections::BTreeSet<(usize, usize)> =
+            self.derived.iter().map(|(_, pair)| *pair).collect();
+        if !derived.is_empty() {
+            out.push_str(&format!(
+                "  derived: the TSENS DAC after {}: {} pairs of accesses differ only in the DAC, each side's the selection from its own range (not compared)\n",
+                crate::derived::AFTER,
+                derived.len()
+            ));
+        }
         for ((function, replaced_by), (calls, accesses)) in &overridden {
             out.push_str(&format!(
                 "  overridden: the vendor's model runs libphy's weak {function}, ours {replaced_by}: at {calls} calls ours made {accesses} accesses, not compared\n"
@@ -472,6 +663,19 @@ impl Declared {
         }
         unused_departed
     }
+}
+
+/// Our admitted mark of the departure a derivation follows, as far as the
+/// walk has admitted: a block before it explains nothing by it.
+fn following(admitted: &[(Plane, blocks::Admitted)]) -> Option<usize> {
+    admitted
+        .iter()
+        .find_map(|(_, one)| match one.mark.declaration {
+            blocks::Declaration::Departed(departure) if departure.name == crate::derived::AFTER => {
+                Some(one.mark.at)
+            }
+            _ => None,
+        })
 }
 
 /// One block: where it lies, its counts and kind, how its border after it
@@ -577,7 +781,7 @@ pub fn registration<'n>(
     out: &mut String,
     compared: &registration::Compared,
     names: &impl Fn(u32) -> Option<&'n str>,
-) -> Verdict {
+) -> Judged {
     let (ours, ours_ran) = match &compared.ours {
         Ok(Some(Ok(returned))) => (format!("returned {returned}"), true),
         Ok(Some(Err(failed))) => (format!("failed: {failed:?}"), false),
@@ -622,7 +826,7 @@ pub fn registration<'n>(
     );
     let (ours_view, vendor_view) = (ours_kept.as_slice(), vendor_kept.as_slice());
     let held_by_declarations = declared.report(out);
-    let planes = planes_report::planes(
+    let planes = planes_report::access_plane(
         out,
         Side {
             label: "ours",
@@ -648,18 +852,34 @@ pub fn registration<'n>(
         names,
         &compared.vendor.labels,
     );
+    let time_partings = time(
+        out,
+        (ours_view, vendor_view),
+        &parted.of_accesses,
+        names,
+        &compared.vendor.labels,
+    );
     if let Some(split) = &compared.procedures {
         procedures(out, split, names, &compared.vendor.labels);
     }
-    if !(ours_ran && vendor_ran) {
+    let verdict = if !(ours_ran && vendor_ran) {
         Verdict::Stopped
     } else if !any_access(&compared.ours_view, &compared.vendor_view) {
         out.push_str("  nothing compared: neither side made an access\n");
         Verdict::NothingCompared
-    } else if same_state && same_spans && !parted && !held_by_declarations {
+    } else if same_state
+        && same_spans
+        && !parted.any()
+        && time_partings == 0
+        && !held_by_declarations
+    {
         planes
     } else {
         Verdict::Differs
+    };
+    Judged {
+        verdict,
+        counts: parted.counts(time_partings),
     }
 }
 

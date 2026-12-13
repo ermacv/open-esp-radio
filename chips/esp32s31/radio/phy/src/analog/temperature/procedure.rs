@@ -37,7 +37,7 @@ const RESET_DAC: u8 = 0;
 /// One range of the sensor's table, the 30-byte `phy_tsens_attribute`
 /// object at ROM address 0x2f84_d9ec, named by its DAC.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Range {
+pub enum TemperatureRange {
     Dac5,
     Dac7,
     Dac15,
@@ -45,9 +45,10 @@ enum Range {
     Dac10,
 }
 
-impl Range {
-    /// The range a DAC read from the bus selects, if it is the table's.
-    const fn of_dac(dac: u8) -> Option<Self> {
+impl TemperatureRange {
+    /// The range a DAC read from the bus selects, if it is the table's:
+    /// the one translation of the field's code.
+    pub const fn of_dac(dac: u8) -> Option<Self> {
         match dac {
             5 => Some(Self::Dac5),
             7 => Some(Self::Dac7),
@@ -69,8 +70,8 @@ impl Range {
         }
     }
 
-    /// The range's DAC.
-    const fn dac(self) -> u8 {
+    /// The range's DAC, the field's code.
+    pub const fn dac(self) -> u8 {
         match self {
             Self::Dac5 => 5,
             Self::Dac7 => 7,
@@ -154,6 +155,14 @@ impl Range {
     }
 }
 
+/// The range the read selects after it reads `code` in `found`, the range
+/// whose DAC it found: `found` while it holds the temperature `code` gives
+/// there, else the range that temperature names (`phy_tsens_dac_cal`).
+/// [`temperature`] writes it where it is another than `found`.
+pub const fn selected_from(found: TemperatureRange, code: u8) -> TemperatureRange {
+    found.selected(temperature_from_code(code, found.calibration()))
+}
+
 /// The longest the temperature read waits: the DAC's read, the reset
 /// DAC's write and the range's write.
 #[cfg(test)]
@@ -186,10 +195,16 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
         // first range's DAC (SOURCE: `RESET_DAC`'s). The owner's word,
         // 2026-12-13: the departure is accepted (tasks/671).
         counter.departed(Departure::TsensDacPrimedAtReset);
-        write_field(counter, registers, Range::Dac5.dac_value(), record, site)?;
-        Range::Dac5
+        write_field(
+            counter,
+            registers,
+            TemperatureRange::Dac5.dac_value(),
+            record,
+            site,
+        )?;
+        TemperatureRange::Dac5
     } else {
-        match Range::of_dac(dac) {
+        match TemperatureRange::of_dac(dac) {
             Some(range) => range,
             None => {
                 record.exhausted(site, Transaction::TemperatureDac(dac));
@@ -199,7 +214,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     };
     let code = oer_chips_esp32s31_hal::radio::phy::temperature::read_code(registers);
     let temperature = temperature_from_code(code, current.calibration());
-    let next = current.selected(temperature);
+    let next = selected_from(current, code);
     if dac == RESET_DAC {
         // After the prime the two sides select from other ranges.
         counter.departed(Departure::TsensDacSelectedAfterPrime);
@@ -219,36 +234,70 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
 mod tests {
     use super::*;
 
+    /// The selection from a range and a code: the range while it holds
+    /// the code's temperature there, else the one that temperature names.
+    /// Code 0 is −20 °C in DAC 15's range (calibration 0) and −48 °C in
+    /// DAC 11's (calibration 1): neither holds it.
+    #[test]
+    fn the_selection_is_from_the_range_found_and_the_code() {
+        assert_eq!(
+            selected_from(TemperatureRange::Dac15, 0),
+            TemperatureRange::Dac11
+        );
+        assert_eq!(
+            selected_from(TemperatureRange::Dac11, 0),
+            TemperatureRange::Dac10
+        );
+        // A code whose temperature the range holds keeps it: 50 is
+        // (50 * 44 - 2_052) / 100 = 1 °C in DAC 15's range.
+        assert_eq!(
+            selected_from(TemperatureRange::Dac15, 50),
+            TemperatureRange::Dac15
+        );
+    }
+
     /// The ranges are the vendor's table: each DAC selects its own range,
     /// and the selection outside a range follows `phy_tsens_dac_cal`.
     #[test]
     fn the_ranges_are_the_vendors_table() {
         for (dac, index) in [(5, 0), (7, 1), (15, 2), (11, 3), (10, 4)] {
-            let range = Range::of_dac(dac).expect("a table DAC");
+            let range = TemperatureRange::of_dac(dac).expect("a table DAC");
             assert_eq!((range.dac(), range.index()), (dac, index));
             assert_eq!(range.dac_value().value(), dac);
         }
         for dac in [0, 1, 4, 6, 8, 9, 12, 13, 14, 16, 0xff] {
-            assert_eq!(Range::of_dac(dac), None);
+            assert_eq!(TemperatureRange::of_dac(dac), None);
         }
-        assert_eq!(Range::Dac15.selected(100), Range::Dac5);
-        assert_eq!(Range::Dac15.selected(81), Range::Dac7);
-        assert_eq!(Range::Dac5.selected(-9), Range::Dac15);
-        assert_eq!(Range::Dac5.selected(-30), Range::Dac10);
-        assert_eq!(Range::Dac5.selected(-29), Range::Dac11);
-        assert_eq!(Range::Dac5.selected(50), Range::Dac5);
-        assert_eq!(Range::Dac5.selected(125), Range::Dac5);
-        assert_eq!(Range::Dac10.selected(-40), Range::Dac10);
+        assert_eq!(
+            TemperatureRange::Dac15.selected(100),
+            TemperatureRange::Dac5
+        );
+        assert_eq!(TemperatureRange::Dac15.selected(81), TemperatureRange::Dac7);
+        assert_eq!(TemperatureRange::Dac5.selected(-9), TemperatureRange::Dac15);
+        assert_eq!(
+            TemperatureRange::Dac5.selected(-30),
+            TemperatureRange::Dac10
+        );
+        assert_eq!(
+            TemperatureRange::Dac5.selected(-29),
+            TemperatureRange::Dac11
+        );
+        assert_eq!(TemperatureRange::Dac5.selected(50), TemperatureRange::Dac5);
+        assert_eq!(TemperatureRange::Dac5.selected(125), TemperatureRange::Dac5);
+        assert_eq!(
+            TemperatureRange::Dac10.selected(-40),
+            TemperatureRange::Dac10
+        );
     }
 
     /// ROM `phy_tsens_attribute` at 0x2f84_d9ec, written out here: each
     /// range's DAC, index, calibration offset and two ends.
-    const TABLE: [(Range, u8, u8, i8, i16, i16); 5] = [
-        (Range::Dac5, 5, 0, -2, 50, 125),
-        (Range::Dac7, 7, 1, -1, 20, 100),
-        (Range::Dac15, 15, 2, 0, -10, 80),
-        (Range::Dac11, 11, 3, 1, -30, 50),
-        (Range::Dac10, 10, 4, 2, -40, 20),
+    const TABLE: [(TemperatureRange, u8, u8, i8, i16, i16); 5] = [
+        (TemperatureRange::Dac5, 5, 0, -2, 50, 125),
+        (TemperatureRange::Dac7, 7, 1, -1, 20, 100),
+        (TemperatureRange::Dac15, 15, 2, 0, -10, 80),
+        (TemperatureRange::Dac11, 11, 3, 1, -30, 50),
+        (TemperatureRange::Dac10, 10, 4, 2, -40, 20),
     ];
 
     /// Each range holds its two ends and the temperature beside each inside,
@@ -275,14 +324,14 @@ mod tests {
     #[test]
     fn the_selection_turns_at_the_vendor_s_four_thresholds() {
         for (from, temperature, selected) in [
-            (Range::Dac10, 100, Range::Dac5),
-            (Range::Dac10, 99, Range::Dac7),
-            (Range::Dac10, 80, Range::Dac7),
-            (Range::Dac10, 79, Range::Dac15),
-            (Range::Dac5, -9, Range::Dac15),
-            (Range::Dac5, -10, Range::Dac11),
-            (Range::Dac5, -29, Range::Dac11),
-            (Range::Dac5, -30, Range::Dac10),
+            (TemperatureRange::Dac10, 100, TemperatureRange::Dac5),
+            (TemperatureRange::Dac10, 99, TemperatureRange::Dac7),
+            (TemperatureRange::Dac10, 80, TemperatureRange::Dac7),
+            (TemperatureRange::Dac10, 79, TemperatureRange::Dac15),
+            (TemperatureRange::Dac5, -9, TemperatureRange::Dac15),
+            (TemperatureRange::Dac5, -10, TemperatureRange::Dac11),
+            (TemperatureRange::Dac5, -29, TemperatureRange::Dac11),
+            (TemperatureRange::Dac5, -30, TemperatureRange::Dac10),
         ] {
             assert!(!from.holds(temperature), "{from:?} {temperature}");
             assert_eq!(

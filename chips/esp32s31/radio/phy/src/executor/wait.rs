@@ -148,6 +148,14 @@ pub enum Departure {
     ///
     /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
     RxDcoControlSavedByDcoStep,
+    /// The same read, made by the vendor's `phy_xtal_duty_cal` at its
+    /// entry, to write the field's bits back at its end; ours writes the
+    /// known value (`oer_chips_esp32s31_hal::radio::phy::rx_dco`'s
+    /// `CONTROL_LEFT`). The PHY line's reading: oer-notes
+    /// `research/671-access-blocks-2026-12-13.md`, family 6.
+    ///
+    /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
+    RxDcoControlSavedByCrystalDuty,
     /// The read of `PMU.IMM_HP_CK_POWER_0` and the write of the word with
     /// its baseband I2C power tie (bit 28) zero that the vendor's
     /// `phy_open_i2c_xpd_new` makes before its delay; ours writes nothing
@@ -222,6 +230,7 @@ impl Departure {
             Self::RxDcoControlSavedByDcoStep => {
                 ("phy_pbus_rx_dco_cal_1step_new", Kinds::Reads, 1, 0, 0)
             }
+            Self::RxDcoControlSavedByCrystalDuty => ("phy_xtal_duty_cal", Kinds::Reads, 1, 0, 0),
             // A read of the word and its write.
             Self::BbI2cTieReleasedBeforeOpen => {
                 ("phy_open_i2c_xpd_new", Kinds::ReadsAndWrites, 2, 0, 0)

@@ -1,0 +1,95 @@
+use super::*;
+
+fn judged(code: u8, access_blocks: usize, write_blocks: usize, time_partings: usize) -> Ran {
+    Ran::Judged {
+        code,
+        counts: Counts {
+            access_blocks,
+            write_blocks,
+            time_partings,
+        },
+    }
+}
+
+fn row(name: &str, ran: Ran) -> Row {
+    Row {
+        name: name.to_owned(),
+        ran,
+    }
+}
+
+#[test]
+fn the_rows_are_read_back_as_written() {
+    let written = [
+        row("registration", judged(1, 10, 0, 101)),
+        row("channel", judged(0, 0, 0, 0)),
+        row("close", Ran::Failed),
+    ];
+    let text = rows(&written);
+    assert_eq!(
+        text,
+        "registration\t1\t10\t0\t101\nchannel\t0\t0\t0\t0\nclose\t2\t-\t-\t-\n"
+    );
+    let Base::Rows(read) = Base::of(&text) else {
+        panic!("the rows read");
+    };
+    assert_eq!(read.len(), 3);
+    for one in &written {
+        assert_eq!(read.get(&one.name), Some(&one.ran), "{}", one.name);
+    }
+}
+
+#[test]
+fn a_line_that_is_no_row_leaves_the_base_unread_and_says_which() {
+    assert_eq!(
+        Base::of("channel\t0\t0\t0\t0\nchannel 0\n"),
+        Base::Unreadable("line 2 is no row: \"channel 0\"".to_owned())
+    );
+    let table = markdown(
+        &[row("channel", judged(0, 0, 0, 0))],
+        Some(&Base::of("x\t1\n")),
+    );
+    assert!(
+        table.contains("| channel | 0 | 0 | 0 | 0 | base unread |\n"),
+        "{table}"
+    );
+    assert!(
+        table.contains("could not be read: line 1 is no row"),
+        "{table}"
+    );
+}
+
+#[test]
+fn each_row_is_marked_by_what_changed_since_the_base() {
+    let base = Base::of(
+        "registration\t1\t10\t0\t101\nchannel\t0\t0\t0\t0\nclose\t1\t1\t1\t7\nold\t0\t0\t0\t0\n",
+    );
+    let table = markdown(
+        &[
+            row("registration", judged(1, 9, 0, 101)),
+            row("channel", judged(0, 0, 0, 0)),
+            row("close", Ran::Failed),
+            row("fresh", judged(0, 0, 0, 0)),
+        ],
+        Some(&base),
+    );
+    assert_eq!(
+        table,
+        "| comparison | exit | access blocks | write blocks | time partings | since the base |\n\
+         |---|---:|---:|---:|---:|---|\n\
+         | registration | 1 | 9 | 0 | 101 | **access blocks 10 → 9** |\n\
+         | channel | 0 | 0 | 0 | 0 |  |\n\
+         | close | 2 | - | - | - | **exit 1 → 2, access blocks 1 → -, write blocks 1 → -, time partings 7 → -** |\n\
+         | fresh | 0 | 0 | 0 | 0 | new |\n\
+         | old | | | | | **gone** |\n"
+    );
+}
+
+#[test]
+fn without_a_base_nothing_is_marked() {
+    let table = markdown(&[row("channel", judged(0, 0, 0, 0))], None);
+    assert!(
+        table.ends_with("| channel | 0 | 0 | 0 | 0 | no base |\n"),
+        "{table}"
+    );
+}
