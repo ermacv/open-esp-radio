@@ -710,7 +710,7 @@ mod rx_saturation {
 
     #[test]
     fn the_rx_saturation_forces_samples_and_takes_the_debug_mode_down() {
-        use oer_chips_esp32s31_hal::radio::phy::{iq_estimator, pbus::port};
+        use oer_chips_esp32s31_hal::radio::phy::{agc, iq_estimator, pbus::port};
         use oer_chips_family_radio_phy::pbus::{configure_debug_mode, configure_work_mode};
         for stuck in [None, Some(0), Some(5), Some(10)] {
             for active in [0, 1, 42, 100, 200] {
@@ -735,7 +735,14 @@ mod rx_saturation {
                                 let _ = iq_estimator::sample_activity(hardware);
                             }
                         }
-                        let _ = configure_work_mode(&mut port(hardware));
+                        // ROM `phy_pbus_force_mode(0)`: the work mode, and
+                        // for the enabled Wi-Fi baseband of these models
+                        // its pulse between 1 µs and 2 µs.
+                        assert!(configure_work_mode(&mut port(hardware)));
+                        settle(counter, 1);
+                        agc::configure_pbus_work_mode_pulse(hardware);
+                        settle(counter, 2);
+                        agc::clear_pbus_work_mode_pulse(hardware);
                     },
                 );
                 match stuck {
@@ -1576,8 +1583,8 @@ mod bounds {
         );
     }
 
-    /// The saturation's bound is its eleven force tests at their longest
-    /// and its settle; the run with every force test idle at its last
+    /// The saturation's bound is its eleven force tests at their longest,
+    /// its settle and the work mode's two settles; the run with every force test idle at its last
     /// read spins within it, and a force test that never ends ends it.
     #[test]
     fn the_rx_saturation_spins_within_its_bound() {
@@ -1593,9 +1600,11 @@ mod bounds {
         let forces = run.force_tests;
         assert_eq!(forces, 11);
         let bound = crate::rx::saturation::RX_SATURATION_BOUND.as_micros();
-        assert_eq!(bound, forces * FORCE_TEST_BOUND.as_micros() + 5);
+        assert_eq!(bound, forces * FORCE_TEST_BOUND.as_micros() + 5 + 1 + 2);
+        // Each settle may pass its end by a sample: the force tests', the
+        // check's and the work mode's two.
         assert!(
-            run.micros <= bound + (forces + 1) * SAMPLE_PAST,
+            run.micros <= bound + (forces + 3) * SAMPLE_PAST,
             "{} µs",
             run.micros
         );

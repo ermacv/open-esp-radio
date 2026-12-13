@@ -70,22 +70,35 @@ const SATURATION_SETTLE: oer_portable_settle::SettleLimit =
     };
 
 /// The longest [`rx_saturation`] spins: its eleven force tests, each at
-/// its longest, and its settle; the samples are reads.
+/// its longest, its settle and the work mode's two settles; the samples
+/// are reads.
 #[cfg(test)]
 pub(crate) const RX_SATURATION_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
         PHY_RX_SATURATION_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-            + PHY_RX_SATURATION_DELAY_MICROS as u64,
+            + PHY_RX_SATURATION_DELAY_MICROS as u64
+            + crate::analog::pbus::WORK_MODE_BOUND.as_micros(),
     );
 
 /// PBUS in its debug mode, a level run by [`crate::scope::within`]: the
-/// debug mode its set-up, the work mode its take-down; neither can fail.
-struct DebugMode<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> {
+/// debug mode its set-up, the work mode with its pulse its take-down;
+/// neither can fail.
+struct DebugMode<
+    'a,
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> {
+    counter: &'a K,
     registers: &'a mut R,
+    delay: core::marker::PhantomData<D>,
 }
 
-impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> crate::scope::Level
-    for DebugMode<'_, R>
+impl<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> crate::scope::Level for DebugMode<'_, D, K, R>
 {
     type Fault = crate::fault::PhyFault;
 
@@ -97,12 +110,14 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> crate::scope::L
     }
 
     fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
-        // The check writes the work mode alone: the pulse PBUS's clear
-        // gives an enabled Wi-Fi baseband is not the check's, so the
-        // answer that it must settle is not read.
-        let _ = oer_chips_family_radio_phy::pbus::configure_work_mode(
-            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
-        );
+        // SOURCE: rev0 ROM `phy_pbus_force_mode(0)` at the end of pinned
+        // libphy `phy_check_rx_sat` (Blobray `function-records`,
+        // `0x2f82413e`..`0x2f824186`): after the work mode it reads
+        // `WIFI_BB_CFG & 2` and, set, holds 1 µs, sets bit 23 of
+        // `wifi_bb+0x02c`, holds 2 µs and clears it
+        // (oer-notes/research/671-the-22-blocks-2026-12-13.md, block 18).
+        // The two settles are the take-down's bounded settles.
+        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
         None
     }
 }
@@ -110,7 +125,8 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> crate::scope::L
 /// The RX saturation check, whole: pinned libphy `phy_check_rx_sat`. PBUS
 /// in its debug mode ([`DebugMode`]), the eleven force tests, the 5 µs
 /// settle, then [`PHY_RX_SATURATION_SAMPLE_COUNT`] samples of the activity
-/// indication; the work mode is written back on every way out.
+/// indication; the work mode, with its pulse when the Wi-Fi baseband is
+/// enabled, is written back on every way out.
 ///
 /// # Errors
 ///
@@ -130,7 +146,12 @@ pub(crate) fn rx_saturation<
             panic!("the backend completes the saturation's settle");
         }
     }
-    crate::scope::within(DebugMode { registers }, |level| {
+    let level = DebugMode::<D, K, _> {
+        counter,
+        registers,
+        delay: core::marker::PhantomData,
+    };
+    crate::scope::within(level, |level| {
         for index in 0..PHY_RX_SATURATION_PBUS_COUNT {
             crate::analog::pbus::force(
                 counter,
