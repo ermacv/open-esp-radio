@@ -1169,6 +1169,13 @@ pub(crate) enum Answer {
     TrackedUp(service::TrackedUp),
     PbusLooped(service::PbusLooped),
     DcPaged(service::DcPaged),
+    Peeked(service::Peeked),
+}
+
+impl From<service::Peeked> for Answer {
+    fn from(answer: service::Peeked) -> Self {
+        Self::Peeked(answer)
+    }
 }
 
 impl From<service::DcPaged> for Answer {
@@ -1332,6 +1339,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::TrackedUp(answer) => frame.write(answer),
             Self::PbusLooped(answer) => frame.write(answer),
             Self::DcPaged(answer) => frame.write(answer),
+            Self::Peeked(answer) => frame.write(answer),
         }
     }
 }
