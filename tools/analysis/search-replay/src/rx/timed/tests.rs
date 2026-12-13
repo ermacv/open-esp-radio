@@ -254,3 +254,51 @@ fn the_report_names_its_five_points() {
         signed_milli(centre)
     )));
 }
+
+/// A reading of several attempts is busy when one of them saw activity:
+/// two attempts in one burst, the first quiet and the second active, read
+/// as one reading of two, are busy; each alone is read by its own.
+#[test]
+fn a_reading_with_one_active_attempt_of_several_is_busy() {
+    let clocks = Clocks {
+        at: [0, 60_000_000],
+        offset: [0, 0],
+        bound: [0, 0],
+    };
+    let bursts = [Burst {
+        on: 10_000,
+        off: 60_000,
+    }];
+    let gain = Gain {
+        stage: Stage::Baseband,
+        bank: Bank::Shared,
+        index: 7,
+    };
+    let attempt = |end: u64, activity: u32| Timed {
+        pass: 0,
+        gain,
+        attempt: Attempt {
+            i: 0,
+            q: 0,
+            power: 50,
+        },
+        activity,
+        cycles: 9_120,
+        samples: 20,
+        end,
+        ended: Some(Ended::Exhausted),
+    };
+    let attempts = [attempt(30_000, 0), attempt(30_050, 9)];
+    let scale = Scale {
+        clocks,
+        bursts: &bursts,
+        shift: 0,
+        margin: 1_000,
+    };
+    let two = readings(&scale, &attempts, gain, 2);
+    assert_eq!((two.first.burst, two.first.burst_busy), (1, 1));
+    assert_eq!((two.runs.burst, two.runs.burst_busy), (1, 1));
+    let one = readings(&scale, &attempts, gain, 1);
+    assert_eq!((one.first.burst, one.first.burst_busy), (1, 0));
+    assert_eq!((one.runs.burst, one.runs.burst_busy), (2, 1));
+}
