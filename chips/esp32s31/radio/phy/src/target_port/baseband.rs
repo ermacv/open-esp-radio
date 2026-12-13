@@ -211,7 +211,12 @@ where
     // HW_S31_BLUETOOTH_GAIN_STEP_20261129). Not known: whether Wi-Fi needs
     // what it leaves (the gain memory it publishes, the analog and PBUS
     // state it ends in), so it stays.
-    bluetooth(completer, registers, state, done).await?;
+    // TRIAL (tasks/674): a build with `OER_TRIAL_NO_BT` set skips the step.
+    if option_env!("OER_TRIAL_NO_BT").is_none() {
+        bluetooth(completer, registers, state, done).await?;
+    } else {
+        let _skipped = done;
+    }
     crate::analog::pbus::memory::pbus_memory(registers);
     Ok(())
 }

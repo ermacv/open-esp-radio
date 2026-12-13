@@ -152,7 +152,20 @@ pub enum ScanEvent {
     /// A round of an RX DC search forces these codes.
     RxCodes { i: u16, q: u16 },
     /// One estimate of an RX DC minimum search.
-    RxAttempt { i: i32, q: i32, power: i32 },
+    RxAttempt {
+        i: i32,
+        q: i32,
+        power: i32,
+        /// TRIAL (tasks/674): the counter's samples, enable to ready.
+        cycles: u32,
+        /// TRIAL (tasks/674): the readiness poll's reads.
+        samples: u32,
+        /// TRIAL (tasks/674): the activity edges until ready.
+        activity: u16,
+    },
+    /// TRIAL (tasks/674): the noise floor's raw 12-bit code
+    /// (`wifi_bb+0x08c`), its reading's place: 0 before the pass, 1 after.
+    Noise { place: u8, code: u16 },
     /// The RX DC search ended with these codes.
     RxEnd { converged: bool, i: u16, q: u16 },
 }

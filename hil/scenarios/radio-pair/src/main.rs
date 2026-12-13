@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 16] = [
+const CASES: [Case; 18] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -94,6 +94,18 @@ const CASES: [Case; 16] = [
     Case {
         name: "r6-alone",
         run: r6_alone,
+    },
+    // TRIAL (tasks/674): the registration's and the channel's words, read
+    // back after the registration and after a forced pass.
+    Case {
+        name: "t674-words",
+        run: t674_words,
+    },
+    // TRIAL (tasks/674): forced passes journaled with the noise floor and the
+    // attempts' three fields, five in quiet, five with the sender on air.
+    Case {
+        name: "t674-busy",
+        run: t674_busy,
     },
     Case {
         name: "stop",
@@ -707,6 +719,151 @@ fn scan_journal(cx: &mut Cx<'_>) -> Result<Vec<u32>, Failure> {
             }
         }
     }
+}
+
+/// TRIAL (tasks/674): every page of a peek table on the receiver.
+fn t674_peek(cx: &mut Cx<'_>, table: service::PeekTable) -> Result<Vec<u32>, Failure> {
+    let mut values = Vec::new();
+    let mut next = 0_u16;
+    loop {
+        match cx
+            .device(RECEIVER)?
+            .call(service::Peek { table, page: next }, STEP)?
+        {
+            service::Peeked::Page {
+                pages,
+                values: these,
+                ..
+            } => {
+                values.extend(these);
+                next = next.saturating_add(1);
+                if next >= pages {
+                    return Ok(values);
+                }
+            }
+            service::Peeked::Refused(refusal) => {
+                return Err(Failure::Fail(format!(
+                    "peek {table:?} page {next}: {refusal:?}"
+                )));
+            }
+        }
+    }
+}
+
+/// TRIAL (tasks/674): the words and the analog registers, as
+/// `(address, value)` and `(block, index, value)`.
+fn t674_read(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+    let words = t674_peek(cx, service::PeekTable::Words)?;
+    let analog = t674_peek(cx, service::PeekTable::Analog)?;
+    let words: Vec<(String, String)> = service::PEEK_WORDS
+        .iter()
+        .zip(&words)
+        .map(|(address, value)| (format!("{address:#010x}"), format!("{value:#010x}")))
+        .collect();
+    let analog: Vec<(u8, u8, u32)> = service::PEEK_ANALOG
+        .iter()
+        .zip(&analog)
+        .map(|(&(block, index), &value)| (block, index, value))
+        .collect();
+    keep(cx, RECEIVER, &format!("{name}-words"), &words);
+    keep(cx, RECEIVER, &format!("{name}-analog"), &analog);
+    Ok(())
+}
+
+/// TRIAL (tasks/674): the receiver brought up (its registration and its
+/// channel), its words read; taken down; brought up with one forced pass,
+/// its words read again; taken down.
+fn t674_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let up = cx.device(RECEIVER)?.call(BringUp, BRING_UP)?;
+    keep(cx, RECEIVER, "t674-up", &up);
+    if !matches!(up, BroughtUp::Up { .. }) {
+        return Err(Failure::Fail(format!("bring-up: {up:?}")));
+    }
+    t674_read(cx, "t674-registered")?;
+    cx.device(RECEIVER)?.call(
+        service::TakeDown {
+            kind: service::TakeDownKind::FromOpen,
+        },
+        BRING_UP,
+    )?;
+    let tracked = cx.device(RECEIVER)?.call(
+        service::BringUpTracked {
+            threshold: PassThreshold::Zero,
+            journal: service::Journal::Off,
+        },
+        BRING_UP,
+    )?;
+    keep(cx, RECEIVER, "t674-tracked", &tracked);
+    if !matches!(tracked, service::TrackedUp::Up { .. }) {
+        return Err(Failure::Fail(format!("tracked bring-up: {tracked:?}")));
+    }
+    t674_read(cx, "t674-passed")?;
+    cx.device(RECEIVER)?.call(
+        service::TakeDown {
+            kind: service::TakeDownKind::FromOpen,
+        },
+        BRING_UP,
+    )?;
+    Ok(())
+}
+
+/// TRIAL (tasks/674): ten lives, each a bring-up with one forced pass
+/// journaled (the noise floor before and after, each attempt's three
+/// fields): five in quiet, five with the sender on a fresh boot posting
+/// 4 000 broadcast Probe Requests of 1 500 octets at 6 Mbit/s back to back
+/// before the life.
+fn t674_busy(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut passes = Vec::new();
+    let mut journals = Vec::new();
+    let mut bursts = Vec::new();
+    let mut loud = false;
+    for life in 0..10 {
+        if life == 5 {
+            first_frame::fresh_sender(cx, Some([0x02, 0x00, 0x00, 0x00, 0x06, 0x74]))?;
+            loud = true;
+        }
+        let posted = if loud {
+            Some(cx.device(SENDER)?.post(service::Burst {
+                to: service::To::ProbeRequest { length: 1_500 },
+                frames: 4_000,
+                gap_micros: 0,
+                rate: service::Rate::Ofdm6M,
+            })?)
+        } else {
+            None
+        };
+        let up = cx.device(RECEIVER)?.call(
+            service::BringUpTracked {
+                threshold: PassThreshold::Zero,
+                journal: service::Journal::On,
+            },
+            BRING_UP,
+        )?;
+        let ok = matches!(up, service::TrackedUp::Up { .. });
+        passes.push((loud, up));
+        if ok {
+            journals.push((loud, scan_journal(cx)?));
+            cx.device(RECEIVER)?.call(
+                service::TakeDown {
+                    kind: service::TakeDownKind::FromOpen,
+                },
+                BRING_UP,
+            )?;
+        }
+        if let Some(posted) = posted {
+            bursts.push(
+                cx.device(SENDER)?
+                    .wait(posted, ring_full::burst_bound(4_000))?,
+            );
+        }
+        if !ok {
+            break;
+        }
+    }
+    keep(cx, SENDER, "t674-bursts", &bursts);
+    keep(cx, RECEIVER, "t674-passes", &passes);
+    keep(cx, RECEIVER, "t674-journals", &journals);
+    Ok(())
 }
 
 /// TRIAL (tasks/648): fifteen lives, each a bring-up with one forced pass

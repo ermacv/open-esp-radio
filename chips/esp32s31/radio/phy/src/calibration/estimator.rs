@@ -70,6 +70,11 @@ pub struct PhyDcIqEstimateOutcome {
     /// Rust-owned replacement for the diagnostic halfword that ROM mutates
     /// through `phy_param_rom + 0x1ac`.
     pub readiness_activity_edges: u16,
+    /// TRIAL (tasks/674): the readiness poll's reads until ready.
+    pub readiness_reads: u32,
+    /// TRIAL (tasks/674): the counter's samples from the enable's start to
+    /// readiness.
+    pub cycles: u32,
 }
 
 /// One of the estimator's two enable writes, with the HAL's name of what it
@@ -170,6 +175,8 @@ pub(crate) const DC_IQ_BOUND: Duration = Duration::from_micros(
 pub(crate) struct Readiness {
     pub(crate) ready: bool,
     pub(crate) activity_edges: u16,
+    /// TRIAL (tasks/674): the poll's reads.
+    pub(crate) reads: u32,
 }
 
 /// The estimator's readiness poll, the one every procedure over the
@@ -190,6 +197,7 @@ pub(crate) fn await_ready<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
     let mut readiness = Readiness {
         ready: false,
         activity_edges: 0,
+        reads: 0,
     };
     for _ in 0..READINESS_SAMPLES {
         reads = reads.saturating_add(1);
@@ -212,6 +220,7 @@ pub(crate) fn await_ready<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
         reads,
         readiness.ready,
     );
+    readiness.reads = reads;
     readiness
 }
 
@@ -272,8 +281,10 @@ pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyDcIqEstimateOutcome, PhyFault> {
+    let began = counter.sample();
     enable::<D, K>(counter, registers, request.control);
     let readiness = await_ready::<D, K>(counter, registers);
+    let cycles = counter.sample().wrapping_sub(began);
     let accumulators = readiness.ready.then(|| read_accumulators_target(registers));
     disable::<D, K>(counter, registers);
     match accumulators {
@@ -281,6 +292,8 @@ pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
             request,
             estimate: calculate_dc_iq_estimate(request, accumulators),
             readiness_activity_edges: readiness.activity_edges,
+            readiness_reads: readiness.reads,
+            cycles,
         }),
         None => {
             record.exhausted(site, Transaction::EstimatorReady);

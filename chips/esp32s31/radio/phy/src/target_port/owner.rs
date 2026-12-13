@@ -412,7 +412,7 @@ where
     let timer = parts.timer;
     let mut loan = parts.radio.phy_loan(parts.right);
     let (registers, _grant) = loan.hardware_and_grant();
-    let mut record = crate::record::PhyRecord::Clean;
+    let mut record = crate::record::PhyRecord::CLEAN;
     let site = crate::record::WaitSite::RxGain;
     let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_FIRST);
     let first = timer.sample();
@@ -434,6 +434,34 @@ where
         site,
     );
     spent
+}
+
+/// TRIAL (tasks/674, not for a PR): one analog byte, at (`block`, `index`),
+/// read whole on the open RF; none where no host serves the block or the
+/// transaction did not end.
+pub fn trial_read_analog<T, D>(open: &mut RfOpen<'_, T, D>, block: u8, index: u8) -> Option<u8>
+where
+    T: oer_portable_settle::SettleCounter
+        + oer_portable_clock::Clock
+        + crate::executor::wait::WaitTally,
+    D: PhyShortDelay,
+{
+    let parts = open.0.parts();
+    let timer = parts.timer;
+    let mut loan = parts.radio.phy_loan(parts.right);
+    let (registers, _grant) = loan.hardware_and_grant();
+    let byte = oer_chips_esp32s31_hal::peripherals::analog_bus::routed(
+        crate::analog::i2c::Address::new(block, index),
+    )?;
+    let mut record = crate::record::PhyRecord::CLEAN;
+    crate::analog::i2c::read_byte(
+        timer,
+        registers,
+        byte,
+        &mut record,
+        crate::record::WaitSite::RxGain,
+    )
+    .ok()
 }
 
 /// Enable the Wi-Fi baseband receive path: the vendor `phy_wifi_enable_set`

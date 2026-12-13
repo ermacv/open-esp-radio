@@ -426,6 +426,9 @@ pub(crate) fn rx_dc_minimum<
             i: outcome.estimate.i,
             q: outcome.estimate.q,
             power: outcome.estimate.power,
+            cycles: outcome.cycles,
+            samples: outcome.readiness_reads,
+            activity: outcome.readiness_activity_edges,
         });
         if let PhyRxDcMinimumDecision::Complete(outcome) = policy.accept(request, outcome) {
             return Ok(outcome);

@@ -82,6 +82,8 @@ oer_protocols_hil_protocol::messages! {
     endpoint BringUpTracked = "radio-pair/bring-up-tracked" => TrackedUp;
     endpoint PbusLoop = "radio-pair/pbus-loop" => PbusLooped;
     endpoint DcJournal = "radio-pair/dc-journal" => DcPaged;
+    endpoint Peek = "radio-pair/peek" => Peeked;
+    topic Peeked = "radio-pair/peeked";
     topic DcPaged = "radio-pair/dc-paged";
     topic PbusLooped = "radio-pair/pbus-looped";
     topic TrackedUp = "radio-pair/tracked-up";
@@ -961,6 +963,132 @@ pub enum DcPaged {
     Refused(Refusal),
 }
 
+/// TRIAL (tasks/674): which table a [`Peek`] reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PeekTable {
+    /// [`PEEK_WORDS`], each word read once.
+    Words,
+    /// [`PEEK_ANALOG`], each byte read on the analog bus; `u32::MAX` where
+    /// its transaction did not end.
+    Analog,
+}
+
+/// TRIAL (tasks/674): a page of a table's values, read while up, in the
+/// table's order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Peek {
+    pub table: PeekTable,
+    pub page: u16,
+}
+
+/// The values a [`Peeked`] page carries.
+pub const PEEK_PAGE: usize = 40;
+
+/// The answer to [`Peek`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Peeked {
+    Page {
+        page: u16,
+        pages: u16,
+        values: heapless::Vec<u32, PEEK_PAGE>,
+    },
+    Refused(Refusal),
+}
+
+/// TRIAL (tasks/674): the words the registration and the channel write on the
+/// models (`cargo vendor-run registration` and `channel` at three widths,
+/// their state plane), by absolute address.
+pub const PEEK_WORDS: [u32; 157] = [
+    0x2010001c, 0x20100024, 0x20100028, 0x2010002c, 0x20100030, 0x20100034, 0x20100038, 0x20100400,
+    0x20100408, 0x2010040c, 0x20100410, 0x20100418, 0x2010041c, 0x20100438, 0x20100448, 0x2010044c,
+    0x20100450, 0x20100800, 0x20100808, 0x2010080c, 0x20100810, 0x20100814, 0x20100818, 0x20100844,
+    0x20100848, 0x2010084c, 0x20100850, 0x20100854, 0x20100858, 0x2010085c, 0x20100860, 0x20100864,
+    0x20100868, 0x2010086c, 0x20100870, 0x20100874, 0x20100884, 0x2010088c, 0x20100894, 0x201008bc,
+    0x20100c04, 0x20100c08, 0x20100c0c, 0x20100c20, 0x2010f800, 0x2010f804, 0x2010f818, 0x2010f81c,
+    0x2010f820, 0x2010f824, 0x2010f828, 0x2010f82c, 0x2010fc00, 0x2010fc04, 0x2010fc08, 0x2010fc0c,
+    0x2010fc10, 0x2010fc14, 0x2010fc18, 0x2010fc1c, 0x2010fc20, 0x2010fc24, 0x2010fc28, 0x2010fc2c,
+    0x2010fc30, 0x2010fc34, 0x2010fc38, 0x2010fc3c, 0x2010fc40, 0x2010fc44, 0x2010fc48, 0x2010fc4c,
+    0x2010fc50, 0x2010fc54, 0x2010fc58, 0x2010fc5c, 0x2010fc60, 0x2010fc64, 0x2010fc68, 0x2010fc6c,
+    0x2010fc70, 0x2010fc74, 0x2010fc78, 0x2010fc7c, 0x2010fc80, 0x2010fc84, 0x2010fc88, 0x2010fc8c,
+    0x2010fc90, 0x2010fc94, 0x2010fc98, 0x2010fc9c, 0x2010fca0, 0x2010fca4, 0x2010fca8, 0x2010fcac,
+    0x2010fcb0, 0x20701068, 0x20710030, 0x20818000, 0x20818018, 0x2010f028, 0x20109c18, 0x2070401c,
+    0x20704184, 0x20704208, 0x20107018, 0x2010702c, 0x20107030, 0x20107044, 0x20107048, 0x2010705c,
+    0x20107064, 0x20107068, 0x20107094, 0x201070a0, 0x20107104, 0x20107114, 0x20107120, 0x20107124,
+    0x20107128, 0x2010713c, 0x20107400, 0x20107428, 0x20107454, 0x20107458, 0x2010745c, 0x20107460,
+    0x20107808, 0x20107848, 0x20107890, 0x201078a4, 0x201078c8, 0x201078dc, 0x20107c00, 0x20107c30,
+    0x20107c3c, 0x20107c40, 0x20107c44, 0x20107c50, 0x20107c6c, 0x20107c80, 0x20107ca8, 0x20107cd0,
+    0x20108004, 0x20108010, 0x20108018, 0x2010801c, 0x20108020, 0x20108028, 0x2010802c, 0x20108070,
+    0x20108078, 0x2010448c, 0x20107ce4, 0x20107ce0, 0x20104400,
+];
+
+/// TRIAL (tasks/674): the analog registers the registration changes on the
+/// models, as (block, index).
+pub const PEEK_ANALOG: [(u8, u8); 63] = [
+    (97, 7),
+    (97, 8),
+    (97, 10),
+    (98, 0),
+    (98, 1),
+    (98, 2),
+    (98, 4),
+    (98, 11),
+    (98, 13),
+    (98, 15),
+    (98, 19),
+    (98, 20),
+    (98, 21),
+    (99, 0),
+    (99, 3),
+    (99, 4),
+    (99, 5),
+    (99, 6),
+    (102, 2),
+    (102, 4),
+    (103, 0),
+    (103, 2),
+    (103, 3),
+    (103, 4),
+    (103, 5),
+    (103, 6),
+    (103, 7),
+    (103, 12),
+    (103, 13),
+    (103, 14),
+    (103, 15),
+    (103, 20),
+    (103, 21),
+    (103, 22),
+    (103, 23),
+    (103, 24),
+    (103, 25),
+    (103, 28),
+    (103, 29),
+    (103, 30),
+    (103, 31),
+    (105, 3),
+    (105, 4),
+    (105, 6),
+    (106, 0),
+    (106, 1),
+    (107, 1),
+    (107, 2),
+    (107, 3),
+    (107, 4),
+    (107, 5),
+    (107, 6),
+    (107, 7),
+    (107, 8),
+    (107, 9),
+    (107, 10),
+    (107, 11),
+    (107, 12),
+    (107, 13),
+    (107, 14),
+    (107, 15),
+    (107, 17),
+    (107, 19),
+];
+
 /// TRIAL (tasks/648, measure branch): `count` PBUS force tests while up,
 /// their cycles read at their two ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1670,6 +1798,7 @@ oer_protocols_hil_agent::service! {
         BringUpTracked(BringUpTracked) => command bring_up_tracked,
         PbusLoop(PbusLoop) => command pbus_loop,
         DcJournal(DcJournal) => command dc_journal,
+        Peek(Peek) => command peek,
     }
 }
 

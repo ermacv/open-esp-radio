@@ -40,10 +40,27 @@ use oer_portable_memory::arena::Brand;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
-/// The stand's busy channel, 20 MHz.
-pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(13, ChannelWidth::Mhz20) {
-    Ok(channel) => channel,
-    Err(_) => panic!("channel 13 at 20 MHz is a 2.4-GHz channel"),
+/// TRIAL (tasks/674): the channel a build is for, `OER_TRIAL_CHANNEL`:
+/// `9+` primary 9 with the secondary above, `13-` primary 13 with the
+/// secondary below, else the stand's 13 at 20 MHz.
+const fn trial_channel() -> (u8, ChannelWidth) {
+    match option_env!("OER_TRIAL_CHANNEL") {
+        Some(name) => match name.as_bytes() {
+            b"9+" => (9, ChannelWidth::Mhz40Above),
+            b"13-" => (13, ChannelWidth::Mhz40Below),
+            _ => (13, ChannelWidth::Mhz20),
+        },
+        None => (13, ChannelWidth::Mhz20),
+    }
+}
+
+/// The stand's busy channel, 20 MHz (TRIAL tasks/674: or a 40 MHz one).
+pub(crate) const CHANNEL: Ghz2_4Channel = {
+    let (primary, width) = trial_channel();
+    match Ghz2_4Channel::new(primary, width) {
+        Ok(channel) => channel,
+        Err(_) => panic!("the trial's channel is a 2.4-GHz channel"),
+    }
 };
 /// The stand channel's width, as the PHY and the MAC block's reset take it.
 pub(crate) const WIDTH: PhyChannelWidth = phy_channel(CHANNEL).width;
@@ -198,6 +215,20 @@ pub(crate) mod scan_journal {
         JOURNAL.on.set(on);
     }
 
+    /// TRIAL (tasks/674): the noise floor's raw code (`wifi_bb+0x08c`,
+    /// `NOISE_FLOOR_MEASUREMENT`, bits 11:0), read once, into the journal
+    /// at `place`.
+    #[expect(unsafe_code, reason = "tasks/674 trial")]
+    pub(crate) fn noise(place: u8) {
+        // SAFETY: trial, not for a PR: one volatile read of a measurement
+        // word of the Wi-Fi baseband, clocked while RF is open.
+        let word = unsafe { core::ptr::read_volatile(0x2010_708c as *const u32) };
+        push(ScanEvent::Noise {
+            place,
+            code: (word & 0xfff) as u16,
+        });
+    }
+
     /// Stop recording.
     pub(crate) fn end() {
         JOURNAL.on.set(false);
@@ -239,8 +270,21 @@ pub(crate) mod scan_journal {
                 0,
             ),
             ScanEvent::RxCodes { i, q } => write(4, u32::from(i) | u32::from(q) << 16),
-            ScanEvent::RxAttempt { i, q, power } => {
+            ScanEvent::RxAttempt {
+                i,
+                q,
+                power,
+                cycles,
+                samples,
+                activity,
+            } => {
                 write(5 | clamp(power) << 16, clamp(i) | clamp(q) << 16);
+                // TRIAL (tasks/674): the attempt's time, reads and activity.
+                write(7 | u32::from(activity) << 16, cycles);
+                write(9, samples);
+            }
+            ScanEvent::Noise { place, code } => {
+                write(8 | u32::from(place) << 8, u32::from(code));
             }
             ScanEvent::RxEnd { converged, i, q } => write(
                 6 | u32::from(converged) << 8,

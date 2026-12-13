@@ -1879,6 +1879,48 @@ fn refuse(
         }
         ReceiverCommand::PbusLoop(_) => answer(identity, service::PbusLooped::Refused(refusal)),
         ReceiverCommand::DcJournal(_) => answer(identity, service::DcPaged::Refused(refusal)),
+        ReceiverCommand::Peek(_) => answer(identity, service::Peeked::Refused(refusal)),
+    }
+}
+
+/// TRIAL (tasks/674, not for a PR): one page of a peek table's values,
+/// read now on the open RF: each word once, each analog byte whole.
+#[expect(unsafe_code, reason = "tasks/674 trial")]
+fn peek(open: &mut RfOpen<'_, '_>, request: service::Peek) -> service::Peeked {
+    let length = match request.table {
+        service::PeekTable::Words => service::PEEK_WORDS.len(),
+        service::PeekTable::Analog => service::PEEK_ANALOG.len(),
+    };
+    let pages = length.div_ceil(service::PEEK_PAGE).max(1);
+    let page = usize::from(request.page);
+    if page >= pages {
+        return service::Peeked::Refused(Refusal::NoSuchPage);
+    }
+    let mut values = heapless::Vec::new();
+    for at in page.saturating_mul(service::PEEK_PAGE)
+        ..length.min((page + 1).saturating_mul(service::PEEK_PAGE))
+    {
+        let value = match request.table {
+            service::PeekTable::Words => service::PEEK_WORDS.get(at).map_or(u32::MAX, |&address| {
+                // SAFETY: trial, not for a PR: one volatile read of a word
+                // the registration wrote, its block clocked while RF is open.
+                unsafe { core::ptr::read_volatile(address as usize as *const u32) }
+            }),
+            service::PeekTable::Analog => {
+                service::PEEK_ANALOG
+                    .get(at)
+                    .map_or(u32::MAX, |&(block, index)| {
+                        oer_chips_esp32s31_radio_phy::trial_read_analog(open, block, index)
+                            .map_or(u32::MAX, u32::from)
+                    })
+            }
+        };
+        let _ = values.push(value);
+    }
+    service::Peeked::Page {
+        page: request.page,
+        pages: u16::try_from(pages).unwrap_or(u16::MAX),
+        values,
     }
 }
 
@@ -2278,9 +2320,11 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         let (open, alone) = if let Some((threshold, journal)) = tracked {
             crate::radio::scan_journal::begin(journal == service::Journal::On);
             let dac = crate::radio::FirstDac::default();
+            crate::radio::scan_journal::noise(0);
             let first = cycles.sample();
             let ran = apart!(track_now(open, timer, &dac, threshold));
             let spent = cycles.sample().wrapping_sub(first);
+            crate::radio::scan_journal::noise(1);
             crate::radio::scan_journal::end();
             let (open, _micros, _conversions, pass) = ran?;
             (open, Some((spent, pass)))
@@ -2652,6 +2696,13 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             }
             ReceiverCommand::DcJournal(request) => {
                 answer(id, crate::radio::scan_journal::page(request.page));
+            }
+            ReceiverCommand::Peek(request) => {
+                let peeked = match &mut receiving {
+                    Receiving::Up { open, .. } => peek(open, request),
+                    Receiving::Stopped => service::Peeked::Refused(Refusal::Down),
+                };
+                answer(id, peeked);
             }
             ReceiverCommand::PbusLoop(request) => {
                 let looped = match &mut receiving {
@@ -3068,7 +3119,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::LastPass(_)
                     | ReceiverCommand::BringUpTracked(_)
                     | ReceiverCommand::PbusLoop(_)
-                    | ReceiverCommand::DcJournal(_) => {}
+                    | ReceiverCommand::DcJournal(_)
+                    | ReceiverCommand::Peek(_) => {}
                 }
             }
         }

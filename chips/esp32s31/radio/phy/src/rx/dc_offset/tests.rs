@@ -27,6 +27,8 @@ fn minimum_outcome(
     readiness_activity_edges: u16,
 ) -> PhyDcIqEstimateOutcome {
     PhyDcIqEstimateOutcome {
+        readiness_reads: 0,
+        cycles: 0,
         request: PhyDcIqEstimateRequest {
             iteration: attempt,
             chain: 1,
