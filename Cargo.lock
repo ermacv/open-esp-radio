@@ -1514,13 +1514,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-family-drivers-regi2c"
-version = "0.1.0"
-dependencies = [
- "oer-chips-family-registers-analog-i2c",
-]
-
-[[package]]
 name = "oer-chips-family-drivers-system-timer"
 version = "0.1.0"
 dependencies = [
@@ -1686,11 +1679,7 @@ dependencies = [
 name = "oer-chips-family-radio-phy"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-drivers-regi2c",
  "oer-chips-family-registers-analog-i2c",
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-time-virtual",
 ]
 
 [[package]]

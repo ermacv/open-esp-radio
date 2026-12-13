@@ -297,7 +297,7 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
         crate::target_executor::write_i2c_direct(
             timer,
             hardware,
-            analog_i2c::bbtop::rf_close_control::ADDRESS,
+            routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
             0x07,
         )?;
         rf::power_off_rf_circuits(hardware);
@@ -306,13 +306,13 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
         crate::target_executor::write_i2c_direct(
             timer,
             hardware,
-            analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS,
+            routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),
             0x77,
         )?;
         crate::target_executor::write_i2c_direct(
             timer,
             hardware,
-            analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS,
+            routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS),
             0x77,
         )
     });
@@ -506,13 +506,13 @@ impl<A: Answers> crate::executor::wait::WaitTally for AtEnd<'_, A> {
     }
 }
 
-/// The wake's second I2C stage over hosts busy for 2 µs after each
-/// command waits between its observations; a timer whose deadline
-/// overflows refuses that wait, and the wake ends at the refusal, not at
-/// an edge's timeout. The bus's transactions before it wait on the settle
-/// counter and pass.
+/// The wake's second I2C stage spins its observation settles and reads no
+/// timer: under a timer whose every deadline overflows, its pairs all
+/// reach the bus, host zero's byte then host one's, and the wake ends
+/// later, at the frequency wait's deadline.
 #[test]
-fn the_wake_ends_at_its_second_i2c_stage_s_refused_wait() {
+fn the_wake_s_second_i2c_stage_reads_no_timer() {
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{OnTheBus, ReadWrite, bus_view};
     let mut log = JournalLog::marked(with_frequency(
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
@@ -528,16 +528,41 @@ fn the_wake_ends_at_its_second_i2c_stage_s_refused_wait() {
         FrequencyReadiness::After(0),
     ));
     let mut state = PhyState::new(PhyConfig::production());
+    let parameters = state.rf_init_parameter_snapshot();
     let memories = RadioMemories::new(&mut log, 0);
-    let log = &log;
-    let timer = AtEnd(Marking::new(log));
-    let woken = with_hardware(log, memories, |hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
-            &timer, hardware, &mut state,
-        ))
-    })
-    .expect("each memory holds its block's window");
-    assert_eq!(woken, Err(super::PhyTargetPortError::DeadlineOverflow));
+    let woken = {
+        let log = &log;
+        let timer = AtEnd(Marking::new(log));
+        with_hardware(log, memories, |hardware| {
+            run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+                &timer, hardware, &mut state,
+            ))
+        })
+        .expect("each memory holds its block's window")
+    };
+    assert_eq!(woken, Err(super::PhyTargetPortError::HardwareEdgeTimedOut));
+    let written: std::vec::Vec<(Address, u8)> = bus_view(&log.entries())
+        .into_iter()
+        .filter_map(|(_, entry)| match entry {
+            oer_tools_test_journal::Entry::Mark(OnTheBus::Command(command))
+                if command.direction == ReadWrite::Write =>
+            {
+                Some((command.address, command.byte))
+            }
+            _ => None,
+        })
+        .collect();
+    let pairs: std::vec::Vec<(Address, u8)> = (0..)
+        .map_while(|index| parameters.initialization_stage_two_pair(index))
+        .flat_map(|pair| [pair.host_0, pair.host_1])
+        .collect();
+    assert_eq!(pairs.len(), 44, "the stage's 22 pairs");
+    assert!(
+        written
+            .windows(pairs.len())
+            .any(|window| window == &pairs[..]),
+        "the stage's pairs in order on the bus"
+    );
 }
 
 /// The front end's register update, lowered from the RF-init prefix to its
@@ -584,9 +609,8 @@ fn the_front_end_update_s_binding_writes_the_update() {
     assert!(!log.accesses().is_empty());
 }
 
-/// The analog bus's whole transactions against the tracking engine's
-/// direct completion of the cold transaction as it stood (`complete`
-/// below), of the same request, over the same answers.
+/// The analog bus's whole transactions over the PHY's master, each wait
+/// the PHY's observation settle.
 mod analog_bus {
 
     use oer_chips_esp32s31_hal::{
@@ -607,13 +631,7 @@ mod analog_bus {
     use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
     use super::{Address, Mark, Marking, analog_i2c};
-    use crate::{
-        calibration::cold::{
-            PhyColdI2cAction, PhyColdI2cError, PhyColdI2cOutcome, PhyColdI2cRequest,
-            PhyColdI2cTransaction,
-        },
-        executor::wait::poll::observation_settle,
-    };
+    use crate::executor::wait::poll::observation_settle;
 
     /// The byte an analog read is answered with.
     const ANSWERED: u8 = 0b1010_0101;
@@ -673,7 +691,7 @@ mod analog_bus {
 
     #[test]
     fn the_answers_reach_both_paths() {
-        // A read today and on the bus is answered the analog byte.
+        // A read on the bus is answered the analog byte.
         assert_eq!(
             on_the_bus(
                 &mut JournalLog::marked(answers(HostIdle::AtFirstRead)),
@@ -697,78 +715,7 @@ mod analog_bus {
         None => panic!("the value fits the field"),
     };
 
-    /// The tracking engine's direct completion of a cold transaction, as it
-    /// stood before the channel's program: every step inside one
-    /// observation settle, a published command sampled once in the same
-    /// attempt. The reference the bus's transactions are compared with.
-    fn complete<S, E, C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter>(
-        clock: &C,
-        state: &mut S,
-        action: impl Fn(&S) -> PhyColdI2cAction,
-        mut advance: impl FnMut(&mut S, PhyColdI2cAction) -> Result<(), E>,
-    ) -> Result<bool, E> {
-        crate::executor::wait::poll::bounded(clock, || {
-            let next = action(state);
-            if matches!(next, PhyColdI2cAction::Complete(_)) {
-                return Ok(true);
-            }
-            advance(state, next)?;
-            let after = action(state);
-            if matches!(
-                (next, after),
-                (
-                    PhyColdI2cAction::StartRead { .. },
-                    PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                )
-            ) {
-                advance(state, after)?;
-            }
-            Ok(matches!(action(state), PhyColdI2cAction::Complete(_)))
-        })
-    }
-
-    /// Today's direct completion of `request` in one observation settle:
-    /// its outcome, none when the settle passed.
-    fn today<A: Answers>(
-        log: &mut JournalLog<A, Mark>,
-        request: PhyColdI2cRequest,
-    ) -> Option<PhyColdI2cOutcome> {
-        let memories = RadioMemories::new(log, 0);
-        let log = &*log;
-        let timer = Marking::new(log);
-        with_hardware(log, memories, |hardware| {
-            let mut transaction = PhyColdI2cTransaction::new(request);
-            let completed = complete(
-                &timer,
-                &mut transaction,
-                PhyColdI2cTransaction::action,
-                |transaction, action| {
-                    match action {
-                        PhyColdI2cAction::StartRead { .. } => {
-                            match transaction.start_target(hardware) {
-                                Ok(()) | Err(PhyColdI2cError::BusyAtStart) => {}
-                                Err(error) => return Err(error),
-                            }
-                        }
-                        PhyColdI2cAction::AwaitReadCompletionEdge { .. } => {
-                            transaction.observe_target_edge(hardware)?;
-                        }
-                        PhyColdI2cAction::Complete(_) => {}
-                    }
-                    Ok(())
-                },
-            )
-            .expect("today's transaction takes its edges in order");
-            match (completed, transaction.action()) {
-                (true, PhyColdI2cAction::Complete(outcome)) => Some(outcome),
-                (true, action) => panic!("a completed transaction ends complete: {action:?}"),
-                (false, _) => None,
-            }
-        })
-        .expect("each memory holds its block's window")
-    }
-
-    /// A request, today and on the bus.
+    /// A transaction on the bus.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Case {
         ReadByte,
@@ -786,13 +733,6 @@ mod analog_bus {
             const ONE: [(bool, End); 2] = [(true, end(1, false)), (false, end(1, true))];
             match self {
                 Self::ReadByte => &ONE,
-            }
-        }
-
-        /// Today's request.
-        const fn request(self) -> PhyColdI2cRequest {
-            match self {
-                Self::ReadByte => PhyColdI2cRequest::read_byte(BYTE.address()),
             }
         }
 
@@ -825,52 +765,27 @@ mod analog_bus {
     }
 
     #[test]
-    fn each_transaction_makes_today_s_accesses_and_ends_as_today() {
-        let mut apart = std::vec::Vec::new();
+    fn each_transaction_ends_done_or_in_its_fault_as_the_host_answers() {
         for case in Case::ALL {
             let mut ends = std::collections::BTreeSet::new();
             for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
                 SETTLE_ATTEMPTS,
             ))) {
-                // Today's path samples the host before its start; the bus,
-                // as the ROM's `phy_chip_i2c_readReg_org`, publishes at
-                // once. Over a host idle at once the bus makes today's
-                // accesses less today's first, that sample; elsewhere the
-                // two observe the host at other instants and are compared
-                // by their outcomes.
-                let mut old_log = JournalLog::marked(answers(idle));
-                let old = today(&mut old_log, case.request());
-                let mut new_log = JournalLog::marked(answers(idle));
-                let new = on_the_bus(&mut new_log, case);
-                let end = End::of(&new_log.answers().analog);
-                if matches!(idle, HostIdle::AtFirstRead) {
-                    let old_accesses = old_log.accesses();
-                    let new_accesses = new_log.accesses();
-                    let (first, rest) = old_accesses
-                        .split_first()
-                        .expect("today's read makes accesses");
-                    assert_eq!(
-                        first.direction,
-                        oer_tools_test_journal::Direction::Read,
-                        "{case:?}: today's first access is its sample"
-                    );
-                    assert_eq!(rest, &new_accesses[..], "{case:?} {idle:?}");
-                }
-                if old.is_some() != new.is_ok() {
-                    apart.push((case, idle, old.is_some(), new.is_ok(), end));
-                    continue;
-                }
-                match (old, new) {
-                    (Some(PhyColdI2cOutcome::Read { value, .. }), Ok(Some(read))) => {
-                        assert_eq!(value, read, "{case:?} {idle:?}");
-                    }
-                    (None, Err(fault)) => {
-                        assert_eq!(fault.address, case.request().address());
+                let mut log = JournalLog::marked(answers(idle));
+                let outcome = on_the_bus(&mut log, case);
+                let left = End::of(&log.answers().analog);
+                match outcome {
+                    Ok(read) => assert_eq!(read, Some(ANSWERED), "{case:?} {idle:?}"),
+                    Err(fault) => {
+                        assert_eq!(fault.address, BYTE.address(), "{case:?} {idle:?}");
                         assert_eq!(fault.exhausted, Unsettled);
                     }
-                    (old, new) => panic!("{case:?} {idle:?}: today {old:?}, on the bus {new:?}"),
                 }
-                ends.insert((new.is_ok(), end));
+                // A host idle at once ends the read done.
+                if matches!(idle, HostIdle::AtFirstRead) {
+                    assert_eq!((outcome.is_ok(), left), (true, end(1, false)), "{case:?}");
+                }
+                ends.insert((outcome.is_ok(), left));
             }
             for place in case.ends() {
                 assert!(
@@ -879,17 +794,6 @@ mod analog_bus {
                 );
             }
         }
-        // Where the bus ends otherwise than `0b100518b`. Today's one window,
-        // as `0b100518b`'s, spans 20 µs from the first command: a host busy
-        // for 20 or 21 µs after its one command, or for 10 to 21 µs after
-        // each of a field write's two, outlasts it and ends in a fault. The
-        // bus observes each command from 2 µs to 21 µs after it, so the
-        // transaction ends done.
-        let busy =
-            |micros| HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(micros));
-        let single =
-            |case| (20..=21).map(move |micros| (case, busy(micros), false, true, end(1, false)));
-        assert_eq!(apart, single(Case::ReadByte).collect::<std::vec::Vec<_>>());
     }
 
     /// The PHY's field write over a host busy for 17 µs after each command

@@ -5,73 +5,51 @@
 //! [`oer_portable_cooperate::CooperativeTimer`], so neither Embassy nor an RTOS becomes a dependency of
 //! the PHY crate; short settles are a [`PhyShortDelay`].
 
-use crate::executor::wait::{Kind, PhyShortDelay, delay};
-use oer_portable_cooperate::CooperativeTimer as Timer;
-
-use crate::{
-    HARDWARE_EDGE_LIMIT,
-    calibration::{
-        bluetooth::{PhyBluetoothI2cAction, PhyBluetoothI2cBinding, PhyBluetoothTxPowerCompletion},
-        cold::{PhyColdI2cAction, PhyColdI2cError, PhyColdI2cObservation},
-        registration::{PhyRegisterCompletion, PhyRegisterFinalI2cBinding},
-    },
-};
+use crate::executor::wait::PhyShortDelay;
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
-/// Complete one byte read through the PHY analog-I2C host without creating a
-/// transition or an async completion for each busy observation.
+/// `phy_chip_i2c_readReg`: one byte, the analog bus's read transaction, its
+/// wait an observation settle on `clock` (the close and the write-back
+/// reach it from the take-down, whose timer has no tally).
+///
+/// # Errors
+///
+/// The command's wait ran out: its edge's timeout.
 #[inline]
-pub(crate) fn read_i2c_direct<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
+pub(crate) fn read_i2c_direct<C: oer_portable_settle::SettleCounter + ?Sized>(
     clock: &C,
     registers: &mut impl SharedPhyAccess,
-    address: oer_chips_esp32s31_hal::radio::phy::i2c::Address,
+    byte: crate::analog::i2c::Byte,
 ) -> Result<u8, PhyTargetPortError> {
-    let started =
-        crate::executor::wait::poll::bounded::<core::convert::Infallible, _>(clock, || {
-            Ok(crate::serial::try_start_read(registers, address).is_ok())
-        })
-        .unwrap_or_else(|never| match never {});
-    if !started {
-        return Err(PhyTargetPortError::HardwareEdgeTimedOut);
-    }
-    crate::executor::wait::poll::settled(clock, || {
-        crate::serial::try_finish_read(registers, address).ok()
-    })
+    oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        byte,
+        crate::executor::wait::poll::observation_settle(clock),
+    )
     .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)
 }
 
-/// Complete one byte write through the PHY analog-I2C host using the same
-/// direct busy polling as the vendor leaf.
+/// `phy_chip_i2c_writeReg`: one byte, the analog bus's write transaction,
+/// each of its two waits an observation settle on `clock` (as the read's).
+///
+/// # Errors
+///
+/// A wait ran out: its edge's timeout.
 #[inline]
-pub(crate) fn write_i2c_direct<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
+pub(crate) fn write_i2c_direct<C: oer_portable_settle::SettleCounter + ?Sized>(
     clock: &C,
     registers: &mut impl SharedPhyAccess,
-    address: oer_chips_esp32s31_hal::radio::phy::i2c::Address,
+    byte: crate::analog::i2c::Byte,
     value: u8,
 ) -> Result<(), PhyTargetPortError> {
-    let started =
-        crate::executor::wait::poll::bounded::<core::convert::Infallible, _>(clock, || {
-            Ok(crate::serial::try_start_write(registers, address, value).is_ok())
-        })
-        .unwrap_or_else(|never| match never {});
-    if !started {
-        return Err(PhyTargetPortError::HardwareEdgeTimedOut);
-    }
-    let completed =
-        crate::executor::wait::poll::bounded::<core::convert::Infallible, _>(clock, || {
-            Ok(crate::serial::try_finish_write(registers, address).is_ok())
-        })
-        .unwrap_or_else(|never| match never {});
-    if completed {
-        Ok(())
-    } else {
-        Err(PhyTargetPortError::HardwareEdgeTimedOut)
-    }
+    oer_chips_esp32s31_hal::peripherals::analog_bus::write_byte(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        byte,
+        value,
+        crate::executor::wait::poll::observation_settle(clock),
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)
 }
 
 /// Production PHY delay provider: a named settle on the adopted rate's
@@ -157,44 +135,6 @@ impl oer_portable_diagnostics::DiagnosticPath for PhyTargetPortError {
     }
 }
 
-/// Complete the registration tail's bounded read-only PHY-I2C transaction.
-///
-/// This leaf is deliberately distinct from the general I2C executor: the
-/// recovered registration tail permits only a read, and exhausting the
-/// deadline produces a typed transition completion rather than an executor
-/// error. Applications must not reinterpret a write action or select another
-/// polling bound at this boundary.
-pub async fn complete_final_i2c<D: PhyShortDelay>(
-    timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
-    mut binding: PhyRegisterFinalI2cBinding,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<PhyRegisterCompletion, PhyTargetPortError> {
-    for _ in 0..HARDWARE_EDGE_LIMIT {
-        match binding.action() {
-            PhyColdI2cAction::StartRead { .. } => match binding.start_target(registers) {
-                Ok(()) => {}
-                Err(PhyColdI2cError::BusyAtStart) => delay::<D, _>(timer, Kind::BusBusy, 1).await?,
-                Err(_) => return Err(PhyTargetPortError::UnexpectedBinding),
-            },
-            PhyColdI2cAction::AwaitReadCompletionEdge { .. } => {
-                delay::<D, _>(timer, Kind::Completion, 1).await?;
-                match binding
-                    .observe_target_edge(registers)
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
-                {
-                    PhyColdI2cObservation::EdgeConsumed | PhyColdI2cObservation::StillPending => {}
-                }
-            }
-            PhyColdI2cAction::Complete(_) => {
-                return binding
-                    .into_completion()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding);
-            }
-        }
-    }
-    Ok(binding.into_deadline_completion())
-}
-
 // An I2C binding whose completion names its own timeout ends an exhausted
 // wait with that completion; the others end it with the executor error.
 
@@ -202,34 +142,3 @@ pub async fn complete_final_i2c<D: PhyShortDelay>(
 // phy_chip_i2c_readReg_org / phy_chip_i2c_writeReg. No settle is specified
 // between command publication and status reads. Publication and terminal
 // recognition share one named settle.
-
-pub async fn complete_bluetooth_i2c<D: PhyShortDelay>(
-    timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
-    mut binding: PhyBluetoothI2cBinding,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<PhyBluetoothTxPowerCompletion, PhyTargetPortError> {
-    for _ in 0..HARDWARE_EDGE_LIMIT {
-        match binding.action() {
-            PhyBluetoothI2cAction::StartCommand => match binding.start_target(registers) {
-                Ok(()) => {}
-                Err(PhyColdI2cError::BusyAtStart) => delay::<D, _>(timer, Kind::BusBusy, 1).await?,
-                Err(_) => return Err(PhyTargetPortError::HardwareInvariant),
-            },
-            PhyBluetoothI2cAction::AwaitCompletionEdge => {
-                delay::<D, _>(timer, Kind::Completion, 1).await?;
-                match binding
-                    .observe_target_edge(registers)
-                    .map_err(|_| PhyTargetPortError::HardwareInvariant)?
-                {
-                    PhyColdI2cObservation::EdgeConsumed | PhyColdI2cObservation::StillPending => {}
-                }
-            }
-            PhyBluetoothI2cAction::Complete => {
-                return binding
-                    .into_completion()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding);
-            }
-        }
-    }
-    Err(PhyTargetPortError::HardwareEdgeTimedOut)
-}

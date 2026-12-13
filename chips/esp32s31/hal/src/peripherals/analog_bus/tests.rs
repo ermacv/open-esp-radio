@@ -24,11 +24,12 @@ use oer_tools_test_journal::{
 };
 
 use super::{
-    Fault, Master, configure_clock_selection, configure_host_map, configure_master_registers, data,
-    is_busy, load_command_memory,
+    Fault, Master, ParallelPair, configure_clock_selection, configure_host_map,
+    configure_master_registers, data, is_busy, load_command_memory,
     model::{AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view},
     publish_command, publish_read_mask, pulse_master_reset, read_byte, read_field, routed,
     routed_field, select_parallel_host_map, set_bbpll_calibration, write_byte, write_field,
+    write_parallel_pairs,
 };
 use crate::radio::phy::registers::journal::HostIdle;
 use crate::regions;
@@ -963,4 +964,91 @@ fn the_register_file_gives_every_register_written_with_its_last_byte() {
     assert_eq!(written.len(), 2);
     assert!(written.contains(&(Address::new(0x67, 2), 2)));
     assert!(written.contains(&(Address::new(0x69, 4), 3)));
+}
+
+/// Two pairs of the retained wake's parallel writes.
+const PAIRS: [ParallelPair; 2] = [
+    ParallelPair {
+        host_0: (Address::new(0x6b, 0x00), 0x73),
+        host_1: (Address::new(0x67, 0x02), 0x27),
+    },
+    ParallelPair {
+        host_0: (Address::new(0x6b, 0x01), 0x11),
+        host_1: (Address::new(0x67, 0x03), 0x22),
+    },
+];
+
+#[test]
+fn the_parallel_writes_are_the_map_each_pair_and_its_two_waits_then_the_map_again() {
+    // ROM `phy_i2c_paral_write`: both host words, then host zero's busy
+    // poll, then host one's; nothing sampled before. The parallel map before
+    // the pairs, the normal map after.
+    let written = same(
+        || answers(HostIdle::AtFirstRead),
+        |master, counter| write_parallel_pairs(Master::new(master), PAIRS, settle(counter)),
+        |master, _| {
+            select_parallel_host_map(master);
+            for pair in PAIRS {
+                publish_command(
+                    master,
+                    Host::Host0,
+                    pair.host_0.0,
+                    pair.host_0.1,
+                    ReadWrite::Write,
+                );
+                publish_command(
+                    master,
+                    Host::Host1,
+                    pair.host_1.0,
+                    pair.host_1.1,
+                    ReadWrite::Write,
+                );
+                let _ = is_busy(master, Host::Host0);
+                let _ = is_busy(master, Host::Host1);
+            }
+            configure_host_map(master);
+            Ok(())
+        },
+    );
+    assert_eq!(written, Ok(()));
+}
+
+#[test]
+fn a_parallel_wait_that_runs_out_stops_the_pairs_and_restores_the_map() {
+    // Host zero never idle: its wait of the first pair runs out, the second
+    // pair is never published, and the normal map is written last.
+    let pair = PAIRS[0];
+    let fault = same(
+        || answers(HostIdle::Never),
+        |master, counter| {
+            write_parallel_pairs(Master::new(master), PAIRS, settle(counter))
+                .map_err(|fault| fault.address)
+        },
+        |master, counter| {
+            select_parallel_host_map(master);
+            publish_command(
+                master,
+                Host::Host0,
+                pair.host_0.0,
+                pair.host_0.1,
+                ReadWrite::Write,
+            );
+            publish_command(
+                master,
+                Host::Host1,
+                pair.host_1.0,
+                pair.host_1.1,
+                ReadWrite::Write,
+            );
+            let waited =
+                crate::wait::Wait::until_idle(settle(counter), || !is_busy(master, Host::Host0));
+            configure_host_map(master);
+            waited.map_err(|_| pair.host_0.0)
+        },
+    );
+    assert_eq!(
+        fault,
+        Err(pair.host_0.0),
+        "host zero's wait of the first pair"
+    );
 }

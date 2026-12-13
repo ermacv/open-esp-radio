@@ -1,6 +1,6 @@
 //! S31 retained-wake profile. SOURCE: BLOB_LIBPHY_PHY_I2C_INIT2_20260907.
 use super::{Address, PhyRfInitParameterSnapshot, analog_i2c};
-use oer_chips_family_radio_phy::i2c::PhyI2cParallelWrite;
+use oer_chips_esp32s31_hal::peripherals::analog_bus::ParallelPair;
 
 // SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS; opaque-blobray-phy.md, TXRF.
 // Existing vendor initialization 0x08 selects class 1 with all other bits 0.
@@ -15,10 +15,7 @@ const PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT: usize = 22;
 
 impl PhyRfInitParameterSnapshot {
     /// Return the retained-wake stage-two pair at `index`, or `None` after the last.
-    pub(crate) fn initialization_stage_two_pair(
-        self,
-        index: usize,
-    ) -> Option<PhyI2cParallelWrite<Address>> {
+    pub(crate) fn initialization_stage_two_pair(self, index: usize) -> Option<ParallelPair> {
         if index >= PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT {
             return None;
         }
@@ -130,9 +127,9 @@ impl PhyRfInitParameterSnapshot {
             *FIRST_FIXED_VALUES.get(index)?
         };
 
-        Some(PhyI2cParallelWrite {
-            first: (*FIRST_ADDRESSES.get(index)?, first_value),
-            second: (*SECOND_ADDRESSES.get(index)?, second_value),
+        Some(ParallelPair {
+            host_0: (*FIRST_ADDRESSES.get(index)?, first_value),
+            host_1: (*SECOND_ADDRESSES.get(index)?, second_value),
         })
     }
 }
@@ -161,21 +158,21 @@ mod tests {
         );
         assert_eq!(
             profile.initialization_stage_two_pair(0),
-            Some(PhyI2cParallelWrite {
-                first: (analog_i2c::txrf::tx_capacitor_low::ADDRESS, 0x73),
-                second: (analog_i2c::bbtop::rf_close_control::ADDRESS, 0x27)
+            Some(ParallelPair {
+                host_0: (analog_i2c::txrf::tx_capacitor_low::ADDRESS, 0x73),
+                host_1: (analog_i2c::bbtop::rf_close_control::ADDRESS, 0x27)
             })
         );
         assert_eq!(
-            profile.initialization_stage_two_pair(11).unwrap().first,
+            profile.initialization_stage_two_pair(11).unwrap().host_0,
             (analog_i2c::txrf::byte_0a_opaque::ADDRESS, 0x08)
         );
         assert_eq!(
-            profile.initialization_stage_two_pair(17).unwrap().first.1,
+            profile.initialization_stage_two_pair(17).unwrap().host_0.1,
             0x11
         );
         assert_eq!(
-            profile.initialization_stage_two_pair(1).unwrap().second.1,
+            profile.initialization_stage_two_pair(1).unwrap().host_1.1,
             0x3c
         );
         assert!(profile.initialization_stage_two_pair(21).is_some());

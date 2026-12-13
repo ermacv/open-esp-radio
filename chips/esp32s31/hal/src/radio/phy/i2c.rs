@@ -1,23 +1,20 @@
 //! The PHY's use of the analog-register I2C master. The PAC renders the
 //! analog-I²C vocabulary and the master's registers; the bus's atoms and
 //! transactions are [`crate::peripherals::analog_bus`]'s. [`commands`] holds
-//! the command tables, [`master`] the old machines' ports over the bus. This
-//! module owns the configuration and Bluetooth TX-power machines and the
-//! restore obligation; parallel-host waits are the family's.
+//! the command tables. This module owns the configuration operations and the
+//! Bluetooth TX-power operations over the bus's transactions, and the
+//! restore obligation.
 
 pub use oer_chips_esp32s31_pac::analog_i2c::{
     self as analog_i2c, Address, CAPTURE, Field, Host, Placed, Profile, Route, route,
 };
 
 pub mod commands;
-pub mod master;
 
 pub use commands::{
     BluetoothTxPowerControlRegister, PhyAdcRate, PhyFilterDcapInputs, PhyI2cCommandMemoryInputs,
     PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
 };
-use master::MasterPort;
-use oer_chips_family_radio_phy::serial::AnalogBus;
 
 pub use crate::radio::phy::restore::{
     BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRestoreError,
@@ -25,7 +22,6 @@ pub use crate::radio::phy::restore::{
 use crate::{
     peripherals::analog_bus,
     phy_blocks, phy_blocks_mut,
-    radio::phy::restore::PhyRouteState,
     system::owner::{SharedPhyAccess, phy_parts_mut},
 };
 use oer_portable_mmio::Placement;
@@ -41,14 +37,6 @@ pub enum BluetoothTxPowerControlOperation {
     Restore,
 }
 
-/// Current externally driven edge of a Bluetooth TX-power control transaction.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BluetoothTxPowerControlAction {
-    StartCommand,
-    AwaitCompletionEdge,
-    Complete(BluetoothTxPowerControlCompletion),
-}
-
 /// Semantic result of a complete Bluetooth TX-power control transaction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BluetoothTxPowerControlCompletion {
@@ -57,29 +45,17 @@ pub enum BluetoothTxPowerControlCompletion {
     Restored,
 }
 
-/// One independently delivered analog-I²C completion edge was consumed.
+/// A Bluetooth TX-power control operation that did not complete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BluetoothTxPowerControlObservation {
-    StillPending,
-    EdgeConsumed,
-}
-
-/// A Bluetooth TX-power control transaction could not advance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BluetoothTxPowerControlError {
+pub enum BluetoothTxPowerControlFailure<E> {
+    /// The restore slot refused the capture: no temperature yet.
     TemperatureUnavailable,
-    BusyAtStart,
+    /// The restore slot holds an earlier capture.
     RestorePending,
+    /// A configuration or restore found no capture.
     RestoreNotPending,
-    WrongAction,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BluetoothTxPowerControlPhase {
-    Start,
-    Await,
-    Complete,
+    /// A bus transaction's wait ran out: the byte it stopped at.
+    Bus(analog_bus::Fault<E>),
 }
 
 /// The Bluetooth TX-power high field's value the calibration writes.
@@ -101,352 +77,137 @@ const _: () = if !analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POW
     panic!("the two high fields share their lanes");
 };
 
-trait BluetoothTxPowerControlI2cAccess {
-    fn reserve_restore(&mut self) -> Result<(), BluetoothTxPowerControlPrepareError>;
-    fn capture_low(&mut self, value: u8) -> Result<(), BluetoothTxPowerControlRestoreError>;
-    fn capture_high(&mut self, value: Placed) -> Result<(), BluetoothTxPowerControlRestoreError>;
-    fn restore_values(&self) -> Result<(u8, Placed), BluetoothTxPowerControlRestoreError>;
-    fn finish_restore(&mut self) -> Result<(), BluetoothTxPowerControlRestoreError>;
-    fn start_read(&mut self, register: BluetoothTxPowerControlRegister) -> Result<(), ()>;
-    fn start_write(
-        &mut self,
-        register: BluetoothTxPowerControlRegister,
-        value: u8,
-    ) -> Result<(), ()>;
-    fn observe_read(&self) -> Result<u8, ()>;
-    fn observe_write(&self) -> Result<(), ()>;
+/// `address` as the analog bus routes it, built in a const item: the build
+/// refuses a byte of a block no host serves.
+const fn routed(address: Address) -> analog_bus::Request {
+    match analog_bus::routed(address) {
+        Some(byte) => byte,
+        None => panic!("a host serves the BBTOP block"),
+    }
 }
 
-/// Non-cloneable transaction over the four Bluetooth TX-power analog-control registers.
+const LOW_0: analog_bus::Request = routed(BluetoothTxPowerControlRegister::Low0.address());
+const LOW_1: analog_bus::Request = routed(BluetoothTxPowerControlRegister::Low1.address());
+const HIGH_0: analog_bus::Request = routed(BluetoothTxPowerControlRegister::High0.address());
+const HIGH_1: analog_bus::Request = routed(BluetoothTxPowerControlRegister::High1.address());
+
+impl BluetoothTxPowerControlRegister {
+    /// The register's byte as the analog bus routes it, each routed in its
+    /// const item.
+    pub const fn request(self) -> analog_bus::Request {
+        match self {
+            Self::Low0 => LOW_0,
+            Self::Low1 => LOW_1,
+            Self::High0 => HIGH_0,
+            Self::High1 => HIGH_1,
+        }
+    }
+}
+
+/// The low registers' value the calibration writes.
+const CALIBRATION_LOW: u8 = 2;
+
+/// One Bluetooth TX-power analog-control operation, whole: each byte a
+/// transaction of the analog bus (`analog_bus::read_byte`, `write_byte`),
+/// each of its waits a copy of `wait`, the restore slot updated as the
+/// vendor's leaves keep their saved bytes.
 ///
-/// Saved values live in the route restore slot; field geometry stays in the
-/// generated analog vocabulary's reviewed high-byte fields.
-#[derive(Debug, Eq, PartialEq)]
-pub struct BluetoothTxPowerControlTransaction {
+/// - `PrepareRestore` reserves the slot, reads the first low byte and the
+///   first high byte and captures them.
+/// - `ConfigureCalibration` writes 2 to both low bytes and the calibration's
+///   high field into both high bytes, each high byte read and its other lanes
+///   kept.
+/// - `Restore` writes the captured values the same way and releases the slot.
+///
+/// SOURCE: pinned `libphy.a`, `phy_bt_tx_gain_init`'s save and restore of the
+/// four BBTOP bytes through `phy_i2c_readReg` and `phy_i2c_writeReg_Mask`.
+///
+/// # Errors
+///
+/// The restore slot refused the operation (nothing written), or a bus wait
+/// ran out: the byte it stopped at; the bytes before it were written.
+pub fn run_bluetooth_tx_power_control<W: crate::wait::Wait>(
+    registers: &mut impl SharedPhyAccess,
     operation: BluetoothTxPowerControlOperation,
-    phase: BluetoothTxPowerControlPhase,
-    step: u8,
-    scratch: u8,
-    restore_reserved: bool,
-}
-
-impl BluetoothTxPowerControlTransaction {
-    pub const fn new(operation: BluetoothTxPowerControlOperation) -> Self {
-        Self {
-            operation,
-            phase: BluetoothTxPowerControlPhase::Start,
-            step: 0,
-            scratch: 0,
-            restore_reserved: false,
-        }
-    }
-
-    pub const fn action(&self) -> BluetoothTxPowerControlAction {
-        match self.phase {
-            BluetoothTxPowerControlPhase::Start => BluetoothTxPowerControlAction::StartCommand,
-            BluetoothTxPowerControlPhase::Await => {
-                BluetoothTxPowerControlAction::AwaitCompletionEdge
-            }
-            BluetoothTxPowerControlPhase::Complete => {
-                BluetoothTxPowerControlAction::Complete(match self.operation {
-                    BluetoothTxPowerControlOperation::PrepareRestore => {
-                        BluetoothTxPowerControlCompletion::RestorePrepared
-                    }
-                    BluetoothTxPowerControlOperation::ConfigureCalibration => {
-                        BluetoothTxPowerControlCompletion::CalibrationConfigured
-                    }
-                    BluetoothTxPowerControlOperation::Restore => {
-                        BluetoothTxPowerControlCompletion::Restored
-                    }
-                })
-            }
-        }
-    }
-
-    fn start_with(
-        &mut self,
-        access: &mut impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<(), BluetoothTxPowerControlError> {
-        match self.phase {
-            BluetoothTxPowerControlPhase::Complete => {
-                return Err(BluetoothTxPowerControlError::AlreadyComplete);
-            }
-            BluetoothTxPowerControlPhase::Await => {
-                return Err(BluetoothTxPowerControlError::WrongAction);
-            }
-            BluetoothTxPowerControlPhase::Start => {}
-        }
-        let start_result = match self.operation {
-            BluetoothTxPowerControlOperation::PrepareRestore => self.start_prepare(access)?,
-            BluetoothTxPowerControlOperation::ConfigureCalibration
-            | BluetoothTxPowerControlOperation::Restore => self.start_write_plan(access)?,
-        };
-        if start_result.is_err() {
-            return Err(BluetoothTxPowerControlError::BusyAtStart);
-        }
-        self.phase = BluetoothTxPowerControlPhase::Await;
-        Ok(())
-    }
-
-    fn observe_with(
-        &mut self,
-        access: &mut impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<BluetoothTxPowerControlObservation, BluetoothTxPowerControlError> {
-        match self.phase {
-            BluetoothTxPowerControlPhase::Complete => {
-                return Err(BluetoothTxPowerControlError::AlreadyComplete);
-            }
-            BluetoothTxPowerControlPhase::Start => {
-                return Err(BluetoothTxPowerControlError::WrongAction);
-            }
-            BluetoothTxPowerControlPhase::Await => {}
-        }
-        let observation = match self.operation {
-            BluetoothTxPowerControlOperation::PrepareRestore => self.observe_prepare(access)?,
-            BluetoothTxPowerControlOperation::ConfigureCalibration
-            | BluetoothTxPowerControlOperation::Restore => self.observe_write_plan(access)?,
-        };
-        let Some(complete) = observation else {
-            return Ok(BluetoothTxPowerControlObservation::StillPending);
-        };
-        if complete {
-            self.phase = BluetoothTxPowerControlPhase::Complete;
-        } else {
-            self.step += 1;
-            self.phase = BluetoothTxPowerControlPhase::Start;
-        }
-        Ok(BluetoothTxPowerControlObservation::EdgeConsumed)
-    }
-
-    fn start_prepare(
-        &mut self,
-        access: &mut impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<Result<(), ()>, BluetoothTxPowerControlError> {
-        if self.step == 0 && !self.restore_reserved {
-            access.reserve_restore().map_err(|error| match error {
-                BluetoothTxPowerControlPrepareError::TemperatureUnavailable => {
-                    BluetoothTxPowerControlError::TemperatureUnavailable
-                }
-                BluetoothTxPowerControlPrepareError::RestorePending => {
-                    BluetoothTxPowerControlError::RestorePending
-                }
-            })?;
-            self.restore_reserved = true;
-        }
-        Ok(access.start_read(if self.step == 0 {
-            BluetoothTxPowerControlRegister::Low0
-        } else {
-            BluetoothTxPowerControlRegister::High0
-        }))
-    }
-
-    fn start_write_plan(
-        &self,
-        access: &mut impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<Result<(), ()>, BluetoothTxPowerControlError> {
-        self.require_restore(access)?;
-        Ok(match self.step {
-            0 => access.start_write(
-                BluetoothTxPowerControlRegister::Low0,
-                self.low_value(access)?,
-            ),
-            1 => access.start_write(
-                BluetoothTxPowerControlRegister::Low1,
-                self.low_value(access)?,
-            ),
-            2 => access.start_read(BluetoothTxPowerControlRegister::High0),
-            3 => access.start_write(
-                BluetoothTxPowerControlRegister::High0,
-                self.high_value(access)?.apply(self.scratch),
-            ),
-            4 => access.start_read(BluetoothTxPowerControlRegister::High1),
-            5 => access.start_write(
-                BluetoothTxPowerControlRegister::High1,
-                self.high_value(access)?.apply(self.scratch),
-            ),
-            _ => return Err(BluetoothTxPowerControlError::WrongAction),
-        })
-    }
-
-    fn observe_prepare(
-        &mut self,
-        access: &mut impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<Option<bool>, BluetoothTxPowerControlError> {
-        let value = match access.observe_read() {
-            Ok(value) => value,
-            Err(()) => return Ok(None),
-        };
-        if self.step == 0 {
-            access.capture_low(value).map_err(map_restore_error)?;
-            Ok(Some(false))
-        } else {
-            access
-                .capture_high(
-                    analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
-                        .value_in(value),
-                )
-                .map_err(map_restore_error)?;
-            Ok(Some(true))
-        }
-    }
-
-    fn observe_write_plan(
-        &mut self,
-        access: &mut impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<Option<bool>, BluetoothTxPowerControlError> {
-        match self.step {
-            2 | 4 => {
-                self.scratch = match access.observe_read() {
-                    Ok(value) => value,
-                    Err(()) => return Ok(None),
-                };
-            }
-            _ => {
-                if access.observe_write().is_err() {
-                    return Ok(None);
-                }
-            }
-        }
-        if self.step != 5 {
-            return Ok(Some(false));
-        }
-        if self.operation == BluetoothTxPowerControlOperation::Restore {
-            access.finish_restore().map_err(map_restore_error)?;
-        }
-        Ok(Some(true))
-    }
-
-    fn require_restore(
-        &self,
-        access: &impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<(), BluetoothTxPowerControlError> {
-        access
-            .restore_values()
-            .map(|_| ())
-            .map_err(map_restore_error)
-    }
-
-    fn low_value(
-        &self,
-        access: &impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<u8, BluetoothTxPowerControlError> {
-        match self.operation {
-            BluetoothTxPowerControlOperation::ConfigureCalibration => {
-                self.require_restore(access)?;
-                Ok(2)
-            }
-            BluetoothTxPowerControlOperation::Restore => access
-                .restore_values()
-                .map(|values| values.0)
-                .map_err(map_restore_error),
-            BluetoothTxPowerControlOperation::PrepareRestore => {
-                Err(BluetoothTxPowerControlError::WrongAction)
-            }
-        }
-    }
-
-    fn high_value(
-        &self,
-        access: &impl BluetoothTxPowerControlI2cAccess,
-    ) -> Result<Placed, BluetoothTxPowerControlError> {
-        match self.operation {
-            BluetoothTxPowerControlOperation::ConfigureCalibration => {
-                self.require_restore(access)?;
-                Ok(CALIBRATION_HIGH)
-            }
-            BluetoothTxPowerControlOperation::Restore => access
-                .restore_values()
-                .map(|values| values.1)
-                .map_err(map_restore_error),
-            BluetoothTxPowerControlOperation::PrepareRestore => {
-                Err(BluetoothTxPowerControlError::WrongAction)
-            }
-        }
-    }
-}
-
-const fn map_restore_error(
-    error: BluetoothTxPowerControlRestoreError,
-) -> BluetoothTxPowerControlError {
-    match error {
+    wait: W,
+) -> Result<BluetoothTxPowerControlCompletion, BluetoothTxPowerControlFailure<W::Exhausted>> {
+    let (phy, restore) = phy_parts_mut(registers);
+    let master = &mut phy.peripherals.i2c_ana_mst;
+    let restore_error = |error| match error {
         BluetoothTxPowerControlRestoreError::RestoreNotPending => {
-            BluetoothTxPowerControlError::RestoreNotPending
+            BluetoothTxPowerControlFailure::RestoreNotPending
+        }
+    };
+    match operation {
+        BluetoothTxPowerControlOperation::PrepareRestore => {
+            restore
+                .prepare_bluetooth_tx_power_control()
+                .map_err(|error| match error {
+                    BluetoothTxPowerControlPrepareError::TemperatureUnavailable => {
+                        BluetoothTxPowerControlFailure::TemperatureUnavailable
+                    }
+                    BluetoothTxPowerControlPrepareError::RestorePending => {
+                        BluetoothTxPowerControlFailure::RestorePending
+                    }
+                })?;
+            let low = analog_bus::read_byte(analog_bus::Master::new(master), LOW_0, wait)
+                .map_err(BluetoothTxPowerControlFailure::Bus)?;
+            restore
+                .capture_bluetooth_tx_power_control_low(low)
+                .map_err(restore_error)?;
+            let high = analog_bus::read_byte(analog_bus::Master::new(master), HIGH_0, wait)
+                .map_err(BluetoothTxPowerControlFailure::Bus)?;
+            restore
+                .capture_bluetooth_tx_power_control_high(
+                    analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
+                        .value_in(high),
+                )
+                .map_err(restore_error)?;
+            Ok(BluetoothTxPowerControlCompletion::RestorePrepared)
+        }
+        BluetoothTxPowerControlOperation::ConfigureCalibration => {
+            restore
+                .bluetooth_tx_power_control_values()
+                .map_err(restore_error)?;
+            write_bluetooth_tx_power_control(master, CALIBRATION_LOW, CALIBRATION_HIGH, wait)?;
+            Ok(BluetoothTxPowerControlCompletion::CalibrationConfigured)
+        }
+        BluetoothTxPowerControlOperation::Restore => {
+            let (low, high) = restore
+                .bluetooth_tx_power_control_values()
+                .map_err(restore_error)?;
+            write_bluetooth_tx_power_control(master, low, high, wait)?;
+            restore
+                .finish_bluetooth_tx_power_control_restore()
+                .map_err(restore_error)?;
+            Ok(BluetoothTxPowerControlCompletion::Restored)
         }
     }
 }
 
-/// Start the current command of one Bluetooth TX-power transaction.
-pub fn start_bluetooth_tx_power_control(
-    transaction: &mut BluetoothTxPowerControlTransaction,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), BluetoothTxPowerControlError> {
-    let (phy, restore) = phy_parts_mut(registers);
-    let bus = AnalogBus::new(MasterPort::new(&mut phy.peripherals.i2c_ana_mst));
-    transaction.start_with(&mut BluetoothTxPowerPort { bus, restore })
-}
-
-/// Consume one independently delivered Bluetooth TX-power completion edge.
-pub fn observe_bluetooth_tx_power_control(
-    transaction: &mut BluetoothTxPowerControlTransaction,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<BluetoothTxPowerControlObservation, BluetoothTxPowerControlError> {
-    let (phy, restore) = phy_parts_mut(registers);
-    let bus = AnalogBus::new(MasterPort::new(&mut phy.peripherals.i2c_ana_mst));
-    transaction.observe_with(&mut BluetoothTxPowerPort { bus, restore })
-}
-
-/// The analog-I²C bus paired with the route restore slot.
-struct BluetoothTxPowerPort<'a, P: Placement> {
-    bus: AnalogBus<MasterPort<'a, P>>,
-    restore: &'a mut PhyRouteState,
-}
-
-impl<P: Placement> BluetoothTxPowerControlI2cAccess for BluetoothTxPowerPort<'_, P> {
-    fn reserve_restore(&mut self) -> Result<(), BluetoothTxPowerControlPrepareError> {
-        self.restore.prepare_bluetooth_tx_power_control()
+/// The four bytes in the vendor's order: both low bytes whole, then each
+/// high byte read and `high` placed into it.
+fn write_bluetooth_tx_power_control<P: Placement, W: crate::wait::Wait>(
+    master: &mut oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst<P>,
+    low: u8,
+    high: Placed,
+    wait: W,
+) -> Result<(), BluetoothTxPowerControlFailure<W::Exhausted>> {
+    let bus = BluetoothTxPowerControlFailure::Bus;
+    analog_bus::write_byte(analog_bus::Master::new(master), LOW_0, low, wait).map_err(bus)?;
+    analog_bus::write_byte(analog_bus::Master::new(master), LOW_1, low, wait).map_err(bus)?;
+    for byte in [HIGH_0, HIGH_1] {
+        let read =
+            analog_bus::read_byte(analog_bus::Master::new(master), byte, wait).map_err(bus)?;
+        analog_bus::write_byte(
+            analog_bus::Master::new(master),
+            byte,
+            high.apply(read),
+            wait,
+        )
+        .map_err(bus)?;
     }
-
-    fn capture_low(&mut self, value: u8) -> Result<(), BluetoothTxPowerControlRestoreError> {
-        self.restore.capture_bluetooth_tx_power_control_low(value)
-    }
-
-    fn capture_high(&mut self, value: Placed) -> Result<(), BluetoothTxPowerControlRestoreError> {
-        self.restore.capture_bluetooth_tx_power_control_high(value)
-    }
-
-    fn restore_values(&self) -> Result<(u8, Placed), BluetoothTxPowerControlRestoreError> {
-        self.restore.bluetooth_tx_power_control_values()
-    }
-
-    fn finish_restore(&mut self) -> Result<(), BluetoothTxPowerControlRestoreError> {
-        self.restore.finish_bluetooth_tx_power_control_restore()
-    }
-
-    fn start_read(&mut self, register: BluetoothTxPowerControlRegister) -> Result<(), ()> {
-        self.bus.try_start_read(register.address()).map_err(|_| ())
-    }
-
-    fn start_write(
-        &mut self,
-        register: BluetoothTxPowerControlRegister,
-        value: u8,
-    ) -> Result<(), ()> {
-        self.bus
-            .try_start_write(register.address(), value)
-            .map_err(|_| ())
-    }
-
-    fn observe_read(&self) -> Result<u8, ()> {
-        self.bus
-            .try_finish_read(analog_i2c::bbtop::rf_close_control::ADDRESS)
-            .map_err(|_| ())
-    }
-
-    fn observe_write(&self) -> Result<(), ()> {
-        self.bus
-            .try_finish_write(analog_i2c::bbtop::rf_close_control::ADDRESS)
-            .map_err(|_| ())
-    }
+    Ok(())
 }
 
 /// Publish one full-word PHY-I2C master reset command.
@@ -455,7 +216,7 @@ impl<P: Placement> BluetoothTxPowerControlI2cAccess for BluetoothTxPowerPort<'_,
 /// bit 25. This finite method publishes that one edge; retry and timeout
 /// ownership remain in the Rust transition.
 pub fn pulse_master_reset(registers: &mut impl SharedPhyAccess, host: Host) {
-    MasterPort::new(&mut phy_blocks_mut(registers).i2c_ana_mst).pulse_master_reset(host);
+    analog_bus::pulse_master_reset(&mut phy_blocks_mut(registers).i2c_ana_mst, host);
 }
 
 /// Sample one PHY-I2C master reset busy edge without retrying.
@@ -512,26 +273,3 @@ pub fn configure_command_memory(
 
 #[cfg(test)]
 mod tests;
-
-/// Lend the owned master atoms for the retained-wake family driver.
-pub fn parallel_port(
-    registers: &mut impl SharedPhyAccess,
-) -> impl oer_chips_family_radio_phy::i2c::PhyI2cParallelAccess<
-    Pair = oer_chips_family_radio_phy::i2c::PhyI2cParallelWrite<Address>,
-> + '_ {
-    MasterPort::new(&mut phy_blocks_mut(registers).i2c_ana_mst)
-}
-
-/// Lend the exclusive byte-command atoms to the family transport.
-pub fn serial_port(
-    registers: &mut impl SharedPhyAccess,
-) -> impl oer_chips_family_radio_phy::serial::Port + '_ {
-    MasterPort::new(&mut phy_blocks_mut(registers).i2c_ana_mst)
-}
-
-/// Borrow observations without granting command publication.
-pub fn serial_sample(
-    registers: &impl SharedPhyAccess,
-) -> impl oer_chips_family_radio_phy::serial::SamplePort + '_ {
-    master::MasterSample::new(&phy_blocks(registers).i2c_ana_mst)
-}

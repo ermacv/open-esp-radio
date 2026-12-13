@@ -13,6 +13,9 @@ pub const PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT: u16 = 1_000;
 
 const PHY_REGISTER_FINAL_I2C_ADDRESS: crate::analog::i2c::Address =
     crate::analog::i2c::analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
+/// The final read's byte, as the analog bus routes it.
+const PHY_REGISTER_FINAL_I2C_BYTE: crate::analog::i2c::Byte =
+    routed_byte!(PHY_REGISTER_FINAL_I2C_ADDRESS);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterDelayPhase {
@@ -54,8 +57,9 @@ pub enum PhyRegisterAction {
     /// The temperature read, whole: its driver runs
     /// [`crate::analog::temperature::temperature`].
     Temperature,
+    /// The final one-byte read, whole: one transaction of the analog bus.
     ReadFinalI2c {
-        address: crate::analog::i2c::Address,
+        byte: crate::analog::i2c::Byte,
     },
 }
 
@@ -269,7 +273,7 @@ impl PhyRegisterTransition {
                 },
             )),
             TailStep::FinalI2cRead => Some(PhyRegisterAction::ReadFinalI2c {
-                address: PHY_REGISTER_FINAL_I2C_ADDRESS,
+                byte: PHY_REGISTER_FINAL_I2C_BYTE,
             }),
             TailStep::EnableHardwareFrequency => Some(PhyRegisterAction::Mmio(
                 PhyRegisterMmioAction::SetHardwareFrequencyControl {
@@ -783,8 +787,6 @@ impl PhyRegisterResetSampleBinding {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterBindingError {
     UnsupportedAction,
-    IncompleteTransaction,
-    UnexpectedOutcome,
 }
 
 /// Consumed identity for one parent delay completed by the Rust executor.
@@ -817,84 +819,6 @@ impl PhyRegisterTimerBinding {
     }
 }
 
-/// Non-cloneable owner of the final one-byte PHY-I2C read.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRegisterFinalI2cBinding {
-    address: crate::analog::i2c::Address,
-    transaction: crate::calibration::cold::PhyColdI2cTransaction,
-}
-
-impl PhyRegisterFinalI2cBinding {
-    pub fn new(action: PhyRegisterAction) -> Result<Self, PhyRegisterBindingError> {
-        let PhyRegisterAction::ReadFinalI2c { address } = action else {
-            return Err(PhyRegisterBindingError::UnsupportedAction);
-        };
-        Ok(Self {
-            address,
-            transaction: crate::calibration::cold::PhyColdI2cTransaction::new(
-                crate::calibration::cold::PhyColdI2cRequest::read_byte(address),
-            ),
-        })
-    }
-
-    pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
-        self.transaction.action()
-    }
-
-    #[cfg(test)]
-    pub fn read_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.read_started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_read_result(
-        &mut self,
-        result: Result<u8, crate::serial::PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_read_result(result)
-    }
-
-    pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &mut P,
-    ) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.start_target(platform)
-    }
-
-    pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &mut P,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_target_edge(platform)
-    }
-
-    pub fn into_completion(self) -> Result<PhyRegisterCompletion, PhyRegisterBindingError> {
-        match self.transaction.action() {
-            crate::calibration::cold::PhyColdI2cAction::Complete(
-                crate::calibration::cold::PhyColdI2cOutcome::Read { address, value },
-            ) if address == self.address => {
-                Ok(PhyRegisterCompletion::FinalI2cRead { address, value })
-            }
-            crate::calibration::cold::PhyColdI2cAction::Complete(_) => {
-                Err(PhyRegisterBindingError::UnexpectedOutcome)
-            }
-            _ => Err(PhyRegisterBindingError::IncompleteTransaction),
-        }
-    }
-
-    pub const fn into_deadline_completion(self) -> PhyRegisterCompletion {
-        PhyRegisterCompletion::FinalI2cDeadlineExceeded {
-            address: self.address,
-        }
-    }
-}
-
 /// Exhaustive source-owned lowering of `register_chipv7_phy`.
 ///
 /// A successful construction proves that the next parent operation can be
@@ -911,7 +835,9 @@ pub enum PhyRegisterExternalBinding {
     /// The temperature read, whole: its driver runs
     /// [`crate::analog::temperature::temperature`].
     Temperature,
-    FinalI2c(PhyRegisterFinalI2cBinding),
+    /// The final one-byte read, whole: its driver runs the analog bus's read
+    /// of the byte.
+    FinalI2c(crate::analog::i2c::Byte),
 }
 
 impl PhyRegisterExternalBinding {
@@ -931,9 +857,7 @@ impl PhyRegisterExternalBinding {
                     .map_err(|_| PhyRegisterBindingError::UnsupportedAction)
             }
             PhyRegisterAction::Temperature => Ok(Self::Temperature),
-            PhyRegisterAction::ReadFinalI2c { .. } => {
-                PhyRegisterFinalI2cBinding::new(action).map(Self::FinalI2c)
-            }
+            PhyRegisterAction::ReadFinalI2c { byte } => Ok(Self::FinalI2c(byte)),
         }
     }
 }

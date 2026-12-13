@@ -514,14 +514,14 @@ where
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
     ) -> Result<u8, PhyTargetPortError> {
-        read_i2c_direct(self.timer, self.registers, register.address())
+        read_i2c_direct(self.timer, self.registers, register.request())
     }
     fn write(
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
         value: u8,
     ) -> Result<(), PhyTargetPortError> {
-        write_i2c_direct(self.timer, self.registers, register.address(), value)
+        write_i2c_direct(self.timer, self.registers, register.request(), value)
     }
 }
 

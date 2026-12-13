@@ -75,11 +75,11 @@ analog-I2C master's source select goes with that master's gate; every gate of
 reads it and its last release writes that back, so a gate the boot left open
 stays open. The registration's epoch and Wi-Fi's low-power clock choice live in
 `oer-chips-family-radio-power`.
-`oer-chips-family-radio-phy` owns analog-I2C power/reset readback decisions, retained-wake
-parallel-host waits, serial-byte routing decisions and publication/completion
-order, PBus mode/completion order and short settles. The generated S31 routing
-dictionary stays behind `MasterAddress`, which cannot be constructed by a
-caller or substituted with a fake port’s address. PHY calibration
+`oer-chips-family-radio-phy` owns analog-I2C power/reset readback decisions,
+PBus mode/completion order and short settles. The analog bus's whole
+transactions, the retained wake's parallel pairs among them, are
+`peripherals::analog_bus`: each byte is routed at compile time, a byte of a
+block no host serves failing the build. PHY calibration
 configuration/restore machines and other cross-block calibration operations
 remain here; the no-wait scan does not classify them as atoms.
 

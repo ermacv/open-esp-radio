@@ -4,7 +4,7 @@
 //! may execute it only after the last client has been released and every
 //! protocol hardware engine has crossed its stopped boundary.
 
-use crate::analog::i2c::{Address, analog_i2c};
+use crate::analog::i2c::analog_i2c;
 use oer_chips_esp32s31_hal::types::BasebandMode;
 use oer_chips_esp32s31_hal::types::{PhyBbpllCalibration, PhyFrequencyControl};
 
@@ -185,7 +185,10 @@ pub(crate) enum PhyRfCloseOperation {
     SettleOneMicrosecond,
     DisableAgc,
     ClearBasebandControl,
-    WriteI2c { address: Address, value: u8 },
+    WriteI2c {
+        byte: crate::analog::i2c::Byte,
+        value: u8,
+    },
     PowerOffRfCircuits,
     ClearImmediateClockPower,
     CloseFrontendBasebandClocks,
@@ -204,7 +207,7 @@ pub(crate) const PHY_RF_CLOSE_OPERATIONS: [PhyRfCloseOperation; 13] = [
     PhyRfCloseOperation::ClearBasebandControl,
     PhyRfCloseOperation::SettleOneMicrosecond,
     PhyRfCloseOperation::WriteI2c {
-        address: analog_i2c::bbtop::rf_close_control::ADDRESS,
+        byte: routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
         value: 0x07,
     },
     PhyRfCloseOperation::PowerOffRfCircuits,
@@ -212,11 +215,11 @@ pub(crate) const PHY_RF_CLOSE_OPERATIONS: [PhyRfCloseOperation; 13] = [
     PhyRfCloseOperation::CloseFrontendBasebandClocks,
     PhyRfCloseOperation::EnableBbpllCalibration,
     PhyRfCloseOperation::WriteI2c {
-        address: analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS,
+        byte: routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),
         value: 0x77,
     },
     PhyRfCloseOperation::WriteI2c {
-        address: analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS,
+        byte: routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS),
         value: 0x77,
     },
     PhyRfCloseOperation::ExitCritical,

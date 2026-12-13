@@ -10,8 +10,8 @@
 //! analog I2C master and the routes a chip's model gives each block.
 //!
 //! These are values about the hardware; they perform no access. A chip's
-//! PAC writes its generated `analog_i2c` dictionary in them, and the bus
-//! driver (`oer-chips-family-drivers-regi2c`) takes their hosts.
+//! PAC writes its generated `analog_i2c` dictionary in them, and the chip's
+//! HAL bus (`peripherals::analog_bus`) takes their hosts.
 
 #![no_std]
 #![forbid(unsafe_code)]

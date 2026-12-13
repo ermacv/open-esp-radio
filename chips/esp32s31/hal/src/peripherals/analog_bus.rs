@@ -131,6 +131,57 @@ pub fn write_field<P: Placement, W: Wait>(
     write(master.0, byte, value.apply(read), wait)
 }
 
+/// One pair of the parallel write: a byte for each host, host zero's first.
+/// The host of each is the parallel map's, not its block's route.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParallelPair {
+    pub host_0: (Address, u8),
+    pub host_1: (Address, u8),
+}
+
+/// The retained wake's parallel writes (`phy_i2c_init2`'s
+/// `phy_i2c_paral_write_num`): the parallel host map, then each pair as
+/// `phy_i2c_paral_write` writes it, both commands published, then a wait
+/// for host zero's idle and one for host one's, each a copy of `wait`; the
+/// normal host map again at the end, whatever the end.
+///
+/// SOURCE: rev0 ROM `phy_i2c_paral_write` (0x2f82a150): both host words
+/// stored, then host zero's busy bit polled, then host one's; it waits
+/// nowhere before the start. BLOB_LIBPHY_PHY_I2C_INIT2_20260907 (the
+/// parallel map and its restore). The restore after a failed wait is ours:
+/// the vendor's loop has no failure.
+///
+/// # Errors
+///
+/// A wait ran out: the byte of the host it waited for. The pairs after it
+/// were not published; the normal map was restored.
+pub fn write_parallel_pairs<P: Placement, W: Wait>(
+    master: Master<'_, P>,
+    pairs: impl IntoIterator<Item = ParallelPair>,
+    wait: W,
+) -> Result<(), Fault<W::Exhausted>> {
+    select_parallel_host_map(master.0);
+    let written = write_pairs(master.0, pairs, wait);
+    configure_host_map(master.0);
+    written
+}
+
+fn write_pairs<P: Placement, W: Wait>(
+    master: &mut I2cAnaMst<P>,
+    pairs: impl IntoIterator<Item = ParallelPair>,
+    wait: W,
+) -> Result<(), Fault<W::Exhausted>> {
+    for ParallelPair { host_0, host_1 } in pairs {
+        publish_command(master, Host::Host0, host_0.0, host_0.1, ReadWrite::Write);
+        publish_command(master, Host::Host1, host_1.0, host_1.1, ReadWrite::Write);
+        for (host, address) in [(Host::Host0, host_0.0), (Host::Host1, host_1.0)] {
+            wait.until_idle(|| !is_busy(master, host))
+                .map_err(|exhausted| Fault { address, exhausted })?;
+        }
+    }
+    Ok(())
+}
+
 /// `phy_i2c_master_cmd_mem_init`: every slot of the command memory, in slot
 /// order, holds the entry `entry` gives for it. The entries are the user's.
 ///
