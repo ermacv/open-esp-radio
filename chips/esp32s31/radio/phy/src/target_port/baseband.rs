@@ -315,6 +315,9 @@ where
     .map_err(|fault| Stop::Failure(Failure::RxIq(fault)))?;
     state.apply_rx_iq_outcome(coefficient);
     crate::hardware::configure_phy_rx_table(registers, RX_TABLE_INIT);
+    // SOURCE: libphy `phy_bb_init` +0xf6..+0x104: bit 26 of the saturation
+    // control set before the check (Blobray `function-records`).
+    oer_chips_esp32s31_hal::radio::phy::agc::set_saturation_bit_26(registers);
     // SOURCE: libphy `phy_bb_init` +0x10a, `phy_rfrx_sat_rst(0)` (Blobray
     // `call-arguments`, pin `esp32s31/libphy`): the ROM's branch for 0,
     // the disabling one, before the saturation check.

@@ -521,3 +521,47 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
     }
     assert_eq!(branches, [Branch::Off, Branch::On]);
 }
+
+/// Before its saturation check the receive side sets bit 26 of the
+/// saturation control, as the vendor's `phy_bb_init` does between
+/// `phy_rx_table_init` and `phy_rfrx_sat_rst(0)` (SOURCE: Blobray
+/// `function-records`, pin `esp32s31/libphy`, `phy_bb_init` +0xf6..+0x104;
+/// oer-notes/research/671-the-22-blocks-2026-12-13.md, blocks 16, 17, 19,
+/// 20). The word's last write before the disabling branch's marker is the
+/// bit's atom over the word it found.
+#[test]
+fn the_saturation_control_s_bit_26_is_set_before_the_check() {
+    use oer_chips_esp32s31_hal::radio::phy::agc;
+    let off = Atom::of(|hardware| agc::disable_rf_rx_saturation(hardware));
+    let bit = Atom::of(|hardware| agc::set_saturation_bit_26(hardware));
+    assert_eq!(bit.word, off.word);
+    let mut log = JournalLog::new(models());
+    let answer = over(&mut log, async |timer, hardware, state| {
+        let completer = TargetCompleter::<RomShortDelay, _>::new(timer);
+        receive(&completer, hardware, state)
+    });
+    assert!(answer.is_ok());
+    let mut before = 0;
+    let mut word = 0;
+    for access in log
+        .accesses()
+        .iter()
+        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+    {
+        let place = (access.region, access.offset);
+        if place == off.marker {
+            assert_ne!(word, before, "a write before the check");
+            assert_eq!(
+                word,
+                bit.leaves(before),
+                "the bit's atom, last before the check"
+            );
+            return;
+        }
+        if place == off.word {
+            before = word;
+            word = access.value;
+        }
+    }
+    panic!("the check's disabling branch runs");
+}
