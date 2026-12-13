@@ -74,6 +74,12 @@ pub fn enable_rf_rx_saturation(registers: &mut impl SharedPhyAccess) {
     ops::enable_rf_rx_saturation(&mut phy_blocks_mut(registers).phy_agc_oracle);
 }
 
+/// Set bit 26 of the saturation control: the baseband initialization's own
+/// write before its saturation check ([`ops::set_saturation_bit_26`]).
+pub fn set_saturation_bit_26(registers: &mut impl SharedPhyAccess) {
+    ops::set_saturation_bit_26(&mut phy_blocks_mut(registers).phy_agc_oracle);
+}
+
 /// Apply the disabling branch of complete rev0 ROM `phy_rfrx_sat_rst`, its
 /// branch for the argument 0.
 pub fn disable_rf_rx_saturation(registers: &mut impl SharedPhyAccess) {
