@@ -122,11 +122,13 @@ pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_time::Duration =
     );
 
 /// The longest [`tx_iq_calibration`] spins, its Loopback form's ends
-/// beside its Initial form's: the longer entry, the exit, the loopback's
-/// two ends, the attenuation's search and the cover.
+/// beside its Initial form's: the longer entry (the Initial's with its DCO
+/// points forced again), the exit, the loopback's two ends, the
+/// attenuation's search and the cover.
 #[cfg(test)]
 pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_time::Duration = {
-    let enter = crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros();
+    let enter = crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
+        + crate::tx::calibration::FORCE_DCO_BOUND.as_micros();
     let gain = LOOPBACK_GAIN_FORCES as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
     let entry = if enter > gain { enter } else { gain };
     oer_portable_time::Duration::from_micros(
@@ -642,6 +644,24 @@ fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sh
                     ),
                     |environment| {
                         let (registers, record) = environment.parts();
+                        // SOURCE: libphy `phy_rfcal_txiq` calls
+                        // `phy_pbus_set_dco` after `phy_txcal_debuge_mode_`
+                        // in its Initial form (the vendor run's call marks).
+                        // REDUNDANT: the four DCO force tests, made again
+                        // with the codes the environment's entry forced
+                        // last (`fe+0x884` = ffcb/ffc9, ffcf/ffcd,
+                        // 1414b/14149, 13f4f/13f4d twice in a row;
+                        // oer-notes/research/671-five-blocks-read-2026-12-13.md,
+                        // E). Not known: whether a force test of the value
+                        // it holds acts as a strobe; no record shows it, so
+                        // the tests stay.
+                        crate::tx::calibration::force_dco(
+                            counter,
+                            registers,
+                            request.environment,
+                            record,
+                            WaitSite::TxIq,
+                        )?;
                         measure::<D, K>(counter, registers, request, record)
                     },
                 )

@@ -218,7 +218,8 @@ struct Measured {
 }
 
 /// The vendor's calibration (`phy_rfcal_txiq`) in `variant`'s form: the
-/// correction mode; in the Initial form the TX calibration's entry, in the
+/// correction mode; in the Initial form the TX calibration's entry and its
+/// four DCO points forced again (`phy_pbus_set_dco`), in the
 /// Loopback form PBUS's debug mode, the loopback enabled and its seven
 /// gain force tests; the tone word read; the attenuation's search, each
 /// tone at the selector 0x80 and two conversions with the arm kept; the
@@ -236,7 +237,16 @@ fn vendor_calibration<A: Answers>(
 ) -> bool {
     hardware.begin_tx_iq_correction();
     let set_up = match variant {
-        Initial => vendor_entry(counter, hardware, ENVIRONMENT),
+        // `phy_pbus_set_dco` after the entry: its last four force tests,
+        // the DCO points, again.
+        Initial => {
+            vendor_entry(counter, hardware, ENVIRONMENT)
+                && super::debug_forces(ENVIRONMENT)[11..]
+                    .iter()
+                    .all(|&(selector, path, value)| {
+                        vendor_force(counter, hardware, selector, path, value).is_ok()
+                    })
+        }
         Loopback => {
             oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
             vendor_loopback(counter, hardware, PhyClockPair::Enabled)
@@ -618,9 +628,10 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
         written: STILL,
     };
     let on_target = || models(Samples::Constant(at_power(0x40)));
-    // The entry's fifteen force tests or the loopback's seven, and the
-    // exit's seven; the loopback's two field writes, two commands each.
-    for (variant, forces, commands) in [(Initial, 15 + 7, 0), (Loopback, 7 + 7, 4)] {
+    // The entry's fifteen force tests and the four DCO points again, or
+    // the loopback's seven, and the exit's seven; the loopback's two field
+    // writes, two commands each.
+    for (variant, forces, commands) in [(Initial, 15 + 4 + 7, 0), (Loopback, 7 + 7, 4)] {
         let mut log = JournalLog::marked(on_target());
         let (result, _) = marked(&mut log, |counter, hardware, record| {
             tx_iq_calibration::<RomShortDelay, _, _>(

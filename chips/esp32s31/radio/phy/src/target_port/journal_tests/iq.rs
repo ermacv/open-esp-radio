@@ -1355,11 +1355,11 @@ mod bounds {
         let cover = 7 * 2 * mismatch;
         assert_eq!(micros(TX_IQ_COVER_BOUND), cover);
         assert_eq!(micros(TX_IQ_LOOPBACK_BOUND), field);
-        // The longer entry: the environment's fifteen force tests, not the
-        // loopback's seven; the exit's seven and the work mode's 1 + 2; the
-        // loopback's two ends; the search's six iterations of two
-        // conversions; the cover.
-        let calibration = 15 * 20 + (7 * 20 + 1 + 2) + 2 * field + 6 * 2 * tone + cover;
+        // The longer entry: the environment's fifteen force tests and the
+        // four DCO points again, not the loopback's seven; the exit's seven
+        // and the work mode's 1 + 2; the loopback's two ends; the search's
+        // six iterations of two conversions; the cover.
+        let calibration = (15 + 4) * 20 + (7 * 20 + 1 + 2) + 2 * field + 6 * 2 * tone + cover;
         assert_eq!(micros(TX_IQ_CALIBRATION_BOUND), calibration);
         // The frequency, three byte writes and three field reads, both
         // phases and the temperature.
