@@ -42,7 +42,10 @@ pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     agc.wifi_bb_brx.modify_agc_update_8078_control(|w| {
         w.set_bits_20_22_opaque(U32::constant::<0x7>());
     });
-    // SOURCE: ROM_REV0_PHY_AGC.
+    // SOURCE: ROM_REV0_PHY_AGC. The vendor stores the whole word
+    // (`0xfe3fe1fe`) without a read; ours assigns every field in a
+    // read-modify-write, so the read is ours and the value written the
+    // same (oer-notes/research/671-access-blocks-2026-12-13.md, family 7).
     agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
         w.set_rx_sense(0xfe)
             .set_bits_8_13_opaque(U32::constant::<0x21>())
@@ -52,7 +55,8 @@ pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     });
     agc.wifi_bb.initialize_agc_update_7048();
     agc.wifi_bb.initialize_rx_11b_window_control();
-    // SOURCE: ROM_REV0_PHY_AGC.
+    // SOURCE: ROM_REV0_PHY_AGC. As the word above: the vendor stores
+    // `0xb2208553` whole; ours reads, then assigns every field.
     agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
         w.set_bits_0_3_opaque(U32::constant::<0x3>())
             .set_bits_4_9_opaque(U32::constant::<0x15>())

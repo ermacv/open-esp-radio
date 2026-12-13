@@ -89,8 +89,11 @@ fn a_sar_trigger_clears_then_sets_its_bit() {
     );
 }
 
+/// A sample reads the four result words in order, as rev0 ROM
+/// `phy_read_sar_dout` (FE +0x81c to +0x828); readiness is one read of its
+/// own.
 #[test]
-fn a_sample_is_one_read_of_its_word_and_readiness_one_of_its_own() {
+fn a_sample_reads_the_four_result_words_and_readiness_one_of_its_own() {
     same_accesses(
         0,
         |hardware| {
@@ -101,6 +104,9 @@ fn a_sample_is_one_read_of_its_word_and_readiness_one_of_its_own() {
             let fe = &phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
             let _ready = fe.read_power_detector_sar_control_status();
             let _sample = fe.read_power_detector_sar_result();
+            let _ = fe.read_power_detector_sar_result_1();
+            let _ = fe.read_power_detector_sar_result_2();
+            let _ = fe.read_power_detector_sar_result_3();
         },
     );
 }

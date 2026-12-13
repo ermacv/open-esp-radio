@@ -551,7 +551,9 @@ pub fn power_detector_ready<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> bool 
     bb.fe.read_power_detector_sar_control_status().sar_ready() == U32::constant::<0b111>()
 }
 
-/// Read the SVD-described power-detector SAR sample field.
+/// Read the SVD-described power-detector SAR sample field: the first
+/// result word's upper sample, then the three result words after it, as
+/// rev0 ROM `phy_read_sar_dout` reads all four.
 pub fn power_detector_sar_sample<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> u16 {
     let [low, high, _, _] = bb
         .fe
@@ -559,6 +561,18 @@ pub fn power_detector_sar_sample<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> 
         .sar_sample()
         .get()
         .to_le_bytes();
+    // REDUNDANT: the reads of the three result words after the first. Rev0
+    // ROM `phy_read_sar_dout` (+0x10, a loop over FE +0x81c..+0x82c) reads
+    // all four and stores their eight samples; its caller
+    // `phy_get_tone_sar_dout_` (+0x32) consumes only the first word's
+    // upper sample (Blobray `function-records`; evidence
+    // `opaque-phy.toml`; oer-notes/research/671-access-blocks-2026-12-13.md,
+    // family 1). Not known: whether reading a result word clears or shifts
+    // anything (no read-clear or retention semantics is recorded), so the
+    // reads stay.
+    let _ = bb.fe.read_power_detector_sar_result_1();
+    let _ = bb.fe.read_power_detector_sar_result_2();
+    let _ = bb.fe.read_power_detector_sar_result_3();
     u16::from_le_bytes([low, high])
 }
 
