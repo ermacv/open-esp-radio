@@ -288,6 +288,11 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
     };
     let written = on(log, |timer, hardware| {
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
+        // `phy_dis_hw_set_freq`'s tail call: `ets_delay_us(2)`.
+        <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
+            timer,
+            crate::executor::wait::SETTLE_TWO_MICROS,
+        );
         agc::disable(hardware);
         clock::clear_rf_baseband_control(hardware);
         <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
