@@ -37,6 +37,7 @@ macro_rules! push_line {
 
 pub mod compare;
 pub mod copies;
+pub mod futures;
 pub mod growth;
 pub mod harts;
 pub mod hot;
@@ -195,6 +196,8 @@ pub enum Part {
     },
     /// The runtime's memory copy call sites.
     Copies { copies: copies::Copies },
+    /// The runtime's futures and the large values their polls copy.
+    Futures { futures: futures::Futures },
     /// The runtime's hot code calling cold, and SRAM code nothing hot
     /// reaches.
     HotReach { reach: hot::HotReach },
@@ -277,6 +280,7 @@ pub enum Order {
     RuntimeProfiles,
     RuntimeIndirectSites,
     Copies,
+    Futures,
     RuntimePanics,
     Placement,
     BootstrapPlacement,
@@ -291,7 +295,7 @@ pub enum Order {
 
 impl Order {
     /// Every place, in the record's order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::CriticalSection,
         Self::Cores,
         Self::Masks,
@@ -307,6 +311,7 @@ impl Order {
         Self::RuntimeProfiles,
         Self::RuntimeIndirectSites,
         Self::Copies,
+        Self::Futures,
         Self::RuntimePanics,
         Self::Placement,
         Self::BootstrapPlacement,
@@ -381,6 +386,7 @@ impl Order {
             Self::RuntimeProfiles => "runtime-stack-profile.txt",
             Self::RuntimeIndirectSites => "runtime-indirect-sites.txt",
             Self::Copies => "runtime-copies.txt",
+            Self::Futures => "runtime-futures.txt",
             Self::RuntimePanics => "runtime-panics.txt",
             Self::Placement => "placement.txt",
             Self::BootstrapPlacement => "bootstrap-placement.txt",
@@ -417,6 +423,7 @@ impl Part {
             Self::IndirectSites { elf, .. } => Order::indirect_sites(*elf),
             Self::Panics { elf, .. } => Order::panics(*elf),
             Self::Copies { .. } => Order::Copies,
+            Self::Futures { .. } => Order::Futures,
             Self::HotReach { .. } => Order::HotReach,
             Self::Placement { .. } => Order::Placement,
             Self::BootstrapPlacement { .. } => Order::BootstrapPlacement,
@@ -445,6 +452,7 @@ impl Part {
             Self::IndirectSites { sites, .. } => sites.render(),
             Self::Panics { panics, .. } => panics.render(),
             Self::Copies { copies } => copies.render(),
+            Self::Futures { futures } => futures.render(),
             Self::HotReach { reach } => reach.render(),
             Self::Placement { placement } => placement.render(),
             Self::BootstrapPlacement { placement } => placement.render(),

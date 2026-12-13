@@ -90,6 +90,7 @@
 pub mod codegen;
 pub mod copies;
 pub mod critical_section;
+mod futures;
 pub mod hot_reach;
 pub mod interrupt_masks;
 pub mod interrupts;
@@ -913,7 +914,17 @@ impl Gates {
                             input.root,
                             reach.as_ref().ok().map(Vec::as_slice),
                         ) {
-                            Ok(copies) => piece.add(Part::Copies { copies }),
+                            Ok(copies) => {
+                                // The futures and the large values their
+                                // polls copy, read against these copies.
+                                match futures::of(context.image, &copies, input.root) {
+                                    Ok(futures) => piece.add(Part::Futures { futures }),
+                                    Err(error) => {
+                                        piece.warnings.push(format!("runtime-futures.txt: {error}"))
+                                    }
+                                }
+                                piece.add(Part::Copies { copies });
+                            }
                             Err(error) => {
                                 piece.warnings.push(format!("runtime-copies.txt: {error}"))
                             }
