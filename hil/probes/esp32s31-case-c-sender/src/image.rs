@@ -6,8 +6,8 @@
 //! (`amsdu`) or cell E's (`ccmp`).
 use crate::pair;
 use crate::radio::{
-    Brought, CooperativeTimer, Failure, Placed, SessionParts, TaskTimer, apart, begin, bring_up,
-    phase, place, prepare, stop,
+    Brought, Failure, Placed, RadioTimer, SessionParts, TaskTimer, apart, begin, bring_up, phase,
+    place, prepare, stop,
 };
 use crate::usb;
 use core::mem::MaybeUninit;
@@ -793,7 +793,7 @@ async fn worker(
             other => refuse(id, other, Refusal::NotUp, &book),
         }
     };
-    let timer = CooperativeTimer::counted(waits, cycles, &book);
+    let timer = RadioTimer::counted(waits, cycles, &book);
     let mut platform = ();
     // The sender's frame number, one a frame it sends to the receiver or
     // broadcasts, so that each frame is told apart.

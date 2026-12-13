@@ -110,7 +110,7 @@ rounds' ends, the stops' microseconds and each board's
 registration's microseconds (`register-micros`) and waits (`register-waits`,
 asked after the bring-up by a request of their own:
 by kind, the spun and the timed settles, the completion, bus-busy and engine
-waits and the yields, each with its count and the microseconds asked and
+waits, each with its count and the microseconds asked and
 taken; and the polls of readiness by kind, each with its count, reads, how
 many ended ready, the microseconds taken, and the most reads and the longest
 microseconds of one poll), the bring-up's first channel selection's

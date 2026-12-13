@@ -655,14 +655,10 @@ to their end at each entry.
   timer). The counter holds the rate the image runs at; a lower rate would
   make a settle longer than its limit, never shorter. No settle needs a ROM
   delay or ROM clock calibration.
-- PHY's shared transport and RX-gain drivers check CPU admission between
-  complete hardware atoms. The contracts are a 50 µs atom and a 1 ms poll
-  without a ready peer; admission stops at 900 µs to reserve the next atom
-  and return path. These are cooperative contracts, not measured cutoffs:
-  no check interrupts an overlong atom. Direct TXDC/PWDET paths do not query
-  admission, and parent futures can chain immediately ready children.
-  Neither the complete PHY poll nor the executor round has a universal
-  1 ms cutoff. CPU admission does not admit an RF maintenance window
+- No PHY procedure asks for CPU admission or gives its level up between
+  steps: each runs to its next timer wait, and the stretch it makes is
+  declared at its site (the registration's in
+  `chips/esp32s31/radio/phy/src/target_port/registration.rs`)
   ([PHY execution](../chips/esp32s31/radio/phy/README.md#runtime-sequence-and-timing)).
 - A lower-priority task wakes a higher-priority one only through
   `oer_portable_sync::PriorityWaker` ([notifications](execution-wakes.md)).

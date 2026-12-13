@@ -15,7 +15,7 @@
 //! channel; built without, its observer is [`Unobserved`], which reads and
 //! runs nothing and refuses the table.
 
-use crate::radio::{BringUpObserver, CooperativeTimer, Failure, Radio, RfOpen, Unobserved};
+use crate::radio::{BringUpObserver, Failure, Radio, RadioTimer, RfOpen, Unobserved};
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
@@ -92,7 +92,7 @@ impl BringUpObserver for Book {
     async fn tuned<'a, 't>(
         &mut self,
         mut open: RfOpen<'a, 't>,
-        _timer: &CooperativeTimer<'_>,
+        _timer: &RadioTimer<'_>,
     ) -> Result<RfOpen<'a, 't>, Failure> {
         self.keep(RestoreAt::Tuned, with_rf_open(&mut open));
         open.set_calibration_threshold(

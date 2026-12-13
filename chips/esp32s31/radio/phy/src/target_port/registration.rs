@@ -184,6 +184,31 @@ where
 /// `register_chipv7_phy`, whole, over `state`, tuning to `channel`. The
 /// radio's failure is the inner answer, with its site in the record; the
 /// port's the outer.
+///
+/// # Its stretch
+///
+/// One declared stretch: the registration gives its level up nowhere but
+/// at its timer waits (the prelude's 2 µs and the master reset's samples,
+/// the readiness retries longer than a short settle), so it holds off the
+/// tasks of its level and of every level below it for its whole length.
+///
+/// - **Time:** 41 734 µs on the pair's receiver and 39 479 µs on its
+///   sender (`register-micros`, the pair's run of `1d5010803`, leases
+///   #2549–#2552; 42 720 and 40 185 at `fb6c39916`), its waits included.
+/// - **Instructions:** the stretches' report gives roots, not procedures.
+///   The radio level's root in rx-ring (`hart0-P2`, line 17) is at least
+///   294 280 instructions at `1d5010803`, and its longest path enters the
+///   registration twice (a turn's take-down and its cold start), so one
+///   registration is a part of that figure the report does not separate.
+/// - **What it holds off** in the pair's probes: the application's
+///   executor (the HIL console and the watchdog's feeding task, every
+///   `RTC_WATCHDOG_FEED_PERIOD_MS` = 1 000 ms) and the executor's pend
+///   line (P1). Their one written deadline is the RTC watchdog's,
+///   `RTC_WATCHDOG_BUDGET_MS` = 9 000 ms: 43 ms is about 4 % of a feeding
+///   period and 0.5 % of the budget. Nothing is cut for a deadline that
+///   has no need (the owner's decision, tasks/671, 2026-12-13); the points
+///   between the vendor's families are listed for step 13 in
+///   oer-notes/research/671-yields-2026-12-13.md.
 pub(super) async fn registration<D, T, R, O>(
     completer: &TargetCompleter<'_, D, T>,
     registers: &mut R,

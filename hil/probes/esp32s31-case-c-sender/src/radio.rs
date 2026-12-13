@@ -84,14 +84,14 @@ const _: () = {
 pub(crate) type Radio = RadioDomain;
 /// The guard that RF is open, over the session's parts.
 pub(crate) type RfOpen<'a, 't> =
-    oer_chips_esp32s31_radio_phy::RfOpen<'a, CooperativeTimer<'t>, RomShortDelay>;
+    oer_chips_esp32s31_radio_phy::RfOpen<'a, RadioTimer<'t>, RomShortDelay>;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
 pub(crate) type TaskTimer = oer_chips_family_platform_executor::LevelTimer<EmbassyClock>;
 /// The executor's cooperative timer beside the settle counter at the adopted
 /// CPU rate, counting its waits in the session's book: what the PHY's
 /// operations take.
-pub(crate) type CooperativeTimer<'t> = oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<
+pub(crate) type RadioTimer<'t> = oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<
     't,
     TaskTimer,
     oer_chips_esp32s31_hal::system::cycles::CycleCounter,
@@ -134,7 +134,6 @@ impl WaitTally for WaitBook {
             Waited::SettleTimed => WaitKind::SettleTimed,
             Waited::Completion => WaitKind::Completion,
             Waited::BusBusy => WaitKind::BusBusy,
-            Waited::Yield => WaitKind::Yield,
         };
         self.running
             .waited(kind, saturated(asked_micros), saturated(taken_micros));
@@ -446,7 +445,7 @@ pub(crate) async fn counted<F: core::future::Future>(
 /// The PHY's registration, borrowing the session's radio, right and state
 /// memory: the guard that RF is open.
 pub(crate) async fn register<'a, 't>(
-    timer: &'a CooperativeTimer<'t>,
+    timer: &'a RadioTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
@@ -469,7 +468,7 @@ pub(crate) async fn register<'a, 't>(
 /// told to `dac`.
 pub(crate) fn track_if_due<'a, 't>(
     open: RfOpen<'a, 't>,
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
     dac: &FirstDac,
 ) -> Result<(RfOpen<'a, 't>, Option<service::TrackingPass>), Failure> {
     if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
@@ -520,7 +519,7 @@ async fn tune<'a, 't>(
     clocked: &mut WifiClocked,
     platform: &mut (),
     channel: Ghz2_4Channel,
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
     dac: &FirstDac,
 ) -> Result<(RfOpen<'a, 't>, u32), Failure> {
     let mut observer = dac;
@@ -644,7 +643,7 @@ pub(crate) trait BringUpObserver {
     async fn tuned<'a, 't>(
         &mut self,
         open: RfOpen<'a, 't>,
-        timer: &CooperativeTimer<'_>,
+        timer: &RadioTimer<'_>,
     ) -> Result<RfOpen<'a, 't>, Failure>;
 }
 
@@ -660,7 +659,7 @@ impl BringUpObserver for Unobserved {
     async fn tuned<'a, 't>(
         &mut self,
         open: RfOpen<'a, 't>,
-        _timer: &CooperativeTimer<'_>,
+        _timer: &RadioTimer<'_>,
     ) -> Result<RfOpen<'a, 't>, Failure> {
         Ok(open)
     }
@@ -671,7 +670,7 @@ impl BringUpObserver for Unobserved {
 /// the tracking due, RX enable and the channel; `observer` shown each step
 /// its trait names.
 pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
-    timer: &'a CooperativeTimer<'t>,
+    timer: &'a RadioTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
@@ -785,7 +784,7 @@ pub(crate) async fn prepare<'a, 't>(
     reset: MacBlockReset,
     mac: MacColdStartConfig,
     channel: Ghz2_4Channel,
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
     platform: &mut (),
     dac: &FirstDac,
 ) -> Result<(MacPrepared, RfOpen<'a, 't>, u32), Failure> {

@@ -15,7 +15,6 @@ oer-portable-diagnostics = { path = "../../../../portable/diagnostics" }
 oer-portable-hot = { path = "../../../../portable/hot" }
 oer-portable-time = { path = "../../../../portable/time" }
 oer-portable-settle = { path = "../../../../portable/settle" }
-oer-portable-cooperate = { path = "../../../../portable/cooperate" }
 oer-portable-memory = { path = "../../../../portable/memory" }
 oer-chips-family-platform-interrupt-table = { path = "../../../family/platform/interrupt-table" }
 pin-project-lite = "0.2.17"

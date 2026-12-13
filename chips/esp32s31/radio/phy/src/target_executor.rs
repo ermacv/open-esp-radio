@@ -2,7 +2,7 @@
 //!
 //! The recovered PHY transitions describe what must happen, while this module
 //! owns the common polling contract for the target. Time is the caller's
-//! [`oer_portable_cooperate::CooperativeTimer`], so neither Embassy nor an RTOS becomes a dependency of
+//! [`oer_portable_clock::Timer`], so neither Embassy nor an RTOS becomes a dependency of
 //! the PHY crate; short settles are a [`PhyShortDelay`].
 
 use crate::executor::wait::PhyShortDelay;

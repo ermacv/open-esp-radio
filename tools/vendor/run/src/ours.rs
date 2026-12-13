@@ -63,10 +63,10 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
     const COUNTS: bool = true;
 
     /// A wait on the timer is marked; a spun settle is not, its settle
-    /// already marked at its first sample, and a yield asks nothing.
+    /// already marked at its first sample.
     fn waited(&self, kind: Waited, asked_micros: u64, _taken_micros: u64) {
         match kind {
-            Waited::SettleSpun | Waited::Yield => {}
+            Waited::SettleSpun => {}
             Waited::SettleTimed | Waited::Completion | Waited::BusBusy => {
                 self.log.mark(Mark::Timer(asked_micros));
             }
@@ -112,13 +112,6 @@ impl<A: Answers> oer_portable_clock::Timer for Counting<'_, A> {
     }
 }
 
-impl<A: Answers> oer_portable_cooperate::CooperativeTimer for Counting<'_, A> {
-    /// A run on the journal never gives the CPU up.
-    fn should_yield(&self) -> bool {
-        false
-    }
-}
-
 /// `future` polled to its end; none if it does not end within `polls`.
 pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
     let mut future = core::pin::pin!(future);
@@ -153,9 +146,8 @@ mod tests {
         counter.polled(Polled::PbusForceTest, 3, true, 0);
         counter.waited(Waited::Completion, 50, 50);
         counter.poll_began();
-        // A spun settle and a yield leave no second mark.
+        // A spun settle leaves no second mark.
         counter.waited(Waited::SettleSpun, 2, 2);
-        counter.waited(Waited::Yield, 0, 0);
         assert_eq!(
             log.entries(),
             [
@@ -241,9 +233,6 @@ mod tests {
         );
         assert_eq!(log.time().now(), 10);
         assert_eq!(log.entries(), []);
-        assert!(!oer_portable_cooperate::CooperativeTimer::should_yield(
-            &counter
-        ));
     }
 
     #[test]

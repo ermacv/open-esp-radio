@@ -13,7 +13,7 @@ use super::{
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register_state<R, D, O>(
     timer: &(
-         impl oer_portable_cooperate::CooperativeTimer
+         impl oer_portable_clock::Timer
          + oer_portable_settle::SettleCounter
          + crate::executor::wait::WaitTally
      ),

@@ -17,8 +17,8 @@
 use crate::case_c::{CASES, Case, byte, word_padded};
 use crate::pair;
 use crate::radio::{
-    Brought, CooperativeTimer, Failure, FirstDac, Placed, Radio, RfOpen, SessionParts, TaskTimer,
-    apart, begin, bring_up, phase, phy_record_of, place, prepare, stop_after_edge, track_if_due,
+    Brought, Failure, FirstDac, Placed, Radio, RadioTimer, RfOpen, SessionParts, TaskTimer, apart,
+    begin, bring_up, phase, phy_record_of, place, prepare, stop_after_edge, track_if_due,
 };
 use crate::restore::Restore as _;
 use crate::usb;
@@ -843,7 +843,7 @@ async fn window(
     service: &mut Service<'_>,
     millis: u32,
     mut chains: Option<&mut ChainRecord>,
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
 ) -> Result<Counts, Failure> {
     let end = timer
         .now()
@@ -961,7 +961,7 @@ fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
 
 /// The radio task's next entry, or `end` on its timer, whichever is first:
 /// the wait asked of the timer once, and the task's next poll ends it.
-async fn entry_or(timer: &CooperativeTimer<'_>, end: Instant) {
+async fn entry_or(timer: &RadioTimer<'_>, end: Instant) {
     let mut due = core::pin::pin!(timer.wait_until(end));
     let mut asked = false;
     core::future::poll_fn(|cx| {
@@ -1018,7 +1018,7 @@ impl ChainRecord {
 /// timer's clock and the hart's cycle counter, with the alarm handler's
 /// entries over it and its last entry's cycle stamp.
 async fn level_wait(
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     request: service::LevelWait,
 ) -> service::LevelWaited {
@@ -1664,7 +1664,7 @@ async fn power_turn<'a, 't>(
     open: RfOpen<'a, 't>,
     access: RadioAccess,
     clocks_on: WifiClocksOn,
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
     platform: &mut (),
     dac: &FirstDac,
 ) -> Result<PowerTurned<'a, 't>, Failure> {
@@ -1755,7 +1755,7 @@ impl PhyTargetObserver for &mut ConversionTally<'_> {
 /// pass's conversions and its time in microseconds.
 async fn track_now<'a, 't>(
     mut open: RfOpen<'a, 't>,
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
     dac: &FirstDac,
     threshold: service::PassThreshold,
 ) -> Result<
@@ -1782,7 +1782,7 @@ async fn track_now<'a, 't>(
 
 async fn close_and_wake<'a, 't>(
     open: RfOpen<'a, 't>,
-    timer: &CooperativeTimer<'_>,
+    timer: &RadioTimer<'_>,
     platform: &mut (),
 ) -> Result<(RfOpen<'a, 't>, u32, u32, pair::PowerReadings), Failure> {
     let began = timer.now();
@@ -1895,7 +1895,7 @@ async fn worker(
 ) -> Result<Returned, Ended> {
     let cycles = parts.cycles;
     let book = crate::radio::WaitBook::default();
-    let timer = CooperativeTimer::counted(waits, cycles, &book);
+    let timer = RadioTimer::counted(waits, cycles, &book);
     let mut platform = ();
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
@@ -1956,7 +1956,7 @@ use oer_chips_esp32s31_radio_phy::{
 
 /// The radio's parts a registration's life borrows from the worker's frame.
 struct Session<'a, 't, 'i> {
-    timer: &'a CooperativeTimer<'t>,
+    timer: &'a RadioTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
