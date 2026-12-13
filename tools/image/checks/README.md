@@ -223,9 +223,10 @@ least 512 bytes one by one with their caller and DWARF inline chain,
 smaller ones counted and variable ones per caller. Each listed site and
 caller names the panic check's roots whose bound reaches its caller, and
 each root has its totals (sites, constant sites and bytes, variable sites);
-`-` collects the sites no root reaches. `runtime-copies.json`
-(`copies::Copies`) holds every site with its return address, its caller's
-code range, its source and roots, and the copy entries' code ranges.
+`-` collects the sites no root reaches. The image's record holds the
+report's part (`oer_tools_image_report::copies::Copies`): every site with
+its return address, its caller's code range, its source and roots, and the
+copy entries' code ranges.
 
 Each site carries two marks. **Repeated**: the site lies in a loop of
 its function's own control-flow graph (`FunctionFacts::edges`, asked by
@@ -375,8 +376,8 @@ Each ELF contains:
   where a handler may lower the interrupt level. `runtime-stack.txt` ends with
   each task stack's allocation and where it came from: its proven bound with
   the margin, or the image's declared size (`task-stack`).
-- `runtime-indirect-sites.txt`/`.json` and `bootstrap-indirect-sites.txt`/`.json`
-  list, for each root of the reachability reports (each hart/priority and its
+- `runtime-indirect-sites.txt` and `bootstrap-indirect-sites.txt`, printed
+  from the record's parts (`oer_tools_image_report::sites`), list, for each root of the reachability reports (each hart/priority and its
   exception, per-hart entries and the task roots; the bootstrap root), every indirect site
   its bound took (`Bound::sites`): the site, its function and offset, the
   number of targets, the facts that give them (`JumpTable` and

@@ -2,13 +2,11 @@
 //! Read per-hart roots through the existing resolved stack walk.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use oer_tools_chip_profile::policy::StackPolicy;
+use oer_tools_image_report::harts::{Caller, Confinement, CriticalRoot, CriticalSection};
 
 use crate::{Result, interrupts::InterruptStacks, stack::Image};
-
-pub const REPORT: &str = "critical-section.txt";
 
 // Include the macro's qualified DWARF paths: LTO may inline the exported shim.
 const ENTRIES: &[&str] = &[
@@ -86,7 +84,7 @@ pub fn audit_runtime(
     policy: &StackPolicy,
     interrupts: &InterruptStacks,
     declared: u32,
-) -> Result<String> {
+) -> Result<CriticalSection> {
     if policy.task_stack(declared).is_none() {
         return Err(format!("critical-section-hart {declared} has no used task stack").into());
     }
@@ -101,37 +99,41 @@ fn audit_roots(
     image: &Image,
     roots: &BTreeMap<(u32, u32), String>,
     declared: u32,
-) -> Result<String> {
+) -> Result<CriticalSection> {
     let owners = callers(image);
-    let report = {
-        let mut report = format!("critical-section-hart={declared}\nroot\tverdict\n");
-        for (&(hart, address), label) in roots {
-            if hart == declared {
-                writeln!(report, "{label}\tdeclared hart")?;
-                continue;
-            }
-            let bound = image.analysis.bound_with(address, &image.resolutions)?;
-            if let Some(caller) = bound.reached.intersection(&owners).next() {
-                return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.label(*caller).unwrap_or("unnamed")).into());
-            }
-            if let Some((site, reason)) = bound.unresolved.first() {
-                return Err(format!("critical section confined to hart {declared}: cannot prove {label} on hart {hart} excludes it; unresolved {site:#010x}: {reason}").into());
-            }
-            writeln!(report, "{label}\tproven unreachable")?;
-        }
-        // Who holds an entry of the section, out of line or inlined: a
-        // report, whatever the roots' verdicts.
-        report.push_str("caller\taddress\n");
-        if owners.is_empty() {
-            report.push_str("none\n");
-        }
-        for owner in &owners {
-            let name = image.names.label(*owner).unwrap_or("unnamed");
-            writeln!(report, "{name}\t{owner:#010x}")?;
-        }
-        report
+    let mut section = CriticalSection {
+        hart: declared,
+        roots: Vec::new(),
+        callers: Vec::new(),
     };
-    Ok(report)
+    for (&(hart, address), label) in roots {
+        let root = |verdict| CriticalRoot {
+            label: label.clone(),
+            verdict,
+        };
+        if hart == declared {
+            section.roots.push(root(Confinement::DeclaredHart));
+            continue;
+        }
+        let bound = image.analysis.bound_with(address, &image.resolutions)?;
+        if let Some(caller) = bound.reached.intersection(&owners).next() {
+            return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.label(*caller).unwrap_or("unnamed")).into());
+        }
+        if let Some((site, reason)) = bound.unresolved.first() {
+            return Err(format!("critical section confined to hart {declared}: cannot prove {label} on hart {hart} excludes it; unresolved {site:#010x}: {reason}").into());
+        }
+        section.roots.push(root(Confinement::ProvenUnreachable));
+    }
+    // Who holds an entry of the section, out of line or inlined: a
+    // report, whatever the roots' verdicts.
+    section.callers = owners
+        .iter()
+        .map(|&address| Caller {
+            name: image.names.label(address).unwrap_or("unnamed").to_owned(),
+            address,
+        })
+        .collect();
+    Ok(section)
 }
 
 #[cfg(test)]

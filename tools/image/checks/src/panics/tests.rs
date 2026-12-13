@@ -367,7 +367,9 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         sites,
         reached: BTreeSet::new(),
     }];
+    let clock = std::time::Duration::default;
     let input = crate::CheckInput {
+        clock: &clock,
         fs: &fs,
         root: directory,
         profile: &profile,
@@ -389,9 +391,9 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         assert!(outcome.results.iter().all(|(_, result)| result.passes()));
         assert_eq!(outcome.warnings.len(), Layer::ALL.len() + 2);
         let name = if elf == CheckedElf::Runtime {
-            RUNTIME_REPORT
+            "runtime-panics.txt"
         } else {
-            BOOTSTRAP_REPORT
+            "bootstrap-panics.txt"
         };
         let text = String::from_utf8(
             oer_tools_os_durable::FileSystem::read(&fs, &directory.join(name)).unwrap(),

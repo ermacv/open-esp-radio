@@ -81,6 +81,12 @@ pub const RUNTIME_LINK_ENV: &str = "OER_IMAGE_RUNTIME_LINK";
 /// against it.
 pub const HARTS_ISA_ENV: &str = "OER_IMAGE_HARTS_ISA";
 
+/// The variable naming the file a link appends the time of each of its
+/// steps to, one JSON line a step
+/// ([`oer_tools_image_report::steps::Step`]); the image pipeline names
+/// one a stage and reads it into the image's record.
+pub const STEPS_ENV: &str = "OER_IMAGE_LINK_STEPS";
+
 /// What the image pipeline hands a link in its environment, which the
 /// linker's `main` reads.
 #[derive(Clone, Debug, Default)]
@@ -91,6 +97,8 @@ pub struct Handed {
     pub spec: Option<PathBuf>,
     /// The string [`HARTS_ISA_ENV`] holds.
     pub harts_isa: Option<String>,
+    /// The file [`STEPS_ENV`] names.
+    pub steps: Option<PathBuf>,
 }
 
 /// What the image's harts hold, read once from their ISA string: the set
@@ -225,13 +233,17 @@ pub fn limit_heap() -> Result<(), std::process::ExitCode> {
 /// Run the link: check its inputs, then the real linker. Returns the exit
 /// code. `rust-lld`, and the downloads of a ROM ELF the store lacks, start
 /// under `parent`; the files are in `fs`, and `handed` is what the pipeline handed the link.
+/// Each step's time is measured by `clock` and appended to the file
+/// [`Handed::steps`] names, where it names one, once the link succeeded.
 pub fn run(
     parent: Parent,
     fs: &dyn FileSystem,
+    clock: oer_tools_image_report::steps::Clock<'_>,
     arguments: Vec<OsString>,
     zeroed: &[String],
     handed: &Handed,
 ) -> i32 {
+    let mut laps = oer_tools_image_report::steps::Laps::start(clock);
     let mut arguments = match expand_response_files(fs, arguments) {
         Ok(arguments) => arguments,
         Err(error) => {
@@ -272,6 +284,7 @@ pub fn run(
     for note in &notes {
         eprintln!("oer-image-linker: {note}");
     }
+    laps.lap("the inputs' inspection");
     if !violations.is_empty() {
         for violation in &violations {
             eprintln!("oer-image-linker: {violation}");
@@ -282,12 +295,15 @@ pub fn run(
         );
         return 1;
     }
-    match link(
+    let code = match link(
         parent,
         fs,
+        &mut laps,
         &mut arguments,
-        &sections,
-        &data,
+        strict::InputSections {
+            code: &sections,
+            data: &data,
+        },
         handed.spec.as_deref(),
         |arguments| run_linker(parent, arguments),
     ) {
@@ -296,21 +312,54 @@ pub fn run(
             eprintln!("oer-image-linker: {error}");
             1
         }
+    };
+    if code != 0 {
+        return code;
     }
+    match handed
+        .steps
+        .as_deref()
+        .map(|file| write_steps(fs, file, laps.steps()))
+    {
+        Some(Err(error)) => {
+            eprintln!("oer-image-linker: the steps' times: {error}");
+            1
+        }
+        Some(Ok(())) | None => code,
+    }
+}
+
+/// Append `steps` to `file` in `fs`, one JSON line a step.
+fn write_steps(
+    fs: &dyn FileSystem,
+    file: &Path,
+    steps: Vec<oer_tools_image_report::steps::Step>,
+) -> crate::Result<()> {
+    let mut text = String::new();
+    for step in steps {
+        text.push_str(&serde_json::to_string(&step)?);
+        text.push('\n');
+    }
+    // The pipeline makes the file, empty, before its build.
+    fs.open_append(file, oer_tools_os_durable::Creation::Existing)?
+        .write_all(text.as_bytes())?;
+    Ok(())
 }
 
 fn link(
     parent: Parent,
     fs: &dyn FileSystem,
+    laps: &mut oer_tools_image_report::steps::Laps<'_>,
     arguments: &mut Vec<OsString>,
-    sections: &[InputSection],
-    data: &[InputSection],
+    sections: strict::InputSections<'_>,
     spec: Option<&Path>,
     mut run_linker: impl FnMut(&[OsString]) -> i32,
 ) -> crate::Result<i32> {
     crate::codegen::linker_arguments(arguments)?;
     if !uses_runtime_script(arguments) {
-        return Ok(run_linker(arguments));
+        let code = run_linker(arguments);
+        laps.lap("the link");
+        return Ok(code);
     }
     let spec_path = spec.ok_or_else(|| {
         let output = output_file(arguments);
@@ -356,22 +405,15 @@ fn link(
     )?;
     arguments.push("-L".into());
     arguments.push(directory.into());
+    laps.lap("the specification");
     let code = run_linker(arguments);
+    laps.lap("the first link");
     if code != 0 {
         return Ok(code);
     }
-    let mut placement = strict::analyze(
-        parent,
-        fs,
-        &spec,
-        directory,
-        &output,
-        strict::InputSections {
-            code: sections,
-            data,
-        },
-        &mut inputs,
-    )?;
+    let mut placement =
+        strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
+    laps.lap("the analysis after the first link");
     if !placement.functions.is_empty()
         || !placement.objects.is_empty()
         || !placement.irq_stacks.is_empty()
@@ -413,6 +455,7 @@ fn link(
             );
         }
         let code = run_linker(arguments);
+        laps.lap("the second link");
         if code != 0 {
             return Ok(code);
         }
@@ -423,10 +466,12 @@ fn link(
         &spec,
         &output,
         &mut placement,
-        data,
+        sections.data,
         &mut inputs,
     )?;
+    laps.lap("the analysis after the last link");
     strict::save(fs, placement, directory, &output, inputs)?;
+    laps.lap("the placement's record");
     Ok(0)
 }
 

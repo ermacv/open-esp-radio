@@ -146,6 +146,8 @@ pub struct CheckInput<'a> {
     pub taken: &'a oer_tools_image_stack::taken::Fact,
     /// The trap entries the image installs in place of the chip's.
     pub installed: &'a [crate::roots::InstalledTrap],
+    /// The clock each check's time is measured by.
+    pub clock: oer_tools_image_report::steps::Clock<'a>,
 }
 
 use oer_tools_image_report::{Part, StackReport};
@@ -169,6 +171,8 @@ pub struct CheckOutcome {
     /// The parts of the image's record the checks made, each written as
     /// its text report.
     pub parts: Vec<oer_tools_image_report::Part>,
+    /// The time each check took, by its name, in the order they ran.
+    pub steps: Vec<oer_tools_image_report::steps::Step>,
 }
 
 impl CheckOutcome {
@@ -383,6 +387,7 @@ impl Gates {
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
+        let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let mut outcome = CheckOutcome::default();
         let mut image_profile = input.policy.runtime_profile(input.profile)?;
         // The image linker sized each task stack; its range is exactly that
@@ -464,6 +469,7 @@ impl Gates {
                 Ok(image)
             }) {
                 Ok(image) => {
+                    laps.lap("runtime: image analysis");
                     outcome
                         .warnings
                         .extend(image.not_decoded_warning("runtime"));
@@ -477,16 +483,15 @@ impl Gates {
                         &interrupt_stacks,
                         input.critical_section_hart,
                     )?;
-                    crate::write_over(
+                    outcome.add(
                         input.fs,
-                        input.output.join(crate::critical_section::REPORT),
-                        critical_section,
+                        input.output,
+                        Part::CriticalSection {
+                            section: critical_section,
+                        },
                     )?;
-                    crate::write_over(
-                        input.fs,
-                        input.output.join(crate::stack::cores::REPORT),
-                        cores,
-                    )?;
+                    outcome.add(input.fs, input.output, Part::Cores { cores })?;
+                    laps.lap("runtime: cores and critical section");
                     let masks = crate::interrupt_masks::sites(&image)?;
                     // A report beside the masks; it decides nothing.
                     let stretch_roots: Vec<(String, u32)> = interrupt_stacks
@@ -515,31 +520,30 @@ impl Gates {
                                 .map(|(index, &root)| (format!("T{index}"), root)),
                         )
                         .collect();
-                    crate::write_over(
+                    // In the order the bundle lists them.
+                    outcome.add(
                         input.fs,
-                        input.output.join(crate::stretches::REPORT),
-                        crate::stretches::render(&image, &stretch_roots, &masks),
+                        input.output,
+                        Part::Masks {
+                            masks: crate::interrupt_masks::part(&masks),
+                        },
                     )?;
-                    crate::write_over(
+                    outcome.add(
                         input.fs,
-                        input.output.join(crate::interrupt_masks::REPORT),
-                        crate::interrupt_masks::render(&masks),
+                        input.output,
+                        Part::Stretches {
+                            stretches: crate::stretches::part(&image, &stretch_roots, &masks),
+                        },
                     )?;
-                    outcome.reports.extend(
-                        [
-                            crate::critical_section::REPORT,
-                            crate::stack::cores::REPORT,
-                            crate::interrupt_masks::REPORT,
-                            crate::stretches::REPORT,
-                        ]
-                        .map(str::to_owned),
-                    );
+                    laps.lap("runtime: interrupt masks and stretches");
                     outcome.sizes = Some(sizes::measure(&image, profile)?);
                     outcome
                         .rom_summaries
                         .extend(image.analysis.summaries.iter().cloned());
+                    laps.lap("runtime: sizes");
                     if frames_run {
                         self.frames_of(&image, input, CheckedElf::Runtime, &mut outcome);
+                        laps.lap("runtime: frames");
                     }
                     let mut sites = crate::stack::sites::Report::default();
                     let mut interrupt_roots = None;
@@ -610,18 +614,17 @@ impl Gates {
                                 &image, &stacks, profile,
                             )?;
                             // A report beside the placement; it decides nothing.
-                            match crate::hot_reach::render(&image, &stacks, &placement) {
-                                Ok(report) => {
-                                    crate::write_over(
+                            match crate::hot_reach::part(&image, &stacks, &placement) {
+                                Ok(reach) => {
+                                    outcome.add(
                                         input.fs,
-                                        input.output.join(crate::hot_reach::REPORT),
-                                        report,
+                                        input.output,
+                                        Part::HotReach { reach },
                                     )?;
-                                    outcome.reports.push(crate::hot_reach::REPORT.to_owned());
                                 }
                                 Err(error) => outcome
                                     .warnings
-                                    .push(format!("{}: {error}", crate::hot_reach::REPORT)),
+                                    .push(format!("runtime-hot-reach.txt: {error}")),
                             }
                             let linked =
                                 crate::linker::strict::Placement::read(input.fs, input.output)?;
@@ -651,6 +654,7 @@ impl Gates {
                             Ok(())
                         })());
                         outcome.results.push((INTERRUPTS.to_owned(), result));
+                        laps.lap("runtime: interrupts");
                     }
                     if stack_runs {
                         let result = ran((|| -> Result<()> {
@@ -726,21 +730,18 @@ impl Gates {
                             Ok(())
                         })());
                         outcome.results.push((STACK.to_owned(), result));
+                        laps.lap("runtime: stack");
                     }
-                    if !sites.roots.is_empty() {
-                        sites.write(
+                    if !sites.is_empty() {
+                        outcome.add(
                             input.fs,
                             input.output,
-                            crate::stack::sites::RUNTIME_REPORT,
-                            crate::stack::sites::RUNTIME_JSON,
+                            Part::IndirectSites {
+                                elf: CheckedElf::Runtime,
+                                sites: sites.part(),
+                            },
                         )?;
-                        outcome.reports.extend(
-                            [
-                                crate::stack::sites::RUNTIME_REPORT,
-                                crate::stack::sites::RUNTIME_JSON,
-                            ]
-                            .map(str::to_owned),
-                        );
+                        laps.lap("runtime: indirect sites");
                     }
                     if self.panics {
                         let roots =
@@ -762,15 +763,17 @@ impl Gates {
                         // A report beside the panic sites, from the same
                         // analysis and roots; it decides nothing.
                         let reach = roots.as_ref().ok().map(Vec::as_slice);
-                        match copies::write(input.fs, &image, input.root, input.output, reach) {
-                            Ok(()) => outcome.reports.extend(
-                                [copies::RUNTIME_REPORT, copies::RUNTIME_JSON].map(str::to_owned),
-                            ),
+                        match copies::part(&image, input.root, reach) {
+                            Ok(copies) => {
+                                outcome.add(input.fs, input.output, Part::Copies { copies })?;
+                            }
                             Err(error) => outcome
                                 .warnings
-                                .push(format!("{}: {error}", copies::RUNTIME_REPORT)),
+                                .push(format!("runtime-copies.txt: {error}")),
                         }
+                        laps.lap("runtime: copies");
                         self.panics_of(&image, input, CheckedElf::Runtime, roots, &mut outcome);
+                        laps.lap("runtime: panics");
                     }
                 }
                 Err(error) => {
@@ -816,6 +819,7 @@ impl Gates {
                 _ => missing(chip("[memory] map or [placement] contract")),
             };
             outcome.results.push((PLACEMENT.to_owned(), result));
+            laps.lap("runtime: placement");
         }
         if let Some(audit) = &self.audit {
             let result = ran((|| -> Result<()> {
@@ -824,7 +828,9 @@ impl Gates {
                 )?)
             })());
             outcome.results.push((AUDIT.to_owned(), result));
+            laps.lap("runtime: audit");
         }
+        outcome.steps = laps.steps();
         Ok(outcome)
     }
 
@@ -834,6 +840,7 @@ impl Gates {
         parent: oer_tools_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
+        let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let mut outcome = CheckOutcome::default();
         if !self.stack && !self.frames && !self.panics {
             return Ok(outcome);
@@ -871,13 +878,17 @@ impl Gates {
                 return Ok(outcome);
             }
         };
-        self.bootstrap_image(input, image)
+        laps.lap("bootstrap: image analysis");
+        let mut outcome = self.bootstrap_image(input, image, &mut laps)?;
+        outcome.steps = laps.steps();
+        Ok(outcome)
     }
 
     fn bootstrap_image(
         &self,
         input: &CheckInput<'_>,
         mut image: crate::stack::Image,
+        laps: &mut oer_tools_image_report::steps::Laps<'_>,
     ) -> Result<CheckOutcome> {
         let mut outcome = CheckOutcome {
             sizes: Some(sizes::measure(&image, input.profile)?),
@@ -887,8 +898,10 @@ impl Gates {
         outcome
             .warnings
             .extend(image.not_decoded_warning("bootstrap"));
+        laps.lap("bootstrap: sizes");
         if self.frames {
             self.frames_of(&image, input, CheckedElf::Bootstrap, &mut outcome);
+            laps.lap("bootstrap: frames");
         }
         if !self.stack {
             if self.panics {
@@ -969,12 +982,6 @@ impl Gates {
                 for (label, bound) in audit.roots(input.policy) {
                     sites.add(&image, &label, bound);
                 }
-                sites.write(
-                    input.fs,
-                    input.output,
-                    crate::stack::sites::BOOTSTRAP_REPORT,
-                    crate::stack::sites::BOOTSTRAP_JSON,
-                )?;
                 outcome.add(
                     input.fs,
                     input.output,
@@ -1003,17 +1010,18 @@ impl Gates {
                         StackReport::Bootstrap.profile_file()
                     )),
                 }
+                outcome.add(
+                    input.fs,
+                    input.output,
+                    Part::IndirectSites {
+                        elf: CheckedElf::Bootstrap,
+                        sites: sites.part(),
+                    },
+                )?;
                 audit.check().map(Some)
             })() {
                 Ok(Some(warnings)) => {
                     outcome.warnings.extend(warnings);
-                    outcome.reports.extend(
-                        [
-                            crate::stack::sites::BOOTSTRAP_REPORT,
-                            crate::stack::sites::BOOTSTRAP_JSON,
-                        ]
-                        .map(str::to_owned),
-                    );
                     CheckResult::Passed
                 }
                 Ok(None) => CheckResult::MissingContract(
@@ -1023,6 +1031,7 @@ impl Gates {
             }
         };
         outcome.results.push((STACK.to_owned(), result));
+        laps.lap("bootstrap: stack");
         if self.panics {
             let roots = stack_roots.ok_or_else(|| {
                 CheckResult::Failed(
@@ -1030,6 +1039,7 @@ impl Gates {
                 )
             });
             self.panics_of(&image, input, CheckedElf::Bootstrap, roots, &mut outcome);
+            laps.lap("bootstrap: panics");
         }
         Ok(outcome)
     }
@@ -1055,12 +1065,14 @@ impl Gates {
                     roots,
                     names: &image.names,
                 };
-                let name = match elf {
-                    CheckedElf::Runtime => panics::RUNTIME_REPORT,
-                    CheckedElf::Bootstrap => panics::BOOTSTRAP_REPORT,
-                };
-                crate::write_over(input.fs, input.output.join(name), report.render(contract))?;
-                outcome.reports.push(name.to_owned());
+                outcome.add(
+                    input.fs,
+                    input.output,
+                    Part::Panics {
+                        elf,
+                        panics: report.part(contract),
+                    },
+                )?;
                 outcome.warnings.extend(report.warnings(contract));
                 Ok(())
             })()),

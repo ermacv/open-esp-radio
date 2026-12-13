@@ -74,15 +74,14 @@ fn write_analysis_reports(
     bundle: &ImageBundle,
     output: &mut impl std::io::Write,
 ) -> Result<()> {
-    use oer_tools_image_checks::panics;
-    use oer_tools_image_report::{CheckedElf, frames_file};
+    use oer_tools_image_report::{CheckedElf, frames_file, panics_file};
 
     for report in &bundle.reports {
         if [
             frames_file(CheckedElf::Runtime),
             frames_file(CheckedElf::Bootstrap),
-            panics::RUNTIME_REPORT,
-            panics::BOOTSTRAP_REPORT,
+            panics_file(CheckedElf::Runtime),
+            panics_file(CheckedElf::Bootstrap),
         ]
         .contains(&report.as_str())
         {

@@ -198,9 +198,15 @@ pub fn build(parent: oer_tools_os_process::Parent, spec: &ImageSpec) -> Result<B
     // The bundle's output is this build's alone; the host's file system
     // holds it.
     let lease = exclusion::lease(&spec.output)?;
+    // The host's monotonic clock, from the build's start: each step's time.
+    let origin = std::time::Instant::now();
+    let clock = || origin.elapsed();
     staged::build(
         parent,
-        &oer_tools_os_durable::Host,
+        staged::Environment {
+            fs: &oer_tools_os_durable::Host,
+            clock: &clock,
+        },
         lease,
         spec,
         &profile,

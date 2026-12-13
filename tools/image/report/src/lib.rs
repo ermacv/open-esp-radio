@@ -16,7 +16,8 @@
 //! - the build's provenance;
 //! - the memory of each ELF, as the checks measure it ([`memory`]);
 //! - the analysis: each gate with its verdict and the warnings the checks
-//!   passed with, or why the image was not analysed.
+//!   passed with, or why the image was not analysed;
+//! - the time each step of the build took ([`steps`]).
 //!
 //! The image pipeline writes it. The size comparison (`cargo fw sizes`)
 //! reads it.
@@ -25,15 +26,31 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Append a line to the `String` `out`: what `writeln!` does to one, which
+/// cannot fail.
+macro_rules! push_line {
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
+
+pub mod copies;
+pub mod harts;
+pub mod hot;
+pub mod masks;
 pub mod memory;
+pub mod panics;
+pub mod sites;
 pub mod stack;
+pub mod steps;
 
 pub use oer_tools_image_bundle::{CheckResult, CheckedElf, Purpose};
 
 /// The record's file name, beside the image's bundle.
 pub const FILE: &str = "report.json";
 /// The record's format; a reader refuses another.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -46,6 +63,9 @@ pub struct Report {
     pub provenance: Provenance,
     pub memory: Sizes,
     pub analysis: Analysis,
+    /// The time each step of the build took, in the order they ended
+    /// ([`steps`]); none for a record a size refresh rewrote.
+    pub steps: Vec<steps::Step>,
 }
 
 /// What the image was built from and with.
@@ -150,6 +170,29 @@ pub enum Part {
         elf: CheckedElf,
         stacks: stack::TaskStacks,
     },
+    /// The runtime's critical section confined to one hart.
+    CriticalSection { section: harts::CriticalSection },
+    /// The runtime's cores and their stacks.
+    Cores { cores: harts::Cores },
+    /// The runtime's instructions that mask interrupts.
+    Masks { masks: masks::Masks },
+    /// The runtime's longest stretches.
+    Stretches { stretches: masks::Stretches },
+    /// The indirect sites one ELF's roots take.
+    IndirectSites {
+        elf: CheckedElf,
+        sites: sites::IndirectSites,
+    },
+    /// The panic sites one ELF's roots reach.
+    Panics {
+        elf: CheckedElf,
+        panics: panics::Panics,
+    },
+    /// The runtime's memory copy call sites.
+    Copies { copies: copies::Copies },
+    /// The runtime's hot code calling cold, and SRAM code nothing hot
+    /// reaches.
+    HotReach { reach: hot::HotReach },
 }
 
 /// The stacks a stack report covers.
@@ -192,6 +235,14 @@ pub fn frames_file(elf: CheckedElf) -> &'static str {
     }
 }
 
+/// The name of the report of `elf`'s panic sites.
+pub fn panics_file(elf: CheckedElf) -> &'static str {
+    match elf {
+        CheckedElf::Runtime => "runtime-panics.txt",
+        CheckedElf::Bootstrap => "bootstrap-panics.txt",
+    }
+}
+
 /// The name of the report of `elf`'s task stacks.
 pub fn task_stacks_file(elf: CheckedElf) -> &'static str {
     match elf {
@@ -208,6 +259,17 @@ impl Part {
             Self::Frames { elf, .. } => frames_file(*elf),
             Self::Reachability { stack, .. } => stack.reachability_file(),
             Self::TaskStacks { elf, .. } => task_stacks_file(*elf),
+            Self::CriticalSection { .. } => "critical-section.txt",
+            Self::Cores { .. } => "cores.txt",
+            Self::Masks { .. } => "interrupt-masks.txt",
+            Self::Stretches { .. } => "runtime-stretches.txt",
+            Self::IndirectSites { elf, .. } => match elf {
+                CheckedElf::Runtime => "runtime-indirect-sites.txt",
+                CheckedElf::Bootstrap => "bootstrap-indirect-sites.txt",
+            },
+            Self::Panics { elf, .. } => panics_file(*elf),
+            Self::Copies { .. } => "runtime-copies.txt",
+            Self::HotReach { .. } => "runtime-hot-reach.txt",
         }
     }
 
@@ -218,6 +280,14 @@ impl Part {
             Self::Frames { frames, .. } => frames.render(),
             Self::Reachability { reachability, .. } => reachability.render(),
             Self::TaskStacks { stacks, .. } => stacks.render(),
+            Self::CriticalSection { section } => section.render(),
+            Self::Cores { cores } => cores.render(),
+            Self::Masks { masks } => masks.render(),
+            Self::Stretches { stretches } => stretches.render(),
+            Self::IndirectSites { sites, .. } => sites.render(),
+            Self::Panics { panics, .. } => panics.render(),
+            Self::Copies { copies } => copies.render(),
+            Self::HotReach { reach } => reach.render(),
         }
     }
 }

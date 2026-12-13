@@ -722,6 +722,7 @@ pub(crate) fn build(
     cargo: &CargoBuild<'_>,
     stage: &str,
     output: &Path,
+    compiles: &mut Vec<oer_tools_image_report::steps::Step>,
 ) -> Result<Report> {
     let collector = Collector::new(parent, cargo, command)?;
     let messages = output.join(format!("{stage}-compiler-artifacts.jsonl"));
@@ -733,7 +734,14 @@ pub(crate) fn build(
     }
     collector.repaired(&HostCache, stage, || {
         command.stdout(fs::File::create(&messages)?);
-        log.run(command, &format!("build {stage}"))?;
+        let lines = log.run(command, &format!("build {stage}"))?;
+        // Cargo's own figure: what it took, the link within.
+        let took = oer_tools_image_report::steps::cargo_figure(&lines)
+            .ok_or_else(|| format!("build {stage}: cargo printed no `Finished` line"))?;
+        compiles.push(oer_tools_image_report::steps::Step {
+            name: format!("{stage}: cargo build (cargo's figure)"),
+            took,
+        });
         Ok(fs::read(&messages)?)
     })
 }

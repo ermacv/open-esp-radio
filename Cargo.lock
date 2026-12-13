@@ -2855,7 +2855,6 @@ dependencies = [
  "oer-tools-hil-link",
  "oer-tools-image-build",
  "oer-tools-image-bundle",
- "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
  "oer-tools-image-report",
  "oer-tools-lab-client",

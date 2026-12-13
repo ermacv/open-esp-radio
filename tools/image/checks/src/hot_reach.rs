@@ -14,15 +14,14 @@
 //! least". A report: it decides nothing and fails no build.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
+
+use oer_tools_image_report::hot::{CachedData, HotReach, Place, Reached, Unreached};
 
 use crate::Result;
 use crate::interrupts::code::Location;
 use crate::interrupts::{InterruptPlacement, InterruptStacks, cached_hook_references};
 use crate::sections::{hot_code, isr_code, within};
 use crate::stack::Image;
-
-pub const REPORT: &str = "runtime-hot-reach.txt";
 
 /// A function outside SRAM reached from a root: where it lies, the root and
 /// the chain between them.
@@ -75,16 +74,27 @@ pub(crate) fn unreached_sram(
         .collect()
 }
 
-/// The report of `image`, its interrupt stacks and their placement.
+/// Where `location` is, as the record names it.
+fn place(location: Location) -> Place {
+    match location {
+        Location::Sram => Place::Sram,
+        Location::Rom => Place::Rom,
+        Location::Psram => Place::Psram,
+        Location::Flash => Place::Flash,
+        Location::Other => Place::Other,
+    }
+}
+
+/// The record's part of `image`, its interrupt stacks and their placement.
 ///
 /// # Errors
 ///
 /// The image's ELF does not read, or a bound of a hot root cannot be made.
-pub(crate) fn render(
+pub(crate) fn part(
     image: &Image,
     stacks: &InterruptStacks,
     placement: &InterruptPlacement,
-) -> Result<String> {
+) -> Result<HotReach> {
     let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
     let hot = hot_code(&elf);
     let isr = isr_code(&elf);
@@ -102,30 +112,21 @@ pub(crate) fn render(
             .map_or(0, |facts| facts.function.size);
         Location::of(memory, &own, function, size)
     };
-    let mut out = String::from(
-        "hot code calling cold, and SRAM code nothing hot reaches: calls by the stack \
-         analysis' call graph, data by relocations (a read through a pointer the code is \
-         passed is not seen, so each list is at least what it shows); decides nothing\n",
-    );
-    let _ = writeln!(
-        out,
-        "\ninterrupt code outside SRAM, as the interrupt check found it:"
-    );
-    let mut any = false;
-    for (context, function, path) in stacks.code_placement.cached_paths() {
-        any = true;
-        let _ = writeln!(
-            out,
-            "  {context}: {} {}: {}",
-            located(function),
-            image.function_at(function),
-            names(image, path)
-        );
-    }
-    if !any {
-        let _ = writeln!(out, "  none");
-    }
-    data(&mut out, image, placement.cached_references(), "interrupt");
+    let interrupt_code = stacks
+        .code_placement
+        .cached_paths()
+        .map(|(context, function, path)| {
+            (
+                context,
+                Reached {
+                    place: place(located(function)),
+                    function: image.function_at(function),
+                    chain: names(image, path),
+                },
+            )
+        })
+        .collect();
+    let interrupt_data = data(image, placement.cached_references());
     let mut hot_roots: Vec<(u32, BTreeSet<u32>)> = Vec::new();
     let mut bounds = BTreeMap::new();
     for function in image.functions.iter().filter(|f| within(&hot, f.address)) {
@@ -135,12 +136,6 @@ pub(crate) fn render(
         hot_roots.push((function.address, bound.reached.clone()));
         bounds.insert(function.address, bound);
     }
-    let _ = writeln!(
-        out,
-        "\nhot code: {} functions in the hot sections; functions they reach outside SRAM \
-         (where it lies, function: chain from a hot root):",
-        hot_roots.len()
-    );
     let cold = outside_sram(&hot_roots, located, |root, function| {
         let mut chain = vec![root];
         if let Some(witness) = bounds.get(&root).and_then(|bound| bound.witness(function)) {
@@ -148,18 +143,14 @@ pub(crate) fn render(
         }
         chain
     });
-    for found in &cold {
-        let _ = writeln!(
-            out,
-            "  {} {}: {}",
-            found.location,
-            image.function_at(found.function),
-            names(image, &found.chain)
-        );
-    }
-    if cold.is_empty() {
-        let _ = writeln!(out, "  none");
-    }
+    let hot_code = cold
+        .iter()
+        .map(|found| Reached {
+            place: place(found.location),
+            function: image.function_at(found.function),
+            chain: names(image, &found.chain),
+        })
+        .collect();
     let hot_reached: BTreeSet<u32> = hot_roots
         .iter()
         .flat_map(|(_, reached)| reached.iter().copied())
@@ -176,13 +167,11 @@ pub(crate) fn render(
         memory,
         &mut |function| crate::interrupts::value_accesses(&facts, function),
     )?;
-    data(
-        &mut out,
+    let hot_data = data(
         image,
         references
             .iter()
             .map(|&(function, _, target)| (function, target)),
-        "hot",
     );
     // The interrupt roots: every level's and the exception's handler, and
     // the entries the image declares for traps and vectors, which call them.
@@ -215,61 +204,52 @@ pub(crate) fn render(
             .map(|function| (function.address, located(function.address))),
         &reached,
     );
-    let _ = writeln!(
-        out,
-        "\nfunctions in SRAM that no interrupt root and no hot function reaches: {}",
-        unreached.len()
-    );
-    for function in unreached {
-        let size = image
-            .analysis
-            .functions
-            .get(&function)
-            .map_or(0, |facts| facts.function.size);
-        let isr_mark = if within(&isr, function) {
-            " (.isr.text)"
-        } else {
-            ""
-        };
-        let _ = writeln!(out, "  {size:>6} {}{isr_mark}", image.function_at(function));
-    }
-    Ok(out)
+    let unreached_sram = unreached
+        .into_iter()
+        .map(|function| Unreached {
+            function: image.function_at(function),
+            size: image
+                .analysis
+                .functions
+                .get(&function)
+                .map_or(0, |facts| facts.function.size),
+            isr: within(&isr, function),
+        })
+        .collect();
+    Ok(HotReach {
+        interrupt_code,
+        interrupt_data,
+        hot_functions: hot_roots.len(),
+        hot_code,
+        hot_data,
+        unreached_sram,
+    })
 }
 
-fn names(image: &Image, chain: &[u32]) -> String {
+fn names(image: &Image, chain: &[u32]) -> Vec<String> {
     chain
         .iter()
         .map(|&function| image.function_at(function))
-        .collect::<Vec<_>>()
-        .join(" -> ")
+        .collect()
 }
 
 /// The data in cached memory `references` read, counted by reading
-/// function.
-fn data(
-    out: &mut String,
-    image: &Image,
-    references: impl Iterator<Item = (u32, u64)>,
-    whose: &str,
-) {
+/// function, the most first.
+fn data(image: &Image, references: impl Iterator<Item = (u32, u64)>) -> CachedData {
     let mut by_function: BTreeMap<u32, BTreeSet<u64>> = BTreeMap::new();
     for (function, target) in references {
         by_function.entry(function).or_default().insert(target);
     }
-    let total: usize = by_function.values().map(BTreeSet::len).sum();
-    let _ = writeln!(
-        out,
-        "{whose} code's data in cached memory, by relocation: {total} addresses from {} \
-         functions",
-        by_function.len()
-    );
     let mut rows: Vec<(u32, usize)> = by_function
         .iter()
         .map(|(&function, targets)| (function, targets.len()))
         .collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    for (function, count) in rows {
-        let _ = writeln!(out, "  {count:>5} {}", image.function_at(function));
+    CachedData {
+        functions: rows
+            .into_iter()
+            .map(|(function, count)| (image.function_at(function), count))
+            .collect(),
     }
 }
 

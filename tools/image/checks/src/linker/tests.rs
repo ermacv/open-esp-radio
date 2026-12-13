@@ -322,6 +322,7 @@ fn an_initialized_bss_section_fails_the_link_before_the_real_linker_runs() {
     let status = crate::linker::run(
         parent,
         &fs,
+        &std::time::Duration::default,
         vec![
             OsString::from(object),
             OsString::from("-o"),
@@ -348,6 +349,7 @@ fn a_link_without_the_harts_isa_is_refused_before_the_real_linker_runs() {
         crate::linker::run(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
+            &std::time::Duration::default,
             vec![
                 OsString::from(object),
                 OsString::from("-o"),
@@ -601,9 +603,12 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
         let error = link(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
+            &mut oer_tools_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
-            &[],
-            &[],
+            strict::InputSections {
+                code: &[],
+                data: &[],
+            },
             None,
             |_| panic!("a runtime without a specification must never reach LLD"),
         )
@@ -654,12 +659,22 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
         ];
         let original = arguments.clone();
         let mut links = Vec::new();
+        // A clock that moves one millisecond each time it is read.
+        let ticks = std::cell::Cell::new(0_u64);
+        let clock = || {
+            ticks.set(ticks.get() + 1);
+            std::time::Duration::from_millis(ticks.get())
+        };
+        let mut laps = oer_tools_image_report::steps::Laps::start(&clock);
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
+            &mut laps,
             &mut arguments,
-            &[],
-            &[],
+            strict::InputSections {
+                code: &[],
+                data: &[],
+            },
             Some(&specification),
             |arguments| {
                 links.push(arguments.to_vec());
@@ -672,7 +687,38 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
         assert_eq!(links, std::slice::from_ref(&original));
         assert_eq!(arguments, original);
         assert_eq!(fs.names(directory).unwrap(), before);
+        // Its one step is the link.
+        assert_eq!(
+            laps.steps(),
+            [oer_tools_image_report::steps::Step {
+                name: "the link".into(),
+                took: std::time::Duration::from_millis(1),
+            }]
+        );
     }
+}
+
+#[test]
+fn a_link_s_steps_are_appended_to_the_file_the_pipeline_made() {
+    use oer_tools_image_report::steps::Step;
+    let fs = Memory::new();
+    let file = Path::new("/out/runtime-link-steps.jsonl");
+    let step = |name: &str, millis| Step {
+        name: name.into(),
+        took: std::time::Duration::from_millis(millis),
+    };
+    // No file made: refused, and none is made.
+    assert!(super::write_steps(&fs, file, vec![step("the link", 1)]).is_err());
+    assert_eq!(fs.kind(file).unwrap(), None);
+    fs.put(file, b"").unwrap();
+    super::write_steps(&fs, file, vec![step("the first link", 2)]).unwrap();
+    super::write_steps(&fs, file, vec![step("the link", 3)]).unwrap();
+    let lines: Vec<Step> = String::from_utf8(fs.read(file).unwrap())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines, [step("the first link", 2), step("the link", 3)]);
 }
 
 #[test]
@@ -711,9 +757,12 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
+            &mut oer_tools_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
-            &[],
-            &[],
+            strict::InputSections {
+                code: &[],
+                data: &[],
+            },
             Some(&spec),
             |arguments| {
                 let guards: Vec<_> = arguments
@@ -782,9 +831,12 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
+            &mut oer_tools_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
-            &[],
-            &[],
+            strict::InputSections {
+                code: &[],
+                data: &[],
+            },
             Some(&spec),
             |_| {
                 // The fragment is in the linker's search path before the first
@@ -822,9 +874,12 @@ fn folding_and_merging_in_response_files_fail_before_lld_runs() {
         let error = link(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
+            &mut oer_tools_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
-            &[],
-            &[],
+            strict::InputSections {
+                code: &[],
+                data: &[],
+            },
             None,
             |_| panic!("rejected link reached LLD"),
         )
@@ -846,9 +901,12 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
         link(
             oer_tools_os_process::Parent::test_owner(),
             &Memory::new(),
+            &mut oer_tools_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
-            &[],
-            &[],
+            strict::InputSections {
+                code: &[],
+                data: &[],
+            },
             None,
             |actual| {
                 assert_eq!(actual, ["--gc-sections", "-oimage.elf"]);

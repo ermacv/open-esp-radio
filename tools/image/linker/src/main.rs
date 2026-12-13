@@ -22,10 +22,15 @@ fn link(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
         runtime_link: std::env::var_os(linker::RUNTIME_LINK_ENV).map(Into::into),
         spec: std::env::var_os(linker::strict::SPEC_ENV).map(Into::into),
         harts_isa: std::env::var(linker::HARTS_ISA_ENV).ok(),
+        steps: std::env::var_os(linker::STEPS_ENV).map(Into::into),
     };
+    // The host's monotonic clock, from the link's start.
+    let origin = std::time::Instant::now();
+    let clock = || origin.elapsed();
     let code = linker::run(
         parent,
         &oer_tools_os_durable::Host,
+        &clock,
         std::env::args_os().skip(1).collect(),
         &linker::zeroed_inputs(),
         &handed,

@@ -669,7 +669,14 @@ flash-xip = { access = "rx", kind = "cached" }
     let profile = oer_tools_chip_profile::Profile::load(&fs, chip, "esp32s31")
         .expect("the synthetic chip profile is valid");
     let directory = Path::new(POLICY_DIRECTORY);
+    // A clock that moves one millisecond each time it is read.
+    let ticks = std::cell::Cell::new(0_u64);
+    let clock = || {
+        ticks.set(ticks.get() + 1);
+        std::time::Duration::from_millis(ticks.get())
+    };
     let input = CheckInput {
+        clock: &clock,
         fs: &fs,
         root: directory,
         profile: &profile,
@@ -686,9 +693,24 @@ flash-xip = { access = "rx", kind = "cached" }
     for checks in [&[Check::Stack][..], &[Check::Frames][..]] {
         let image = fixture(bootstrap.clone(), &[&rom], &summaries, None)
             .expect("the synthetic bootstrap is valid");
+        let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let outcome = Gates::of(checks)
-            .bootstrap_image(&input, image)
+            .bootstrap_image(&input, image, &mut laps)
             .expect("the bootstrap checks run");
+        // Each check the gates ran is one step, by its name, in the
+        // order they ran; each took the one read of the clock it ended at.
+        let steps = laps.steps();
+        let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
+        if checks.contains(&Check::Stack) {
+            assert_eq!(names, ["bootstrap: sizes", "bootstrap: stack"]);
+        } else {
+            assert_eq!(names, ["bootstrap: sizes", "bootstrap: frames"]);
+        }
+        assert!(
+            steps
+                .iter()
+                .all(|step| step.took == std::time::Duration::from_millis(1))
+        );
         assert!(outcome.results.iter().all(|(_, result)| result.passes()));
         assert_eq!(outcome.rom_summaries, ["rom_dispatch".to_owned()].into());
         // Only the stack check applies the coverage review.
@@ -1107,19 +1129,24 @@ fn the_site_report_lists_each_taken_site_with_its_fact_and_assumption() {
     for (fact, kind, assumptions) in [
         (
             Fact::FieldType,
-            sites::Kind::FieldType,
+            oer_tools_image_report::sites::Kind::FieldType,
             vec![Assumption::ExecutorInvariant],
         ),
         // The classes hold their premises by their refusals: their sites
         // are proven.
-        (Fact::Classes, sites::Kind::Classes, vec![]),
+        (
+            Fact::Classes,
+            oer_tools_image_report::sites::Kind::Classes,
+            vec![],
+        ),
     ] {
         let (fs, policy, image) = resolved_through(fact);
         let audit = audit_of(&fs, &policy, &image);
-        let mut report = sites::Report::default();
+        let mut gathered = sites::Report::default();
         for (label, bound) in audit.roots(&policy) {
-            report.add(&image, &label, bound);
+            gathered.add(&image, &label, bound);
         }
+        let report = gathered.part();
         let [root] = &report.roots[..] else {
             panic!("one root: {report:?}");
         };
@@ -1127,17 +1154,20 @@ fn the_site_report_lists_each_taken_site_with_its_fact_and_assumption() {
         assert_eq!(root.root, "indirect");
         assert_eq!(
             root.sites,
-            [sites::Site {
+            [oer_tools_image_report::sites::Site {
                 site,
                 function: "indirect".to_owned(),
                 offset: 0xc,
                 targets: 1,
                 facts: vec![kind],
-                assumptions: assumptions.clone(),
+                assumptions: assumptions
+                    .iter()
+                    .map(|assumption| assumption.name().to_owned())
+                    .collect(),
             }]
         );
         assert_eq!(report.totals.sites, 1);
-        assert_eq!(report.totals.by_fact, BTreeMap::from([(kind, 1)]));
+        assert_eq!(report.totals.by_fact, [(kind, 1)]);
         assert_eq!(report.totals.proven, usize::from(assumptions.is_empty()));
         let text = report.render();
         let assumption = if assumptions.is_empty() {
@@ -1147,28 +1177,27 @@ fn the_site_report_lists_each_taken_site_with_its_fact_and_assumption() {
         };
         assert!(
             text.contains(&format!(
-                "  {site:#010x}\t1\t{kind:?}\t{assumption}\tindirect+0xc\n"
+                "  {site:#010x}\t1\t{}\t{assumption}\tindirect+0xc\n",
+                kind.name()
             )),
             "{text}"
         );
         assert!(
-            text.contains(&format!("totals: 1 distinct sites: {kind:?} 1\n")),
+            text.contains(&format!("totals: 1 distinct sites: {} 1\n", kind.name())),
             "{text}"
         );
         let json: serde_json::Value = serde_json::to_value(&report).unwrap();
-        assert_eq!(
-            json["roots"][0]["sites"][0]["facts"][0],
-            format!("{kind:?}")
-        );
+        assert_eq!(json["roots"][0]["sites"][0]["facts"][0], kind.name());
     }
     // A site the machine code resolves by itself is not a fact's site.
     let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let image = image_with_stack(1024);
     let audit = audit_of(&fs, &policy, &image);
-    let mut report = sites::Report::default();
+    let mut gathered = sites::Report::default();
     for (label, bound) in audit.roots(&policy) {
-        report.add(&image, &label, bound);
+        gathered.add(&image, &label, bound);
     }
+    let report = gathered.part();
     assert!(report.roots[0].sites.is_empty(), "{report:?}");
 }
 
@@ -1437,7 +1466,9 @@ storage_symbol = "secondary_stack"
     fn an_image_that_links_no_starter_proves_core_one_unused() {
         let (_fs, policy) = policy_with(POLICY, "");
         let image = image(&with(None), &[("boot_stack", 0, 1024), BOOT_ONLY]);
-        let report = cores::audit_runtime(&image, &policy, &chip()).unwrap();
+        let report = cores::audit_runtime(&image, &policy, &chip())
+            .unwrap()
+            .render();
         assert!(report.contains("1\tunused"), "{report}");
         // An empty linked range is an explicit 0.
         let hart = 1;

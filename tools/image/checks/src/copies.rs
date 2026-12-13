@@ -27,37 +27,20 @@
 //! never how often. The report decides nothing: it is not a check and fails
 //! no build.
 //!
-//! [`RUNTIME_JSON`] holds every site with its return address, its caller's
-//! code range and its roots, and the copy entries' code ranges, for a host
-//! program that weights the sites by a PC profile ([`read`]).
+//! The record's part ([`oer_tools_image_report::copies::Copies`]) holds
+//! every site with its return address, its caller's code range and its
+//! roots, and the copy entries' code ranges, and prints the report.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt::Write as _;
 use std::path::Path;
 
+use oer_tools_image_report::copies as recorded;
+pub use oer_tools_image_report::copies::{MARKED_BYTES, NEAREST_CALLS, REPORT_BYTES};
+
 use oer_tools_image_stack::{Analysis, Reason, Resolutions, TransferKind};
-use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::panics::Root;
-
-/// The runtime ELF's copy report.
-pub const RUNTIME_REPORT: &str = "runtime-copies.txt";
-/// The runtime ELF's copy sites, machine-readable ([`Copies`]).
-pub const RUNTIME_JSON: &str = "runtime-copies.json";
-/// The version of [`Copies`] that [`read`] accepts.
-pub const SCHEMA: u32 = 2;
-
-/// Constant copies of at least this many bytes are listed one by one.
-pub const REPORT_BYTES: u32 = 512;
-
-/// Sites of a constant size of at least this many bytes, and variable ones,
-/// are listed one by one when they are [`Repeated`] or [`Hot`].
-pub const MARKED_BYTES: u32 = 64;
-
-/// Sites are listed one by one when their nearest loop, or their nearest
-/// hot function, lies at most this many calls above them.
-pub const NEAREST_CALLS: u32 = 1;
 
 /// Inline frames printed for each listed site.
 const FRAMES: usize = 4;
@@ -96,21 +79,8 @@ pub struct Site {
     pub hot: Option<Hot>,
 }
 
-impl Site {
-    /// Whether its nearest loop, or its nearest hot function, lies at most
-    /// [`NEAREST_CALLS`] calls above it.
-    fn near(&self) -> bool {
-        let repeated = match self.repeated {
-            Repeated::Yes { calls, .. } | Repeated::Unknown { calls, .. } => calls <= NEAREST_CALLS,
-            Repeated::No => false,
-        };
-        repeated || self.hot.is_some_and(|hot| hot.calls <= NEAREST_CALLS)
-    }
-}
-
 /// Whether a site lies on a path that repeats.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Repeated {
     /// In the loop headed at `head` of `function`, `calls` calls above the
     /// site: 0 in the site's own function. The nearest loop: no other is
@@ -130,7 +100,7 @@ pub enum Repeated {
 
 /// The nearest function in the hot code on a site's way up: its own, at
 /// `calls` 0, or a caller's.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Hot {
     pub function: u32,
     pub calls: u32,
@@ -349,22 +319,6 @@ fn reaching(roots: &[Root], caller: u32) -> Vec<String> {
         .collect()
 }
 
-/// The roots column of a line: the labels, `-` for none, `?` when the
-/// roots were not analysed.
-fn roots_column(roots: Option<&[Root]>, caller: u32) -> String {
-    match roots {
-        None => "?".to_owned(),
-        Some(roots) => {
-            let labels = reaching(roots, caller);
-            if labels.is_empty() {
-                "-".to_owned()
-            } else {
-                labels.join(",")
-            }
-        }
-    }
-}
-
 /// The source of a site: the workspace's frames, `core` and dependency
 /// frames only where none is the workspace's, at most [`FRAMES`].
 fn source(locate: &impl Locate, site: u32, root: &Path) -> Vec<String> {
@@ -383,230 +337,6 @@ fn source(locate: &impl Locate, site: u32, root: &Path) -> Vec<String> {
     }
 }
 
-/// One root's (or no root's) share of the sites.
-#[derive(Default)]
-struct Totals {
-    sites: usize,
-    constant: usize,
-    constant_bytes: u64,
-    variable: usize,
-}
-
-impl Totals {
-    fn add(&mut self, site: &Site) {
-        self.sites += 1;
-        match site.bytes {
-            Some(bytes) => {
-                self.constant += 1;
-                self.constant_bytes += u64::from(bytes);
-            }
-            None => self.variable += 1,
-        }
-    }
-}
-
-/// The report over `sites`, naming functions from `names` and sources
-/// through `locate`, with paths shown relative to `root`, and the roots
-/// of `roots` that reach each site; `None` when the roots were not
-/// analysed.
-pub fn render(
-    sites: &[Site],
-    names: &crate::stack::Names,
-    locate: &impl Locate,
-    root: &Path,
-    roots: Option<&[Root]>,
-) -> String {
-    let name = |address: u32| {
-        names.label(address).map_or_else(
-            || format!("{address:#010x}"),
-            |name| strip_hash(name).to_owned(),
-        )
-    };
-    let mut listed: Vec<&Site> = sites
-        .iter()
-        .filter(|site| site.bytes.is_some_and(|bytes| bytes >= REPORT_BYTES))
-        .collect();
-    listed.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.site.cmp(&b.site)));
-    let small = sites
-        .iter()
-        .filter(|site| site.bytes.is_some_and(|bytes| bytes < REPORT_BYTES))
-        .count();
-    let mut variable: BTreeMap<(String, u32), usize> = BTreeMap::new();
-    for site in sites.iter().filter(|site| site.bytes.is_none()) {
-        *variable
-            .entry((name(site.caller), site.caller))
-            .or_default() += 1;
-    }
-    let listed_bytes: u64 = listed
-        .iter()
-        .filter_map(|site| site.bytes)
-        .map(u64::from)
-        .sum();
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "memory copy call sites in the machine code (memcpy, memmove)"
-    );
-    let _ = writeln!(
-        out,
-        "sites\t{}\nconstant >= {REPORT_BYTES} B\t{} ({listed_bytes} B in all)\nconstant < {REPORT_BYTES} B\t{small}\nvariable\t{}",
-        sites.len(),
-        listed.len(),
-        sites.len() - listed.len() - small,
-    );
-    match roots {
-        None => {
-            let _ = writeln!(out, "\nroots: not analysed");
-        }
-        Some(roots) => {
-            let _ = writeln!(
-                out,
-                "\nby root (sites its bound reaches; constant bytes summed once per site):\nroot\tsites\tconstant\tconstant B\tvariable"
-            );
-            let mut unreached = Totals::default();
-            let mut totals: Vec<Totals> = roots.iter().map(|_| Totals::default()).collect();
-            for site in sites {
-                let mut any = false;
-                for (root, totals) in roots.iter().zip(&mut totals) {
-                    if root.reached.contains(&site.caller) {
-                        totals.add(site);
-                        any = true;
-                    }
-                }
-                if !any {
-                    unreached.add(site);
-                }
-            }
-            for (label, totals) in roots
-                .iter()
-                .map(|root| root.label.as_str())
-                .zip(&totals)
-                .chain([("-", &unreached)])
-            {
-                let _ = writeln!(
-                    out,
-                    "{label}\t{}\t{}\t{}\t{}",
-                    totals.sites, totals.constant, totals.constant_bytes, totals.variable
-                );
-            }
-        }
-    }
-    let _ = writeln!(
-        out,
-        "\nconstant >= {REPORT_BYTES} B (bytes, site, caller, roots, source innermost first):"
-    );
-    for site in listed {
-        let _ = writeln!(
-            out,
-            "{}\t{:#010x}\t{}\t{}\t{}",
-            site.bytes.unwrap_or_default(),
-            site.site,
-            name(site.caller),
-            roots_column(roots, site.caller),
-            source(locate, site.site, root).join(" <- "),
-        );
-    }
-    let mut variable: Vec<((String, u32), usize)> = variable.into_iter().collect();
-    variable.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let _ = writeln!(out, "\nvariable size (sites, caller, roots):");
-    for ((caller, address), count) in variable {
-        let _ = writeln!(out, "{count}\t{caller}\t{}", roots_column(roots, address));
-    }
-    let mut marked: Vec<&Site> = sites
-        .iter()
-        .filter(|site| site.bytes.is_none_or(|bytes| bytes >= MARKED_BYTES))
-        .filter(|site| site.near())
-        .collect();
-    // Largest first, the variable ones last.
-    marked.sort_by(|a, b| {
-        b.bytes
-            .is_some()
-            .cmp(&a.bytes.is_some())
-            .then(b.bytes.cmp(&a.bytes))
-            .then(a.site.cmp(&b.site))
-    });
-    let _ = writeln!(
-        out,
-        "\nrepeated or hot at most {NEAREST_CALLS} calls above, constant >= {MARKED_BYTES} B or variable (bytes, site, caller, nearest loop and calls above, hot function and calls above, roots, source innermost first):"
-    );
-    for site in marked {
-        let repeated = match site.repeated {
-            Repeated::Yes {
-                function,
-                head,
-                calls,
-            } => format!("loop {}@{head:#010x} +{calls}", name(function)),
-            Repeated::No => "-".to_owned(),
-            Repeated::Unknown { function, calls } => {
-                format!("unknown {} +{calls}", name(function))
-            }
-        };
-        let hot = site.hot.map_or_else(
-            || "-".to_owned(),
-            |hot| format!("hot {} +{}", name(hot.function), hot.calls),
-        );
-        let _ = writeln!(
-            out,
-            "{}\t{:#010x}\t{}\t{repeated}\t{hot}\t{}\t{}",
-            site.bytes
-                .map_or_else(|| "variable".to_owned(), |bytes| bytes.to_string()),
-            site.site,
-            name(site.caller),
-            roots_column(roots, site.caller),
-            source(locate, site.site, root).join(" <- "),
-        );
-    }
-    out
-}
-
-/// A function's code range and name.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Code {
-    pub name: String,
-    pub address: u32,
-    pub size: u32,
-}
-
-impl Code {
-    /// Whether `address` lies in the code.
-    pub fn contains(&self, address: u32) -> bool {
-        address
-            .checked_sub(self.address)
-            .is_some_and(|offset| offset < self.size)
-    }
-}
-
-/// One copy site of [`Copies`].
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CopySite {
-    pub site: u32,
-    /// The address the call returns to, the interrupted `ra` of a sample
-    /// in the entry; `None` for a tail jump.
-    pub returns: Option<u32>,
-    /// The copy entry's name.
-    pub entry: String,
-    pub caller: Code,
-    /// The bytes copied, where the value analysis gives `a2` exactly.
-    pub bytes: Option<u32>,
-    /// The inline chain at the site, innermost first.
-    pub source: Vec<String>,
-    /// The labels of the roots whose bound reaches the caller.
-    pub roots: Vec<String>,
-    pub repeated: Repeated,
-    pub hot: Option<Hot>,
-}
-
-/// An ELF's copy sites: [`RUNTIME_JSON`].
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Copies {
-    pub schema: u32,
-    /// The copy entries' code.
-    pub entries: Vec<Code>,
-    /// The labels of the analysed roots; `None` when none were.
-    pub roots: Option<Vec<String>>,
-    pub sites: Vec<CopySite>,
-}
-
 /// The length of the instruction at `address` in an executable segment
 /// of `elf`.
 fn instruction_length(elf: &oer_tools_analysis_elf::Executable<'_>, address: u32) -> Option<u32> {
@@ -618,16 +348,16 @@ fn instruction_length(elf: &oer_tools_analysis_elf::Executable<'_>, address: u32
     u32::try_from(length.bytes()).ok()
 }
 
-/// The machine-readable sites of `image`.
+/// The record's part of the sites of `image`.
 pub fn copies(
     image: &crate::stack::Image,
     sites: &[Site],
     locate: &impl Locate,
     root: &Path,
     roots: Option<&[Root]>,
-) -> Result<Copies> {
+) -> Result<recorded::Copies> {
     let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
-    let code = |address: u32| Code {
+    let code = |address: u32| recorded::Code {
         name: image.names.label(address).map_or_else(
             || format!("{address:#010x}"),
             |name| strip_hash(name).to_owned(),
@@ -639,6 +369,10 @@ pub fn copies(
             .get(&address)
             .map_or(0, |facts| facts.function.size),
     };
+    let named = |address: u32| recorded::Function {
+        name: code(address).name,
+        address,
+    };
     let entries = sites
         .iter()
         .map(|site| site.entry)
@@ -648,7 +382,7 @@ pub fn copies(
         .collect();
     let sites = sites
         .iter()
-        .map(|site| CopySite {
+        .map(|site| recorded::CopySite {
             site: site.site,
             returns: (!site.tail)
                 .then(|| instruction_length(&elf, site.site))
@@ -659,42 +393,46 @@ pub fn copies(
             bytes: site.bytes,
             source: source(locate, site.site, root),
             roots: roots.map_or_else(Vec::new, |roots| reaching(roots, site.caller)),
-            repeated: site.repeated,
-            hot: site.hot,
+            repeated: match site.repeated {
+                Repeated::Yes {
+                    function,
+                    head,
+                    calls,
+                } => recorded::Repeated::Yes {
+                    function: named(function),
+                    head,
+                    calls,
+                },
+                Repeated::No => recorded::Repeated::No,
+                Repeated::Unknown { function, calls } => recorded::Repeated::Unknown {
+                    function: named(function),
+                    calls,
+                },
+            },
+            hot: site.hot.map(|hot| recorded::Hot {
+                function: named(hot.function),
+                calls: hot.calls,
+            }),
         })
         .collect();
-    Ok(Copies {
-        schema: SCHEMA,
+    Ok(recorded::Copies {
         entries,
         roots: roots.map(|roots| roots.iter().map(|root| root.label.clone()).collect()),
         sites,
     })
 }
 
-/// Write the reports of `image` into `output`, naming the roots of `roots`
+/// The record's part of `image`'s copy sites, naming the roots of `roots`
 /// that reach each site; `None` when the roots were not analysed.
-pub(crate) fn write(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+pub(crate) fn part(
     image: &crate::stack::Image,
     root: &Path,
-    output: &Path,
     roots: Option<&[Root]>,
-) -> Result<()> {
+) -> Result<recorded::Copies> {
     let symbolizer = oer_tools_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let hot = crate::sections::hot_code(&oer_tools_analysis_elf::Executable::read(&image.elf)?);
     let sites = sites(image, &hot, roots);
-    crate::write_over(
-        fs,
-        output.join(RUNTIME_REPORT),
-        render(&sites, &image.names, &symbolizer, root, roots),
-    )?;
-    let copies = copies(image, &sites, &symbolizer, root, roots)?;
-    crate::write_over(
-        fs,
-        output.join(RUNTIME_JSON),
-        serde_json::to_vec_pretty(&copies)?,
-    )?;
-    Ok(())
+    copies(image, &sites, &symbolizer, root, roots)
 }
 
 #[cfg(test)]

@@ -74,7 +74,7 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
                 .map(|site| (site, "thresholds".to_owned())),
         )
         .collect();
-    let report = render(&rows);
+    let report = part(&rows).render();
     assert!(report.contains("0x40000008\t"), "{report}");
     assert!(report.contains("clears mstatus.MIE\tmasks"), "{report}");
     assert!(
@@ -92,7 +92,7 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
 #[test]
 fn an_image_without_a_mask_says_so() {
     assert!(scan_set(0, &code(&[NOP, READ_MSTATUS, READ_THRESHOLD])).is_empty());
-    assert!(render(&[]).ends_with("none\n"));
+    assert!(part(&[]).render().ends_with("none\n"));
 }
 
 /// A 32-bit parcel the decoder refuses (custom-0, opcode `0001011`) whose
@@ -138,7 +138,7 @@ fn a_parcel_longer_than_32_bits_ends_the_scan_with_a_row_of_its_own() {
             .collect::<Vec<_>>(),
         [(0x4000_0000, Some(Mask::ClearsMie)), (0x4000_0004, None)]
     );
-    let report = render(&[(sites.into_iter().nth(1).unwrap(), "long".to_owned())]);
+    let report = part(&[(sites.into_iter().nth(1).unwrap(), "long".to_owned())]).render();
     assert!(
         report.contains(
             "0x40000004\tlonger than 32 bits\tunknown: the rest of the function is not read\tlong\n"
