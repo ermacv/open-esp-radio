@@ -209,7 +209,7 @@ pub fn case<'n>(
     out: &mut String,
     compared: &Compared,
     names: &impl Fn(u32) -> Option<&'n str>,
-) -> Verdict {
+) -> Judged {
     out.push_str(&format!(
         "case   baseband {:?}, PBUS idle {:?}\n",
         compared.case.baseband, compared.case.idle
@@ -230,29 +230,33 @@ pub fn case<'n>(
         names,
     );
     let same_state = state(out, &compared.ours_state, &compared.vendor_state);
-    let (parted, blocks) = parts(
+    let parted = parts(
         out,
         (&compared.ours_view, &compared.vendor_view),
         &[],
         names,
         &compared.vendor.labels,
     );
-    let time_parts = time(
+    let time_partings = time(
         out,
         (&compared.ours_view, &compared.vendor_view),
-        &blocks,
+        &parted.of_accesses,
         names,
         &compared.vendor.labels,
     );
-    if !ran {
+    let verdict = if !ran {
         Verdict::Stopped
     } else if !any_access(&compared.ours_view, &compared.vendor_view) {
         out.push_str("  nothing compared: neither side made an access\n");
         Verdict::NothingCompared
-    } else if same_state && !parted && !time_parts {
+    } else if same_state && !parted.any() && time_partings == 0 {
         planes
     } else {
         Verdict::Differs
+    };
+    Judged {
+        verdict,
+        counts: parted.counts(time_partings),
     }
 }
 
@@ -287,9 +291,8 @@ fn parts<'n>(
     calls: &[(usize, u32)],
     names: &impl Fn(u32) -> Option<&'n str>,
     vendor_functions: &[(usize, u32)],
-) -> (bool, Vec<Block>) {
-    let mut parted = false;
-    let mut of_accesses = Vec::new();
+) -> Parted {
+    let mut parted = Parted::default();
     for plane in [Plane::Accesses, Plane::Writes] {
         let (ours, vendor) = (
             blocks::items(ours_view, plane),
@@ -309,7 +312,6 @@ fn parts<'n>(
             calls.len().saturating_add(1)
         ));
         for (number, block) in found.iter().enumerate() {
-            parted = true;
             block_text(
                 out,
                 number.saturating_add(1),
@@ -319,24 +321,76 @@ fn parts<'n>(
                 vendor_functions,
             );
         }
-        if plane == Plane::Accesses {
-            of_accesses = found;
+        match plane {
+            Plane::Accesses => parted.of_accesses = found,
+            Plane::Writes => parted.write_blocks = found.len(),
         }
     }
-    (parted, of_accesses)
+    parted
+}
+
+/// The blocks [`parts`] found: the access plane's, and how many the
+/// writes' plane has.
+#[derive(Default)]
+struct Parted {
+    of_accesses: Vec<Block>,
+    write_blocks: usize,
+}
+
+impl Parted {
+    /// Whether a plane parts in a block.
+    const fn any(&self) -> bool {
+        !self.of_accesses.is_empty() || self.write_blocks > 0
+    }
+
+    /// The comparison's counts, with its time's `time_partings`.
+    const fn counts(&self, time_partings: usize) -> Counts {
+        Counts {
+            access_blocks: self.of_accesses.len(),
+            write_blocks: self.write_blocks,
+            time_partings,
+        }
+    }
+}
+
+/// A comparison's counts: its blocks on each plane and the places where
+/// its time parts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Counts {
+    pub access_blocks: usize,
+    pub write_blocks: usize,
+    pub time_partings: usize,
+}
+
+impl Counts {
+    /// These and `other` added: a comparison of several cases.
+    pub const fn and(self, other: Self) -> Self {
+        Self {
+            access_blocks: self.access_blocks.saturating_add(other.access_blocks),
+            write_blocks: self.write_blocks.saturating_add(other.write_blocks),
+            time_partings: self.time_partings.saturating_add(other.time_partings),
+        }
+    }
+}
+
+/// A comparison's verdict with its counts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Judged {
+    pub verdict: Verdict,
+    pub counts: Counts,
 }
 
 /// Write the time plane of `ours_view` and `vendor_view` to `out`, put by
 /// the access plane's `blocks` ([`crate::time`]): the places compared and
 /// each parting, with the vendor's function there; each parted block's
-/// places, not compared. Whether the time parts.
+/// places, not compared. The number of its partings.
 fn time<'n>(
     out: &mut String,
     (ours_view, vendor_view): (&[Viewed], &[Viewed]),
     blocks: &[Block],
     names: &impl Fn(u32) -> Option<&'n str>,
     vendor_functions: &[(usize, u32)],
-) -> bool {
+) -> usize {
     let (ours, vendor) = (
         blocks::items(ours_view, Plane::Accesses),
         blocks::items(vendor_view, Plane::Accesses),
@@ -407,7 +461,7 @@ fn time<'n>(
             one.number, one.ours, one.vendor
         ));
     }
-    !compared.partings.is_empty()
+    compared.partings.len()
 }
 
 /// What the declarations' marks explain, found on the plane of every
@@ -727,7 +781,7 @@ pub fn registration<'n>(
     out: &mut String,
     compared: &registration::Compared,
     names: &impl Fn(u32) -> Option<&'n str>,
-) -> Verdict {
+) -> Judged {
     let (ours, ours_ran) = match &compared.ours {
         Ok(Some(Ok(returned))) => (format!("returned {returned}"), true),
         Ok(Some(Err(failed))) => (format!("failed: {failed:?}"), false),
@@ -791,32 +845,41 @@ pub fn registration<'n>(
         .as_ref()
         .is_none_or(|compared| spans(out, compared));
     let same_state = state(out, &compared.ours_state, &compared.vendor_state);
-    let (parted, blocks) = parts(
+    let parted = parts(
         out,
         (ours_view, vendor_view),
         &compared.vendor_calls,
         names,
         &compared.vendor.labels,
     );
-    let time_parts = time(
+    let time_partings = time(
         out,
         (ours_view, vendor_view),
-        &blocks,
+        &parted.of_accesses,
         names,
         &compared.vendor.labels,
     );
     if let Some(split) = &compared.procedures {
         procedures(out, split, names, &compared.vendor.labels);
     }
-    if !(ours_ran && vendor_ran) {
+    let verdict = if !(ours_ran && vendor_ran) {
         Verdict::Stopped
     } else if !any_access(&compared.ours_view, &compared.vendor_view) {
         out.push_str("  nothing compared: neither side made an access\n");
         Verdict::NothingCompared
-    } else if same_state && same_spans && !parted && !time_parts && !held_by_declarations {
+    } else if same_state
+        && same_spans
+        && !parted.any()
+        && time_partings == 0
+        && !held_by_declarations
+    {
         planes
     } else {
         Verdict::Differs
+    };
+    Judged {
+        verdict,
+        counts: parted.counts(time_partings),
     }
 }
 

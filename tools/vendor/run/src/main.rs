@@ -10,7 +10,8 @@
 //! the same in every case, 1 a plane differs, 2 a side stopped before its
 //! end or the tool could not run. The registration's: 0 it returned, 1 it
 //! returned with callee-saved registers changed, 2 it stopped before its
-//! return or could not be run.
+//! return or could not be run. `all` runs every comparison into one table
+//! ([`table`]), a report whose exit code is 0 whatever they found.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -31,6 +32,7 @@ mod procedures;
 mod registration;
 mod report;
 mod span;
+mod table;
 mod time;
 
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
@@ -75,7 +77,31 @@ struct Cli {
     #[arg(long)]
     root: Option<PathBuf>,
     #[command(subcommand)]
-    comparison: Comparison,
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    #[command(flatten)]
+    Comparison(Comparison),
+    /// Every comparison, each with its arguments' defaults: one table of
+    /// their exit codes and counts (access blocks, write blocks, time's
+    /// partings) on stdout, as Markdown. A report: its exit code is 0
+    /// whatever the comparisons found, 2 where the tool could not write
+    /// or read a file it was named.
+    All {
+        /// A directory to write each comparison's report into
+        /// (`<comparison>.txt`) and the table's rows (`table.tsv`).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// The rows of an earlier run (its `table.tsv`): each comparison
+        /// whose exit code or counts changed since is marked.
+        #[arg(long)]
+        since: Option<PathBuf>,
+    },
+    /// The pinned artifacts the comparisons read, one id a line (for
+    /// `cargo pins fetch --chip esp32s31`).
+    Pins,
 }
 
 /// The comparisons: each names the vendor's function, our procedure and
@@ -146,6 +172,43 @@ enum Comparison {
 }
 
 impl Comparison {
+    /// The comparison's name, its subcommand's.
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::PbusClear => "pbus-clear",
+            Self::Registration { .. } => "registration",
+            Self::Dcode => "dcode",
+            Self::Close => "close",
+            Self::Channel { .. } => "channel",
+            Self::Pass => "pass",
+            Self::PassForced { .. } => "pass-forced",
+            Self::TxDc => "tx-dc",
+            Self::TrackRfpll => "track-rfpll",
+            Self::TrackRfpllForced => "track-rfpll-forced",
+            Self::TrackWifiI2c => "track-wifi-i2c",
+            Self::TrackTxPower => "track-tx-power",
+            Self::TrackCalibration => "track-calibration",
+            Self::TrackCalibrationForced { .. } => "track-calibration-forced",
+        }
+    }
+
+    /// Every comparison the command line names, each with its arguments'
+    /// defaults, in the order of their subcommands.
+    fn every() -> Result<Vec<Self>, String> {
+        use clap::{FromArgMatches as _, Subcommand as _};
+        let command = Self::augment_subcommands(clap::Command::new("vendor-run"));
+        command
+            .get_subcommands()
+            .map(|subcommand| {
+                let matches = command
+                    .clone()
+                    .try_get_matches_from(["vendor-run", subcommand.get_name()])
+                    .map_err(|error| error.to_string())?;
+                Self::from_arg_matches(&matches).map_err(|error| error.to_string())
+            })
+            .collect()
+    }
+
     /// What the power detector reads: a parabola where the TX DC search
     /// through it is compared, every sample zero elsewhere.
     const fn detector(&self) -> registration::Detector {
@@ -211,8 +274,13 @@ fn spanned(image: &Image, out: &mut String, function: Option<&str>) -> Result<Op
     Ok(Some(at))
 }
 
-fn run(cli: &Cli) -> Result<(String, u8), String> {
-    let checkout = match &cli.root {
+/// Run `comparison` over the pins of `root`'s checkout (by default this
+/// tool's): its report and its judgement.
+fn compare(
+    root: Option<&std::path::Path>,
+    comparison: &Comparison,
+) -> Result<(String, report::Judged), String> {
+    let checkout = match root {
         Some(root) => Checkout::new(root),
         None => Checkout::discover("vendor-run"),
     }
@@ -226,26 +294,8 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
     let (rom_path, rom_pin) = pinned(&checkout.root, ROM)?;
     let rom_bytes = read(&rom_path)?;
     let mut out = String::new();
-    out.push_str(&format!(
-        "vendor-run {}\n{rom_pin}",
-        match cli.comparison {
-            Comparison::PbusClear => "pbus-clear",
-            Comparison::Registration { .. } => "registration",
-            Comparison::Dcode => "dcode",
-            Comparison::Close => "close",
-            Comparison::Channel { .. } => "channel",
-            Comparison::Pass => "pass",
-            Comparison::PassForced { .. } => "pass-forced",
-            Comparison::TxDc => "tx-dc",
-            Comparison::TrackRfpll => "track-rfpll",
-            Comparison::TrackRfpllForced => "track-rfpll-forced",
-            Comparison::TrackWifiI2c => "track-wifi-i2c",
-            Comparison::TrackTxPower => "track-tx-power",
-            Comparison::TrackCalibration => "track-calibration",
-            Comparison::TrackCalibrationForced { .. } => "track-calibration-forced",
-        },
-    ));
-    match cli.comparison {
+    out.push_str(&format!("vendor-run {}\n{rom_pin}", comparison.name()));
+    match comparison {
         Comparison::PbusClear => {
             let rom = Image::load(&rom_bytes, None, sram, &RAM_FAMILIES)
                 .map_err(|error| error.to_string())?;
@@ -261,15 +311,22 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                 pbus_clear::FUNCTION,
                 pbus_clear::PROCEDURE
             ));
-            let mut verdict = Verdict::Same;
+            let mut judged = report::Judged {
+                verdict: Verdict::Same,
+                counts: report::Counts::default(),
+            };
             for case in pbus_clear::CASES {
                 let compared = pbus_clear::compare(&rom, entry, rom.function(HOLD), case);
-                verdict = verdict.max(report::case(&mut out, &compared, &|pc| {
+                let one = report::case(&mut out, &compared, &|pc| {
                     rom.function_at(pc).map(|function| function.name.as_str())
-                }));
+                });
+                judged = report::Judged {
+                    verdict: judged.verdict.max(one.verdict),
+                    counts: judged.counts.and(one.counts),
+                };
             }
-            out.push_str(&format!("verdict {verdict:?}\n"));
-            Ok((out, report::code(verdict)))
+            out.push_str(&format!("verdict {:?}\n", judged.verdict));
+            Ok((out, judged))
         }
         Comparison::Registration { .. }
         | Comparison::Dcode
@@ -325,12 +382,9 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                 registration::CAL_DATA,
                 registration::PHY_RF_CAL_FULL
             ));
-            out.push_str(&format!(
-                "  power detector {:?}\n",
-                cli.comparison.detector()
-            ));
+            out.push_str(&format!("  power detector {:?}\n", comparison.detector()));
             let names = |pc| image.function_at(pc).map(|function| function.name.as_str());
-            let compared = match cli.comparison.family() {
+            let compared = match comparison.family() {
                 None => {
                     out.push_str(&format!("  ours   {}\n", registration::PROCEDURE));
                     let span = spanned(&image, &mut out, Some(span::FUNCTION))?;
@@ -340,7 +394,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                         image.function(HOLD),
                         registration::Setup {
                             span,
-                            detector: cli.comparison.detector(),
+                            detector: comparison.detector(),
                         },
                     )
                 }
@@ -375,15 +429,73 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
                         image.function(HOLD),
                         registration::Setup {
                             span,
-                            detector: cli.comparison.detector(),
+                            detector: comparison.detector(),
                         },
                     )
                 }
             };
-            let verdict = report::registration(&mut out, &compared, &names);
-            out.push_str(&format!("verdict {verdict:?}\n"));
-            Ok((out, report::code(verdict)))
+            let judged = report::registration(&mut out, &compared, &names);
+            out.push_str(&format!("verdict {:?}\n", judged.verdict));
+            Ok((out, judged))
         }
+    }
+}
+
+/// Every comparison, its report written into `out` where named; the
+/// table, marked against the rows of `since` where named, and its exit
+/// code.
+fn all(
+    root: Option<&std::path::Path>,
+    out: Option<&std::path::Path>,
+    since: Option<&std::path::Path>,
+) -> Result<(String, u8), String> {
+    let mut rows = Vec::new();
+    for comparison in Comparison::every()? {
+        let (text, ran) = match compare(root, &comparison) {
+            Ok((text, judged)) => (
+                text,
+                table::Ran::Judged {
+                    code: report::code(judged.verdict),
+                    counts: judged.counts,
+                },
+            ),
+            Err(error) => (format!("vendor-run: {error}\n"), table::Ran::Failed),
+        };
+        if let Some(out) = out {
+            write(&out.join(format!("{}.txt", comparison.name())), &text)?;
+        }
+        rows.push(table::Row {
+            name: comparison.name().to_owned(),
+            ran,
+        });
+    }
+    if let Some(out) = out {
+        write(&out.join("table.tsv"), &table::rows(&rows))?;
+    }
+    let base = match since {
+        Some(path) => Some(table::Base::of(
+            &String::from_utf8(read(path)?)
+                .map_err(|_| format!("{}: not UTF-8", path.display()))?,
+        )),
+        None => None,
+    };
+    Ok((table::markdown(&rows, base.as_ref()), 0))
+}
+
+fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+    }
+    std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn run(cli: &Cli) -> Result<(String, u8), String> {
+    match &cli.command {
+        Command::Comparison(comparison) => compare(cli.root.as_deref(), comparison)
+            .map(|(text, judged)| (text, report::code(judged.verdict))),
+        Command::All { out, since } => all(cli.root.as_deref(), out.as_deref(), since.as_deref()),
+        Command::Pins => Ok((format!("{ROM}\n{LIBRARY}\n{}\n", init_data::ARTIFACT), 0)),
     }
 }
 
@@ -398,3 +510,6 @@ fn main() -> ExitCode {
         Err(_) => ExitCode::from(2),
     }
 }
+
+#[cfg(test)]
+mod tests;

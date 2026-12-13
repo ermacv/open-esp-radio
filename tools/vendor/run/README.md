@@ -11,9 +11,11 @@ models' scripts, the pinned files, the names outside, the section families
 of the ROM and the library, and the command. It is an executed run, beside
 Blobray's static analyses ([Blobray](../../analysis/blobray-README.md)).
 
-It is run by hand and at review. Its report goes in a pull request, as a
-stand file does; it is no test and no gate. Nothing of a vendor run (a
-trace, a record in full, a listing, a dump) enters git or the notes.
+It is run by hand, at review and once a day in CI ([Every comparison,
+once a day](#every-comparison-once-a-day)). Its report goes in a pull
+request, as a stand file does; it is no test and no gate. Nothing of a
+vendor run (a trace, a record in full, a listing, a dump) enters git or
+the notes.
 
 ## The path
 
@@ -232,6 +234,29 @@ of each plane where they part, and the time plane over the whole run.
 | 1 | a plane differs |
 | 2 | a side stopped before its end, a callee-saved register changed, or the tool could not run |
 | 3 | both sides ran and neither made an access: nothing was compared, which is not the same |
+
+## Every comparison, once a day
+
+`cargo vendor-run all` runs every comparison, each with its arguments'
+defaults (the comparisons are the command line's subcommands, so a new one
+joins), and prints one Markdown table: each comparison's exit code, its
+access blocks, its write blocks and its time's partings (a pbus-clear's
+cases added). `--out DIR` writes each comparison's report
+(`<comparison>.txt`) and the table's rows (`table.tsv`, a line each:
+comparison, exit code and the three counts, `-` where a comparison could
+not run) into `DIR`. `--since FILE` reads the rows of an earlier run and
+marks each comparison whose exit code or counts changed, a new one and
+one gone; rows it cannot read are said so and mark nothing. Its exit code
+is 0 whatever the comparisons found, 2 where it could not write or read a
+file it was named. `cargo vendor-run pins` prints the ids of the pinned
+artifacts the comparisons read, for `cargo pins fetch --chip esp32s31`.
+
+CI's `vendor-run` job runs it once a day on `main` and by hand: it fetches
+those pins from their public sources, takes as its base the `table.tsv` of
+the job's artifact (`vendor-run`) of the latest run of `main` that has one,
+writes the marked table into the run's summary and keeps the reports and
+the rows as its own artifact. It is a report, never a gate: the job fails
+only where the tool could not run.
 
 ## Comparisons
 

@@ -1,7 +1,8 @@
 # The host checks run on every pull request, whatever its base, and on the
 # result of every merge into `main`. The mutants of
 # a pull request's diff in the sans-IO crates it changes run beside them,
-# a report. The chip target, the image builds and their reports run once a
+# a report. The chip target, the image builds and their reports, and the
+# comparisons with the vendor's pinned code (`cargo vendor-run`), run once a
 # day on `main` and by hand. A red result tells whoever broke it to fix it;
 # it holds nothing.
 name: ci
@@ -10,15 +11,15 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Once a day, the tip of main: the host and chip jobs.
+  # Once a day, the tip of main: the host, chip and vendor-run jobs.
   schedule:
     - cron: "17 2 * * *"
-  # A run of main or of a branch started by hand: the host and chip jobs,
-  # or, given a package, its mutants alone.
+  # A run of main or of a branch started by hand: the host, chip and
+  # vendor-run jobs, or, given a package, its mutants alone.
   workflow_dispatch:
     inputs:
       mutants-package:
-        description: "The package whose mutants run, alone (empty: the host and chip jobs)"
+        description: "The package whose mutants run, alone (empty: the host, chip and vendor-run jobs)"
         required: false
         default: ""
       mutants-files:
@@ -319,6 +320,60 @@ jobs:
             target/fw/speed/*/*.json
             target/fw/probes/*/*.txt
             target/fw/probes/*/*.json
+          if-no-files-found: warn
+
+  vendor-run:
+    # Once a day and by hand: every comparison of `cargo vendor-run`
+    # (tools/vendor/run), its exit code and counts in one table in the
+    # summary, each comparison whose exit code or counts changed since the
+    # base marked. A report, never a gate: the job fails only where the tool
+    # could not run. The base is the rows (`table.tsv`) of this job's
+    # artifact from the latest run of `main` that has one.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: The comparisons' pins
+        # The artifacts the comparisons read (`cargo vendor-run pins`),
+        # fetched from their public sources and verified against
+        # chips/esp32s31/vendor/artifacts.toml.
+        run: cargo pins fetch --chip esp32s31 $(cargo vendor-run pins)
+      - name: The base
+        # This job's artifact of the latest run of `main` that has one, this
+        # run's own left out.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=vendor-run&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not)
+              | select(.workflow_run.head_branch == "main" and .workflow_run.id != ${{ github.run_id }})]
+              | first | if . == null then "" else "\(.id) \(.workflow_run.id)" end')
+          mkdir -p "$RUNNER_TEMP/base"
+          if [ -z "$artifact" ]; then
+            echo "No base: no earlier run of main has the artifact." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          read -r id run <<<"$artifact"
+          gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "$RUNNER_TEMP/base.zip"
+          unzip -q "$RUNNER_TEMP/base.zip" table.tsv -d "$RUNNER_TEMP/base"
+          echo "Base: run [$run](${{ github.server_url }}/${{ github.repository }}/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
+      - name: The comparisons
+        run: |
+          since=()
+          [ -f "$RUNNER_TEMP/base/table.tsv" ] && since=(--since "$RUNNER_TEMP/base/table.tsv")
+          cargo vendor-run all --out target/vendor-run-all "${since[@]}" > "$RUNNER_TEMP/table.md"
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: The comparisons' reports and rows
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vendor-run
+          path: target/vendor-run-all/
           if-no-files-found: warn
 
   mutants:

@@ -47,7 +47,7 @@ fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> 
 
 fn judged(compared: &Compared) -> (Verdict, String) {
     let mut out = String::new();
-    let verdict = case(&mut out, compared, &one_function);
+    let verdict = case(&mut out, compared, &one_function).verdict;
     (verdict, out)
 }
 
@@ -165,7 +165,7 @@ fn registration_of(
 /// The registration's report of `compared` and its verdict.
 fn registered(compared: &registration::Compared) -> (String, Verdict) {
     let mut out = String::new();
-    let verdict = registration(&mut out, compared, &one_function);
+    let verdict = registration(&mut out, compared, &one_function).verdict;
     (out, verdict)
 }
 
@@ -222,6 +222,37 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
     assert!(
         out.contains("  time     part at 1 place (1 places compared)\n"),
         "{out}"
+    );
+    // Its counts: no block on either plane, one parting of time; the
+    // blocks' when the accesses part.
+    let counts = |vendor: &[Entry<Mark>]| {
+        registration(
+            &mut String::new(),
+            &registration_of(
+                Ok(Some(Ok("registered".to_owned()))),
+                &both,
+                vendor,
+                returned(),
+            ),
+            &one_function,
+        )
+        .counts
+    };
+    assert_eq!(
+        counts(&[write(1), Entry::Mark(Mark::Hold(3))]),
+        Counts {
+            access_blocks: 0,
+            write_blocks: 0,
+            time_partings: 1
+        }
+    );
+    assert_eq!(
+        counts(&[write(2), Entry::Mark(Mark::Hold(2))]),
+        Counts {
+            access_blocks: 1,
+            write_blocks: 1,
+            time_partings: 0
+        }
     );
 }
 
@@ -881,7 +912,28 @@ fn a_departure_admits_the_vendor_s_accesses_made_by_a_helper_of_its_procedure() 
         ("other_fn", false),
     ] {
         let mut out = String::new();
-        let verdict = registration(&mut out, &compared(function), &helper_in_procedure);
+        let verdict = registration(&mut out, &compared(function), &helper_in_procedure).verdict;
         assert_eq!(verdict == Verdict::Same, same, "{function}: {out}");
     }
+}
+
+#[test]
+fn the_counts_of_several_cases_add() {
+    let one = Counts {
+        access_blocks: 1,
+        write_blocks: 2,
+        time_partings: 3,
+    };
+    assert_eq!(
+        one.and(Counts {
+            access_blocks: 10,
+            write_blocks: 20,
+            time_partings: 30
+        }),
+        Counts {
+            access_blocks: 11,
+            write_blocks: 22,
+            time_partings: 33
+        }
+    );
 }
