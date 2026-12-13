@@ -32,13 +32,23 @@ use crate::{
 const LINEAR_TO_DB_FRACTION: [u8; 16] =
     [0, 4, 8, 12, 16, 19, 22, 25, 28, 31, 34, 36, 39, 41, 44, 46];
 
+/// The estimate's scaling, the vendor's mode argument: the radio's (mode
+/// 0: the accumulators shifted by 6, the squares whole) or the baseband
+/// search's (mode 1: shifted by 4, the squares divided by 16).
+///
+/// SOURCE: rev0 ROM `phy_get_dc_iq_est`, its two branches on the mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhyDcIqEstimateMode {
+    Radio,
+    Baseband,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyDcIqEstimateRequest {
     /// Parent-owned identity. ROM does not receive this field.
     pub iteration: u8,
-    pub chain: u8,
     pub control: u16,
-    pub mode: u8,
+    pub mode: PhyDcIqEstimateMode,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -363,16 +373,18 @@ pub fn calculate_dc_iq_estimate(
     request: PhyDcIqEstimateRequest,
     snapshot: PhyDcIqAccumulatorSnapshot,
 ) -> PhyDcIqEstimate {
-    let shift = if request.mode == 0 { 6 } else { 4 };
+    let shift = match request.mode {
+        PhyDcIqEstimateMode::Radio => 6,
+        PhyDcIqEstimateMode::Baseband => 4,
+    };
     // The ROM divides by the control plus one, with `div`.
     let divisor = i32::from(request.control).wrapping_add(1);
     let i = crate::division::divide_i32(snapshot.i >> shift, divisor);
     let q = crate::division::divide_i32(snapshot.q >> shift, divisor);
     let squares = i.wrapping_mul(i).wrapping_add(q.wrapping_mul(q));
-    let squares = if request.mode == 0 {
-        squares
-    } else {
-        squares >> 4
+    let squares = match request.mode {
+        PhyDcIqEstimateMode::Radio => squares,
+        PhyDcIqEstimateMode::Baseband => squares >> 4,
     };
     let linear = crate::division::divide_i32(snapshot.power, divisor)
         .wrapping_shl(3)

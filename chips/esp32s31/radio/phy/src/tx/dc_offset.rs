@@ -161,8 +161,8 @@ impl Search {
     }
 
     fn apply_comparators(&mut self, comparator_high: [bool; 2]) {
-        self.i = adjusted_dco(self.i, self.step, comparator_high[0]);
-        self.q = adjusted_dco(self.q, self.step, comparator_high[1]);
+        self.i = adjusted_dco(self.i, self.step, DcoMove::after(comparator_high[0]));
+        self.q = adjusted_dco(self.q, self.step, DcoMove::after(comparator_high[1]));
         self.step = if self.step == 2 {
             1
         } else {
@@ -231,12 +231,32 @@ pub const fn tx_bb_gain(index: u8) -> u16 {
     }
 }
 
-pub const fn adjusted_dco(current: u16, step: u16, subtract: bool) -> u16 {
-    if subtract {
-        current.saturating_sub(step)
-    } else {
-        let value = current.saturating_add(step);
-        if value > MAX_DCO { MAX_DCO } else { value }
+/// Which way a DC code moves after its comparator's reading: down when
+/// the comparator reads high, up when it reads low.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DcoMove {
+    Down,
+    Up,
+}
+
+impl DcoMove {
+    /// The move a comparator's reading asks for.
+    pub const fn after(comparator_high: bool) -> Self {
+        if comparator_high {
+            Self::Down
+        } else {
+            Self::Up
+        }
+    }
+}
+
+pub const fn adjusted_dco(current: u16, step: u16, direction: DcoMove) -> u16 {
+    match direction {
+        DcoMove::Down => current.saturating_sub(step),
+        DcoMove::Up => {
+            let value = current.saturating_add(step);
+            if value > MAX_DCO { MAX_DCO } else { value }
+        }
     }
 }
 

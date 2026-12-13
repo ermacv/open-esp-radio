@@ -238,9 +238,8 @@ fn readiness() -> [(Readiness, u32, bool); 5] {
 
 const DC_IQ_REQUEST: PhyDcIqEstimateRequest = PhyDcIqEstimateRequest {
     iteration: 2,
-    chain: 1,
     control: 0x0fa0,
-    mode: 0,
+    mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
 };
 
 /// The vendor's `phy_dc_iq_est`, whole, over each readiness and activity:

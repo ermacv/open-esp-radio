@@ -13,10 +13,10 @@ fn gain_table_matches_complete_rom_object() {
 
 #[test]
 fn dco_adjustment_saturates_at_exact_nine_bit_limits() {
-    assert_eq!(adjusted_dco(10, 20, true), 0);
-    assert_eq!(adjusted_dco(500, 20, false), 511);
-    assert_eq!(adjusted_dco(256, 124, true), 132);
-    assert_eq!(adjusted_dco(256, 124, false), 380);
+    assert_eq!(adjusted_dco(10, 20, DcoMove::Down), 0);
+    assert_eq!(adjusted_dco(500, 20, DcoMove::Up), 511);
+    assert_eq!(adjusted_dco(256, 124, DcoMove::Down), 132);
+    assert_eq!(adjusted_dco(256, 124, DcoMove::Up), 380);
 }
 
 #[test]

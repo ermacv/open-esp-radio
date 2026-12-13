@@ -2,9 +2,8 @@ use super::*;
 
 const REQUEST: PhyDcIqEstimateRequest = PhyDcIqEstimateRequest {
     iteration: 3,
-    chain: 1,
     control: 0x0fa0,
-    mode: 0,
+    mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
 };
 
 #[test]
