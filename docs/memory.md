@@ -30,7 +30,11 @@ facts at build time; the host checks read the same facts.
 ## Code placement
 
 - The image linker selects strict code by analysis and places its input
-  sections in SRAM through `strict-text.x`: [execution in the
+  sections in SRAM through `strict-text.x`, and the input sections of the
+  data that the strict code of hardware handlers and of the terminal path
+  reaches through `strict-rodata.x` (into the read-only
+  `.critical.rodata`), `strict-data.x` (into `.critical.data`) and
+  `strict-bss.x` (into `.critical.bss`): [execution in the
   architecture](architecture.md#execution) and [image checks](../tools/image/checks/README.md).
 - Hot code is said at the function: [`#[hot(N)]`](../portable/hot/src/lib.rs),
   N from 1 (1 is the best gain a byte), gives the function a section of

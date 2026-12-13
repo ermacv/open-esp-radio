@@ -14,7 +14,16 @@ fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
         index: 1,
         name: name.into(),
         size: bytes,
-        symbols: symbols.iter().map(|name| (*name).into()).collect(),
+        fill: Fill::ReadOnly,
+        pieces: Pieces::Whole,
+        symbols: symbols
+            .iter()
+            .map(|name| InputSymbol {
+                name: (*name).into(),
+                offset: 0,
+                size: 0,
+            })
+            .collect(),
     }
 }
 
@@ -87,7 +96,9 @@ fn no_strict_functions_produce_an_empty_fragment_even_without_free_sram() {
     assert_eq!(plan.fragment(), "");
     assert_eq!(
         plan.summary(),
-        "strict code placed by the image linker: 0 functions, 0 bytes\n"
+        "strict code placed by the image linker: 0 functions, 0 bytes\n\
+         strict data placed by the image linker: 0 input sections, 0 bytes; \
+         0 addresses no input section holds\n"
     );
 }
 

@@ -234,7 +234,7 @@ fn analysis(profile: &oer_tools_chip_profile::Profile, checks: Option<crate::Gat
 /// Fresh, with nothing changed, restores that record and cleans nothing.
 #[test]
 fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_nothing() {
-    use oer_tools_image_checks::linker::strict::{FRAGMENT, Fingerprint, PLACEMENT, Placement};
+    use oer_tools_image_checks::linker::strict::{FRAGMENTS, Fingerprint, PLACEMENT, Placement};
     let fs = crate::tests::memory_repository();
     let root = Path::new(crate::tests::ROOT);
     let profile = oer_tools_chip_profile::Profile::load(&fs, root, "esp32s31").unwrap();
@@ -260,12 +260,14 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
         ..Placement::default()
     };
     let record = toml::to_string(&placement).unwrap();
-    let fragment = placement.fragment();
+    let fragments = placement.fragments();
     // The last build's bundle holds its record and fragment.
     fs.put(&spec.output.join(PLACEMENT), record.as_bytes())
         .unwrap();
-    fs.put(&spec.output.join(FRAGMENT), fragment.as_bytes())
-        .unwrap();
+    for (fragment, text) in FRAGMENTS.into_iter().zip(&fragments) {
+        fs.put(&spec.output.join(fragment), text.as_bytes())
+            .unwrap();
+    }
     let builds = std::cell::RefCell::new(Vec::new());
     let error = build(
         oer_tools_os_process::Parent::test_owner(),
@@ -310,10 +312,12 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
         fs.read(&spec.output.join(PLACEMENT)).unwrap(),
         record.as_bytes()
     );
-    assert_eq!(
-        fs.read(&spec.output.join(FRAGMENT)).unwrap(),
-        fragment.as_bytes()
-    );
+    for (fragment, text) in FRAGMENTS.into_iter().zip(&fragments) {
+        assert_eq!(
+            fs.read(&spec.output.join(fragment)).unwrap(),
+            text.as_bytes()
+        );
+    }
 }
 
 /// A compiler result for the real staged orchestrator, with no subprocess or

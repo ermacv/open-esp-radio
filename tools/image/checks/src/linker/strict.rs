@@ -1,6 +1,6 @@
 //! Placement selected by the interrupt analysis after the first link.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -12,13 +12,25 @@ use crate::stack::{Image, StackAudit};
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_os_durable::inputs::Inputs;
 
+pub(crate) mod data;
 mod fingerprint;
+pub use data::{PlacedObject, Unplaced};
 pub use fingerprint::Fingerprint;
 
 /// An analysis specification; only links using the runtime script consume it.
 pub const SPEC_ENV: &str = "OER_IMAGE_INTERRUPTS";
 pub const SPEC_FILE: &str = "image-linker.toml";
 pub const FRAGMENT: &str = "strict-text.x";
+/// The input sections of the read-only data that strict code reaches,
+/// included in `.critical.rodata`: SRAM that the image does not write.
+pub const RODATA_FRAGMENT: &str = "strict-rodata.x";
+/// The writable ones the image carries, included in `.critical.data`.
+pub const DATA_FRAGMENT: &str = "strict-data.x";
+/// The zero-filled ones, included in `.critical.bss`.
+pub const BSS_FRAGMENT: &str = "strict-bss.x";
+/// Every fragment the image linker writes from the placement, in the order
+/// of [`Placement::fragments`].
+pub const FRAGMENTS: [&str; 4] = [FRAGMENT, RODATA_FRAGMENT, DATA_FRAGMENT, BSS_FRAGMENT];
 pub const PLACEMENT: &str = "strict-placement.toml";
 
 /// The same chip, stack policy and pinned ROM/summaries as the image check.
@@ -115,7 +127,7 @@ impl Spec {
     }
 }
 
-/// An executable input section and the symbols its object actually defines.
+/// An allocated input section and the symbols its object actually defines.
 #[derive(Clone, Debug)]
 pub(crate) struct InputSection {
     /// File, or `archive:member`, in LLD's input-file selector syntax.
@@ -123,7 +135,59 @@ pub(crate) struct InputSection {
     pub index: usize,
     pub name: String,
     pub size: u64,
-    pub symbols: Vec<String>,
+    /// What the section's bytes are: a data section moves by it.
+    pub fill: Fill,
+    /// Whether the link keeps the section whole or merges its pieces.
+    pub pieces: Pieces,
+    pub symbols: Vec<InputSymbol>,
+}
+
+/// The input sections of the link's objects: the executable ones and the
+/// data.
+#[derive(Clone, Copy)]
+pub(crate) struct InputSections<'a> {
+    pub code: &'a [InputSection],
+    pub data: &'a [InputSection],
+}
+
+/// A symbol an input section defines, at its offset in the section.
+#[derive(Clone, Debug)]
+pub(crate) struct InputSymbol {
+    pub name: String,
+    pub offset: u64,
+    pub size: u64,
+}
+
+impl InputSection {
+    /// Whether the section defines `name`.
+    pub(crate) fn defines(&self, name: &str) -> bool {
+        self.symbols.iter().any(|symbol| symbol.name == name)
+    }
+}
+
+/// What an input section holds, which chooses the output section a data
+/// section moves into.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Fill {
+    /// Bytes the image carries and never writes (no `SHF_WRITE`):
+    /// `.critical.rodata`, so that what reads them as constants (a jump
+    /// table) still finds them read-only.
+    ReadOnly,
+    /// Bytes the image carries and writes: `.critical.data`.
+    Initialized,
+    /// Zero-filled (`SHT_NOBITS`): `.critical.bss`.
+    Zero,
+}
+
+/// How the link lays an input section out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Pieces {
+    /// Whole: a symbol's address less its offset is the section's start.
+    Whole,
+    /// Mergeable (`SHF_MERGE`): the link keeps each piece once wherever it
+    /// finds it, so only a symbol's own extent places an address.
+    Merged,
 }
 
 /// A function to move into SRAM, by its symbols and its size.
@@ -154,6 +218,13 @@ pub struct PlacedFunction {
 pub struct Placement {
     #[serde(default)]
     pub functions: Vec<PlacedFunction>,
+    /// The data the strict code of hardware handlers and of the terminal
+    /// path reaches, moved with its whole input sections.
+    #[serde(default)]
+    pub objects: Vec<PlacedObject>,
+    /// The addresses that code reaches which no input section holds.
+    #[serde(default)]
+    pub unplaced: Vec<Unplaced>,
     #[serde(default)]
     pub irq_stacks: Vec<super::irq_stacks::Allocation>,
     /// The per-hart task stacks, each sized from its proven bound or the
@@ -195,7 +266,7 @@ impl Placement {
                     function
                         .symbols
                         .iter()
-                        .any(|symbol| section.symbols.contains(symbol))
+                        .any(|symbol| section.defines(symbol))
                 })
                 .collect();
             let [section] = candidates.as_slice() else {
@@ -211,7 +282,7 @@ impl Placement {
             let symbol = function
                 .symbols
                 .iter()
-                .find(|symbol| section.symbols.contains(symbol))
+                .find(|symbol| section.defines(symbol))
                 .ok_or("selected section has no defining symbol")?;
             // ELF can contain several input sections with the same name.
             // LLD's file/section selector moves all of them, so account for
@@ -243,6 +314,7 @@ impl Placement {
                 other_symbols: group
                     .iter()
                     .flat_map(|section| &section.symbols)
+                    .map(|other| &other.name)
                     .filter(|name| *name != symbol)
                     .cloned()
                     .collect(),
@@ -253,6 +325,8 @@ impl Placement {
         }
         Ok(Self {
             functions,
+            objects: Vec::new(),
+            unplaced: Vec::new(),
             irq_stacks: Vec::new(),
             task_stacks: Vec::new(),
             fingerprint: None,
@@ -262,18 +336,78 @@ impl Placement {
     /// Empty when the first link needs no relocation. Exact file and section
     /// selectors cannot collect a similarly named section from another object.
     pub fn fragment(&self) -> String {
-        selectors(&self.functions)
+        selectors(
+            self.functions
+                .iter()
+                .map(|function| (&function.file, &function.section)),
+        )
+    }
+
+    /// Each fragment of [`FRAGMENTS`], in its order: the strict code, the
+    /// read-only data, the writable data the image carries and the
+    /// zero-filled data.
+    pub fn fragments(&self) -> [String; 4] {
+        let data = |fill: Fill| {
+            selectors(
+                self.objects
+                    .iter()
+                    .filter(move |object| object.fill == fill)
+                    .map(|object| (&object.file, &object.section)),
+            )
+        };
+        [
+            self.fragment(),
+            data(Fill::ReadOnly),
+            data(Fill::Initialized),
+            data(Fill::Zero),
+        ]
+    }
+
+    /// The bytes of the input sections moved: each file and section
+    /// selector's group once.
+    fn moved_bytes(&self) -> Result<u64> {
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0_u64;
+        for (file, section, size) in self
+            .functions
+            .iter()
+            .map(|function| (&function.file, &function.section, function.section_bytes))
+            .chain(
+                self.objects
+                    .iter()
+                    .map(|object| (&object.file, &object.section, object.section_bytes)),
+            )
+        {
+            if seen.insert((file, section)) {
+                bytes = bytes
+                    .checked_add(size)
+                    .ok_or("strict input section size overflow")?;
+            }
+        }
+        Ok(bytes)
     }
 
     pub fn summary(&self) -> String {
-        format!(
+        let mut text = format!(
             "strict code placed by the image linker: {} functions, {} bytes\n",
             self.functions.len(),
             self.functions
                 .iter()
                 .map(|function| function.size)
                 .sum::<u64>()
-        )
+        );
+        let _ = writeln!(
+            text,
+            "strict data placed by the image linker: {} input sections, {} bytes; \
+             {} addresses no input section holds",
+            self.objects.len(),
+            self.objects
+                .iter()
+                .map(|object| object.section_bytes)
+                .sum::<u64>(),
+            self.unplaced.len()
+        );
+        text
     }
 
     pub fn render(&self) -> String {
@@ -290,6 +424,34 @@ impl Placement {
                 function.section_bytes,
                 function.other_symbols.join(", ")
             );
+        }
+        text.push_str("\nStrict data placed by the image linker (whole input sections)\ninput section\tinput file\tcontents\tsection bytes\tsymbols of the section\treached by\n");
+        for object in &self.objects {
+            let _ = writeln!(
+                text,
+                "{}\t{}\t{}\t{}\t{}\t{}",
+                object.section,
+                object.file,
+                match object.fill {
+                    Fill::ReadOnly => "read-only",
+                    Fill::Initialized => "initialized",
+                    Fill::Zero => "zero-filled",
+                },
+                object.section_bytes,
+                object.symbols.join(", "),
+                object.reached_by.join(", ")
+            );
+        }
+        if !self.unplaced.is_empty() {
+            text.push_str("\nAddresses the strict code reaches that no input section holds (left in place)\naddress\treached by\n");
+            for unplaced in &self.unplaced {
+                let _ = writeln!(
+                    text,
+                    "{:#x}\t{}",
+                    unplaced.address,
+                    unplaced.reached_by.join(", ")
+                );
+            }
         }
         text
     }
@@ -318,11 +480,8 @@ impl Placement {
 }
 
 /// One exact file and section selector per moved input section.
-fn selectors(functions: &[PlacedFunction]) -> String {
-    let sections: BTreeSet<_> = functions
-        .iter()
-        .map(|function| (&function.file, &function.section))
-        .collect();
+fn selectors<'a>(moved: impl Iterator<Item = (&'a String, &'a String)>) -> String {
+    let sections: BTreeSet<_> = moved.collect();
     let mut text = String::new();
     for (file, section) in sections {
         let _ = writeln!(text, "\"{file}\"(\"{section}\");");
@@ -357,7 +516,7 @@ pub(super) fn analyze(
     spec: &Spec,
     directory: &Path,
     output: &Path,
-    sections: &[InputSection],
+    sections: InputSections<'_>,
     inputs: &mut Inputs,
 ) -> Result<Placement> {
     let Some((image, profile, policy)) = spec.image(parent, fs, output, inputs)? else {
@@ -401,7 +560,19 @@ pub(super) fn analyze(
         &audit.coverage.unreviewed_at,
     )?;
     let free = free_after_stacks(&stacks, placement.free_sram(), &irq_stacks)?;
-    let mut placement = Placement::select(&requested, sections, free)?;
+    let mut placement = Placement::select(&requested, sections.code, free)?;
+    let selection = data_selection(&image, &stacks, sections.data)?;
+    placement.objects = selection.objects;
+    placement.unplaced = selection.unplaced;
+    let moved = placement.moved_bytes()?;
+    if moved > free {
+        return Err(format!(
+            "strict code and the data it reaches need {moved} bytes of input sections; \
+             only {free} bytes of SRAM are free (short by {} bytes)",
+            moved - free
+        )
+        .into());
+    }
     placement.irq_stacks = irq_stacks;
     placement.task_stacks =
         super::task_stack::report_and_select(fs, directory, &audit, &policy, &spec.task_stacks)?;
@@ -434,19 +605,73 @@ pub(super) fn free_after_stacks(
         })
 }
 
-/// The second link is final: verify its bounds and linked allocations before fingerprinting.
+/// The data the strict code of hardware handlers and of the terminal path
+/// reaches in `image`, by the input sections of `data` that hold it.
+fn data_selection(
+    image: &Image,
+    stacks: &InterruptStacks,
+    data: &[InputSection],
+) -> Result<data::Selection> {
+    let mut reached: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+    for (function, _, address) in crate::interrupts::terminal_and_hardware_data(image, stacks)? {
+        reached.entry(address).or_default().insert(
+            image
+                .names
+                .label(function)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{function:#x}")),
+        );
+    }
+    let reached: Vec<_> = reached
+        .into_iter()
+        .map(|(address, functions)| data::Reached { address, functions })
+        .collect();
+    let symbols = data::linked_symbols(&image.elf)?;
+    data::select(&reached, &symbols, data)
+}
+
+/// The second link is final: verify its bounds and linked allocations
+/// before fingerprinting, and that it is the fixed point of the placement:
+/// no strict function lies in cached memory, and its strict code reaches
+/// no cached data that an input section holds: what it reaches there is
+/// only what no section holds, which is the record's.
 pub(super) fn verify(
     parent: oer_tools_os_process::Parent,
     fs: &dyn oer_tools_os_durable::FileSystem,
     spec: &Spec,
     output: &Path,
-    placement: &Placement,
+    placement: &mut Placement,
+    data: &[InputSection],
     inputs: &mut Inputs,
 ) -> Result<()> {
     let Some((image, _, policy)) = spec.image(parent, fs, output, inputs)? else {
         return Ok(());
     };
-    super::irq_stacks::verify(&interrupt_stacks_of(&image)?, &placement.irq_stacks)?;
+    let stacks = interrupt_stacks_of(&image)?;
+    if let Some((address, _)) = stacks.code_placement.strict_cached().next() {
+        return Err(format!(
+            "the second link leaves strict code in cached memory at {address:#x}: \
+             the placement is not its own fixed point"
+        )
+        .into());
+    }
+    // The moved data lies in SRAM in the second link: what its strict code
+    // still reaches in cached memory is only what no input section holds.
+    let second = data_selection(&image, &stacks, data)?;
+    if !second.objects.is_empty() {
+        return Err(format!(
+            "the second link's strict code reaches cached data in input sections the \
+             first did not move: the placement is not its own fixed point ({:?})",
+            second
+                .objects
+                .iter()
+                .map(|object| &object.section)
+                .collect::<Vec<_>>()
+        )
+        .into());
+    }
+    placement.unplaced = second.unplaced;
+    super::irq_stacks::verify(&stacks, &placement.irq_stacks)?;
     if !placement.task_stacks.is_empty() {
         let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
         super::task_stack::verify(&audit, &placement.task_stacks)?;
