@@ -433,7 +433,7 @@ mod tests {
             chains: Default::default(),
             foreign: [
                 service::ForeignUnit {
-                    transmitter: Some([0x28, 0x24, 0xff, 0xa2, 0x31, 0x95]),
+                    transmitter: Some([0x02, 0x00, 0x00, 0x00, 0x09, 0x29]),
                     length: 244,
                     kind: service::UnitKind::Joined,
                 },
@@ -451,7 +451,7 @@ mod tests {
         assert!(reason.contains("the frame's end 0"), "{reason}");
         assert!(
             reason.contains(
-                "the sender's 1, foreign 2: [28:24:ff:a2:31:95 244 Joined, none 14 Single]"
+                "the sender's 1, foreign 2: [02:00:00:00:09:29 244 Joined, none 14 Single]"
             ),
             "{reason}"
         );
