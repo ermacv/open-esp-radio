@@ -6,7 +6,7 @@ use super::*;
 use crate::calibration::baseband::PhyRxGainMemoryParameters;
 use crate::journal_runs::work_mode;
 use crate::rx::{
-    gain::{PhyRxGainInitOutcome, PhyRxGainInitParameters},
+    gain::PhyRxGainInitParameters,
     gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
 };
 use PbusPath::{First, Second};
@@ -597,7 +597,7 @@ fn procedure<A: Answers>(
     record: &mut PhyRecord,
     parameters: PhyRxGainInitParameters,
     mut tables: PhyRxGainTables,
-) -> (Result<PhyRxGainInitOutcome, PhyFault>, PhyRxGainTables) {
+) -> (Result<(), PhyFault>, PhyRxGainTables) {
     let result = crate::rx::gain::rx_gain::<RomShortDelay, _, _>(
         counter,
         hardware,
@@ -624,10 +624,30 @@ fn the_whole_graph_is_the_vendor_s() {
                 let _run = vendor(counter, hardware, receiver, [[0x100; 2]; 2]);
             },
         );
-        let outcome = result.expect("the procedure ends");
-        assert_eq!(record, PhyRecord::CLEAN, "{receiver:?}");
+        assert_eq!(result, Ok(()), "{receiver:?}");
+        assert_eq!(
+            (record.waits(), record.vertices()),
+            (PhyRecord::CLEAN.waits(), PhyRecord::CLEAN.vertices()),
+            "{receiver:?}"
+        );
+        // A quiet receiver's searches converge at once and the record
+        // keeps nothing; a loud one's run their rounds out, every one,
+        // and the record keeps the calibration.
+        match receiver {
+            Receiver::Quiet => {
+                assert_eq!(record.rx_dc(), crate::record::RxDcSearches::Converged);
+            }
+            Receiver::Loud => match record.rx_dc() {
+                crate::record::RxDcSearches::Limited { last, count } => {
+                    assert_eq!(count.get(), 1);
+                    assert_eq!(last.iteration_limited(), 24);
+                }
+                crate::record::RxDcSearches::Converged => {
+                    panic!("a loud receiver's searches run out")
+                }
+            },
+        }
         assert_eq!(left, UNSET, "{receiver:?}");
-        let _ = outcome;
     }
 }
 
@@ -824,7 +844,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
 fn alone(
     devices: Devices,
 ) -> (
-    Result<PhyRxGainInitOutcome, PhyFault>,
+    Result<(), PhyFault>,
     PhyRxGainTables,
     PhyRecord,
     std::vec::Vec<Published>,
@@ -862,7 +882,9 @@ const fn radio_i(i: i32) -> [i32; 3] {
     [i * 64 * 0x801, 0, 0x40]
 }
 
-/// The quality of the whole graph over `devices`, which ends clean.
+/// The quality the whole graph over `devices` kept in its record: it ends
+/// with no wait run out and every vertex found, and a search that did not
+/// converge.
 fn quality(
     devices: Devices,
 ) -> (
@@ -870,8 +892,18 @@ fn quality(
     PhyRxGainTables,
 ) {
     let (result, left, record, _) = alone(devices);
-    assert_eq!(record, PhyRecord::CLEAN);
-    (result.expect("the procedure ends").dc, left)
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        (record.waits(), record.vertices()),
+        (PhyRecord::CLEAN.waits(), PhyRecord::CLEAN.vertices())
+    );
+    match record.rx_dc() {
+        crate::record::RxDcSearches::Limited { last, count } => {
+            assert_eq!(count.get(), 1);
+            (last, left)
+        }
+        crate::record::RxDcSearches::Converged => panic!("a search reached its limit"),
+    }
 }
 
 /// Each bank's baseband search has its own threshold: an offset of 10
@@ -974,8 +1006,8 @@ fn plant() -> Devices {
 #[test]
 fn the_tables_hold_the_codes_each_search_found() {
     let (result, left, record, _) = alone(plant());
-    let outcome = result.expect("the procedure ends");
-    assert!(outcome.dc.all_converged());
+    assert_eq!(result, Ok(()));
+    // Every search converged: the record keeps nothing.
     assert_eq!(record, PhyRecord::CLEAN);
     assert_eq!(left.wifi_index_dc, [CANCEL_FIRST; 8]);
     assert_eq!(left.wifi_fine_dc, [CANCEL_SECOND; 5]);

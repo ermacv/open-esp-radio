@@ -62,13 +62,6 @@ pub struct PhyRxGainInitParameters {
     pub memory: PhyRxGainMemoryParameters,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxGainInitOutcome {
-    /// The DC calibration's convergence; its tables are in the place the
-    /// caller lent.
-    pub dc: PhyRxGainDcQuality,
-}
-
 /// The generated gain tables' last indices, capped at the RX table's entry
 /// count as the vendor's `phy_set_rx_gain_table` stores them
 /// (`phy_param+0x121` for Wi-Fi, `+0x120` for the shared bank): constants
@@ -196,7 +189,7 @@ pub(crate) fn rx_gain<
     parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
-) -> Result<PhyRxGainInitOutcome, PhyFault> {
+) -> Result<(), PhyFault> {
     const {
         if (D::MAX_MICROS as u64) < SEARCH_SETTLE_MICROS {
             panic!("the backend completes the search's settle");
@@ -211,10 +204,12 @@ fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sha
     parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
-) -> Result<PhyRxGainInitOutcome, PhyFault> {
+) -> Result<(), PhyFault> {
     let dc = within(ControlCleared::new(&mut *registers), |root| {
         calibrate::<D, K, R>(counter, root.registers(), parameters.dc, tables, record)
     })?;
+    // The searches' convergence, kept in the record (tasks/661).
+    record.rx_dc_calibrated(dc);
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
         publish::<D, K, R>(counter, registers, parameters.memory, tables, bank, record)?;
     }
@@ -231,7 +226,7 @@ fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sha
     // read for it), and whether the tracking's RX gain, which runs without
     // the register init after it, needs it; so it stays.
     oer_chips_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
-    Ok(PhyRxGainInitOutcome { dc })
+    Ok(())
 }
 
 /// Both banks' DC searches, the shared bank first: each in its bank's

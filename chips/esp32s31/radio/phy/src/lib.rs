@@ -186,7 +186,6 @@ pub use {
     analog::{dcode::PhyDcodeOutcome, rfpll::TableFrequency, temperature::PhyTemperatureOutcome},
     channel::{ChannelRequest, PhyChipChannelFailure, REGISTRATION_CHANNEL, channel_number},
     rx::{
-        gain::PhyRxGainInitOutcome,
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},
         saturation::RxSaturation,
     },

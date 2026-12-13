@@ -246,6 +246,37 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
     );
 }
 
+/// The Bluetooth TX power with the analog bus's hosts busy from their
+/// first command: the control's first operation runs out and the answer
+/// is its edge's timeout; the level's end runs all the same (its guard is
+/// made before the set-up's first write) and its restore runs out too. The
+/// record keeps both, the control's site and the byte the last stopped at.
+#[test]
+fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+        AnalogAsWritten, AnalogMaster, HostScript,
+    };
+    let mut models = devices(Conversion::After(0), IDLE);
+    models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
+    let mut log = JournalLog::new(models);
+    let (answer, record) = on(&mut log, |timer, registers, record| {
+        super::super::run(super::super::super::bluetooth::bluetooth_tx_power::<
+            RomShortDelay,
+            _,
+            _,
+        >(timer, registers, record, TX_POWER, DCO))
+    });
+    assert_eq!(answer, Err(PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(record.count(), 2, "{record:?}");
+    assert!(
+        matches!(
+            record.last().map(|last| (last.site, last.transaction)),
+            Some((WaitSite::BluetoothTxPowerControl, Transaction::AnalogBus(_)))
+        ),
+        "{record:?}"
+    );
+}
+
 /// The TX power's level's take-down when both its parts fail: the
 /// control's restore (no restore prepared: the slot refuses) and the
 /// environment's exit (PBUS busy from its first command). The control's
