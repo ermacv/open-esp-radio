@@ -70,7 +70,11 @@ impl PhyConfig {
 // tasks/601 except where the line says otherwise
 // (oer-notes/research/620-step2-2026-12-07.md, section 1).
 
-/// SOURCE: `phy_param[7]`, read by `phy_wifi_set_tx_gain_new`.
+/// SOURCE: `phy_param[0x123]`, the byte `phy_wifi_get_tx_tab_new` reads
+/// as the gain base and `phy_txpwr_cal_track_new` writes (Blobray
+/// `field-accesses --offset 291 --width 1`); 0 in the pinned `phy_init.o`'s
+/// `.data.phy_param`. `phy_param[7]`, cited here before, is the flag that
+/// skips `phy_wifi_set_tx_gain_new`'s publication, not the base.
 const INITIAL_WIFI_TX_GAIN_BASE: u8 = 0;
 
 /// The tracking reference temperatures of one registration, in °C.

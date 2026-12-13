@@ -32,10 +32,6 @@
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "the PHY's procedures as programs"
-)]
 
 //! Source-only ESP32-S31 shared RF/PHY ownership frontier.
 //!

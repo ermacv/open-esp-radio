@@ -17,7 +17,7 @@ pub struct ThermalDemand {
 
 impl ThermalDemand {
     pub const fn delta(self) -> u32 {
-        (self.current as i32 - self.reference as i32).unsigned_abs()
+        self.current.abs_diff(self.reference) as u32
     }
 
     /// Equality is due; a zero diagnostic threshold forces a branch even

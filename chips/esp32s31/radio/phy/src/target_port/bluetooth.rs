@@ -168,7 +168,7 @@ pub(super) fn publish_gain<D, K, R>(
 /// What the TX power's level can meet: the analog control's refusal (the
 /// port's) or the environment's fault (the radio's).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PowerFault {
+pub(super) enum PowerFault {
     Port(PhyTargetPortError),
     Radio(PhyFault),
 }
@@ -194,12 +194,12 @@ impl From<PowerFault> for Stop {
 /// calibration configured, then the TX calibration's environment entered;
 /// taken down by the control's restore, then the environment's exit, the
 /// vendor's order.
-struct PowerControl<'a, D, K: ?Sized, R> {
-    timer: &'a K,
-    registers: &'a mut R,
-    record: &'a mut PhyRecord,
-    environment: PhyTxCalibrationParameters,
-    short: PhantomData<D>,
+pub(super) struct PowerControl<'a, D, K: ?Sized, R> {
+    pub(super) timer: &'a K,
+    pub(super) registers: &'a mut R,
+    pub(super) record: &'a mut PhyRecord,
+    pub(super) environment: PhyTxCalibrationParameters,
+    pub(super) short: PhantomData<D>,
 }
 
 impl<D, K, R> PowerControl<'_, D, K, R>
