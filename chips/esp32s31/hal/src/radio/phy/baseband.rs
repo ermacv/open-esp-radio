@@ -164,6 +164,32 @@ pub fn configure_noise_floor_auto(registers: &mut impl SharedPhyAccess) {
     ops::configure_noise_floor_auto(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
 
+/// The image of channel 14's field that `phy_chan14_mic_cfg_new` writes at
+/// a channel switch: one for channel 14, another for every other channel.
+/// Cited configuration: what the field does is not established.
+///
+/// SOURCE: pinned `libphy.a`, `phy_chan14_mic_cfg_new`: for channel 14 it
+/// stores `(word & 0xffff9fff) | 0x2000` to `WIFI_BB + 0x400` (bits 14:13
+/// = 1); for any other channel `word | 0x6000` (bits 14:13 = 3). Its caller
+/// `phy_chip_set_chan` runs it only with `phy_param[38]` set
+/// (oer-notes `research/633-channel-14-branch-cells-2026-12-12.md`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhyChannel14Field {
+    /// Channel 14: bits 14:13 = 1.
+    Channel14,
+    /// Any other channel: bits 14:13 = 3, as `phy_bb_reg_init` leaves them.
+    OtherChannel,
+}
+
+/// Write channel 14's field of `WIFI_BB + 0x400` (`phy_chan14_mic_cfg_new`'s
+/// word), every other lane kept.
+pub fn configure_channel_14_field(registers: &mut impl SharedPhyAccess, field: PhyChannel14Field) {
+    ops::configure_channel_14_field(
+        &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
+        field,
+    );
+}
+
 /// Apply the complete baseband register initialization leaf.
 ///
 /// Complete rev0 ROM `phy_bb_reg_init` at `0x2f82_79c6`, size `0x140`,

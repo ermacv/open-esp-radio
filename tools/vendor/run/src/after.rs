@@ -74,17 +74,62 @@ pub fn resolve(
         .collect()
 }
 
-/// The vendor's own call of `phy_chip_set_chan` in `phy_bb_init`: channel
-/// 11 at 20 MHz, the registration's channel
-/// ([`oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL`] cites it).
-const CHANNEL: ChannelRequest = oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL;
-/// [`CHANNEL`] as the vendor's `phy_chip_set_chan` takes it: the channel's
-/// number and the width's code, raw words of the vendor's calling
-/// convention (a register boundary).
-const VENDOR_CHANNEL: [u32; 2] = [
-    oer_chips_esp32s31_radio_phy::channel_number(CHANNEL.frequency) as u32,
-    CHANNEL.width.vendor_code() as u32,
-];
+/// The width a channel comparison tunes at: one channel each, as the
+/// vendor's Wi-Fi layer tunes it (`chm_set_current_channel`: the centre
+/// frequency, the width's code).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+pub enum Width {
+    /// Channel 11 at 20 MHz, the vendor's own call of `phy_chip_set_chan`
+    /// in `phy_bb_init`, the registration's channel
+    /// ([`oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL`] cites it).
+    Twenty,
+    /// Primary 6 with the secondary above: the centre 2 447 MHz, code 2.
+    Above,
+    /// Primary 11 with the secondary below: the centre 2 452 MHz, code 3.
+    Below,
+}
+
+impl Width {
+    /// Our request at this width.
+    const fn request(self) -> ChannelRequest {
+        match self {
+            Self::Twenty => oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL,
+            Self::Above => ABOVE,
+            Self::Below => BELOW,
+        }
+    }
+}
+
+const ABOVE: ChannelRequest = ChannelRequest {
+    frequency: match oer_chips_esp32s31_radio_phy::TableFrequency::new(2_447) {
+        Some(frequency) => frequency,
+        None => panic!("2 447 MHz is a frequency of the table"),
+    },
+    width: oer_chips_esp32s31_radio_phy::PhyChannelWidth::Mhz40SecondaryAbove,
+};
+
+const BELOW: ChannelRequest = ChannelRequest {
+    frequency: match oer_chips_esp32s31_radio_phy::TableFrequency::new(2_452) {
+        Some(frequency) => frequency,
+        None => panic!("2 452 MHz is a frequency of the table"),
+    },
+    width: oer_chips_esp32s31_radio_phy::PhyChannelWidth::Mhz40SecondaryBelow,
+};
+
+/// Each width's request as the vendor's `phy_chip_set_chan` takes it: raw
+/// words of its calling convention (a register boundary).
+const TWENTY_VENDOR: [u32; 2] = vendor_arguments(Width::Twenty.request());
+const ABOVE_VENDOR: [u32; 2] = vendor_arguments(ABOVE);
+const BELOW_VENDOR: [u32; 2] = vendor_arguments(BELOW);
+
+/// `phy_set_chanfreq` passes `phy_chip_set_chan` the number `phy_mhz2ieee`
+/// gives the centre and the width's code.
+const fn vendor_arguments(request: ChannelRequest) -> [u32; 2] {
+    [
+        oer_chips_esp32s31_radio_phy::channel_number(request.frequency) as u32,
+        request.width.vendor_code() as u32,
+    ]
+}
 
 /// The third and fourth argument registers.
 const A2: Reg = Reg::constant::<12>();
@@ -109,8 +154,8 @@ pub enum Family {
     /// `phy_close_rf` against `observe_temperature_with_hal` then
     /// `execute_rf_close_with_hal`, as our owner's `close` runs them.
     Close,
-    /// `phy_chip_set_chan` against `channel`.
-    Channel,
+    /// `phy_chip_set_chan` against `channel`, at a width.
+    Channel(Width),
     /// `phy_param_track_tot` against `pass`.
     Pass,
     /// `phy_param_track_tot` after `phy_track_temp_debug` set the
@@ -137,7 +182,7 @@ impl Family {
     pub const fn function(self) -> &'static str {
         match self {
             Self::Close => "phy_close_rf",
-            Self::Channel => "phy_chip_set_chan",
+            Self::Channel(_) => "phy_chip_set_chan",
             Self::Pass | Self::PassForced => "phy_param_track_tot",
             Self::TxDc => "phy_txdc_cal_init",
             Self::Dcode => "phy_dcode_cal_init",
@@ -154,7 +199,7 @@ impl Family {
             Self::Close => {
                 "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal, execute_rf_close_with_hal"
             }
-            Self::Channel => "oer_chips_esp32s31_radio_phy::channel",
+            Self::Channel(_) => "oer_chips_esp32s31_radio_phy::channel",
             Self::Pass => "oer_chips_esp32s31_radio_phy::pass",
             Self::PassForced => {
                 "oer_chips_esp32s31_radio_phy::PhyState::set_temperature_tracking_debug, pass"
@@ -172,7 +217,7 @@ impl Family {
     ///
     /// - `phy_close_rf`: none. SOURCE: ESP-IDF
     ///   `components/esp_phy/src/phy_init.c`, `phy_close_rf();`.
-    /// - `phy_chip_set_chan`: [`CHANNEL`].
+    /// - `phy_chip_set_chan`: the width's [`vendor_arguments`].
     /// - `phy_param_track_tot`: Wi-Fi's tracking on, Bluetooth LE's and
     ///   IEEE 802.15.4's off. SOURCE: ESP-IDF
     ///   `components/esp_phy/src/phy_common.c`,
@@ -192,9 +237,17 @@ impl Family {
     pub const fn arguments(self) -> &'static [(Reg, Argument)] {
         match self {
             Self::Close => &[],
-            Self::Channel => &[
-                (Reg::A0, Argument::Value(VENDOR_CHANNEL[0])),
-                (Reg::A1, Argument::Value(VENDOR_CHANNEL[1])),
+            Self::Channel(Width::Twenty) => &[
+                (Reg::A0, Argument::Value(TWENTY_VENDOR[0])),
+                (Reg::A1, Argument::Value(TWENTY_VENDOR[1])),
+            ],
+            Self::Channel(Width::Above) => &[
+                (Reg::A0, Argument::Value(ABOVE_VENDOR[0])),
+                (Reg::A1, Argument::Value(ABOVE_VENDOR[1])),
+            ],
+            Self::Channel(Width::Below) => &[
+                (Reg::A0, Argument::Value(BELOW_VENDOR[0])),
+                (Reg::A1, Argument::Value(BELOW_VENDOR[1])),
             ],
             Self::Pass | Self::PassForced => {
                 &[(Reg::A0, Argument::Value(1)), (Reg::A1, Argument::Value(0))]
@@ -262,7 +315,7 @@ impl Family {
         match self {
             Self::PassForced => Some(span::FUNCTION),
             Self::Close
-            | Self::Channel
+            | Self::Channel(_)
             | Self::Pass
             | Self::TxDc
             | Self::Dcode
@@ -303,16 +356,16 @@ impl Family {
             ),
             // The vendor's force count after the registration: no caller
             // holds a force level.
-            Self::Channel => Some(
+            Self::Channel(width) => Some(
                 channel::<RomShortDelay, _, _, _>(
                     counter,
                     hardware,
                     &mut NoopPhyTargetObserver,
                     state,
                     PhyForceTxRxDepth::OUTERMOST,
-                    CHANNEL,
+                    width.request(),
                 )
-                .map(|()| format!("{CHANNEL:?}"))
+                .map(|()| format!("{:?}", width.request()))
                 .map_err(|error| format!("{error:?}")),
             ),
             // A place before its calibration, as the registration's own.

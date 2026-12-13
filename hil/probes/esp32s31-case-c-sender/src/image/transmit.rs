@@ -589,7 +589,17 @@ pub(super) fn prepare(sources: &Sources) -> Result<(Frames, Descriptor), Failure
             Rate::Ofdm48M,
             Rate::Ofdm54M,
         ]
-        .map(|rate| sources.tx_power.pair(legacy(rate).code().to_u8()).primary as u8),
+        // The stand's channel is 13 and no image turns channel 14's option
+        // on: no channel's cap applies (`PhyState::channel_power_cap`).
+        .map(|rate| {
+            sources
+                .tx_power
+                .pair(
+                    legacy(rate).code().to_u8(),
+                    oer_chips_esp32s31_radio_phy::PhyChannelPowerCap::None,
+                )
+                .primary as u8
+        }),
     };
     Ok((frames, ordinary))
 }

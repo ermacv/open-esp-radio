@@ -261,6 +261,26 @@ mod operations {
     }
 
     #[test]
+    fn channel_14_s_field_is_one_on_channel_14_and_three_elsewhere() {
+        // SOURCE: pinned `libphy.a`, `phy_chan14_mic_cfg_new`: bits 14:13 of
+        // the word are 1 for channel 14 and 3 for any other channel.
+        use crate::radio::phy::baseband::PhyChannel14Field;
+        for (field, image) in [
+            (PhyChannel14Field::Channel14, U32::constant::<0x1>()),
+            (PhyChannel14Field::OtherChannel, U32::constant::<0x3>()),
+        ] {
+            same_on_baseband(
+                |bb| ops::configure_channel_14_field(bb, field),
+                |bb| {
+                    bb.wifi_bb.modify_word_0400_opaque(|w| {
+                        w.set_bits_13_14_opaque(image);
+                    });
+                },
+            );
+        }
+    }
+
+    #[test]
     fn the_baseband_initialization_writes_its_prefix_middle_and_tail() {
         // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION (`phy_bb_reg_init`):
         // the three local parts in their order.

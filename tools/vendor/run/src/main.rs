@@ -98,8 +98,11 @@ enum Comparison {
     /// registration.
     Close,
     /// The library's `phy_chip_set_chan` from the registration's memory,
-    /// against our `channel` after our registration.
-    Channel,
+    /// against our `channel` after our registration, at `width`.
+    Channel {
+        #[arg(long, value_enum, default_value_t = after::Width::Twenty)]
+        width: after::Width,
+    },
     /// The library's `phy_param_track_tot` from the registration's memory,
     /// against our `pass` after our registration.
     Pass,
@@ -143,7 +146,7 @@ impl Comparison {
             Self::PbusClear | Self::Registration { .. } => None,
             Self::Dcode => Some(after::Family::Dcode),
             Self::Close => Some(after::Family::Close),
-            Self::Channel => Some(after::Family::Channel),
+            Self::Channel { width } => Some(after::Family::Channel(*width)),
             Self::Pass => Some(after::Family::Pass),
             Self::PassForced { .. } => Some(after::Family::PassForced),
             Self::TxDc => Some(after::Family::TxDc),
@@ -211,7 +214,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             Comparison::Registration { .. } => "registration",
             Comparison::Dcode => "dcode",
             Comparison::Close => "close",
-            Comparison::Channel => "channel",
+            Comparison::Channel { .. } => "channel",
             Comparison::Pass => "pass",
             Comparison::PassForced { .. } => "pass-forced",
             Comparison::TxDc => "tx-dc",
@@ -250,7 +253,7 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
         Comparison::Registration { .. }
         | Comparison::Dcode
         | Comparison::Close
-        | Comparison::Channel
+        | Comparison::Channel { .. }
         | Comparison::Pass
         | Comparison::PassForced { .. }
         | Comparison::TxDc
