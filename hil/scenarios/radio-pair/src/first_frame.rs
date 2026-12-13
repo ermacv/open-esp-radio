@@ -236,9 +236,8 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
         other => return Ok(Boot::Incomplete(format!("sender: single: {other:?}"))),
     };
     if units_down(&keeper) != 1 {
-        return Ok(Boot::Incomplete(format!(
-            "the keeper sent {} units down for one frame of {length}: {keeper:?}",
-            units_down(&keeper)
+        return Ok(Boot::Incomplete(more_than_one(
+            length, &keeper, status, &windowed,
         )));
     }
     let after_ring = ring(&after)?;
@@ -260,6 +259,50 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
         }),
         verdict,
     ))
+}
+
+/// Why a boot whose keeper sent other than one unit down is incomplete:
+/// the keeper's record, the frame's end, and the window's units, its first
+/// foreign ones by transmitter and length.
+fn more_than_one(
+    length: u16,
+    keeper: &service::KeeperRecord,
+    status: u32,
+    windowed: &Windowed,
+) -> String {
+    let window = match windowed {
+        Windowed::Counted {
+            counts, foreign, ..
+        } => {
+            let named: Vec<String> = foreign
+                .iter()
+                .map(|unit| {
+                    let transmitter = unit.transmitter.map_or_else(
+                        || "none".to_owned(),
+                        |address| {
+                            address
+                                .iter()
+                                .map(|octet| format!("{octet:02x}"))
+                                .collect::<Vec<_>>()
+                                .join(":")
+                        },
+                    );
+                    format!("{transmitter} {} {:?}", unit.length, unit.kind)
+                })
+                .collect();
+            format!(
+                "the sender's {}, foreign {}: [{}]",
+                counts.patterns,
+                counts.foreign,
+                named.join(", ")
+            )
+        }
+        other => format!("{other:?}"),
+    };
+    format!(
+        "the keeper sent {} units down for one frame of {length}: {keeper:?}; the frame's end {status}; window: {window}",
+        units_down(keeper)
+    )
 }
 
 pub(crate) fn stop_receiver(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -375,6 +418,43 @@ mod tests {
         assert_eq!(units_down(&sent(1, 1)), 2, "a second frame");
         seats[1] = Seat::Done { length: 108 };
         assert!(!quiet(&seats), "a seat not armed again");
+    }
+
+    #[test]
+    fn an_incomplete_boot_names_its_foreign_units_and_the_frame_s_end() {
+        let windowed = Windowed::Counted {
+            counts: service::Counts {
+                patterns: 1,
+                foreign: 2,
+                ..service::Counts::default()
+            },
+            signal: service::Signal::default(),
+            spares: 0,
+            chains: Default::default(),
+            foreign: [
+                service::ForeignUnit {
+                    transmitter: Some([0x28, 0x24, 0xff, 0xa2, 0x31, 0x95]),
+                    length: 244,
+                    kind: service::UnitKind::Joined,
+                },
+                service::ForeignUnit {
+                    transmitter: None,
+                    length: 14,
+                    kind: service::UnitKind::Single,
+                },
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let reason = more_than_one(252, &sent(1, 2), 0, &windowed);
+        assert!(reason.starts_with("the keeper sent 3 units down for one frame of 252"));
+        assert!(reason.contains("the frame's end 0"), "{reason}");
+        assert!(
+            reason.contains(
+                "the sender's 1, foreign 2: [28:24:ff:a2:31:95 244 Joined, none 14 Single]"
+            ),
+            "{reason}"
+        );
     }
 
     #[test]
