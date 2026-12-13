@@ -161,7 +161,7 @@ pub async fn register<'a, T, D, O>(
     observer: O,
 ) -> Result<Registered<'a, T, D>, RegistrationFailure>
 where
-    T: oer_portable_cooperate::CooperativeTimer
+    T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
@@ -213,7 +213,7 @@ pub async fn close<'a, T, D, P>(
     _platform: &mut P,
 ) -> Result<RfClosed<'a, T, D>, CloseFailure>
 where
-    T: oer_portable_cooperate::CooperativeTimer
+    T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
@@ -261,7 +261,7 @@ where
 /// it.
 pub async fn wake<'a, T, D>(closed: RfClosed<'a, T, D>) -> Result<RfOpen<'a, T, D>, WakeFailure>
 where
-    T: oer_portable_cooperate::CooperativeTimer
+    T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
@@ -294,7 +294,7 @@ pub async fn select_channel<'a, T, D, P, O>(
     observer: &mut O,
 ) -> Result<RfOpen<'a, T, D>, ChannelFailure>
 where
-    T: oer_portable_cooperate::CooperativeTimer
+    T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
@@ -326,7 +326,7 @@ pub async fn switch_channel<'a, T, D, P, O>(
     observer: &mut O,
 ) -> Result<RfOpen<'a, T, D>, ChannelFailure>
 where
-    T: oer_portable_cooperate::CooperativeTimer
+    T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,

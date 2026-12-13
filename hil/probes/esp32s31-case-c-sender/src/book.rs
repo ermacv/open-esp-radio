@@ -15,7 +15,6 @@ pub(crate) enum WaitKind {
     SettleTimed,
     Completion,
     BusBusy,
-    Yield,
 }
 
 /// Which readiness a poll observed (the PHY's `Polled`).
@@ -115,7 +114,6 @@ pub(crate) struct Book {
     settle_timed: WaitCells,
     completion: WaitCells,
     bus_busy: WaitCells,
-    yields: WaitCells,
     dc_iq_readiness: PollCells,
     tone_sar_ready: PollCells,
     pwdet_ready: PollCells,
@@ -136,7 +134,6 @@ impl Book {
             WaitKind::SettleTimed => &self.settle_timed,
             WaitKind::Completion => &self.completion,
             WaitKind::BusBusy => &self.bus_busy,
-            WaitKind::Yield => &self.yields,
         };
         cells.add(asked_micros, taken_micros);
     }
@@ -165,7 +162,6 @@ impl Book {
             settle_timed: self.settle_timed.take(),
             completion: self.completion.take(),
             bus_busy: self.bus_busy.take(),
-            yields: self.yields.take(),
             polls: ReadinessPolls {
                 dc_iq_readiness: self.dc_iq_readiness.take(),
                 tone_sar_ready: self.tone_sar_ready.take(),
@@ -244,7 +240,7 @@ mod tests {
     fn a_take_leaves_an_empty_book() {
         let book = Book::default();
         book.polled(PollKind::SdmStable, 1, Seen::Ready, 1);
-        book.waited(WaitKind::Yield, 0, 0);
+        book.waited(WaitKind::BusBusy, 0, 0);
         let _ = book.take();
         assert_eq!(book.take(), Waits::default());
     }
@@ -257,7 +253,6 @@ mod tests {
             WaitKind::SettleTimed,
             WaitKind::Completion,
             WaitKind::BusBusy,
-            WaitKind::Yield,
         ] {
             book.waited(kind, 1, 1);
         }
@@ -295,7 +290,6 @@ mod tests {
                 settle_timed: one_wait,
                 completion: one_wait,
                 bus_busy: one_wait,
-                yields: one_wait,
                 polls: ReadinessPolls {
                     dc_iq_readiness: one_poll,
                     tone_sar_ready: one_poll,

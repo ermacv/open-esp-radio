@@ -61,12 +61,6 @@ impl<const N: usize> crate::executor::wait::WaitTally for VirtualClock<N> {
     fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
     }
 }
-impl<const N: usize> oer_portable_cooperate::CooperativeTimer for VirtualClock<N> {
-    fn should_yield(&self) -> bool {
-        // A peer is always ready: every cooperative wait yields.
-        true
-    }
-}
 
 impl<const N: usize> Default for VirtualClock<N> {
     fn default() -> Self {

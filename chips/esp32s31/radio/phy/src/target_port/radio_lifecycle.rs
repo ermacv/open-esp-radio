@@ -200,7 +200,7 @@ pub(crate) fn reset_wake_i2c_master<
 /// and baseband mode have all returned to their operational values.
 pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     timer: &(
-         impl oer_portable_cooperate::CooperativeTimer
+         impl oer_portable_clock::Timer
          + oer_portable_settle::SettleCounter
          + crate::executor::wait::WaitTally
      ),

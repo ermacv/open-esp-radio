@@ -297,7 +297,7 @@ the settle counter the caller gives beside its timer (`executor::wait::PhyTimer`
 on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
 A timer made with `PhyTimer::counted` tells its tally (`executor::wait::WaitTally`)
 of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
-completion or bus-busy wait, a cooperative yield),
+completion or bus-busy wait),
 with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
 and reads no clock for it.
 The transmit leaves are plain procedures in the same form, called whole by

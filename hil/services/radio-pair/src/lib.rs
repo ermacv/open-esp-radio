@@ -644,8 +644,6 @@ pub struct Waits {
     pub completion: Wait,
     /// Waits for a busy bus, on the timer.
     pub bus_busy: Wait,
-    /// Cooperative yields: none asks time.
-    pub yields: Wait,
     /// The polls of readiness made with no wait.
     pub polls: ReadinessPolls,
 }

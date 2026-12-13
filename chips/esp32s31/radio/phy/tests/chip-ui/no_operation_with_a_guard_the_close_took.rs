@@ -11,7 +11,7 @@ pub async fn after_close<'a, T>(
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
 ) where
-    T: oer_portable_cooperate::CooperativeTimer
+    T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + oer_portable_clock::Clock
         + WaitTally,

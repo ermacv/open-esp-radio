@@ -50,9 +50,6 @@ pub enum Waited {
     Completion,
     /// A [`Kind::BusBusy`] wait on the timer.
     BusBusy,
-    /// A cooperative yield to the executor: nothing is asked, its time is
-    /// until the engine is polled again.
-    Yield,
 }
 
 /// A read of readiness the PHY makes with no wait before it, by what it
@@ -248,14 +245,6 @@ impl<T: oer_portable_clock::Clock + ?Sized, K, W> oer_portable_clock::Clock
 impl<T: Timer + ?Sized, K, W> Timer for PhyTimer<'_, T, K, W> {
     fn wait_until(&self, deadline: oer_portable_time::Instant) -> impl Future<Output = ()> {
         self.timer.wait_until(deadline)
-    }
-}
-
-impl<T: oer_portable_cooperate::CooperativeTimer + ?Sized, K, W>
-    oer_portable_cooperate::CooperativeTimer for PhyTimer<'_, T, K, W>
-{
-    fn should_yield(&self) -> bool {
-        self.timer.should_yield()
     }
 }
 

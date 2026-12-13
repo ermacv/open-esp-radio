@@ -8,7 +8,7 @@
 //! contract.
 
 use crate::executor::wait::{Kind, PhyShortDelay, delay};
-use oer_portable_cooperate::CooperativeTimer as Timer;
+use oer_portable_clock::Timer;
 
 use core::marker::PhantomData;
 

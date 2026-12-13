@@ -54,12 +54,6 @@ impl oer_portable_settle::SettleCounter for Stepping<'_> {
     }
 }
 
-impl oer_portable_cooperate::CooperativeTimer for Stepping<'_> {
-    fn should_yield(&self) -> bool {
-        false
-    }
-}
-
 impl crate::executor::wait::WaitTally for Stepping<'_> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
@@ -522,12 +516,6 @@ impl<A: Answers> oer_portable_settle::SettleCounter for AtEnd<'_, A> {
     }
     fn sample(&self) -> u32 {
         self.0.sample()
-    }
-}
-
-impl<A: Answers> oer_portable_cooperate::CooperativeTimer for AtEnd<'_, A> {
-    fn should_yield(&self) -> bool {
-        false
     }
 }
 

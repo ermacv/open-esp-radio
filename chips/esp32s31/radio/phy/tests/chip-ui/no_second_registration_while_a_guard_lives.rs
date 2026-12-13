@@ -15,7 +15,7 @@ pub async fn again<'a, T>(
         &'a mut MaybeUninit<PhyState>,
     ),
 ) where
-    T: oer_portable_cooperate::CooperativeTimer
+    T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + oer_portable_clock::Clock
         + WaitTally,
