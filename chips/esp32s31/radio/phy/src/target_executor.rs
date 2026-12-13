@@ -10,8 +10,8 @@ use crate::executor::wait::PhyShortDelay;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
 /// `phy_chip_i2c_readReg`: one byte, the analog bus's read transaction, its
-/// wait an observation settle on `clock` (the close and the write-back
-/// reach it from the take-down, whose timer has no tally).
+/// one poll an observation settle on `clock` (20 µs at most; the close and
+/// the write-back reach it from the take-down, whose timer has no tally).
 ///
 /// # Errors
 ///
@@ -31,7 +31,7 @@ pub(crate) fn read_i2c_direct<C: oer_portable_settle::SettleCounter + ?Sized>(
 }
 
 /// `phy_chip_i2c_writeReg`: one byte, the analog bus's write transaction,
-/// each of its two waits an observation settle on `clock` (as the read's).
+/// its two polls an observation settle each on `clock` (40 µs at most).
 ///
 /// # Errors
 ///

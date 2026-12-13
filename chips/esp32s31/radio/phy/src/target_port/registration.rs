@@ -259,7 +259,7 @@ where
             return Ok(calibrated);
         }
         // The final read's value: nothing reads it, as nothing reads the
-        // vendor's.
+        // vendor's. One poll, an observation settle (20 µs at most).
         if oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
             oer_chips_esp32s31_hal::radio::phy::registers::analog_master(held.registers),
             FINAL_BYTE,

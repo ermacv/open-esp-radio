@@ -55,7 +55,8 @@ pub(crate) enum ReadyPoll {
     /// tallied as [`Polled::ToneSarReady`].
     Tone,
     /// The power detector's reference measurement: one observation
-    /// settle of reads, tallied as [`Polled::PwdetReady`].
+    /// settle of reads (one poll, 20 µs at most, back to back), tallied as
+    /// [`Polled::PwdetReady`].
     Reference,
 }
 

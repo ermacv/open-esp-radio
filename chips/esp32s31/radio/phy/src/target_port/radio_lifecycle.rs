@@ -133,7 +133,7 @@ pub(super) fn execute_rf_close_step<
 }
 
 /// The wake's TX capacitance byte, one write transaction of the analog
-/// bus, each of its waits an observation settle on `clock`.
+/// bus: two polls, an observation settle each on `clock` (40 µs at most).
 ///
 /// # Errors
 ///
@@ -159,6 +159,9 @@ fn write_wake_tx_cap<C: oer_portable_settle::SettleCounter + ?Sized>(
     })
 }
 
+/// The wake's reset of the analog master: each busy host pulsed and polled
+/// until idle, one observation settle a host, so at most two polls and a
+/// longest stretch of 40 µs of polls and the pulses.
 pub(crate) fn reset_wake_i2c_master<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(

@@ -99,7 +99,8 @@ pub(crate) const FORCE_TXRX_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(2);
 
 /// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
-/// a wait that runs out is written to `record` at `site`.
+/// one poll, so its longest stretch is 20 µs of polls and its accesses; a
+/// wait that runs out is written to `record` at `site`.
 ///
 /// # Errors
 ///
