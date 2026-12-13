@@ -329,6 +329,7 @@ pub fn rfpll<D, K, R, G>(
     registers: &mut R,
     grant: &mut G,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
     threshold: Option<u8>,
 ) -> Result<bool, PhyTargetPortError>
 where
@@ -337,7 +338,7 @@ where
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
-    let request = state.rfpll_tracking_request(threshold);
+    let request = state.rfpll_tracking_request(channel, threshold);
     if !request.is_due() {
         return Ok(false);
     }
@@ -419,6 +420,7 @@ pub fn tx_power<D, K, R, G>(
     registers: &mut R,
     grant: &mut G,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
 ) -> Result<bool, PhyTargetPortError>
 where
     D: PhyShortDelay,
@@ -426,7 +428,7 @@ where
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
-    let frequency = state.current_wifi_request().frequency;
+    let frequency = channel.frequency;
     let decision = crate::tracking::power::decide_tx_power_tracking(
         crate::tracking::power::PhyTxPowerTrackingRequest { enabled: true },
         state.tx_power_tracking_parameters(),
@@ -515,6 +517,7 @@ pub fn calibration<D, K, R, G, O>(
     grant: &mut G,
     observer: &mut O,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
     threshold: Option<u8>,
 ) -> Result<CalibrationProgress, Stop>
 where
@@ -531,7 +534,7 @@ where
         .common
         .is_due()
     {
-        common::<D, _, _, _, _>(counter, registers, grant, observer, state)?;
+        common::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
         state.commit_common_reference();
         progress.common = true;
     }
@@ -543,7 +546,7 @@ where
         .transmit
         .is_due()
     {
-        transmit::<D, _, _, _, _>(counter, registers, grant, observer, state)?;
+        transmit::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
         state.commit_transmit_reference();
         progress.transmit = true;
     }
@@ -558,6 +561,7 @@ fn common<D, K, R, G, O>(
     grant: &mut G,
     observer: &mut O,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
@@ -591,7 +595,7 @@ where
                         },
                         |off: &mut BasebandOff<'_, R>| {
                             rx_gain::<D, _, _>(counter, off.registers, state)?;
-                            let request = state.current_wifi_request();
+                            let request = channel;
                             // The common branch holds the outermost pair; the
                             // restore's pairs are nested in it.
                             crate::target_port::channel::channel::<D, _, _, _>(
@@ -622,6 +626,7 @@ fn transmit<D, K, R, G, O>(
     grant: &mut G,
     observer: &mut O,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
@@ -630,7 +635,7 @@ where
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {
-    let width = state.current_wifi_channel_width();
+    let width = channel.width;
     within(
         Granted { registers, grant },
         |granted: &mut Granted<'_, '_, R, G>| {
@@ -672,6 +677,7 @@ where
                                                         zero.registers,
                                                         observer,
                                                         state,
+                                                        channel,
                                                     )
                                                 },
                                             )
@@ -727,6 +733,7 @@ fn tx_dc_and_gain<D, K, R, O>(
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
@@ -749,10 +756,7 @@ where
     .map_err(|fault| Stop::Failure(Failure::TxDcPwdet(fault)))?;
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.
-    let image = state.wifi_tracking_gain_image(
-        state.current_wifi_request().frequency,
-        state.wifi_tx_gain_base(),
-    );
+    let image = state.wifi_tracking_gain_image(channel.frequency, state.wifi_tx_gain_base());
     crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
     if let Some(force) = PhyForceTxRxDepth::OUTERMOST.nested().leave() {
         crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);

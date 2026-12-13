@@ -341,12 +341,12 @@ pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories)
 }
 
 /// Our registration, `register_state`, over `hardware`, `state` made
-/// fresh, its waits on `counter`.
+/// fresh, its waits on `counter`: the channel it tuned.
 pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers + Models>(
     counter: &Counting<'_, A>,
     hardware: &mut R,
     state: &mut PhyState,
-) -> Result<(), PhyRegisterFailed> {
+) -> Result<oer_chips_esp32s31_radio_phy::ChannelRequest, PhyRegisterFailed> {
     register_state::<_, RomShortDelay, _>(counter, hardware, state, NoopPhyTargetObserver).await
 }
 
@@ -407,7 +407,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
         let ended = with_hardware(&ours_log, memories, |hardware| {
             to_end(ours(&counter, hardware, &mut state), POLLS).map(|ended| {
                 ended
-                    .map(|()| "registered".to_owned())
+                    .map(|_tuned| "registered".to_owned())
                     .map_err(|failed| format!("{failed:?}"))
             })
         });

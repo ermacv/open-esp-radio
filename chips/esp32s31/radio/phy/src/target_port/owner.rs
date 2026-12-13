@@ -196,8 +196,8 @@ where
     .await;
     parts.radio.release_calibration_clocks(parts.right);
     match result {
-        Ok(()) => Ok(Registered {
-            open: crate::owner::RfOpen(core),
+        Ok(channel) => Ok(Registered {
+            open: crate::owner::RfOpen(core, channel),
             restore_at_take,
         }),
         Err(failure) => Err(RegistrationFailure { failure }),
@@ -218,7 +218,7 @@ where
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
-    let crate::owner::RfOpen(mut core) = open;
+    let crate::owner::RfOpen(mut core, channel) = open;
     let parts = core.parts();
     let timer = parts.timer;
     let closed = {
@@ -241,7 +241,7 @@ where
     match closed {
         Ok(()) => {
             parts.radio.release_phy_clocks(parts.right);
-            Ok(crate::owner::RfClosed(core))
+            Ok(crate::owner::RfClosed(core, channel))
         }
         Err(error) => Err(CloseFailure { error }),
     }
@@ -260,7 +260,7 @@ where
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
-    let crate::owner::RfClosed(mut core) = closed;
+    let crate::owner::RfClosed(mut core, channel) = closed;
     let parts = core.parts();
     parts.radio.enable_phy_clocks(parts.right);
     parts.radio.enable_calibration_clocks(parts.right);
@@ -268,11 +268,12 @@ where
         parts.timer,
         &mut parts.radio.phy_hardware(parts.right),
         &mut *parts.state,
+        channel,
     )
     .await;
     parts.radio.release_calibration_clocks(parts.right);
     match woken {
-        Ok(()) => Ok(crate::owner::RfOpen(core)),
+        Ok(()) => Ok(crate::owner::RfOpen(core, channel)),
         Err(error) => Err(WakeFailure { error }),
     }
 }
@@ -305,6 +306,8 @@ where
     )
     .await
     .map_err(|error| ChannelFailure { error })?;
+    // The channel tuned: the guard holds it from now on.
+    open.1 = request;
     Ok(open)
 }
 
@@ -335,6 +338,8 @@ where
     )
     .await
     .map_err(|error| ChannelFailure { error })?;
+    // The channel tuned: the guard holds it from now on.
+    open.1 = request;
     Ok(open)
 }
 
@@ -371,6 +376,7 @@ where
             &mut grant,
             &mut observer,
             parts.state,
+            open.1,
             policy,
         )
     };

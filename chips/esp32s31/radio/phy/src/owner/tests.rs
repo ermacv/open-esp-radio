@@ -40,28 +40,31 @@ fn an_instant_before_the_last_pass_waits_for_the_period() {
 
 /// A guard over a test's core, counting its stops.
 fn open(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
-    RfOpen(Core::new(Counted {
-        stops,
-        state: PhyState::new(PhyConfig::production()),
-    }))
+    RfOpen(
+        Core::new(Counted {
+            stops,
+            state: PhyState::new(PhyConfig::production()),
+        }),
+        crate::channel::REGISTRATION_CHANNEL,
+    )
 }
 
 /// A transition, as `close` makes it: the core moves, nothing stops.
 fn closed(open: RfOpen<Counted<'_>>) -> RfClosed<Counted<'_>> {
-    let RfOpen(core) = open;
-    RfClosed(core)
+    let RfOpen(core, channel) = open;
+    RfClosed(core, channel)
 }
 
 /// A transition, as `wake` makes it.
 fn woken(closed: RfClosed<Counted<'_>>) -> RfOpen<Counted<'_>> {
-    let RfClosed(core) = closed;
-    RfOpen(core)
+    let RfClosed(core, channel) = closed;
+    RfOpen(core, channel)
 }
 
 /// An operation that fails, as a close whose edge misses its bound: the
 /// core it took is dropped.
 fn failed_close(open: RfOpen<Counted<'_>>) -> Result<RfClosed<Counted<'_>>, ()> {
-    let RfOpen(_core) = open;
+    let RfOpen(_core, _) = open;
     Err(())
 }
 
@@ -122,7 +125,7 @@ fn the_calibration_snapshot_is_the_live_state_s() {
     );
     let after = open.calibration_snapshot();
     assert_ne!(after, before);
-    assert_eq!(after, open.state().calibration_snapshot());
+    assert_eq!(after, open.state().calibration_snapshot(open.channel()));
 }
 
 #[test]

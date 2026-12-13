@@ -68,6 +68,7 @@ pub fn pass<D, T, R, G, O>(
     grant: &mut G,
     observer: &mut O,
     state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
     policy: PhyParamTrackingPolicy,
 ) -> Result<PhyParamTrackingOutcome, TargetPhyParamTrackingError>
 where
@@ -95,13 +96,14 @@ where
             registers,
             grant,
             state,
+            channel,
             policy.rfpll_cap_tracking_threshold,
         )?;
     }
     outcome.wifi_i2c_changed = crate::tracking::i2c::track(timer, registers, state)
         .map_err(|fault| TargetPhyParamTrackingError::Step(fault.into()))?;
     outcome.tx_power.wifi =
-        super::tracking::tx_power::<D, _, _, _>(timer, registers, grant, state)?;
+        super::tracking::tx_power::<D, _, _, _>(timer, registers, grant, state, channel)?;
     if policy.calibration_tracking_enabled {
         outcome.calibration = super::tracking::calibration::<D, _, _, _, _>(
             timer,
@@ -109,6 +111,7 @@ where
             grant,
             observer,
             state,
+            channel,
             policy.calibration_tracking_threshold,
         )
         .map_err(|stop| match stop {

@@ -184,11 +184,10 @@ fn transmit_due(state: &mut PhyState) {
     state.commit_common_reference();
 }
 
-/// A state tuned to [`TUNED`], both references and the temperature at
+/// A state for a pass on [`TUNED`], both references and the temperature at
 /// zero, its D-codes and its TX DC rows other than any the models
 /// give, so that each write of the pass shows.
 fn fresh(state: &mut PhyState) {
-    state.apply_tuned(TUNED);
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes: [0x5a; 8] });
     state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
         dco: [[0x1a5; 4]; 3],
@@ -209,6 +208,7 @@ fn program<A: Answers>(
             grant,
             &mut NoopPhyTargetObserver,
             state,
+            TUNED,
             threshold,
         )
     })
@@ -233,7 +233,7 @@ fn common_inner<A: Answers>(
     let (tables, record) = state.rx_gain_tables_and_record();
     crate::rx::gain::rx_gain::<RomShortDelay, _, _>(timer, hardware, parameters, tables, record)
         .map_err(Failure::RxGain)?;
-    let request = state.current_wifi_request();
+    let request = TUNED;
     crate::target_port::channel::channel::<RomShortDelay, _, _, _>(
         timer,
         hardware,
@@ -297,10 +297,7 @@ fn transmit_inner<A: Answers>(
     )
     .expect("the power detector's restore slot is free")
     .map_err(Failure::TxDcPwdet)?;
-    let image = state.wifi_tracking_gain_image(
-        state.current_wifi_request().frequency,
-        state.wifi_tx_gain_base(),
-    );
+    let image = state.wifi_tracking_gain_image(TUNED.frequency, state.wifi_tx_gain_base());
     crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
     Ok(())
@@ -323,7 +320,7 @@ fn transmit_gained<A: Answers>(
         WaitSite::TrackingPbusClear,
     )
     .map_err(|_| Failure::PbusClearTimedOut)?;
-    let width = state.current_wifi_channel_width();
+    let width = TUNED.width;
     frequency::disable_wifi(hardware);
     frequency::configure_channel_cbw(hardware, crate::PhyChannelWidth::Mhz20);
     let inner = transmit_inner(timer, hardware, state);
@@ -513,6 +510,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
             &mut grant,
             &mut NoopPhyTargetObserver,
             &mut state,
+            TUNED,
             THRESHOLD,
         )
     })
@@ -857,6 +855,7 @@ fn pass<A: Answers>(
             grant,
             &mut NoopPhyTargetObserver,
             state,
+            TUNED,
             policy,
         )
     })
@@ -907,6 +906,7 @@ async fn vendor_pass(
             hardware,
             grant,
             state,
+            TUNED,
             policy.rfpll_cap_tracking_threshold,
         )
         .map_err(|_| Child::Rfpll)?;
@@ -916,7 +916,7 @@ async fn vendor_pass(
         crate::tracking::i2c::track(timer, hardware, state).map_err(|_| Child::WifiI2c)?;
     before(Child::TxPower, grant);
     outcome.tx_power.wifi = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-        timer, hardware, grant, state,
+        timer, hardware, grant, state, TUNED,
     )
     .map_err(|_| Child::TxPower)?;
     if policy.calibration_tracking_enabled {
@@ -927,6 +927,7 @@ async fn vendor_pass(
             grant,
             &mut NoopPhyTargetObserver,
             state,
+            TUNED,
             policy.calibration_tracking_threshold,
         )
         .map_err(|_| Child::Calibration)?;
@@ -1189,7 +1190,7 @@ fn a_disabled_child_does_not_run() {
             let _ran = over(log, warm, async |timer, hardware, grant, state| {
                 crate::tracking::i2c::track(timer, hardware, state).expect("the I2C band ends");
                 crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                    timer, hardware, grant, state,
+                    timer, hardware, grant, state, TUNED,
                 )
                 .expect("the TX power ends");
                 crate::analog::temperature::temperature(
@@ -1254,8 +1255,7 @@ fn vendor_tx_power<A: Answers>(
     grant.set_grant_protect(true).expect("the grant is free");
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
     let base = memory::read_table_memory_base_index(hardware);
-    let mut generator =
-        state.tracking_gain_generator(state.current_wifi_request().frequency, gain_base);
+    let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
     for entry in 0..32u8 {
         let value = crate::channel::next_wifi_tx_gain(&mut generator);
         let (seed, config) = state
@@ -1293,7 +1293,7 @@ fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
                 power_due,
                 async |timer, hardware, grant, state| {
                     crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state,
+                        timer, hardware, grant, state, TUNED,
                     )
                 },
             ));
@@ -1334,11 +1334,11 @@ fn an_unchanged_gain_base_touches_no_hardware() {
         power_due,
         async |timer, hardware, grant, state| {
             let first = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                timer, hardware, grant, state,
+                timer, hardware, grant, state, TUNED,
             );
             let accesses = grant.log.accesses().len();
             let second = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                timer, hardware, grant, state,
+                timer, hardware, grant, state, TUNED,
             );
             (first, second, grant.log.accesses().len() - accesses)
         },
@@ -1368,7 +1368,7 @@ fn a_refused_grant_takes_down_the_bbpll_calibration() {
                     // Held already: the request is refused.
                     grant.held = true;
                     crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state,
+                        timer, hardware, grant, state, TUNED,
                     )
                 },
             ));
@@ -1478,7 +1478,7 @@ fn vendor_rfpll<A: Answers>(
                 correction: crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
                     search.delta(),
                 ),
-                current: state.current_wifi_request().frequency,
+                current: TUNED.frequency,
             },
         );
     }
@@ -1504,7 +1504,7 @@ fn the_rfpll_corrects_in_the_vendor_order() {
                 rfpll_due,
                 async |timer, hardware, grant, state| {
                     let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, DUE,
+                        timer, hardware, grant, state, TUNED, DUE,
                     );
                     (answer, timer.now())
                 },
@@ -1533,7 +1533,7 @@ fn the_rfpll_corrects_in_the_vendor_order() {
     assert_eq!(delta, Ok(-1), "the memory's correction ran");
     assert_eq!(
         ours.state
-            .rfpll_tracking_request(None)
+            .rfpll_tracking_request(TUNED, None)
             .reference_temperature,
         40
     );
@@ -1553,7 +1553,7 @@ fn an_rfpll_not_due_touches_no_hardware() {
         async |timer, hardware, grant, state| {
             let accesses = grant.log.accesses().len();
             let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                timer, hardware, grant, state, THRESHOLD,
+                timer, hardware, grant, state, TUNED, THRESHOLD,
             );
             (answer, grant.log.accesses().len() - accesses)
         },
@@ -1561,7 +1561,9 @@ fn an_rfpll_not_due_touches_no_hardware() {
     assert_eq!(ran.answer, (Ok(false), 0));
     assert_eq!(ran.edges, []);
     assert_eq!(
-        ran.state.rfpll_tracking_request(None).reference_temperature,
+        ran.state
+            .rfpll_tracking_request(TUNED, None)
+            .reference_temperature,
         0
     );
 }
@@ -1583,7 +1585,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
                 rfpll_due,
                 async |timer, hardware, grant, state| {
                     crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, DUE,
+                        timer, hardware, grant, state, TUNED, DUE,
                     )
                 },
             ));
@@ -1612,7 +1614,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
     );
     assert_eq!(
         ours.state
-            .rfpll_tracking_request(None)
+            .rfpll_tracking_request(TUNED, None)
             .reference_temperature,
         0
     );
@@ -1653,7 +1655,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
                 rfpll_due,
                 async |timer, hardware, grant, state| {
                     crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, DUE,
+                        timer, hardware, grant, state, TUNED, DUE,
                     )
                 },
             ));
@@ -1675,7 +1677,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(
         ours.state
-            .rfpll_tracking_request(None)
+            .rfpll_tracking_request(TUNED, None)
             .reference_temperature,
         40
     );
@@ -1731,6 +1733,7 @@ fn stretch<A: Answers>(
             &mut Free(false),
             &mut NoopPhyTargetObserver,
             &mut state,
+            TUNED,
             policy,
         );
         (answer, counter.now().as_micros().saturating_sub(began))

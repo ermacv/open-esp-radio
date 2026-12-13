@@ -81,13 +81,19 @@ impl<S: Parts> Drop for Core<S> {
 /// }
 /// ```
 #[must_use = "letting the guard go takes the PHY down"]
-pub struct RfOpen<S: Parts>(pub(crate) Core<S>);
+pub struct RfOpen<S: Parts>(
+    pub(crate) Core<S>,
+    pub(crate) crate::channel::ChannelRequest,
+);
 
 /// The guard that RF is closed while the registration stays: made by a
 /// close's end, with the PHY module's clocks released. Letting it go takes
 /// the PHY down.
 #[must_use = "letting the guard go takes the PHY down"]
-pub struct RfClosed<S: Parts>(pub(crate) Core<S>);
+pub struct RfClosed<S: Parts>(
+    pub(crate) Core<S>,
+    pub(crate) crate::channel::ChannelRequest,
+);
 
 macro_rules! registered_guard {
     ($guard:ident) => {
@@ -97,10 +103,21 @@ macro_rules! registered_guard {
                 self.0.parts.state()
             }
 
+            /// The channel tuned last: the registration's channel step's,
+            /// then each channel selection's. The guard is its one holder.
+            pub const fn channel(&self) -> crate::channel::ChannelRequest {
+                self.1
+            }
+
+            /// The cap the tuned channel puts on every rate's target.
+            pub fn channel_power_cap(&self) -> crate::PhyChannelPowerCap {
+                self.state().channel_power_cap(self.1)
+            }
+
             /// The registered state's calibration results now: a diagnostic
             /// report, made once a call.
             pub fn calibration_snapshot(&self) -> crate::PhyCalibrationSnapshot {
-                self.state().calibration_snapshot()
+                self.state().calibration_snapshot(self.1)
             }
 
             /// Select the calibration tracking's thermal threshold for the

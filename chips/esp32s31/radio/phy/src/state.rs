@@ -198,11 +198,6 @@ struct WifiPhyState {
     /// RX IQ's coefficient, converted: written by the registration's RX
     /// IQ, read by RX gain's memory and the snapshot.
     rx_iq_coefficient: u16,
-    /// The channel the last channel tuned. Before the registration's
-    /// channel step it holds the registration's own channel
-    /// ([`crate::channel::REGISTRATION_CHANNEL`]); no reader runs before
-    /// that step (the tracking and the wake take a registration).
-    channel: ChannelRequest,
     /// RX gain's place: written whole by the registration's RX gain,
     /// cleared at its profile step; the tracking replaces it whole.
     rx_gain_tables: crate::rx::gain_calibration::PhyRxGainTables,
@@ -334,7 +329,6 @@ impl PhyState {
                 rx_saturation: crate::rx::saturation::RxSaturation::Clear,
                 tx: TxResults::UNMEASURED,
                 rx_iq_coefficient: 0,
-                channel: crate::channel::REGISTRATION_CHANNEL,
                 rx_gain_tables: PhyRxGainTables::CLEARED,
             },
             tracked_at: None,
@@ -521,14 +515,17 @@ impl PhyState {
         }
     }
 
+    /// The RFPLL tracking's request on the tuned `channel`, the open
+    /// radio's.
     pub(crate) const fn rfpll_tracking_request(
         &self,
+        channel: ChannelRequest,
         threshold_override: Option<u8>,
     ) -> crate::tracking::rfpll::Request {
         crate::tracking::rfpll::Request {
             current_temperature: self.common.temperature,
             reference_temperature: self.common.references.rfpll(),
-            current: self.wifi.channel.frequency,
+            current: channel.frequency,
             threshold_override,
         }
     }
@@ -644,26 +641,16 @@ impl PhyState {
         self.wifi.tracking_gain_base as i8
     }
 
-    /// The cap the tuned channel puts on every rate's target: channel 14's
-    /// with its option on, none otherwise. Computed from the request the
-    /// last channel tuned and the registration's option; nothing keeps it.
-    pub fn channel_power_cap(&self) -> crate::PhyChannelPowerCap {
+    /// The cap the tuned `channel` puts on every rate's target: channel
+    /// 14's with its option on, none otherwise. Computed from the channel
+    /// and the registration's option; nothing keeps it.
+    pub fn channel_power_cap(&self, channel: ChannelRequest) -> crate::PhyChannelPowerCap {
         match self.config.channel_14_mic {
-            Channel14Mic::On if self.wifi.channel.frequency == crate::channel::CHANNEL_14 => {
+            Channel14Mic::On if channel.frequency == crate::channel::CHANNEL_14 => {
                 crate::PhyChannelPowerCap::Channel14Mic
             }
             Channel14Mic::On | Channel14Mic::Off => crate::PhyChannelPowerCap::None,
         }
-    }
-
-    /// The request the last channel tuned.
-    pub const fn current_wifi_request(&self) -> ChannelRequest {
-        self.wifi.channel
-    }
-
-    /// The width the last channel tuned.
-    pub const fn current_wifi_channel_width(&self) -> crate::PhyChannelWidth {
-        self.wifi.channel.width
     }
 
     /// Regenerate the Wi-Fi gain bank from live calibration state.
@@ -692,11 +679,6 @@ impl PhyState {
         image
     }
 
-    /// The request a channel tuned.
-    pub(crate) const fn apply_tuned(&mut self, request: ChannelRequest) {
-        self.wifi.channel = request;
-    }
-
     /// The saturation check's verdict: any saturated sample is a
     /// saturation. One check a registration, from `Clear`.
     pub fn apply_rx_saturation(&mut self, measured: PhyRxSaturation) {
@@ -712,11 +694,12 @@ impl PhyState {
 
     /// The reference temperature RFPLL tracking compares against.
     pub const fn rfpll_reference_temperature(&self) -> i16 {
-        self.rfpll_tracking_request(None).reference_temperature
+        self.common.references.rfpll()
     }
 
-    /// The calibration results this state holds now.
-    pub const fn calibration_snapshot(&self) -> PhyCalibrationSnapshot {
+    /// The calibration results this state holds now, on the tuned
+    /// `channel`, the open radio's.
+    pub const fn calibration_snapshot(&self, channel: ChannelRequest) -> PhyCalibrationSnapshot {
         PhyCalibrationSnapshot {
             common: PhyCommonCalibration {
                 temperature: self.common.temperature,
@@ -745,7 +728,7 @@ impl PhyState {
                 rx_iq_coefficient: self.wifi.rx_iq_coefficient,
                 external_dcode: self.wifi.tx.iq().external_dcode,
                 calibration_temperature: self.wifi.tx.iq().temperature.temperature,
-                calibration_channel: crate::channel::channel_number(self.wifi.channel.frequency),
+                calibration_channel: crate::channel::channel_number(channel.frequency),
                 wifi_index_dc: self.wifi.rx_gain_tables.wifi_index_dc,
                 wifi_fine_dc: self.wifi.rx_gain_tables.wifi_fine_dc,
                 shared_index_dc: self.wifi.rx_gain_tables.shared_index_dc,

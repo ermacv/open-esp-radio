@@ -10,7 +10,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         found_dac: 4,
     });
     assert_eq!(
-        state.rfpll_tracking_request(None),
+        state.rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL, None),
         crate::tracking::rfpll::Request {
             current_temperature: 20,
             reference_temperature: 20,
@@ -26,11 +26,18 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         found_dac: 4,
     });
     assert_eq!(
-        state.rfpll_tracking_request(Some(7)).reference_temperature,
+        state
+            .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL, Some(7))
+            .reference_temperature,
         20
     );
     state.commit_rfpll_tracking(25);
-    assert_eq!(state.rfpll_tracking_request(None).reference_temperature, 25);
+    assert_eq!(
+        state
+            .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL, None)
+            .reference_temperature,
+        25
+    );
 }
 
 #[test]
@@ -211,10 +218,19 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     state.apply_tx_chain_temperature();
     assert_eq!(state.rx_iq_parameters().loopback_tx_iq, 0x0a35);
     // The chain's end makes the TX IQ's temperature the state's.
-    assert_eq!(state.calibration_snapshot().common.temperature, 25);
+    assert_eq!(
+        state
+            .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+            .common
+            .temperature,
+        25
+    );
     // The calibration's temperature is the outcome's.
     assert_eq!(
-        state.calibration_snapshot().wifi.calibration_temperature,
+        state
+            .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+            .wifi
+            .calibration_temperature,
         25
     );
 }
@@ -272,7 +288,7 @@ fn calibration_outputs_have_named_cache_fields() {
         codes: [1, 2, 3, 4, 5, 6, 7, 8],
     });
 
-    let snapshot = state.calibration_snapshot();
+    let snapshot = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     assert_eq!(snapshot.common.temperature, -37);
     assert_eq!(snapshot.common.sensor_index, 3);
     assert_eq!(snapshot.common.dcode, [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -295,7 +311,10 @@ fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
         total_measurements: 0,
     });
     assert_eq!(
-        state.calibration_snapshot().wifi.tx_dco,
+        state
+            .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+            .wifi
+            .tx_dco,
         [
             [21, 22, 23, 24],
             [25, 26, 27, 28],
@@ -316,7 +335,9 @@ fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
 #[test]
 fn the_cold_results_reach_the_wake_and_the_snapshot() {
     let mut state = PhyState::default();
-    let before = state.calibration_snapshot().common;
+    let before = state
+        .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+        .common;
     assert_eq!(
         (
             before.rc_result,
@@ -333,7 +354,9 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
         [0x2a, 0x35, 0x36],
     ));
     assert_eq!(state.rf_init_parameter_snapshot(), parameter);
-    let common = state.calibration_snapshot().common;
+    let common = state
+        .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+        .common;
     assert_eq!(common.rc_result, 45);
     assert_eq!(common.filter_dcap, [33, 12, 14, 11, 16]);
     assert_eq!(common.i2c_frequency_parameter, 0x5a);
@@ -362,7 +385,7 @@ fn the_calibration_snapshot_reads_committed_state() {
     let mut state = PhyState::default();
     let codes = [1, 2, 3, 4, 5, 6, 7, 8];
     state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes });
-    let snapshot = state.calibration_snapshot();
+    let snapshot = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     assert_eq!(snapshot.common.dcode, codes);
     state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
@@ -371,7 +394,13 @@ fn the_calibration_snapshot_reads_committed_state() {
         ),
         [0; 3],
     ));
-    assert_eq!(state.calibration_snapshot().common.rc_result, 41);
+    assert_eq!(
+        state
+            .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+            .common
+            .rc_result,
+        41
+    );
     assert_eq!(
         state.rfpll_reference_temperature(),
         snapshot.common.rfpll_reference_temperature
@@ -384,7 +413,10 @@ fn a_new_state_s_tx_cap_starts_at_the_initial_attenuation_0x50() {
     // calibration has measured one.
     let state = PhyState::new(PhyConfig::production());
     assert_eq!(
-        state.calibration_snapshot().wifi.calibrated_attenuation,
+        state
+            .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+            .wifi
+            .calibrated_attenuation,
         0x50
     );
 }
@@ -399,5 +431,11 @@ fn rx_iq_s_coefficient_reaches_the_rx_gain_and_the_snapshot() {
         state.rx_gain_init_parameters().memory.wifi_auxiliary,
         0x037c
     );
-    assert_eq!(state.calibration_snapshot().wifi.rx_iq_coefficient, 0x037c);
+    assert_eq!(
+        state
+            .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+            .wifi
+            .rx_iq_coefficient,
+        0x037c
+    );
 }
