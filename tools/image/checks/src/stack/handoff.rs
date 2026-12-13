@@ -13,6 +13,7 @@
 //!
 //! Anything else stays a hole, as before.
 
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::Extensions;
 use std::collections::BTreeSet;
 
@@ -116,7 +117,7 @@ pub(super) fn function_code<'a>(
     elf: &Executable<'a>,
     function: &oer_tools_analysis_riscv_program::code::Function,
 ) -> Option<&'a [u8]> {
-    let address = u64::from(function.address);
+    let address = u64::from(function.address.get());
     let section = elf.sections().find(|section| section.contains(address))?;
     let start = usize::try_from(address.checked_sub(section.address)?).ok()?;
     section
@@ -172,7 +173,11 @@ pub(super) fn constant_jump_target(
             Ok(decoded) => (Some(decoded.instruction()), decoded.length().bytes()),
             Err(refusal) => (None, refusal.length()?.bytes()),
         };
-        instructions.push((function.address + offset as u32, instruction, length as u32));
+        instructions.push((
+            function.address.get() + offset as u32,
+            instruction,
+            length as u32,
+        ));
         offset += length;
     }
     let at = instructions.iter().position(|&(pc, ..)| pc == site)?;
@@ -275,7 +280,7 @@ pub(super) fn installs_stack_pointer(
     let function = oer_tools_analysis_riscv_program::code::functions(elf)
         .map_err(|error| error.to_string())?
         .into_iter()
-        .find(|function| function.address == entry)
+        .find(|function| function.address == Address::new(entry))
         .ok_or_else(|| format!("{entry:#010x} is not the start of a function"))?;
     let code = function_code(elf, &function).ok_or("the function's bytes are not in the file")?;
     let end = entry + function.size;

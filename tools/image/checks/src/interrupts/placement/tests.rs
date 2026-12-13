@@ -194,7 +194,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
     let references = cached_hook_references(
         &elf,
         &[Function {
-            address: 0,
+            address: oer_tools_analysis_riscv_decode::Address::new(0),
             size: 32,
             names: vec!["handler".into()],
             section: 1,
@@ -515,7 +515,7 @@ mod terminal {
         ]
         .into_iter()
         .map(|(offset, name)| Function {
-            address: address(offset),
+            address: oer_tools_analysis_riscv_decode::Address::new(address(offset)),
             size: 8,
             names: vec![name.to_owned()],
             section: 1,
@@ -526,9 +526,9 @@ mod terminal {
             functions: functions
                 .iter()
                 .map(|function| {
-                    let mut facts = crate::interrupts::fixture::facts(function.address, 8);
+                    let mut facts = crate::interrupts::fixture::facts(function.address.get(), 8);
                     facts.function = function.clone();
-                    (function.address, facts)
+                    (function.address.get(), facts)
                 })
                 .collect(),
             code: Vec::new(),
@@ -536,7 +536,7 @@ mod terminal {
         };
         let names: crate::stack::Names = functions
             .iter()
-            .map(|function| (function.address, function.names[0].clone()))
+            .map(|function| (function.address.get(), function.names[0].clone()))
             .collect();
         let placement = CodePlacement {
             contexts: classes

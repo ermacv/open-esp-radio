@@ -28,6 +28,7 @@ pub use object::elf::{
 };
 
 use object::elf::{FileFlags, RelocationType};
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_analysis_riscv_model::OutsideProfile;
 
 /// The bits of the location a relocation patches.
@@ -204,7 +205,11 @@ pub fn parts(field: Field) -> &'static [(usize, usize, u32)] {
 
 /// Clear in `bytes` the bits a relocation of `r_type` at `offset` patches.
 /// A part that does not lie wholly inside `bytes` is left alone.
-pub fn mask(bytes: &mut [u8], offset: usize, r_type: u32) {
+pub fn mask(bytes: &mut [u8], offset: Offset, r_type: u32) {
+    // An offset past the host's address space lies past `bytes` too.
+    let Ok(offset) = usize::try_from(offset.get()) else {
+        return;
+    };
     let field = kind(r_type).field;
     if field == Field::Uleb128 {
         for byte in bytes.iter_mut().skip(offset) {

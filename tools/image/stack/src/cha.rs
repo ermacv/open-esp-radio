@@ -521,7 +521,7 @@ pub fn function_pointer_resolutions(
     let types = audit.types;
     let mut resolutions = Resolutions::new();
     for facts in analysis.functions.values() {
-        if !audit.owns(facts.function.address) {
+        if !audit.owns(facts.function.address.get()) {
             continue;
         }
         for transfer in &facts.transfers {

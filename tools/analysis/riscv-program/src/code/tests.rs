@@ -5,6 +5,7 @@ use object::write::{
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolScope};
 use oer_tools_analysis_elf::Object;
+use oer_tools_analysis_riscv_decode::Offset;
 
 /// A relocatable RV32 object whose `.text` holds `f` and its alias `g` at
 /// offset 0 (eight bytes: `lui a5, 0; lw a4, 0(a5)`, both relocated against
@@ -67,7 +68,7 @@ fn symbols_at_one_address_are_one_function_with_every_name() {
     let functions = functions(&elf).unwrap();
     assert_eq!(functions.len(), 2);
     assert_eq!(functions[0].names, ["f", "g"]);
-    assert_eq!((functions[0].address, functions[0].size), (0, 8));
+    assert_eq!((functions[0].address.get(), functions[0].size), (0, 8));
     assert_eq!(functions[1].names, ["h"]);
     assert_eq!(functions[1].label(), "h");
 }
@@ -83,12 +84,12 @@ fn relocatable_code_carries_its_relocation_sites() {
         f.sites,
         [
             Site {
-                offset: 0,
+                offset: Offset::of_field("test", 0).unwrap(),
                 r_type: object::elf::R_RISCV_HI20.0,
                 reference: Reference::Symbol("data".into()),
             },
             Site {
-                offset: 4,
+                offset: Offset::of_field("test", 4).unwrap(),
                 r_type: object::elf::R_RISCV_LO12_I.0,
                 reference: Reference::Symbol("data".into()),
             },
@@ -222,7 +223,7 @@ fn a_function_whose_extent_passes_the_address_space_is_refused_by_name() {
     assert_eq!(
         functions
             .iter()
-            .map(|function| (function.label(), function.address, function.size))
+            .map(|function| (function.label(), function.address.get(), function.size))
             .collect::<Vec<_>>(),
         [("entry".to_owned(), 0, 8), ("f".to_owned(), 8, 8)]
     );
@@ -296,7 +297,7 @@ fn a_local_reference_is_its_offset_from_the_function_or_a_refusal() {
         })
     };
     let site = |local| Site {
-        offset: 4,
+        offset: Offset::of_field("test", 4).unwrap(),
         r_type: object::elf::R_RISCV_32.0,
         reference: Reference::Local(local),
     };

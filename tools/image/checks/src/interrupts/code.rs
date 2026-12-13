@@ -254,7 +254,7 @@ impl CodePlacement {
                 });
             }
         }
-        let own: BTreeSet<_> = own.iter().map(|function| function.address).collect();
+        let own: BTreeSet<_> = own.iter().map(|function| function.address.get()).collect();
         let functions = strict
             .union(&tasks)
             .filter_map(|&address| {

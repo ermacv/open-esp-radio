@@ -119,7 +119,7 @@ impl FunctionPointerAudit<'_, '_> {
     pub(super) fn owns(&self, entry: u32) -> bool {
         self.image
             .functions()
-            .binary_search_by_key(&entry, |f| f.address)
+            .binary_search_by_key(&entry, |f| f.address.get())
             .is_ok()
     }
 
@@ -456,19 +456,22 @@ fn code_use(
     if owner.section != high.section || low.section != high.section {
         unknown!(ForeignCode, low.site);
     }
-    if let Some(&site) = locations.unclosed.get(&(owner.section, owner.address)) {
+    if let Some(&site) = locations
+        .unclosed
+        .get(&(owner.section, owner.address.get()))
+    {
         unknown!(ControlFlow, site);
     }
     let incoming = |site| {
         locations.entries.contains(&(owner.section, site))
             || image
                 .functions()
-                .binary_search_by_key(&site, |f| f.address)
+                .binary_search_by_key(&site, |f| f.address.get())
                 .is_ok()
     };
     let isa = crate::set::decoder(image)?;
     let code = crate::image::function_bytes(image.file(), owner)?;
-    let bytes_at = |site: u32| code.get(site.wrapping_sub(owner.address) as usize..);
+    let bytes_at = |site: u32| code.get(site.wrapping_sub(owner.address.get()) as usize..);
     let Some(bytes) = bytes_at(high.site) else {
         unknown!(UnsupportedMaterialization, high.site);
     };
@@ -558,7 +561,7 @@ fn code_use(
         Code {
             isa,
             bytes: code,
-            address: owner.address,
+            address: owner.address.get(),
         },
         &incoming,
         low.site + u32::from(second.length),

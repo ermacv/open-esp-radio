@@ -2,6 +2,7 @@
 //! they neither run an analysis nor decide a check's verdict. What they
 //! measure is the record's ([`oer_tools_image_report::memory`]).
 use crate::{Result, stack::Image};
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_chip_profile::{Profile, policy::Storage};
 use oer_tools_image_report::memory::{
     Filler, Hole, Measurements, Memory, Resources, Section, SectionClass, StackBound,
@@ -125,7 +126,7 @@ pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> 
     let functions: BTreeMap<_, _> = image.functions.iter().map(|f| (f.address, f)).collect();
     for (&address, &bytes) in &image.stack_sizes {
         let function = functions
-            .get(&address)
+            .get(&Address::new(address))
             .ok_or_else(|| format!("sizes: unnamed frame at {address:#x}"))?;
         for name in &function.names {
             out.frames

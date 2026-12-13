@@ -537,7 +537,10 @@ impl Image {
             control.checkpoint(1)?;
             functions.push(function.clone());
             for name in &function.names {
-                names.add(function.address, oer_tools_analysis_elf::demangle(name));
+                names.add(
+                    function.address.get(),
+                    oer_tools_analysis_elf::demangle(name),
+                );
             }
         }
         // The typed locations the resolutions can ask for, which only the
@@ -634,7 +637,7 @@ impl Image {
         self.functions
             .iter()
             .find(|function| function.names.iter().any(|candidate| candidate == name))
-            .map(|function| function.address)
+            .map(|function| function.address.get())
     }
 
     /// The image's functions whose demangled name is `path`.

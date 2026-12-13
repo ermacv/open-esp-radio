@@ -38,6 +38,7 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
@@ -97,6 +98,14 @@ impl Error {
             code,
             message: message.into(),
         }
+    }
+}
+
+/// A file's field beyond 32 bits, refused where it would become an
+/// address or an offset: the file breaks the RV32 profile it declares.
+impl From<oer_tools_analysis_riscv_decode::Wider> for Error {
+    fn from(wider: oer_tools_analysis_riscv_decode::Wider) -> Self {
+        Self::new(ErrorCode::Integrity, wider.to_string())
     }
 }
 

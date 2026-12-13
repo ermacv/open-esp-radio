@@ -16,10 +16,15 @@ pub trait ImageMemory {
     fn capture_id(&self) -> Option<u64> {
         None
     }
-    fn read_constant(&self, address: u32, bytes: &mut [u8], control: &mut Work) -> Result<bool>;
+    fn read_constant(
+        &self,
+        address: Address<Image>,
+        bytes: &mut [u8],
+        control: &mut Work,
+    ) -> Result<bool>;
     /// The index of the caller's declaration that `read_constant` reads for
     /// `[address, address + length)`, if one does.
-    fn declaration(&self, _address: u32, _length: u64) -> Option<u32> {
+    fn declaration(&self, _address: Address<Image>, _length: u64) -> Option<u32> {
         None
     }
 }

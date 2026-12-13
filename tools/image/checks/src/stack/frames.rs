@@ -26,7 +26,7 @@ impl FrameAudit {
                 names
                     .entry(oer_tools_analysis_elf::demangle(alias))
                     .or_default()
-                    .insert(function.address);
+                    .insert(function.address.get());
             }
         }
         let mut audit = Frames {

@@ -176,7 +176,9 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         for function in
             oer_tools_analysis_riscv_program::code::functions(&fixed).expect("fixture functions")
         {
-            for address in (function.address..function.address + function.size).step_by(2) {
+            for address in
+                (function.address.get()..function.address.get() + function.size).step_by(2)
+            {
                 let frames = copied.frames(u64::from(address)).expect("staged frames");
                 assert_eq!(
                     frames,

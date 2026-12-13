@@ -148,7 +148,7 @@ pub(crate) fn sites(image: &Image) -> Result<Vec<(Site, String)>> {
     let mut rows = Vec::new();
     for function in &image.functions {
         let section = elf.section(function.section)?;
-        let start = u64::from(function.address)
+        let start = u64::from(function.address.get())
             .checked_sub(section.address)
             .ok_or("a function before its section")?;
         let start = usize::try_from(start)?;
@@ -158,11 +158,11 @@ pub(crate) fn sites(image: &Image) -> Result<Vec<(Site, String)>> {
         };
         let name = image
             .names
-            .label(function.address)
+            .label(function.address.get())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{:#010x}", function.address));
         rows.extend(
-            scan(function.address, code, set)
+            scan(function.address.get(), code, set)
                 .into_iter()
                 .map(|site| (site, name.clone())),
         );

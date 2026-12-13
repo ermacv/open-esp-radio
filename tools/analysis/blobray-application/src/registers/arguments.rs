@@ -9,7 +9,7 @@ pub(crate) enum CallKey {
 impl CallKey {
     pub fn borrowed(&self) -> Callee<'_> {
         match self {
-            Self::Address(a) => Callee::Address(*a),
+            Self::Address(a) => Callee::Address(oer_tools_analysis_riscv_decode::Address::new(*a)),
             Self::Symbol(n) => Callee::Symbol(n),
         }
     }

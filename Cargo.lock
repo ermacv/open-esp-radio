@@ -2575,6 +2575,7 @@ dependencies = [
  "object",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
 ]
@@ -2618,6 +2619,7 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-program",
  "serde",
  "sha2 0.10.9",

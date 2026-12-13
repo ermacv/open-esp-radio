@@ -124,29 +124,31 @@ impl Locations {
                     break;
                 }
                 let Some(decoded) = isa.decode(bytes) else {
-                    unsupported_jump = Some(function.address + at as u32);
+                    unsupported_jump = Some(function.address.get() + at as u32);
                     break;
                 };
                 match decoded.flow {
                     InstructionFlow::Branch { displacement }
                     | InstructionFlow::Jump { displacement, .. } => {
                         let target =
-                            (function.address + at as u32).wrapping_add(displacement as u32);
-                        let owner = image.functions().partition_point(|f| f.address <= target);
+                            (function.address.get() + at as u32).wrapping_add(displacement as u32);
+                        let owner = image
+                            .functions()
+                            .partition_point(|f| f.address.get() <= target);
                         let target_section = owner
                             .checked_sub(1)
                             .and_then(|index| image.functions().get(index))
                             .filter(|f| {
-                                u64::from(target) < u64::from(f.address) + u64::from(f.size)
+                                u64::from(target) < u64::from(f.address.get()) + u64::from(f.size)
                             })
                             .map_or(function.section, |f| f.section);
                         self.entries.insert((target_section, target));
                         merges.insert(
-                            (function.address + at as u32).wrapping_add(displacement as u32),
+                            (function.address.get() + at as u32).wrapping_add(displacement as u32),
                         );
                     }
                     InstructionFlow::Indirect { link: false, .. } => {
-                        unsupported_jump = Some(function.address + at as u32)
+                        unsupported_jump = Some(function.address.get() + at as u32)
                     }
                     _ => {}
                 }
@@ -156,14 +158,14 @@ impl Locations {
             // unseen predecessor; no alias deduction is made in this case.
             if let Some(site) = unsupported_jump {
                 self.unclosed
-                    .insert((function.section, function.address), site);
+                    .insert((function.section, function.address.get()), site);
                 continue;
             }
             let mut aliases = identity();
             at = 0;
             while let Some(bytes) = code.get(at..) {
                 control.checkpoint(1)?;
-                let pc = function.address + at as u32;
+                let pc = function.address.get() + at as u32;
                 let Some(decoded) = isa.decode(bytes) else {
                     break;
                 };

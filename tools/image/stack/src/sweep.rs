@@ -2,6 +2,7 @@
 //! whole extent, independent of which code its control-flow graph reaches.
 use crate::image::{Function, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,
@@ -210,7 +211,7 @@ fn fact(
             Some(Fact::TableAddress {
                 base: TableBase::Address(table),
                 entries,
-            }) if image.is_jump_table(table) => Some(Fact::TableEntry {
+            }) if image.is_jump_table(Address::new(table)) => Some(Fact::TableEntry {
                 base: TableBase::Address(table),
                 entries,
             }),
@@ -256,7 +257,7 @@ fn fact(
                 (_, Some(Fact::Scaled { entries })) => (base(src1)?, entries),
                 // A compiler jump table indexed however the code likes.
                 (Some(Fact::Constant(table)), _) | (_, Some(Fact::Constant(table)))
-                    if image.is_jump_table(table) =>
+                    if image.is_jump_table(Address::new(table)) =>
                 {
                     (TableBase::Address(table), None)
                 }
@@ -491,7 +492,10 @@ pub(crate) fn transfers(
     // The image's declared set: a Zcmt table jump in it is named and
     // refused (`table_jump`).
     let set = crate::set::of_image(image)?;
-    let (start, end) = (function.address, function.address + function.size);
+    let (start, end) = (
+        function.address.get(),
+        function.address.get() + function.size,
+    );
     let outside = |target: u32| target < start || target >= end;
     let mut transfers = Vec::new();
     let mut jumps = Vec::new();

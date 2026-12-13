@@ -58,7 +58,7 @@ pub(crate) fn apply(
             .functions
             .values()
             .find(|facts| facts.function.names.iter().any(|n| n == name))
-            .map(|facts| facts.function.address)
+            .map(|facts| facts.function.address.get())
     };
     for summary in summaries {
         let facts = analysis.functions.get(&summary.address).ok_or_else(|| {
@@ -115,7 +115,8 @@ pub(crate) fn apply(
             let mut omitted = Vec::new();
             for transfer in &facts.transfers {
                 if let Some(target) = transfer.target
-                    && (target < function.address || target - function.address >= function.size)
+                    && (target < function.address.get()
+                        || target - function.address.get() >= function.size)
                     && !calls.contains(&target)
                 {
                     omitted.push(transfer.site);

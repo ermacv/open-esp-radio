@@ -292,7 +292,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
                 image: Some(&view),
                 section: function.section as u32,
                 extent: CodeRange {
-                    start: function.address.into(),
+                    start: u64::from(function.address.get()),
                     length: function.size.into(),
                 },
                 bytes: image::function_bytes(facts.file(), function)?,

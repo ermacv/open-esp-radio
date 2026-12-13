@@ -5,6 +5,7 @@ use crate::rv32;
 use oer_tools_analysis_elf::{
     Executable, LinkedRelocation as Relocation, LinkedSymbol as Symbol, Target,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 
 /// A relocation's numerical ELF value. An undefined symbol's value is kept
@@ -40,8 +41,8 @@ impl TargetValue {
 /// entry; odd and interior addresses retain their original byte offset.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FunctionAddress {
-    pub entry: u32,
-    pub offset: u32,
+    pub entry: Address<Image>,
+    pub offset: Offset,
 }
 
 /// All containing functions are counted. `nearest` preserves the nearest
@@ -126,7 +127,7 @@ impl<'f> FunctionLookup<'f> {
         let mut end = 0;
         for function in functions {
             control.checkpoint(1)?;
-            end = end.max(u64::from(function.address) + u64::from(function.size));
+            end = end.max(u64::from(function.address.get()) + u64::from(function.size));
             ends.push(end);
         }
         Ok(Self { functions, ends })
@@ -138,19 +139,25 @@ impl<'f> FunctionLookup<'f> {
             return Ok(FunctionRelation::default());
         };
         let canonical = raw & !1;
-        let at = self.functions.partition_point(|f| f.address <= canonical);
+        let at = self
+            .functions
+            .partition_point(|f| f.address <= Address::new(canonical));
         let mut relation = FunctionRelation::default();
         for (function, &end) in self.functions.iter().zip(self.ends.iter()).take(at).rev() {
             control.checkpoint(1)?;
             if end <= u64::from(canonical) {
                 break;
             }
-            if u64::from(canonical) < u64::from(function.address) + u64::from(function.size) {
+            if u64::from(canonical) < u64::from(function.address.get()) + u64::from(function.size) {
                 relation.matches += 1;
-                relation.nearest.get_or_insert(FunctionAddress {
-                    entry: function.address,
-                    offset: raw - function.address,
-                });
+                // The function starts at or below `canonical`, so at or
+                // below `raw`.
+                if let Some(offset) = Address::new(raw) - function.address {
+                    relation.nearest.get_or_insert(FunctionAddress {
+                        entry: function.address,
+                        offset,
+                    });
+                }
             }
         }
         Ok(relation)

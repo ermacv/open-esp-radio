@@ -7,6 +7,7 @@
 //! consumer skips still adds its PC.
 use super::audit::{Code, lifetime};
 use crate::dwarf::locations::LocationQueries;
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -27,21 +28,21 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
             continue;
         }
         let site = address_use.relocation.at as u32;
-        let before = functions.partition_point(|function| function.address <= site);
+        let before = functions.partition_point(|function| function.address <= Address::new(site));
         for owner in functions.iter().take(before).rev() {
             control.checkpoint(1)?;
             if longest.is_none_or(|longest| {
-                u64::from(owner.address) + u64::from(longest) <= u64::from(site)
+                u64::from(owner.address.get()) + u64::from(longest) <= u64::from(site)
             }) {
                 break;
             }
             if owner.section != address_use.relocation.section
-                || u64::from(site) >= u64::from(owner.address) + u64::from(owner.size)
+                || u64::from(site) >= u64::from(owner.address.get()) + u64::from(owner.size)
             {
                 continue;
             }
             let code = crate::image::function_bytes(image.file(), owner)?;
-            let Some(bytes) = code.get(site.wrapping_sub(owner.address) as usize..) else {
+            let Some(bytes) = code.get(site.wrapping_sub(owner.address.get()) as usize..) else {
                 continue;
             };
             let Some(decoded) = isa.decode(bytes) else {
@@ -63,7 +64,7 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
                 Code {
                     isa,
                     bytes: code,
-                    address: owner.address,
+                    address: owner.address.get(),
                 },
                 &|_| false,
                 site.wrapping_add(u32::from(decoded.length)),

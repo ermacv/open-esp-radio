@@ -4,7 +4,7 @@
 //! also admits affine expression bases; different bases may alias.
 use super::value_sets::Sets;
 use super::*;
-use oer_tools_analysis_riscv_decode::IntegerOp;
+use oer_tools_analysis_riscv_decode::{Address, IntegerOp};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod alignment;
@@ -673,7 +673,11 @@ fn transfer(
                 loaded = sets.map(address, control, |address, control| {
                     if let Value::Constant(address) | Value::Image(address) = address {
                         let mut bytes = [0; 4];
-                        if image.read_constant(address, &mut bytes[..width as usize], control)? {
+                        if image.read_constant(
+                            Address::new(address),
+                            &mut bytes[..width as usize],
+                            control,
+                        )? {
                             let value = u32::from_le_bytes(bytes);
                             return Ok(Value::Constant(match (width, signed) {
                                 (1, true) => value as i8 as i32 as u32,
@@ -1473,7 +1477,9 @@ fn analyze_with_symbols(
                     let mut read = BTreeSet::new();
                     for &at in address.concrete().values() {
                         control.checkpoint(1)?;
-                        if let Some(declaration) = image.declaration(at, u64::from(width)) {
+                        if let Some(declaration) =
+                            image.declaration(Address::new(at), u64::from(width))
+                        {
                             read.insert(declaration);
                         }
                     }
@@ -1965,7 +1971,7 @@ fn callee<'a>(
     incoming: &State,
 ) -> Option<Callee<'a>> {
     match op.callee {
-        Some(CalleeAt::Address(address)) => Some(Callee::Address(address)),
+        Some(CalleeAt::Address(address)) => Some(Callee::Address(Address::new(address))),
         Some(CalleeAt::Relocation(site)) => {
             let reference = input.relocations.normalized(site);
             if input.relocations.get(site)?.offset != node.offset {
@@ -1992,9 +1998,9 @@ fn callee<'a>(
                 return None;
             };
             match incoming[usize::from(base)] {
-                Value::Constant(at) | Value::Image(at) => {
-                    Some(Callee::Address(at.wrapping_add(offset as u32) & !1))
-                }
+                Value::Constant(at) | Value::Image(at) => Some(Callee::Address(Address::new(
+                    at.wrapping_add(offset as u32) & !1,
+                ))),
                 _ => None,
             }
         }
@@ -2043,7 +2049,10 @@ fn proven_noreturn(
             return Ok(false);
         };
         let address = address.wrapping_add(displacement as u32) & !1;
-        if !input.call_behavior.noreturn(Callee::Address(address)) {
+        if !input
+            .call_behavior
+            .noreturn(Callee::Address(Address::new(address)))
+        {
             return Ok(false);
         }
     }
@@ -2552,7 +2561,12 @@ mod tests {
     fn finite_local_jump_targets_do_not_silently_expand_control_flow() {
         struct Image;
         impl ImageMemory for Image {
-            fn read_constant(&self, _: u32, _: &mut [u8], _: &mut Work) -> Result<bool> {
+            fn read_constant(
+                &self,
+                _: Address<oer_tools_analysis_riscv_decode::Image>,
+                _: &mut [u8],
+                _: &mut Work,
+            ) -> Result<bool> {
                 Ok(false)
             }
         }
@@ -2637,7 +2651,12 @@ mod tests {
     fn mixed_local_and_external_targets_have_one_canonical_input_state() {
         struct Image;
         impl ImageMemory for Image {
-            fn read_constant(&self, _: u32, _: &mut [u8], _: &mut Work) -> Result<bool> {
+            fn read_constant(
+                &self,
+                _: Address<oer_tools_analysis_riscv_decode::Image>,
+                _: &mut [u8],
+                _: &mut Work,
+            ) -> Result<bool> {
                 Ok(false)
             }
         }

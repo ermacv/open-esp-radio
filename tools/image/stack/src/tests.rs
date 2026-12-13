@@ -49,7 +49,7 @@ pub(crate) fn every_pc_debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
     with_facts(elf, |image| {
         let mut queries = crate::LocationQueries::default();
         for function in image.functions() {
-            for pc in function.address..function.address + function.size {
+            for pc in function.address.get()..function.address.get() + function.size {
                 queries.point(pc);
             }
         }
@@ -1771,7 +1771,7 @@ fn a_global_untyped_code_label_is_a_function() {
     companion[symtab + 8] = 0x10;
     let functions = functions(&companion).unwrap();
     assert_eq!(functions.len(), 1);
-    assert_eq!((functions[0].address, functions[0].size), (rom, 12));
+    assert_eq!((functions[0].address.get(), functions[0].size), (rom, 12));
 }
 
 #[test]
@@ -2276,7 +2276,10 @@ fn only_data_neither_writable_nor_executable_reads_as_constant() {
         true,
     );
     let words = with_facts(&elf, |facts| {
-        Ok([facts.read_only_word(RODATA), facts.read_only_word(TEXT)])
+        Ok([
+            facts.read_only_word(oer_tools_analysis_riscv_decode::Address::new(RODATA)),
+            facts.read_only_word(oer_tools_analysis_riscv_decode::Address::new(TEXT)),
+        ])
     })
     .unwrap();
     // Code loaded into RAM may hold a table the program rewrites.
@@ -2758,6 +2761,7 @@ fn a_type_named_in_another_crate_or_unit_still_matches() {
             })
             .unwrap()
             .address
+            .get()
     };
     let (start, consume, replace) = (named("_start"), named("consume"), named("replace"));
     let resolutions = with_facts(&elf, |image| {
@@ -2807,7 +2811,7 @@ fn a_merged_function_of_another_type_stays_a_candidate() {
         crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))
     })
     .unwrap();
-    let sites: Vec<u32> = analysis.functions[&start]
+    let sites: Vec<u32> = analysis.functions[&start.get()]
         .transfers
         .iter()
         .filter(|transfer| transfer.target.is_none())
@@ -2819,7 +2823,7 @@ fn a_merged_function_of_another_type_stays_a_candidate() {
             resolutions
                 .get(site)
                 .map(|resolution| &resolution.targets)
-                .is_some_and(|targets| targets.contains(&signed.address)),
+                .is_some_and(|targets| targets.contains(&signed.address.get())),
             "{site:#x}: {resolutions:x?}"
         );
     }
@@ -2843,6 +2847,7 @@ fn a_function_of_a_unit_without_types_stays_a_candidate() {
             })
             .unwrap()
             .address
+            .get()
     };
     let (start, limited) = (named("_start"), named("limited"));
     let resolutions = with_facts(&elf, |image| {
@@ -2931,7 +2936,11 @@ fn a_waker_vtable_in_writable_data_is_counted() {
             .map(|&(address, _)| address)
             .collect();
         assert_eq!(words.len(), 1, "{words:x?}");
-        assert_eq!(facts.read_only_word(words[0]), None, "{words:x?}");
+        assert_eq!(
+            facts.read_only_word(oer_tools_analysis_riscv_decode::Address::new(words[0])),
+            None,
+            "{words:x?}"
+        );
         Ok(())
     })
     .unwrap();
@@ -3169,6 +3178,7 @@ fn a_call_through_a_static_preserves_functions_with_unknown_stores() {
             })
             .unwrap()
             .address
+            .get()
     };
     let (start, shallow, twice, negate, deep) = (
         named("_start"),
@@ -3605,7 +3615,9 @@ fn shared_sections_give_the_inline_chain_copied_ones_give() {
         let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
         let mut inlined = 0;
         for function in functions(&elf).unwrap() {
-            for address in (function.address..function.address + function.size).step_by(2) {
+            for address in
+                (function.address.get()..function.address.get() + function.size).step_by(2)
+            {
                 let expected: Vec<String> = copied
                     .frames(u64::from(address))
                     .unwrap()
@@ -3771,8 +3783,14 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
             );
             let a = &main.address_uses()[0];
             let b = &companion.address_uses()[0];
-            assert_eq!(a.function.nearest.unwrap().entry, TEXT);
-            assert_eq!(b.function.nearest.unwrap().entry, companion_base);
+            assert_eq!(
+                a.function.nearest.unwrap().entry,
+                oer_tools_analysis_riscv_decode::Address::new(TEXT)
+            );
+            assert_eq!(
+                b.function.nearest.unwrap().entry,
+                oer_tools_analysis_riscv_decode::Address::new(companion_base)
+            );
             assert_eq!(function_use(a, &analysis)?.unwrap().function, Some(TEXT));
             assert_eq!(
                 function_use(b, &analysis)?.unwrap().function,
@@ -3812,6 +3830,7 @@ fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
             .unwrap()
             .function
             .address
+            .get()
     };
     let start = named("_start");
     let site = analysis.functions[&start]
@@ -3908,7 +3927,7 @@ fn a_source_line_is_the_innermost_frame_s_file_and_line() {
     let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
     let mut lines = 0;
     for function in functions(&elf).unwrap() {
-        for address in (function.address..function.address + function.size).step_by(2) {
+        for address in (function.address.get()..function.address.get() + function.size).step_by(2) {
             let expected = copied
                 .frames(u64::from(address))
                 .unwrap()

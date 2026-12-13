@@ -21,6 +21,7 @@ fn named(analysis: &Analysis, needle: &str) -> u32 {
         .unwrap_or_else(|| panic!("missing {needle}"))
         .function
         .address
+        .get()
 }
 
 #[test]

@@ -78,9 +78,9 @@ impl View {
     ) -> Result<Self> {
         let mut functions = BTreeMap::new();
         for function in oer_tools_analysis_riscv_program::code::functions(elf)? {
-            let end = function.address.saturating_add(function.size);
+            let end = function.address.get().saturating_add(function.size);
             for name in function.names {
-                functions.insert(name, (function.address, end));
+                functions.insert(name, (function.address.get(), end));
             }
         }
         let mut symbols = BTreeMap::new();

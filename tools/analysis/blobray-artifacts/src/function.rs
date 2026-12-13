@@ -1,6 +1,7 @@
 //! Borrowed ELF function views; no linker or ISA semantics.
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_elf::{Place, RawSymbol, SectionKind, Target};
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::*;
 
 pub struct FunctionView<'a> {
@@ -483,7 +484,11 @@ impl<'data> PreparedObject<'data> {
         };
         let image = match &self.read {
             Read::Executable { image, .. } => {
-                image.code(extent.start, code, control)?;
+                image.code(
+                    Address::of_field("function start", extent.start)?,
+                    code,
+                    control,
+                )?;
                 Some(image)
             }
             Read::Object(_) => None,

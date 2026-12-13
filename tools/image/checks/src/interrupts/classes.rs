@@ -155,12 +155,12 @@ pub(super) fn hardware_code(
         })
         .filter_map(|(function, site)| {
             if polls.contains(&site) {
-                Some(finding(function, site, Breach::TaskPoll))
+                Some(finding(function.get(), site, Breach::TaskPoll))
             } else if resolutions
                 .get(site)
                 .is_some_and(|resolution| !resolution.targets.is_disjoint(wakers))
             {
-                Some(finding(function, site, Breach::WakerCall))
+                Some(finding(function.get(), site, Breach::WakerCall))
             } else {
                 None
             }

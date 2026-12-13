@@ -91,7 +91,7 @@ pub(crate) fn part(
     let own: BTreeSet<u32> = image
         .functions
         .iter()
-        .map(|function| function.address)
+        .map(|function| function.address.get())
         .collect();
     let located = |function: u32| {
         let size = image
@@ -118,12 +118,16 @@ pub(crate) fn part(
     let interrupt_data = data(image, placement.cached_references());
     let mut hot_roots: Vec<(u32, BTreeSet<u32>)> = Vec::new();
     let mut bounds = BTreeMap::new();
-    for function in image.functions.iter().filter(|f| within(&hot, f.address)) {
+    for function in image
+        .functions
+        .iter()
+        .filter(|f| within(&hot, f.address.get()))
+    {
         let bound = image
             .analysis
-            .bound_with(function.address, &image.resolutions)?;
-        hot_roots.push((function.address, bound.reached.clone()));
-        bounds.insert(function.address, bound);
+            .bound_with(function.address.get(), &image.resolutions)?;
+        hot_roots.push((function.address.get(), bound.reached.clone()));
+        bounds.insert(function.address.get(), bound);
     }
     let cold = outside_sram(&hot_roots, located, |root, function| {
         let mut chain = vec![root];
@@ -190,7 +194,7 @@ pub(crate) fn part(
         image
             .functions
             .iter()
-            .map(|function| (function.address, located(function.address))),
+            .map(|function| (function.address.get(), located(function.address.get()))),
         &reached,
     );
     let unreached_sram = unreached

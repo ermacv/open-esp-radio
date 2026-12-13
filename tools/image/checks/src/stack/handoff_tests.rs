@@ -285,7 +285,7 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
         .remove(0);
     let above = elf
         .sections()
-        .position(|section| section.address > u64::from(function.address))
+        .position(|section| section.address > u64::from(function.address.get()))
         .unwrap();
     function.section = above;
     let code = function_code(&elf, &function).unwrap();
@@ -296,7 +296,7 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
         Some(0x5001_3d00)
     );
     // An address no section holds has no bytes, without a panic.
-    function.address = 0x9000_0000;
+    function.address = oer_tools_analysis_riscv_decode::Address::new(0x9000_0000);
     assert_eq!(function_code(&elf, &function), None);
 }
 
