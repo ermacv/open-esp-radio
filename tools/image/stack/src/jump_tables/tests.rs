@@ -39,7 +39,7 @@ fn linear() -> Dispatcher {
 fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
     FunctionFacts {
         function: Function {
-            address: entry,
+            address: oer_tools_analysis_riscv_decode::Address::new(entry),
             size: 0x40,
             names: vec![name.to_owned()],
             section: 1,

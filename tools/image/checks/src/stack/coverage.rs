@@ -110,7 +110,7 @@ impl CoveragePolicy {
             ..Coverage::default()
         };
         for function in functions {
-            if sizes.contains_key(&function.address) {
+            if sizes.contains_key(&function.address.get()) {
                 coverage.measured += 1;
                 continue;
             }
@@ -138,12 +138,12 @@ impl CoveragePolicy {
                         );
                         coverage
                             .reviewed
-                            .push((function.address, name, review.category));
+                            .push((function.address.get(), name, review.category));
                     }
                     _ => {
                         coverage
                             .unreviewed_at
-                            .insert(function.address, name.clone());
+                            .insert(function.address.get(), name.clone());
                         coverage.unreviewed.push(format!(
                             "{name} at {:#010x}: {} coverage reviews (expected one)",
                             function.address,

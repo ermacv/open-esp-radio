@@ -195,7 +195,9 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             let function = first.symbol(name).unwrap();
             assert!(function.address >= 0x50000000);
             oer_tools_image_stack::Function {
-                address: u32::try_from(function.address).unwrap(),
+                address: oer_tools_analysis_riscv_decode::Address::new(
+                    u32::try_from(function.address).unwrap(),
+                ),
                 size: u32::try_from(function.size).unwrap(),
                 names: vec![name.into()],
                 section: 0,
@@ -213,7 +215,9 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             .map(|(address, size)| {
                 let function = handlers
                     .iter()
-                    .find(|function| function.address == address)
+                    .find(|function| {
+                        function.address == oer_tools_analysis_riscv_decode::Address::new(address)
+                    })
                     .unwrap();
                 Requested {
                     name: function.names[0].clone(),

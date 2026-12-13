@@ -6,6 +6,7 @@
 use crate::code::Function;
 use crate::rv32::{self, Role};
 use oer_tools_analysis_elf::SymbolKind;
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::*;
 
 pub mod addresses;
@@ -266,8 +267,8 @@ impl<'a> ImageFacts<'a> {
     /// for reading: code loaded into
     /// RAM may hold tables the program rewrites, such as a vector table in an
     /// `AX` section.
-    pub fn read_only_word(&self, address: u32) -> Option<u32> {
-        let address = u64::from(address);
+    pub fn read_only_word(&self, address: Address<Image>) -> Option<u32> {
+        let address = u64::from(address.get());
         self.read_only.iter().find_map(|&(start, size, data)| {
             if address < start || address + 4 > start + size {
                 return None;
@@ -280,8 +281,8 @@ impl<'a> ImageFacts<'a> {
 
     /// The size of the sized data object at `address` whose size is a
     /// multiple of a word.
-    pub fn data_object(&self, address: u32) -> Option<u64> {
-        let address = u64::from(address);
+    pub fn data_object(&self, address: Address<Image>) -> Option<u64> {
+        let address = u64::from(address.get());
         let at = self
             .objects
             .binary_search_by_key(&address, |&(start, _)| start)
@@ -305,10 +306,10 @@ impl<'a> ImageFacts<'a> {
 
     /// The address the relocated word at `address` holds, if a relocation
     /// names it.
-    pub fn word(&self, address: u32) -> Option<u32> {
+    pub fn word(&self, address: Address<Image>) -> Option<u32> {
         let at = self
             .words
-            .binary_search_by_key(&address, |&(at, _)| at)
+            .binary_search_by_key(&address.get(), |&(at, _)| at)
             .ok()?;
         Some(self.words[at].1)
     }
@@ -319,15 +320,16 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// Whether the compiler labelled a jump table at `base`.
-    pub fn is_jump_table(&self, base: u32) -> bool {
+    pub fn is_jump_table(&self, base: Address<Image>) -> bool {
         self.jump_tables
-            .binary_search_by_key(&base, |&(start, _)| start)
+            .binary_search_by_key(&base.get(), |&(start, _)| start)
             .is_ok()
     }
 
     /// The entries of the jump table the compiler labelled at `base`: its
     /// relocated words up to the first word without one or the next symbol.
-    pub fn jump_table(&self, base: u32) -> Option<impl Iterator<Item = u32> + '_> {
+    pub fn jump_table(&self, start: Address<Image>) -> Option<impl Iterator<Item = u32> + '_> {
+        let base = start.get();
         let at = self
             .jump_tables
             .binary_search_by_key(&base, |&(start, _)| start)
@@ -339,7 +341,7 @@ impl<'a> ImageFacts<'a> {
             .zip((base..end).step_by(4))
             .take_while(|&(&(address, _), expected)| address == expected)
             .map(|(&(_, holds), _)| holds);
-        (self.word(base).is_some() && base < end).then_some(entries)
+        (self.word(start).is_some() && base < end).then_some(entries)
     }
 }
 
@@ -358,7 +360,7 @@ mod tests {
             &[0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0],
         );
         let facts = ImageFacts::new(&bytes, windows, &mut Work::new(u64::MAX)).unwrap();
-        facts.read_only_word(0x3000)
+        facts.read_only_word(Address::new(0x3000))
     }
 
     #[test]

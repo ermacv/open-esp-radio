@@ -51,6 +51,9 @@
 use core::fmt;
 use oer_portable_bounded::Set;
 
+pub use address::{Address, Image, Offset, Section, Wider};
+
+mod address;
 mod atomic;
 mod base;
 mod compressed;

@@ -6,7 +6,7 @@ use oer_tools_analysis_riscv_program::rv32::{
 
 fn site(offset: usize, r_type: u32, reference: Reference) -> Site {
     Site {
-        offset,
+        offset: oer_tools_analysis_riscv_decode::Offset::of_field("test", offset as u64).unwrap(),
         r_type,
         reference,
     }
@@ -280,7 +280,7 @@ fn a_relocation_enters_the_token_of_the_instruction_that_holds_its_offset() {
         (6, [false, false, true]),
         // Past the body: in no instruction.
         (8, [false, false, false]),
-        (usize::MAX, [false, false, false]),
+        (u32::MAX as usize, [false, false, false]),
     ] {
         let tokens = local(offset);
         assert_eq!(tokens.len(), 3, "{offset}");

@@ -4,6 +4,7 @@ use object::write::{
     Object, Relocation as WriteRelocation, StandardSection, Symbol as WriteSymbol, SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolScope};
+use oer_tools_analysis_riscv_decode::{Address, Offset};
 
 #[derive(Clone, Copy)]
 enum Reference {
@@ -203,8 +204,8 @@ fn symbols_sections_addends_and_aliases_keep_their_original_identities() {
             assert_eq!(
                 use_.function.nearest,
                 Some(FunctionAddress {
-                    entry: 0x1000,
-                    offset: 0
+                    entry: Address::new(0x1000),
+                    offset: Offset::of_field("test", 0).unwrap()
                 })
             );
             assert_eq!(use_.function.matches, 1);
@@ -214,8 +215,8 @@ fn symbols_sections_addends_and_aliases_keep_their_original_identities() {
             oer_tools_analysis_elf::SymbolKind::Section
         );
         assert_eq!(uses[3].relocation.addend, 2);
-        assert_eq!(uses[3].function.nearest.unwrap().offset, 2);
-        assert_eq!(uses[3].symbol_function.nearest.unwrap().offset, 0);
+        assert_eq!(uses[3].function.nearest.unwrap().offset.get(), 2);
+        assert_eq!(uses[3].symbol_function.nearest.unwrap().offset.get(), 0);
         assert!(!uses[3].relocation.implicit_addend);
     });
 }
@@ -237,17 +238,17 @@ fn odd_interior_cross_function_and_overlapping_targets_are_explicit() {
         let uses = image.address_uses();
         assert_eq!(uses[0].value, TargetValue::Resolved(0x1001));
         assert_eq!(uses[0].value.canonical(), Some(0x1000));
-        assert_eq!(uses[0].function.nearest.unwrap().offset, 1);
+        assert_eq!(uses[0].function.nearest.unwrap().offset.get(), 1);
         assert_eq!(uses[1].function.matches, 2);
         assert_eq!(
             uses[1].function.nearest,
             Some(FunctionAddress {
-                entry: 0x1004,
-                offset: 2
+                entry: Address::new(0x1004),
+                offset: Offset::of_field("test", 2).unwrap()
             })
         );
-        assert_eq!(uses[2].symbol_function.nearest.unwrap().entry, 0x1000);
-        assert_eq!(uses[2].function.nearest.unwrap().entry, 0x1020);
+        assert_eq!(uses[2].symbol_function.nearest.unwrap().entry.get(), 0x1000);
+        assert_eq!(uses[2].function.nearest.unwrap().entry.get(), 0x1020);
         assert_eq!(uses[3].relocation.addend, -2);
         assert_eq!(uses[3].value, TargetValue::Resolved(0xffe));
         assert_eq!(uses[3].function.matches, 0);
@@ -278,7 +279,7 @@ fn unknown_roles_and_external_targets_survive_among_known_uses() {
         );
         assert_eq!(uses[1].role, rv32::Role::Other);
         assert_eq!(uses[1].relocation.r_type, 0xff);
-        assert_eq!(uses[1].function.nearest.unwrap().entry, 0x1000);
+        assert_eq!(uses[1].function.nearest.unwrap().entry.get(), 0x1000);
         assert_eq!(uses[2].value, TargetValue::External(7));
         assert!(!uses[2].symbol.as_ref().unwrap().defined);
         assert_eq!(uses[2].function, FunctionRelation::default());
@@ -331,8 +332,8 @@ fn a_direct_section_target_resolves_its_addend_in_its_own_elf() {
     assert_eq!(
         use_.function.nearest,
         Some(FunctionAddress {
-            entry: 0x1000,
-            offset: 3
+            entry: Address::new(0x1000),
+            offset: Offset::of_field("test", 3).unwrap()
         })
     );
 }
@@ -353,8 +354,8 @@ fn each_elf_owns_its_section_and_symbol_identities() {
             );
             assert_eq!(a.value, TargetValue::Resolved(0x1002));
             assert_eq!(b.value, TargetValue::Resolved(0x8002));
-            assert_eq!(a.function.nearest.unwrap().entry, 0x1000);
-            assert_eq!(b.function.nearest.unwrap().entry, 0x8000);
+            assert_eq!(a.function.nearest.unwrap().entry.get(), 0x1000);
+            assert_eq!(b.function.nearest.unwrap().entry.get(), 0x8000);
         })
     });
 }

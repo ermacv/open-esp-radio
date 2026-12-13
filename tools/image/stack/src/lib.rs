@@ -271,7 +271,7 @@ impl FunctionFacts {
     /// edge: where the function has one, `None` does not say that no loop
     /// passes there.
     pub fn loop_head(&self, address: u32) -> Option<u32> {
-        loops::head(&self.edges, self.function.address, address)
+        loops::head(&self.edges, self.function.address.get(), address)
     }
 }
 
@@ -692,7 +692,7 @@ fn analyze_one(
         let mut facts = BTreeMap::new();
         for function in elf.functions() {
             let function = function_facts(elf, function.clone(), &sizes, observe, control)?;
-            facts.insert(function.function.address, function);
+            facts.insert(function.function.address.get(), function);
         }
         Ok(facts)
     })?;
@@ -739,8 +739,9 @@ fn table_entries(
 /// its distinct non-null entries there, as code addresses in ascending
 /// order.
 fn table_jump(function: &Function, site: u32, entries: &[u32]) -> KnownJump {
-    let inside =
-        |target: u32| target >= function.address && target - function.address < function.size;
+    let inside = |target: u32| {
+        target >= function.address.get() && target - function.address.get() < function.size
+    };
     let mut targets: Vec<u64> = entries
         .iter()
         .filter(|&&entry| entry != 0)
@@ -820,7 +821,7 @@ fn inspect_function_as(
             image: Some(&view),
             section: function.section as u32,
             extent: CodeRange {
-                start: function.address.into(),
+                start: function.address.get().into(),
                 length: function.size.into(),
             },
             bytes: image::function_bytes(image.file(), function)?,
@@ -891,8 +892,9 @@ fn function_facts(
 ) -> Result<FunctionFacts> {
     control.checkpoint(u64::from(function.size))?;
     let swept = sweep::transfers(elf, &function, control)?;
-    let inside =
-        |target: u32| target >= function.address && target - function.address < function.size;
+    let inside = |target: u32| {
+        target >= function.address.get() && target - function.address.get() < function.size
+    };
     let mut jumps: Vec<KnownJump> = Vec::new();
     for (site, entries) in &swept.jumps {
         let jump = table_jump(&function, *site, entries);
@@ -1036,7 +1038,7 @@ fn function_facts(
         }
     }
     let depth = observation.depth;
-    let recorded = sizes.get(&function.address).copied();
+    let recorded = sizes.get(&function.address.get()).copied();
     let (frame, source) = match (recorded, depth) {
         (Some(recorded), Some(depth)) if depth > recorded => {
             return Err(Error::new(

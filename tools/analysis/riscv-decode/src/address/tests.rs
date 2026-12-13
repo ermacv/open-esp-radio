@@ -1,0 +1,87 @@
+use super::*;
+
+type At = Address<Image>;
+
+#[test]
+fn an_address_less_an_earlier_one_is_the_offset_between_them() {
+    let start = At::new(0x4000_0100);
+    let at = At::new(0x4000_0106);
+    assert_eq!((at - start).map(Offset::get), Some(6));
+    assert_eq!((at - at).map(Offset::get), Some(0));
+    // A distance is not negative.
+    assert_eq!(start - at, None);
+}
+
+#[test]
+fn an_address_and_an_offset_is_an_address_within_the_space() {
+    let start = At::new(0x4000_0100);
+    let next = start + Offset::from(Length::Bits32);
+    assert_eq!(next, Some(At::new(0x4000_0104)));
+    assert_eq!(
+        start + Offset::from(Length::Bits16),
+        Some(At::new(0x4000_0102))
+    );
+    // Past 2^32 there is no address.
+    assert_eq!(At::new(u32::MAX) + Offset::from(Length::Bits16), None);
+    assert_eq!(
+        At::new(u32::MAX - 1) + Offset::from(Length::Bits16),
+        None,
+        "u32::MAX - 1 + 2 passes the space"
+    );
+    assert_eq!(
+        At::new(u32::MAX - 1) + Offset::of_field("test", 1).unwrap(),
+        Some(At::new(u32::MAX))
+    );
+}
+
+#[test]
+fn a_walk_and_its_offset_agree() {
+    let start = At::new(0x100);
+    let mut at = start;
+    for length in [
+        Length::Bits32,
+        Length::Bits16,
+        Length::Bits16,
+        Length::Bits32,
+    ] {
+        at = (at + Offset::from(length)).unwrap();
+    }
+    assert_eq!((at - start).map(Offset::get), Some(12));
+}
+
+#[test]
+fn a_file_s_field_beyond_32_bits_is_refused_at_its_reader() {
+    assert_eq!(
+        At::of_field("st_value", 0x1_0000_0000),
+        Err(Wider {
+            field: "st_value",
+            value: 0x1_0000_0000
+        })
+    );
+    assert_eq!(
+        At::of_field("st_value", u64::from(u32::MAX)).map(At::get),
+        Ok(u32::MAX)
+    );
+    assert_eq!(
+        Offset::of_field("r_offset", 0x1_0000_0000),
+        Err(Wider {
+            field: "r_offset",
+            value: 0x1_0000_0000
+        })
+    );
+    assert_eq!(Offset::of_field("r_offset", 6).map(Offset::get), Ok(6));
+}
+
+#[test]
+fn addresses_compare_by_their_position_and_print_as_hex() {
+    let mut set = std::collections::BTreeSet::new();
+    set.insert(At::new(0x20));
+    set.insert(At::new(0x10));
+    set.insert(At::new(0x20));
+    assert_eq!(
+        set.into_iter().map(At::get).collect::<Vec<_>>(),
+        [0x10, 0x20]
+    );
+    assert_eq!(format!("{:?}", At::new(0x40)), "0x00000040");
+    assert_eq!(format!("{:#x}", At::new(0x40)), "0x40");
+}

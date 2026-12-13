@@ -53,9 +53,12 @@ impl Function {
         for site in &code.sites {
             rv32::mask(&mut bytes, site.offset, site.r_type);
         }
+        // The sites by the byte of the body they stand at.
         let mut by_offset: BTreeMap<usize, Vec<&Site>> = BTreeMap::new();
         for site in &code.sites {
-            by_offset.entry(site.offset).or_default().push(site);
+            if let Ok(at) = usize::try_from(site.offset.get()) {
+                by_offset.entry(at).or_default().push(site);
+            }
         }
         let (mut code_hash, mut named_hash) = (Sha256::new(), Sha256::new());
         let mut tokens = vec![];

@@ -5,6 +5,7 @@
 //! argument bit. Result constants require a proof at every return; argument
 //! dependencies describe consumed bits and physical result positions.
 use crate::{Deserialize, LocalBudgetExceeded, Serialize};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 
 /// Absence of proof and exhaustion of a local resource are different outcomes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -40,7 +41,7 @@ impl<T> SummaryOutcome<T> {
 /// linked image, or the global symbol a relocatable object's call names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Callee<'a> {
-    Address(u32),
+    Address(Address<Image>),
     Symbol(&'a [u8]),
 }
 

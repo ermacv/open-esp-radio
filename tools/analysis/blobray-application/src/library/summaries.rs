@@ -92,7 +92,7 @@ impl Groups {
     }
     fn callee(&self, key: Callee<'_>) -> Option<&Group> {
         match key {
-            Callee::Address(a) => self.addresses.get(&a),
+            Callee::Address(a) => self.addresses.get(&a.get()),
             Callee::Symbol(n) => self.symbols.get(n),
         }
     }
@@ -126,7 +126,7 @@ impl CallSummaries for Summaries {
                 Callee::Symbol(name) => self.contracts.get(name),
                 Callee::Address(address) => self
                     .contract_addresses
-                    .get(&address)
+                    .get(&address.get())
                     .and_then(|n| n.as_deref())
                     .and_then(|n| self.contracts.get(n)),
             })

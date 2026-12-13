@@ -47,6 +47,7 @@ pub mod mapping;
 pub mod rv32;
 pub mod tables;
 use oer_tools_analysis_elf::{ProgramHeaderKind, SectionKind};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::*;
 
 /// `PF_X` of an [`ImageSegment`]'s raw ELF permissions.
@@ -102,7 +103,13 @@ fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Integrity, message)
 }
 impl<'a> ProgramView<'a> {
-    pub fn executable_bytes(&self, address: u32, length: u8, c: &mut Work) -> Result<&'a [u8]> {
+    pub fn executable_bytes(
+        &self,
+        address: Address<Image>,
+        length: u8,
+        c: &mut Work,
+    ) -> Result<&'a [u8]> {
+        let address = address.get();
         if !matches!(length, 2 | 4) || address & 1 != 0 {
             return Err(invalid("invalid instruction prefix"));
         }
@@ -282,11 +289,12 @@ impl<'a> ProgramView<'a> {
     /// loaded at its VMA; whether they may change at run time.
     pub fn data_range(
         &self,
-        address: u64,
+        address: Address<Image>,
         file_offset: u64,
         length: u64,
         c: &mut Work,
     ) -> Result<bool> {
+        let address = u64::from(address.get());
         let region = self
             .region(address, length.max(1), c)?
             .ok_or_else(|| invalid("data range has no loaded section"))?;
@@ -295,7 +303,8 @@ impl<'a> ProgramView<'a> {
         }
         Ok(!region.constant && region.writable)
     }
-    pub fn code(&self, address: u64, code: &[u8], c: &mut Work) -> Result<()> {
+    pub fn code(&self, address: Address<Image>, code: &[u8], c: &mut Work) -> Result<()> {
+        let address = u64::from(address.get());
         let region = self
             .region(address, code.len() as u64, c)?
             .filter(|region| region.executable)
@@ -312,14 +321,23 @@ impl ImageMemory for ProgramView<'_> {
     fn capture_id(&self) -> Option<u64> {
         Some(self.capture_id)
     }
-    fn declaration(&self, address: u32, length: u64) -> Option<u32> {
+    fn declaration(&self, address: Address<Image>, length: u64) -> Option<u32> {
         self.declarations
             .iter()
-            .position(|declaration| declaration.declared.covers(u64::from(address), length))
+            .position(|declaration| {
+                declaration
+                    .declared
+                    .covers(u64::from(address.get()), length)
+            })
             .and_then(|index| u32::try_from(index).ok())
     }
-    fn read_constant(&self, address: u32, bytes: &mut [u8], c: &mut Work) -> Result<bool> {
-        let (address, length) = (u64::from(address), bytes.len() as u64);
+    fn read_constant(
+        &self,
+        address: Address<Image>,
+        bytes: &mut [u8],
+        c: &mut Work,
+    ) -> Result<bool> {
+        let (address, length) = (u64::from(address.get()), bytes.len() as u64);
         // A declaration is read before the file's bytes; a load that only
         // partly lies in one reads nothing constant.
         for declaration in self.declarations {
@@ -466,7 +484,8 @@ pub(crate) mod tests {
         };
         let view = ProgramView::new(bytes, &file, constants, &mut Work::new(u64::MAX))?.unwrap();
         let mut word = [0; 4];
-        let known = view.read_constant(0x3000, &mut word, &mut Work::new(u64::MAX))?;
+        let known =
+            view.read_constant(Address::new(0x3000), &mut word, &mut Work::new(u64::MAX))?;
         Ok(known.then_some(word))
     }
     const WORD: [u8; 4] = [0x11, 0x22, 0x33, 0x44];
@@ -533,10 +552,11 @@ pub(crate) mod tests {
             let view =
                 ProgramView::new(&bytes, &file, constants, &mut Work::new(u64::MAX))?.unwrap();
             let mut buffer = vec![0; length];
-            let known = view.read_constant(address, &mut buffer, &mut Work::new(u64::MAX))?;
+            let known =
+                view.read_constant(Address::new(address), &mut buffer, &mut Work::new(u64::MAX))?;
             Ok::<_, Error>((
                 known.then_some(buffer),
-                view.declaration(address, length as u64),
+                view.declaration(Address::new(address), length as u64),
             ))
         };
         let word = |address, value| Declaration {
@@ -625,21 +645,21 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         let fetch = |at| {
-            view.executable_bytes(at, 4, &mut Work::new(u64::MAX))
+            view.executable_bytes(Address::new(at), 4, &mut Work::new(u64::MAX))
                 .map(<[u8]>::to_vec)
         };
         assert_eq!(fetch(0x2000).unwrap(), [0x13, 0, 0, 0]);
         assert_eq!(fetch(0x4000).unwrap(), [0x13, 0, 0, 0]);
         let mut word = [0; 4];
         assert!(
-            view.read_constant(0x4100, &mut word, &mut Work::new(u64::MAX))
+            view.read_constant(Address::new(0x4100), &mut word, &mut Work::new(u64::MAX))
                 .unwrap()
         );
         assert_eq!(word, WORD);
         // Thread-local storage is never memory.
         assert!(
             !view
-                .read_constant(0x4108, &mut word, &mut Work::new(u64::MAX))
+                .read_constant(Address::new(0x4108), &mut word, &mut Work::new(u64::MAX))
                 .unwrap()
         );
     }

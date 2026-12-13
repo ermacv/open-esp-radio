@@ -68,7 +68,10 @@ pub(in crate::interrupts) fn fixture(
     let own: Vec<_> = analysis
         .functions
         .values()
-        .filter(|function| function.function.address != shared || strict != Location::Rom)
+        .filter(|function| {
+            function.function.address != oer_tools_analysis_riscv_decode::Address::new(shared)
+                || strict != Location::Rom
+        })
         .map(|function| function.function.clone())
         .collect();
     stacks.table = vec![TableEntry {

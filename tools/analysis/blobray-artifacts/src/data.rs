@@ -1,5 +1,6 @@
 //! Borrowed data slices from the same prepared ELF owner as function views.
 use super::*;
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_program::rv32::Field;
 pub struct DataView<'a> {
     pub span: DataSpan,
@@ -159,9 +160,12 @@ impl PreparedObject<'_> {
             && section.allocated
         {
             writable |= image.data_range(
-                origin
-                    .checked_add(offset)
-                    .ok_or_else(|| invalid("data address overflow"))?,
+                Address::of_field(
+                    "section address",
+                    origin
+                        .checked_add(offset)
+                        .ok_or_else(|| invalid("data address overflow"))?,
+                )?,
                 file_start,
                 length,
                 control,

@@ -41,6 +41,7 @@ use crate::image::Function;
 use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
     Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,
@@ -160,7 +161,7 @@ fn check(
     let name = |address: u32| {
         functions
             .iter()
-            .find(|f| f.address == address)
+            .find(|f| f.address == Address::new(address))
             .map(Function::label)
             .unwrap_or_else(|| format!("{address:#010x}"))
     };

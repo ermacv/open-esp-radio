@@ -1009,11 +1009,11 @@ pub(crate) fn cached_hook_references(
     };
     let holder = |at: u64| {
         functions
-            .get(..functions.partition_point(|function| u64::from(function.address) <= at))
+            .get(..functions.partition_point(|function| u64::from(function.address.get()) <= at))
             .and_then(|before| before.last())
             .filter(|function| {
-                at < u64::from(function.address) + u64::from(function.size)
-                    && reached.contains(&function.address)
+                at < u64::from(function.address.get()) + u64::from(function.size)
+                    && reached.contains(&function.address.get())
             })
     };
     // Each reached function's made addresses: its site, the address and the
@@ -1051,7 +1051,7 @@ pub(crate) fn cached_hook_references(
                 }
                 Target::Absolute | Target::Other => (target, target.saturating_add(1)),
             };
-            made.entry(function.address).or_default().push((
+            made.entry(function.address.get()).or_default().push((
                 u32::try_from(relocation.at)?,
                 target,
                 extent,
@@ -1061,13 +1061,15 @@ pub(crate) fn cached_hook_references(
     let mut references = BTreeSet::new();
     for function in functions
         .iter()
-        .filter(|function| made.contains_key(&function.address))
+        .filter(|function| made.contains_key(&function.address.get()))
     {
         let exact = accesses(function)?;
-        let made = made.get(&function.address).map_or(&[][..], Vec::as_slice);
+        let made = made
+            .get(&function.address.get())
+            .map_or(&[][..], Vec::as_slice);
         for (site, target) in named(made, &exact) {
             if cached(target) {
-                references.insert((function.address, site, target));
+                references.insert((function.address.get(), site, target));
             }
         }
     }
@@ -1463,7 +1465,7 @@ pub(crate) mod tests {
             code_facts: BTreeMap::new(),
             transfers: callee
                 .map(|target| Transfer {
-                    site: address,
+                    site: address.get(),
                     target: Some(target),
                     kind: TransferKind::Tail,
                     source: None,
@@ -1503,8 +1505,22 @@ pub(crate) mod tests {
                 let mut analysis = Analysis {
                     traps: Default::default(),
                     functions: BTreeMap::from([
-                        (root, facts(root, entry, Some(helper))),
-                        (helper, facts(helper, "outlined_helper", None)),
+                        (
+                            root,
+                            facts(
+                                oer_tools_analysis_riscv_decode::Address::new(root),
+                                entry,
+                                Some(helper),
+                            ),
+                        ),
+                        (
+                            helper,
+                            facts(
+                                oer_tools_analysis_riscv_decode::Address::new(helper),
+                                "outlined_helper",
+                                None,
+                            ),
+                        ),
                     ]),
                     code: Vec::new(),
                     summaries: BTreeSet::new(),
@@ -1533,8 +1549,22 @@ pub(crate) mod tests {
                 }
                 // Moving the whole path into uncached SRAM makes it pass.
                 analysis.functions = BTreeMap::from([
-                    (sram, facts(sram, entry, Some(leaf))),
-                    (leaf, facts(leaf, "outlined_helper", None)),
+                    (
+                        sram,
+                        facts(
+                            oer_tools_analysis_riscv_decode::Address::new(sram),
+                            entry,
+                            Some(leaf),
+                        ),
+                    ),
+                    (
+                        leaf,
+                        facts(
+                            oer_tools_analysis_riscv_decode::Address::new(leaf),
+                            "outlined_helper",
+                            None,
+                        ),
+                    ),
                 ]);
                 let names = BTreeMap::from([
                     (sram, entry.to_owned()),
@@ -1596,11 +1626,11 @@ pub(crate) mod tests {
         let function = image
             .functions
             .iter()
-            .find(|function| image.symbol("handler") == Some(function.address))
+            .find(|function| image.symbol("handler") == Some(function.address.get()))
             .unwrap();
         assert_eq!(
             value_accesses(&facts, function).unwrap(),
-            [(function.address + 8, 0x5005_4404)]
+            [(function.address.get() + 8, 0x5005_4404)]
         );
     }
 
@@ -1640,12 +1670,12 @@ pub(crate) mod tests {
         let function = image
             .functions
             .iter()
-            .find(|function| image.symbol("handler") == Some(function.address))
+            .find(|function| image.symbol("handler") == Some(function.address.get()))
             .unwrap();
         assert!(
             value_accesses(&facts, function)
                 .unwrap()
-                .contains(&(function.address + 20, 0x5005_4404))
+                .contains(&(function.address.get() + 20, 0x5005_4404))
         );
     }
 

@@ -5,6 +5,7 @@
 //! symbol holds (its pointer word relocated to the entries, then its length);
 //! every non-zero handler word carries the relocation that names it, and a
 //! zero word is an entry the build left out.
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
@@ -212,7 +213,7 @@ fn slice(
     let at = u32::try_from(slice.address).map_err(|_| invalid("table beyond RV32".into()))?;
     let word = |address: u32| {
         image
-            .read_only_word(address)
+            .read_only_word(Address::new(address))
             .ok_or_else(|| invalid(format!("{address:#010x} is not read-only data")))
     };
     let first = word(at)?;
@@ -222,7 +223,7 @@ fn slice(
     if length == 0 {
         return Ok(Vec::new());
     }
-    if image.word(at) != Some(first) {
+    if image.word(Address::new(at)) != Some(first) {
         return Err(invalid(format!(
             "`{symbol}`'s pointer at {at:#010x} has no relocation"
         )));
@@ -249,7 +250,7 @@ fn slice(
         let entry = first + index * entry_bytes;
         let address = entry + handler_offset;
         let handler = word(address)?;
-        if handler != 0 && image.word(address) != Some(handler) {
+        if handler != 0 && image.word(Address::new(address)) != Some(handler) {
             return Err(invalid(format!(
                 "the handler word at {address:#010x} has no relocation"
             )));

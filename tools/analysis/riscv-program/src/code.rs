@@ -8,12 +8,13 @@ use oer_tools_analysis_elf::{
     Contents, Error, Executable, LinkedSection, LinkedSymbol, Place, Relocation, Result, Symbol,
     SymbolKind, Target,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset, Section};
 use std::collections::BTreeMap;
 
 /// A code symbol with every other name at its address.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Function {
-    pub address: u32,
+    pub address: Address<Image>,
     pub size: u32,
     /// Every symbol name at `address`, raw and sorted.
     pub names: Vec<String>,
@@ -50,7 +51,7 @@ pub enum Reference {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Site {
     /// Byte offset from the function start.
-    pub offset: usize,
+    pub offset: Offset,
     /// ELF `r_type`.
     pub r_type: u32,
     pub reference: Reference,
@@ -100,7 +101,7 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
             Ok((s.address, end))
         })
         .collect::<Result<Vec<(u64, u64)>>>()?;
-    let mut by_address: BTreeMap<u32, (u32, Vec<String>, usize)> = BTreeMap::new();
+    let mut by_address: BTreeMap<Address<Image>, (u32, Vec<String>, usize)> = BTreeMap::new();
     for s in file.symbols() {
         let untyped_entry = s.kind == SymbolKind::Unknown
             && s.global
@@ -118,7 +119,8 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
             continue;
         }
         let Some(section) = s.section else { continue };
-        let address = u32::try_from(s.address).map_err(|_| Error::new("symbol beyond RV32"))?;
+        let address = Address::of_field("symbol value", s.address)
+            .map_err(|wider| Error::new(wider.to_string()))?;
         let size = u32::try_from(s.size).map_err(|_| Error::new("symbol size beyond RV32"))?;
         let entry = by_address
             .entry(address)
@@ -145,8 +147,8 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
             })?;
             let next = by_address
                 .peek()
-                .map_or(end, |&(next, _)| u64::from(next).min(end));
-            u32::try_from(next.saturating_sub(u64::from(address)))
+                .map_or(end, |&(next, _)| u64::from(next.get()).min(end));
+            u32::try_from(next.saturating_sub(u64::from(address.get())))
                 .map_err(|_| Error::new("function extent beyond RV32"))?
         };
         if size == 0 {
@@ -208,6 +210,10 @@ fn sized_functions<'data>(
         };
         let header = file.section(index)?;
         let start = usize::try_from(offset).map_err(|_| Error::new("function offset overflow"))?;
+        // The function's start in its section's space: every relocation
+        // below is of the same section, so their positions compare.
+        let function_start = Address::<Section>::of_field("symbol value", offset)
+            .map_err(|wider| Error::new(wider.to_string()))?;
         let end = start
             .checked_add(usize::try_from(s.size).map_err(|_| Error::new("size overflow"))?)
             .ok_or_else(|| Error::new("function extent overflow"))?;
@@ -236,10 +242,10 @@ fn sized_functions<'data>(
         let mut sites = Vec::new();
         for r in relocations.get(&index).into_iter().flatten() {
             // The relocation's place in the function, if it is inside it.
-            let Some(offset) = usize::try_from(r.offset)
+            let Some(offset) = Address::<Section>::of_field("relocation offset", r.offset)
                 .ok()
-                .filter(|offset| *offset < end)
-                .and_then(|offset| offset.checked_sub(start))
+                .filter(|at| usize::try_from(at.get()).is_ok_and(|at| at < end))
+                .and_then(|at| at - function_start)
             else {
                 continue;
             };

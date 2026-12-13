@@ -82,7 +82,7 @@ struct Graph {
 
 impl Graph {
     fn of(facts: &FunctionFacts) -> Self {
-        let entry = facts.function.address;
+        let entry = facts.function.address.get();
         let mut nodes: BTreeSet<u32> = BTreeSet::from([entry]);
         let mut successors: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut predecessors: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
@@ -275,7 +275,7 @@ impl Analysis {
                     !resolutions.is_exit(*target) && self.functions.contains_key(target)
                 })
                 .filter(|&target| {
-                    transfer.kind == TransferKind::Call || target != facts.function.address
+                    transfer.kind == TransferKind::Call || target != facts.function.address.get()
                 });
             calls.entry(transfer.site).or_default().extend(targets);
         }

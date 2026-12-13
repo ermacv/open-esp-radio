@@ -563,7 +563,7 @@ impl<'d> Returns<'d> {
 
 impl CallBehavior for Dwarf {
     fn noreturn(&self, callee: Callee<'_>) -> bool {
-        matches!(callee, Callee::Address(address) if self.noreturn.get(&address) == Some(&true))
+        matches!(callee, Callee::Address(address) if self.noreturn.get(&address.get()) == Some(&true))
     }
 }
 

@@ -31,7 +31,7 @@ fn instances(elf: &[u8], boundary: &str) -> BTreeSet<u32> {
                 .iter()
                 .any(|name| oer_tools_analysis_elf::demangle(name).starts_with(&prefix))
         })
-        .map(|function| function.address)
+        .map(|function| function.address.get())
         .collect()
 }
 

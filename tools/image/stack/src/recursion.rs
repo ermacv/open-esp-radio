@@ -7,6 +7,7 @@
 //! acyclic local graph. Unknown conditions fork; missing semantics, unknown
 //! local jumps, cycles and the local resource limits leave recursion unknown.
 use crate::{Function, Transfer, TransferKind, image};
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -273,7 +274,7 @@ impl Execution<'_, '_> {
                         Value::Constant(address) => {
                             control.checkpoint(1)?;
                             let aligned = address & !3;
-                            match self.image.read_only_word(aligned) {
+                            match self.image.read_only_word(Address::new(aligned)) {
                                 Some(word) if (address & 3) + u32::from(width) <= 4 => {
                                     let mask = u32::MAX >> (8 * (4 - u32::from(width)));
                                     Value::Constant(extend(
@@ -485,7 +486,7 @@ pub(crate) fn terminal_callees(
 ) -> Result<bool> {
     let mut self_sites = Vec::new();
     for transfer in transfers {
-        if transfer.target == Some(function.address) && transfer.kind == TransferKind::Call {
+        if transfer.target == Some(function.address.get()) && transfer.kind == TransferKind::Call {
             self_sites.push(transfer.site);
         }
     }
@@ -512,7 +513,7 @@ pub(crate) fn terminal_callees(
             return Ok(false);
         };
         operations.push(Operation {
-            pc: function.address + offset as u32,
+            pc: function.address.get() + offset as u32,
             length: decoded.length,
             flow: decoded.flow,
             steps: isa.lift(raw),
@@ -527,7 +528,7 @@ pub(crate) fn terminal_callees(
         image,
         operations: &operations,
         jumps,
-        function: function.address,
+        function: function.address.get(),
         self_sites: &self_sites,
     };
     let Some(seeds) = execution.run(State::entry(), false, control)? else {

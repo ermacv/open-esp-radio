@@ -9,6 +9,7 @@
 //! two RELA sections relocate names no entry.
 use crate::rv32;
 use oer_tools_analysis_elf::{SectionKind, Target};
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::*;
 
 /// The relocated words of one object's read-only data.
@@ -203,7 +204,7 @@ impl TableEntries for ImageTables<'_, '_> {
             entries.push(u64::from(entry));
             Ok(())
         };
-        let source = if let Some(words) = image.jump_table(base) {
+        let source = if let Some(words) = image.jump_table(Address::new(base)) {
             for (i, word) in words.enumerate() {
                 if limit.is_some_and(|limit| i as u64 == limit) {
                     break;
@@ -212,13 +213,15 @@ impl TableEntries for ImageTables<'_, '_> {
             }
             TableSource::Labelled
         } else {
-            let words = match (limit, image.data_object(base)) {
+            let words = match (limit, image.data_object(Address::new(base))) {
                 (Some(limit), _) => limit,
                 (None, Some(size)) => size / 4,
                 (None, None) => return Ok(None),
             };
             for i in 0..words {
-                let Some(word) = image.read_only_word(base.wrapping_add(4 * i as u32)) else {
+                let Some(word) =
+                    image.read_only_word(Address::new(base.wrapping_add(4 * i as u32)))
+                else {
                     break;
                 };
                 push(word, control)?;

@@ -16,5 +16,8 @@ oer-tools-analysis-elf = { path = "../elf" }
 serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
 
+[dev-dependencies]
+oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
+
 [lints]
 workspace = true

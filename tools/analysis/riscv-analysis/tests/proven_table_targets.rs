@@ -145,7 +145,13 @@ impl FunctionSemantics for Fixture {
 }
 
 impl ImageMemory for Fixture {
-    fn read_constant(&self, address: u32, bytes: &mut [u8], _: &mut Work) -> Result<bool> {
+    fn read_constant(
+        &self,
+        address: oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+        bytes: &mut [u8],
+        _: &mut Work,
+    ) -> Result<bool> {
+        let address = address.get();
         let Some(index) = address.checked_sub(TABLE).filter(|offset| offset % 4 == 0) else {
             return Ok(false);
         };

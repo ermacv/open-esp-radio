@@ -4,6 +4,7 @@ use crate::TransferKind;
 use oer_tools_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::Extensions;
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
@@ -32,7 +33,7 @@ pub(crate) fn table(
     address: u32,
     control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
-    let Some(size) = image.data_object(address) else {
+    let Some(size) = image.data_object(Address::new(address)) else {
         return Ok(None);
     };
     words(image, address, size / 4, control)
@@ -49,7 +50,7 @@ pub(crate) fn words(
     let mut words = Vec::new();
     for i in 0..count {
         control.checkpoint(1)?;
-        let Some(word) = image.read_only_word(base.wrapping_add(4 * i as u32)) else {
+        let Some(word) = image.read_only_word(Address::new(base.wrapping_add(4 * i as u32))) else {
             return Ok(None);
         };
         words.push(word);
@@ -64,7 +65,7 @@ pub(crate) fn jump_table(
     base: u32,
     control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
-    let Some(entries) = image.jump_table(base) else {
+    let Some(entries) = image.jump_table(Address::new(base)) else {
         return Ok(None);
     };
     let mut words = Vec::new();
@@ -74,7 +75,7 @@ pub(crate) fn jump_table(
             .ok()
             .and_then(|index| index.checked_mul(4))
             .and_then(|offset| base.checked_add(offset));
-        if address.and_then(|address| image.read_only_word(address)) != Some(entry) {
+        if address.and_then(|address| image.read_only_word(Address::new(address))) != Some(entry) {
             return Ok(None);
         }
         words.push(entry);
@@ -114,7 +115,7 @@ impl TableEntries for ReadOnlyTables<'_, '_> {
                 .and_then(|index| index.checked_mul(4))
                 .and_then(|offset| base.checked_add(offset));
             if address
-                .and_then(|address| self.image.read_only_word(address))
+                .and_then(|address| self.image.read_only_word(Address::new(address)))
                 .map(u64::from)
                 != Some(entry)
             {
@@ -179,7 +180,7 @@ pub(crate) fn function_bytes<'a>(
     let section = file
         .section(function.section)
         .map_err(|_| invalid("function in a missing section"))?;
-    let start = u64::from(function.address)
+    let start = u64::from(function.address.get())
         .checked_sub(section.address)
         .ok_or_else(|| invalid("function before its section"))? as usize;
     section
@@ -239,7 +240,8 @@ impl Observation {
         let mut resolved = false;
         for &(_, target, kind) in self.resolved.iter().filter(|(at, ..)| *at == site) {
             if kind != TransferKind::Tail
-                || (target >= function.address && target - function.address < function.size)
+                || (target >= function.address.get()
+                    && target - function.address.get() < function.size)
             {
                 return None;
             }
@@ -523,7 +525,7 @@ pub(crate) fn observing<R>(
                 image: Some(&view),
                 section: function.section as u32,
                 extent: CodeRange {
-                    start: u64::from(function.address),
+                    start: u64::from(function.address.get()),
                     length: u64::from(function.size),
                 },
                 bytes: code,
@@ -548,7 +550,7 @@ pub(crate) fn observing<R>(
         // what it used before the load.
         let dynamic = observer
             .dynamic
-            .is_some_and(|first| !hands_back(code, function.address, first, set));
+            .is_some_and(|first| !hands_back(code, function.address.get(), first, set));
         let complete = summary.coverage.decoding
             && observer.open_graph.closed()
             && observer.unexpanded.is_empty()

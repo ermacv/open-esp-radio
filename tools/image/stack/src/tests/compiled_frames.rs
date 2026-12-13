@@ -12,6 +12,7 @@ fn address(analysis: &Analysis, name: &str) -> u32 {
         .unwrap()
         .function
         .address
+        .get()
 }
 
 #[test]

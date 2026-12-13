@@ -1,4 +1,5 @@
 use super::*;
+use oer_tools_analysis_riscv_decode::Offset;
 
 /// The table, pinned: a changed row changes every registered fingerprint and
 /// must be a deliberate change of this test and of the registered
@@ -110,7 +111,7 @@ fn every_jump_enters_and_a_conditional_branch_only_transfers() {
 fn each_field_masks_exactly_its_immediate_bits() {
     let masked = |r_type: u32, length: usize| {
         let mut bytes = vec![0xff; length];
-        mask(&mut bytes, 0, r_type);
+        mask(&mut bytes, Offset::of_field("test", 0).unwrap(), r_type);
         bytes
     };
     let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().unwrap());
@@ -131,10 +132,18 @@ fn each_field_masks_exactly_its_immediate_bits() {
     assert_eq!(masked(R_RISCV_RELAX.0, 4), [0xff; 4]);
     assert_eq!(masked(42, 4), [0; 4], "an unknown type masks its word");
     let mut leb = vec![0xff, 0xff, 0x7f, 0xff];
-    mask(&mut leb, 0, R_RISCV_SET_ULEB128.0);
+    mask(
+        &mut leb,
+        Offset::of_field("test", 0).unwrap(),
+        R_RISCV_SET_ULEB128.0,
+    );
     assert_eq!(leb, [0x80, 0x80, 0x00, 0xff]);
     let mut short = vec![0xff; 3];
-    mask(&mut short, 0, R_RISCV_HI20.0);
+    mask(
+        &mut short,
+        Offset::of_field("test", 0).unwrap(),
+        R_RISCV_HI20.0,
+    );
     assert_eq!(short, [0xff; 3], "a part past the end is left alone");
 }
 

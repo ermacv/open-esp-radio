@@ -346,7 +346,7 @@ fn cached_functions(
         .filter_map(|address| analysis.functions.get(address))
     {
         let (address, size) = (facts.function.address, facts.function.size);
-        let name = stacks.name(address);
+        let name = stacks.name(address.get());
         let krate = name
             .split("::")
             .next()
@@ -355,7 +355,7 @@ fn cached_functions(
             .to_owned();
         let membership: Vec<_> = reached
             .iter()
-            .filter_map(|(&level, functions)| functions.contains(&address).then_some(level))
+            .filter_map(|(&level, functions)| functions.contains(&address.get()).then_some(level))
             .collect();
         for level in &membership {
             let total = levels.entry(*level).or_default();
@@ -363,7 +363,7 @@ fn cached_functions(
             total.bytes += u64::from(size);
         }
         functions.push(CachedFunction {
-            address,
+            address: address.get(),
             size,
             name,
             krate,
@@ -371,7 +371,7 @@ fn cached_functions(
             role: stacks
                 .code_placement
                 .functions
-                .get(&address)
+                .get(&address.get())
                 .map_or(Role::Strict, |function| function.role),
         });
     }

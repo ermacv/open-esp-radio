@@ -2011,7 +2011,12 @@ bnez a0, 1f
                 if let LibraryOutcome::Analyzed(a) = outcome
                     && a.function.name.as_deref() == Some(b"caller")
                 {
-                    let computed = a.summaries.summary(Callee::Address(address)).unwrap();
+                    let computed = a
+                        .summaries
+                        .summary(Callee::Address(
+                            oer_tools_analysis_riscv_decode::Address::new(address),
+                        ))
+                        .unwrap();
                     assert_eq!(computed.contract, None);
                     assert_eq!(computed.results, [Some(vec![37]), Some(vec![5])]);
                     returned = a.records.iter().find_map(|r| {
