@@ -571,11 +571,16 @@ pub(crate) fn power_attenuation<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyPowerAttenuationOutcome, PhyFault> {
+    // TRIAL (measure/671): the search runs as the former code (clamp and
+    // measure again) and returns where the vendor's returns, the first move
+    // that leaves [0, 120]; both ends go to the record. The former code's
+    // further conversions are made on the board after that point.
+    let mut returned: Option<PhyPowerAttenuationOutcome> = None;
     let mut attenuation = i16::from(request.initial_attenuation);
     let mut previous_attenuation = 0_i16;
     let mut previous_power = 0_i16;
     let mut iteration = 0_u8;
-    loop {
+    let former = loop {
         crate::hardware::configure_phy_power_control_tone(
             registers,
             request.tone_selector,
@@ -597,10 +602,10 @@ pub(crate) fn power_attenuation<
         }
         let output = attenuation;
         if (-3..=3).contains(&error) {
-            return Ok(PhyPowerAttenuationOutcome {
+            break PhyPowerAttenuationOutcome {
                 attenuation: attenuation_byte(output),
                 iterations: iteration.wrapping_add(1),
-            });
+            };
         }
         let delta = if error < 1 {
             error.wrapping_mul(3) / 4
@@ -608,27 +613,34 @@ pub(crate) fn power_attenuation<
             error
         };
         let next = output.wrapping_add(delta);
-        // SOURCE: rev0 ROM `phy_get_power_atten` +0xca..+0xd2 and
-        // +0x10c..+0x116: a next attenuation below 0 returns 0, one above
-        // 120 returns 120, at once (both jump to the epilogue at +0xda);
-        // only one within [0, 120] is measured again.
-        if !(0..=120).contains(&next) {
-            return Ok(PhyPowerAttenuationOutcome {
+        if returned.is_none() && !(0..=120).contains(&next) {
+            returned = Some(PhyPowerAttenuationOutcome {
                 attenuation: attenuation_byte(next.clamp(0, 120)),
                 iterations: iteration.wrapping_add(1),
             });
         }
+        let next = next.clamp(0, 120);
         previous_attenuation = output;
         previous_power = power;
         attenuation = next;
         iteration = iteration.wrapping_add(1);
         if iteration == PHY_POWER_ATTENUATION_MAX_ITERATIONS {
-            return Ok(PhyPowerAttenuationOutcome {
+            break PhyPowerAttenuationOutcome {
                 attenuation: attenuation_byte(next),
                 iterations: iteration,
-            });
+            };
         }
-    }
+    };
+    let vendor = returned.unwrap_or(former);
+    let seen = record.trial()[4];
+    let word = |outcome: PhyPowerAttenuationOutcome| {
+        (u16::from(outcome.attenuation) << 8) | u16::from(outcome.iterations)
+    };
+    let at = 5 + 2 * usize::from(seen);
+    record.note_trial(at, word(vendor));
+    record.note_trial(at + 1, word(former));
+    record.note_trial(4, seen.saturating_add(1));
+    Ok(vendor)
 }
 
 /// The candidates of the capacitance search, both banks: 8 and 14.
