@@ -806,6 +806,8 @@ async fn worker(
         rest,
     } = place(parts, &mut radio_memory);
     let mut unobserved = crate::radio::Unobserved;
+    // Coexistence stays held for the run.
+    let mut held = crate::radio::Held::new();
     let up = async {
         let brought = apart!(bring_up(
             &timer,
@@ -815,6 +817,7 @@ async fn worker(
             rest,
             &mut platform,
             &mut unobserved,
+            &mut held,
         ))?;
         // The ring's parts: the table, the walker's registers, the arena
         // and its buffers.
@@ -840,7 +843,6 @@ async fn worker(
             mut mac_irq,
             mut power_irq,
             station,
-            held,
         } = brought;
         // S4 to S10: the first reset, the cold preparation and the channel,
         // the core, the publication, the walker, the MAC's receive.
@@ -893,7 +895,6 @@ async fn worker(
             mac_irq,
             power_irq,
             station,
-            held,
             frames,
             ordinary,
         ))
@@ -908,11 +909,6 @@ async fn worker(
         mut mac_irq,
         _power_irq,
         station,
-        // Coexistence stays held for the run.
-        crate::radio::Held {
-            coex: _coex,
-            powered: _powered,
-        },
         frames,
         mut ordinary,
     ) = match up.await {
@@ -937,7 +933,8 @@ async fn worker(
             record: crate::radio::phy_record_of(open.state().record()),
         },
     );
-    let up = pair::up(reset, &mut open);
+    let mut up = pair::Readings::new();
+    pair::up(&mut up, reset, &mut open);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
     let mut steps = Steps::Open;

@@ -546,6 +546,16 @@ pub(crate) struct Held {
     pub(crate) powered: crate::pair::PowerReadings,
 }
 
+impl Held {
+    /// Nothing held yet: the place a bring-up writes into.
+    pub(crate) const fn new() -> Self {
+        Self {
+            coex: None,
+            powered: crate::pair::PowerReadings::new(),
+        }
+    }
+}
+
 /// Wi-Fi brought up to its first reset (S0 to S3): the clocked client with
 /// the first reset's proof, the walker's registers by value, the cold
 /// start's sources, the channel tuned, the registered PHY with RF open.
@@ -569,7 +579,6 @@ pub(crate) struct Brought<'a, 't> {
     pub(crate) mac_irq: MacInterruptEnable,
     pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) station: [u8; 6],
-    pub(crate) held: Held,
 }
 
 /// The split radio and the PHY's right: the parts the session's frame keeps
@@ -677,6 +686,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     rest: Rest,
     platform: &mut (),
     observer: &mut O,
+    held: &mut Held,
 ) -> Result<Brought<'a, 't>, Failure> {
     let Rest {
         wifi,
@@ -700,12 +710,15 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let (cold, walker) = WifiCold::from_partition(wifi);
     let powered = cold.power_up(open.radio());
     let (mut clocked, first) = powered.enable_clocks(open.radio());
-    let powered = {
+    // Written where they are held for the run, not carried back by value
+    // (tasks/676).
+    held.powered = {
         let radio = open.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
         crate::pair::power_words(observed, platform)
     };
+    held.coex = Some(coexisting);
     let dac = FirstDac::default();
     let (mut open, _pass) = track_if_due(open, timer, &dac)?;
     enable_wifi_rx(&mut open);
@@ -760,10 +773,6 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
         mac_irq,
         power_irq,
         station,
-        held: Held {
-            coex: Some(coexisting),
-            powered,
-        },
     })
 }
 

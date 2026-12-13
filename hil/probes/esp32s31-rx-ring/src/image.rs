@@ -1531,10 +1531,15 @@ const TAKE_DOWN: u32 = 16;
 /// The receiver's power and clock words at its points: the words at each
 /// point the run has reached.
 #[derive(Default)]
+///
+/// Each point's words are written into its field where they are read
+/// ([`power_words_into`]), never carried by value (tasks/676).
 struct PowerRecord {
     woken: Option<pair::PowerReadings>,
-    first: Option<(pair::PowerReadings, pair::PowerReadings)>,
-    last: Option<(pair::PowerReadings, pair::PowerReadings)>,
+    first_down: Option<pair::PowerReadings>,
+    first_up: Option<pair::PowerReadings>,
+    last_down: Option<pair::PowerReadings>,
+    last_up: Option<pair::PowerReadings>,
 }
 
 impl PowerRecord {
@@ -1547,23 +1552,45 @@ impl PowerRecord {
         match which {
             service::PowerPoint::BroughtPowered => Some(&held.powered),
             service::PowerPoint::Woken => self.woken.as_ref(),
-            service::PowerPoint::FirstDown => self.first.as_ref().map(|(down, _)| down),
-            service::PowerPoint::FirstUp => self.first.as_ref().map(|(_, up)| up),
-            service::PowerPoint::LastDown => self.last.as_ref().map(|(down, _)| down),
-            service::PowerPoint::LastUp => self.last.as_ref().map(|(_, up)| up),
+            service::PowerPoint::FirstDown => self.first_down.as_ref(),
+            service::PowerPoint::FirstUp => self.first_up.as_ref(),
+            service::PowerPoint::LastDown => self.last_down.as_ref(),
+            service::PowerPoint::LastUp => self.last_up.as_ref(),
             // The worker's, between two registrations.
             service::PowerPoint::TakenDown => None,
         }
     }
 
-    /// A power turn's two readings: the first turn's stay, the last's are
-    /// replaced.
-    fn turned(&mut self, down: pair::PowerReadings, up: pair::PowerReadings) {
-        if self.first.is_none() {
-            self.first = Some((down.clone(), up.clone()));
+    /// After a power turn wrote its two readings as the last: the first
+    /// turn's are kept as the first, copied in place.
+    fn keep_first(&mut self) {
+        let Self {
+            first_down,
+            first_up,
+            last_down,
+            last_up,
+            ..
+        } = self;
+        if first_down.is_some() {
+            return;
         }
-        self.last = Some((down, up));
+        if let Some(down) = last_down {
+            first_down
+                .insert(pair::PowerReadings::new())
+                .clone_from(down);
+        }
+        if let Some(up) = last_up {
+            first_up.insert(pair::PowerReadings::new()).clone_from(up);
+        }
     }
+}
+
+/// The radio's power and clock words as they are, written into `slot`.
+fn power_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) {
+    let readings = slot.insert(pair::PowerReadings::new());
+    let observed = radio.observe_power();
+    let platform = radio.observe_platform_clocks(&observed.1);
+    pair::power_words_into(readings, observed, platform);
 }
 
 /// The radio's power and clock words as they are.
@@ -1579,13 +1606,20 @@ fn power_words(radio: &Radio) -> pair::PowerReadings {
 /// claim of the word, closes it again, and takes from that reading only the
 /// words the first could not read. Every other word is the first reading's,
 /// the bus clock's own among them.
-fn taken_down_words(radio: &Radio) -> pair::PowerReadings {
-    let mut words = power_words(radio);
+///
+/// Written into `slot`, the worker's place for them, in this function's
+/// own frame (tasks/676).
+#[inline(never)]
+fn taken_down_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) {
+    power_words_into(slot, radio);
+    let Some(words) = slot.as_mut() else {
+        return;
+    };
     if words
         .iter()
         .all(|reading| reading.value != service::Value::Unreadable)
     {
-        return words;
+        return;
     }
     let mut bus = modem_bus_clock();
     bus.modify_modem_ctrl0(|w| {
@@ -1608,7 +1642,6 @@ fn taken_down_words(radio: &Radio) -> pair::PowerReadings {
             reading.value = found.value;
         }
     }
-    words
 }
 
 /// The modem's register bus clock word, `HP_SYS_CLKRST.MODEM_CTRL0`, taken
@@ -1679,13 +1712,14 @@ async fn power_turn<'a, 't>(
         let powered = WifiClocked::from_running(access, clocks_on).release_clocks(radio);
         let absent = radio.leave_coex(held.coex.take().ok_or((POWER_TURN, 2))?);
         let cold = powered.power_down(radio, &absent);
-        let down = power_words(radio);
+        power_words_into(&mut record.last_down, radio);
         let powered = cold.power_up(radio);
         let (clocked, first) = powered.enable_clocks(radio);
         held.coex = Some(radio.enter_coex(absent));
         // The words go to the record here, in this function's frame: the
         // turn's future and its output do not carry them (tasks/676).
-        record.turned(down, power_words(radio));
+        power_words_into(&mut record.last_up, radio);
+        record.keep_first();
         (clocked, first)
     };
     let power_micros = crate::radio::micros_between(began, timer.now());
@@ -1784,7 +1818,8 @@ async fn close_and_wake<'a, 't>(
     open: RfOpen<'a, 't>,
     timer: &RadioTimer<'_>,
     platform: &mut (),
-) -> Result<(RfOpen<'a, 't>, u32, u32, pair::PowerReadings), Failure> {
+    record: &mut PowerRecord,
+) -> Result<(RfOpen<'a, 't>, u32, u32), Failure> {
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(
         open, platform
@@ -1797,8 +1832,9 @@ async fn close_and_wake<'a, 't>(
     ));
     let wake_micros = crate::radio::micros_between(began, timer.now());
     let mut open = woken.map_err(|_| (WAKE, 0))?;
-    let words = power_words(open.radio());
-    Ok((open, close_micros, wake_micros, words))
+    // The woken words go to the record where they are read (tasks/676).
+    power_words_into(&mut record.woken, open.radio());
+    Ok((open, close_micros, wake_micros))
 }
 
 /// The owners a turn passes through: the radio, the running MAC with its
@@ -1927,7 +1963,7 @@ async fn worker(
                 memory: &mut phy_memory,
                 platform: &mut platform,
                 inbox: &mut inbox,
-                taken_down: taken_down.as_ref(),
+                taken_down: &mut taken_down,
                 cycles,
                 reset,
                 own: &own,
@@ -1937,12 +1973,8 @@ async fn worker(
         ));
         match life {
             Err(Down) => return down(inbox, &book).await.map(|never| match never {}),
-            Ok(Lived::Rested(Rested {
-                resting: next,
-                words,
-            })) => {
+            Ok(Lived::Rested(Rested { resting: next })) => {
                 resting = next;
-                taken_down = Some(words);
             }
             Ok(Lived::Ending(at_rest)) => {
                 let (rest, ring) = at_rest.into_parts();
@@ -1971,7 +2003,7 @@ struct Session<'a, 't, 'i> {
     platform: &'a mut (),
     inbox: &'i mut RadioWork,
     /// The words read after the last take-down, before this registration.
-    taken_down: Option<&'i pair::PowerReadings>,
+    taken_down: &'i mut Option<pair::PowerReadings>,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     reset: u32,
     /// The radio task's own level, made in its future from its entry's
@@ -2149,11 +2181,10 @@ enum Lived {
     Ending(Resting),
 }
 
-/// A life taken down and answered: the parts at rest and the words read
-/// after the take-down.
+/// A life taken down and answered: the parts at rest; the words read after
+/// the take-down are in the worker's place.
 struct Rested {
     resting: Resting,
-    words: pair::PowerReadings,
 }
 
 /// A life stopped or failed: nothing runs until the next boot.
@@ -2217,7 +2248,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 id.answer(Outcome::Ending);
                 return Ok(Lived::Ending(resting));
             }
-            ReceiverCommand::PowerWords(request) => match (taken_down, request.which) {
+            ReceiverCommand::PowerWords(request) => match (taken_down.as_ref(), request.which) {
                 (Some(words), service::PowerPoint::TakenDown) => {
                     answer(id, || pair::page(words, request.page));
                 }
@@ -2238,9 +2269,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         keeper: at_rest,
     } = resting;
     let (ap, seed) = (rest.ap, rest.seed);
+    let mut held = crate::radio::Held::new();
     let up = async {
         let brought = apart!(bring_up(
-            timer, radio, right, memory, rest, platform, fields
+            timer, radio, right, memory, rest, platform, fields, &mut held
         ))?;
         let Brought {
             open,
@@ -2257,7 +2289,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             mac_irq,
             mut power_irq,
             station,
-            held,
         } = brought;
         let mut open = open;
         let reset =
@@ -2310,7 +2341,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             mac_irq,
             power_irq,
             station,
-            held,
         ))
     };
     let (
@@ -2325,7 +2355,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         mut mac_irq,
         mut power_irq,
         station,
-        mut held,
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
@@ -2344,7 +2373,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         temperature_dac,
         record: phy_record_of(open.state().record()),
     });
-    let up = pair::up(reset, &mut open);
+    let mut up = pair::Readings::new();
+    pair::up(&mut up, reset, &mut open);
     // The port's start: the keeper started with the published ring, then
     // the MAC bank's mask published.
     let running = receive.start(
@@ -2568,7 +2598,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     } => (cycles, polls, finished),
                     Taken::Registration { polls } => (0, polls, false),
                 };
-                let words = taken_down_words(radio);
+                taken_down_words_into(taken_down, radio);
                 fields.taken_down(radio, right);
                 answer(id, || service::TakenDown::Down {
                     record: radio.last_phy_take_down().map(record_of),
@@ -2578,7 +2608,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     keeper: crate::receive::record_of(&keeper_record, keeper_outcome),
                 });
                 return Ok(Lived::Rested(Rested {
-                    words,
                     resting: Resting {
                         rest: crate::radio::Rest {
                             wifi,
@@ -3001,9 +3030,8 @@ async fn turn<'h, 'p, 'e>(
             service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
             service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept, None)),
             service::TurnKind::CloseAndWake => {
-                match apart!(close_and_wake(open, timer, platform)) {
-                    Ok((open, close_micros, wake_micros, woken)) => {
-                        record.woken = Some(woken);
+                match apart!(close_and_wake(open, timer, platform, &mut *record)) {
+                    Ok((open, close_micros, wake_micros)) => {
                         track_if_due(open, timer, &dac).map(|(open, pass)| {
                             (
                                 open,
@@ -3019,24 +3047,22 @@ async fn turn<'h, 'p, 'e>(
                 }
             }
             service::TurnKind::CloseWakeAndTrack(threshold) => {
-                match apart!(close_and_wake(open, timer, platform)) {
-                    Ok((open, close_micros, wake_micros, woken)) => {
-                        record.woken = Some(woken);
-                        apart!(track_now(open, timer, &dac, threshold)).map(
-                            |(open, track_micros, conversions, pass)| {
-                                (
-                                    open,
-                                    service::TurnedRf::Tracked {
-                                        close_micros,
-                                        wake_micros,
-                                        track_micros,
-                                        conversions,
-                                    },
-                                    Some(pass),
-                                )
+                match apart!(close_and_wake(open, timer, platform, &mut *record)) {
+                    Ok((open, close_micros, wake_micros)) => apart!(track_now(
+                        open, timer, &dac, threshold
+                    ))
+                    .map(|(open, track_micros, conversions, pass)| {
+                        (
+                            open,
+                            service::TurnedRf::Tracked {
+                                close_micros,
+                                wake_micros,
+                                track_micros,
+                                conversions,
                             },
+                            Some(pass),
                         )
-                    }
+                    }),
                     Err(failure) => Err(failure),
                 }
             }
