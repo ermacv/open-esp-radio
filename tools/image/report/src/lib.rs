@@ -205,7 +205,7 @@ impl Report {
     /// reader's or it measures no ELF.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_slice(bytes)?;
-        if value["schema"].as_u64() != Some(u64::from(SCHEMA)) {
+        if value.get("schema").and_then(serde_json::Value::as_u64) != Some(u64::from(SCHEMA)) {
             return Err(format!(
                 "the image record's format is not {SCHEMA}; rebuild the image or refresh its \
                  record with cargo fw sizes-refresh"

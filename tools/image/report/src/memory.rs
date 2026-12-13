@@ -81,7 +81,12 @@ impl Section {
 
     pub fn image_content_bytes(&self) -> u64 {
         if self.is_image_content() {
-            self.bytes - self.filler.iter().map(|r| r.bytes).sum::<u64>()
+            // A section's filler lies inside it: never more than its bytes.
+            self.bytes.saturating_sub(
+                self.filler
+                    .iter()
+                    .fold(0, |total: u64, range| total.saturating_add(range.bytes)),
+            )
         } else {
             0
         }
