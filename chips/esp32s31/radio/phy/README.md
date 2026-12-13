@@ -94,17 +94,18 @@ destructor is the PHY's take-down.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Open: register (the core made before its first write)
+    [*] --> Open: register (the core made from the PHY's module)
     Open --> Closed: close (RfOpen taken, RfClosed given)
     Closed --> Open: wake (RfClosed taken, RfOpen given)
     Open --> [*]: the guard dropped, a transition's failure or its future let go
     Closed --> [*]: the guard dropped
 ```
 
-The take-down holds the PHY's module (a no-op where it is held), ends the
-calibrations' obligations, makes the close's edges, releases TSENS, writes
-the PHY's own power, enable and reset fields off and releases the PHY's and
-calibration's modules, so the next registration holds them once.
+The take-down holds the PHY's module clock again (a no-op where RF is
+open), ends the calibrations' obligations, makes the close's edges,
+releases TSENS, writes the PHY's own power, enable and reset fields off and
+releases the calibration's module; the PHY's module, dropped after it,
+releases its clock last, so the next registration holds them once.
 
 RF close runs the current-vendor pre-close temperature observation and the
 complete finite `phy_close_rf` graph: it disables hardware frequency control
@@ -126,9 +127,16 @@ The PHY is a guard (the rule *A level is a guard*). Its parts rest in the
 owner's frame: the one right the radio's split hands out
 (`PhyStateRight<P>`, which the reunion takes back) and the memory of its
 state. `register` borrows them with the radio's domain and the timer for
-the life of RF's guards; it makes the core (`owner::Core`, over the
-target's `PhyParts`) right after its first write, the hold of `PHY`. In the
-same piece it takes the PHY: it makes the HAL's state of the PHY idle with
+the life of RF's guards. A taken PHY is made from its module: the HAL's
+`PhyModule` holds the domain and the right, its constructor
+(`RadioDomain::take_phy_module`) is the first write, the hold of `PHY`, and
+its drop is the last release; the core (`owner::Core`, over the target's
+`PhyParts`) is made from it. The proof that the module's clock is on,
+`PhyClockOn`, belongs to the open state: `RfOpen` holds it, `close` gives it
+back to the module (`close_clock`) and `wake` takes a new one
+(`open_clock`); the module lends the PHY's registers only against it, so a
+PHY whose clock is off cannot be written. In the same piece it takes the
+PHY: it makes the HAL's state of the PHY idle with
 its hardware, whatever it finds (the grant-protect request withdrawn, what
 the restore slot owed written back, TSENS released, by the take-down's own
 atoms; each finds nothing after a cold start or a take-down), and writes a
@@ -141,8 +149,8 @@ fact is stored of how far a set-up came.
 
 The radio domain, `RadioDomain`, holds the shared registers, the power and
 the modem clocks' accounting; while the PHY is registered it is reached
-through the guard (`radio()`), and the PHY's registers through it too
-(`hardware()`). So nothing else holds the domain while a guard lives, and
+through the guard (`radio()`), and the PHY's registers through the open
+guard alone (`hardware()`). So nothing else holds the domain while a guard lives, and
 the reunion, which takes the domain's handle and the right by value, does
 not compile then. The accounting keeps which modules are held, so a hold
 of the PHY's module held already and a release of one not held change
@@ -186,7 +194,7 @@ The take-down, the core's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order
 it holds `PHY` (so the registers are clocked), withdraws the grant-protect
 request and asks the restore slot what it owed
-(`RadioDomain::end_phy_obligations`), writes that back through the HAL's
+(`PhyModule::end_obligations`), writes that back through the HAL's
 atoms in one `match` (the newest RX-DCO capture first, the Bluetooth
 TX-power control's four analog registers by bounded direct writes), makes
 each edge of `phy_close_rf`, releases TSENS where it is held, writes the

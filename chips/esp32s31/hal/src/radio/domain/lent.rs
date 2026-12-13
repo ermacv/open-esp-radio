@@ -1,22 +1,22 @@
 //! The PHY's registers and books, lent from the radio domain for the length
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
-use super::{ChipPhy, CoexPtiTable, PhyRouteState, PhyStateRight, RadioDomain, SharedRadioState};
+use super::{CoexPtiTable, PhyRouteState, RadioDomain, SharedRadioState};
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
 
 /// The PHY's registers and its route state (registration epoch and
 /// calibration restore slots), lent from the domain.
 ///
 /// ```compile_fail,E0499
-/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
-/// fn kept(radio: &mut RadioDomain, right: &mut PhyStateRight<ChipPhy>) {
-///     let phy = radio.phy_hardware(right);
-///     let _also = radio.phy_hardware(right);
+/// use oer_chips_esp32s31_hal::radio::domain::{PhyClockOn, PhyModule};
+/// fn kept(module: &mut PhyModule<'_>, on: &PhyClockOn) {
+///     let phy = module.hardware(on);
+///     let _also = module.hardware(on);
 ///     drop(phy);
 /// }
 /// ```
 ///
-/// Only the PHY's right lends them, so a restore obligation a loan makes is
+/// Only the PHY's module lends them, so a restore obligation a loan makes is
 /// one the PHY's take-down ends.
 pub struct PhyHardware<
     'a,
@@ -65,9 +65,9 @@ impl<'a> PhyLoan<'a> {
 }
 
 impl RadioDomain {
-    /// Lend the PHY's registers and route state, to the holder of the PHY's
-    /// right.
-    pub fn phy_hardware(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> PhyHardware<'_> {
+    /// The PHY's registers and route state: lent by the PHY's module
+    /// against its clock's proof, or at rest to the holder of the right.
+    pub(super) fn phy_hardware(&mut self) -> PhyHardware<'_> {
         let state = &mut self.state;
         PhyHardware {
             registers: state.registers.radio_phy_mut(),
@@ -75,9 +75,9 @@ impl RadioDomain {
         }
     }
 
-    /// Lend the PHY's registers with the grant-protect request, to the
-    /// holder of the PHY's right.
-    pub fn phy_loan(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> PhyLoan<'_> {
+    /// The PHY's registers with the grant-protect request: lent by the
+    /// PHY's module against its clock's proof.
+    pub(super) fn phy_loan(&mut self) -> PhyLoan<'_> {
         let SharedRadioState {
             registers,
             phy,

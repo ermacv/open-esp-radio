@@ -2,7 +2,7 @@ use super::*;
 use crate::radio::phy::registration::PhyRegistration;
 use crate::system::root::RadioPartitions;
 
-fn radio_domain() -> RadioDomain {
+pub(super) fn radio_domain() -> RadioDomain {
     let RadioPartitions { shared, .. } = RadioPartitions::for_host_test();
     RadioDomain::new(shared, PhyRouteState::new(PhyRegistration::new()))
 }
@@ -245,7 +245,9 @@ fn the_last_take_down_is_the_one_recorded_last() {
             bluetooth_restore: Written::Made,
         },
     ] {
-        radio.record_phy_take_down(&mut right, record);
+        super::PhyModule::for_host_test(&mut radio, &mut right)
+            .0
+            .record_take_down(record);
         assert_eq!(radio.last_phy_take_down(), Some(record));
     }
     right.returned();
@@ -259,19 +261,26 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
     use crate::system::owner::PhyInitializationAccess;
     let mut radio = radio_domain();
     let mut right = PhyStateRight::issued();
-    let through_hardware = radio
-        .phy_hardware(&mut right)
+    let through_rest = radio
+        .phy_registers_at_rest(&mut right)
         .reborrow()
         .begin_registration()
         .epoch();
+    assert_eq!(radio.registration_epoch(), Some(through_rest));
+    let through_hardware = {
+        let (mut module, on) = super::PhyModule::for_host_test(&mut radio, &mut right);
+        module.hardware(&on).begin_registration().epoch()
+    };
     assert_eq!(radio.registration_epoch(), Some(through_hardware));
     let through_loan = {
-        let mut loan = radio.phy_loan(&mut right);
+        let (mut module, on) = super::PhyModule::for_host_test(&mut radio, &mut right);
+        let mut loan = module.loan(&on);
         loan.hardware_mut().begin_registration().epoch()
     };
     assert_eq!(radio.registration_epoch(), Some(through_loan));
     let through_split = {
-        let mut loan = radio.phy_loan(&mut right);
+        let (mut module, on) = super::PhyModule::for_host_test(&mut radio, &mut right);
+        let mut loan = module.loan(&on);
         let (hardware, _grant) = loan.hardware_and_grant();
         hardware.begin_registration().epoch()
     };
@@ -288,7 +297,9 @@ fn the_obligations_of_an_idle_phy_end_with_nothing() {
     let mut radio = radio_domain();
     let mut right = PhyStateRight::issued();
     assert!(matches!(
-        radio.end_phy_obligations(&mut right),
+        super::PhyModule::for_host_test(&mut radio, &mut right)
+            .0
+            .end_obligations(),
         crate::radio::phy::restore::Owed::Nothing
     ));
     right.returned();

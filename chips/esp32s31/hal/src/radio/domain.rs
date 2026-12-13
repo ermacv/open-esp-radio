@@ -41,6 +41,8 @@ use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEp
 
 mod lent;
 pub use lent::{PhyHardware, PhyLoan};
+mod phy_module;
+pub use phy_module::{PhyClockOn, PhyModule};
 
 /// Shared registers and the PHY and clock state that must stay with them.
 struct SharedRadioState {
@@ -152,37 +154,6 @@ impl RadioDomain {
         (self.state.registers, self.state.phy)
     }
 
-    /// End the PHY's obligations, its take-down's part in this domain: the
-    /// grant-protect request is withdrawn where it is programmed, and the
-    /// restore slot answers what must be restored, with the saved fields,
-    /// and holds none after it. The caller writes it back. No wait and no
-    /// refusal.
-    pub fn end_phy_obligations(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> Owed {
-        let SharedRadioState {
-            registers,
-            phy,
-            phy_grant_protected,
-            ..
-        } = &mut self.state;
-        if *phy_grant_protected {
-            crate::radio::coex::PhyGrantProtect::new(
-                crate::radio::modem::CoexGrantTimerRegisters::new(
-                    &mut registers.coexistence.phy_grant_protect_timer,
-                ),
-                CoexPtiTable::VENDOR.pti(crate::radio::coex::PHY_GRANT_PROTECT_EVENT),
-                phy_grant_protected,
-            )
-            .withdraw();
-        }
-        phy.take_owed()
-    }
-
-    /// Record what the PHY's take-down's bounded writes did, as the last
-    /// take-down's.
-    pub fn record_phy_take_down(&mut self, _phy: &mut PhyStateRight<ChipPhy>, record: PhyTakeDown) {
-        self.state.last_phy_take_down = Some(record);
-    }
-
     /// What the PHY's last take-down's bounded writes did; absent before
     /// the first take-down. Writes nothing.
     pub const fn last_phy_take_down(&self) -> Option<PhyTakeDown> {
@@ -287,35 +258,6 @@ impl RadioDomain {
     ) {
         let state = self.state_mut();
         (state.registers.radio_phy_mut(), &mut state.phy)
-    }
-
-    /// Hold the PHY module's modem clocks: `PERIPH_PHY_MODULE`'s
-    /// `modem_clock_module_enable`, from the first `esp_phy_enable`. The
-    /// monotonic modem ICG maps are ORed in, then only dependencies no other
-    /// module holds are switched on. The upstream 160 MHz source and the
-    /// analog-I2C master clock are the domain's platform clocks. A hold of a
-    /// module held already changes nothing.
-    pub fn enable_phy_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
-        self.acquire_module(ModemClockModule::Phy);
-    }
-
-    /// Release the PHY module's modem clocks, at the last `esp_phy_disable`:
-    /// only dependencies no other module holds are switched off. A module
-    /// not held changes nothing.
-    pub fn release_phy_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
-        self.release_module(ModemClockModule::Phy);
-    }
-
-    /// Hold the PHY calibration module's modem clocks for one registration
-    /// or wake: ESP-IDF's `phy_module_enable`.
-    pub fn enable_calibration_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
-        self.acquire_module(ModemClockModule::PhyCalibration);
-    }
-
-    /// Release the PHY calibration module's modem clocks after its
-    /// registration or wake, whatever its outcome.
-    pub fn release_calibration_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
-        self.release_module(ModemClockModule::PhyCalibration);
     }
 
     /// Enable Wi-Fi's module clocks: `modem_clock_module_enable(PERIPH_WIFI_MODULE)`.

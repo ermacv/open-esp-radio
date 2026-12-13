@@ -10,7 +10,9 @@
 
 use core::mem::MaybeUninit;
 
-use oer_chips_esp32s31_hal::radio::domain::{Owed, PhyTakeDown, RadioDomain, Written};
+use oer_chips_esp32s31_hal::radio::domain::{
+    Owed, PhyClockOn, PhyModule, PhyTakeDown, RadioDomain, Written,
+};
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
 use super::{
@@ -24,15 +26,16 @@ use crate::channel::ChannelRequest;
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
 
 /// The parts the PHY's registration borrows from its owner's frame for the
-/// life of RF's guards: the radio's domain, the PHY's right, the state in
-/// its memory and the timer. Its take-down is the core's destructor.
+/// life of RF's guards: the PHY's module (the radio's domain and the PHY's
+/// right, its modem clocks held from its making to its drop), the state in
+/// its memory and the timer. A taken PHY is made from its module. Its
+/// take-down is the core's destructor; the module's release follows it.
 pub struct PhyParts<'a, T, D>
 where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
     D: PhyShortDelay,
 {
-    radio: &'a mut RadioDomain,
-    right: &'a mut PhyStateRight<ChipPhy>,
+    module: PhyModule<'a>,
     state: &'a mut PhyState,
     timer: &'a T,
     _delay: core::marker::PhantomData<D>,
@@ -43,9 +46,10 @@ where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
     D: PhyShortDelay,
 {
+    type ClockOn = PhyClockOn;
     fn stop(&mut self) {
-        let record = take_down_hardware::<D>(self.timer, self.radio, self.right);
-        self.radio.record_phy_take_down(self.right, record);
+        let record = take_down_hardware::<D>(self.timer, &mut self.module);
+        self.module.record_take_down(record);
     }
     fn state(&self) -> &PhyState {
         self.state
@@ -70,14 +74,7 @@ macro_rules! domain_through_the_guard {
             /// The radio's domain, reached through the guard while the PHY is
             /// registered.
             pub fn radio(&mut self) -> &mut RadioDomain {
-                self.0.parts().radio
-            }
-
-            /// The PHY's registers, lent by the right for one borrow: a
-            /// probe's reading of what the hardware holds.
-            pub fn hardware(&mut self) -> oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
-                let parts = self.0.parts();
-                parts.radio.phy_hardware(parts.right)
+                self.0.parts().module.radio()
             }
         }
     };
@@ -85,6 +82,20 @@ macro_rules! domain_through_the_guard {
 
 domain_through_the_guard!(RfOpen);
 domain_through_the_guard!(RfClosed);
+
+impl<'a, T, D> RfOpen<'a, T, D>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+    D: PhyShortDelay,
+{
+    /// The PHY's registers, lent by the module against the open state's
+    /// proof of its clock for one borrow: a probe's reading of what the
+    /// hardware holds.
+    pub fn hardware(&mut self) -> oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
+        let (parts, on) = self.parts_and_clock();
+        parts.module.hardware(on)
+    }
+}
 
 /// A completed registration: the guard that RF is open, and what the
 /// registration produced.
@@ -143,15 +154,17 @@ pub struct ChannelFailure {
 ///
 /// It borrows the radio's domain, the PHY's right and the memory of its
 /// state from the owner's frame, with the timer, for the life of RF's
-/// guards. Its first write is the hold of `PHY`, which clocks the modem's
-/// register bus; in the same piece, with no wait and no way out between,
-/// the take makes the HAL's state of the PHY idle with its hardware
-/// (whatever a forgotten core or a reset left), a new state is written
-/// into the memory and the core is made, so from there every way out takes the PHY
-/// down (a failure here, the future let go, the guard's drop later). Then
+/// guards. It takes the PHY's module first: the module's constructor holds
+/// `PHY`, which clocks the modem's register bus, and its drop is the last
+/// release, so no write comes before the guard that takes it down. In the
+/// same piece, with no wait and no way out between, the take makes the
+/// HAL's state of the PHY idle with its hardware (whatever a forgotten core
+/// or a reset left), a new state is written into the memory and the core
+/// is made from the module, so from there every way out takes the PHY down
+/// (a failure here, the future let go, the guard's drop later). Then
 /// `PHY_CALIBRATION` is held; the registration runs over the state;
-/// `PHY_CALIBRATION` is released after it whatever its outcome, and `PHY`
-/// stays held while RF is open.
+/// `PHY_CALIBRATION` is released after it whatever its outcome, and the
+/// proof that `PHY` is held is the open guard's.
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register<'a, T, D, O>(
     timer: &'a T,
@@ -167,37 +180,35 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
-    // One piece with no wait and no `?`, so no way out lies between the
-    // first write and the core that takes it down: the PHY's module is held
-    // first, because the modem's register bus is clocked only by that hold
-    // (cold, only the vendor's loader holds it); then the take makes the
-    // HAL's state of the PHY idle with its hardware, whatever it finds, the
-    // new state is moved into its memory, and the core is made. From the
-    // core on, every way out takes the PHY down, the module's release among
-    // it.
-    radio.enable_phy_clocks(right);
-    let restore_at_take = idle_hal_state(timer, radio, right);
+    // One piece with no wait and no `?`: the module is taken first (its
+    // constructor holds `PHY`, because the modem's register bus is clocked
+    // only by that hold; cold, only the vendor's loader holds it, and its
+    // drop releases it); then the take makes the HAL's state of the PHY idle
+    // with its hardware, whatever it finds, the new state is moved into its
+    // memory, and the core is made from the module. From the core on, every
+    // way out takes the PHY down, the module's release last.
+    let (mut module, on) = radio.take_phy_module(right);
+    let restore_at_take = idle_hal_state(timer, &mut module, &on);
     let state = memory.write(PhyState::new(crate::PhyConfig::production()));
     let mut core = Core::new(PhyParts {
-        radio,
-        right,
+        module,
         state,
         timer,
         _delay: core::marker::PhantomData::<D>,
     });
     let parts = core.parts();
-    parts.radio.enable_calibration_clocks(parts.right);
+    parts.module.enable_calibration_clocks(&on);
     let result = register_state::<_, D, O>(
         timer,
-        &mut parts.radio.phy_hardware(parts.right),
+        &mut parts.module.hardware(&on),
         parts.state,
         observer,
     )
     .await;
-    parts.radio.release_calibration_clocks(parts.right);
+    parts.module.release_calibration_clocks();
     match result {
         Ok(channel) => Ok(Registered {
-            open: crate::owner::RfOpen(core, channel),
+            open: crate::owner::RfOpen(core, channel, on),
             restore_at_take,
         }),
         Err(failure) => Err(RegistrationFailure { failure }),
@@ -218,10 +229,10 @@ where
         + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
-    open.close_with(|parts| {
+    open.close_with(|parts, on| {
         let timer = parts.timer;
         let closed = {
-            let mut registers = parts.radio.phy_hardware(parts.right);
+            let mut registers = parts.module.hardware(&on);
             let observed =
                 radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, parts.state);
             match observed {
@@ -245,7 +256,7 @@ where
         };
         match closed {
             Ok(()) => {
-                parts.radio.release_phy_clocks(parts.right);
+                parts.module.close_clock(on);
                 Ok(())
             }
             Err(error) => Err(CloseFailure { error }),
@@ -268,17 +279,17 @@ where
 {
     closed
         .wake_with(async |parts: &mut PhyParts<'a, T, D>, channel| {
-            parts.radio.enable_phy_clocks(parts.right);
-            parts.radio.enable_calibration_clocks(parts.right);
+            let on = parts.module.open_clock();
+            parts.module.enable_calibration_clocks(&on);
             let woken = radio_lifecycle::execute_rf_wake_with_hal::<D>(
                 parts.timer,
-                &mut parts.radio.phy_hardware(parts.right),
+                &mut parts.module.hardware(&on),
                 &mut *parts.state,
                 channel,
             )
             .await;
-            parts.radio.release_calibration_clocks(parts.right);
-            woken.map_err(|error| WakeFailure { error })
+            parts.module.release_calibration_clocks();
+            woken.map(|()| on).map_err(|error| WakeFailure { error })
         })
         .await
 }
@@ -300,18 +311,21 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
-    open.tune(request, async |parts: &mut PhyParts<'a, T, D>, request| {
-        let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
-        select_phy_channel_with_hal::<D, _, _>(
-            parts.timer,
-            parts.state,
-            request,
-            &mut channel,
-            observer,
-        )
-        .await
-        .map_err(|error| ChannelFailure { error })
-    })
+    open.tune(
+        request,
+        async |parts: &mut PhyParts<'a, T, D>, on, request| {
+            let mut channel = clocked.channel_hal(platform, &mut parts.module, on);
+            select_phy_channel_with_hal::<D, _, _>(
+                parts.timer,
+                parts.state,
+                request,
+                &mut channel,
+                observer,
+            )
+            .await
+            .map_err(|error| ChannelFailure { error })
+        },
+    )
     .await?;
     Ok(open)
 }
@@ -332,18 +346,21 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
-    open.tune(request, async |parts: &mut PhyParts<'a, T, D>, request| {
-        let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
-        switch_phy_channel_with_hal_and_mac_restart::<D, _, _>(
-            parts.timer,
-            parts.state,
-            request,
-            &mut channel,
-            observer,
-        )
-        .await
-        .map_err(|error| ChannelFailure { error })
-    })
+    open.tune(
+        request,
+        async |parts: &mut PhyParts<'a, T, D>, on, request| {
+            let mut channel = clocked.channel_hal(platform, &mut parts.module, on);
+            switch_phy_channel_with_hal_and_mac_restart::<D, _, _>(
+                parts.timer,
+                parts.state,
+                request,
+                &mut channel,
+                observer,
+            )
+            .await
+            .map_err(|error| ChannelFailure { error })
+        },
+    )
     .await?;
     Ok(open)
 }
@@ -368,12 +385,13 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
-    let parts = open.0.parts();
+    let channel = open.1;
+    let (parts, on) = open.parts_and_clock();
     let policy =
         crate::tracking::parameters::PhyParamTrackingPolicy::for_registered_state(parts.state);
     let timer = parts.timer;
     let result: Result<_, TargetPhyParamTrackingError> = {
-        let mut loan = parts.radio.phy_loan(parts.right);
+        let mut loan = parts.module.loan(on);
         let (registers, mut grant) = loan.hardware_and_grant();
         super::pass::pass::<D, _, _, _, _>(
             timer,
@@ -381,7 +399,7 @@ where
             &mut grant,
             &mut observer,
             parts.state,
-            open.1,
+            channel,
             policy,
         )
     };
@@ -426,11 +444,11 @@ where
 /// take-down runs the same atoms around the close's edges.
 fn idle_hal_state(
     timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
-    radio: &mut RadioDomain,
-    right: &mut PhyStateRight<ChipPhy>,
+    module: &mut PhyModule<'_>,
+    on: &PhyClockOn,
 ) -> Written {
-    let owed = radio.end_phy_obligations(right);
-    let mut registers = radio.phy_hardware(right);
+    let owed = module.end_obligations();
+    let mut registers = module.hardware(on);
     let restore = write_back(timer, &mut registers, owed);
     oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
     restore
@@ -439,8 +457,9 @@ fn idle_hal_state(
 /// The take-down's hardware, the core's destructor, in the reverse of the
 /// set-up's order:
 ///
-/// 1. the PHY's module is held (a no-op where an operation left it held),
-///    so the PHY's registers are clocked for the writes;
+/// 1. the PHY's module clock is held again (a no-op where RF is open: the
+///    accounting's set holds it), so the PHY's registers are clocked for
+///    the writes;
 /// 2. the grant-protect request is withdrawn and what the restore slot
 ///    owed is written back, through the HAL's atoms and, for the Bluetooth
 ///    TX-power control, its analog registers;
@@ -448,22 +467,21 @@ fn idle_hal_state(
 /// 4. TSENS and the SAR-I2C reference are released where they are held;
 /// 5. the PHY's own power, enable and reset fields are written off
 ///    (`own_fields::switch_off`); configuration is the next take's;
-/// 6. the calibration's and the PHY's modules are released.
+/// 6. the calibration's module is released; the PHY's module is released
+///    after this, by the module's own drop.
 ///
 /// No wait but the bounded settles of its writes, and no refusal: a write
 /// that misses its bound is in the answer, and the rest goes on.
 fn take_down_hardware<D: PhyShortDelay>(
     timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
-    radio: &mut RadioDomain,
-    right: &mut PhyStateRight<ChipPhy>,
+    module: &mut PhyModule<'_>,
 ) -> PhyTakeDown {
-    radio.enable_phy_clocks(right);
-    let owed = radio.end_phy_obligations(right);
-    let mut registers = radio.phy_hardware(right);
+    let on = module.open_clock();
+    let owed = module.end_obligations();
+    let mut registers = module.hardware(&on);
     let bluetooth_restore = write_back(timer, &mut registers, owed);
     let close_control = take_down_phy_registers::<D, _>(timer, &mut registers);
-    radio.release_calibration_clocks(right);
-    radio.release_phy_clocks(right);
+    module.release_calibration_clocks();
     PhyTakeDown {
         close_control,
         bluetooth_restore,

@@ -37,6 +37,8 @@ use crate::PhyState;
 /// What a core holds and how it stops: the target's parts of the PHY, or a
 /// test's.
 pub trait Parts {
+    /// The proof that the PHY module's clock is on: the open state's.
+    type ClockOn;
     /// The take-down: no wait but the bounded settles of its writes, and
     /// no refusal.
     fn stop(&mut self);
@@ -84,11 +86,13 @@ impl<S: Parts> Drop for Core<S> {
 pub struct RfOpen<S: Parts>(
     pub(crate) Core<S>,
     pub(crate) crate::channel::ChannelRequest,
+    pub(crate) S::ClockOn,
 );
 
 /// The guard that RF is closed while the registration stays: made by a
-/// close's end, with the PHY module's clocks released. Letting it go takes
-/// the PHY down.
+/// close's end, with the PHY module's clocks released: it holds no proof
+/// of the clock, so nothing lends the PHY's registers through it. Letting
+/// it go takes the PHY down.
 #[must_use = "letting the guard go takes the PHY down"]
 pub struct RfClosed<S: Parts>(
     pub(crate) Core<S>,
@@ -136,27 +140,33 @@ registered_guard!(RfOpen);
 registered_guard!(RfClosed);
 
 impl<S: Parts> RfOpen<S> {
+    /// The parts with the proof that the module's clock is on.
+    pub(crate) fn parts_and_clock(&mut self) -> (&mut S, &S::ClockOn) {
+        (self.0.parts(), &self.2)
+    }
+
     /// A channel tuned by `tune` over the parts: the guard holds `request`
     /// from its success on, and the channel it held before on a failure.
     pub(crate) async fn tune<E>(
         &mut self,
         request: crate::channel::ChannelRequest,
-        tune: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<(), E>,
+        tune: impl AsyncFnOnce(&mut S, &S::ClockOn, crate::channel::ChannelRequest) -> Result<(), E>,
     ) -> Result<(), E> {
-        tune(self.0.parts(), request).await?;
+        tune(self.0.parts(), &self.2, request).await?;
         self.1 = request;
         Ok(())
     }
 
-    /// RF closed by `close` over the parts: the core and the channel move
-    /// to the closed guard; a failure drops the core, which takes the PHY
-    /// down.
+    /// RF closed by `close` over the parts and the clock's proof, which it
+    /// gives back to the module on its success: the core and the channel
+    /// move to the closed guard; a failure drops the core, which takes the
+    /// PHY down.
     pub(crate) fn close_with<E>(
-        mut self,
-        close: impl FnOnce(&mut S) -> Result<(), E>,
+        self,
+        close: impl FnOnce(&mut S, S::ClockOn) -> Result<(), E>,
     ) -> Result<RfClosed<S>, E> {
-        close(self.0.parts())?;
-        let RfOpen(core, channel) = self;
+        let RfOpen(mut core, channel, on) = self;
+        close(core.parts(), on)?;
         Ok(RfClosed(core, channel))
     }
 }
@@ -167,11 +177,11 @@ impl<S: Parts> RfClosed<S> {
     /// the core, which takes the PHY down.
     pub(crate) async fn wake_with<E>(
         mut self,
-        wake: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<(), E>,
+        wake: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<S::ClockOn, E>,
     ) -> Result<RfOpen<S>, E> {
-        wake(self.0.parts(), self.1).await?;
+        let on = wake(self.0.parts(), self.1).await?;
         let RfClosed(core, channel) = self;
-        Ok(RfOpen(core, channel))
+        Ok(RfOpen(core, channel, on))
     }
 }
 
@@ -184,6 +194,7 @@ pub(crate) struct Counted<'a> {
 
 #[cfg(test)]
 impl Parts for Counted<'_> {
+    type ClockOn = ();
     fn stop(&mut self) {
         self.stops.set(self.stops.get().saturating_add(1));
     }
