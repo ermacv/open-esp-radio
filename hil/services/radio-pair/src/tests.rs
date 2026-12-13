@@ -387,6 +387,28 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             }),
         ),
         (
+            "searches",
+            encoded_length(&Searches::Read {
+                vertices: Vertices::Missed {
+                    last: MissedVertex {
+                        row: u8::MAX,
+                        component: u8::MAX,
+                        fits: u8::MAX,
+                        code: u16::MAX,
+                    },
+                    count: u16::MAX,
+                },
+                rx_dc: RxDcSearches::Limited {
+                    last: RxDcQuality {
+                        shared_baseband: u16::MAX,
+                        wifi_baseband: u8::MAX,
+                        wifi_fine: u8::MAX,
+                    },
+                    count: u16::MAX,
+                },
+            }),
+        ),
+        (
             "bursted",
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,

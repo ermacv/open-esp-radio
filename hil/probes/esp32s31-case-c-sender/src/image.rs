@@ -410,6 +410,7 @@ pub(crate) enum Answer {
     SnapshotPage(service::SnapshotPage),
     BroughtUp(service::BroughtUp),
     Waits(service::Waits),
+    Searches(service::Searches),
     Counters(service::Counters),
     Stopped(service::Stopped),
     Targeted(service::Targeted),
@@ -433,6 +434,12 @@ impl From<service::SnapshotPage> for Answer {
 impl From<service::BroughtUp> for Answer {
     fn from(answer: service::BroughtUp) -> Self {
         Self::BroughtUp(answer)
+    }
+}
+
+impl From<service::Searches> for Answer {
+    fn from(answer: service::Searches) -> Self {
+        Self::Searches(answer)
     }
 }
 
@@ -488,6 +495,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::SnapshotPage(answer) => frame.write(answer),
             Self::BroughtUp(answer) => frame.write(answer),
             Self::Waits(answer) => frame.write(answer),
+            Self::Searches(answer) => frame.write(answer),
             Self::Counters(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
             Self::Targeted(answer) => frame.write(answer),
@@ -710,6 +718,7 @@ fn refuse(
 ) {
     match request {
         SenderCommand::RegistrationWaits(_) => answer(identity, book.registration()),
+        SenderCommand::PhySearches(_) => answer(identity, service::Searches::Refused(refusal)),
         SenderCommand::SnapshotUp(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -940,6 +949,9 @@ async fn worker(
                 answer(id, pair::page_with(&up, &power, request.page));
             }
             SenderCommand::RegistrationWaits(_) => answer(id, book.registration()),
+            SenderCommand::PhySearches(_) => {
+                answer(id, crate::radio::searches_of(open.state().record()));
+            }
             SenderCommand::BringUp(_) => {
                 answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
