@@ -27,10 +27,13 @@ pub fn resources(
 }
 
 pub fn header(resources: &oer_tools_analysis_riscv_model::AnalysisResources) -> String {
-    format!(
-        "analysis_resources: {}\n",
-        serde_json::to_string(resources).expect("resource provenance is JSON")
-    )
+    format!("analysis_resources: {}\n", resources_json(resources))
+}
+
+/// The resources of an analysis as JSON, as a report and the record show
+/// them.
+pub fn resources_json(resources: &oer_tools_analysis_riscv_model::AnalysisResources) -> String {
+    serde_json::to_string(resources).expect("resource provenance is JSON")
 }
 
 /// The work of one image analysis, limited to [`LIMITS`].

@@ -27,7 +27,6 @@ pub mod rom;
 pub mod sites;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -100,8 +99,6 @@ pub fn bound_state(
     }
 }
 
-/// The runtime task stacks' report.
-pub const RUNTIME_REPORT: &str = "runtime-stack.txt";
 /// What a standalone analysis of an image runs on: the file system that
 /// holds the image, its inputs and its reports.
 #[derive(Clone, Copy)]
@@ -109,10 +106,7 @@ pub struct Environment<'a> {
     pub fs: &'a dyn oer_tools_os_durable::FileSystem,
 }
 
-/// The bootstrap stack's report.
-pub const BOOTSTRAP_REPORT: &str = "bootstrap-stack.txt";
-
-/// Bound the runtime `image`'s task stacks, write [`RUNTIME_REPORT`] into
+/// Bound the runtime `image`'s task stacks, write their reports into
 /// `output`, then check them and the frame coverage under `policy`; returns
 /// the warnings they passed with.
 pub fn audit_runtime_stacks(
@@ -122,27 +116,22 @@ pub fn audit_runtime_stacks(
     output: &Path,
 ) -> Result<Vec<String>> {
     let stacks = StackAudit::of(fs, image, policy, &policy.runtime_task_stacks())?;
-    crate::write_over(fs, output.join(RUNTIME_REPORT), stacks.render())?;
-    crate::write_over(
-        fs,
-        output.join(reachability::RUNTIME_REPORT),
-        stacks.render_reachability(image, policy),
-    )?;
-    let profiled = profile::write(
+    write_reports(
         fs,
         image,
-        &stacks.roots(policy),
+        policy,
+        &stacks,
         output,
-        (profile::RUNTIME_REPORT, profile::RUNTIME_JSON),
-    );
-    let mut warnings = stacks.check()?;
-    if let Err(error) = profiled {
-        warnings.push(format!("{}: {error}", profile::RUNTIME_REPORT));
-    }
-    Ok(warnings)
+        oer_tools_image_report::StackReport::Runtime,
+    )
+    .and_then(|profiled| Ok((stacks.check()?, profiled)))
+    .map(|(mut warnings, profiled)| {
+        warnings.extend(profiled);
+        warnings
+    })
 }
 
-/// Bound the bootstrap `image`'s stack, write [`BOOTSTRAP_REPORT`] into
+/// Bound the bootstrap `image`'s stack, write its reports into
 /// `output`, then check it under `policy`. Returns the warnings it passed
 /// with; `None` when the policy names no bootstrap stack.
 pub fn audit_bootstrap_stack(
@@ -162,24 +151,48 @@ pub fn audit_bootstrap_stack(
             bootstrap,
         )],
     )?;
-    crate::write_over(fs, output.join(BOOTSTRAP_REPORT), audit.render())?;
-    crate::write_over(
-        fs,
-        output.join(reachability::BOOTSTRAP_REPORT),
-        audit.render_reachability(image, policy),
-    )?;
-    let profiled = profile::write(
+    let profiled = write_reports(
         fs,
         image,
-        &audit.roots(policy),
+        policy,
+        &audit,
         output,
-        (profile::BOOTSTRAP_REPORT, profile::BOOTSTRAP_JSON),
-    );
+        oer_tools_image_report::StackReport::Bootstrap,
+    )?;
     let mut warnings = audit.check()?;
-    if let Err(error) = profiled {
-        warnings.push(format!("{}: {error}", profile::BOOTSTRAP_REPORT));
-    }
+    warnings.extend(profiled);
     Ok(Some(warnings))
+}
+
+/// Write into `output` in `fs` the reports of `audit` of `stack`: the task
+/// stacks', their reachability and their profiles. A profile that cannot be
+/// read is a warning, returned.
+fn write_reports(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    image: &Image,
+    policy: &StackPolicy,
+    audit: &StackAudit,
+    output: &Path,
+    stack: oer_tools_image_report::StackReport,
+) -> Result<Option<String>> {
+    use oer_tools_image_report::{CheckedElf, Part, StackReport};
+    let elf = match stack {
+        StackReport::Bootstrap => CheckedElf::Bootstrap,
+        StackReport::Runtime | StackReport::Interrupt => CheckedElf::Runtime,
+    };
+    let write = |part: Part| crate::write_over(fs, output.join(part.file()), part.render());
+    write(Part::TaskStacks {
+        elf,
+        stacks: audit.record(),
+    })?;
+    write(audit.reachability(image, policy, stack)?)?;
+    Ok(match profile::profiles(image, &audit.roots(policy)) {
+        Ok(profiles) => {
+            write(Part::StackProfiles { stack, profiles })?;
+            None
+        }
+        Err(error) => Some(format!("{}: {error}", stack.profile_file())),
+    })
 }
 
 /// Every name of each function's address, demangled, in the ELF's order: a
@@ -720,13 +733,21 @@ pub struct StackBound {
 }
 
 impl StackAudit {
-    pub(crate) fn render_reachability(&self, image: &Image, policy: &StackPolicy) -> String {
+    /// The record's part of what the roots of `stack` reach of the
+    /// observed functions.
+    pub(crate) fn reachability(
+        &self,
+        image: &Image,
+        policy: &StackPolicy,
+        stack: oer_tools_image_report::StackReport,
+    ) -> Result<oer_tools_image_report::Part> {
         let report = reachability::Report::new(image, policy);
-        let mut out = report.header();
-        for (label, bound) in self.roots(policy) {
-            out.push_str(&report.root(&label, bound));
-        }
-        out
+        let roots = self
+            .roots(policy)
+            .into_iter()
+            .map(|(label, bound)| report.root(&label, bound))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(report.part(stack, roots, Vec::new()))
     }
 
     /// Each root's report label and bound: the linked stacks, then the
@@ -920,6 +941,12 @@ impl StackAudit {
     /// The coverage and each stack's bound, budget, headroom, deepest path
     /// and unresolved sites.
     pub fn render(&self) -> String {
+        self.record().render()
+    }
+
+    /// The task stacks as the image's record holds them.
+    pub fn record(&self) -> oer_tools_image_report::stack::TaskStacks {
+        use oer_tools_image_report::stack;
         let coverage = &self.coverage;
         let mut resources = (*self.resources).clone();
         if self.expression_limited_functions != 0 {
@@ -929,75 +956,78 @@ impl StackAudit {
                     oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
-        let mut out = budget::header(&resources);
-        if self.expression_limited_functions != 0 {
-            let _ = writeln!(
-                out,
-                "expression limits: {} functions",
-                self.expression_limited_functions
-            );
-        }
-        let _ = writeln!(out, "{}", self.traps);
-        let _ = writeln!(
-            out,
-            "declared roots: {} installed where their kinds say",
-            self.roots.roots.len()
-        );
-        for root in &self.roots.roots {
-            let _ = writeln!(
-                out,
-                "  {:#010x} {:?} {}",
-                root.address, root.kind, root.symbol
-            );
-        }
-        let _ = writeln!(out, "layout bounds: {}", self.roots.bounds.len());
-        for (symbol, address) in &self.roots.bounds {
-            let _ = writeln!(out, "  {address:#010x} {symbol}");
-        }
-        let _ = writeln!(
-            out,
-            "calls without a body anywhere (counted, no code): {}",
-            self.bodiless
+        stack::TaskStacks {
+            analysis_resources: budget::resources_json(&resources),
+            expression_limited_functions: self.expression_limited_functions,
+            traps: self.traps.to_string(),
+            declared_roots: self
+                .roots
+                .roots
                 .iter()
-                .map(|(kind, count)| format!("{kind:?} {count}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        let _ = writeln!(out, "compiler facts' refusals: {}", self.refusals.len());
-        for refusal in &self.refusals {
-            let _ = writeln!(out, "  {refusal}");
+                .map(|root| stack::DeclaredRoot {
+                    address: root.address,
+                    kind: format!("{:?}", root.kind),
+                    symbol: root.symbol.clone(),
+                })
+                .collect(),
+            layout_bounds: self
+                .roots
+                .bounds
+                .iter()
+                .map(|(symbol, address)| stack::LayoutBound {
+                    symbol: symbol.clone(),
+                    address: *address,
+                })
+                .collect(),
+            bodiless: self
+                .bodiless
+                .iter()
+                .map(|(kind, count)| stack::Bodiless {
+                    kind: format!("{kind:?}"),
+                    count: *count,
+                })
+                .collect(),
+            refusals: self.refusals.clone(),
+            coverage: stack::Coverage {
+                functions: coverage.functions,
+                measured: coverage.measured,
+                reviewed: coverage
+                    .reviewed
+                    .iter()
+                    .map(|(address, name, category)| stack::Reviewed {
+                        address: *address,
+                        name: name.clone(),
+                        category: format!("{category:?}"),
+                    })
+                    .collect(),
+                unreviewed: coverage.unreviewed.clone(),
+            },
+            stacks: self.stacks.iter().map(StackBound::record).collect(),
+            handoff: self.handoff.as_ref().map(|handoff| stack::Handoff {
+                symbol: handoff.symbol.clone(),
+                entry: handoff.entry,
+                sites: handoff
+                    .sites
+                    .iter()
+                    .map(|(site, function)| stack::HandoffSite {
+                        site: *site,
+                        function: function.clone(),
+                    })
+                    .collect(),
+            }),
+            allocations: self
+                .stacks
+                .iter()
+                .filter_map(|stack| {
+                    let source = self.size_sources.get(&stack.hart?)?;
+                    Some(stack::Allocated {
+                        stack: stack.name.clone(),
+                        bytes: stack.linked.0,
+                        source: source.to_string(),
+                    })
+                })
+                .collect(),
         }
-        let _ = writeln!(
-            out,
-            "frame coverage: {} of {} functions have a compiler frame record; {} reviewed, {} \
-             unreviewed",
-            coverage.measured,
-            coverage.functions,
-            coverage.reviewed.len(),
-            coverage.unreviewed.len()
-        );
-        for (address, name, category) in &coverage.reviewed {
-            let _ = writeln!(out, "  reviewed {category:?} {address:#010x} {name}");
-        }
-        for problem in &coverage.unreviewed {
-            let _ = writeln!(out, "  unreviewed {problem}");
-        }
-        for stack in &self.stacks {
-            out.push_str(&stack.render());
-        }
-        if let Some(handoff) = &self.handoff {
-            out.push_str(&handoff.render());
-        }
-        for stack in &self.stacks {
-            if let Some(source) = stack.hart.and_then(|hart| self.size_sources.get(&hart)) {
-                let _ = writeln!(
-                    out,
-                    "{}: {} bytes allocated from {source}",
-                    stack.name, stack.linked.0
-                );
-            }
-        }
-        out
     }
 }
 
@@ -1010,54 +1040,58 @@ impl StackBound {
 
     /// This stack's section of the report.
     pub fn render(&self) -> String {
-        let mut out = String::new();
+        self.record().render()
+    }
+
+    /// The stack as the image's record holds it.
+    pub fn record(&self) -> oer_tools_image_report::stack::TaskStack {
+        use oer_tools_image_report::stack;
         let (capacity, bound) = &self.linked;
-        let budget = capacity.saturating_sub(self.minimum_free_bytes);
-        let bytes = bound.bytes.map_or_else(
-            || format!("{} + ?", bound.partial),
-            |bytes| bytes.to_string(),
-        );
-        let state = self.state();
-        let used = bound.bytes.unwrap_or(bound.partial);
-        let headroom = if used <= budget {
-            format!("{} bytes of headroom", budget - used)
-        } else {
-            format!("{} bytes over", used - budget)
-        };
-        let _ = writeln!(
-            out,
-            "{}: `{}` needs {bytes} bytes, {state}; budget {budget} bytes ({capacity} bytes of {} \
-             less {} bytes free), {headroom}",
-            self.name, self.root, self.storage, self.minimum_free_bytes
-        );
-        for assumption in &bound.assumptions {
-            let _ = writeln!(out, "  assumes {assumption}");
-        }
-        let _ = writeln!(out, "  deepest path:");
-        for (frame, function) in &self.path {
-            let _ = writeln!(out, "    {frame:>6} {function}");
-        }
-        if !self.unresolved.is_empty() {
-            let reasons = bound
+        stack::TaskStack {
+            name: self.name.clone(),
+            root: self.root.clone(),
+            storage: self.storage.clone(),
+            capacity: *capacity,
+            minimum_free_bytes: self.minimum_free_bytes,
+            depth: match bound.bytes {
+                Some(bytes) => stack::Depth::Bound(bytes),
+                None => stack::Depth::Partial(bound.partial),
+            },
+            assumptions: bound
+                .assumptions
+                .iter()
+                .map(|assumption| stack::Assumption {
+                    name: assumption.name().to_owned(),
+                    description: assumption.to_string(),
+                })
+                .collect(),
+            path: self
+                .path
+                .iter()
+                .map(|(frame, function)| stack::PathStep {
+                    frame: *frame,
+                    function: function.clone(),
+                })
+                .collect(),
+            unresolved: self
+                .unresolved
+                .iter()
+                .map(|(reason, site, function)| stack::Unresolved {
+                    reason: reason.to_string(),
+                    site: *site,
+                    function: function.clone(),
+                    needs: reason.needs().to_owned(),
+                })
+                .collect(),
+            reasons: bound
                 .reasons()
                 .iter()
-                .map(|(reason, count)| format!("{count} {reason}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(
-                out,
-                "  unresolved: {} ({reasons}); a hole may reach deeper",
-                self.unresolved.len()
-            );
-            for (reason, site, function) in &self.unresolved {
-                let _ = writeln!(
-                    out,
-                    "    {reason} at {site:#010x} in {function} (needs: {})",
-                    reason.needs()
-                );
-            }
+                .map(|(reason, count)| stack::ReasonCount {
+                    reason: reason.to_string(),
+                    count: *count,
+                })
+                .collect(),
         }
-        out
     }
 }
 

@@ -152,6 +152,8 @@ pub struct CheckInput<'a> {
     pub installed: &'a [crate::roots::InstalledTrap],
 }
 
+use oer_tools_image_report::{Part, StackReport};
+
 /// What the checks passed with.
 #[derive(Clone, Debug, Default)]
 pub struct CheckOutcome {
@@ -168,6 +170,25 @@ pub struct CheckOutcome {
     pub coverage_reviews: BTreeSet<String>,
     /// Partial or conditional results they passed with.
     pub warnings: Vec<String>,
+    /// The parts of the image's record the checks made, each written as
+    /// its text report.
+    pub parts: Vec<oer_tools_image_report::Part>,
+}
+
+impl CheckOutcome {
+    /// Write `part`'s text report into `output` in `fs`, then keep the part
+    /// and the report's name.
+    pub(crate) fn add(
+        &mut self,
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        output: &Path,
+        part: oer_tools_image_report::Part,
+    ) -> Result<()> {
+        crate::write_over(fs, output.join(part.file()), part.render())?;
+        self.reports.push(part.file().to_owned());
+        self.parts.push(part);
+        Ok(())
+    }
 }
 
 /// The ROM ranges of `profile`'s chip no image may call into.
@@ -535,64 +556,8 @@ impl Gates {
                                 sizes::interrupts(measured, &image, &stacks)?;
                             }
 
-                            let report =
-                                crate::stack::reachability::Report::new(&image, input.policy);
-                            let mut reachability = report.header();
-                            for hart in &stacks.harts {
-                                for level in &hart.levels {
-                                    reachability.push_str(&report.root(
-                                        &format!("hart{}-P{}", hart.core, level.level),
-                                        &level.bound,
-                                    ));
-                                }
-                                reachability.push_str(&report.root(
-                                    &format!("hart{}-exception", hart.core),
-                                    &hart.exception.bound,
-                                ));
-                            }
-                            for hart in &stacks.harts {
-                                for level in &hart.levels {
-                                    sites.add(
-                                        &image,
-                                        &format!("hart{}-P{}", hart.core, level.level),
-                                        &level.bound,
-                                    );
-                                }
-                                sites.add(
-                                    &image,
-                                    &format!("hart{}-exception", hart.core),
-                                    &hart.exception.bound,
-                                );
-                            }
-                            crate::stack::rom::audit_forbidden(
-                                &image,
-                                forbidden_rom(profile),
-                                stacks.harts.iter().flat_map(|hart| {
-                                    hart.levels
-                                        .iter()
-                                        .map(|level| {
-                                            (
-                                                format!("hart{}-P{}", hart.core, level.level),
-                                                &level.bound,
-                                            )
-                                        })
-                                        .chain([(
-                                            format!("hart{}-exception", hart.core),
-                                            &hart.exception.bound,
-                                        )])
-                                }),
-                            )?;
-                            crate::write_over(
-                                input.fs,
-                                input
-                                    .output
-                                    .join(crate::stack::reachability::INTERRUPT_REPORT),
-                                reachability,
-                            )?;
-                            outcome
-                                .reports
-                                .push(crate::stack::reachability::INTERRUPT_REPORT.to_owned());
-                            // A report beside the interrupt stack's; it decides nothing.
+                            // Each hart's levels and its exception: the roots of
+                            // the interrupt stack's reports.
                             let levels: Vec<(String, &oer_tools_image_stack::Bound)> = stacks
                                 .harts
                                 .iter()
@@ -611,26 +576,38 @@ impl Gates {
                                         )])
                                 })
                                 .collect();
-                            match crate::stack::profile::write(
-                                input.fs,
+                            let report =
+                                crate::stack::reachability::Report::new(&image, input.policy);
+                            let roots = levels
+                                .iter()
+                                .map(|(label, bound)| report.root(label, bound))
+                                .collect::<Result<Vec<_>>>()?;
+                            for (label, bound) in &levels {
+                                sites.add(&image, label, bound);
+                            }
+                            crate::stack::rom::audit_forbidden(
                                 &image,
-                                &levels,
+                                forbidden_rom(profile),
+                                levels.iter().map(|(label, bound)| (label.clone(), *bound)),
+                            )?;
+                            outcome.add(
+                                input.fs,
                                 input.output,
-                                (
-                                    crate::stack::profile::INTERRUPT_REPORT,
-                                    crate::stack::profile::INTERRUPT_JSON,
-                                ),
-                            ) {
-                                Ok(()) => outcome.reports.extend(
-                                    [
-                                        crate::stack::profile::INTERRUPT_REPORT,
-                                        crate::stack::profile::INTERRUPT_JSON,
-                                    ]
-                                    .map(str::to_owned),
-                                ),
+                                report.part(StackReport::Interrupt, roots, Vec::new()),
+                            )?;
+                            // A report beside the interrupt stack's; it decides nothing.
+                            match crate::stack::profile::profiles(&image, &levels) {
+                                Ok(profiles) => outcome.add(
+                                    input.fs,
+                                    input.output,
+                                    Part::StackProfiles {
+                                        stack: StackReport::Interrupt,
+                                        profiles,
+                                    },
+                                )?,
                                 Err(error) => outcome.warnings.push(format!(
                                     "{}: {error}",
-                                    crate::stack::profile::INTERRUPT_REPORT
+                                    StackReport::Interrupt.profile_file()
                                 )),
                             }
                             let placement = crate::interrupts::InterruptPlacement::of(
@@ -712,50 +689,43 @@ impl Gates {
                                 for (label, bound) in audit.roots(input.policy) {
                                     sites.add(&image, &label, bound);
                                 }
-                                crate::write_over(
+                                outcome.add(
                                     input.fs,
-                                    input.output.join(crate::stack::RUNTIME_REPORT),
-                                    audit.render(),
+                                    input.output,
+                                    Part::TaskStacks {
+                                        elf: CheckedElf::Runtime,
+                                        stacks: audit.record(),
+                                    },
                                 )?;
-                                crate::write_over(
+                                outcome.add(
                                     input.fs,
-                                    input
-                                        .output
-                                        .join(crate::stack::reachability::RUNTIME_REPORT),
-                                    audit.render_reachability(&image, input.policy),
+                                    input.output,
+                                    audit.reachability(
+                                        &image,
+                                        input.policy,
+                                        StackReport::Runtime,
+                                    )?,
                                 )?;
                                 // A report beside the stack's; it decides nothing.
-                                let profile = crate::stack::profile::write(
-                                    input.fs,
+                                match crate::stack::profile::profiles(
                                     &image,
                                     &audit.roots(input.policy),
-                                    input.output,
-                                    (
-                                        crate::stack::profile::RUNTIME_REPORT,
-                                        crate::stack::profile::RUNTIME_JSON,
-                                    ),
-                                );
-                                match profile {
-                                    Ok(()) => outcome.reports.extend(
-                                        [
-                                            crate::stack::profile::RUNTIME_REPORT,
-                                            crate::stack::profile::RUNTIME_JSON,
-                                        ]
-                                        .map(str::to_owned),
-                                    ),
+                                ) {
+                                    Ok(profiles) => outcome.add(
+                                        input.fs,
+                                        input.output,
+                                        Part::StackProfiles {
+                                            stack: StackReport::Runtime,
+                                            profiles,
+                                        },
+                                    )?,
                                     Err(error) => outcome.warnings.push(format!(
                                         "{}: {error}",
-                                        crate::stack::profile::RUNTIME_REPORT
+                                        StackReport::Runtime.profile_file()
                                     )),
                                 }
                                 audit.check()
                             })();
-                            outcome
-                                .reports
-                                .push(crate::stack::RUNTIME_REPORT.to_owned());
-                            outcome
-                                .reports
-                                .push(crate::stack::reachability::RUNTIME_REPORT.to_owned());
                             outcome.warnings.extend(warnings?);
                             Ok(())
                         })());
@@ -1009,50 +979,42 @@ impl Gates {
                     crate::stack::sites::BOOTSTRAP_REPORT,
                     crate::stack::sites::BOOTSTRAP_JSON,
                 )?;
-                crate::write_over(
+                outcome.add(
                     input.fs,
-                    input.output.join(crate::stack::BOOTSTRAP_REPORT),
-                    audit.render(),
+                    input.output,
+                    Part::TaskStacks {
+                        elf: CheckedElf::Bootstrap,
+                        stacks: audit.record(),
+                    },
                 )?;
-                crate::write_over(
+                outcome.add(
                     input.fs,
-                    input
-                        .output
-                        .join(crate::stack::reachability::BOOTSTRAP_REPORT),
-                    audit.render_reachability(&image, input.policy),
+                    input.output,
+                    audit.reachability(&image, input.policy, StackReport::Bootstrap)?,
                 )?;
                 // A report beside the stack's; it decides nothing.
-                if let Err(error) = crate::stack::profile::write(
-                    input.fs,
-                    &image,
-                    &audit.roots(input.policy),
-                    input.output,
-                    (
-                        crate::stack::profile::BOOTSTRAP_REPORT,
-                        crate::stack::profile::BOOTSTRAP_JSON,
-                    ),
-                ) {
-                    outcome.warnings.push(format!(
+                match crate::stack::profile::profiles(&image, &audit.roots(input.policy)) {
+                    Ok(profiles) => outcome.add(
+                        input.fs,
+                        input.output,
+                        Part::StackProfiles {
+                            stack: StackReport::Bootstrap,
+                            profiles,
+                        },
+                    )?,
+                    Err(error) => outcome.warnings.push(format!(
                         "{}: {error}",
-                        crate::stack::profile::BOOTSTRAP_REPORT
-                    ));
+                        StackReport::Bootstrap.profile_file()
+                    )),
                 }
                 audit.check().map(Some)
             })() {
                 Ok(Some(warnings)) => {
                     outcome.warnings.extend(warnings);
-                    outcome
-                        .reports
-                        .push(crate::stack::BOOTSTRAP_REPORT.to_owned());
-                    outcome
-                        .reports
-                        .push(crate::stack::reachability::BOOTSTRAP_REPORT.to_owned());
                     outcome.reports.extend(
                         [
                             crate::stack::sites::BOOTSTRAP_REPORT,
                             crate::stack::sites::BOOTSTRAP_JSON,
-                            crate::stack::profile::BOOTSTRAP_REPORT,
-                            crate::stack::profile::BOOTSTRAP_JSON,
                         ]
                         .map(str::to_owned),
                     );
@@ -1117,19 +1079,12 @@ impl Gates {
         elf: CheckedElf,
         outcome: &mut CheckOutcome,
     ) {
-        let result =
-            ran(
-                crate::stack::frames::audit(input.fs, image, input.policy, elf, input.output)
-                    .map(|warnings| outcome.warnings.extend(warnings)),
-            );
+        let (part, audit) = crate::stack::frames::audit(image, input.policy, elf);
+        let result = ran(outcome
+            .add(input.fs, input.output, part)
+            .and(audit)
+            .map(|warnings| outcome.warnings.extend(warnings)));
         outcome.results.push((FRAMES.to_owned(), result));
-        outcome.reports.push(
-            match elf {
-                CheckedElf::Runtime => crate::stack::frames::RUNTIME_REPORT,
-                CheckedElf::Bootstrap => crate::stack::frames::BOOTSTRAP_REPORT,
-            }
-            .to_owned(),
-        );
     }
 }
 

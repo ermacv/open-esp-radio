@@ -489,20 +489,17 @@ mod frame_limits {
 
     #[test]
     fn oversized_frames_are_reported_and_bootstrap_uses_its_own_exceptions() {
-        let (fs, mut policy) = policy_with(BASE, "");
+        let (_fs, mut policy) = policy_with(BASE, "");
         let image = subject(8192);
         for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
             let audit = FrameAudit::of(&image, &policy, elf);
             let warnings = audit.check().unwrap();
             assert_eq!(warnings.len(), 1);
             assert!(warnings[0].contains("test::large::<u8>"));
-            let output = Path::new(POLICY_DIRECTORY);
-            crate::stack::frames::audit(&fs, &image, &policy, elf, output).unwrap();
-            let report = match elf {
-                CheckedElf::Runtime => crate::stack::frames::RUNTIME_REPORT,
-                CheckedElf::Bootstrap => crate::stack::frames::BOOTSTRAP_REPORT,
-            };
-            let text = String::from_utf8(fs.read(&output.join(report)).unwrap()).unwrap();
+            let (part, result) = crate::stack::frames::audit(&image, &policy, elf);
+            assert_eq!(result.unwrap(), warnings);
+            assert_eq!(part.file(), oer_tools_image_report::frames_file(elf));
+            let text = part.render();
             assert!(
                 text.contains("warning: frame `test::large::<u8>`"),
                 "{text}"

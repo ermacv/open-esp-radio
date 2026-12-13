@@ -53,6 +53,7 @@ fn a_record_reads_back_as_it_was_written() {
                 ),
             ],
             warnings: vec!["a partial bound".into()],
+            parts: Vec::new(),
         }),
         Analysis::NotAnalyzed {
             reason: "a refresh".into(),
@@ -147,6 +148,7 @@ fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
             gate("panics", Verdict::Refused(Finding::Failed("a site".into()))),
         ],
         warnings: vec!["a partial bound".into()],
+        parts: Vec::new(),
     }));
     assert_eq!(
         report.warnings(),

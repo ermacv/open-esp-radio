@@ -580,6 +580,7 @@ pub(crate) fn apply_outcome(
     bundle.rom_summaries.extend(outcome.rom_summaries);
     bundle.coverage_reviews.extend(outcome.coverage_reviews);
     record.analyzed.warnings.extend(outcome.warnings);
+    record.analyzed.parts.extend(outcome.parts);
     if failed.is_empty() {
         return Ok(());
     }
