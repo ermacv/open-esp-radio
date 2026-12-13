@@ -249,6 +249,16 @@ fn a_repeated_step_stands_beside_its_own_occurrence() {
     assert_eq!(pairs, [(Some(180), Some(140)), (Some(24_830), None)]);
 }
 
+fn one_key() -> Came {
+    Came {
+        new: vec![("a key".to_owned(), 1)],
+        gone: Vec::new(),
+    }
+}
+
+/// One section of a comparison changed.
+type Change = fn(&mut Comparison);
+
 /// Each of the comparison's sections alone makes the two differ: the
 /// comparison of a record with itself, one section changed at a time.
 #[test]
@@ -259,45 +269,39 @@ fn any_one_section_that_differs_makes_the_whole_differ() {
         assert!(comparison.same());
         comparison
     };
-    let came = || Came {
-        new: vec![("a key".to_owned(), 1)],
-        gone: Vec::new(),
-    };
-    let changed = |name: &str| Changed {
-        name: name.to_owned(),
-        base: None,
-        head: Some(String::new()),
-    };
-    let one: [(
-        &str,
-        fn(&mut Comparison, &dyn Fn() -> Came, &dyn Fn(&str) -> Changed<String>),
-    ); 8] = [
-        ("memory", |c, _, _| {
-            c.memory = Ok((crate::growth::Verdict::Report, 0, String::new()))
+    let one: [(&str, Change); 8] = [
+        ("memory", |c| {
+            c.memory = Ok((crate::growth::Verdict::Report, 0, String::new()));
         }),
-        ("gates", |c, _, changed| c.gates.push(changed("a gate"))),
-        ("stacks", |c, _, _| {
+        ("gates", |c| {
+            c.gates.push(Changed {
+                name: "a gate".to_owned(),
+                base: None,
+                head: Some(String::new()),
+            });
+        }),
+        ("stacks", |c| {
             c.stacks.push(Changed {
                 name: "a stack".to_owned(),
                 base: Some((1, true)),
                 head: Some((2, true)),
             });
         }),
-        ("chains", |c, _, _| {
+        ("chains", |c| {
             c.chains.push(Changed {
                 name: "a root".to_owned(),
                 base: None,
                 head: Some(Vec::new()),
             });
         }),
-        ("interrupts", |c, came, _| c.interrupts = came()),
-        ("panics", |c, came, _| c.panics = came()),
-        ("indirect", |c, came, _| c.indirect = came()),
-        ("copies", |c, came, _| c.copies = came()),
+        ("interrupts", |c| c.interrupts = one_key()),
+        ("panics", |c| c.panics = one_key()),
+        ("indirect", |c| c.indirect = one_key()),
+        ("copies", |c| c.copies = one_key()),
     ];
     for (section, change) in one {
         let mut comparison = same();
-        change(&mut comparison, &came, &changed);
+        change(&mut comparison);
         assert!(!comparison.same(), "{section}");
         assert!(
             comparison
