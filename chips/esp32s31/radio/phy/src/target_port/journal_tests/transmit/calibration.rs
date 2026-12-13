@@ -177,6 +177,20 @@ mod power_attenuation {
         }
     }
 
+    /// The bounds' edges: a next attenuation of 120 or of 0 is measured
+    /// again; 121 returns 120 and -1 returns 0 at once, unmeasured.
+    #[test]
+    fn a_next_attenuation_on_a_bound_is_measured_and_one_past_it_returns() {
+        // 116 + 4 is 120: measured again, its error 0 ends there.
+        assert_eq!(attenuate(116, &[4, 0], &[116, 120]), ended(120, 2));
+        // 117 + 4 is 121: 120 at once.
+        assert_eq!(attenuate(117, &[4, 0], &[117]), ended(120, 1));
+        // 3 + (-4 * 3 / 4) is 0: measured again.
+        assert_eq!(attenuate(3, &[-4, 0], &[3, 0]), ended(0, 2));
+        // 3 + (-6 * 3 / 4) is -1: 0 at once.
+        assert_eq!(attenuate(3, &[-6, 0], &[3]), ended(0, 1));
+    }
+
     /// Outside it, a positive error moves the attenuation by itself and a
     /// negative one by three quarters of it, toward zero.
     #[test]
