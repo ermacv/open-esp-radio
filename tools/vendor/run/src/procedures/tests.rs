@@ -171,3 +171,38 @@ fn writes_inside_a_span_are_not_compared_and_carry_no_start() {
     };
     assert_eq!((parted.at, parted.called), (0, Some(CHILD)));
 }
+
+#[test]
+fn a_write_after_a_span_s_end_is_compared_again() {
+    // Each side ends its span; the write after it, before the last start,
+    // differs: the split parts there, at its index among the compared
+    // writes, the span's writes not counted.
+    let side = |after: u32| {
+        vec![
+            Entry::Mark(Mark::Called(CHILD)),
+            write(0x0, 1),
+            Entry::Mark(Mark::SpanBegan),
+            write(0x10, 5),
+            write(0x10, 6),
+            Entry::Mark(Mark::SpanEnded),
+            write(0x4, after),
+            Entry::Mark(Mark::Called(OTHER)),
+            write(0xc, 4),
+        ]
+    };
+    let vendor = side(2);
+    let ours: Vec<_> = side(9)
+        .into_iter()
+        .filter(|entry| !matches!(entry, Entry::Mark(Mark::Called(_))))
+        .collect();
+    let Procedures::WritesPart(parted) = split(&ours, &vendor) else {
+        panic!("the write after the span differs");
+    };
+    assert_eq!((parted.at, parted.called), (1, Some(CHILD)));
+    // The same write the same on both sides: the entry splits.
+    let ours: Vec<_> = side(2)
+        .into_iter()
+        .filter(|entry| !matches!(entry, Entry::Mark(Mark::Called(_))))
+        .collect();
+    assert!(matches!(split(&ours, &vendor), Procedures::Split(_)));
+}
