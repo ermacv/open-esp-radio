@@ -18,8 +18,6 @@ use oer_tools_image_report::harts::{Core, CoreStack, Cores};
 
 use super::{Image, Result, reachability::matches};
 
-/// The cores report of the runtime image.
-
 /// The linked functions with a name that matches one of `patterns`. Every
 /// name at a function's address is read, not its first only: a starter
 /// that shares its body with another name is still linked.

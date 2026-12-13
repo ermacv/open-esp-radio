@@ -121,6 +121,9 @@ impl CopySite {
     }
 }
 
+/// A caller of variable-size copies by its name and address.
+type Caller<'a> = (&'a str, u32);
+
 /// One root's (or no root's) share of the sites.
 #[derive(Default)]
 struct Totals {
@@ -166,7 +169,7 @@ impl Copies {
             .iter()
             .filter(|site| site.bytes.is_some_and(|bytes| bytes < REPORT_BYTES))
             .count();
-        let mut variable: BTreeMap<(&str, u32), (usize, &CopySite)> = BTreeMap::new();
+        let mut variable: BTreeMap<Caller<'_>, (usize, &CopySite)> = BTreeMap::new();
         for site in sites.iter().filter(|site| site.bytes.is_none()) {
             let entry = variable
                 .entry((site.caller.name.as_str(), site.caller.address))
@@ -243,7 +246,7 @@ impl Copies {
                 site.source.join(" <- "),
             );
         }
-        let mut variable: Vec<((&str, u32), (usize, &CopySite))> = variable.into_iter().collect();
+        let mut variable: Vec<(Caller<'_>, (usize, &CopySite))> = variable.into_iter().collect();
         variable.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
         push_line!(out, "\nvariable size (sites, caller, roots):");
         for ((caller, _), (count, site)) in variable {
