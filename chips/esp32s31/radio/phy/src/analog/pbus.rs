@@ -80,12 +80,17 @@ const CLEAR: [ForceTest; 12] = {
 pub(crate) const FORCE_TEST_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(crate::executor::wait::poll::OBSERVATION_MICROS);
 
+/// The longest [`work_mode`] waits: its two settles.
+#[cfg(test)]
+pub(crate) const WORK_MODE_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(1 + 2);
+
 /// The longest the PBUS clear waits: its twelve force tests and the work
 /// mode's two settles.
 #[cfg(test)]
 pub(crate) const PBUS_CLEAR_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
-        12 * crate::executor::wait::poll::OBSERVATION_MICROS + 1 + 2,
+        12 * crate::executor::wait::poll::OBSERVATION_MICROS + WORK_MODE_BOUND.as_micros(),
     );
 
 /// The longest a force or a release of TX/RX waits: its two settles.
