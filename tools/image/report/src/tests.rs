@@ -170,3 +170,78 @@ fn the_warnings_are_the_gates_that_did_not_apply_or_reported_then_the_checks() {
         .is_empty()
     );
 }
+
+/// The record's order of parts, as the reports' names: a change of the
+/// order is a change of this list.
+#[test]
+fn the_parts_stand_in_the_records_order() {
+    let files = Order::ALL.map(Order::file);
+    assert_eq!(
+        files,
+        [
+            "critical-section.txt",
+            "cores.txt",
+            "interrupt-masks.txt",
+            "runtime-stretches.txt",
+            "runtime-frames.txt",
+            "interrupt-reachability.txt",
+            "interrupt-stack-profile.txt",
+            "runtime-hot-reach.txt",
+            "interrupt-stack.txt",
+            "interrupt-placement.txt",
+            "runtime-stack.txt",
+            "runtime-reachability.txt",
+            "runtime-stack-profile.txt",
+            "runtime-indirect-sites.txt",
+            "runtime-copies.txt",
+            "runtime-panics.txt",
+            "placement.txt",
+            "bootstrap-placement.txt",
+            "bootstrap-frames.txt",
+            "bootstrap-stack.txt",
+            "bootstrap-reachability.txt",
+            "bootstrap-stack-profile.txt",
+            "bootstrap-indirect-sites.txt",
+            "bootstrap-panics.txt",
+            "bootstrap-loader.txt",
+        ]
+    );
+    assert!(Order::ALL.is_sorted_by(|a, b| a < b));
+}
+
+fn sites(elf: CheckedElf) -> Part {
+    Part::IndirectSites {
+        elf,
+        sites: sites::IndirectSites::default(),
+    }
+}
+
+fn copies() -> Part {
+    Part::Copies {
+        copies: copies::Copies {
+            entries: Vec::new(),
+            roots: None,
+            sites: Vec::new(),
+        },
+    }
+}
+
+/// A part lands at its place whatever was placed before it: the runtime's
+/// indirect sites made after the copies stand before them, the
+/// bootstrap's after.
+#[test]
+fn a_part_is_placed_by_its_order_not_by_its_arrival() {
+    let mut parts = Vec::new();
+    place(&mut parts, sites(CheckedElf::Bootstrap));
+    place(&mut parts, copies());
+    place(&mut parts, sites(CheckedElf::Runtime));
+    let files: Vec<&str> = parts.iter().map(Part::file).collect();
+    assert_eq!(
+        files,
+        [
+            "runtime-indirect-sites.txt",
+            "runtime-copies.txt",
+            "bootstrap-indirect-sites.txt",
+        ]
+    );
+}

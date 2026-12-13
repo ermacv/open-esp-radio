@@ -202,7 +202,7 @@ pub(crate) fn build<H: Hold>(
     let part = oer_tools_image_report::Part::BootstrapPlacement { placement };
     write_new(fs, &output.join(part.file()), part.render().as_bytes())?;
     bundle.reports.push(part.file().into());
-    sizes.analyzed.parts.push(part);
+    oer_tools_image_report::place(&mut sizes.analyzed.parts, part);
     laps.lap("bootstrap: cache-off placement");
     values
         .publish(&output)
@@ -262,7 +262,7 @@ pub(crate) fn build<H: Hold>(
         let part = oer_tools_image_report::Part::BootstrapLoader { loader };
         write_new(fs, &output.join(part.file()), part.render().as_bytes())?;
         bundle.reports.push(part.file().into());
-        sizes.analyzed.parts.push(part);
+        oer_tools_image_report::place(&mut sizes.analyzed.parts, part);
     }
     write_new(fs, &bundle.application(), &application)?;
     laps.lap("the application's encoding");

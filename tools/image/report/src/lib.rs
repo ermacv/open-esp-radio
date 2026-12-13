@@ -143,7 +143,7 @@ pub struct Analyzed {
     /// frames above their limit, budgets to lower.
     pub warnings: Vec<String>,
     /// What the checks found that a report shows, each part its report's,
-    /// in the order the checks made them.
+    /// in [`Order`] ([`place`] puts a part there).
     pub parts: Vec<Part>,
 }
 
@@ -230,72 +230,202 @@ pub enum StackReport {
 impl StackReport {
     /// The name of the report of the stacks' profiles.
     pub fn profile_file(self) -> &'static str {
-        match self {
-            Self::Runtime => "runtime-stack-profile.txt",
-            Self::Bootstrap => "bootstrap-stack-profile.txt",
-            Self::Interrupt => "interrupt-stack-profile.txt",
-        }
+        Order::profiles(self).file()
     }
 
     /// The name of the report of what the stacks' roots reach.
     pub fn reachability_file(self) -> &'static str {
-        match self {
-            Self::Runtime => "runtime-reachability.txt",
-            Self::Bootstrap => "bootstrap-reachability.txt",
-            Self::Interrupt => "interrupt-reachability.txt",
-        }
+        Order::reachability(self).file()
     }
 }
 
 /// The name of the report of `elf`'s recorded frames.
 pub fn frames_file(elf: CheckedElf) -> &'static str {
-    match elf {
-        CheckedElf::Runtime => "runtime-frames.txt",
-        CheckedElf::Bootstrap => "bootstrap-frames.txt",
-    }
+    Order::frames(elf).file()
 }
 
 /// The name of the report of `elf`'s panic sites.
 pub fn panics_file(elf: CheckedElf) -> &'static str {
-    match elf {
-        CheckedElf::Runtime => "runtime-panics.txt",
-        CheckedElf::Bootstrap => "bootstrap-panics.txt",
-    }
+    Order::panics(elf).file()
 }
 
 /// The name of the report of `elf`'s task stacks.
 pub fn task_stacks_file(elf: CheckedElf) -> &'static str {
-    match elf {
-        CheckedElf::Runtime => "runtime-stack.txt",
-        CheckedElf::Bootstrap => "bootstrap-stack.txt",
+    Order::task_stacks(elf).file()
+}
+
+/// A part's place in the record: the parts stand in this order, whichever
+/// check made them first, and each place holds one part and names its
+/// report.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Order {
+    CriticalSection,
+    Cores,
+    Masks,
+    Stretches,
+    RuntimeFrames,
+    InterruptReachability,
+    InterruptProfiles,
+    HotReach,
+    InterruptStack,
+    InterruptPlacement,
+    RuntimeTaskStacks,
+    RuntimeReachability,
+    RuntimeProfiles,
+    RuntimeIndirectSites,
+    Copies,
+    RuntimePanics,
+    Placement,
+    BootstrapPlacement,
+    BootstrapFrames,
+    BootstrapTaskStacks,
+    BootstrapReachability,
+    BootstrapProfiles,
+    BootstrapIndirectSites,
+    BootstrapPanics,
+    BootstrapLoader,
+}
+
+impl Order {
+    /// Every place, in the record's order.
+    pub const ALL: [Self; 25] = [
+        Self::CriticalSection,
+        Self::Cores,
+        Self::Masks,
+        Self::Stretches,
+        Self::RuntimeFrames,
+        Self::InterruptReachability,
+        Self::InterruptProfiles,
+        Self::HotReach,
+        Self::InterruptStack,
+        Self::InterruptPlacement,
+        Self::RuntimeTaskStacks,
+        Self::RuntimeReachability,
+        Self::RuntimeProfiles,
+        Self::RuntimeIndirectSites,
+        Self::Copies,
+        Self::RuntimePanics,
+        Self::Placement,
+        Self::BootstrapPlacement,
+        Self::BootstrapFrames,
+        Self::BootstrapTaskStacks,
+        Self::BootstrapReachability,
+        Self::BootstrapProfiles,
+        Self::BootstrapIndirectSites,
+        Self::BootstrapPanics,
+        Self::BootstrapLoader,
+    ];
+
+    const fn frames(elf: CheckedElf) -> Self {
+        match elf {
+            CheckedElf::Runtime => Self::RuntimeFrames,
+            CheckedElf::Bootstrap => Self::BootstrapFrames,
+        }
+    }
+
+    const fn panics(elf: CheckedElf) -> Self {
+        match elf {
+            CheckedElf::Runtime => Self::RuntimePanics,
+            CheckedElf::Bootstrap => Self::BootstrapPanics,
+        }
+    }
+
+    const fn task_stacks(elf: CheckedElf) -> Self {
+        match elf {
+            CheckedElf::Runtime => Self::RuntimeTaskStacks,
+            CheckedElf::Bootstrap => Self::BootstrapTaskStacks,
+        }
+    }
+
+    const fn indirect_sites(elf: CheckedElf) -> Self {
+        match elf {
+            CheckedElf::Runtime => Self::RuntimeIndirectSites,
+            CheckedElf::Bootstrap => Self::BootstrapIndirectSites,
+        }
+    }
+
+    const fn profiles(stack: StackReport) -> Self {
+        match stack {
+            StackReport::Runtime => Self::RuntimeProfiles,
+            StackReport::Bootstrap => Self::BootstrapProfiles,
+            StackReport::Interrupt => Self::InterruptProfiles,
+        }
+    }
+
+    const fn reachability(stack: StackReport) -> Self {
+        match stack {
+            StackReport::Runtime => Self::RuntimeReachability,
+            StackReport::Bootstrap => Self::BootstrapReachability,
+            StackReport::Interrupt => Self::InterruptReachability,
+        }
+    }
+
+    /// The name of the text report of the part at this place.
+    pub const fn file(self) -> &'static str {
+        match self {
+            Self::CriticalSection => "critical-section.txt",
+            Self::Cores => "cores.txt",
+            Self::Masks => "interrupt-masks.txt",
+            Self::Stretches => "runtime-stretches.txt",
+            Self::RuntimeFrames => "runtime-frames.txt",
+            Self::InterruptReachability => "interrupt-reachability.txt",
+            Self::InterruptProfiles => "interrupt-stack-profile.txt",
+            Self::HotReach => "runtime-hot-reach.txt",
+            Self::InterruptStack => "interrupt-stack.txt",
+            Self::InterruptPlacement => "interrupt-placement.txt",
+            Self::RuntimeTaskStacks => "runtime-stack.txt",
+            Self::RuntimeReachability => "runtime-reachability.txt",
+            Self::RuntimeProfiles => "runtime-stack-profile.txt",
+            Self::RuntimeIndirectSites => "runtime-indirect-sites.txt",
+            Self::Copies => "runtime-copies.txt",
+            Self::RuntimePanics => "runtime-panics.txt",
+            Self::Placement => "placement.txt",
+            Self::BootstrapPlacement => "bootstrap-placement.txt",
+            Self::BootstrapFrames => "bootstrap-frames.txt",
+            Self::BootstrapTaskStacks => "bootstrap-stack.txt",
+            Self::BootstrapReachability => "bootstrap-reachability.txt",
+            Self::BootstrapProfiles => "bootstrap-stack-profile.txt",
+            Self::BootstrapIndirectSites => "bootstrap-indirect-sites.txt",
+            Self::BootstrapPanics => "bootstrap-panics.txt",
+            Self::BootstrapLoader => "bootstrap-loader.txt",
+        }
     }
 }
 
+/// Put `part` into `parts`, which stand in [`Order`], at its place: after
+/// every part whose place is not later.
+pub fn place(parts: &mut Vec<Part>, part: Part) {
+    let at = parts.partition_point(|placed| placed.order() <= part.order());
+    parts.insert(at, part);
+}
+
 impl Part {
+    /// The part's place in the record.
+    pub const fn order(&self) -> Order {
+        match self {
+            Self::StackProfiles { stack, .. } => Order::profiles(*stack),
+            Self::Frames { elf, .. } => Order::frames(*elf),
+            Self::Reachability { stack, .. } => Order::reachability(*stack),
+            Self::TaskStacks { elf, .. } => Order::task_stacks(*elf),
+            Self::CriticalSection { .. } => Order::CriticalSection,
+            Self::Cores { .. } => Order::Cores,
+            Self::Masks { .. } => Order::Masks,
+            Self::Stretches { .. } => Order::Stretches,
+            Self::IndirectSites { elf, .. } => Order::indirect_sites(*elf),
+            Self::Panics { elf, .. } => Order::panics(*elf),
+            Self::Copies { .. } => Order::Copies,
+            Self::HotReach { .. } => Order::HotReach,
+            Self::Placement { .. } => Order::Placement,
+            Self::BootstrapPlacement { .. } => Order::BootstrapPlacement,
+            Self::BootstrapLoader { .. } => Order::BootstrapLoader,
+            Self::InterruptStack { .. } => Order::InterruptStack,
+            Self::InterruptPlacement { .. } => Order::InterruptPlacement,
+        }
+    }
+
     /// The name of the text report the part prints.
     pub fn file(&self) -> &'static str {
-        match self {
-            Self::StackProfiles { stack, .. } => stack.profile_file(),
-            Self::Frames { elf, .. } => frames_file(*elf),
-            Self::Reachability { stack, .. } => stack.reachability_file(),
-            Self::TaskStacks { elf, .. } => task_stacks_file(*elf),
-            Self::CriticalSection { .. } => "critical-section.txt",
-            Self::Cores { .. } => "cores.txt",
-            Self::Masks { .. } => "interrupt-masks.txt",
-            Self::Stretches { .. } => "runtime-stretches.txt",
-            Self::IndirectSites { elf, .. } => match elf {
-                CheckedElf::Runtime => "runtime-indirect-sites.txt",
-                CheckedElf::Bootstrap => "bootstrap-indirect-sites.txt",
-            },
-            Self::Panics { elf, .. } => panics_file(*elf),
-            Self::Copies { .. } => "runtime-copies.txt",
-            Self::HotReach { .. } => "runtime-hot-reach.txt",
-            Self::Placement { .. } => "placement.txt",
-            Self::BootstrapPlacement { .. } => "bootstrap-placement.txt",
-            Self::BootstrapLoader { .. } => "bootstrap-loader.txt",
-            Self::InterruptStack { .. } => "interrupt-stack.txt",
-            Self::InterruptPlacement { .. } => "interrupt-placement.txt",
-        }
+        self.order().file()
     }
 
     /// The text of the part's report.

@@ -159,8 +159,6 @@ pub struct CheckOutcome {
     pub sizes: Option<oer_tools_image_report::memory::Measurements>,
     /// Every requested check, by name, with its result.
     pub results: Vec<(String, CheckResult)>,
-    /// The reports they wrote into the bundle, by file name.
-    pub reports: Vec<String>,
     /// The reviewed ROM summaries an analysis applied.
     pub rom_summaries: BTreeSet<String>,
     /// The frame coverage reviews (`stack-coverage.toml` symbols) a stack
@@ -169,27 +167,29 @@ pub struct CheckOutcome {
     /// Partial or conditional results they passed with.
     pub warnings: Vec<String>,
     /// The parts of the image's record the checks made, each written as
-    /// its text report.
+    /// its text report, in the record's order
+    /// ([`oer_tools_image_report::Order`]).
     pub parts: Vec<oer_tools_image_report::Part>,
     /// The time each check took, by its name, in the order they ran.
     pub steps: Vec<oer_tools_image_report::steps::Step>,
 }
 
 impl CheckOutcome {
-    /// Keep `part` and its report's name; [`CheckOutcome::write`] writes
-    /// the reports, so a check that makes parts touches no file.
+    /// Keep `part` at its place among the parts; [`CheckOutcome::write`]
+    /// writes the reports, so a check that makes parts touches no file.
     pub(crate) fn add(&mut self, part: oer_tools_image_report::Part) {
-        self.reports.push(part.file().to_owned());
-        self.parts.push(part);
+        oer_tools_image_report::place(&mut self.parts, part);
     }
 
     /// Take `piece`'s findings after this outcome's own: its results,
-    /// reports, parts, summaries, reviews and warnings in their order, and
-    /// its measurements added to these (a piece's stacks are its own keys).
+    /// summaries, reviews and warnings in their order, its parts each at
+    /// its place, and its measurements added to these (a piece's stacks
+    /// are its own keys).
     fn absorb(&mut self, piece: CheckOutcome) {
         self.results.extend(piece.results);
-        self.reports.extend(piece.reports);
-        self.parts.extend(piece.parts);
+        for part in piece.parts {
+            self.add(part);
+        }
         self.rom_summaries.extend(piece.rom_summaries);
         self.coverage_reviews.extend(piece.coverage_reviews);
         self.warnings.extend(piece.warnings);
@@ -947,13 +947,7 @@ impl Gates {
         // The indirect sites the interrupt stacks' and the task stacks'
         // roots take, a part of their own after the stack's.
         let sites = shared.sites(&image, interrupt_check.is_some(), input.policy);
-        let mut pieces = pieces.into_iter().collect::<Result<Vec<Piece>>>()?;
-        // The pieces before the copies', the sites, then the rest.
-        let copies_at = pieces
-            .iter()
-            .position(|piece| piece.step.name == "runtime: copies")
-            .unwrap_or(pieces.len());
-        let rest = pieces.split_off(copies_at);
+        let pieces = pieces.into_iter().collect::<Result<Vec<Piece>>>()?;
         let mut steps = Vec::new();
         for piece in pieces {
             steps.push(piece.step);
@@ -964,10 +958,6 @@ impl Gates {
                 elf: CheckedElf::Runtime,
                 sites: sites.part(),
             });
-        }
-        for piece in rest {
-            steps.push(piece.step);
-            outcome.absorb(piece.outcome);
         }
         laps.lap("runtime: indirect sites");
         laps.extend(steps);
@@ -1322,5 +1312,46 @@ mod enforcement_tests {
             }
         }
         assert!(!Enforced::Only(BTreeSet::new()).requires(AUDIT));
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::CheckOutcome;
+    use oer_tools_image_report::{CheckedElf, Part};
+
+    fn sites(elf: CheckedElf) -> Part {
+        Part::IndirectSites {
+            elf,
+            sites: oer_tools_image_report::sites::IndirectSites::default(),
+        }
+    }
+
+    /// The pieces of the threaded checks are absorbed in the threads'
+    /// order and the runtime's indirect sites added after them all; the
+    /// parts still stand in the record's order.
+    #[test]
+    fn absorbed_and_added_parts_stand_at_their_places() {
+        let mut copies = CheckOutcome::default();
+        copies.add(Part::Copies {
+            copies: oer_tools_image_report::copies::Copies {
+                entries: Vec::new(),
+                roots: None,
+                sites: Vec::new(),
+            },
+        });
+        let mut outcome = CheckOutcome::default();
+        outcome.add(sites(CheckedElf::Bootstrap));
+        outcome.absorb(copies);
+        outcome.add(sites(CheckedElf::Runtime));
+        let files: Vec<&str> = outcome.parts.iter().map(Part::file).collect();
+        assert_eq!(
+            files,
+            [
+                "runtime-indirect-sites.txt",
+                "runtime-copies.txt",
+                "bootstrap-indirect-sites.txt",
+            ]
+        );
     }
 }
