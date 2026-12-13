@@ -122,39 +122,6 @@ pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
     })
 }
 
-/// A parent's force test, as the parent names it: its command, and its two
-/// inputs, the test done or its wait run out.
-pub(crate) trait ParentForceTest {
-    type Completion;
-
-    fn command(&self) -> ForceTest;
-    fn completed(self) -> Self::Completion;
-    fn timed_out(self) -> Self::Completion;
-}
-
-/// A parent's force test, whole, in one observation settle: the parent's
-/// input. A wait that runs out is written to `record` at `site` and is
-/// the parent's timed-out input, which it decides on as it does today.
-pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + WaitTally + ?Sized>(
-    counter: &K,
-    registers: &mut impl SharedPhyAccess,
-    binding: B,
-    record: &mut PhyRecord,
-    site: WaitSite,
-) -> B::Completion {
-    match oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
-        registers,
-        binding.command(),
-        observed(counter, Polled::PbusForceTest),
-    ) {
-        Ok(()) => binding.completed(),
-        Err(fault) => {
-            record.exhausted(site, Transaction::Pbus(fault.command));
-            binding.timed_out()
-        }
-    }
-}
-
 /// `phy_pbus_clear_reg`, whole: debug mode, the twelve force tests, work
 /// mode, and when the Wi-Fi baseband is enabled the work mode's pulse
 /// between its one- and two-microsecond settles. The first force test that

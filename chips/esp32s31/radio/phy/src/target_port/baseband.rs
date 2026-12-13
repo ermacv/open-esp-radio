@@ -43,9 +43,6 @@ use crate::{
         PhyBbInitFailure as Failure, PhyBbTemperaturePass, PhyTxCfrAction, PhyTxCfrMmioBinding,
         PhyTxCfrTransition, REGISTER_INIT, RX_TABLE_INIT,
     },
-    calibration::bluetooth::{
-        PhyBluetoothTxGainInitExternalBinding, PhyBluetoothTxGainInitLocalStep,
-    },
     channel::ChannelRequest,
     executor::wait::PhyShortDelay,
     record::WaitSite,
@@ -208,57 +205,27 @@ where
     // through the power detector, the gain image) whose results nothing
     // reads after it. The vendor runs it in the PHY's common calibration,
     // whichever radio enabled the PHY (SOURCE:
-    // HW_S31_BLUETOOTH_GAIN_STEP_20261129). Not known: whether Wi-Fi needs
-    // what it leaves (the gain memory it publishes, the analog and PBUS
-    // state it ends in), so it stays.
-    bluetooth(completer, registers, state, done).await?;
-    crate::analog::pbus::memory::pbus_memory(registers);
-    Ok(())
-}
-
-/// The Bluetooth step, whole, after the TX chain whose proof it takes.
-async fn bluetooth<D, T, R>(
-    completer: &TargetCompleter<'_, D, T>,
-    registers: &mut R,
-    state: &mut PhyState,
-    done: crate::tx::chain::TxChainDone,
-) -> Result<(), Stop>
-where
-    D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess,
-{
-    let mut transition = state.bluetooth_tx_gain_init_transition(
+    // HW_S31_BLUETOOTH_GAIN_STEP_20261129). A build without it (tasks/674,
+    // stand session of 2026-12-13, oer-notes
+    // research/674-report-2026-12-13.md, part B) registered done, and its
+    // 157 words and 63 analog registers after the registration and after
+    // a forced pass differed from the build with it only in words a pass
+    // itself changes. Not known: the gain memory, which has no read port,
+    // and how far two runs of one build differ (each build ran once). So
+    // it stays.
+    super::bluetooth::bluetooth_tx_gain_init(
+        completer,
+        registers,
+        state,
+        done,
         // Nested in the registration's force-TX/RX pair.
         crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
-        done,
-    );
-    for _ in 0..RF_OPERATION_LIMIT {
-        match transition
-            .step_local()
-            .map_err(|_| Stop::Port(PhyTargetPortError::UnexpectedBinding))?
-        {
-            PhyBluetoothTxGainInitLocalStep::StateAdvanced => {}
-            PhyBluetoothTxGainInitLocalStep::External(action) => {
-                let binding = PhyBluetoothTxGainInitExternalBinding::lower(action)
-                    .map_err(|_| Stop::Port(PhyTargetPortError::UnexpectedBinding))?;
-                let completion = completer
-                    .complete_bluetooth_tx_gain(binding, registers, state.record_mut())
-                    .await
-                    .map_err(Stop::Port)?;
-                transition
-                    .advance_external(completion)
-                    .map_err(|_| Stop::Port(PhyTargetPortError::UnexpectedBinding))?;
-            }
-            // The Bluetooth step's results are its own: nothing reads them
-            // after it.
-            PhyBluetoothTxGainInitLocalStep::Complete(_) => return Ok(()),
-            PhyBluetoothTxGainInitLocalStep::Failed(failure) => {
-                return Err(Stop::Failure(Failure::BluetoothTxGain(failure)));
-            }
-        }
-    }
-    Err(Stop::Port(PhyTargetPortError::RfOperationLimit))
+    )
+    .await
+    .map_err(Stop::Port)?
+    .map_err(|failure| Stop::Failure(Failure::BluetoothTxGain(failure)))?;
+    crate::analog::pbus::memory::pbus_memory(registers);
+    Ok(())
 }
 
 /// TX CFR's table, whole: its start index read, then its entries.

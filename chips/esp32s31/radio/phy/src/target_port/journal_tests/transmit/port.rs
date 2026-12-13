@@ -1,19 +1,13 @@
-//! Each transmit action a parent hands the port, run through it: the
-//! procedure the action names, in the action's mode and at the action's
-//! site, against the procedure called directly with that mode and site,
-//! over the same models, ready and never ready. And the TX DC through the
-//! power detector's wrapper: the restore slot's two fields prepared before
-//! the procedure and restored after it.
+//! The Bluetooth TX power inside its level against the vendor's text
+//! written out, over the same models, ready, never ready and with PBUS
+//! busy. And the TX DC through the power detector's wrapper: the restore
+//! slot's two fields prepared before the procedure and restored after it.
 
 use oer_tools_test_journal::compare_runs;
 
 use super::*;
 use crate::{
-    calibration::bluetooth::{
-        PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
-        PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
-    },
-    target_port::{PhyTargetPortError, TargetCompleter},
+    target_port::PhyTargetPortError,
     tx::{dc_power_detector::PhyTxDcPwdetParameters, power::PhyTxPowerParameters},
 };
 
@@ -36,73 +30,145 @@ fn on<A: Answers, R>(
     (result, record)
 }
 
-/// `binding` through the port's Bluetooth step's completion.
-fn through_port<A: Answers>(
-    log: &mut JournalLog<A>,
-    binding: PhyBluetoothTxGainInitExternalBinding,
-) -> (
-    Result<PhyBluetoothTxGainInitCompletion, PhyTargetPortError>,
-    PhyRecord,
-) {
-    on(log, |timer, registers, record| {
-        super::super::run(
-            TargetCompleter::<RomShortDelay, _>::new(timer)
-                .complete_bluetooth_tx_gain(binding, registers, record),
-        )
-    })
+/// The Bluetooth TX power's analog control, one operation, as the vendor
+/// calls it.
+fn control(
+    timer: &super::super::Stepping<'_>,
+    registers: &mut Hardware<'_, '_, Devices>,
+    operation: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation,
+) -> Result<(), PhyTargetPortError> {
+    oer_chips_esp32s31_hal::radio::phy::i2c::run_bluetooth_tx_power_control(
+        registers,
+        operation,
+        crate::executor::wait::poll::observed(timer, crate::executor::wait::Polled::BusCommand),
+    )
+    .map(|_| ())
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)
 }
 
-/// The port's run of `binding` against `direct`'s, each on a journal of
-/// its own, ready, never ready and with PBUS busy from its first command:
-/// the same accesses in the same order, the same record and the same
-/// completion; over the models `site` names, the record's fault at its
-/// site.
-fn same_as_direct<C: core::fmt::Debug + PartialEq>(
-    binding: impl Fn() -> PhyBluetoothTxGainInitExternalBinding,
-    completion: impl Fn(PhyBluetoothTxGainInitCompletion) -> Option<C>,
-    direct: impl Fn(&super::super::Stepping<'_>, &mut Hardware<'_, '_, Devices>, &mut PhyRecord) -> C,
-    site: Site,
-) {
-    for (ready, pbus) in [
-        (Conversion::After(0), IDLE),
-        (Conversion::Never, IDLE),
-        (Conversion::After(0), PbusScript::StuckFrom(0)),
-    ] {
-        let mut ported = None;
-        let mut directly = None;
-        let difference = compare_runs(
-            || devices(ready, pbus),
-            |log| ported = Some(through_port(log, binding())),
-            |log| directly = Some(on(log, &direct)),
-        );
-        assert_eq!(difference, None, "{ready:?} {pbus:?}");
-        let (ported, port_record) = ported.expect("the port ran");
-        let (directly, direct_record) = directly.expect("the procedure ran");
-        assert_eq!(
-            ported.map(&completion),
-            Ok(Some(directly)),
-            "{ready:?} {pbus:?}"
-        );
-        assert_eq!(port_record, direct_record, "{ready:?} {pbus:?}");
-        let at = match (site, ready, pbus) {
-            (Site::NeverReady(at), Conversion::Never, _) => Some(at),
-            (Site::PbusBusy(at), _, PbusScript::StuckFrom(_)) => Some(at),
-            _ => None,
+/// `phy_bt_tx_pwctrl_init` as the vendor's text runs it, written out: the
+/// control's restore prepared and its calibration configured, the
+/// environment entered, the forces, the four DC codes and the TX power;
+/// then the control restored and the environment left. A fault skips the
+/// rest of the body, not the two at the end.
+fn vendor_power(
+    timer: &super::super::Stepping<'_>,
+    registers: &mut Hardware<'_, '_, Devices>,
+    record: &mut PhyRecord,
+) -> Result<
+    Result<
+        crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome,
+        crate::calibration::bluetooth::PhyBluetoothTxPowerFailure,
+    >,
+    PhyTargetPortError,
+> {
+    use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+    use crate::calibration::bluetooth::PhyBluetoothTxPowerFailure as Failure;
+    use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation as Control;
+    control(timer, registers, Control::PrepareRestore)?;
+    control(timer, registers, Control::ConfigureCalibration)?;
+    let mut body = || {
+        crate::tx::calibration::enter_tx_calibration(
+            timer,
+            registers,
+            ENVIRONMENT,
+            record,
+            WaitSite::TxCalibrationEnvironment,
+        )
+        .map_err(Failure::Calibration)?;
+        let force = |registers: &mut Hardware<'_, '_, Devices>,
+                     record: &mut PhyRecord,
+                     point: PbusPoint,
+                     value: u16| {
+            let command = ForceTest::new(point, value);
+            crate::analog::pbus::force(
+                timer,
+                registers,
+                command,
+                record,
+                WaitSite::BluetoothTxPower,
+            )
+            .map_err(|_| Failure::PbusTimedOut(command))
         };
-        if let Some(at) = at {
-            assert_eq!(port_record.last().map(|wait| wait.site), Some(at));
+        force(
+            registers,
+            record,
+            PbusPoint::new(Selector::RftxB, PbusPath::First),
+            0x1c0 + 0x16,
+        )?;
+        force(
+            registers,
+            record,
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
+            0,
+        )?;
+        let path = PbusPoint::new(Selector::Bb, PbusPath::First);
+        let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, path);
+        force(registers, record, path, value | 2)?;
+        force(
+            registers,
+            record,
+            PbusPoint::new(Selector::RftxA, PbusPath::Second),
+            1 << 3,
+        )?;
+        force(
+            registers,
+            record,
+            PbusPoint::new(Selector::DcoA, PbusPath::First),
+            DCO[0],
+        )?;
+        force(
+            registers,
+            record,
+            PbusPoint::new(Selector::DcoB, PbusPath::First),
+            DCO[1],
+        )?;
+        force(
+            registers,
+            record,
+            PbusPoint::new(Selector::DcoA, PbusPath::Second),
+            DCO[2],
+        )?;
+        force(
+            registers,
+            record,
+            PbusPoint::new(Selector::DcoB, PbusPath::Second),
+            DCO[3],
+        )?;
+        let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
+        crate::tx::power::tx_power::<RomShortDelay, _>(
+            timer,
+            registers,
+            &TX_POWER,
+            crate::tx::power::PhyTxPowerMode::Bluetooth,
+            &mut place,
+            record,
+            WaitSite::TxPower,
+        )
+        .map(|written| {
+            crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome::of(written.place())
+        })
+        .map_err(Failure::Calibration)
+    };
+    let body = body();
+    let restored = control(timer, registers, Control::Restore);
+    let exited = crate::tx::calibration::exit_tx_calibration::<RomShortDelay, _>(
+        timer,
+        registers,
+        record,
+        WaitSite::TxCalibrationEnvironment,
+    );
+    match body {
+        Err(failure) => Ok(Err(failure)),
+        Ok(outcome) => {
+            restored?;
+            Ok(exited.map_or(Ok(outcome), |fault| Err(Failure::Calibration(fault))))
         }
     }
 }
 
-/// The answers whose fault shows a procedure's own site, and the site.
-#[derive(Clone, Copy)]
-enum Site {
-    /// A conversion never ready.
-    NeverReady(WaitSite),
-    /// PBUS busy from its first command.
-    PbusBusy(WaitSite),
-}
+/// The four DC codes the TX power programs.
+const DCO: [u16; 4] = [0x101, 0x0ff, 0x102, 0x0fe];
 
 const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
     environment: ENVIRONMENT,
@@ -119,101 +185,116 @@ const TX_DC_PWDET: PhyTxDcPwdetParameters = PhyTxDcPwdetParameters {
     ],
 };
 
-/// Bluetooth's TX DC is Bluetooth's, with its TX path, at the TX DC
-/// offset's site.
+/// The Bluetooth TX power inside its level is the vendor's text: ready,
+/// never ready, and with PBUS busy from each of its first forty commands,
+/// the same accesses in the same order, the same answer and the same
+/// record. Its level's end (the control restored, then the environment
+/// left) runs after a fault of the set-up and after a fault of the body as
+/// after its end; the busy runs meet both.
 #[test]
-fn bluetooth_s_tx_dc_is_bluetooth_s_with_its_path() {
-    same_as_direct(
-        || PhyBluetoothTxGainInitExternalBinding::TxDc,
-        |completion| match completion {
-            PhyBluetoothTxGainInitCompletion::TxDc(result) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            let mut place = crate::tx::dc_offset::TxDc::UNMEASURED;
-            crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
-                timer,
-                registers,
-                crate::tx::dc_offset::PhyTxDcMode::Bluetooth,
-                &mut place,
-                record,
-                WaitSite::TxDcOffset,
-            )
-            .map(|written| written.place().power_detector_rows())
-        },
-        Site::NeverReady(WaitSite::TxDcOffset),
+fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
+    use crate::calibration::bluetooth::PhyBluetoothTxPowerFailure as Failure;
+    let mut answers = std::vec::Vec::new();
+    let runs = [(Conversion::After(0), IDLE), (Conversion::Never, IDLE)]
+        .into_iter()
+        .chain((0..40).map(|from| (Conversion::After(0), PbusScript::StuckFrom(from))));
+    for (ready, pbus) in runs {
+        let mut ours = None;
+        let mut vendor = None;
+        let difference = compare_runs(
+            || devices(ready, pbus),
+            |log| {
+                ours = Some(on(log, |timer, registers, record| {
+                    super::super::run(super::super::super::bluetooth::bluetooth_tx_power::<
+                        RomShortDelay,
+                        _,
+                        _,
+                    >(
+                        timer, registers, record, TX_POWER, DCO
+                    ))
+                }));
+            },
+            |log| vendor = Some(on(log, vendor_power)),
+        );
+        assert_eq!(difference, None, "{ready:?} {pbus:?}");
+        let (ours, ours_record) = ours.expect("ours ran");
+        let (vendor, vendor_record) = vendor.expect("the vendor's ran");
+        assert_eq!(ours, vendor, "{ready:?} {pbus:?}");
+        assert_eq!(ours_record, vendor_record, "{ready:?} {pbus:?}");
+        answers.push(ours);
+    }
+    assert!(matches!(answers[0], Ok(Ok(_))), "{:?}", answers[0]);
+    assert!(
+        matches!(answers[1], Ok(Err(Failure::Calibration(_)))),
+        "{:?}",
+        answers[1]
+    );
+    // The busy runs: a fault of the set-up (the environment's PBUS), a
+    // fault of the body's forces, and of the TX power's.
+    assert!(
+        answers
+            .iter()
+            .any(|answer| matches!(answer, Ok(Err(Failure::PbusTimedOut(_))))),
+        "{answers:?}"
+    );
+    assert!(
+        answers
+            .iter()
+            .skip(2)
+            .any(|answer| matches!(answer, Ok(Err(Failure::Calibration(_))))),
+        "{answers:?}"
     );
 }
 
-/// Bluetooth's TX power is Bluetooth's, at its tone, at the TX power's
-/// site.
+/// The gain memory's publication between the force-TX/RX pair its nesting
+/// asks for: at the outermost the hold before and the release after; one
+/// level in, the publication and a hold after it (the vendor's count,
+/// back to its nesting); two in, the publication alone.
 #[test]
-fn bluetooth_s_tx_power_is_bluetooth_s_at_its_tone() {
-    same_as_direct(
-        || {
-            PhyBluetoothTxGainInitExternalBinding::TxPower(
-                PhyBluetoothTxPowerExternalBinding::Calibration {
-                    parameters: TX_POWER,
-                },
-            )
+fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
+    use crate::analog::pbus::{ForceTxRx, PhyForceTxRxDepth};
+    let image = crate::calibration::bluetooth::calculate_bluetooth_tx_gain(
+        crate::calibration::bluetooth::PhyBluetoothTxGainParameters {
+            seed: [0x0101_0101; 6],
+            config: 0x0123,
+            calibration_curve: [3, 4, 5],
+            correction: -7,
+            base: 0,
         },
-        |completion| match completion {
-            PhyBluetoothTxGainInitCompletion::TxPower(
-                PhyBluetoothTxPowerCompletion::Calibration(result),
-            ) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
-            crate::tx::power::tx_power::<RomShortDelay, _>(
-                timer,
-                registers,
-                &TX_POWER,
-                crate::tx::power::PhyTxPowerMode::Bluetooth,
-                &mut place,
-                record,
-                WaitSite::TxPower,
-            )
-            .map(|written| {
-                crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome::of(written.place())
-            })
-        },
-        Site::NeverReady(WaitSite::TxPower),
     );
-}
-
-/// Bluetooth's TX DC through the power detector is Bluetooth's, with its
-/// TX path, in the wrapper's slot.
-#[test]
-fn bluetooth_s_tx_dc_through_the_power_detector_is_bluetooth_s() {
-    same_as_direct(
-        || PhyBluetoothTxGainInitExternalBinding::TxDcPwdet {
-            parameters: TX_DC_PWDET,
-        },
-        |completion| match completion {
-            PhyBluetoothTxGainInitCompletion::TxDcPwdet(result) => Some(result),
-            _ => None,
-        },
-        |timer, registers, record| {
-            let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
-            super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
-                timer,
-                registers,
-                &mut place,
-                crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth,
-                &mut crate::tx::sar::Unwatched,
-                record,
-            )
-            .expect("the slot holds the fields")
-            .map(|total_measurements| {
-                crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-                    dco: place.power_detector_rows(),
-                    total_measurements,
-                }
-            })
-        },
-        Site::PbusBusy(WaitSite::TxDcPowerDetector),
-    );
+    let outermost = PhyForceTxRxDepth::OUTERMOST;
+    for (depth, before, after) in [
+        (outermost, Some(ForceTxRx::Hold), Some(ForceTxRx::Release)),
+        (outermost.nested(), None, Some(ForceTxRx::Hold)),
+        (outermost.nested().nested(), None, None),
+    ] {
+        let difference = compare_runs(
+            || devices(Conversion::After(0), IDLE),
+            |log| {
+                let _ = on(log, |timer, registers, _| {
+                    super::super::super::bluetooth::publish_gain::<RomShortDelay, _, _>(
+                        timer, registers, &image, depth,
+                    );
+                });
+            },
+            |log| {
+                let _ = on(log, |timer, registers, _| {
+                    if let Some(force) = before {
+                        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
+                            timer, registers, force,
+                        );
+                    }
+                    crate::hardware::publish_bluetooth_tx_gain_memory(registers, &image);
+                    if let Some(force) = after {
+                        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
+                            timer, registers, force,
+                        );
+                    }
+                });
+            },
+        );
+        assert_eq!(difference, None, "{depth:?}");
+    }
 }
 
 /// `phy_txdc_cal_pwdet_init`'s two fields around the procedure, ready

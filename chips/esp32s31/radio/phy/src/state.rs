@@ -11,7 +11,6 @@ use crate::{
     analog::i2c::PhyRfInitParameterSnapshot,
     analog::temperature::PhyTemperatureOutcome,
     calibration::baseband::PhyRxGainMemoryParameters,
-    calibration::bluetooth::PhyBluetoothTxGainInitTransition,
     channel::{ChannelRequest, PhyWifiTxGainImage},
     rx::gain::PhyRxGainInitParameters,
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
@@ -403,15 +402,6 @@ impl PhyState {
         };
         let [coefficient, _] = self.wifi.tx.iq().coefficient;
         Some((row, coefficient))
-    }
-
-    /// The Bluetooth step, after the TX chain whose places it reads.
-    pub(crate) fn bluetooth_tx_gain_init_transition(
-        &self,
-        depth: crate::analog::pbus::PhyForceTxRxDepth,
-        done: crate::tx::chain::TxChainDone,
-    ) -> PhyBluetoothTxGainInitTransition {
-        PhyBluetoothTxGainInitTransition::after_chain(&self.wifi.tx, done, depth)
     }
 
     /// The TX chain's places, lent to its program.
