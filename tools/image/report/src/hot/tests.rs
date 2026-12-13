@@ -39,5 +39,8 @@ fn the_report_prints_each_list_and_none_for_an_empty_one() {
     reach.hot_code = vec![reached("far")];
     let text = reach.render();
     assert!(text.contains("found it:\n  none\n"), "{text}");
-    assert!(text.contains("hot root):\n  flash XIP far: root -> far\n"), "{text}");
+    assert!(
+        text.contains("hot root):\n  flash XIP far: root -> far\n"),
+        "{text}"
+    );
 }
