@@ -396,14 +396,14 @@ fn the_dc_memory_clear_sets_its_bit_then_clears_it() {
 fn the_baseband_update_entry_ends_with_register_updates_enabled() {
     // SOURCE: ROM_REV0_PHY_AGC: the system update follows the fourteen AGC
     // edges.
-    use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque;
     same_accesses(
         |hardware| super::update_baseband_registers(hardware),
         |hardware| {
             let blocks = phy_blocks_mut(hardware);
             ops::update_baseband_registers(&mut blocks.phy_agc_oracle);
             blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
-                w.set_bits_11_13_opaque(Bits11_13Opaque::RegisterUpdatesEnabled);
+                w.set_bit_11_opaque()
+                    .set_bits_12_13_opaque(U32::constant::<0x3>());
             });
         },
     );

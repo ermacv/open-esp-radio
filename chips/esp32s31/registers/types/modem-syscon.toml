@@ -241,8 +241,14 @@ provenance = "observed"
 accuracy = "unknown"
 completeness = "unknown"
 
-[review.entity."WIFI_BB_CFG.BITS_11_13_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20109C18"]
+[review.entity."WIFI_BB_CFG.BIT_11_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20109C18", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_AGC"]
+provenance = "observed"
+accuracy = "unknown"
+completeness = "unknown"
+
+[review.entity."WIFI_BB_CFG.BITS_12_13_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20109C18", "ROM_REV0_PHY_AGC"]
 provenance = "observed"
 accuracy = "unknown"
 completeness = "unknown"
@@ -948,12 +954,16 @@ class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
-name = "BITS_11_13_OPAQUE"
-bits = "13:11"
+name = "BIT_11_OPAQUE"
+bits = "11"
 class = "plain"
-description = "Reviewed baseband AGC update mode used by initialization and subsequent register updates."
-values = [{ name = "INITIALIZATION", value = 1 }, { name = "REGISTER_UPDATES_ENABLED", value = 7 }]
-write-values-only = true
+description = "Complete rev0 ROM phy_bb_reg_init ORs this bit alone (0x800) in one fresh-read RMW; phy_bb_agc_reg_update ORs it with BITS_12_13_OPAQUE (0x3800)."
+
+[[registers.fields]]
+name = "BITS_12_13_OPAQUE"
+bits = "13:12"
+class = "plain"
+description = "Complete rev0 ROM phy_bb_agc_reg_update ORs these two bits with BIT_11_OPAQUE (0x3800) in one fresh-read RMW; phy_bb_reg_init leaves them."
 
 [[registers.fields]]
 name = "BITS_14_27_OPAQUE"

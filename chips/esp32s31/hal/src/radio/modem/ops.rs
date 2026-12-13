@@ -99,13 +99,22 @@ pub(crate) fn set_wifi_baseband_40mhz_state<P: Placement>(
     });
 }
 
-// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
+// SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION (`phy_bb_reg_init` ORs
+// 0x800), ROM_REV0_PHY_AGC (`phy_bb_agc_reg_update` ORs 0x3800); each one
+// fresh-read RMW that keeps the bits it does not set
+// (oer-notes/research/671-the-22-blocks-2026-12-13.md, blocks 21, 22).
 pub(crate) fn set_wifi_baseband_agc_update_mode<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio<P>,
-    value: oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque,
+    value: super::WifiBasebandAgcUpdate,
 ) {
     registers.modify_wifi_bb_cfg(|w| {
-        w.set_bits_11_13_opaque(value);
+        w.set_bit_11_opaque();
+        match value {
+            super::WifiBasebandAgcUpdate::Initialization => {}
+            super::WifiBasebandAgcUpdate::RegisterUpdatesEnabled => {
+                w.set_bits_12_13_opaque(U32::constant::<0x3>());
+            }
+        }
     });
 }
 

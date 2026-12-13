@@ -98,8 +98,16 @@ pub struct ModemSysconBluetoothObservation {
     pub controller_resets_released: bool,
 }
 
-/// The Wi-Fi baseband AGC update modes of `MODEM_SYSCON.WIFI_BB_CFG`.
-pub use oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bits11_13Opaque as WifiBasebandAgcUpdate;
+/// The Wi-Fi baseband AGC update of `MODEM_SYSCON.WIFI_BB_CFG`: what each
+/// of the vendor's two procedures ORs into bits 13:11, the others kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WifiBasebandAgcUpdate {
+    /// Complete rev0 ROM `phy_bb_reg_init`: bit 11 alone (`| 0x800`).
+    Initialization,
+    /// Complete rev0 ROM `phy_bb_agc_reg_update`: bits 11 to 13
+    /// (`| 0x3800`).
+    RegisterUpdatesEnabled,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BluetoothPhysicalClock {

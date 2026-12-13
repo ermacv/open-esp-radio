@@ -177302,50 +177302,19 @@ pub mod modem_syscon {
         /// Positioned bits of `BITS_4_10_OPAQUE`.
         pub const BITS_4_10_OPAQUE_MASK: u32 = 0x7f0;
 
-        /// Width of `BITS_11_13_OPAQUE` in bits.
-        pub const BITS_11_13_OPAQUE_WIDTH: u32 = 3;
-        /// Greatest unsigned image of `BITS_11_13_OPAQUE`.
-        pub const BITS_11_13_OPAQUE_MAX: u32 = 0x7;
-        /// Positioned bits of `BITS_11_13_OPAQUE`.
-        pub const BITS_11_13_OPAQUE_MASK: u32 = 0x3800;
+        /// Width of `BIT_11_OPAQUE` in bits.
+        pub const BIT_11_OPAQUE_WIDTH: u32 = 1;
+        /// Greatest unsigned image of `BIT_11_OPAQUE`.
+        pub const BIT_11_OPAQUE_MAX: u32 = 0x1;
+        /// Positioned bits of `BIT_11_OPAQUE`.
+        pub const BIT_11_OPAQUE_MASK: u32 = 0x800;
 
-        /// The declared values of the `BITS_11_13_OPAQUE` field.
-        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        pub enum Bits11_13Opaque {
-            Initialization = 0x1,
-            RegisterUpdatesEnabled = 0x7,
-        }
-
-        impl Bits11_13Opaque {
-            /// The value as the number of its field's width.
-            #[inline]
-            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
-                match self {
-                    Bits11_13Opaque::Initialization => {
-                        oer_portable_bounded::bits::U32::constant::<0x1>()
-                    }
-                    Bits11_13Opaque::RegisterUpdatesEnabled => {
-                        oer_portable_bounded::bits::U32::constant::<0x7>()
-                    }
-                }
-            }
-
-            /// The value positioned in its register.
-            #[inline]
-            pub const fn register_bits(self) -> u32 {
-                self.bits().place::<11>(0)
-            }
-
-            /// The declared value `bits`, if it is one.
-            #[inline]
-            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
-                match bits.get() {
-                    0x1 => Some(Self::Initialization),
-                    0x7 => Some(Self::RegisterUpdatesEnabled),
-                    _ => None,
-                }
-            }
-        }
+        /// Width of `BITS_12_13_OPAQUE` in bits.
+        pub const BITS_12_13_OPAQUE_WIDTH: u32 = 2;
+        /// Greatest unsigned image of `BITS_12_13_OPAQUE`.
+        pub const BITS_12_13_OPAQUE_MAX: u32 = 0x3;
+        /// Positioned bits of `BITS_12_13_OPAQUE`.
+        pub const BITS_12_13_OPAQUE_MASK: u32 = 0x3000;
 
         /// Width of `BITS_14_27_OPAQUE` in bits.
         pub const BITS_14_27_OPAQUE_WIDTH: u32 = 14;
@@ -177443,18 +177412,16 @@ pub mod modem_syscon {
                 oer_portable_bounded::bits::U32::<7>::field::<4>(self.0)
             }
 
-            /// Reviewed baseband AGC update mode used by initialization and subsequent register updates.
+            /// Complete rev0 ROM phy_bb_reg_init ORs this bit alone (0x800) in one fresh-read RMW; phy_bb_agc_reg_update ORs it with BITS_12_13_OPAQUE (0x3800).
             #[inline]
-            pub const fn bits_11_13_opaque(self) -> oer_portable_bounded::bits::U32<3> {
-                oer_portable_bounded::bits::U32::<3>::field::<11>(self.0)
+            pub const fn bit_11_opaque(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<11>(self.0).get() != 0
             }
 
-            /// The `BITS_11_13_OPAQUE` field as its declared value, if it is one.
+            /// Complete rev0 ROM phy_bb_agc_reg_update ORs these two bits with BIT_11_OPAQUE (0x3800) in one fresh-read RMW; phy_bb_reg_init leaves them.
             #[inline]
-            pub const fn bits_11_13_opaque_variant(self) -> Option<Bits11_13Opaque> {
-                Bits11_13Opaque::from_bits(oer_portable_bounded::bits::U32::<3>::field::<11>(
-                    self.0,
-                ))
+            pub const fn bits_12_13_opaque(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<12>(self.0)
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -177523,18 +177490,16 @@ pub mod modem_syscon {
                 oer_portable_bounded::bits::U32::<7>::field::<4>(self.0)
             }
 
-            /// Reviewed baseband AGC update mode used by initialization and subsequent register updates.
+            /// Complete rev0 ROM phy_bb_reg_init ORs this bit alone (0x800) in one fresh-read RMW; phy_bb_agc_reg_update ORs it with BITS_12_13_OPAQUE (0x3800).
             #[inline]
-            pub const fn bits_11_13_opaque(&self) -> oer_portable_bounded::bits::U32<3> {
-                oer_portable_bounded::bits::U32::<3>::field::<11>(self.0)
+            pub const fn bit_11_opaque(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<11>(self.0).get() != 0
             }
 
-            /// The `BITS_11_13_OPAQUE` field as its declared value, if it is one.
+            /// Complete rev0 ROM phy_bb_agc_reg_update ORs these two bits with BIT_11_OPAQUE (0x3800) in one fresh-read RMW; phy_bb_reg_init leaves them.
             #[inline]
-            pub const fn bits_11_13_opaque_variant(&self) -> Option<Bits11_13Opaque> {
-                Bits11_13Opaque::from_bits(oer_portable_bounded::bits::U32::<3>::field::<11>(
-                    self.0,
-                ))
+            pub const fn bits_12_13_opaque(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<12>(self.0)
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -177633,10 +177598,39 @@ pub mod modem_syscon {
                 self
             }
 
-            /// Set `BITS_11_13_OPAQUE`.
+            /// Set `BIT_11_OPAQUE` to one.
             #[inline]
-            pub fn set_bits_11_13_opaque(&mut self, value: Bits11_13Opaque) -> &mut Self {
-                self.0 = value.bits().place::<11>(self.0);
+            pub fn set_bit_11_opaque(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<11>(self.0);
+                self
+            }
+
+            /// Clear `BIT_11_OPAQUE` to zero.
+            #[inline]
+            pub fn clear_bit_11_opaque(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<11>(self.0);
+                self
+            }
+
+            /// Write `BIT_11_OPAQUE` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_bit_11_opaque(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<11>(self.0);
+                self
+            }
+
+            /// Set `BITS_12_13_OPAQUE`.
+            #[inline]
+            pub fn set_bits_12_13_opaque(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<2>,
+            ) -> &mut Self {
+                self.0 = value.place::<12>(self.0);
                 self
             }
 
