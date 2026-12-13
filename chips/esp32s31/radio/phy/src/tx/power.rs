@@ -607,8 +607,9 @@ pub(crate) fn power_control_point<
 }
 
 /// The longest [`tx_power`]'s calibration spins: the environment's two
-/// ends, each channel's table frequency, capacitance write and point, and
-/// the two reference codes.
+/// ends, each channel's table frequency, capacitance write and point, the
+/// two reference codes, and the first channel's frequency and capacitance
+/// written again after them.
 #[cfg(test)]
 pub(crate) const TX_POWER_BOUND: oer_portable_time::Duration = {
     let byte_write =
@@ -620,6 +621,8 @@ pub(crate) const TX_POWER_BOUND: oer_portable_time::Duration = {
                 * (crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
                     + byte_write
                     + POWER_CONTROL_POINT_BOUND.as_micros())
+            + crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
+            + byte_write
             + 2 * 4 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
     )
 };
@@ -772,6 +775,34 @@ fn calibrate<
                 // measured under another state (the capacitance written, the
                 // first point's channel), so it stays.
                 points.reference_codes = reference_codes::<D, K>(counter, registers, record, site)?;
+                // SOURCE: libphy `phy_tx_pwctrl_init` calls
+                // `phy_set_channel_rfpll_freq_new` and `phy_set_txcap_reg`,
+                // then `phy_pwdet_ref_code`, then `phy_tx_pwctrl_init_cal_new`,
+                // which calls them again before its first point
+                // (`phy_rfcal_pwrctrl`): the channel switched again, its
+                // enable pulse (`phy_freq_chan_en_sw`) a strobe of the
+                // frequency control, and the capacitance written again
+                // (oer-notes/research/671-five-blocks-read-2026-12-13.md,
+                // D). Repeated as the vendor's: that the strobe after the
+                // reference tone changes nothing is not shown.
+                crate::analog::rfpll::set_table_frequency::<D, K>(
+                    counter,
+                    registers,
+                    this.read(&CHANNEL_FREQUENCIES),
+                    record,
+                    WaitSite::TxPowerFrequency,
+                )?;
+                crate::analog::i2c::write_byte(
+                    counter,
+                    registers,
+                    TX_CAP_BYTE,
+                    crate::channel::tx_cap_value(
+                        this.read(&CHANNEL_FREQUENCIES),
+                        parameters.capacitance,
+                    ),
+                    record,
+                    WaitSite::TxCalibrationField,
+                )?;
             }
         }
         let base_attenuation = mode.base_attenuation();

@@ -271,15 +271,29 @@ mod tx_power {
                     if !vendor_byte(counter, hardware, byte) {
                         return;
                     }
-                    if code == 1
-                        && !vendor_reference_codes(
+                    if code == 1 {
+                        if !vendor_reference_codes(
                             counter,
                             hardware,
                             crate::tx::sar::ReadyPoll::Tone,
                             clear,
+                        ) {
+                            return;
+                        }
+                        // `phy_tx_pwctrl_init_cal_new`: the channel and its
+                        // capacitance again, after `phy_pwdet_ref_code`.
+                        if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+                            counter,
+                            hardware,
+                            crate::analog::rfpll::TableFrequency::new(code).expect("a channel"),
+                            &mut record,
+                            WaitSite::TxPowerFrequency,
                         )
-                    {
-                        return;
+                        .is_err()
+                            || !vendor_byte(counter, hardware, byte)
+                        {
+                            return;
+                        }
                     }
                 }
                 if !vendor_point(
@@ -360,7 +374,8 @@ mod tx_power {
     /// for channels 1, 6 and 11 the table frequency and the capacitance's
     /// byte (the channel's low bank, its top two bits set); on the first,
     /// the reference tone and the two reference codes of four conversions
-    /// each with their controls 0, 0x5555, then 0xaaaa; then the point.
+    /// each with their controls 0, 0x5555, then 0xaaaa, then the table
+    /// frequency and the byte again; then the point.
     #[test]
     fn wi_fi_s_graph_visits_its_three_channels_in_the_environment() {
         let (result, record) = run(
