@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, path::Path};
 
 pub mod compare;
 mod refresh;
-pub use compare::{Comparison, Verdict, compare_composition, compare_directories};
+pub use compare::{Comparison, compare_composition, compare_directories};
 pub use refresh::refresh;
 
 pub use oer_tools_image_report::FILE;
