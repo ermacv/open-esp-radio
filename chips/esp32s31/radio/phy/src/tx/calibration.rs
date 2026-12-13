@@ -552,7 +552,8 @@ pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
 /// `phy_get_power_atten`, whole: up to
 /// [`PHY_POWER_ATTENUATION_MAX_ITERATIONS`] of the tone at an attenuation
 /// and two tone conversions, the attenuation moved by the measured power's
-/// error until it lies within ±3.
+/// error until it lies within ±3; a move that leaves [0, 120] returns that
+/// bound at once.
 ///
 /// SOURCE: rev0 ROM `phy_get_power_atten`, size 278 bytes.
 ///
@@ -606,7 +607,17 @@ pub(crate) fn power_attenuation<
         } else {
             error
         };
-        let next = output.wrapping_add(delta).clamp(0, 120);
+        let next = output.wrapping_add(delta);
+        // SOURCE: rev0 ROM `phy_get_power_atten` +0xca..+0xd2 and
+        // +0x10c..+0x116: a next attenuation below 0 returns 0, one above
+        // 120 returns 120, at once (both jump to the epilogue at +0xda);
+        // only one within [0, 120] is measured again.
+        if !(0..=120).contains(&next) {
+            return Ok(PhyPowerAttenuationOutcome {
+                attenuation: attenuation_byte(next.clamp(0, 120)),
+                iterations: iteration.wrapping_add(1),
+            });
+        }
         previous_attenuation = output;
         previous_power = power;
         attenuation = next;
