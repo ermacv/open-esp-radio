@@ -13,14 +13,12 @@
 //! - an interrupt-table entry routes to a core with an interrupt stack only
 //!   (checked where the table is read, [`crate::interrupts`]).
 
-use std::fmt::Write as _;
-
 use oer_tools_chip_profile::{Profile, policy::StackPolicy};
+use oer_tools_image_report::harts::{Core, CoreStack, Cores};
 
 use super::{Image, Result, reachability::matches};
 
 /// The cores report of the runtime image.
-pub const REPORT: &str = "cores.txt";
 
 /// The linked functions with a name that matches one of `patterns`. Every
 /// name at a function's address is read, not its first only: a starter
@@ -80,7 +78,7 @@ fn linked_bytes(image: &Image, bottom: &str, top: &str) -> Result<Option<u64>> {
 
 /// Prove the runtime `image`'s unused cores and return the report: every
 /// core with its two stacks, used or proven unused.
-pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> Result<String> {
+pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> Result<Cores> {
     let boot_hart = profile
         .facts
         .interrupts
@@ -93,7 +91,10 @@ pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> 
     linked_ipc(image, profile)?;
     let starters = linked_starters(image, profile);
     used_harts(image, policy)?;
-    let mut report = String::from("core\ttask stack\tinterrupt stack\n");
+    let mut report = Cores {
+        cores: Vec::new(),
+        starters: Vec::new(),
+    };
     let started: Vec<_> = unused_tasks
         .iter()
         .filter(|core| **core != boot_hart)
@@ -131,30 +132,27 @@ pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> 
                 .into());
             }
         }
-        let describe = |unused: bool, kind: &str| -> Result<String> {
+        let describe = |unused: bool, kind: &str| -> Result<CoreStack> {
             Ok(if unused {
-                "unused: 0 bytes, no starter linked".to_owned()
+                CoreStack::Unused
             } else {
                 match linked_bytes(
                     image,
                     &format!("__runtime_cpu{core}_{kind}_stack_bottom"),
                     &format!("__runtime_cpu{core}_{kind}_stack_top"),
                 )? {
-                    Some(bytes) => format!("used: {bytes} bytes"),
-                    None => "used: not linked".to_owned(),
+                    Some(bytes) => CoreStack::Used { bytes },
+                    None => CoreStack::NotLinked,
                 }
             })
         };
-        writeln!(
-            report,
-            "{core}\t{}\t{}",
-            describe(unused_tasks.contains(core), "task")?,
-            describe(unused_interrupts.contains(core), "irq")?
-        )?;
+        report.cores.push(Core {
+            core: *core,
+            task: describe(unused_tasks.contains(core), "task")?,
+            interrupt: describe(unused_interrupts.contains(core), "irq")?,
+        });
     }
-    if !starters.is_empty() {
-        writeln!(report, "linked starters:\n  {}", starters.join("\n  "))?;
-    }
+    report.starters = starters;
     Ok(report)
 }
 

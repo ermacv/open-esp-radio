@@ -10,43 +10,18 @@
 //! `SOURCE:` lines): `mstatus` and the CLIC's `mintthresh`.
 
 use oer_tools_analysis_riscv_decode::Extensions;
-use std::fmt::Write as _;
+pub(crate) use oer_tools_image_report::masks::Mask;
+use oer_tools_image_report::masks::{MaskSite, Masking, Masks};
 
 use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Instruction, Operand, Reg};
 
 use crate::{Result, stack::Image};
-
-pub const REPORT: &str = "interrupt-masks.txt";
 
 /// `mstatus.MIE`, bit 3.
 ///
 /// SOURCE: RISC-V Privileged Architecture, "Machine Status Register
 /// (mstatus)", `MIE` (bit 3).
 const MIE: u32 = 1 << 3;
-
-/// What one instruction does to the hart's interrupts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Mask {
-    /// Clears `mstatus.MIE` by an immediate with bit 3.
-    ClearsMie,
-    /// Clears bits of `mstatus` named by a register: `MIE` among them or not.
-    ClearsMstatusBits,
-    /// Writes `mstatus` whole.
-    WritesMstatus,
-    /// Writes, sets or clears the CLIC's threshold.
-    WritesThreshold,
-}
-
-impl Mask {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::ClearsMie => "clears mstatus.MIE",
-            Self::ClearsMstatusBits => "clears mstatus bits by a register",
-            Self::WritesMstatus => "writes mstatus",
-            Self::WritesThreshold => "writes the threshold",
-        }
-    }
-}
 
 /// Whether `instruction` sets `mstatus.MIE`, or `mstatus` bits a register
 /// names.
@@ -196,34 +171,28 @@ pub(crate) fn sites(image: &Image) -> Result<Vec<(Site, String)>> {
     Ok(rows)
 }
 
-pub(crate) fn render(rows: &[(Site, String)]) -> String {
-    let mut report = String::from(
-        "Instructions that clear mstatus.MIE or write the CLIC threshold (a report, not a check)\naddress\tinstruction\tdoes\tfunction\n",
-    );
-    let listed: Vec<&(Site, String)> = rows
-        .iter()
-        .filter(|(site, _)| site.found != Found::Unmask)
-        .collect();
-    if listed.is_empty() {
-        report.push_str("none\n");
+/// The record's part of `rows`: each masking site, an unmask aside.
+pub(crate) fn part(rows: &[(Site, String)]) -> Masks {
+    Masks {
+        sites: rows
+            .iter()
+            .filter_map(|(site, function)| {
+                let found = match &site.found {
+                    Found::Mask { instruction, mask } => Masking::Mask {
+                        instruction: instruction.clone(),
+                        does: *mask,
+                    },
+                    Found::Unmask => return None,
+                    Found::Unread => Masking::Unread,
+                };
+                Some(MaskSite {
+                    address: site.address,
+                    found,
+                    function: function.clone(),
+                })
+            })
+            .collect(),
     }
-    for (site, function) in listed {
-        let (instruction, does) = match &site.found {
-            Found::Mask { instruction, mask } => (instruction.as_str(), mask.name()),
-            Found::Unmask => continue,
-            Found::Unread => (
-                "longer than 32 bits",
-                "unknown: the rest of the function is not read",
-            ),
-        };
-        // Writing into a String cannot fail.
-        let _ = writeln!(
-            report,
-            "{:#010x}\t{instruction}\t{does}\t{function}",
-            site.address
-        );
-    }
-    report
 }
 
 #[cfg(test)]

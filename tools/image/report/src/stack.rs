@@ -6,15 +6,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Append a line to the `String` `out`: what `writeln!` does to one, which
-/// cannot fail.
-macro_rules! push_line {
-    ($out:expr, $($arg:tt)*) => {{
-        $out.push_str(&format!($($arg)*));
-        $out.push('\n');
-    }};
-}
-
 /// The profiles of the roots of one stack report: for each, what makes up
 /// its bound.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

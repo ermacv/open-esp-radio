@@ -483,16 +483,14 @@ impl Gates {
                         &interrupt_stacks,
                         input.critical_section_hart,
                     )?;
-                    crate::write_over(
+                    outcome.add(
                         input.fs,
-                        input.output.join(crate::critical_section::REPORT),
-                        critical_section,
+                        input.output,
+                        Part::CriticalSection {
+                            section: critical_section,
+                        },
                     )?;
-                    crate::write_over(
-                        input.fs,
-                        input.output.join(crate::stack::cores::REPORT),
-                        cores,
-                    )?;
+                    outcome.add(input.fs, input.output, Part::Cores { cores })?;
                     laps.lap("runtime: cores and critical section");
                     let masks = crate::interrupt_masks::sites(&image)?;
                     // A report beside the masks; it decides nothing.
@@ -522,25 +520,21 @@ impl Gates {
                                 .map(|(index, &root)| (format!("T{index}"), root)),
                         )
                         .collect();
-                    crate::write_over(
+                    // In the order the bundle lists them.
+                    outcome.add(
                         input.fs,
-                        input.output.join(crate::stretches::REPORT),
-                        crate::stretches::render(&image, &stretch_roots, &masks),
+                        input.output,
+                        Part::Masks {
+                            masks: crate::interrupt_masks::part(&masks),
+                        },
                     )?;
-                    crate::write_over(
+                    outcome.add(
                         input.fs,
-                        input.output.join(crate::interrupt_masks::REPORT),
-                        crate::interrupt_masks::render(&masks),
+                        input.output,
+                        Part::Stretches {
+                            stretches: crate::stretches::part(&image, &stretch_roots, &masks),
+                        },
                     )?;
-                    outcome.reports.extend(
-                        [
-                            crate::critical_section::REPORT,
-                            crate::stack::cores::REPORT,
-                            crate::interrupt_masks::REPORT,
-                            crate::stretches::REPORT,
-                        ]
-                        .map(str::to_owned),
-                    );
                     laps.lap("runtime: interrupt masks and stretches");
                     outcome.sizes = Some(sizes::measure(&image, profile)?);
                     outcome
@@ -739,20 +733,15 @@ impl Gates {
                         outcome.results.push((STACK.to_owned(), result));
                         laps.lap("runtime: stack");
                     }
-                    if !sites.roots.is_empty() {
-                        sites.write(
+                    if !sites.is_empty() {
+                        outcome.add(
                             input.fs,
                             input.output,
-                            crate::stack::sites::RUNTIME_REPORT,
-                            crate::stack::sites::RUNTIME_JSON,
+                            Part::IndirectSites {
+                                elf: CheckedElf::Runtime,
+                                sites: sites.part(),
+                            },
                         )?;
-                        outcome.reports.extend(
-                            [
-                                crate::stack::sites::RUNTIME_REPORT,
-                                crate::stack::sites::RUNTIME_JSON,
-                            ]
-                            .map(str::to_owned),
-                        );
                         laps.lap("runtime: indirect sites");
                     }
                     if self.panics {
@@ -994,12 +983,6 @@ impl Gates {
                 for (label, bound) in audit.roots(input.policy) {
                     sites.add(&image, &label, bound);
                 }
-                sites.write(
-                    input.fs,
-                    input.output,
-                    crate::stack::sites::BOOTSTRAP_REPORT,
-                    crate::stack::sites::BOOTSTRAP_JSON,
-                )?;
                 outcome.add(
                     input.fs,
                     input.output,
@@ -1028,17 +1011,18 @@ impl Gates {
                         StackReport::Bootstrap.profile_file()
                     )),
                 }
+                outcome.add(
+                    input.fs,
+                    input.output,
+                    Part::IndirectSites {
+                        elf: CheckedElf::Bootstrap,
+                        sites: sites.part(),
+                    },
+                )?;
                 audit.check().map(Some)
             })() {
                 Ok(Some(warnings)) => {
                     outcome.warnings.extend(warnings);
-                    outcome.reports.extend(
-                        [
-                            crate::stack::sites::BOOTSTRAP_REPORT,
-                            crate::stack::sites::BOOTSTRAP_JSON,
-                        ]
-                        .map(str::to_owned),
-                    );
                     CheckResult::Passed
                 }
                 Ok(None) => CheckResult::MissingContract(

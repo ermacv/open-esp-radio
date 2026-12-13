@@ -1,32 +1,8 @@
-use oer_tools_image_stack::stretch::{Loop, Open, Stretch};
+use oer_tools_image_stack::stretch::Stretch;
 
 use std::collections::BTreeSet;
 
-use super::{count, unmasking_callees};
-
-#[test]
-fn a_count_with_a_loop_or_an_open_call_is_at_least() {
-    let mut stretch = Stretch {
-        instructions: 12,
-        ..Stretch::default()
-    };
-    assert_eq!(count(&stretch), "12 instructions");
-    stretch.loops.push(Loop {
-        function: 0,
-        head: 4,
-        instructions: 3,
-        calls: false,
-    });
-    assert_eq!(count(&stretch), "at least 12 instructions");
-    stretch.loops.clear();
-    stretch.open.insert(Open::Call(8));
-    assert_eq!(count(&stretch), "at least 12 instructions");
-    stretch.instructions = 0;
-    assert_eq!(
-        count(&stretch),
-        "no path from here ends: it does not return"
-    );
-}
+use super::unmasking_callees;
 
 #[test]
 fn a_callee_of_the_path_that_may_unmask_is_named() {
@@ -76,7 +52,7 @@ fn a_mask_whose_path_calls_an_unmasking_function_names_it_in_place_of_a_length()
         &[],
     );
     let sites = crate::interrupt_masks::sites(&image).unwrap();
-    let report = super::render(&image, &[], &sites);
+    let report = super::part(&image, &[], &sites).render();
     assert!(
         report.contains(
             "0x00001008 csrrci zero, 0x300, 8 in masking: unmasked in a callee, not followed: \

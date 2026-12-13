@@ -26,7 +26,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Append a line to the `String` `out`: what `writeln!` does to one, which
+/// cannot fail.
+macro_rules! push_line {
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
+
+pub mod harts;
+pub mod masks;
 pub mod memory;
+pub mod sites;
 pub mod stack;
 pub mod steps;
 
@@ -155,6 +167,19 @@ pub enum Part {
         elf: CheckedElf,
         stacks: stack::TaskStacks,
     },
+    /// The runtime's critical section confined to one hart.
+    CriticalSection { section: harts::CriticalSection },
+    /// The runtime's cores and their stacks.
+    Cores { cores: harts::Cores },
+    /// The runtime's instructions that mask interrupts.
+    Masks { masks: masks::Masks },
+    /// The runtime's longest stretches.
+    Stretches { stretches: masks::Stretches },
+    /// The indirect sites one ELF's roots take.
+    IndirectSites {
+        elf: CheckedElf,
+        sites: sites::IndirectSites,
+    },
 }
 
 /// The stacks a stack report covers.
@@ -213,6 +238,14 @@ impl Part {
             Self::Frames { elf, .. } => frames_file(*elf),
             Self::Reachability { stack, .. } => stack.reachability_file(),
             Self::TaskStacks { elf, .. } => task_stacks_file(*elf),
+            Self::CriticalSection { .. } => "critical-section.txt",
+            Self::Cores { .. } => "cores.txt",
+            Self::Masks { .. } => "interrupt-masks.txt",
+            Self::Stretches { .. } => "runtime-stretches.txt",
+            Self::IndirectSites { elf, .. } => match elf {
+                CheckedElf::Runtime => "runtime-indirect-sites.txt",
+                CheckedElf::Bootstrap => "bootstrap-indirect-sites.txt",
+            },
         }
     }
 
@@ -223,6 +256,11 @@ impl Part {
             Self::Frames { frames, .. } => frames.render(),
             Self::Reachability { reachability, .. } => reachability.render(),
             Self::TaskStacks { stacks, .. } => stacks.render(),
+            Self::CriticalSection { section } => section.render(),
+            Self::Cores { cores } => cores.render(),
+            Self::Masks { masks } => masks.render(),
+            Self::Stretches { stretches } => stretches.render(),
+            Self::IndirectSites { sites, .. } => sites.render(),
         }
     }
 }
