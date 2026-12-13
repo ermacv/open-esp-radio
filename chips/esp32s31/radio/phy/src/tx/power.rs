@@ -38,6 +38,49 @@ impl PhyTxTargetPowerPair {
     };
 }
 
+/// The cap the tuned channel puts on every rate's target, beside the
+/// application's maximum: none, or channel 14's with its option on.
+/// The PHY answers it from the channel it tuned
+/// ([`crate::PhyState::channel_power_cap`]); nothing keeps it.
+///
+/// SOURCE: pinned `libphy.a`, `phy_chan14_mic_cfg_new`: with channel 14's
+/// option on (`phy_param[38]`), a switch to channel 14 calls
+/// `phy_set_most_tpw(phy_param[36])`, and `phy_param[36]` is 0x30 in the
+/// library's `.data`, written by nobody; any other channel calls
+/// `phy_set_most_tpw(phy_param[6])`. `phy_set_most_tpw` stores its
+/// argument into `phy_param[6]`, which the ROM's `phy_get_chan_target_power`
+/// reads as every rate's maximum (`phy_wifi_get_target_power`,
+/// `phy_get_most_tpw`; oer-notes
+/// `research/633-channel-14-branch-cells-2026-12-12.md`).
+///
+/// **What the vendor does otherwise, and ours does not.** The vendor keeps
+/// the cap in the application's own cell: after one switch to channel 14
+/// the maximum stays 0x30 on every channel until the application calls
+/// `wifi_set_max_tpw` again. Ours keeps the application's maximum
+/// ([`PhyTxTargetPowerProfile`]) and the channel's cap apart and takes the
+/// lesser where the table is built, so on channels 1 to 13 after a visit to
+/// 14 the maximum is the application's. On channels 1 to 13 without a visit
+/// to 14 the two agree. The owner's word, 2026-12-12 (tasks/633). Not shown
+/// on a board: no frame is sent on channel 14 without the owner's word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhyChannelPowerCap {
+    /// No cap beyond the application's maximum.
+    None,
+    /// Channel 14 with its option on: `phy_param[36]`, 0x30 quarter dBm.
+    Channel14Mic,
+}
+
+impl PhyChannelPowerCap {
+    /// The cap in quarter dBm, the unit of [`PhyTxTargetPowerProfile`]'s
+    /// targets; none for no cap.
+    const fn quarter_dbm(self) -> Option<i8> {
+        match self {
+            Self::None => None,
+            Self::Channel14Mic => Some(0x30),
+        }
+    }
+}
+
 /// Rust-owned replacement for the target-power part of `phy_get_max_pwr`.
 ///
 /// SOURCE\[`ROM_REV0_PHY_GET_MAX_PWR`]: complete rev0 ROM
@@ -102,18 +145,25 @@ impl PhyTxTargetPowerProfile {
         self
     }
 
-    /// Produce the two calibrated indices returned by the ROM root for a rate.
+    /// Produce the two calibrated indices returned by the ROM root for a
+    /// rate, every target under the application's maximum and `cap`, the
+    /// tuned channel's.
     ///
     /// Codes 32..=40 map beyond the recovered 18-byte target array and are
     /// reserved by the current MAC tables. They fail closed to zero instead of
     /// indexing outside owned state as the ROM routine can.
-    pub fn pair(&self, rate: u8) -> PhyTxTargetPowerPair {
+    pub fn pair(&self, rate: u8, cap: PhyChannelPowerCap) -> PhyTxTargetPowerPair {
         let Some(slots) = RATE_TARGETS.get(usize::from(rate)).copied().flatten() else {
             return PhyTxTargetPowerPair::ZERO;
         };
         // The calibrated maximum, lowered by the regulatory ceiling
-        // (`with_maximum_quarter_dbm`), bounds every signed target.
-        let target = |slot: TargetSlot| self.at(slot).min(self.maximum);
+        // (`with_maximum_quarter_dbm`) and by the channel's cap, bounds every
+        // signed target.
+        let maximum = match cap.quarter_dbm() {
+            Some(cap) => self.maximum.min(cap),
+            None => self.maximum,
+        };
+        let target = |slot: TargetSlot| self.at(slot).min(maximum);
         PhyTxTargetPowerPair {
             primary: target(slots.primary) >> 2,
             alternate: target(slots.alternate) >> 2,

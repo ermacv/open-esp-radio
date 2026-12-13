@@ -185,7 +185,7 @@ pub use state::{
     CalibrationThreshold, Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig,
     PhyState, PhyWifiCalibration,
 };
-pub use tx::power::{PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
+pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
     analog::{
         dcode::PhyDcodeOutcome, pbus::PhyPbusClearOutcome, rfpll::TableFrequency,

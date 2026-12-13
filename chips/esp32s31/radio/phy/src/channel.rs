@@ -160,6 +160,10 @@ pub struct ChannelRequest {
     pub width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth,
 }
 
+/// Channel 14's frequency, 2 484 MHz, where channel 14's branch writes its
+/// field and caps the power.
+pub(crate) const CHANNEL_14: TableFrequency = crate::analog::rfpll::table_frequency!(14);
+
 /// The channel the registration tunes, as the vendor's: channel 11,
 /// bandwidth image 0.
 ///
@@ -172,10 +176,6 @@ pub const REGISTRATION_CHANNEL: ChannelRequest = ChannelRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyChipChannelFailure {
-    /// Channel 14's option is on: the switch's channel-14 branch is not
-    /// written yet, so the channel refuses the option on every channel,
-    /// before any write.
-    Channel14MicEnabled,
     /// The temperature read; the record keeps
     /// [`crate::record::WaitSite::ChannelTemperature`].
     Temperature(crate::fault::PhyFault),

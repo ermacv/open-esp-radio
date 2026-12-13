@@ -32,8 +32,10 @@ use crate::{
 pub enum Channel14Mic {
     /// The vendor's procedure treats channel 14 as any channel.
     Off,
-    /// The switch's channel-14 branch runs. Refused by the channel until
-    /// that branch is written (`PhyChipChannelFailure::Channel14MicEnabled`).
+    /// The switch's channel-14 branch runs: at every switch it writes
+    /// channel 14's field and publishes the TX gain again, and the tuned
+    /// channel 14 caps every rate's target
+    /// ([`crate::PhyChannelPowerCap`]).
     On,
 }
 
@@ -646,6 +648,18 @@ impl PhyState {
     /// signed byte the vendor reads.
     pub(crate) const fn wifi_tx_gain_base(&self) -> i8 {
         self.wifi.tracking_gain_base as i8
+    }
+
+    /// The cap the tuned channel puts on every rate's target: channel 14's
+    /// with its option on, none otherwise. Computed from the request the
+    /// last channel tuned and the registration's option; nothing keeps it.
+    pub fn channel_power_cap(&self) -> crate::PhyChannelPowerCap {
+        match self.config.channel_14_mic {
+            Channel14Mic::On if self.wifi.channel.frequency == crate::channel::CHANNEL_14 => {
+                crate::PhyChannelPowerCap::Channel14Mic
+            }
+            Channel14Mic::On | Channel14Mic::Off => crate::PhyChannelPowerCap::None,
+        }
     }
 
     /// The request the last channel tuned.

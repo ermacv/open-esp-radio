@@ -167,9 +167,8 @@ impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
 ///
 /// # Errors
 ///
-/// Channel 14's option is on (nothing written), or a procedure stopped it
-/// (its site in the record), after the take-downs of the scopes it had
-/// opened.
+/// A procedure stopped it (its site in the record), after the take-downs
+/// of the scopes it had opened.
 pub fn channel<D, K, R, O>(
     counter: &K,
     registers: &mut R,
@@ -184,9 +183,6 @@ where
     R: SharedPhyAccess,
     O: PhyTargetObserver,
 {
-    if matches!(state.channel_14_mic(), crate::Channel14Mic::On) {
-        return Err(Failure::Channel14MicEnabled);
-    }
     within(
         AgcOff {
             registers: &mut *registers,
@@ -283,16 +279,7 @@ where
         registers,
         u32::from(crate::channel::channel_to_frequency(channel_number(tuned))),
     );
-    // DATUM: the gain image, 186 bytes, built in this frame from the TX
-    // chain's places and published whole.
-    let image = wifi_tx_gain_image(state.tx_results(), tuned, state.wifi_tx_gain_base());
-    crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
-    // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
-    // nested inside this one: its enter selects nothing at any depth past
-    // the outermost, its leave forces again at depth one.
-    if let Some(force) = depth.nested().leave() {
-        crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
-    }
+    publish_wifi_gain::<D, _, _>(counter, registers, state, tuned, depth);
     let captured = crate::analog::i2c::read_byte(
         counter,
         registers,
@@ -303,6 +290,83 @@ where
     .map_err(Failure::TxCap)?;
     frequency::publish_tx_cap(registers, captured);
     frequency::configure_channel_cbw(registers, width);
+    if matches!(state.channel_14_mic(), crate::Channel14Mic::On) {
+        channel_14_branch::<D, _, _>(counter, registers, state, tuned, depth);
+    }
     agc::configure_rx_compensation(registers);
     Ok(())
+}
+
+/// `phy_wifi_set_tx_gain_new(channel, 0)`: the Wi-Fi gain image of `tuned`
+/// published whole.
+fn publish_wifi_gain<D, K, R>(
+    counter: &K,
+    registers: &mut R,
+    state: &PhyState,
+    tuned: crate::analog::rfpll::TableFrequency,
+    depth: PhyForceTxRxDepth,
+) where
+    D: PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyAccess,
+{
+    // DATUM: the gain image, 186 bytes, built in this frame from the TX
+    // chain's places and published whole.
+    let image = wifi_tx_gain_image(state.tx_results(), tuned, state.wifi_tx_gain_base());
+    crate::hardware::publish_phy_tx_gain_memory(registers, false, &image);
+    // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
+    // nested inside this one: its enter selects nothing at any depth past
+    // the outermost, its leave forces again at depth one.
+    if let Some(force) = depth.nested().leave() {
+        crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
+    }
+}
+
+/// Channel 14's branch, with its option on: channel 14's field for the
+/// channel tuned, then the TX gain published again.
+///
+/// SOURCE: pinned `libphy.a`, `phy_chip_set_chan` +0xb2..+0xc6: with
+/// `phy_param[38]` set it calls `phy_chan14_mic_cfg_new(channel == 14)`
+/// after `phy_bb_cbw_chan_cfg` and before `phy_11p_set` and the RX
+/// compensation. `phy_chan14_mic_cfg_new` writes the field, then calls
+/// `phy_set_most_tpw` with `phy_param[36]` on channel 14, `phy_param[6]`
+/// elsewhere, which stores it into `phy_param[6]` and calls
+/// `phy_wifi_set_tx_gain_new(phy_param[0x11c], 0)`. The cap that store
+/// makes is not kept here: the tuned channel answers it
+/// ([`PhyState::channel_power_cap`]), and the per-rate table is built by
+/// its owner ([`crate::PhyChannelPowerCap`] says what departs).
+fn channel_14_branch<D, K, R>(
+    counter: &K,
+    registers: &mut R,
+    state: &PhyState,
+    tuned: crate::analog::rfpll::TableFrequency,
+    depth: PhyForceTxRxDepth,
+) where
+    D: PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyAccess,
+{
+    use oer_chips_esp32s31_hal::radio::phy::baseband::{
+        PhyChannel14Field, configure_channel_14_field,
+    };
+    configure_channel_14_field(
+        registers,
+        if tuned == crate::channel::CHANNEL_14 {
+            PhyChannel14Field::Channel14
+        } else {
+            PhyChannel14Field::OtherChannel
+        },
+    );
+    // REDUNDANT: the TX gain's second publication, `phy_set_most_tpw`'s
+    // tail call `phy_wifi_set_tx_gain_new(phy_param[0x11c], 0)`. It writes
+    // the image the switch's own publication wrote (`phy_chip_set_chan_misc_new`
+    // calls the same function with the same arguments): the image reads
+    // `phy_param[0xa8..0xbc]` and `[7]`, and the ROM's `phy_wifi_get_tx_gain`
+    // adds the constant 84, not `phy_param[6]`, which `phy_set_most_tpw`
+    // stored just before (Blobray over the pinned libphy and ROM; oer-notes
+    // `research/633-channel-14-branch-cells-2026-12-12.md`). Not known:
+    // whether the hardware needs the gain memory written again after
+    // channel 14's field; only a stand run on channel 14 can show it, and
+    // none is made without the owner's word, so it stays.
+    publish_wifi_gain::<D, _, _>(counter, registers, state, tuned, depth);
 }

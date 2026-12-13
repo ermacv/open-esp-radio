@@ -170,8 +170,9 @@ async fn vendor_order<A: Answers>(
     state: &mut PhyState,
     depth: PhyForceTxRxDepth,
     request: ChannelRequest,
+    mic: crate::Channel14Mic,
 ) -> Result<(), Failure> {
-    use oer_chips_esp32s31_hal::radio::phy::{agc, frequency, i2c};
+    use oer_chips_esp32s31_hal::radio::phy::{agc, baseband, frequency, i2c};
     agc::disable(hardware);
     if let Some(force) = depth.enter() {
         crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
@@ -213,6 +214,23 @@ async fn vendor_order<A: Answers>(
         // one the write put there, which the command memory takes.
         frequency::publish_tx_cap(hardware, capacitance);
         frequency::configure_channel_cbw(hardware, request.width);
+        // Channel 14's branch, with its option on (`phy_chan14_mic_cfg_new`):
+        // the field, 1 on channel 14 and 3 elsewhere, then
+        // `phy_set_most_tpw`'s publication of the same image.
+        if mic == crate::Channel14Mic::On {
+            baseband::configure_channel_14_field(
+                hardware,
+                if request.frequency.mhz() == 2_484 {
+                    baseband::PhyChannel14Field::Channel14
+                } else {
+                    baseband::PhyChannel14Field::OtherChannel
+                },
+            );
+            crate::hardware::publish_phy_tx_gain_memory(hardware, false, &image);
+            if let Some(force) = depth.nested().leave() {
+                crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
+            }
+        }
         agc::configure_rx_compensation(hardware);
         Ok(())
     }
@@ -238,7 +256,15 @@ fn compared(
         |log| answers(&program(log, depth)),
         |log| {
             let (answer, _) = over(log, async |timer, hardware, state| {
-                vendor_order(timer, hardware, state, depth, REQUEST).await
+                vendor_order(
+                    timer,
+                    hardware,
+                    state,
+                    depth,
+                    REQUEST,
+                    crate::Channel14Mic::Off,
+                )
+                .await
             });
             answers(&answer);
         },
@@ -270,13 +296,119 @@ fn each_width_s_trace_is_the_vendor_s() {
             |log| assert_eq!(program_of(log, depth, request), Ok(())),
             |log| {
                 let (answer, _) = over(log, async |timer, hardware, state| {
-                    vendor_order(timer, hardware, state, depth, request).await
+                    vendor_order(
+                        timer,
+                        hardware,
+                        state,
+                        depth,
+                        request,
+                        crate::Channel14Mic::Off,
+                    )
+                    .await
                 });
                 assert_eq!(answer, Ok(()));
             },
         );
         assert_eq!(difference, None, "{request:?}");
     }
+}
+
+/// With channel 14's option on, the branch's trace is the vendor's on a
+/// switch to 14, a switch from 14 and a switch between two other channels;
+/// the tuned channel's power cap is channel 14's on 14 alone.
+#[test]
+fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
+    use crate::{
+        Channel14Mic::On, PhyChannelPowerCap, PhyChannelWidth, analog::rfpll::table_frequency,
+    };
+    let at = |frequency| ChannelRequest {
+        frequency,
+        width: PhyChannelWidth::Mhz20,
+    };
+    let (six, eleven, fourteen) = (
+        at(table_frequency!(6)),
+        at(table_frequency!(11)),
+        at(table_frequency!(14)),
+    );
+    let on = PhyConfig::production().with_channel_14_mic(On);
+    for (before, request, cap) in [
+        (six, fourteen, PhyChannelPowerCap::Channel14Mic),
+        (fourteen, six, PhyChannelPowerCap::None),
+        (eleven, six, PhyChannelPowerCap::None),
+    ] {
+        let depth = PhyForceTxRxDepth::OUTERMOST;
+        let difference = oer_tools_test_journal::compare_runs(
+            ready,
+            |log| {
+                let (answer, state) = over_on(on, log, async |timer, hardware, state| {
+                    state.apply_tuned(before);
+                    channel::<RomShortDelay, _, _, _>(
+                        timer,
+                        hardware,
+                        &mut NoopPhyTargetObserver,
+                        state,
+                        depth,
+                        request,
+                    )
+                });
+                assert_eq!(answer, Ok(()));
+                assert_eq!(state.channel_power_cap(), cap, "{request:?}");
+            },
+            |log| {
+                let (answer, _) = over_on(on, log, async |timer, hardware, state| {
+                    state.apply_tuned(before);
+                    vendor_order(timer, hardware, state, depth, request, On).await
+                });
+                assert_eq!(answer, Ok(()));
+            },
+        );
+        assert_eq!(difference, None, "{before:?} -> {request:?}");
+    }
+}
+
+/// Channel 14, then 6, with the option on: on 6 the maximum is the
+/// application's again, nothing kept from 14 (the departure from the
+/// vendor, whose maximum stays channel 14's).
+#[test]
+fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
+    use crate::{
+        Channel14Mic::On, PhyChannelPowerCap, PhyChannelWidth, PhyTxTargetPowerProfile,
+        analog::rfpll::table_frequency,
+    };
+    let mut log = JournalLog::new(ready());
+    let profile = PhyTxTargetPowerProfile::PRODUCTION;
+    let (caps, _) = over_on(
+        PhyConfig::production().with_channel_14_mic(On),
+        &mut log,
+        async |timer, hardware, state| {
+            let mut caps = std::vec::Vec::new();
+            for frequency in [table_frequency!(14), table_frequency!(6)] {
+                let request = ChannelRequest {
+                    frequency,
+                    width: PhyChannelWidth::Mhz20,
+                };
+                let answer = channel::<RomShortDelay, _, _, _>(
+                    timer,
+                    hardware,
+                    &mut NoopPhyTargetObserver,
+                    state,
+                    PhyForceTxRxDepth::OUTERMOST,
+                    request,
+                );
+                assert_eq!(answer, Ok(()));
+                caps.push(state.channel_power_cap());
+            }
+            caps
+        },
+    );
+    assert_eq!(
+        caps,
+        [PhyChannelPowerCap::Channel14Mic, PhyChannelPowerCap::None]
+    );
+    // Rate 0's target, 0x50 quarter dBm in the production profile: on 14
+    // under the cap 0x30, on 6 the application's own.
+    assert_eq!(profile.pair(0, caps[0]).primary, 0x30 >> 2);
+    assert_eq!(profile.pair(0, caps[1]).primary, 0x50 >> 2);
 }
 
 #[test]
@@ -435,61 +567,49 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
     assert!(writes(&trace) < writes(&places(&success)));
 }
 
-/// With channel 14's option on, the channel refuses every request before
-/// any write: its branch is not written yet.
-#[test]
-fn a_refused_request_writes_nothing() {
-    let mut log = JournalLog::new(ready());
-    let (answer, state) = over_on(
-        PhyConfig::production().with_channel_14_mic(crate::Channel14Mic::On),
-        &mut log,
-        async |timer, hardware, state| {
-            channel::<RomShortDelay, _, _, _>(
-                timer,
-                hardware,
-                &mut NoopPhyTargetObserver,
-                state,
-                PhyForceTxRxDepth::OUTERMOST,
-                REQUEST,
-            )
-        },
-    );
-    assert_eq!(answer, Err(Failure::Channel14MicEnabled));
-    assert_eq!(
-        state.current_wifi_request(),
-        crate::channel::REGISTRATION_CHANNEL
-    );
-    let acquired = {
-        let mut log = JournalLog::new(ready());
-        over(&mut log, async |_timer, _hardware, _state| {});
-        places(&log).len()
-    };
-    assert_eq!(places(&log).len(), acquired);
-}
-
-/// Channel 14 runs the channel's whole program, as any channel, and
-/// answers what it tuned.
+/// With channel 14's option off, channel 14 runs the channel's whole
+/// program as any channel, the vendor's trace without the branch, and puts
+/// no cap on the power.
 #[test]
 fn channel_14_runs_the_program_and_tunes() {
-    let mut log = JournalLog::new(ready());
-    let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        channel::<RomShortDelay, _, _, _>(
-            timer,
-            hardware,
-            &mut NoopPhyTargetObserver,
-            state,
-            PhyForceTxRxDepth::OUTERMOST,
-            ChannelRequest {
-                frequency: crate::analog::rfpll::table_frequency!(14),
-                width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
-            },
-        )
-    });
-    assert_eq!(answer, Ok(()));
-    assert_eq!(
-        state.current_wifi_request().frequency,
-        crate::analog::rfpll::table_frequency!(14)
+    let fourteen = ChannelRequest {
+        frequency: crate::analog::rfpll::table_frequency!(14),
+        width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+    };
+    let depth = PhyForceTxRxDepth::OUTERMOST;
+    let difference = oer_tools_test_journal::compare_runs(
+        ready,
+        |log| {
+            let (answer, state) = over(log, async |timer, hardware, state| {
+                channel::<RomShortDelay, _, _, _>(
+                    timer,
+                    hardware,
+                    &mut NoopPhyTargetObserver,
+                    state,
+                    depth,
+                    fourteen,
+                )
+            });
+            assert_eq!(answer, Ok(()));
+            assert_eq!(state.current_wifi_request(), fourteen);
+            assert_eq!(state.channel_power_cap(), crate::PhyChannelPowerCap::None);
+        },
+        |log| {
+            let (answer, _) = over(log, async |timer, hardware, state| {
+                vendor_order(
+                    timer,
+                    hardware,
+                    state,
+                    depth,
+                    fourteen,
+                    crate::Channel14Mic::Off,
+                )
+                .await
+            });
+            assert_eq!(answer, Ok(()));
+        },
     );
+    assert_eq!(difference, None);
 }
 
 /// The program writes what it tuned and the temperature it read into the

@@ -392,8 +392,13 @@ are the vendor's. It reads the TX chain's places by reference, writes the
 temperature it reads and the request it tunes into the state. A request
 (`ChannelRequest`) holds a frequency of the PHY's table (`TableFrequency`)
 and a width (`PhyChannelWidth`); a caller converts its own channel kind
-where it holds it, and the PHY refuses at run time only channel 14's
-option, whose branch is not written yet. Its frequency step is
+where it holds it; the channel refuses nothing before its writes. With
+channel 14's option on (`Channel14Mic::On`, the registration's choice)
+every switch also writes channel 14's field and publishes the TX gain
+again, as `phy_chan14_mic_cfg_new` does, and the tuned channel answers
+its power cap (`PhyState::channel_power_cap`), which the owner of the
+MAC's per-rate table applies when it builds it
+(`PhyTxTargetPowerProfile::pair`). Its frequency step is
 `set_table_frequency`; its two TX-capacitance transactions are whole
 analog-bus transactions (`analog::i2c::write_byte`, `read_byte`). Every
 wait in it is a spun settle, so its longest stretch is the whole channel:

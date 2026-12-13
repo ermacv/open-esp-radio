@@ -314,6 +314,21 @@ pub fn configure_tx_pa_on<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     });
 }
 
+/// Channel 14's field of `WIFI_BB + 0x400`, one read-modify-write.
+/// SOURCE: [`crate::radio::phy::baseband::PhyChannel14Field`].
+pub fn configure_channel_14_field<P: PhyPlacement>(
+    bb: &mut BasebandRegisters<P>,
+    field: crate::radio::phy::baseband::PhyChannel14Field,
+) {
+    let image = match field {
+        crate::radio::phy::baseband::PhyChannel14Field::Channel14 => U32::constant::<0x1>(),
+        crate::radio::phy::baseband::PhyChannel14Field::OtherChannel => U32::constant::<0x3>(),
+    };
+    bb.wifi_bb.modify_word_0400_opaque(|w| {
+        w.set_bits_13_14_opaque(image);
+    });
+}
+
 /// Apply the local prefix of complete rev0 ROM `phy_bb_reg_init`.
 pub fn initialize_baseband_prefix<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
