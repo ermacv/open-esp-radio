@@ -166,8 +166,19 @@ of the time plane where they differ.
 | `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `PhyState::set_temperature_tracking_debug(2, 0)`, then `pass` with the registered state's policy | as `registration`, `--detector` too |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
 | `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration` | as `registration` |
+| `track-rfpll-forced` | `phy_track_temp_debug(1, 0)`, then `phy_rfpll_cap_track_new` with `phy_param_track_tot`'s argument, after the registration: the RFPLL's threshold zero, the correction due | `PhyState::set_temperature_tracking_debug(1, 0)`, then `rfpll` | as `registration` |
+| `track-calibration-forced` | `phy_track_temp_debug(2, 0)`, then `phy_cal_param_track` with `phy_param_track_tot`'s arguments, after the registration: the calibration's threshold zero, both its branches due | `PhyState::set_temperature_tracking_debug(2, 0)`, then `calibration` | as `registration`, `--detector` too |
 
-The power detector reads a parabola only where the TX DC search through it is compared (`registration`, `pass-forced`); every other comparison takes it quiet, every sample zero.
+The power detector reads a parabola only where the TX DC search through it is compared (`registration`, `pass-forced`, `track-calibration-forced`); every other comparison takes it quiet, every sample zero.
+
+`track-rfpll` and `track-calibration` make no access on either side: each
+child returns at its entry when the temperature has moved less than its
+threshold since its last correction (`phy_rfpll_cap_track_new`: under 15
+from `phy_param + 0x130`; `phy_cal_param_track`: under 30 from
+`phy_param + 0x190`; Blobray `function-records`). Right after the
+registration the move is zero, so these two compare the entry's
+condition alone. Their `-forced` rows set the threshold to zero, as
+`pass-forced` does for the pass, and compare the branch.
 
 A second entry (`close` and the rows after it) runs in the machine the
 registration left (`journal-run`'s `run_after`): the same memory, the same
@@ -184,7 +195,7 @@ global ones, which write the coexistence block, are `libcoexist.a`'s
 stubs run: a whole vendor image writes the coexistence block there, the
 run does not.
 
-`pass-forced`'s report also splits the entry by procedure. The vendor's
+`pass-forced`'s and `track-calibration-forced`'s reports also split the entry by procedure. The vendor's
 run marks each call `phy_cal_param_track` makes (`Calls::marked`), and
 where the two sides' writes are the same in order and value up to a
 procedure's start, that start carries onto our record by the number of
