@@ -311,7 +311,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   one of them waits in the middle of its work; the others run to their end
   at each entry. A source's interrupt handler shares no state with
   anything: it reads and acknowledges its hardware, latches what it read
-  and pends. A machine has one entry, its level's task,
+  and pends. The strict code of a hardware handler and of the terminal
+  path (the exception entry, the panic entry and hook, the fatal reset)
+  touches no cached data: what it reaches lies in SRAM. A machine has one entry, its level's task,
   however many sources feed it; what must react sooner than the
   application is the task of a level below the handlers. A driver's
   handler, its levels' tasks and its port's task are on one hart; only the

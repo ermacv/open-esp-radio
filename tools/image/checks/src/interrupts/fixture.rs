@@ -76,7 +76,6 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
         handler_code: HandlerCode::default(),
         code_placement: CodePlacement::default(),
         panic_code: HandlerCode::default(),
-        panic_hook_data: Vec::new(),
         terminal_data: Vec::new(),
         contract: contract(),
         table: Vec::new(),

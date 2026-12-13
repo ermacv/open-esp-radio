@@ -116,8 +116,14 @@ result. Frame exceptions do not change the guard reports or whole-stack bounds.
 
 Interrupt entries, handlers and the executor code they run must execute from
 SRAM or the analysed mask ROM. The panic path, compiler panic entries and the
-image panic hook retain their independent checks; static references from the
-hook and its resolved callees must also avoid cached memory.
+image panic hook retain their independent checks. The strict code of a
+hardware handler and of the terminal path (the exception entry's strict code,
+the panic entry and hook and what they reach) references no cached data: a
+static reference of it into cached memory that is not code fails the image
+under every policy, by function, site and address
+(`hardware and terminal data` in `interrupt-stack.txt`). The image linker
+moves what it reaches into SRAM (below), so a reference left is one no input
+section holds.
 
 Each interrupt table entry declares its class (`oer_chips_family_platform_interrupt_table::Class`,
 the byte at `table-class`); the level of a hart's `Executor` entry is the
