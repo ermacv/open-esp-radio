@@ -389,9 +389,7 @@ fn cap_search<
 >(
     bus: &mut Bus<'_, K, R>,
 ) -> Result<CapSearch, PhyFault> {
-    let low = bus.read_byte(CALIBRATED_LOW)?;
-    let high = bus.read_field(CALIBRATED_HIGH)?;
-    let initial = u16::from_le_bytes([low, high]);
+    let initial = calibrated_cap(bus)?;
     bus.write_field(SEARCH_ENABLE)?;
     let mut accepted = Accepted::default();
     for direction in [Direction::Down, Direction::Up] {
@@ -406,6 +404,44 @@ fn cap_search<
         initial_cap: initial,
         selected_cap: selected,
         accepted_samples: accepted.count,
+    })
+}
+
+/// `phy_read_pll_cap`: the calibrated capacitor, its low byte and its
+/// ninth bit, two bus reads.
+fn calibrated_cap<
+    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyAccess,
+>(
+    bus: &mut Bus<'_, K, R>,
+) -> Result<u16, PhyFault> {
+    let low = bus.read_byte(CALIBRATED_LOW)?;
+    let high = bus.read_field(CALIBRATED_HIGH)?;
+    Ok(u16::from_le_bytes([low, high]))
+}
+
+/// `phy_read_pll_cap`, alone: the calibrated capacitor as the RFPLL holds
+/// it now, two bus reads (two polls, 40 µs at most).
+///
+/// SOURCE: rev0 ROM `phy_read_pll_cap` (Blobray `function-records`, pin
+/// `esp32s31/rom`): block `0x62` register 5, then register 7's bits 1:0
+/// as the ninth and tenth bits.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: a read's wait ran out; the record keeps its
+/// byte and `site`.
+pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<u16, PhyFault> {
+    calibrated_cap(&mut Bus {
+        counter,
+        registers,
+        record,
+        site,
     })
 }
 

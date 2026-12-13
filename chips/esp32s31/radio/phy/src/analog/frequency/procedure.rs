@@ -20,7 +20,7 @@ use super::{
 use crate::{
     analog::{
         i2c::{Byte, FieldValue, analog_i2c, read_byte, write_byte, write_field},
-        rfpll::{RfpllFrequencyRequest, set_frequency},
+        rfpll::{RfpllFrequencyRequest, read_calibrated_cap, set_frequency},
     },
     executor::wait::PhyShortDelay,
     fault::PhyFault,
@@ -53,11 +53,12 @@ pub(crate) const FREQUENCY_I2C_BOUND: Duration = Duration::from_micros(
 
 /// The longest a channel frequency's initialization waits: its three
 /// direct runs, the waits of its own commands (four field writes, a byte
-/// write and a byte read) and the publication's.
+/// write, a byte read and the two capacitors' four reads) and the
+/// publication's.
 #[cfg(test)]
 pub(crate) const CHANNEL_FREQUENCY_INIT_BOUND: Duration = Duration::from_micros(
     3 * crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-        + (4 * crate::analog::i2c::FIELD_WRITE_WAITS + 2 * crate::analog::i2c::COMMAND_WAITS)
+        + (4 * crate::analog::i2c::FIELD_WRITE_WAITS + 6 * crate::analog::i2c::COMMAND_WAITS)
             * crate::executor::wait::poll::OBSERVATION_MICROS
         + FREQUENCY_I2C_BOUND.as_micros(),
 );
@@ -216,8 +217,15 @@ pub(crate) fn channel_frequency_init<
         let nominal = set_frequency::<D, _>(counter, registers, point(0x985), record, SITE)?;
         write_field(counter, registers, CAP_RANGE, record, SITE)?;
         write_field(counter, registers, RFPLL_ON, record, SITE)?;
+        // SOURCE: libphy `phy_get_rf_freq_init` (Blobray `function-records`,
+        // pin `esp32s31/libphy`): after each outer run, `phy_read_pll_cap`
+        // (+0xb6, +0xd4): the table's capacitors are the calibrated ones
+        // read again, not the runs' selections (registers 1 and 2, which
+        // the search writes; registers 5 and 7 are the calibration's).
         let low = set_frequency::<D, _>(counter, registers, point(0x960), record, SITE)?;
+        let low_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
         let high = set_frequency::<D, _>(counter, registers, point(0x9a0), record, SITE)?;
+        let high_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
         let sdm_register_six = read_byte(counter, registers, SDM_REGISTER_SIX, record, SITE)?;
         let table = frequency_table(
             registers,
@@ -228,10 +236,8 @@ pub(crate) fn channel_frequency_init<
                     sdm_register_six_upper: placed!(analog_i2c::sdm::low::LOW, 0)
                         .apply(sdm_register_six),
                 },
-                // The pinned archive reads each capacitor again after its
-                // run; the run's outcome holds the same final value.
-                low_frequency_cap: low.final_cap,
-                high_frequency_cap: high.final_cap,
+                low_frequency_cap,
+                high_frequency_cap,
             },
         );
         PhyChannelFrequencyCalibrationOutcome {

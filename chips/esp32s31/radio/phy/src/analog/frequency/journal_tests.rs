@@ -589,12 +589,19 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
     assert_eq!(stored(&run.log.answers().fe.frequency), by_address(&writes));
 }
 
+/// The table's capacitors are the calibrated capacitor read again after
+/// each outer run, not the runs' selections: each read of the calibrated
+/// capacitor finds another code (0x20, then 0x30 more each time, the
+/// ninth bit set), so the runs' selections and the reads after them
+/// differ. Reads 0, 1 and 3 open the three runs' searches; reads 2 and 4
+/// follow the low and the high run.
+///
+/// SOURCE: libphy `phy_get_rf_freq_init` +0xb6 and +0xd4
+/// (`phy_read_pll_cap` after each outer `phy_set_rfpll_freq_new`).
 #[test]
-fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high_run() {
+fn the_table_takes_its_capacitors_read_again_after_the_low_and_the_high_run() {
     use analog_i2c::rfpll::calibrated_capacitor_low;
     let synthesizer = Synthesizer::SHORT;
-    // Each read of the calibrated capacitor finds another code, so the
-    // three runs end at three capacitors.
     let space = CountedSpace::new(move |address, earlier| {
         if address == calibrated_capacitor_low::ADDRESS {
             let step = u8::try_from(earlier).unwrap_or(u8::MAX);
@@ -609,13 +616,18 @@ fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high
     );
     let outcome = run.result.expect("done");
     let calibration = outcome.calibration;
-    assert_ne!(calibration.low.final_cap, calibration.high.final_cap);
+    let read_again = (0x100 | 0x80, 0x100 | 0xe0);
     assert_eq!(
         (
             calibration.table.low_frequency_cap,
             calibration.table.high_frequency_cap
         ),
-        (calibration.low.final_cap, calibration.high.final_cap)
+        read_again
+    );
+    assert_ne!(
+        (calibration.low.final_cap, calibration.high.final_cap),
+        read_again,
+        "the runs' selections are not what the table takes"
     );
     let table = PhyFrequencyTableRequest {
         parameters: PhyFrequencyTableParameters {
@@ -623,8 +635,8 @@ fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high
             outer_xtal_duty: CHANNEL_INIT.outer_xtal_duty,
             sdm_register_six_upper: 0,
         },
-        low_frequency_cap: calibration.low.final_cap,
-        high_frequency_cap: calibration.high.final_cap,
+        low_frequency_cap: read_again.0,
+        high_frequency_cap: read_again.1,
     };
     let mut writes = table_words(table);
     writes.extend(publication_words(outcome.i2c));
@@ -718,12 +730,14 @@ fn the_initialization_s_bound_is_its_longest_run_with_each_wait_at_its_longest()
     assert!(run.result.is_ok());
     // Three direct runs and the initialization's own commands. Its preset
     // of the capacitor (0xc8, the ninth bit off) is a code no settle
-    // follows.
+    // follows. Five reads of the status byte are no lock's: each run's
+    // first read of the calibrated capacitor and the two read again after
+    // the outer runs.
     let accesses = run.accesses();
     let programmed = programmed(&bus_commands(&accesses));
     assert_eq!(programmed.first(), Some(&0x0c8));
     assert_eq!(
-        longest_waits(&accesses, 3) - CAP_SETTLE_LONGEST,
+        longest_waits(&accesses, 3 + 2) - CAP_SETTLE_LONGEST,
         CHANNEL_FREQUENCY_INIT_BOUND.as_micros()
     );
 }
@@ -918,8 +932,9 @@ fn cold_space() -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
 /// 4)`: `phy_freq_reg_init(2, 4)`; the RFPLL's capacitor low byte 0xc8,
 /// its ninth bit and the initial configuration's high bit cleared;
 /// `phy_rfpll_set_freq` at 0x985; the initial configuration's low field
-/// 0x3f, then its high bit set; `phy_rfpll_set_freq` at 0x960, then at
-/// 0x9a0; the SDM's byte 6 read; `phy_freq_mem_init` from the low and the
+/// 0x3f, then its high bit set; `phy_rfpll_set_freq` at 0x960 and the
+/// calibrated capacitor read (`phy_read_pll_cap`), then at 0x9a0 and the
+/// capacitor read again; the SDM's byte 6 read; `phy_freq_mem_init` from the low and the
 /// high run's capacitors; `phy_freq_i2c_mem_write` and
 /// `phy_freq_i2c_num_addr` cold).
 fn vendor_cold_initialization<S: AnalogSpace>(
@@ -1007,10 +1022,32 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         )
         .expect("the bus is idle");
     }
+    // `phy_read_pll_cap`: register 5, then register 7's two low bits.
+    let read_cap = |hardware: &mut MarkedHardware<'_, '_, S>| {
+        let low = analog_bus::read_byte(
+            analog_master(hardware),
+            routed(analog_i2c::rfpll::calibrated_capacitor_low::ADDRESS)
+                .expect("a host serves the block"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+        let high = analog_bus::read_field(
+            analog_master(hardware),
+            routed_field(analog_i2c::rfpll::lock_status::CALIBRATED_CAPACITOR_HIGH)
+                .expect("a host serves the block"),
+            poll(counter, OBSERVATION),
+        )
+        .expect("the bus is idle");
+        u16::from_le_bytes([low, high])
+    };
     counter.label("phy_rfpll_set_freq at 0x960");
     run(0x960, hardware, &mut record);
+    counter.label("phy_read_pll_cap after 0x960");
+    let low_frequency_cap = read_cap(hardware);
     counter.label("phy_rfpll_set_freq at 0x9a0");
     run(0x9a0, hardware, &mut record);
+    counter.label("phy_read_pll_cap after 0x9a0");
+    let high_frequency_cap = read_cap(hardware);
     counter.label("the SDM's byte 6 read");
     analog_bus::read_byte(
         analog_master(hardware),
@@ -1019,16 +1056,16 @@ fn vendor_cold_initialization<S: AnalogSpace>(
     )
     .expect("the bus is idle");
     counter.label("phy_freq_mem_init: the table");
-    // The short run ends at its initial code at each of the three points;
-    // the SDM's byte reads as written, zero.
+    // The capacitors as read again after the outer runs; the SDM's byte
+    // reads as written, zero.
     let table = PhyFrequencyTableRequest {
         parameters: PhyFrequencyTableParameters {
             middle_xtal_duty: 0x1b,
             outer_xtal_duty: 0x24,
             sdm_register_six_upper: 0,
         },
-        low_frequency_cap: 0x1fe,
-        high_frequency_cap: 0x1fe,
+        low_frequency_cap,
+        high_frequency_cap,
     };
     for (address, data, mode) in table_words(table) {
         write_memory(
