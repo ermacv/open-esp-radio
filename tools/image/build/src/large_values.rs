@@ -318,15 +318,23 @@ impl Report {
         Ok((serde_json::to_vec_pretty(self)?, text))
     }
 
+    /// Every unit in one order, whatever order Cargo reported them in: a
+    /// package built both for the target and for the host (a build
+    /// script's dependency) is told apart by its status, and any other
+    /// pair by its error and its facts.
     fn sort(&mut self) {
-        self.crates.sort_by(|a, b| {
-            (&a.stage, &a.package_id, &a.target, &a.features).cmp(&(
-                &b.stage,
-                &b.package_id,
-                &b.target,
-                &b.features,
-            ))
-        });
+        let key = |coverage: &Coverage| {
+            (
+                coverage.stage.clone(),
+                coverage.package_id.clone(),
+                coverage.target.clone(),
+                coverage.features.clone(),
+                coverage.status.clone(),
+                coverage.error.clone(),
+                coverage.facts.as_ref().map(ToString::to_string),
+            )
+        };
+        self.crates.sort_by_cached_key(key);
     }
 }
 

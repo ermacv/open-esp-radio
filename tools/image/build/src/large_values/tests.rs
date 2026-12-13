@@ -650,13 +650,29 @@ fn a_fresh_build_renders_the_report_of_its_first_build() {
     ))
     .unwrap();
     variant["features"] = serde_json::json!(["variant"]);
+    // The same package built for the host, a build script's dependency:
+    // its package, target and features are the target unit's.
+    let host = library(
+        "fixture",
+        manifest,
+        Path::new("/root/cache/host"),
+        "lib",
+        "3333333333333333",
+    );
     let first = [
         library("fixture", manifest, release, "lib", "0123456789abcdef"),
         library("external", manifest, release, "lib", "2222222222222222"),
         variant.to_string(),
+        host.clone(),
     ];
-    // Cargo reports a Fresh build's units in another order.
-    let fresh = [first[2].clone(), first[0].clone(), first[1].clone()];
+    // Cargo reports a Fresh build's units in another order, the host's
+    // twin before the target's here.
+    let fresh = [
+        first[3].clone(),
+        first[2].clone(),
+        first[0].clone(),
+        first[1].clone(),
+    ];
     let rendered = |messages: &[String]| {
         let (mut report, missing) = collector
             .collect(&view, messages.join("\n").as_bytes(), "runtime")
