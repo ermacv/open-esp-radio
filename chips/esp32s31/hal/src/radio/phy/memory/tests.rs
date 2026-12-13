@@ -350,3 +350,18 @@ fn the_table_base_index_is_one_read_of_its_field_and_reads_what_was_written() {
         assert_eq!(super::read_table_memory_base_index(hardware), 0xa0);
     });
 }
+
+#[test]
+fn the_parameter_words_are_the_rom_s_fixed_images_with_the_parameter_ored_in() {
+    // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM: group 0's first word 0x0008_01ff
+    // with the parameter at bit 9; group 8's third 0x0048_01ff with the
+    // parameter at bit 12. The vendor run's journal writes 0x0048_11ff for
+    // parameter 1 (oer-notes/research/671-the-22-blocks-2026-12-13.md,
+    // block 13).
+    assert_eq!(super::pbus_memory_parameter_014_data(1), 0x0048_11ff);
+    assert_eq!(super::pbus_memory_parameter_014_data(0), 0x0048_01ff);
+    assert_eq!(
+        super::pbus_memory_parameter_002_data(0xbf),
+        0x0008_01ff | (0xbf << 9)
+    );
+}

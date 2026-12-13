@@ -516,7 +516,7 @@ fn the_parameter_words_hold_the_two_phy_param_bytes() {
     // word of groups 0 and 6, `phy_param[20]` (1) the third word of group 8.
     assert_eq!(entries[firsts[0]], Some(0x0009_7fff));
     assert_eq!(entries[firsts[6]], Some(0x0009_7fff));
-    assert_eq!(entries[firsts[8] + 2], Some(0x0480_11ff));
+    assert_eq!(entries[firsts[8] + 2], Some(0x0048_11ff));
 }
 
 #[test]
