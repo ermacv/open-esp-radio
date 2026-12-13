@@ -11,14 +11,14 @@ const CODE: u32 = 0x4000_0100;
 const HELD: Calls<'static> = Calls {
     hold: Some(HOLD),
     answered: &[],
-    marked: None,
+    marked: &[],
     span: None,
 };
 /// No call taken.
 const NOTHING: Calls<'static> = Calls {
     hold: None,
     answered: &[],
-    marked: None,
+    marked: &[],
     span: None,
 };
 /// An answered function's address in these tests, and its answer.
@@ -222,7 +222,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
         Calls {
             hold: Some(HOLD),
             answered: &[ANSWERED],
-            marked: None,
+            marked: &[],
             span: None,
         },
         &mut quiet,
@@ -548,7 +548,7 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
         Calls {
             hold: Some(HOLD),
             answered: &[],
-            marked: Some(PARENT),
+            marked: &[PARENT],
             span: None,
         },
         &mut quiet,
@@ -581,6 +581,46 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
 }
 
 #[test]
+fn the_calls_of_each_marked_function_are_marked_when_one_calls_another() {
+    const OUTER: (u32, u32) = (0x4000_3000, 0x4000_3100);
+    const INNER: (u32, u32) = (0x4000_3800, 0x4000_3900);
+    const CHILD: u32 = 0x4000_4000;
+    let log = log();
+    let mut quiet = |_: Mark, _: &AsWritten| {};
+    let mut bus = JournalBus::new(
+        &log,
+        Calls {
+            hold: Some(HOLD),
+            answered: &[],
+            marked: &[OUTER, INNER],
+            span: None,
+        },
+        &mut quiet,
+    );
+    let mut registers = Registers::new();
+    // The outer function calls the inner one, which calls the child.
+    registers.set(Reg::RA, OUTER.0 + 0x10);
+    assert_eq!(bus.call(INNER.0, &mut registers), Called::NotTaken);
+    registers.set(Reg::RA, INNER.0 + 0x8);
+    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    // The child returns into the inner function, the inner into the outer.
+    assert_eq!(bus.call(INNER.0 + 0x8, &mut registers), Called::NotTaken);
+    registers.set(Reg::RA, OUTER.0 + 0x10);
+    assert_eq!(bus.call(OUTER.0 + 0x10, &mut registers), Called::NotTaken);
+    // The outer function calls the child itself.
+    registers.set(Reg::RA, OUTER.0 + 0x20);
+    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    assert_eq!(
+        log.entries(),
+        [
+            Entry::Mark(Mark::Called(INNER.0)),
+            Entry::Mark(Mark::Called(CHILD)),
+            Entry::Mark(Mark::Called(CHILD))
+        ]
+    );
+}
+
+#[test]
 fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
     const SPAN: u32 = 0x4000_6000;
     const INNER: u32 = 0x4000_7000;
@@ -594,7 +634,7 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
         Calls {
             hold: None,
             answered: &[],
-            marked: None,
+            marked: &[],
             span: Some(SPAN),
         },
         &mut at_edge,

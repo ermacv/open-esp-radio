@@ -138,6 +138,7 @@ fn registration_of(
         vendor_view: view(vendor),
         vendor_state: Default::default(),
         procedures: None,
+        vendor_calls: crate::blocks::calls(vendor),
         spans: None,
     }
 }
@@ -294,7 +295,23 @@ fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label(
              \x20   after access   1, in vendor_fn\n\
              \x20     ours   hold 1 µs\n\
              \x20     vendor hold 2 µs\n\
-             \x20 state    same (0 words and 0 analog registers changed)\n"
+             \x20 state    same (0 words and 0 analog registers changed)\n\
+             \x20 accesses part in 1 block (ours 2, vendor 2; the vendor's procedures: 1)\n\
+             \x20   block 1, in the entry before any call: the same words, 1 values differ; ours 1, vendor 1; no later procedure's opening found: to the end\n\
+             \x20     ours:\n\
+             \x20         #0       write word status+0x004 = 0x00000001\n\
+             \x20       | #2       write word status+0x004 = 0x00000002\n\
+             \x20     vendor:\n\
+             \x20         #0       write word status+0x004 = 0x00000001   in vendor_fn\n\
+             \x20       | #2       write word status+0x004 = 0x00000003   in vendor_fn\n\
+             \x20 writes   part in 1 block (ours 2, vendor 2; the vendor's procedures: 1)\n\
+             \x20   block 1, in the entry before any call: the same words, 1 values differ; ours 1, vendor 1; no later procedure's opening found: to the end\n\
+             \x20     ours:\n\
+             \x20         #0       write word status+0x004 = 0x00000001\n\
+             \x20       | #2       write word status+0x004 = 0x00000002\n\
+             \x20     vendor:\n\
+             \x20         #0       write word status+0x004 = 0x00000001   in vendor_fn\n\
+             \x20       | #2       write word status+0x004 = 0x00000003   in vendor_fn\n"
         ),
         "{out}"
     );

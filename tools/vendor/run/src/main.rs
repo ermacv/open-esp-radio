@@ -22,6 +22,7 @@
 )]
 
 mod after;
+mod blocks;
 mod init_data;
 mod ours;
 mod pbus_clear;

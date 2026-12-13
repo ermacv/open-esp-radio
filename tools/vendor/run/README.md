@@ -49,7 +49,7 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 
 | Plane | Holds | Compared |
 | --- | --- | --- |
-| Accesses | every write; every read that is not a sample of a wait | exactly: order and values, to the first access where they part |
+| Accesses | every write; every read that is not a sample of a wait | exactly: order and values; the first access where they part, and every block where they part ([Every parting](#every-parting-the-blocks)) |
 | Time | a hold (n µs), a timer's wait (n µs) and a wait for a device (its word, its bound or none, how it ended) | at each place, the number of accesses before it, up to the access where the accesses part: a hold and a timer's wait by their length, a wait by its word and how it ended and by its bound where both sides state one; every place where they differ is printed, and the places after the parting are counted, not compared |
 
 - A wait's first read is an access; each read after it is a sample, counted
@@ -64,6 +64,39 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
   poll of one read that ended ready is its access alone, as a machine's
   read no repeat follows.
 - A mark no rule places is kept as itself and compared.
+
+## Every parting: the blocks
+
+Past the first parting both planes are compared on, as two lists of
+accesses: every access of the accesses plane, and its writes alone. The
+vendor's record is cut into procedures where its run marks a call of a
+named parent (`Calls::marked`: `registration` names
+`registration::PARENTS`, a comparison after it names its family's
+function); our record has no marks of its own, and our border of each
+procedure is taken from the vendor's (`blocks`):
+
+- where our accesses from our border are the vendor's procedure, access
+  for access, the border is carried past it;
+- where they part, our next border is the first place after the parting
+  that holds the opening of a later procedure of the vendor's: its first
+  `blocks::OPENING` accesses, or as many more as it takes for the same
+  search in the vendor's own record to find the procedure itself and
+  nothing before it, so that a run of a repeated helper (a bus
+  transaction) is no opening. Of the later procedures our record holds,
+  the one held first gives the border; the procedures between are in the
+  block;
+- where no later opening is found, the block runs to the records' ends,
+  and the report says so.
+
+No general alignment is made: what lies between two borders is one block,
+less the accesses both sides share at its start and at its end. Each
+block prints the vendor's procedures it lies in, each side's count, its
+kind (ours only, the vendor's only, the same words with values that
+differ, the same accesses in another order, or other) and how its end
+was found, then each side's `report::AROUND` accesses before it, its
+first `report::SHOWN` accesses marked `|`, and `report::AROUND` after
+it, by their record entries, the vendor's in their functions. Any block
+makes the verdict differ.
 
 ## The state
 

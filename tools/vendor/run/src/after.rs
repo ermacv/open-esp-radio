@@ -523,6 +523,7 @@ pub fn compare(
         (ended, counter.edges())
     };
     let (vendor_log, _memories) = registration::journal(detector);
+    let parents = registration::extents(image, family.parent().as_slice());
     let mut vendor_start = State::default();
     let mut vendor_edges = Vec::new();
     let (first, second) = run::run_after(
@@ -536,12 +537,7 @@ pub fn compare(
             resolve(|name| image.object(name), memory, family.arguments())
         }),
         run::Calls {
-            marked: family.parent().and_then(|name| {
-                let start = image.function(name)?;
-                image
-                    .function_at(start)
-                    .map(|function| (start, function.end))
-            }),
+            marked: &parents,
             ..registration::calls(hold, span)
         },
         &vendor_log,
@@ -567,6 +563,7 @@ pub fn compare(
         procedures: family
             .parent()
             .map(|_| procedures::split(ours_entries, vendor_entries)),
+        vendor_calls: crate::blocks::calls(vendor_entries),
         // The edges each registration marked are before the entry's.
         spans: span.map(|_| {
             Spans::of(
