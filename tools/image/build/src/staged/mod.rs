@@ -278,6 +278,9 @@ pub(crate) fn build<H: Hold>(
     sizes.steps.extend(laps.steps());
     let report = crate::sizes::publish(&sizes, fs, &output)?;
     bundle.reports.push(crate::sizes::FILE.into());
+    bundle
+        .reports
+        .push(oer_tools_image_report::page::FILE.into());
     Ok(crate::Built {
         bundle: building.publish(fs, bundle)?,
         report,
