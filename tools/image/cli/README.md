@@ -149,12 +149,12 @@ image's default build and its build without default features with them.
 
 ## Sizes
 
-`cargo fw sizes` compares `sizes.json` files without building: `same`/`report`
+`cargo fw sizes` compares the memory of image records (`report.json`) without building: `same`/`report`
 exit 0, unreadable input or incompatible provenance exit 1; two builds of
 one image with different features or instrumentation are incompatible. See the [summary format and
 owner thresholds](../build/README.md#size-summaries-and-verdicts).
 
-With `--add-base`, each directory names one `sizes.json` bundle. This explicit
+With `--add-base`, each directory names one bundle with its `report.json`. This explicit
 composition mode permits different image recipes and compares each SRAM section
 and allocated stack against the sum of the baselines. Compiler, chip, target,
 profile and compiler flags must still agree. The table lists each original

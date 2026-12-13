@@ -325,7 +325,7 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
 /// before consulting any optional gate, encoding, or publishing the bundle.
 #[test]
 fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
-    use crate::sizes::{Provenance, Summary};
+    use oer_tools_image_report::Provenance;
     use std::collections::BTreeMap;
 
     for checks in [
@@ -371,33 +371,26 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
                     runtime_elf: input.output.join(files::RUNTIME_ELF),
                     runtime_crc32: 0,
                     values: crate::large_values::Report::new(input.policy.max_move_bytes),
-                    sizes: Summary {
-                        schema: crate::sizes::SCHEMA,
-                        type_min_bytes: 0,
-                        provenance: Provenance {
-                            commit: String::new(),
-                            dirty: false,
-                            rustc: String::new(),
-                            chip: spec.chip.clone(),
-                            package: "fixture".into(),
-                            binary: "fixture".into(),
-                            target: profile.facts.rust_target.clone(),
-                            profile: crate::Level::Size.profile().into(),
-                            profile_settings: String::new(),
-                            features: vec![],
-                            default_features: true,
-                            instrumentation: Vec::new(),
-                            purpose: spec.purpose,
-                            layout_seed: None,
-                            configuration_sha256: BTreeMap::new(),
-                            stack_policy: String::new(),
-                            stack_policy_sources: BTreeMap::new(),
-                            flags: BTreeMap::new(),
-                        },
-                        elfs: BTreeMap::new(),
-                        image_files: BTreeMap::new(),
-                        embedded_payloads: vec![],
-                    },
+                    sizes: crate::sizes::record_of(Provenance {
+                        commit: String::new(),
+                        dirty: false,
+                        rustc: String::new(),
+                        chip: spec.chip.clone(),
+                        package: "fixture".into(),
+                        binary: "fixture".into(),
+                        target: profile.facts.rust_target.clone(),
+                        profile: crate::Level::Size.profile().into(),
+                        profile_settings: String::new(),
+                        features: vec![],
+                        default_features: true,
+                        instrumentation: Vec::new(),
+                        purpose: spec.purpose,
+                        layout_seed: None,
+                        configuration_sha256: BTreeMap::new(),
+                        stack_policy: String::new(),
+                        stack_policy_sources: BTreeMap::new(),
+                        flags: BTreeMap::new(),
+                    }),
                 })
             },
         )

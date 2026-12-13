@@ -34,7 +34,7 @@ pub(crate) fn cargo(
     // in its own cache.
     let cache = crate::compile_cache(root, instrumentation);
     let mut values = crate::large_values::Report::new(policy.max_move_bytes);
-    let mut sizes = crate::sizes::Summary::new(parent, spec, profile, instrumentation)?;
+    let mut sizes = crate::sizes::record(parent, spec, profile, instrumentation)?;
     crate::test_support::refuse(parent, root, &spec.application.package, target)?;
 
     // Every image uplifts into the same `<target>/firmware` of the
@@ -46,7 +46,7 @@ pub(crate) fn cargo(
         let mut runtime =
             crate::runtime_command(parent, spec, profile, "build", policy, instrumentation)?;
         runtime.env("CARGO_TARGET_DIR", &cache);
-        sizes.flags("runtime", &runtime, root)?;
+        crate::sizes::flags(&mut sizes, "runtime", &runtime, root)?;
         let strict = profile.facts.memory.is_some() && profile.facts.interrupts.is_some();
         let analysis = oer_tools_image_checks::linker::strict::Spec {
             root: spec.root.clone(),
@@ -184,9 +184,16 @@ pub(crate) fn cargo(
             )
             .map_err(|error| log.failed("runtime checks", error))?;
         if let Some(measured) = &outcome.sizes {
-            sizes.elfs.insert("runtime".into(), measured.clone());
+            sizes.memory.elfs.insert("runtime".into(), measured.clone());
         }
-        crate::apply_outcome(&Host, gates, crate::CheckedElf::Runtime, outcome, bundle)?;
+        crate::apply_outcome(
+            &Host,
+            gates,
+            crate::CheckedElf::Runtime,
+            outcome,
+            bundle,
+            &mut sizes,
+        )?;
     }
 
     // The bootstrap embeds the runtime with `include_bytes!`; a stable path
@@ -219,7 +226,7 @@ pub(crate) fn cargo(
             crate::target_features::TargetFeatures::of(&profile.facts.isa, target)?,
         ),
     )?;
-    sizes.flags("bootstrap", &bootstrap, root)?;
+    crate::sizes::flags(&mut sizes, "bootstrap", &bootstrap, root)?;
     values.append(crate::large_values::build(
         parent,
         &mut bootstrap,

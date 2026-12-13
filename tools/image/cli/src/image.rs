@@ -32,11 +32,11 @@ pub fn build(
 ) -> Result<ImageBundle> {
     // The tree and the bundle are the host's.
     let profile = oer_tools_image_build::profile(&oer_tools_os_durable::Host, root, CHIP)?;
-    let bundle = oer_tools_image_build::build(
+    let oer_tools_image_build::Built { bundle, report } = oer_tools_image_build::build(
         parent,
         &specification(&Host, root, &profile, image, enforced, binary, choice)?,
     )?;
-    for warning in &bundle.warnings {
+    for warning in report.warnings() {
         eprintln!("warning: {warning}");
     }
     write_analysis_reports(&Host, &bundle, &mut std::io::stderr().lock())?;
@@ -262,7 +262,7 @@ mod tests {
             "esp32s31-boot-smoke",
             oer_tools_image_build::Level::Size,
         );
-        let mut built = ImageBundle::new(
+        let built = ImageBundle::new(
             &output,
             &profile,
             profile.facts.flash.clone().unwrap(),
@@ -271,14 +271,13 @@ mod tests {
         for segment in built.segments() {
             fs.put(&segment.file, b"fixture").unwrap();
         }
-        built.checks.push(oer_tools_image_bundle::CheckRecord {
-            elf: oer_tools_image_bundle::CheckedElf::Runtime,
-            check: "interrupts".into(),
-            result: oer_tools_image_bundle::CheckResult::Failed("no bound".into()),
-        });
+        // A record beside it whose gate failed: the flash reads the bundle
+        // alone and never the record's verdicts.
+        fs.put(&output.join(oer_tools_image_report::FILE), b"not read")
+            .unwrap();
         let published = built.publish(&fs).unwrap();
         let loaded = bundle(&fs, root, "esp32s31-boot-smoke").unwrap();
-        assert_eq!(loaded.checks, published.checks);
+        assert_eq!(loaded, published);
         assert!(loaded.snapshot(&fs).is_ok());
     }
 

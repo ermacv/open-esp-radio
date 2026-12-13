@@ -1,7 +1,7 @@
 //! Size comparison: `CLAUDE.md`, "Sizes"; growth is reported, never a stop.
-use super::{Provenance, Summary};
 use crate::Result;
-use oer_tools_image_checks::sizes::{Measurements, Memory, Section};
+use oer_tools_image_report::memory::{Measurements, Memory, Section};
+use oer_tools_image_report::{Provenance, Report};
 use oer_tools_os_durable::{FileSystem, Kind};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -54,14 +54,14 @@ pub fn compare_directories(fs: &dyn FileSystem, base: &Path, head: &Path) -> Res
     Ok(result)
 }
 
-fn summaries(fs: &dyn FileSystem, directory: &Path) -> Result<BTreeMap<String, Summary>> {
+fn summaries(fs: &dyn FileSystem, directory: &Path) -> Result<BTreeMap<String, Report>> {
     fn visit(
         fs: &dyn FileSystem,
         directory: &Path,
-        out: &mut BTreeMap<String, Summary>,
+        out: &mut BTreeMap<String, Report>,
     ) -> Result<()> {
         if fs.kind(&directory.join(super::FILE))? == Some(Kind::File) {
-            let summary = Summary::read(fs, directory)?;
+            let summary = Report::read(fs, directory)?;
             let p = &summary.provenance;
             let key = format!(
                 "{}/{} [{}; {}]",
@@ -80,7 +80,8 @@ fn summaries(fs: &dyn FileSystem, directory: &Path) -> Result<BTreeMap<String, S
         }
         if fs.kind(&directory.join(oer_tools_image_bundle::MANIFEST))? == Some(Kind::File) {
             return Err(format!(
-                "missing sizes.json beside {}",
+                "missing {} beside {}",
+                super::FILE,
                 directory.join(oer_tools_image_bundle::MANIFEST).display()
             )
             .into());
@@ -100,7 +101,7 @@ fn summaries(fs: &dyn FileSystem, directory: &Path) -> Result<BTreeMap<String, S
     let mut out = BTreeMap::new();
     visit(fs, directory, &mut out)?;
     if out.is_empty() {
-        return Err(format!("no sizes.json in {}", directory.display()).into());
+        return Err(format!("no {} in {}", super::FILE, directory.display()).into());
     }
     Ok(out)
 }
@@ -113,10 +114,8 @@ pub fn compare_composition(
     additional: &[std::path::PathBuf],
     head: &Path,
 ) -> Result<Comparison> {
-    let read = |path: &Path| -> Result<Summary> {
-        Ok(serde_json::from_slice(&std::fs::read(
-            path.join(super::FILE),
-        )?)?)
+    let read = |path: &Path| -> Result<Report> {
+        Report::from_bytes(&std::fs::read(path.join(super::FILE))?)
     };
     let mut paths = BTreeSet::new();
     let mut baselines = Vec::new();
@@ -129,7 +128,7 @@ pub fn compare_composition(
     composition(&baselines, &read(head)?)
 }
 
-fn composition(baselines: &[Summary], head: &Summary) -> Result<Comparison> {
+fn composition(baselines: &[Report], head: &Report) -> Result<Comparison> {
     if baselines.len() < 2 {
         return Err("a composition needs at least two baseline images".into());
     }
@@ -139,10 +138,10 @@ fn composition(baselines: &[Summary], head: &Summary) -> Result<Comparison> {
     );
     for baseline in baselines {
         let (a, b) = (&baseline.provenance, &head.provenance);
-        if baseline.schema != super::SCHEMA
-            || head.schema != super::SCHEMA
-            || baseline.type_min_bytes != head.type_min_bytes
-            || baseline.elfs.keys().ne(head.elfs.keys())
+        if baseline.schema != oer_tools_image_report::SCHEMA
+            || head.schema != oer_tools_image_report::SCHEMA
+            || baseline.memory.type_min_bytes != head.memory.type_min_bytes
+            || baseline.memory.elfs.keys().ne(head.memory.elfs.keys())
             || a.chip != b.chip
             || a.target != b.target
             || a.rustc != b.rustc
@@ -154,7 +153,7 @@ fn composition(baselines: &[Summary], head: &Summary) -> Result<Comparison> {
                 "incompatible composition compiler, target, profile, flags or ELF inventory".into(),
             );
         }
-        for (elf, measurements) in &baseline.elfs {
+        for (elf, measurements) in &baseline.memory.elfs {
             composition_row(
                 &mut output,
                 &format!("{} [{}] / {elf}", a.package, a.features.join(",")),
@@ -234,8 +233,12 @@ fn composition(baselines: &[Summary], head: &Summary) -> Result<Comparison> {
     let mut diff = Diff::default();
     for (elf, measurements) in &sum {
         composition_row(&mut output, &format!("baseline sum / {elf}"), measurements);
-        composition_row(&mut output, &format!("head / {elf}"), &head.elfs[elf]);
-        diff.measurements(elf, measurements, &head.elfs[elf]);
+        composition_row(
+            &mut output,
+            &format!("head / {elf}"),
+            &head.memory.elfs[elf],
+        );
+        diff.measurements(elf, measurements, &head.memory.elfs[elf]);
     }
     output.push_str(&diff.output);
     let _ = writeln!(output, "\nComposition verdict: {}", diff.verdict);
@@ -246,7 +249,7 @@ fn composition(baselines: &[Summary], head: &Summary) -> Result<Comparison> {
 }
 
 fn composition_row(output: &mut String, name: &str, measurements: &Measurements) {
-    let totals = |select: fn(&oer_tools_image_checks::sizes::Totals) -> u64| -> u128 {
+    let totals = |select: fn(&oer_tools_image_report::memory::Totals) -> u64| -> u128 {
         measurements
             .totals
             .values()
@@ -316,28 +319,28 @@ fn compiler_flags(
         .collect()
 }
 
-fn compare(a: &Summary, b: &Summary) -> Result<(Verdict, i128, String)> {
-    if a.schema != super::SCHEMA
-        || b.schema != super::SCHEMA
-        || a.type_min_bytes != b.type_min_bytes
+fn compare(a: &Report, b: &Report) -> Result<(Verdict, i128, String)> {
+    if a.schema != oer_tools_image_report::SCHEMA
+        || b.schema != oer_tools_image_report::SCHEMA
+        || a.memory.type_min_bytes != b.memory.type_min_bytes
         || !compatible(&a.provenance, &b.provenance)
-        || a.elfs.keys().ne(b.elfs.keys())
+        || a.memory.elfs.keys().ne(b.memory.elfs.keys())
     {
         return Err("incompatible size provenance: image, compiler, target, profile, flags, features, configuration or ELF set differs".into());
     }
     let mut diff = Diff::default();
     let code_growth = code_bytes(b) - code_bytes(a);
-    for (elf, a) in &a.elfs {
-        let b = &b.elfs[elf];
+    for (elf, a) in &a.memory.elfs {
+        let b = &b.memory.elfs[elf];
         diff.measurements(elf, a, b);
     }
-    if !a.image_files.is_empty() || !b.image_files.is_empty() {
+    if !a.memory.image_files.is_empty() || !b.memory.image_files.is_empty() {
         diff.output.push_str(
             "\n| Image file | Base B | Head B | Delta B |\n| --- | ---: | ---: | ---: |\n",
         );
-        for name in keys(&a.image_files, &b.image_files) {
-            let before = a.image_files.get(name).copied().unwrap_or(0);
-            let after = b.image_files.get(name).copied().unwrap_or(0);
+        for name in keys(&a.memory.image_files, &b.memory.image_files) {
+            let before = a.memory.image_files.get(name).copied().unwrap_or(0);
+            let after = b.memory.image_files.get(name).copied().unwrap_or(0);
             let _ = writeln!(
                 diff.output,
                 "| {name} | {before} | {after} | {:+} |",
@@ -348,18 +351,19 @@ fn compare(a: &Summary, b: &Summary) -> Result<(Verdict, i128, String)> {
             }
         }
     }
-    if a.embedded_payloads != b.embedded_payloads {
+    if a.memory.embedded_payloads != b.memory.embedded_payloads {
         let _ = writeln!(
             diff.output,
             "embedded payload copies (excluded from code): {:?} → {:?}",
-            a.embedded_payloads, b.embedded_payloads
+            a.memory.embedded_payloads, b.memory.embedded_payloads
         );
     }
     Ok((diff.verdict, code_growth, diff.output))
 }
 
-fn code_bytes(summary: &Summary) -> i128 {
+fn code_bytes(summary: &Report) -> i128 {
     let contents: i128 = summary
+        .memory
         .elfs
         .values()
         .flat_map(|m| m.sections.values())
@@ -367,6 +371,7 @@ fn code_bytes(summary: &Summary) -> i128 {
         .sum();
     contents
         - summary
+            .memory
             .embedded_payloads
             .iter()
             .map(|p| i128::from(p.bytes))

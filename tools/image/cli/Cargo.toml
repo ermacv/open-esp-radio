@@ -34,6 +34,7 @@ oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
+oer-tools-image-report = { path = "../report" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]

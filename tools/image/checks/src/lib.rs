@@ -156,7 +156,7 @@ pub struct CheckInput<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct CheckOutcome {
     /// Measurements of the same analysis the checks used.
-    pub sizes: Option<sizes::Measurements>,
+    pub sizes: Option<oer_tools_image_report::memory::Measurements>,
     /// Every requested check, by name, with its result.
     pub results: Vec<(String, CheckResult)>,
     /// The reports they wrote into the bundle, by file name.
@@ -517,7 +517,7 @@ impl Gates {
                         ]
                         .map(str::to_owned),
                     );
-                    outcome.sizes = Some(sizes::Measurements::of(&image, profile)?);
+                    outcome.sizes = Some(sizes::measure(&image, profile)?);
                     outcome
                         .rom_summaries
                         .extend(image.analysis.summaries.iter().cloned());
@@ -531,8 +531,8 @@ impl Gates {
                         let result = ran((|| -> Result<()> {
                             let stacks = interrupt_stacks;
                             interrupt_roots = Some(panics::interrupt_roots(&image, &stacks));
-                            if let Some(sizes) = &mut outcome.sizes {
-                                sizes.interrupts(&image, &stacks)?;
+                            if let Some(measured) = &mut outcome.sizes {
+                                sizes::interrupts(measured, &image, &stacks)?;
                             }
 
                             let report =
@@ -704,9 +704,9 @@ impl Gates {
                                         linker::task_stack::SizeSource::of(allocation),
                                     );
                                 }
-                                if let Some(sizes) = &mut outcome.sizes {
+                                if let Some(measured) = &mut outcome.sizes {
                                     for stack in &audit.stacks {
-                                        sizes.task(&image, stack)?;
+                                        sizes::task(measured, &image, stack)?;
                                     }
                                 }
                                 for (label, bound) in audit.roots(input.policy) {
@@ -914,7 +914,7 @@ impl Gates {
         mut image: crate::stack::Image,
     ) -> Result<CheckOutcome> {
         let mut outcome = CheckOutcome {
-            sizes: Some(sizes::Measurements::of(&image, input.profile)?),
+            sizes: Some(sizes::measure(&image, input.profile)?),
             rom_summaries: image.analysis.summaries.iter().cloned().collect(),
             ..CheckOutcome::default()
         };
@@ -994,9 +994,9 @@ impl Gates {
                 )?;
                 audit.handoff = handoff;
                 stack_roots = Some(crate::panics::stack_roots(&image, &audit, input.policy));
-                if let Some(sizes) = &mut outcome.sizes {
+                if let Some(measured) = &mut outcome.sizes {
                     for stack in &audit.stacks {
-                        sizes.task(&image, stack)?;
+                        sizes::task(measured, &image, stack)?;
                     }
                 }
                 let mut sites = crate::stack::sites::Report::default();

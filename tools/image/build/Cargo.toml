@@ -14,6 +14,7 @@ oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-image-stack = { path = "../stack" }
 oer-tools-image-taken = { path = "../taken" }
 oer-tools-image-bundle = { path = "../bundle" }
+oer-tools-image-report = { path = "../report" }
 oer-tools-image-checks = { path = "../checks" }
 oer-tools-image-esp-idf = { path = "../esp-idf" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
