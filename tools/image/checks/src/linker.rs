@@ -857,8 +857,10 @@ fn check_object(
 ) -> Result<(), String> {
     // The object's symbols, read once and held by the section each lies
     // in, in the symbol table's order.
-    let mut by_section: std::collections::BTreeMap<usize, Vec<strict::InputSymbol>> =
-        std::collections::BTreeMap::new();
+    let mut by_section: std::collections::BTreeMap<
+        oer_tools_analysis_elf::SectionIndex,
+        Vec<strict::InputSymbol>,
+    > = std::collections::BTreeMap::new();
     for symbol in file
         .symbols()
         .filter(|symbol| !symbol.name.is_empty())

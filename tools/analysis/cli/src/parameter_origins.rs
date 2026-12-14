@@ -117,7 +117,10 @@ pub fn store_human(store: &Store) -> String {
 /// `shared name f: 2 definitions (inputs 0, 1)`.
 /// `declaration 0 (the caller's claim, checked against the stores seen):
 /// word 0x100 = 0x7 from SOURCE; 1 agreeing store`.
-pub fn declaration_human(index: usize, checked: &Checked) -> String {
+pub fn declaration_human(
+    index: oer_tools_analysis_riscv_model::DeclarationIndex,
+    checked: &Checked,
+) -> String {
     let claim = match checked.declaration.declared {
         Declared::Word { address, value } => format!("word {address:#x} = {value:#x}"),
         Declared::Bytes { start, length } => format!("bytes {start:#x}:{length:#x}"),

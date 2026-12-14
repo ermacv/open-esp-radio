@@ -18,8 +18,8 @@
 use crate::parameter_origins::{Term, term};
 use oer_tools_analysis_blobray_domain::LibraryFunction;
 use oer_tools_analysis_riscv_model::{
-    Concrete, Declaration, Declared, Error, ErrorCode, FunctionIndex, FunctionRecord, MemoryKind,
-    Result, Work,
+    Concrete, Declaration, DeclarationIndex, Declared, Error, ErrorCode, FunctionIndex,
+    FunctionRecord, MemoryKind, Result, Work,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -225,12 +225,12 @@ impl<'d> Checks<'d> {
 }
 
 /// The declarations a function's analysis read, ascending.
-pub fn read(records: &[FunctionRecord], c: &mut Work) -> Result<Vec<u32>> {
+pub fn read(records: &[FunctionRecord], c: &mut Work) -> Result<Vec<DeclarationIndex>> {
     let mut read = BTreeSet::new();
     for record in records {
         c.checkpoint(1)?;
         if let FunctionRecord::DeclaredRead { declaration, .. } = record {
-            read.insert(*declaration);
+            read.insert(DeclarationIndex::new(*declaration));
         }
     }
     Ok(read.into_iter().collect())

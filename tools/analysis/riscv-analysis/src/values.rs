@@ -1487,7 +1487,7 @@ fn analyze_with_symbols(
                         sink.record(
                             &FunctionRecord::DeclaredRead {
                                 offset: node.offset,
-                                declaration,
+                                declaration: declaration.get(),
                             },
                             control,
                         )?;

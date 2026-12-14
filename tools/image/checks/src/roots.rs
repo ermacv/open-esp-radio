@@ -98,7 +98,7 @@ impl View {
             }
         }
         let mut references = Vec::new();
-        let code: Vec<usize> = elf
+        let code: Vec<oer_tools_analysis_elf::SectionIndex> = elf
             .sections()
             .filter(|section| section.executable)
             .map(|section| section.index)
@@ -118,7 +118,7 @@ impl View {
             }
         }
         let mut uses = Vec::new();
-        let allocated: Vec<usize> = elf
+        let allocated: Vec<oer_tools_analysis_elf::SectionIndex> = elf
             .sections()
             .filter(|section| section.allocated)
             .map(|section| section.index)

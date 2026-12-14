@@ -1491,7 +1491,7 @@ pub(crate) mod tests {
                 address,
                 size: 4,
                 names: vec![name.to_owned()],
-                section: 0,
+                section: oer_tools_analysis_elf::SectionIndex::new(0),
             },
             frame: Some(0),
             source: Some(FrameSource::Observed),

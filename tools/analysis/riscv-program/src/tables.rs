@@ -16,9 +16,12 @@ use oer_tools_analysis_riscv_model::*;
 pub struct ObjectTables<'a> {
     file: oer_tools_analysis_elf::Object<'a>,
     /// The static symbol table's section.
-    symbol_table: Option<usize>,
+    symbol_table: Option<oer_tools_analysis_elf::SectionIndex>,
     /// `((section, offset), (target section, target offset))`, sorted.
-    words: Vec<((usize, u64), (usize, u64))>,
+    words: Vec<(
+        (oer_tools_analysis_elf::SectionIndex, u64),
+        (oer_tools_analysis_elf::SectionIndex, u64),
+    )>,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -110,7 +113,11 @@ impl<'a> ObjectTables<'a> {
 
     /// The `(section, offset)` the relocated word at `offset` of read-only
     /// data `section` names.
-    fn word(&self, section: usize, offset: u64) -> Option<(usize, u64)> {
+    fn word(
+        &self,
+        section: oer_tools_analysis_elf::SectionIndex,
+        offset: u64,
+    ) -> Option<(oer_tools_analysis_elf::SectionIndex, u64)> {
         let at = self
             .words
             .binary_search_by_key(&(section, offset), |(key, _)| *key)
@@ -133,14 +140,21 @@ impl TableEntries for ObjectTables<'_> {
             return Ok(None);
         };
         if symbol.table != SymbolTableKind::Static
-            || self.symbol_table != Some(symbol.table_section as usize)
+            || self.symbol_table
+                != Some(oer_tools_analysis_elf::SectionIndex::new(
+                    symbol.table_section as usize,
+                ))
         {
             return Ok(None);
         }
         let Ok(index) = usize::try_from(symbol.index) else {
             return Ok(None);
         };
-        let Ok(table) = self.file.contents().raw_symbol_at(index) else {
+        let Ok(table) = self
+            .file
+            .contents()
+            .raw_symbol_at(oer_tools_analysis_elf::SymbolIndex::new(index))
+        else {
             return Ok(None);
         };
         let oer_tools_analysis_elf::Place::InSection {
@@ -160,7 +174,10 @@ impl TableEntries for ObjectTables<'_> {
         for i in 0..u64::from(count) {
             control.checkpoint(1)?;
             match self.word(table_section, start + 4 * i) {
-                Some((target_section, target)) if target_section == section as usize => {
+                Some((target_section, target))
+                    if target_section
+                        == oer_tools_analysis_elf::SectionIndex::new(section as usize) =>
+                {
                     entries.push(target)
                 }
                 _ => break,
@@ -303,7 +320,8 @@ mod tests {
             .raw_symbols()
             .find(|s| s.name == Some(b".Ltable".as_slice()))
             .unwrap()
-            .index as u64;
+            .index
+            .get() as u64;
         (bytes, index)
     }
 
@@ -314,7 +332,7 @@ mod tests {
         let index = file.sections().find(|s| s.name == name).unwrap().index;
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         let half = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
-        word(0x20) as usize + half(0x2e) as usize * index
+        word(0x20) as usize + half(0x2e) as usize * index.get()
     }
 
     fn entries(bytes: &[u8], table: u64, count: Option<u32>) -> Option<Vec<u64>> {
@@ -327,10 +345,15 @@ mod tests {
                 location: ObjectLocation::Standalone,
             },
             table: SymbolTableKind::Static,
-            table_section: file.symbol_table_section().unwrap() as u32,
+            table_section: file.symbol_table_section().unwrap().get() as u32,
             index: table,
         };
-        let text = file.sections().find(|s| s.name == ".text").unwrap().index as u32;
+        let text = file
+            .sections()
+            .find(|s| s.name == ".text")
+            .unwrap()
+            .index
+            .get() as u32;
         let base = AbstractValue::Symbol { symbol, addend: 0 };
         tables
             .entries(&base, count, text, &mut Work::new(u64::MAX))
@@ -391,7 +414,8 @@ mod tests {
             .sections()
             .find(|s| s.name == ".rodata")
             .unwrap()
-            .index as u32;
+            .index
+            .get() as u32;
         // `.rela.data` now claims `.rodata` too.
         let at = header(&bytes, ".rela.data");
         bytes[at + 0x1c..at + 0x20].copy_from_slice(&rodata.to_le_bytes());

@@ -11,7 +11,7 @@ fn section(
 ) -> InputSection {
     InputSection {
         file: file.into(),
-        index: 3,
+        index: oer_tools_analysis_elf::SectionIndex::new(3),
         name: name.into(),
         size,
         fill,

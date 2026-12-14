@@ -2,7 +2,7 @@
 //! payload; no symbol accumulator.
 use super::*;
 use crate::meter::Meter;
-use oer_tools_analysis_elf::{Contents, Place, SymbolTable};
+use oer_tools_analysis_elf::{Contents, Place, SectionIndex, SymbolTable};
 
 /// The profile of an inspected file, by the header its inventory keeps.
 ///
@@ -113,7 +113,7 @@ fn records(
     let header = contents.header();
     for section in contents.sections() {
         let mut position = meter.position();
-        position.table = Some(section.index as u64);
+        position.table = Some(section.index.get() as u64);
         position.entry = None;
         meter.set_position(position);
         meter.checkpoint(1)?;
@@ -174,7 +174,7 @@ fn symbols(
     for symbol in contents.raw_symbols_of(table) {
         let mut position = meter.position();
         position.table = Some(u64::from(physical));
-        position.entry = Some(symbol.index as u64);
+        position.entry = Some(symbol.index.get() as u64);
         meter.set_position(position);
         meter.checkpoint(1)?;
         let name = match symbol.name {
@@ -200,7 +200,7 @@ fn symbols(
                     object: object.clone(),
                     table: kind,
                     table_section: physical,
-                    index: symbol.index as u64,
+                    index: symbol.index.get() as u64,
                 },
                 name,
                 value: symbol.value,
@@ -228,8 +228,8 @@ fn symbols(
 }
 
 /// A section index as a record holds it: ELF's indices are at most 32 bits.
-fn index(value: usize) -> Result<u32> {
-    u32::try_from(value).map_err(|_| integrity("section index beyond 32 bits"))
+fn index(value: SectionIndex) -> Result<u32> {
+    u32::try_from(value.get()).map_err(|_| integrity("section index beyond 32 bits"))
 }
 
 fn integrity(error: impl ToString) -> Error {

@@ -185,7 +185,7 @@ impl<'a> ImageFacts<'a> {
     fn symbols(&mut self, c: &mut Work) -> Result<()> {
         let file = &self.file;
         // Every symbol address of each section, to find where a table ends.
-        let mut addresses: Vec<(usize, u64)> = Vec::new();
+        let mut addresses: Vec<(oer_tools_analysis_elf::SectionIndex, u64)> = Vec::new();
         for symbol in file.symbols() {
             c.checkpoint(1)?;
             if let Some(index) = symbol.section {

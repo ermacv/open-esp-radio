@@ -116,8 +116,8 @@ pub struct Edge {
     pub kind: Kind,
     /// `a0`..`a7` at the site; empty when the site has no register state.
     pub arguments: Vec<ArgumentValue>,
-    /// The declarations the caller's analysis read (their indexes).
-    pub declarations: Vec<u32>,
+    /// The declarations the caller's analysis read.
+    pub declarations: Vec<oer_tools_analysis_riscv_model::DeclarationIndex>,
 }
 
 /// The direct calls and taken addresses of one library analysis, by the
@@ -277,7 +277,11 @@ impl<'a> Walk<'a> {
                 offset: edge.offset,
                 kind: edge.kind,
                 argument: parameter,
-                declarations: edge.declarations.clone(),
+                declarations: edge
+                    .declarations
+                    .iter()
+                    .map(|declaration| declaration.get())
+                    .collect(),
             });
             match edge.arguments.get(usize::from(parameter)) {
                 None => self.stop(Stop::NoRegisterState),

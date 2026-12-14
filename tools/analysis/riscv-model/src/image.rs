@@ -75,6 +75,35 @@ impl Declared {
     }
 }
 
+/// A declaration's place in the caller's list of declarations, as a
+/// function's records name the declaration a load read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct DeclarationIndex(u32);
+
+impl DeclarationIndex {
+    /// The declaration a record names.
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    /// The declaration at `position` of the caller's list; none where a
+    /// record could not name it.
+    pub fn of_position(position: usize) -> Option<Self> {
+        u32::try_from(position).ok().map(Self)
+    }
+
+    /// The index as a record writes it.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for DeclarationIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
 /// A declaration with the caller's text for where it comes from.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -3593,7 +3593,7 @@ fn every_image_query_charges_its_reads_to_the_work_budget() {
             .section(file.contents().symbol_table_section().unwrap())
             .unwrap();
         // `st_size` of the table's ELF32 symbol entry.
-        (symtab.file_offset + 16 * table.index as u64 + 8) as usize
+        (symtab.file_offset + 16 * table.index.get() as u64 + 8) as usize
     };
     oversized[size_at..size_at + 4].copy_from_slice(&(1u32 << 31).to_le_bytes());
     with_facts(&oversized, |facts| {
@@ -3818,13 +3818,13 @@ fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
         let f = file.symbol("f").unwrap();
         (
             relocation.file_offset as usize + 4,
-            symbols.file_offset as usize + f.index * 16,
+            symbols.file_offset as usize + f.index.get() * 16,
             f.index,
         )
     };
     for text_symbol in [true, false] {
         let mut bytes = original.clone();
-        let info = (symbol_index as u32) << 8 | object::elf::R_RISCV_32.0;
+        let info = (symbol_index.get() as u32) << 8 | object::elf::R_RISCV_32.0;
         bytes[info_at..info_at + 4].copy_from_slice(&info.to_le_bytes());
         bytes[info_at + 4..info_at + 8].copy_from_slice(&4_i32.to_le_bytes());
         if !text_symbol {
@@ -3868,7 +3868,7 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
     companion[shoff + 80..shoff + 120].copy_from_slice(&old_text);
     let symtab = oer_tools_analysis_elf::Executable::read(&companion)
         .unwrap()
-        .section(3)
+        .section(oer_tools_analysis_elf::SectionIndex::new(3))
         .unwrap()
         .file_offset as usize;
     companion[symtab + 16 + 14..symtab + 16 + 16].copy_from_slice(&2_u16.to_le_bytes());

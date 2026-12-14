@@ -203,7 +203,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
             address: oer_tools_analysis_riscv_decode::Address::new(0),
             size: 32,
             names: vec!["handler".into()],
-            section: 1,
+            section: oer_tools_analysis_elf::SectionIndex::new(1),
         }],
         &BTreeSet::from([0].map(Address::new)),
         &stacks.contract.memory,
@@ -344,7 +344,7 @@ fn sram_inventory_reads_placement_symbols_sections_and_the_boundary_source() {
         .index;
     let headers = u32::from_le_bytes(bytes[32..36].try_into().unwrap()) as usize;
     let width = u16::from_le_bytes(bytes[46..48].try_into().unwrap()) as usize;
-    let at = headers + index * width + 12;
+    let at = headers + index.get() * width + 12;
     bytes[at..at + 4].copy_from_slice(&(region.origin() + 0x700).to_le_bytes());
     let bytes = executable(bytes);
     let elf = Executable::read(&bytes).unwrap();
@@ -511,7 +511,7 @@ mod terminal {
             .index;
         let headers = u32::from_le_bytes(bytes[32..36].try_into().unwrap()) as usize;
         let width = u16::from_le_bytes(bytes[46..48].try_into().unwrap()) as usize;
-        let at = headers + index * width + 12;
+        let at = headers + index.get() * width + 12;
         bytes[at..at + 4].copy_from_slice(&u32::try_from(text_address).unwrap().to_le_bytes());
         Fixture {
             bytes: executable(bytes),
@@ -541,7 +541,7 @@ mod terminal {
             address: oer_tools_analysis_riscv_decode::Address::new(address(offset)),
             size: 8,
             names: vec![name.to_owned()],
-            section: 1,
+            section: oer_tools_analysis_elf::SectionIndex::new(1),
         })
         .collect();
         let analysis = Analysis {

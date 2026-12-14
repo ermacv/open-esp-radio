@@ -167,7 +167,7 @@ fn linked(mut bytes: Vec<u8>, base: u32, move_places: bool) -> Vec<u8> {
         let sections: Vec<usize> = contents
             .sections()
             .filter(|s| s.allocated)
-            .map(|s| s.index)
+            .map(|s| s.index.get())
             .collect();
         let symbols = contents
             .sections()
@@ -241,6 +241,16 @@ fn contents_place_symbols_and_relocations_where_an_executable_has_addresses() {
     assert_eq!(offsets(image.contents()), [0, 4]);
     let at: Vec<u64> = image.relocations(text).unwrap().map(|r| r.at).collect();
     assert_eq!(at, [0x1000, 0x1004]);
+    // Each kept relocation's symbol index names the symbol it targets.
+    let targets: Vec<&str> = image
+        .relocations(text)
+        .unwrap()
+        .map(|r| match r.target {
+            Target::Symbol(index) => image.symbol_at(index).unwrap().name,
+            other => panic!("not a symbol: {other:?}"),
+        })
+        .collect();
+    assert_eq!(targets, ["data", "data"]);
     assert_eq!(image.section(text).unwrap().address, 0x1000);
     // The undefined `data` has no place in a section.
     assert_eq!(
@@ -669,7 +679,10 @@ fn a_relocation_section_is_read_as_its_own_table() {
         .sections()
         .find(|s| s.relocates == Some(text))
         .unwrap();
-    assert_eq!(Some(rela.links), contents.symbol_table_section());
+    assert_eq!(
+        Some(SectionIndex::new(rela.links)),
+        contents.symbol_table_section()
+    );
     let data = contents.symbols().find(|s| s.name == "data").unwrap().index;
     let records = |contents: &Contents<'_>| {
         contents
@@ -729,11 +742,11 @@ fn raw_symbols_keep_their_value_binding_and_type() {
         (object::elf::STB_GLOBAL.0, object::elf::STT_NOTYPE.0)
     );
     let last = contents.raw_symbols().map(|s| s.index).max().unwrap();
-    assert_eq!(contents.symbol_count(), last + 1);
+    assert_eq!(contents.symbol_count(), last.get() + 1);
     assert_eq!(contents.raw_symbol_at(h.index).unwrap(), h);
     // No dynamic symbol table, no entry of one.
     assert_eq!(contents.dynamic_symbol_table_section(), None);
-    assert!(contents.raw_dynamic_symbol_at(1).is_err());
+    assert!(contents.raw_dynamic_symbol_at(SymbolIndex::new(1)).is_err());
 }
 
 #[test]
@@ -756,7 +769,7 @@ fn a_compressed_section_says_so() {
     // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_flags at 0x08.
     let table = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
     let entry = u16::from_le_bytes(bytes[0x2e..0x30].try_into().unwrap()) as usize;
-    let at = table + text * entry + 0x08;
+    let at = table + text.get() * entry + 0x08;
     let flags = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     bytes[at..at + 4].copy_from_slice(
         &(flags | u32::try_from(object::elf::SHF_COMPRESSED.0).unwrap()).to_le_bytes(),
@@ -825,7 +838,7 @@ fn a_section_or_segment_past_the_end_of_the_file_is_refused() {
     // sh_offset at 0x10.
     let table = u32::from_le_bytes(relocatable[0x20..0x24].try_into().unwrap()) as usize;
     let entry = u16::from_le_bytes(relocatable[0x2e..0x30].try_into().unwrap()) as usize;
-    let header = table + text * entry;
+    let header = table + text.get() * entry;
     let image = linked(relocatable.clone(), 0x1000, true);
     for (at, expected) in [
         (header + 0x10, "past the end"),
@@ -871,7 +884,7 @@ fn a_symbol_of_a_missing_section_or_a_wrong_table_stride_is_refused() {
     // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_entsize at 0x24.
     let table = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
     let entry = u16::from_le_bytes(bytes[0x2e..0x30].try_into().unwrap()) as usize;
-    let stride = table + symbols.index * entry + 0x24;
+    let stride = table + symbols.index.get() * entry + 0x24;
     // Elf32_Sym of entry 1: st_shndx at 16 + 14.
     let first = usize::try_from(symbols.file_offset).unwrap() + 16 + 14;
     for (bytes, expected) in [

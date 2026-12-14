@@ -295,7 +295,7 @@ fn identities(inputs: &[Executable], control: &mut Work) -> Result<Identities> {
                 c.checkpoint(u64::try_from(code.bytes.len()).unwrap_or(u64::MAX))?;
                 let function = Function::of(code);
                 c.checkpoint(1)?;
-                let symbol = u64::try_from(code.symbol)
+                let symbol = u64::try_from(code.symbol.get())
                     .map_err(|_| Error::new(ErrorCode::Integrity, "symbol index overflow"))?;
                 identities
                     .fingerprints
@@ -475,7 +475,9 @@ fn collect(
             (Some(fingerprint), _) => fingerprint,
             (None, false) => Function::of(&oer_tools_analysis_riscv_program::code::Code {
                 member: found.function.member.clone(),
-                symbol: usize::try_from(symbol.index).unwrap_or(usize::MAX),
+                symbol: oer_tools_analysis_elf::SymbolIndex::new(
+                    usize::try_from(symbol.index).unwrap_or(usize::MAX),
+                ),
                 name: &found.function.name,
                 bytes: &[],
                 sites: Vec::new(),
@@ -1256,7 +1258,7 @@ mod tests {
             },
             fingerprint: Function::of(&oer_tools_analysis_riscv_program::code::Code {
                 member: member.into(),
-                symbol: index as usize,
+                symbol: oer_tools_analysis_elf::SymbolIndex::new(index as usize),
                 name,
                 bytes: &bytes,
                 sites: vec![],

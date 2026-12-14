@@ -34,6 +34,54 @@ use object::{
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// The index of a section in a file's section header table. A file's own
+/// field (`st_shndx`, `sh_link`, `sh_info`, a relocation section's target)
+/// becomes one at its reader; the table refuses one past its end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct SectionIndex(usize);
+
+impl SectionIndex {
+    /// The section at place `index` of the table.
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// The index as a record or a file writes it.
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl fmt::Display for SectionIndex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// The index of a symbol in a file's symbol table (static or dynamic). A
+/// file's own field (a relocation's `r_sym`) becomes one at its reader; the
+/// table refuses one past its end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct SymbolIndex(usize);
+
+impl SymbolIndex {
+    /// The symbol at place `index` of the table.
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// The index as a record or a file writes it.
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl fmt::Display for SymbolIndex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
 pub mod classify;
 pub mod dwarf;
 
@@ -168,15 +216,15 @@ pub enum Place {
     /// A linker script's symbol past the section's end is here too: its
     /// offset is representable, and the section's address plus it gives
     /// the symbol's value back.
-    InSection { section: usize, offset: u64 },
+    InSection { section: SectionIndex, offset: u64 },
     /// A thread-local symbol of an executable (`STT_TLS`), whose header
     /// names `section`: its value is `offset` in the thread-local block,
     /// not an address, wherever the section lies.
-    ThreadLocal { section: usize, offset: u64 },
+    ThreadLocal { section: SectionIndex, offset: u64 },
     /// A symbol of an executable whose header names `section` and whose
     /// `value` lies below the section's address (a linker script's length
     /// or value): no place in the section, so the value is kept as it is.
-    Outside { section: usize, value: u64 },
+    Outside { section: SectionIndex, value: u64 },
     /// Defined with no section (`SHN_ABS`).
     Absolute,
     /// A common symbol: storage the link allocates.
@@ -190,7 +238,7 @@ pub enum Place {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Symbol<'data> {
     /// Index in the symbol table.
-    pub index: usize,
+    pub index: SymbolIndex,
     pub name: &'data str,
     pub size: u64,
     pub kind: SymbolKind,
@@ -214,7 +262,7 @@ impl Symbol<'_> {
     /// that holds it, and for a thread-local or outside symbol the one it
     /// is given, where it has no address. Only [`Place::InSection`] says
     /// that it lies in the section.
-    pub fn section(&self) -> Option<usize> {
+    pub fn section(&self) -> Option<SectionIndex> {
         match self.place {
             Place::InSection { section, .. }
             | Place::ThreadLocal { section, .. }
@@ -233,7 +281,7 @@ impl Symbol<'_> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LinkedSymbol<'data> {
     /// Index in the symbol table.
-    pub index: usize,
+    pub index: SymbolIndex,
     pub name: &'data str,
     pub address: u64,
     pub size: u64,
@@ -243,7 +291,7 @@ pub struct LinkedSymbol<'data> {
     pub defined: bool,
     pub global: bool,
     /// Index of the section that defines it.
-    pub section: Option<usize>,
+    pub section: Option<SectionIndex>,
 }
 
 impl LinkedSymbol<'_> {
@@ -262,7 +310,7 @@ pub fn demangle(name: &str) -> String {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawSymbol<'data> {
     /// Index in its symbol table.
-    pub index: usize,
+    pub index: SymbolIndex,
     /// The name's bytes; `None` when the name cannot be read.
     pub name: Option<&'data [u8]>,
     pub size: u64,
@@ -282,7 +330,7 @@ pub struct RawSymbol<'data> {
 /// One section header, as both kinds of file hold it: no address.
 #[derive(Clone, Debug)]
 pub struct Section<'data> {
-    pub index: usize,
+    pub index: SectionIndex,
     pub name: &'data str,
     pub size: u64,
     /// `SHF_ALLOC`: occupies memory at run time.
@@ -301,7 +349,7 @@ pub struct Section<'data> {
     pub flags: u64,
     /// For a `SHT_REL` or `SHT_RELA` section, the section it relocates
     /// (`sh_info`).
-    pub relocates: Option<usize>,
+    pub relocates: Option<SectionIndex>,
     /// `sh_link`, whose meaning is the section type's: for a relocation
     /// section, its symbol table.
     pub links: usize,
@@ -316,7 +364,7 @@ pub struct Section<'data> {
 /// One section header of an executable, with its address.
 #[derive(Clone, Debug)]
 pub struct LinkedSection<'data> {
-    pub index: usize,
+    pub index: SectionIndex,
     pub name: &'data str,
     pub address: u64,
     pub size: u64,
@@ -336,7 +384,7 @@ pub struct LinkedSection<'data> {
     pub flags: u64,
     /// For a `SHT_REL` or `SHT_RELA` section, the section it relocates
     /// (`sh_info`).
-    pub relocates: Option<usize>,
+    pub relocates: Option<SectionIndex>,
     /// `sh_link`, whose meaning is the section type's: for a relocation
     /// section, its symbol table.
     pub links: usize,
@@ -488,9 +536,9 @@ impl<'data> Segment<'data> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
     /// The symbol at this symbol-table index.
-    Symbol(usize),
+    Symbol(SymbolIndex),
     /// The start of the section at this index.
-    Section(usize),
+    Section(SectionIndex),
     /// No symbol: the addend is the value.
     Absolute,
     /// A form this crate does not name.
@@ -502,7 +550,7 @@ pub enum Target {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Relocation {
     /// The section it patches.
-    pub section: usize,
+    pub section: SectionIndex,
     /// Its place in that section: `r_offset` in a relocatable object, less
     /// the section's address in a linked file.
     pub offset: u64,
@@ -528,7 +576,7 @@ pub struct Record {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LinkedRelocation {
     /// The section it patches.
-    pub section: usize,
+    pub section: SectionIndex,
     /// `r_offset`: the address it patches.
     pub at: u64,
     /// ELF `r_type`, whose meaning is the architecture's.
@@ -930,7 +978,7 @@ impl<'data> Contents<'data> {
     fn placed(&self, entry: &object::Symbol<'data, '_>) -> Option<Symbol<'data>> {
         let name = entry.name().ok()?;
         Some(Symbol {
-            index: entry.index().0,
+            index: SymbolIndex::new(entry.index().0),
             name,
             size: entry.size(),
             kind: symbol_kind(entry),
@@ -949,11 +997,11 @@ impl<'data> Contents<'data> {
     }
 
     /// The symbol at `index` of the static symbol table.
-    pub fn symbol_at(&self, index: usize) -> Result<Symbol<'data>> {
+    pub fn symbol_at(&self, index: SymbolIndex) -> Result<Symbol<'data>> {
         let entry = self
             .reading
             .file
-            .symbol_by_index(object::SymbolIndex(index))
+            .symbol_by_index(object::SymbolIndex(index.get()))
             .map_err(parse_error)?;
         self.placed(&entry)
             .ok_or_else(|| Error::new(format!("symbol {index} has no readable name")))
@@ -1000,12 +1048,12 @@ impl<'data> Contents<'data> {
 
     /// The entry at `index` of the static symbol table, its name as raw
     /// bytes and never required to be readable.
-    pub fn raw_symbol_at(&self, index: usize) -> Result<RawSymbol<'data>> {
+    pub fn raw_symbol_at(&self, index: SymbolIndex) -> Result<RawSymbol<'data>> {
         self.raw_entry_at(SymbolTable::Static, index)
     }
 
     /// The section index of the static symbol table, when the file has one.
-    pub fn symbol_table_section(&self) -> Option<usize> {
+    pub fn symbol_table_section(&self) -> Option<SectionIndex> {
         self.sections()
             .find(|section| section.kind == SectionKind::SymbolTable)
             .map(|section| section.index)
@@ -1019,7 +1067,7 @@ impl<'data> Contents<'data> {
 
     /// The section index of the dynamic symbol table, when the file has
     /// one.
-    pub fn dynamic_symbol_table_section(&self) -> Option<usize> {
+    pub fn dynamic_symbol_table_section(&self) -> Option<SectionIndex> {
         self.sections()
             .find(|section| section.kind == SectionKind::DynamicSymbolTable)
             .map(|section| section.index)
@@ -1027,11 +1075,11 @@ impl<'data> Contents<'data> {
 
     /// The entry at `index` of the dynamic symbol table, its name as raw
     /// bytes and never required to be readable.
-    pub fn raw_dynamic_symbol_at(&self, index: usize) -> Result<RawSymbol<'data>> {
+    pub fn raw_dynamic_symbol_at(&self, index: SymbolIndex) -> Result<RawSymbol<'data>> {
         self.raw_entry_at(SymbolTable::Dynamic, index)
     }
 
-    fn raw_entry_at(&self, table: SymbolTable, index: usize) -> Result<RawSymbol<'data>> {
+    fn raw_entry_at(&self, table: SymbolTable, index: SymbolIndex) -> Result<RawSymbol<'data>> {
         match &self.reading.file {
             object::File::Elf32(elf) => raw_entry_at(self, elf, table, index),
             object::File::Elf64(elf) => raw_entry_at(self, elf, table, index),
@@ -1043,7 +1091,7 @@ impl<'data> Contents<'data> {
     /// each with its index there and at its place in the section it
     /// patches. A section of another type, and a linked file's record
     /// below the section it patches, are refused.
-    pub fn relocation_records(&self, index: usize) -> Result<Vec<Record>> {
+    pub fn relocation_records(&self, index: SectionIndex) -> Result<Vec<Record>> {
         let patched = self
             .linked_section(index)?
             .relocates
@@ -1074,7 +1122,7 @@ impl<'data> Contents<'data> {
                         r_type: raw.r_type,
                         target: match raw.symbol {
                             0 => Target::Absolute,
-                            symbol => Target::Symbol(symbol as usize),
+                            symbol => Target::Symbol(SymbolIndex::new(symbol as usize)),
                         },
                         addend: raw.addend,
                         implicit_addend: raw.implicit_addend,
@@ -1093,7 +1141,7 @@ impl<'data> Contents<'data> {
     }
 
     /// The section at `index`.
-    pub fn section(&self, index: usize) -> Result<Section<'data>> {
+    pub fn section(&self, index: SectionIndex) -> Result<Section<'data>> {
         self.linked_section(index).map(unplaced)
     }
 
@@ -1105,25 +1153,25 @@ impl<'data> Contents<'data> {
             .map(|s| unplaced(section(&self.reading.file, &s)))
     }
 
-    fn linked_section(&self, index: usize) -> Result<LinkedSection<'data>> {
+    fn linked_section(&self, index: SectionIndex) -> Result<LinkedSection<'data>> {
         Ok(section(
             &self.reading.file,
             &self
                 .reading
                 .file
-                .section_by_index(object::SectionIndex(index))
+                .section_by_index(object::SectionIndex(index.get()))
                 .map_err(parse_error)?,
         ))
     }
 
     fn linked_relocations(
         &self,
-        index: usize,
+        index: SectionIndex,
     ) -> Result<impl Iterator<Item = LinkedRelocation> + '_> {
         let header = self
             .reading
             .file
-            .section_by_index(object::SectionIndex(index))
+            .section_by_index(object::SectionIndex(index.get()))
             .map_err(parse_error)?;
         Ok(header
             .relocations()
@@ -1133,7 +1181,7 @@ impl<'data> Contents<'data> {
     /// The relocations of the section at `index`, in file order, each at
     /// its place in the section it patches. A linked file's relocation
     /// below its section is refused.
-    pub fn relocations(&self, index: usize) -> Result<Vec<Relocation>> {
+    pub fn relocations(&self, index: SectionIndex) -> Result<Vec<Relocation>> {
         let base = match self.addressing {
             Addressing::Offsets => 0,
             Addressing::Addresses => self.linked_section(index)?.address,
@@ -1254,12 +1302,12 @@ impl<'data> Executable<'data> {
     }
 
     /// The symbol at `index` of the static symbol table.
-    pub fn symbol_at(&self, index: usize) -> Result<LinkedSymbol<'data>> {
+    pub fn symbol_at(&self, index: SymbolIndex) -> Result<LinkedSymbol<'data>> {
         let entry = self
             .contents
             .reading
             .file
-            .symbol_by_index(object::SymbolIndex(index))
+            .symbol_by_index(object::SymbolIndex(index.get()))
             .map_err(parse_error)?;
         symbol(entry).ok_or_else(|| Error::new(format!("symbol {index} has no readable name")))
     }
@@ -1343,7 +1391,7 @@ impl<'data> Executable<'data> {
     }
 
     /// The section at `index`, with its address.
-    pub fn section(&self, index: usize) -> Result<LinkedSection<'data>> {
+    pub fn section(&self, index: SectionIndex) -> Result<LinkedSection<'data>> {
         self.contents.linked_section(index)
     }
 
@@ -1358,7 +1406,10 @@ impl<'data> Executable<'data> {
 
     /// The relocations the link kept of the section at `index`, in file
     /// order, each at the address it patches.
-    pub fn relocations(&self, index: usize) -> Result<impl Iterator<Item = LinkedRelocation> + '_> {
+    pub fn relocations(
+        &self,
+        index: SectionIndex,
+    ) -> Result<impl Iterator<Item = LinkedRelocation> + '_> {
         self.contents.linked_relocations(index)
     }
 
@@ -1388,7 +1439,7 @@ fn place<'data>(contents: &Contents<'_>, entry: &impl object::ObjectSymbol<'data
     let Some(section) = entry.section_index() else {
         return Place::Absolute;
     };
-    let (section, value) = (section.0, entry.address());
+    let (section, value) = (SectionIndex::new(section.0), entry.address());
     match contents.addressing {
         Addressing::Offsets => Place::InSection {
             section,
@@ -1402,7 +1453,7 @@ fn place<'data>(contents: &Contents<'_>, entry: &impl object::ObjectSymbol<'data
             let base = contents
                 .reading
                 .file
-                .section_by_index(object::SectionIndex(section))
+                .section_by_index(object::SectionIndex(section.get()))
                 .ok()
                 .map_or(0, |header| object::ObjectSection::address(&header));
             match value.checked_sub(base) {
@@ -1430,7 +1481,7 @@ fn raw_of<'data>(
     value: u64,
 ) -> RawSymbol<'data> {
     RawSymbol {
-        index: entry.index().0,
+        index: SymbolIndex::new(entry.index().0),
         name: entry.name_bytes().ok(),
         size: entry.size(),
         kind: symbol_kind(entry),
@@ -1474,7 +1525,7 @@ fn raw_entry_at<'data, Elf, R>(
     contents: &Contents<'data>,
     file: &object::read::elf::ElfFile<'data, Elf, R>,
     table: SymbolTable,
-    index: usize,
+    index: SymbolIndex,
 ) -> Result<RawSymbol<'data>>
 where
     Elf: object::read::elf::FileHeader,
@@ -1482,7 +1533,7 @@ where
 {
     use object::read::elf::Sym;
     use object::{Object as _, ObjectSymbolTable as _};
-    let index = object::SymbolIndex(index);
+    let index = object::SymbolIndex(index.get());
     let entry = match table {
         SymbolTable::Static => file.symbol_by_index(index),
         SymbolTable::Dynamic => file
@@ -1505,14 +1556,16 @@ fn symbol_kind<'data>(entry: &impl object::ObjectSymbol<'data>) -> SymbolKind {
 fn symbol<'data>(entry: object::Symbol<'data, '_>) -> Option<LinkedSymbol<'data>> {
     let name = entry.name().ok()?;
     Some(LinkedSymbol {
-        index: entry.index().0,
+        index: SymbolIndex::new(entry.index().0),
         name,
         address: entry.address(),
         size: entry.size(),
         kind: symbol_kind(&entry),
         defined: !entry.is_undefined() && !entry.is_common(),
         global: entry.is_global(),
-        section: entry.section_index().map(|index| index.0),
+        section: entry
+            .section_index()
+            .map(|index| SectionIndex::new(index.0)),
     })
 }
 
@@ -1527,10 +1580,10 @@ fn section<'data>(
     // Only `SHT_NOBITS` (and the null section) occupy no file bytes.
     let file_range = header.file_range();
     let nobits = file_range.is_none();
-    let (sh_type, sh_link, sh_info) = elf_section_header(file, header.index().0);
+    let (sh_type, sh_link, sh_info) = elf_section_header(file, SectionIndex::new(header.index().0));
     let kind = SectionKind::of(sh_type);
     LinkedSection {
-        index: header.index().0,
+        index: SectionIndex::new(header.index().0),
         // The reading refused a section without a readable name.
         name: header.name().unwrap_or_default(),
         address: header.address(),
@@ -1542,7 +1595,8 @@ fn section<'data>(
         nobits,
         kind,
         flags: flags.0,
-        relocates: matches!(kind, SectionKind::Rel | SectionKind::Rela).then_some(sh_info as usize),
+        relocates: matches!(kind, SectionKind::Rel | SectionKind::Rela)
+            .then_some(SectionIndex::new(sh_info as usize)),
         links: sh_link as usize,
         compressed: flags.compressed(),
         file_offset: file_range.map_or(0, |(offset, _)| offset),
@@ -1558,9 +1612,9 @@ fn section<'data>(
 
 /// The `sh_type`, `sh_link` and `sh_info` of the section at `index` of
 /// `file`.
-fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32, u32) {
+fn elf_section_header(file: &object::File<'_>, index: SectionIndex) -> (u32, u32, u32) {
     use object::read::elf::SectionHeader;
-    let index = object::SectionIndex(index);
+    let index = object::SectionIndex(index.get());
     match file {
         object::File::Elf32(elf) => {
             elf.elf_section_table()
@@ -1666,7 +1720,7 @@ struct RawRecord {
 /// The records of the `SHT_REL` or `SHT_RELA` section at `index`.
 fn raw_records<'data, Elf, R>(
     file: &object::read::elf::ElfFile<'data, Elf, R>,
-    index: usize,
+    index: SectionIndex,
 ) -> Result<Vec<RawRecord>>
 where
     Elf: object::read::elf::FileHeader,
@@ -1676,7 +1730,7 @@ where
     let endian = file.endian();
     let header = file
         .elf_section_table()
-        .section(object::SectionIndex(index))
+        .section(object::SectionIndex(index.get()))
         .map_err(parse_error)?;
     if let Some((records, _)) = header.rel(endian, file.data()).map_err(parse_error)? {
         return Ok(records
@@ -1708,7 +1762,7 @@ where
     )))
 }
 
-fn relocation(section: usize, at: u64, r: &object::Relocation) -> Option<LinkedRelocation> {
+fn relocation(section: SectionIndex, at: u64, r: &object::Relocation) -> Option<LinkedRelocation> {
     let RelocationFlags::Elf { r_type } = r.flags() else {
         return None;
     };
@@ -1717,8 +1771,8 @@ fn relocation(section: usize, at: u64, r: &object::Relocation) -> Option<LinkedR
         at,
         r_type: r_type.0,
         target: match r.target() {
-            RelocationTarget::Symbol(index) => Target::Symbol(index.0),
-            RelocationTarget::Section(index) => Target::Section(index.0),
+            RelocationTarget::Symbol(index) => Target::Symbol(SymbolIndex::new(index.0)),
+            RelocationTarget::Section(index) => Target::Section(SectionIndex::new(index.0)),
             RelocationTarget::Absolute => Target::Absolute,
             _ => Target::Other,
         },

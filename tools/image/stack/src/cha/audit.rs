@@ -87,7 +87,7 @@ pub struct FunctionPointerAudit<'a, 'elf> {
 struct AddressUse {
     index: usize,
     site: Address<Image>,
-    section: usize,
+    section: oer_tools_analysis_elf::SectionIndex,
     role: Role,
     exact: bool,
 }
@@ -238,7 +238,9 @@ pub fn audit_function_addresses<'a, 'elf>(
                         let low_use = AddressUse {
                             index: low_index,
                             site: widened(low.offset),
-                            section: low.section as usize,
+                            section: oer_tools_analysis_elf::SectionIndex::new(
+                                low.section as usize,
+                            ),
                             role: Role::PcRelativeLow,
                             exact: high_use.exact,
                         };

@@ -31,7 +31,7 @@ pub struct Function {
     /// Archive member, or empty for a standalone ELF.
     pub member: String,
     /// Index of its symbol in the member's static symbol table.
-    pub symbol: usize,
+    pub symbol: oer_tools_analysis_elf::SymbolIndex,
     pub name: String,
     /// Code bytes.
     pub size: usize,

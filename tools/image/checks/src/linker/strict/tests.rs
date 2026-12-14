@@ -11,7 +11,7 @@ fn requested(name: &str) -> Requested {
 fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
     InputSection {
         file: "actual.o".into(),
-        index: 1,
+        index: oer_tools_analysis_elf::SectionIndex::new(1),
         name: name.into(),
         size: bytes,
         fill: Fill::ReadOnly,
@@ -52,7 +52,7 @@ fn shared_sections_are_counted_and_selected_once() {
 fn equally_named_sections_in_one_object_are_all_budgeted_and_reported() {
     let first = section(".assembly_body", &["strict"], 4);
     let mut second = section(".assembly_body", &["neighbour"], 8);
-    second.index = 2;
+    second.index = oer_tools_analysis_elf::SectionIndex::new(2);
     let inputs = [first, second];
     assert!(Placement::select(&[requested("strict")], &inputs, 11).is_err());
     let plan = Placement::select(&[requested("strict")], &inputs, 12).unwrap();

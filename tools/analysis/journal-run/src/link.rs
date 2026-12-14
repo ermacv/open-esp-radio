@@ -219,7 +219,7 @@ mod tests {
 
     fn symbol(name: &str, kind: SymbolKind, defined: bool, global: bool) -> Symbol<'_> {
         Symbol {
-            index: 0,
+            index: oer_tools_analysis_elf::SymbolIndex::new(0),
             name,
             address: 0x4000_0000,
             size: 0,

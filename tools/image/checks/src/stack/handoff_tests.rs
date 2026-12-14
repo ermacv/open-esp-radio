@@ -291,7 +291,7 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
         .sections()
         .position(|section| section.address > u64::from(function.address.get()))
         .unwrap();
-    function.section = above;
+    function.section = oer_tools_analysis_elf::SectionIndex::new(above);
     let code = function_code(&elf, &function).unwrap();
     assert_eq!(code.len(), 12);
     assert_eq!(code[..4], LUI_T1_0X50014000.to_le_bytes());

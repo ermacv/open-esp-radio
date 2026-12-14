@@ -174,12 +174,13 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
             }
             File::Executable(image) => {
                 let name = || crate::sets::object_name(input, None);
-                let address = |section: usize, offset: u64| -> Result<u64> {
-                    let section = image
-                        .section(section)
-                        .map_err(|error| Error::new(ErrorCode::Integrity, error.to_string()))?;
-                    Ok(section.address.wrapping_add(offset))
-                };
+                let address =
+                    |section: oer_tools_analysis_elf::SectionIndex, offset: u64| -> Result<u64> {
+                        let section = image
+                            .section(section)
+                            .map_err(|error| Error::new(ErrorCode::Integrity, error.to_string()))?;
+                        Ok(section.address.wrapping_add(offset))
+                    };
                 files.push(file_sets(
                     None,
                     image.contents(),
@@ -214,7 +215,7 @@ pub fn instruction_sets(inputs: &[Executable], control: &mut Work) -> Result<Vec
 fn file_sets(
     member: Option<String>,
     file: &Contents<'_>,
-    address: &dyn Fn(usize, u64) -> Result<u64>,
+    address: &dyn Fn(oer_tools_analysis_elf::SectionIndex, u64) -> Result<u64>,
     undeclared: &Undeclared,
     file_name: &dyn Fn() -> String,
     book: &mut Book,

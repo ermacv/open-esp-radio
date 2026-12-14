@@ -133,7 +133,7 @@ impl Spec {
 pub(crate) struct InputSection {
     /// File, or `archive:member`, in LLD's input-file selector syntax.
     pub file: String,
-    pub index: usize,
+    pub index: oer_tools_analysis_elf::SectionIndex,
     pub name: String,
     pub size: u64,
     /// What the section's bytes are: a data section moves by it.
@@ -309,7 +309,7 @@ impl Placement {
                 symbol: symbol.clone(),
                 file: section.file.clone(),
                 section: section.name.clone(),
-                section_index: section.index,
+                section_index: section.index.get(),
                 size: function.size,
                 section_bytes,
                 other_symbols: group

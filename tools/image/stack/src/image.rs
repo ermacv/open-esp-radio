@@ -565,7 +565,8 @@ pub(crate) fn observing<R>(
                        control: &mut Work|
      -> Result<Observation> {
         let code = function_bytes(file, function)?;
-        let references = PreparedReferences::new(&[], function.section as u32, &isa, control)?;
+        let references =
+            PreparedReferences::new(&[], function.section.get() as u32, &isa, control)?;
         let mut observer = Observer {
             deepest: 0,
             shallowest: 0,
@@ -583,7 +584,7 @@ pub(crate) fn observing<R>(
             FunctionInput {
                 traps,
                 image: Some(&view),
-                section: function.section as u32,
+                section: function.section.get() as u32,
                 extent: CodeRange {
                     start: u64::from(function.address.get()),
                     length: u64::from(function.size),
