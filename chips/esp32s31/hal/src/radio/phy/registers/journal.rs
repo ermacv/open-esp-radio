@@ -13,7 +13,11 @@ use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
 };
-use crate::radio::{domain::PhyHardware, phy::restore::PhyRouteState};
+use crate::radio::{
+    domain::PhyHardware,
+    phy::{restore::PhyRouteState, temperature::TemperatureDevice},
+};
+use crate::system::owner::SensedHardware;
 
 /// A register block's placement over one memory of a journal whose test
 /// marks it with `M`.
@@ -96,6 +100,17 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
     memories: RadioMemories,
     run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A, M>>) -> R,
 ) -> Result<R, HostTooSmall> {
+    with_sensed_hardware(log, memories, |sensed| run(sensed.hardware_mut()))
+}
+
+/// [`with_hardware`], with the temperature sensor's reader beside the
+/// registers, over the same memories, the sensor taken as powered: its
+/// power is its owner's, not the procedure's under test.
+pub fn with_sensed_hardware<A: Answers, M: Copy, R>(
+    log: &JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'_, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
     macro_rules! parts {
         ($($name:ident: $module:ident::$part:ident @ $memory:ident),* $(,)?) => {
             $(
@@ -144,6 +159,9 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
         phy_nrx_recovered_gaps: wifi_bb::PhyNrxRecoveredGaps @ wifi_bb,
         phy_pbus: fe::PhyPbus @ fe,
         phy_rx_dco_oracle: fe::PhyRxDcoOracle @ fe,
+        lp_periclkrst: lp_peri_clkrst::LpPericlkrst @ lp_periclkrst,
+        lp_tsens: tsens::LpTsens @ lp_tsens,
+        pmu_sar_i2c: pmu::PmuSarI2c @ pmu,
     }
     let mac_local_time =
         crate::radio::ieee80211::registers::MacLocalTime::hooked(log, memories.modem_pwr)?;
@@ -203,11 +221,15 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
         master: i2c_ana_mst,
         command_memory: phy_i2c_command_ram,
     };
-    Ok(run(&mut PhyHardware {
-        registers: &mut registers,
-        restore: &mut restore,
-        bus: &mut bus,
-    }))
+    let sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
+    Ok(run(&mut SensedHardware::new(
+        PhyHardware {
+            registers: &mut registers,
+            restore: &mut restore,
+            bus: &mut bus,
+        },
+        sensor.reader_taken_as_powered(),
+    )))
 }
 
 /// When a device's status reads idle, by the run's time (made up for a

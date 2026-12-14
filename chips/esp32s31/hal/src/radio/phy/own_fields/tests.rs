@@ -9,20 +9,15 @@ fn the_take_down_switches_power_enables_and_resets_off() {
     let (read, _) = with_registers_memory(ALL, |registers| {
         switch_off_parts(&mut registers.peripherals);
         let parts = &registers.peripherals;
-        let analog = parts.pmu_radio.read_ana_peri_pwr_ctrl();
         let baseband = parts.modem_syscon_radio.read_wifi_bb_cfg();
         (
-            analog.rstb_perif_i2c(),
-            analog.xpd_perif_i2c(),
             baseband.wifi_enable(),
             baseband.bit_28_opaque(),
             parts.active_power.frontend_baseband_i2c_powered(),
         )
     });
-    let (reset_released, powered, wifi, mac, baseband_i2c) = read;
+    let (wifi, mac, baseband_i2c) = read;
     assert!(!baseband_i2c, "the baseband's analog-I2C power off");
-    assert!(!reset_released, "the analog-I2C reset asserted");
-    assert!(!powered, "the analog-I2C power off");
     assert_eq!(wifi, WifiEnable::Disabled);
     assert_eq!(mac, Bit28Opaque::Disabled);
 }

@@ -115,13 +115,55 @@ pub struct PoweredTemperature<'s, P: RadioPlacement = ChipPlacement> {
 }
 
 impl<P: RadioPlacement> PoweredTemperature<'_, P> {
-    /// A device taken as powered without a write: a journal's comparison of
-    /// a procedure that reads the sensor, whose power is not its own.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn taken_as_powered(device: &mut TemperatureDevice<P>) -> PoweredTemperature<'_, P> {
-        PoweredTemperature { device }
+    /// The powered sensor's reader, for one operation's readings.
+    pub fn reader(&self) -> TemperatureReader<'_, P> {
+        TemperatureReader {
+            sensor: &self.device.sensor,
+        }
     }
 
+    /// One reading: [`TemperatureReader::read`].
+    ///
+    /// # Errors
+    ///
+    /// The reading's [`SensorFault`].
+    pub fn read<W: Wait>(
+        &self,
+        master: Master<'_, P::I2c>,
+        wait: W,
+    ) -> Result<Reading, SensorFault<W::Exhausted>> {
+        self.reader().read(master, wait)
+    }
+}
+
+/// The reading of a powered sensor, lent to an operation: made from a
+/// [`PoweredTemperature`] (and, for a journal's comparison of a procedure
+/// that reads the sensor, from the device taken as powered).
+pub struct TemperatureReader<'a, P: RadioPlacement = ChipPlacement> {
+    sensor: &'a oer_chips_esp32s31_pac::tsens::LpTsens<P::Tsens>,
+}
+
+impl<P: RadioPlacement> Clone for TemperatureReader<'_, P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: RadioPlacement> Copy for TemperatureReader<'_, P> {}
+
+impl<P: RadioPlacement> TemperatureDevice<P> {
+    /// The device's reader, the device taken as powered without a write: a
+    /// journal's comparison of a procedure that reads the sensor, whose
+    /// power is not its own.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reader_taken_as_powered(&self) -> TemperatureReader<'_, P> {
+        TemperatureReader {
+            sensor: &self.sensor,
+        }
+    }
+}
+
+impl<P: RadioPlacement> TemperatureReader<'_, P> {
     /// Rev0 ROM `phy_tsens_temp_read`, whole: the range's DAC read over the
     /// bus, the sensor's code sampled, the temperature computed in that
     /// range, and the range the temperature names written where the range
@@ -135,7 +177,7 @@ impl<P: RadioPlacement> PoweredTemperature<'_, P> {
     /// - [`SensorFault::Dac`]: the DAC read from the bus is none of the
     ///   table's; nothing was sampled or written.
     pub fn read<W: Wait>(
-        &self,
+        self,
         mut master: Master<'_, P::I2c>,
         wait: W,
     ) -> Result<Reading, SensorFault<W::Exhausted>> {
@@ -154,7 +196,7 @@ impl<P: RadioPlacement> PoweredTemperature<'_, P> {
                 None => return Err(SensorFault::Dac(dac)),
             }
         };
-        let code = ops::read_code(&self.device.sensor);
+        let code = ops::read_code(self.sensor);
         let temperature = temperature_from_code(code, current.calibration());
         let next = selected_from(current, code);
         if !current.holds(temperature) {

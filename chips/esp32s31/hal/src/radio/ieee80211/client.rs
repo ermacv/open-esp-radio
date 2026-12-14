@@ -199,10 +199,17 @@ impl WifiClocked {
         platform: &'hal mut P,
         phy: &'hal mut crate::radio::domain::PhyModule<'_>,
         on: &crate::radio::domain::PhyClockOn,
-        sensor: &'hal crate::radio::phy::temperature::PoweredTemperature<'hal>,
+        sensor: &'hal crate::radio::phy::temperature::PoweredTemperature<'_>,
     ) -> RadioChannelHal<'hal, P> {
         let (phy, restore, bus) = phy.parts_mut(on);
-        RadioChannelHal::from_leased(platform, &mut self.registers.mac, phy, restore, bus, sensor)
+        RadioChannelHal::from_leased(
+            platform,
+            &mut self.registers.mac,
+            phy,
+            restore,
+            bus,
+            sensor.reader(),
+        )
     }
 
     /// Split the clocked client into the task-side runtime owner and the

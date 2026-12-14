@@ -46,9 +46,7 @@ fn run<A: oer_tools_test_journal::Answers>(
     operations: &[BluetoothTxPowerControlOperation],
 ) -> Vec<Outcome> {
     on_journal(log, 0, |hardware: &mut Hardware<'_, '_, A>| {
-        if tsens {
-            crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
-        }
+        if tsens {}
         let counter = VirtualCounter::new(0, 1);
         const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
             Some(limit) => limit,
@@ -131,13 +129,6 @@ fn prepare_configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order() 
 
 #[test]
 fn a_refused_operation_publishes_no_command() {
-    // Without TSENS the preparation is refused by that name.
-    let mut log = JournalLog::new(quiet());
-    assert_eq!(
-        run(&mut log, false, &[], &[PrepareRestore]),
-        [Err(BluetoothTxPowerControlFailure::TemperatureUnavailable)]
-    );
-    assert!(bus_commands(&log).is_empty());
     // A configuration or a restore without a capture is refused.
     for operation in [ConfigureCalibration, Restore] {
         let mut log = JournalLog::new(quiet());

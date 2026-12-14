@@ -14,7 +14,7 @@ struct ChannelRegisters<'radio> {
     phy: &'radio mut RadioPhyRegisters,
     restore: &'radio mut PhyRouteState,
     bus: &'radio mut crate::radio::phy::registers::AnalogBus,
-    sensor: &'radio crate::radio::phy::temperature::PoweredTemperature<'radio>,
+    sensor: crate::radio::phy::temperature::TemperatureReader<'radio>,
 }
 
 impl ChannelRegisters<'_> {
@@ -50,7 +50,7 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
         phy: &'radio mut RadioPhyRegisters,
         restore: &'radio mut PhyRouteState,
         bus: &'radio mut crate::radio::phy::registers::AnalogBus,
-        sensor: &'radio crate::radio::phy::temperature::PoweredTemperature<'radio>,
+        sensor: crate::radio::phy::temperature::TemperatureReader<'radio>,
     ) -> Self {
         Self {
             platform,

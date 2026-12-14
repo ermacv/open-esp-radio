@@ -152,12 +152,10 @@ fn the_tx_dc_fields_are_read_then_set_and_restored_to_what_was_read() {
     same_accesses(
         u32::MAX,
         |hardware| {
-            crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
             prepare_txdc_calibration(hardware).expect("no calibration is pending");
             restore_txdc_calibration(hardware).expect("the preparation is pending");
         },
         |hardware| {
-            crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
             let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
             let _table = fe.read_power_detector_table_1();
             let _control = fe.read_power_detector_control();
@@ -640,7 +638,6 @@ fn the_initialization_writes_its_registers_then_circuit_four_and_is_refused_whil
             quiet,
             fill,
             |hardware| {
-                crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
                 prepare_txdc_calibration(hardware).expect("no calibration is pending");
                 assert_eq!(
                     super::initialize_registers(hardware),
@@ -648,7 +645,6 @@ fn the_initialization_writes_its_registers_then_circuit_four_and_is_refused_whil
                 );
             },
             |hardware| {
-                crate::radio::phy::temperature::acquire(hardware, || {}).expect("TSENS is idle");
                 prepare_txdc_calibration(hardware).expect("no calibration is pending");
             },
         );

@@ -153,7 +153,7 @@ pub(crate) type Byte = oer_chips_esp32s31_hal::peripherals::analog_bus::Request;
 pub(crate) type RoutedField = oer_chips_family_registers_analog_i2c::AnalogField<Byte>;
 
 /// The bus's fault at `site`, written to `record`.
-fn bus_fault(
+pub(crate) fn bus_fault(
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
     address: Address,
