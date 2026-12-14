@@ -152,8 +152,10 @@ fn reads_mac_time(step: &Step) -> bool {
 /// 4. **The SDM poll counts its samples.** The vendor reads the MAC's
 ///    microsecond counter for the poll's deadline (`phy_wait_i2c_sdm_stable`,
 ///    9 999 µs); ours bounds the poll by its count of samples
-///    (`SDM_SAMPLES`, at least that time in holds). Every read of the
-///    counter is dropped.
+///    (`SDM_SAMPLES`, at least that time in holds): the MAC's clock is not
+///    the PHY's to read. The owner's word, 2026-12-14 (oer-notes
+///    `tasks/681`, "The SDM poll's bound: the departure accepted"). Every
+///    read of the counter is dropped.
 fn expected(_case: OpenI2c, vendor: &[Step]) -> Vec<Step> {
     let tie = words::BB_I2C_TIE.offset;
     let sar = words::SAR_POWER_WORD.offset;
