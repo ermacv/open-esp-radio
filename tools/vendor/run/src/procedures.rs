@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 
 use oer_tools_analysis_journal_run::planes::{self, Mark, Planed, Time};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_test_journal::{Access, Direction, Entry, Region};
 
 /// What one side asked in one procedure.
@@ -45,7 +46,7 @@ impl Tally {
 /// the parent's first call), and each side's tally.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Procedure {
-    pub called: Option<u32>,
+    pub called: Option<Address<Image>>,
     pub ours: Tally,
     pub vendor: Tally,
 }
@@ -68,7 +69,7 @@ pub enum Procedures {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WritesParted {
     pub at: usize,
-    pub called: Option<u32>,
+    pub called: Option<Address<Image>>,
     pub ours: Vec<(usize, Access)>,
     pub vendor: Vec<(usize, Access)>,
 }

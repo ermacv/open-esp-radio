@@ -27,6 +27,8 @@
 
 use std::collections::BTreeMap;
 
+use oer_tools_analysis_riscv_decode::{Address, Image};
+
 use oer_tools_test_journal::{Access, Direction, Entry, Region};
 
 /// A mark a run makes beside its accesses.
@@ -55,7 +57,7 @@ pub enum Mark {
     /// The machine: the function whose calls the run marks called the one
     /// at this address. It asks nothing of time and is no access: it names
     /// where a procedure begins.
-    Called(u32),
+    Called(Address<Image>),
     /// A procedure whose departure is of the kind "same result" begins:
     /// natively, its counter says so; on the machine, a call of the
     /// function the run names ([`crate::run::Calls::span`]). It asks nothing
@@ -71,9 +73,9 @@ pub enum Mark {
     /// The machine: a call of a function a pair holds, at this address
     /// ([`crate::run::Calls::paired`]). It asks nothing of time and is no
     /// access: it names where that function's accesses begin.
-    PairedBegan(u32),
+    PairedBegan(Address<Image>),
     /// That call's return.
-    PairedEnded(u32),
+    PairedEnded(Address<Image>),
     /// The machine: a call of a weak function the run names
     /// ([`crate::run::Calls::overridden`]), which the product's link
     /// replaces by its own and the run does not. It asks nothing of time

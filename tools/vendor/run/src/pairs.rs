@@ -22,6 +22,7 @@ use oer_tools_analysis_journal_run::{
     planes::{self, Mark, Planed, Time},
     run,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
 use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 
@@ -152,7 +153,7 @@ pub const STATE_POINTER: &str = "phy_param_rom";
 
 /// Where a pair puts the block the pointer names, outside every segment of
 /// the image, and its length.
-const STATE_BLOCK: u32 = 0xfffd_0000;
+const STATE_BLOCK: Address<Space> = Address::new(0xfffd_0000);
 const STATE_BYTES: usize = 64;
 
 /// `image` with `phy_param_rom` pointing at a zeroed block of the pair's:
@@ -173,14 +174,14 @@ pub fn with_state_block(mut image: Image) -> Result<Image, String> {
         .map(|segment| {
             let at = pointer
                 .checked_sub(segment.base())
-                .and_then(|offset| usize::try_from(offset).ok());
+                .and_then(|offset| usize::try_from(offset.get()).ok());
             match (segment.contents(), at) {
                 (Contents::Data(bytes), Some(offset))
                     if offset.saturating_add(4) <= bytes.len() =>
                 {
                     let mut bytes = bytes.clone();
                     if let Some(word) = bytes.get_mut(offset..offset.saturating_add(4)) {
-                        word.copy_from_slice(&STATE_BLOCK.to_le_bytes());
+                        word.copy_from_slice(&STATE_BLOCK.get().to_le_bytes());
                     }
                     Segment::new(segment.base(), Contents::Data(bytes))
                 }
@@ -247,8 +248,8 @@ impl<C: Copy> Pair<C> {
     pub fn run(
         &self,
         image: &Image,
-        (installer, entry): (u32, u32),
-        hold: Option<u32>,
+        (installer, entry): (Address<Space>, Address<Space>),
+        hold: Option<Address<Space>>,
         case: C,
     ) -> Ran {
         let mut ours_log = JournalLog::marked((self.models)(case));
@@ -334,8 +335,8 @@ impl Paired {
     pub fn report(
         self,
         image: &Image,
-        functions: (u32, u32),
-        hold: Option<u32>,
+        functions: (Address<Space>, Address<Space>),
+        hold: Option<Address<Space>>,
     ) -> (String, usize, usize) {
         match self {
             Self::TsensTempRead => report(&tsens::PAIR, image, functions, hold, |case| {
@@ -350,8 +351,8 @@ impl Paired {
 fn report<C: Copy>(
     pair: &Pair<C>,
     image: &Image,
-    functions: (u32, u32),
-    hold: Option<u32>,
+    functions: (Address<Space>, Address<Space>),
+    hold: Option<Address<Space>>,
     label: impl Fn(&C) -> String,
 ) -> (String, usize, usize) {
     let mut out = format!(
@@ -401,7 +402,7 @@ fn report<C: Copy>(
 
 /// The first address of each pair's vendor function in `image`: the calls
 /// the whole run marks ([`run::Calls::paired`]).
-pub fn addresses(image: &Image) -> Vec<u32> {
+pub fn addresses(image: &Image) -> Vec<Address<Space>> {
     Paired::ALL
         .iter()
         .filter_map(|pair| image.function(pair.vendor()))
@@ -414,7 +415,7 @@ pub fn addresses(image: &Image) -> Vec<u32> {
 pub struct Extent {
     pub begins: usize,
     pub ends: usize,
-    pub function: u32,
+    pub function: Address<Space>,
 }
 
 impl Extent {
@@ -429,7 +430,7 @@ impl Extent {
 /// the record does not hold runs to the record's end.
 pub fn extents(entries: &[Entry<Mark>]) -> Vec<Extent> {
     let mut out = Vec::new();
-    let mut open: Option<(usize, u32)> = None;
+    let mut open: Option<(usize, Address<Space>)> = None;
     for (at, entry) in entries.iter().enumerate() {
         match entry {
             Entry::Mark(Mark::PairedBegan(function)) => open = Some((at, *function)),

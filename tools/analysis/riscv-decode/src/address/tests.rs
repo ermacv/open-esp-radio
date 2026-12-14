@@ -6,30 +6,33 @@ type At = Address<Image>;
 fn an_address_less_an_earlier_one_is_the_offset_between_them() {
     let start = At::new(0x4000_0100);
     let at = At::new(0x4000_0106);
-    assert_eq!((at - start).map(Offset::get), Some(6));
-    assert_eq!((at - at).map(Offset::get), Some(0));
+    assert_eq!(at.checked_sub(start).map(Offset::get), Some(6));
+    assert_eq!(at.checked_sub(at).map(Offset::get), Some(0));
     // A distance is not negative.
-    assert_eq!(start - at, None);
+    assert_eq!(start.checked_sub(at), None);
 }
 
 #[test]
 fn an_address_and_an_offset_is_an_address_within_the_space() {
     let start = At::new(0x4000_0100);
-    let next = start + Offset::from(Length::Bits32);
+    let next = start.checked_add(Offset::from(Length::Bits32));
     assert_eq!(next, Some(At::new(0x4000_0104)));
     assert_eq!(
-        start + Offset::from(Length::Bits16),
+        start.checked_add(Offset::from(Length::Bits16)),
         Some(At::new(0x4000_0102))
     );
     // Past 2^32 there is no address.
-    assert_eq!(At::new(u32::MAX) + Offset::from(Length::Bits16), None);
     assert_eq!(
-        At::new(u32::MAX - 1) + Offset::from(Length::Bits16),
+        At::new(u32::MAX).checked_add(Offset::from(Length::Bits16)),
+        None
+    );
+    assert_eq!(
+        At::new(u32::MAX - 1).checked_add(Offset::from(Length::Bits16)),
         None,
         "u32::MAX - 1 + 2 passes the space"
     );
     assert_eq!(
-        At::new(u32::MAX - 1) + Offset::of_field("test", 1).unwrap(),
+        At::new(u32::MAX - 1).checked_add(Offset::of_field("test", 1).unwrap()),
         Some(At::new(u32::MAX))
     );
 }
@@ -44,9 +47,9 @@ fn a_walk_and_its_offset_agree() {
         Length::Bits16,
         Length::Bits32,
     ] {
-        at = (at + Offset::from(length)).unwrap();
+        at = at.checked_add(Offset::from(length)).unwrap();
     }
-    assert_eq!((at - start).map(Offset::get), Some(12));
+    assert_eq!(at.checked_sub(start).map(Offset::get), Some(12));
 }
 
 #[test]

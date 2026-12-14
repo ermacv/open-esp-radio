@@ -5,6 +5,7 @@
 //! in places them there. An entry of either plane is printed by
 //! [`viewed`].
 
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_test_journal::{Access, Direction, Width};
 
 use crate::planes::{self, Ended, Parting, Planed, Time, Viewed};
@@ -34,7 +35,7 @@ pub enum Verdict {
 pub struct Side<'s> {
     pub label: &'s str,
     pub view: &'s [Viewed],
-    pub functions: Option<&'s [(usize, u32)]>,
+    pub functions: Option<&'s [(usize, Address<Image>)]>,
 }
 
 fn access(access: &Access) -> String {
@@ -92,8 +93,8 @@ pub fn viewed(viewed: Option<&Viewed>) -> String {
 /// each run of entries was made from, with the index of the entry it
 /// begins at), named by `names` or by its address.
 pub fn made_in<'n>(
-    names: &impl Fn(u32) -> Option<&'n str>,
-    functions: &[(usize, u32)],
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+    functions: &[(usize, Address<Image>)],
     at: usize,
 ) -> String {
     functions
@@ -110,7 +111,7 @@ pub fn made_in<'n>(
 /// functions and has an entry there.
 fn in_function<'n>(
     side: Side<'_>,
-    names: &impl Fn(u32) -> Option<&'n str>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
     at: Option<usize>,
 ) -> String {
     match (side.functions, at) {
@@ -151,7 +152,7 @@ fn around(view: &[Viewed], index: usize) -> &[Viewed] {
 fn surroundings<'n>(
     out: &mut String,
     sides: [Side<'_>; 2],
-    names: &impl Fn(u32) -> Option<&'n str>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
     index: usize,
 ) {
     for side in sides {
@@ -170,7 +171,7 @@ fn surroundings<'n>(
 fn accesses<'n>(
     out: &mut String,
     (first, second): (Side<'_>, Side<'_>),
-    names: &impl Fn(u32) -> Option<&'n str>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
     parting: Option<Parting>,
 ) {
     let count = |view: &[Viewed]| view.iter().filter(|v| planes::of_accesses(v)).count();
@@ -204,7 +205,7 @@ pub fn access_plane<'n>(
     out: &mut String,
     first: Side<'_>,
     second: Side<'_>,
-    names: &impl Fn(u32) -> Option<&'n str>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
 ) -> Verdict {
     let parting = planes::first_parting(first.view, second.view);
     accesses(out, (first, second), names, parting);

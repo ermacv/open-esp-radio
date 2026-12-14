@@ -3,6 +3,7 @@
 
 use crate::Width;
 use oer_portable_bounded::bits::{U8, U16};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 
 /// What a segment holds and what may be done with it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,24 +31,24 @@ impl Contents {
 /// One range of the memory with its contents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Segment {
-    base: u32,
+    base: Address<Image>,
     contents: Contents,
 }
 
 impl Segment {
     /// `bytes` at `base`, as `contents` says.
-    pub const fn new(base: u32, contents: Contents) -> Self {
+    pub const fn new(base: Address<Image>, contents: Contents) -> Self {
         Self { base, contents }
     }
 
     /// A stack of `bytes` bytes at `base`, none written yet.
-    pub fn stack(base: u32, bytes: u32) -> Self {
+    pub fn stack(base: Address<Image>, bytes: u32) -> Self {
         let length = usize::try_from(bytes).unwrap_or(usize::MAX);
         Self::new(base, Contents::Stack(vec![None; length]))
     }
 
     /// Its first address.
-    pub const fn base(&self) -> u32 {
+    pub const fn base(&self) -> Address<Image> {
         self.base
     }
 
@@ -57,15 +58,16 @@ impl Segment {
     }
 
     /// The offset of `address` in the segment, if the segment holds it.
-    fn offset(&self, address: u32) -> Option<usize> {
-        let offset = usize::try_from(address.checked_sub(self.base)?).ok()?;
+    fn offset(&self, address: Address<Image>) -> Option<usize> {
+        let offset = usize::try_from(address.checked_sub(self.base)?.get()).ok()?;
         (offset < self.contents.len()).then_some(offset)
     }
 
     /// One past its last address, in 64 bits: a segment may end at the top
     /// of the address space.
     fn end(&self) -> u64 {
-        u64::from(self.base).saturating_add(u64::try_from(self.contents.len()).unwrap_or(u64::MAX))
+        u64::from(self.base.get())
+            .saturating_add(u64::try_from(self.contents.len()).unwrap_or(u64::MAX))
     }
 }
 
@@ -73,24 +75,27 @@ impl Segment {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Layout {
     /// A segment of no bytes, at its base.
-    Empty { base: u32 },
+    Empty { base: Address<Image> },
     /// A segment that runs past the 32-bit address space, at its base.
-    PastAddressSpace { base: u32 },
+    PastAddressSpace { base: Address<Image> },
     /// Two segments share an address: the bases of both.
-    Overlap { first: u32, second: u32 },
+    Overlap {
+        first: Address<Image>,
+        second: Address<Image>,
+    },
 }
 
 /// Why an access to a held address could not be made.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Fault {
     /// The access runs past its segment's end at this address.
-    Unmapped(u32),
+    Unmapped(Address<Image>),
     /// A fetch from a segment that is not code.
     NotCode,
     /// A store to code or to constants.
     ReadOnly,
     /// A read of a stack byte never written, at this address.
-    Unwritten(u32),
+    Unwritten(Address<Image>),
 }
 
 /// The evaluator's memory: segments that share no address.
@@ -118,7 +123,7 @@ impl Memory {
         }
         for pair in segments.windows(2) {
             if let [first, second] = pair
-                && first.end() > u64::from(second.base)
+                && first.end() > u64::from(second.base.get())
             {
                 return Err(Layout::Overlap {
                     first: first.base,
@@ -130,16 +135,18 @@ impl Memory {
     }
 
     /// Whether a segment holds `address`.
-    pub fn holds(&self, address: u32) -> bool {
+    pub fn holds(&self, address: Address<Image>) -> bool {
         self.segment(address).is_some()
     }
 
     /// The `length` bytes from `address` as they stand: none where a byte
     /// is not held or is a stack byte never written.
-    pub fn read(&self, address: u32, length: u32) -> Option<Vec<u8>> {
+    pub fn read(&self, address: Address<Image>, length: u32) -> Option<Vec<u8>> {
         (0..length)
             .map(|index| {
-                let address = address.checked_add(index)?;
+                // The byte's address: the machine's word, refused past the
+                // 32-bit space.
+                let address = Address::new(address.get().checked_add(index)?);
                 let (segment, offset) = self.segment(address)?;
                 match &segment.contents {
                     Contents::Code(bytes) | Contents::ReadOnly(bytes) | Contents::Data(bytes) => {
@@ -156,13 +163,13 @@ impl Memory {
         &self.segments
     }
 
-    fn segment(&self, address: u32) -> Option<(&Segment, usize)> {
+    fn segment(&self, address: Address<Image>) -> Option<(&Segment, usize)> {
         self.segments
             .iter()
             .find_map(|segment| segment.offset(address).map(|offset| (segment, offset)))
     }
 
-    fn segment_mut(&mut self, address: u32) -> Option<(&mut Segment, usize)> {
+    fn segment_mut(&mut self, address: Address<Image>) -> Option<(&mut Segment, usize)> {
         self.segments
             .iter_mut()
             .find_map(|segment| segment.offset(address).map(|offset| (segment, offset)))
@@ -170,7 +177,11 @@ impl Memory {
 
     /// The `width` bytes at `address`, little-endian, as a fetch takes
     /// them: none where no segment holds `address`.
-    pub(crate) fn fetch(&self, address: u32, width: Width) -> Option<Result<u32, Fault>> {
+    pub(crate) fn fetch(
+        &self,
+        address: Address<Image>,
+        width: Width,
+    ) -> Option<Result<u32, Fault>> {
         let (segment, offset) = self.segment(address)?;
         Some(match &segment.contents {
             Contents::Code(bytes) => gather(bytes, offset, width)
@@ -181,7 +192,7 @@ impl Memory {
 
     /// The `width` bytes at `address`, little-endian, zero-extended: none
     /// where no segment holds `address`.
-    pub(crate) fn load(&self, address: u32, width: Width) -> Option<Result<u32, Fault>> {
+    pub(crate) fn load(&self, address: Address<Image>, width: Width) -> Option<Result<u32, Fault>> {
         let (segment, offset) = self.segment(address)?;
         Some(match &segment.contents {
             Contents::Code(bytes) | Contents::ReadOnly(bytes) | Contents::Data(bytes) => {
@@ -191,7 +202,7 @@ impl Memory {
             Contents::Stack(bytes) => {
                 let mut value = 0_u32;
                 for index in 0..width.bytes() {
-                    let at = address.wrapping_add(index);
+                    let at = Address::new(address.get().wrapping_add(index));
                     let byte = offset
                         .checked_add(usize::try_from(index).unwrap_or(usize::MAX))
                         .and_then(|offset| bytes.get(offset));
@@ -212,7 +223,7 @@ impl Memory {
     /// none where no segment holds `address`.
     pub(crate) fn store(
         &mut self,
-        address: u32,
+        address: Address<Image>,
         width: Width,
         value: u32,
     ) -> Option<Result<(), Fault>> {
@@ -275,6 +286,6 @@ fn gather(bytes: &[u8], offset: usize, width: Width) -> Option<u32> {
 /// The first address past `segment`'s end, as an access from `address`
 /// reaches it: the segment's end, which fits 32 bits when an access runs
 /// past it.
-fn first_past(segment: &Segment, address: u32) -> u32 {
-    u32::try_from(segment.end()).unwrap_or(address)
+fn first_past(segment: &Segment, address: Address<Image>) -> Address<Image> {
+    u32::try_from(segment.end()).map_or(address, Address::new)
 }

@@ -31,6 +31,7 @@
 //! parting to the last.
 
 use oer_tools_analysis_journal_run::planes::{Departure, Kinds, Mark, Planed, Viewed};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_test_journal::{Access, Direction, Entry};
 
 /// The accesses of the vendor's next procedure our record is searched for,
@@ -76,7 +77,7 @@ pub fn items(view: &[Viewed], plane: Plane) -> Vec<Item> {
 
 /// Each call the vendor's run marked in `entries`: its record entry and the
 /// function called.
-pub fn calls(entries: &[Entry<Mark>]) -> Vec<(usize, u32)> {
+pub fn calls(entries: &[Entry<Mark>]) -> Vec<(usize, Address<Image>)> {
     entries
         .iter()
         .enumerate()
@@ -468,7 +469,7 @@ pub enum Border {
 /// after it was found.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Block {
-    pub procedures: Vec<Option<u32>>,
+    pub procedures: Vec<Option<Address<Image>>>,
     pub ours: std::ops::Range<usize>,
     pub vendor: std::ops::Range<usize>,
     pub kind: Kind,
@@ -479,12 +480,12 @@ pub struct Block {
 /// first call) and its accesses, by their index among the plane's.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Procedure {
-    called: Option<u32>,
+    called: Option<Address<Image>>,
     accesses: std::ops::Range<usize>,
 }
 
 /// The vendor's `items` cut at its `calls`.
-fn procedures(items: &[Item], calls: &[(usize, u32)]) -> Vec<Procedure> {
+fn procedures(items: &[Item], calls: &[(usize, Address<Image>)]) -> Vec<Procedure> {
     let mut procedures = Vec::with_capacity(calls.len().saturating_add(1));
     let mut start = 0;
     let mut called = None;
@@ -626,7 +627,7 @@ fn trimmed(
 
 /// Every block where `ours` and `vendor` part, the vendor's procedures cut
 /// at its `calls`.
-pub fn blocks(ours: &[Item], vendor: &[Item], calls: &[(usize, u32)]) -> Vec<Block> {
+pub fn blocks(ours: &[Item], vendor: &[Item], calls: &[(usize, Address<Image>)]) -> Vec<Block> {
     let procedures = procedures(vendor, calls);
     let mut blocks = Vec::new();
     // Our border of the procedure at `index`.

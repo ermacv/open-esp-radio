@@ -7,6 +7,14 @@ defines each instruction. It decodes through
 only dependency; it reads no file and knows no ELF. Its user hands it memory
 as segments and owns the rest of the address space through a `Bus`.
 
+Every address it takes or gives is the decoder's `Address<Image>`: the
+entry and the sentinel, a segment's base and a `Layout`'s, each `Stop`'s
+address and the stopped program counter, and the bus's addresses and
+program counters. A register holds a word: the machine computes a target, a
+next instruction or an access's base and displacement as RV32 does, wrapping
+at 2^32, and the word becomes an address where it is used as one (a fetch, a
+load, a store, a transfer taken).
+
 ## The set it runs
 
 A machine is given its set as a `Runs`, a const item at its caller:

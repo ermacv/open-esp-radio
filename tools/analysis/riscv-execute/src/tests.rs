@@ -6,7 +6,7 @@ use super::{
     Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory, Reg,
     Registers, Repeat, Runs, Segment, SentinelHeld, Stop, Stored, Trap, Width,
 };
-use oer_tools_analysis_riscv_decode::Extension;
+use oer_tools_analysis_riscv_decode::{Address, Extension, Image};
 use oer_tools_analysis_riscv_decode::{
     AmoOp, AmoOrdering, Atomic, Base, Fence, FenceSet, Imm, Instruction, Multiply, ShiftAmount,
 };
@@ -22,6 +22,11 @@ const DEVICE: u32 = 0x6000_0000;
 /// A function the bus takes in the bus tests.
 const HOOK: u32 = 0x7777_0000;
 const BUDGET: u64 = 1000;
+
+/// The image address of a test's word.
+const fn at(address: u32) -> Address<Image> {
+    Address::new(address)
+}
 /// The set the tests run, but where a test names its own.
 const RUNS: Runs = Runs::base().with(M).with(Compressed);
 
@@ -72,10 +77,10 @@ fn half(parcel: u16) -> Vec<u8> {
 
 fn memory(code: Vec<u8>, data: Vec<u8>) -> Memory {
     Memory::new(vec![
-        Segment::new(CODE, Contents::Code(code)),
-        Segment::new(DATA, Contents::Data(data)),
-        Segment::new(READ_ONLY, Contents::ReadOnly(vec![0x11; 16])),
-        Segment::stack(STACK, STACK_BYTES),
+        Segment::new(at(CODE), Contents::Code(code)),
+        Segment::new(at(DATA), Contents::Data(data)),
+        Segment::new(at(READ_ONLY), Contents::ReadOnly(vec![0x11; 16])),
+        Segment::stack(at(STACK), STACK_BYTES),
     ])
     .expect("the test's segments are apart")
 }
@@ -84,13 +89,13 @@ fn memory(code: Vec<u8>, data: Vec<u8>) -> Memory {
 struct NoBus;
 
 impl Bus for NoBus {
-    fn load(&mut self, _: u32, _: Width, _: u32, _: Repeat) -> Loaded {
+    fn load(&mut self, _: Address<Image>, _: Width, _: Address<Image>, _: Repeat) -> Loaded {
         Loaded::NotMine
     }
-    fn store(&mut self, _: u32, _: Width, _: u32, _: u32) -> Stored {
+    fn store(&mut self, _: Address<Image>, _: Width, _: u32, _: Address<Image>) -> Stored {
         Stored::NotMine
     }
-    fn call(&mut self, _: u32, _: &mut Registers) -> Called {
+    fn call(&mut self, _: Address<Image>, _: &mut Registers) -> Called {
         Called::NotTaken
     }
 }
@@ -109,7 +114,7 @@ fn run_under(
     set: &[(Reg, u32)],
     bus: &mut impl Bus,
 ) -> End {
-    let mut machine = Machine::new(memory(code, data), CODE, SENTINEL, runs)
+    let mut machine = Machine::new(memory(code, data), at(CODE), at(SENTINEL), runs)
         .expect("no segment holds the sentinel");
     machine.registers_mut().set(Reg::SP, STACK + STACK_BYTES);
     for &(register, value) in set {
@@ -131,7 +136,7 @@ fn returned(end: End) -> Registers {
 
 fn stopped(end: End) -> (u32, Stop, u64) {
     match end {
-        End::Stopped { pc, stop, steps } => (pc, stop, steps),
+        End::Stopped { pc, stop, steps } => (pc.get(), stop, steps),
         End::Returned { registers, .. } => panic!("returned: {registers:?}"),
     }
 }
@@ -1199,8 +1204,8 @@ fn each_store_writes_its_width_s_low_bytes() {
             ]),
             vec![0xee; 8],
         ),
-        CODE,
-        SENTINEL,
+        at(CODE),
+        at(SENTINEL),
         RUNS,
     )
     .expect("no segment holds the sentinel");
@@ -1211,7 +1216,7 @@ fn each_store_writes_its_width_s_low_bytes() {
         End::Returned { steps: 4, .. }
     ));
     assert_eq!(
-        machine.memory().read(DATA, 8),
+        machine.memory().read(at(DATA), 8),
         Some(vec![0x78, 0x56, 0x34, 0x12, 0x78, 0x56, 0xee, 0x78])
     );
 }
@@ -1255,7 +1260,13 @@ fn a_stack_byte_is_read_after_it_is_written_and_stops_the_run_before() {
     let top = STACK + STACK_BYTES;
     assert_eq!(
         (pc, stop, steps),
-        (CODE + 4, Stop::UnwrittenStack { address: top - 3 }, 1)
+        (
+            CODE + 4,
+            Stop::UnwrittenStack {
+                address: at(top - 3)
+            },
+            1
+        )
     );
 }
 
@@ -1691,7 +1702,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 CODE,
                 Stop::Unmapped {
-                    address: 0x5000,
+                    address: at(0x5000),
                     attempt: Attempt::Load,
                 },
                 0,
@@ -1704,7 +1715,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 CODE,
                 Stop::Unmapped {
-                    address: 0x5000,
+                    address: at(0x5000),
                     attempt: Attempt::Store,
                 },
                 0,
@@ -1717,7 +1728,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 0x5000,
                 Stop::Unmapped {
-                    address: 0x5000,
+                    address: at(0x5000),
                     attempt: Attempt::Fetch,
                 },
                 1,
@@ -1730,7 +1741,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 CODE,
                 Stop::Unmapped {
-                    address: CODE + 2,
+                    address: at(CODE + 2),
                     attempt: Attempt::Fetch,
                 },
                 0,
@@ -1743,7 +1754,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 CODE,
                 Stop::Unmapped {
-                    address: DATA + 14,
+                    address: at(DATA + 14),
                     attempt: Attempt::Load,
                 },
                 0,
@@ -1756,7 +1767,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 CODE,
                 Stop::Unmapped {
-                    address: DATA + 14,
+                    address: at(DATA + 14),
                     attempt: Attempt::Store,
                 },
                 0,
@@ -1769,7 +1780,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 CODE,
                 Stop::Misaligned {
-                    address: DATA + 1,
+                    address: at(DATA + 1),
                     attempt: Attempt::Load,
                 },
                 0,
@@ -1782,7 +1793,7 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             (
                 CODE,
                 Stop::Misaligned {
-                    address: DATA + 1,
+                    address: at(DATA + 1),
                     attempt: Attempt::Store,
                 },
                 0,
@@ -1792,25 +1803,31 @@ fn each_stop_names_its_pc_and_what_was_attempted() {
             "a store to constants",
             encode(&[sw(0, A1)]),
             &[(A0, 1), (A1, READ_ONLY)],
-            (CODE, Stop::ReadOnly { address: READ_ONLY }, 0),
+            (
+                CODE,
+                Stop::ReadOnly {
+                    address: at(READ_ONLY),
+                },
+                0,
+            ),
         ),
         (
             "a store to code",
             encode(&[sw(0, A1)]),
             &[(A0, 1), (A1, CODE)],
-            (CODE, Stop::ReadOnly { address: CODE }, 0),
+            (CODE, Stop::ReadOnly { address: at(CODE) }, 0),
         ),
         (
             "a fetch from data",
             encode(&[jump(A1)]),
             &[(A1, DATA)],
-            (DATA, Stop::NotCode { address: DATA }, 1),
+            (DATA, Stop::NotCode { address: at(DATA) }, 1),
         ),
         (
             "a fetch from the stack",
             encode(&[jump(A1)]),
             &[(A1, STACK)],
-            (STACK, Stop::NotCode { address: STACK }, 1),
+            (STACK, Stop::NotCode { address: at(STACK) }, 1),
         ),
         (
             "the illegal parcel",
@@ -2019,7 +2036,14 @@ struct Device {
 }
 
 impl Bus for Device {
-    fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded {
+    fn load(
+        &mut self,
+        address: Address<Image>,
+        width: Width,
+        pc: Address<Image>,
+        repeat: Repeat,
+    ) -> Loaded {
+        let (address, pc) = (address.get(), pc.get());
         if address & 0xf000_0000 != DEVICE {
             return Loaded::NotMine;
         }
@@ -2033,7 +2057,14 @@ impl Bus for Device {
         }
         Loaded::Value(self.value)
     }
-    fn store(&mut self, address: u32, width: Width, value: u32, pc: u32) -> Stored {
+    fn store(
+        &mut self,
+        address: Address<Image>,
+        width: Width,
+        value: u32,
+        pc: Address<Image>,
+    ) -> Stored {
+        let (address, pc) = (address.get(), pc.get());
         if address & 0xf000_0000 != DEVICE {
             return Stored::NotMine;
         }
@@ -2043,7 +2074,8 @@ impl Bus for Device {
         self.stores.push((address, width, value, pc));
         Stored::Done
     }
-    fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
+    fn call(&mut self, target: Address<Image>, registers: &mut Registers) -> Called {
+        let target = target.get();
         self.calls.push((target, registers.get(Reg::RA)));
         if target == HOOK {
             registers.set(A0, 41);
@@ -2111,7 +2143,7 @@ fn a_width_the_bus_refuses_stops_the_run() {
         (
             CODE,
             Stop::BusRefused {
-                address: DEVICE + 2,
+                address: at(DEVICE + 2),
                 width: Width::Half
             },
             0
@@ -2132,7 +2164,7 @@ fn a_width_the_bus_refuses_stops_the_run() {
         (
             CODE,
             Stop::BusRefused {
-                address: DEVICE + 3,
+                address: at(DEVICE + 3),
                 width: Width::Byte
             },
             0
@@ -2214,20 +2246,22 @@ fn a_call_the_bus_leaves_runs_the_code_and_the_sentinel_never_reaches_the_bus() 
 
 #[test]
 fn segments_make_a_memory_only_apart_and_inside_the_address_space() {
-    let data = |base, bytes| Segment::new(base, Contents::Data(vec![0; bytes]));
+    let data = |base, bytes| Segment::new(at(base), Contents::Data(vec![0; bytes]));
     assert_eq!(
         Memory::new(vec![data(0x100, 0)]),
-        Err(Layout::Empty { base: 0x100 })
+        Err(Layout::Empty { base: at(0x100) })
     );
     assert_eq!(
         Memory::new(vec![data(0xffff_fffe, 4)]),
-        Err(Layout::PastAddressSpace { base: 0xffff_fffe })
+        Err(Layout::PastAddressSpace {
+            base: at(0xffff_fffe)
+        })
     );
     assert_eq!(
         Memory::new(vec![data(0x104, 4), data(0x100, 5)]),
         Err(Layout::Overlap {
-            first: 0x100,
-            second: 0x104
+            first: at(0x100),
+            second: at(0x104)
         })
     );
     let memory = Memory::new(vec![data(0x104, 4), data(0x100, 4), data(0xffff_fffc, 4)])
@@ -2238,21 +2272,21 @@ fn segments_make_a_memory_only_apart_and_inside_the_address_space() {
             .iter()
             .map(Segment::base)
             .collect::<Vec<_>>(),
-        [0x100, 0x104, 0xffff_fffc]
+        [at(0x100), at(0x104), at(0xffff_fffc)]
     );
-    assert!(memory.holds(0x107) && memory.holds(0xffff_ffff) && !memory.holds(0x108));
-    assert!(!memory.holds(0xff));
+    assert!(memory.holds(at(0x107)) && memory.holds(at(0xffff_ffff)) && !memory.holds(at(0x108)));
+    assert!(!memory.holds(at(0xff)));
 }
 
 #[test]
 fn the_memory_reads_what_it_holds_and_nothing_else() {
     let memory = memory(vec![0x13, 0, 0, 0], vec![1, 2, 3, 4]);
-    assert_eq!(memory.read(DATA + 1, 3), Some(vec![2, 3, 4]));
-    assert_eq!(memory.read(DATA + 1, 4), None);
-    assert_eq!(memory.read(CODE, 1), Some(vec![0x13]));
-    assert_eq!(memory.read(READ_ONLY, 2), Some(vec![0x11, 0x11]));
-    assert_eq!(memory.read(STACK, 1), None);
-    assert_eq!(memory.read(u32::MAX, 2), None);
+    assert_eq!(memory.read(at(DATA + 1), 3), Some(vec![2, 3, 4]));
+    assert_eq!(memory.read(at(DATA + 1), 4), None);
+    assert_eq!(memory.read(at(CODE), 1), Some(vec![0x13]));
+    assert_eq!(memory.read(at(READ_ONLY), 2), Some(vec![0x11, 0x11]));
+    assert_eq!(memory.read(at(STACK), 1), None);
+    assert_eq!(memory.read(at(u32::MAX), 2), None);
     assert!(matches!(
         memory.segments().first().map(Segment::contents),
         Some(Contents::Code(_))
@@ -2263,8 +2297,8 @@ fn the_memory_reads_what_it_holds_and_nothing_else() {
 fn a_sentinel_a_segment_holds_is_refused() {
     let memory = memory(vec![0x13, 0, 0, 0], vec![0; 4]);
     assert_eq!(
-        Machine::new(memory, CODE, DATA, RUNS).err(),
-        Some(SentinelHeld { sentinel: DATA })
+        Machine::new(memory, at(CODE), at(DATA), RUNS).err(),
+        Some(SentinelHeld { sentinel: at(DATA) })
     );
 }
 

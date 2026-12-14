@@ -21,13 +21,13 @@ fn record(accesses: &[Access]) -> Vec<Item> {
 /// A vendor's items `accesses` with a call marked before each index of
 /// `starts`: the record's entries are the accesses, the marks between
 /// them, and the calls are numbered by their index.
-fn marked(accesses: &[Access], starts: &[usize]) -> (Vec<Item>, Vec<(usize, u32)>) {
+fn marked(accesses: &[Access], starts: &[usize]) -> (Vec<Item>, Vec<(usize, Address<Image>)>) {
     let mut items = Vec::new();
     let mut calls = Vec::new();
     let mut entry = 0_usize;
     for (index, access) in accesses.iter().enumerate() {
         if starts.contains(&index) {
-            calls.push((entry, u32::try_from(index).unwrap()));
+            calls.push((entry, Address::new(u32::try_from(index).unwrap())));
             entry = entry.checked_add(1).unwrap();
         }
         items.push((entry, *access));
@@ -81,7 +81,7 @@ fn each_procedure_s_parting_is_its_own_block_past_the_first() {
                 border: Border::Opening,
             },
             Block {
-                procedures: vec![Some(6)],
+                procedures: vec![Some(Address::new(6))],
                 ours: 7..8,
                 vendor: 7..7,
                 kind: Kind::OursOnly,
@@ -101,7 +101,7 @@ fn a_procedure_whose_opening_ours_lacks_joins_the_block_before_it() {
     assert_eq!(
         blocks(&ours, &vendor, &calls),
         [Block {
-            procedures: vec![Some(1)],
+            procedures: vec![Some(Address::new(1))],
             ours: 1..1,
             vendor: 1..3,
             kind: Kind::VendorOnly,
@@ -159,14 +159,14 @@ fn the_border_is_the_opening_ours_holds_first() {
         blocks(&ours, &vendor, &calls),
         [
             Block {
-                procedures: vec![None, Some(1)],
+                procedures: vec![None, Some(Address::new(1))],
                 ours: 0..1,
                 vendor: 0..2,
                 kind: Kind::Other,
                 border: Border::Opening,
             },
             Block {
-                procedures: vec![Some(2)],
+                procedures: vec![Some(Address::new(2))],
                 ours: 2..4,
                 vendor: 3..3,
                 kind: Kind::OursOnly,
@@ -222,9 +222,9 @@ fn the_writes_plane_holds_the_writes_and_a_call_cuts_at_its_entry() {
     assert_eq!(
         calls(&[
             Entry::Access(read),
-            Entry::Mark(Mark::Called(0x40)),
+            Entry::Mark(Mark::Called(Address::new(0x40))),
             Entry::Access(write(4, 1))
         ]),
-        [(1, 0x40)]
+        [(1, Address::new(0x40))]
     );
 }

@@ -4,7 +4,7 @@
 use crate::memory::Fault;
 use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Width, aligned};
 use oer_portable_bounded::bits::{U8, U16};
-use oer_tools_analysis_riscv_decode::Reg;
+use oer_tools_analysis_riscv_decode::{Address, Image, Reg};
 
 /// The integer registers: `x0` is zero, every other is set by the entry or
 /// by the code before it is read.
@@ -49,7 +49,7 @@ impl Default for Registers {
 impl Machine {
     pub(crate) fn load(
         &mut self,
-        address: u32,
+        address: Address<Image>,
         width: Width,
         dest: Reg,
         bus: &mut impl Bus,
@@ -79,7 +79,7 @@ impl Machine {
 
     pub(crate) fn store(
         &mut self,
-        address: u32,
+        address: Address<Image>,
         width: Width,
         value: u32,
         bus: &mut impl Bus,
@@ -111,7 +111,7 @@ impl Machine {
 
     /// Record the bus load's arrival at the program counter and say whether
     /// it repeats the previous one unchanged.
-    fn arrive(&mut self, address: u32, dest: Reg) -> Repeat {
+    fn arrive(&mut self, address: Address<Image>, dest: Reg) -> Repeat {
         let mut registers = self.registers;
         if let Some(place) = registers.0.get_mut(dest.get())
             && dest != Reg::ZERO
@@ -129,7 +129,7 @@ impl Machine {
     /// ends the run; the bus may take it, and the run goes on at `ra`.
     pub(crate) fn transfer(
         &mut self,
-        target: u32,
+        target: Address<Image>,
         link: Reg,
         next: u32,
         bus: &mut impl Bus,
@@ -143,7 +143,7 @@ impl Machine {
             return Ok(());
         }
         match bus.call(target, &mut self.registers) {
-            Called::Taken => self.pc = self.registers.read(Reg::RA)?,
+            Called::Taken => self.pc = Address::new(self.registers.read(Reg::RA)?),
             Called::NotTaken => self.pc = target,
         }
         Ok(())

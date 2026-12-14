@@ -23,6 +23,7 @@ use oer_tools_analysis_journal_run::{
     planes::{self, Mark, Viewed},
     run,
 };
+use oer_tools_analysis_riscv_decode::{Address as ImageAddress, Image as Space};
 use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_tools_test_journal::{AsWritten, JournalLog, Region};
 
@@ -38,10 +39,10 @@ pub const PROCEDURE: &str = "oer_chips_esp32s31_radio_phy::register_state";
 
 /// The names the library calls that neither it nor the ROM defines, each
 /// at an address no segment holds.
-pub const OUTSIDE: [(&str, u32); 3] = [
-    ("phy_printf", 0xfffe_0000),
-    ("sprintf", 0xfffe_0010),
-    ("rtc_clk_xtal_freq_get", 0xfffe_0020),
+pub const OUTSIDE: [(&str, ImageAddress<Space>); 3] = [
+    ("phy_printf", ImageAddress::new(0xfffe_0000)),
+    ("sprintf", ImageAddress::new(0xfffe_0010)),
+    ("rtc_clk_xtal_freq_get", ImageAddress::new(0xfffe_0020)),
 ];
 
 /// `rtc_clk_xtal_freq_get`'s answer: the crystal's frequency in MHz, as
@@ -53,12 +54,12 @@ pub const OUTSIDE: [(&str, u32); 3] = [
 const XTAL_MHZ: u32 = oer_chips_esp32s31_hal::system::boot::XTAL_HZ / 1_000_000;
 
 /// The calls of [`OUTSIDE`] the run answers: `rtc_clk_xtal_freq_get`.
-const ANSWERED: [(u32, u32); 1] = [(OUTSIDE[2].1, XTAL_MHZ)];
+const ANSWERED: [(ImageAddress<Space>, u32); 1] = [(OUTSIDE[2].1, XTAL_MHZ)];
 
 /// The address given as `init_data`, where the table lies as constants.
-pub const INIT_DATA: u32 = 0xfffc_0000;
+pub const INIT_DATA: ImageAddress<Space> = ImageAddress::new(0xfffc_0000);
 /// The address given as `cal_data`, where its zeroed bytes lie as data.
-pub const CAL_DATA: u32 = 0xfffc_8000;
+pub const CAL_DATA: ImageAddress<Space> = ImageAddress::new(0xfffc_8000);
 /// `cal_data`'s length.
 ///
 /// SOURCE: ESP-IDF `components/esp_phy/include/esp_phy_init.h`,
@@ -79,8 +80,8 @@ pub const PHY_RF_CAL_FULL: u32 = 2;
 /// esp_phy_calibration_data_t *cal_data, esp_phy_calibration_mode_t
 /// cal_mode)`.
 pub const ARGUMENTS: [(Reg, u32); 3] = [
-    (Reg::A0, INIT_DATA),
-    (Reg::A1, CAL_DATA),
+    (Reg::A0, INIT_DATA.get()),
+    (Reg::A1, CAL_DATA.get()),
     (Reg::constant::<12>(), PHY_RF_CAL_FULL),
 ];
 
@@ -132,7 +133,7 @@ pub type Devices = PhyDevices<AsWritten, Settled>;
 /// power detector reads.
 #[derive(Clone, Copy, Debug)]
 pub struct Setup {
-    pub span: Option<u32>,
+    pub span: Option<ImageAddress<Space>>,
     pub detector: Detector,
 }
 
@@ -240,10 +241,11 @@ pub enum Owner {
 }
 
 /// What `address` is.
-pub fn owner(address: u32) -> Owner {
-    let within = |base: u32| {
+pub fn owner(address: ImageAddress<Space>) -> Owner {
+    let within = |base: ImageAddress<Space>| {
         address
             .checked_sub(base)
+            .map(|offset| offset.get())
             .filter(|&offset| offset < ARGUMENT_BYTES)
     };
     if let Some(offset) = within(INIT_DATA) {
@@ -279,7 +281,7 @@ pub struct Compared {
     pub procedures: Option<crate::procedures::Procedures>,
     /// Each call the vendor's run marked, by its record entry: where the
     /// comparison cuts the vendor's record into procedures.
-    pub vendor_calls: Vec<(usize, u32)>,
+    pub vendor_calls: Vec<(usize, ImageAddress<Space>)>,
     /// Each call of a function a pair holds, by its record entries: where a
     /// parting is held by its pair ([`crate::pairs::Extent`]).
     pub vendor_paired: Vec<crate::pairs::Extent>,
@@ -374,7 +376,7 @@ pub static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
 
 /// The first address of each function of [`OVERRIDES`] in `image`, with
 /// its name, those it has.
-pub fn overridden(image: &Image) -> Vec<(u32, &'static str)> {
+pub fn overridden(image: &Image) -> Vec<(ImageAddress<Space>, &'static str)> {
     OVERRIDES
         .iter()
         .filter_map(|one| image.function(one.function).map(|at| (at, one.function)))
@@ -385,10 +387,10 @@ pub fn overridden(image: &Image) -> Vec<(u32, &'static str)> {
 /// whose calls are spans, where the case names one, the functions the
 /// pairs hold, and the overridden functions found in the image.
 pub const fn calls<'c>(
-    hold: Option<u32>,
-    span: Option<u32>,
-    paired: &'c [u32],
-    overridden: &'c [(u32, &'static str)],
+    hold: Option<ImageAddress<Space>>,
+    span: Option<ImageAddress<Space>>,
+    paired: &'c [ImageAddress<Space>],
+    overridden: &'c [(ImageAddress<Space>, &'static str)],
 ) -> run::Calls<'c> {
     run::Calls {
         hold,
@@ -420,7 +422,7 @@ pub const PARENTS: [&str; 10] = [
 
 /// The extents of `names` in `image` (each function's first address and
 /// the one past its end), those it has.
-pub fn extents(image: &Image, names: &[&str]) -> Vec<(u32, u32)> {
+pub fn extents(image: &Image, names: &[&str]) -> Vec<(ImageAddress<Space>, ImageAddress<Space>)> {
     names
         .iter()
         .filter_map(|name| {
@@ -436,7 +438,12 @@ pub fn extents(image: &Image, names: &[&str]) -> Vec<(u32, u32)> {
 /// each call to `hold` taken as `ets_delay_us`, each call to `span`, where
 /// the case names one, a span of kind "same result", the power detector as
 /// `detector` says.
-pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Compared {
+pub fn compare(
+    image: &Image,
+    entry: ImageAddress<Space>,
+    hold: Option<ImageAddress<Space>>,
+    setup: Setup,
+) -> Compared {
     let Setup { span, detector } = setup;
     let (ours_log, memories) = journal(detector);
     let ours_start = state(&ours_log);
@@ -538,15 +545,20 @@ mod tests {
 
     #[test]
     fn a_stop_s_address_is_named_by_what_the_run_was_given() {
+        // A word of the tests, as the run's address.
+        let at = |base: ImageAddress<Space>, from: i64| {
+            ImageAddress::new(u32::try_from(i64::from(base.get()) + from).unwrap())
+        };
+        let bytes = i64::from(ARGUMENT_BYTES);
         assert_eq!(owner(INIT_DATA), Owner::InitData(0));
-        assert_eq!(owner(INIT_DATA + 0x7f), Owner::InitData(0x7f));
-        assert_eq!(owner(CAL_DATA - 1), Owner::InitData(ARGUMENT_BYTES - 1));
-        assert_eq!(owner(CAL_DATA + 4), Owner::CalData(4));
-        assert_eq!(owner(CAL_DATA + ARGUMENT_BYTES), Owner::Nothing);
-        assert_eq!(owner(INIT_DATA - 1), Owner::Nothing);
+        assert_eq!(owner(at(INIT_DATA, 0x7f)), Owner::InitData(0x7f));
+        assert_eq!(owner(at(CAL_DATA, -1)), Owner::InitData(ARGUMENT_BYTES - 1));
+        assert_eq!(owner(at(CAL_DATA, 4)), Owner::CalData(4));
+        assert_eq!(owner(at(CAL_DATA, bytes)), Owner::Nothing);
+        assert_eq!(owner(at(INIT_DATA, -1)), Owner::Nothing);
         for (name, address) in OUTSIDE {
             assert_eq!(owner(address), Owner::Outside(name));
-            assert_eq!(owner(address + 2), Owner::Nothing);
+            assert_eq!(owner(at(address, 2)), Owner::Nothing);
         }
     }
 }

@@ -5,15 +5,17 @@ use crate::planes::{Mark, view};
 use oer_tools_test_journal::{Entry, Region};
 
 const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
-const CODE: u32 = 0x4000_0100;
-const OTHER: u32 = 0x4000_0200;
+const CODE: Address<Image> = Address::new(0x4000_0100);
+const OTHER: Address<Image> = Address::new(0x4000_0200);
 
 /// Names two functions, at CODE and at OTHER.
-fn two_functions(pc: u32) -> Option<&'static str> {
-    match pc {
-        CODE => Some("one_fn"),
-        OTHER => Some("other_fn"),
-        _ => None,
+fn two_functions(pc: Address<Image>) -> Option<&'static str> {
+    if pc == CODE {
+        Some("one_fn")
+    } else if pc == OTHER {
+        Some("other_fn")
+    } else {
+        None
     }
 }
 
@@ -46,7 +48,7 @@ fn a_function_no_name_is_given_for_is_its_address() {
         Side {
             label: "second",
             view: &second,
-            functions: Some(&[(0, 0x4000_0300)]),
+            functions: Some(&[(0, Address::new(0x4000_0300))]),
         },
     );
     assert_eq!(verdict, Verdict::Differs, "{out}");

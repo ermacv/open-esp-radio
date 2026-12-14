@@ -2631,6 +2631,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-mmio",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-execute",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
@@ -3375,6 +3376,7 @@ dependencies = [
  "oer-portable-settle",
  "oer-portable-time",
  "oer-tools-analysis-journal-run",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-execute",
  "oer-tools-analysis-riscv-program",
  "oer-tools-chip-profile",

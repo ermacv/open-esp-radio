@@ -7,6 +7,7 @@ use oer_tools_analysis_journal_run::{
     report::{self as planes_report, Side, Verdict, made_in},
     run,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_execute::Stop;
 
 use crate::blocks::{self, Block, Border, Declaration, Item, Kind, Plane};
@@ -43,7 +44,7 @@ fn any_access(ours: &[Viewed], vendor: &[Viewed]) -> bool {
 fn ends<'n>(
     out: &mut String,
     compared: &Compared,
-    names: &impl Fn(u32) -> Option<&'n str>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
 ) -> bool {
     let ours = match &compared.ours {
         Ok((cleared, record)) => format!("{cleared:?}, record {record:?}"),
@@ -58,7 +59,10 @@ fn ends<'n>(
 
 /// How the vendor's `run` ended, its functions named by `names`, and
 /// whether it returned as the ABI asks.
-fn vendor_end<'n>(run: &run::Run, names: &impl Fn(u32) -> Option<&'n str>) -> (String, bool) {
+fn vendor_end<'n>(
+    run: &run::Run,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+) -> (String, bool) {
     match &run.ended {
         run::Ended::Returned { steps } => (
             format!("returned in {steps} steps, sp and s0-s11 as given"),
@@ -123,8 +127,8 @@ fn holds(tally: &Tally) -> String {
 fn procedures<'n>(
     out: &mut String,
     split: &Procedures,
-    names: &impl Fn(u32) -> Option<&'n str>,
-    vendor_functions: &[(usize, u32)],
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+    vendor_functions: &[(usize, Address<Image>)],
 ) {
     let procedures = match split {
         Procedures::Split(procedures) => procedures,
@@ -169,8 +173,8 @@ fn procedures<'n>(
 fn writes_part<'n>(
     out: &mut String,
     parted: &WritesParted,
-    names: &impl Fn(u32) -> Option<&'n str>,
-    vendor_functions: &[(usize, u32)],
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+    vendor_functions: &[(usize, Address<Image>)],
 ) {
     let procedure = parted.called.map_or_else(
         || "before the first call".to_owned(),
@@ -208,7 +212,7 @@ fn writes_part<'n>(
 pub fn case<'n>(
     out: &mut String,
     compared: &Compared,
-    names: &impl Fn(u32) -> Option<&'n str>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
 ) -> Judged {
     out.push_str(&format!(
         "case   baseband {:?}, PBUS idle {:?}\n",
@@ -289,9 +293,9 @@ fn access(access: &Access) -> String {
 fn parts<'n>(
     out: &mut String,
     (ours_view, vendor_view): (&[Viewed], &[Viewed]),
-    calls: &[(usize, u32)],
-    names: &impl Fn(u32) -> Option<&'n str>,
-    vendor_functions: &[(usize, u32)],
+    calls: &[(usize, Address<Image>)],
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+    vendor_functions: &[(usize, Address<Image>)],
     paired: &[crate::pairs::Extent],
 ) -> Parted {
     let mut parted = Parted::default();
@@ -439,8 +443,8 @@ fn time<'n>(
     out: &mut String,
     (ours_view, vendor_view): (&[Viewed], &[Viewed]),
     blocks: &[Block],
-    names: &impl Fn(u32) -> Option<&'n str>,
-    vendor_functions: &[(usize, u32)],
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+    vendor_functions: &[(usize, Address<Image>)],
 ) -> usize {
     let (ours, vendor) = (
         blocks::items(ours_view, Plane::Accesses),
@@ -534,11 +538,11 @@ impl Declared {
     /// the function names.
     pub fn of<'n>(
         (ours_view, vendor_view): (&[Viewed], &[Viewed]),
-        (calls, marks): (&[(usize, u32)], &[blocks::Marked]),
-        names: &impl Fn(u32) -> Option<&'n str>,
-        functions: &[(usize, u32)],
+        (calls, marks): (&[(usize, Address<Image>)], &[blocks::Marked]),
+        names: &impl Fn(Address<Image>) -> Option<&'n str>,
+        functions: &[(usize, Address<Image>)],
     ) -> Self {
-        let last_before = |list: &[(usize, u32)], entry: usize| {
+        let last_before = |list: &[(usize, Address<Image>)], entry: usize| {
             let after = list.partition_point(|(start, _)| *start <= entry);
             after
                 .checked_sub(1)
@@ -685,10 +689,10 @@ fn block_text<'n>(
     number: usize,
     block: &Block,
     (ours, vendor): (&[Item], &[Item]),
-    names: &impl Fn(u32) -> Option<&'n str>,
-    vendor_functions: &[(usize, u32)],
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+    vendor_functions: &[(usize, Address<Image>)],
 ) {
-    let procedure = |called: &Option<u32>| {
+    let procedure = |called: &Option<Address<Image>>| {
         called.map_or_else(
             || "the entry before any call".to_owned(),
             |at| names(at).map_or_else(|| format!("{at:#010x}"), str::to_owned),
@@ -720,7 +724,7 @@ fn block_text<'n>(
                 label: &str,
                 items: &[Item],
                 range: &std::ops::Range<usize>,
-                functions: Option<&[(usize, u32)]>| {
+                functions: Option<&[(usize, Address<Image>)]>| {
         out.push_str(&format!("      {label}:\n"));
         let before = range.start.saturating_sub(AROUND)..range.start;
         let after = range.end..range.end.saturating_add(AROUND).min(items.len());
@@ -757,7 +761,7 @@ fn block_text<'n>(
 }
 
 /// The address a stop names, where it names one.
-const fn stopped_at(stop: Stop) -> Option<u32> {
+const fn stopped_at(stop: Stop) -> Option<Address<Image>> {
     match stop {
         Stop::Unmapped { address, .. }
         | Stop::Misaligned { address, .. }
@@ -780,7 +784,7 @@ const fn stopped_at(stop: Stop) -> Option<u32> {
 pub fn registration<'n>(
     out: &mut String,
     compared: &registration::Compared,
-    names: &impl Fn(u32) -> Option<&'n str>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
 ) -> Judged {
     let (ours, ours_ran) = match &compared.ours {
         Ok(Some(Ok(returned))) => (format!("returned {returned}"), true),

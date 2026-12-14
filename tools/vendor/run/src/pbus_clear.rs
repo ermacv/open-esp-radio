@@ -21,6 +21,7 @@ use oer_tools_analysis_journal_run::{
     planes::{self, Viewed},
     run,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use crate::{
@@ -88,7 +89,12 @@ pub struct Compared {
 
 /// Run `case` on both sides: ours, then the vendor's from `entry` of
 /// `image`, each call to `hold` taken as `ets_delay_us`.
-pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Compared {
+pub fn compare(
+    image: &Image,
+    entry: Address<Space>,
+    hold: Option<Address<Space>>,
+    case: Case,
+) -> Compared {
     let mut ours_log = JournalLog::marked(devices(case));
     let memories = RadioMemories::new(&mut ours_log, 0);
     let ours_start = state_as_written(&ours_log);

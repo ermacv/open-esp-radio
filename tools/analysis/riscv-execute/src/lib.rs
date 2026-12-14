@@ -36,8 +36,8 @@ pub use runs::{C, Implemented, M, Runs};
 use memory::Fault;
 use oer_portable_bounded::bits::U8;
 use oer_tools_analysis_riscv_decode::{
-    Access, AccessKind, Computation, Extend, Extension, Flow, Input, Instruction, Length,
-    LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,
+    Access, AccessKind, Address, Computation, Extend, Extension, Flow, Image, Input, Instruction,
+    Length, LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,
     TrapReturn, decode, length,
 };
 use std::collections::BTreeMap;
@@ -137,26 +137,44 @@ pub enum Repeat {
 pub trait Bus {
     /// A load of `width` at `address`, by the instruction at `pc`, and
     /// whether it repeats one that changed nothing.
-    fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded;
+    fn load(
+        &mut self,
+        address: Address<Image>,
+        width: Width,
+        pc: Address<Image>,
+        repeat: Repeat,
+    ) -> Loaded;
     /// A store of the low `width` bytes of `value` at `address`, by the
     /// instruction at `pc`.
-    fn store(&mut self, address: u32, width: Width, value: u32, pc: u32) -> Stored;
+    fn store(
+        &mut self,
+        address: Address<Image>,
+        width: Width,
+        value: u32,
+        pc: Address<Image>,
+    ) -> Stored;
     /// A jump or a call to `target`, its link already written: the bus
     /// takes it or leaves it to the code.
-    fn call(&mut self, target: u32, registers: &mut Registers) -> Called;
+    fn call(&mut self, target: Address<Image>, registers: &mut Registers) -> Called;
 }
 
 /// Why a run stopped before its return.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
     /// Neither a segment nor the bus owns `address`.
-    Unmapped { address: u32, attempt: Attempt },
+    Unmapped {
+        address: Address<Image>,
+        attempt: Attempt,
+    },
     /// An access not aligned to its width.
-    Misaligned { address: u32, attempt: Attempt },
+    Misaligned {
+        address: Address<Image>,
+        attempt: Attempt,
+    },
     /// A store to code or to constants.
-    ReadOnly { address: u32 },
+    ReadOnly { address: Address<Image> },
     /// A fetch from a segment that is not code.
-    NotCode { address: u32 },
+    NotCode { address: Address<Image> },
     /// A parcel that is no instruction of the machine's [`Runs`]:
     /// reserved, illegal, of another extension or of RV64. The parcel's 16
     /// or 32 bits.
@@ -170,11 +188,14 @@ pub enum Stop {
     /// stops, rather than going on as if one came.
     Wfi,
     /// A read of a stack byte never written.
-    UnwrittenStack { address: u32 },
+    UnwrittenStack { address: Address<Image> },
     /// A read of a register the entry did not give and no instruction set.
     UnsetRegister { register: u8 },
     /// The bus owns the address but refused the access's width.
-    BusRefused { address: u32, width: Width },
+    BusRefused {
+        address: Address<Image>,
+        width: Width,
+    },
     /// The step budget ran out.
     Budget,
 }
@@ -198,14 +219,18 @@ pub enum End {
         steps: u64,
     },
     /// The run stopped at `pc`, after `steps` instructions.
-    Stopped { pc: u32, stop: Stop, steps: u64 },
+    Stopped {
+        pc: Address<Image>,
+        stop: Stop,
+        steps: u64,
+    },
 }
 
 /// A sentinel that a segment holds: a return there could not be told from
 /// a jump.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SentinelHeld {
-    pub sentinel: u32,
+    pub sentinel: Address<Image>,
 }
 
 /// One machine: its memory, its registers and its program counter.
@@ -213,13 +238,13 @@ pub struct SentinelHeld {
 pub struct Machine {
     memory: Memory,
     registers: Registers,
-    pc: u32,
-    sentinel: u32,
+    pc: Address<Image>,
+    sentinel: Address<Image>,
     /// The extensions it decodes and runs.
     runs: Runs,
     /// Each bus load's last arrival since the last store or call: its
     /// address and the registers but its destination.
-    arrivals: BTreeMap<u32, (u32, Registers)>,
+    arrivals: BTreeMap<Address<Image>, (Address<Image>, Registers)>,
 }
 
 impl Machine {
@@ -232,15 +257,15 @@ impl Machine {
     /// A segment holds `sentinel`.
     pub fn new(
         memory: Memory,
-        entry: u32,
-        sentinel: u32,
+        entry: Address<Image>,
+        sentinel: Address<Image>,
         runs: Runs,
     ) -> Result<Self, SentinelHeld> {
         if memory.holds(sentinel) {
             return Err(SentinelHeld { sentinel });
         }
         let mut registers = Registers::new();
-        registers.set(Reg::RA, sentinel);
+        registers.set(Reg::RA, sentinel.get());
         Ok(Self {
             memory,
             registers,
@@ -298,7 +323,9 @@ impl Machine {
     fn step(&mut self, bus: &mut impl Bus) -> Result<(), Stop> {
         let (instruction, length, parcel) = self.fetch()?;
         let pc = self.pc;
-        let next = pc.wrapping_add(length);
+        // The next instruction's address is the machine's word, wrapping
+        // at 2^32 as RV32's program counter does.
+        let next = pc.get().wrapping_add(length);
         // The base and M: `Runs` holds no other extension with semantics,
         // so the decoder gives no other but the base's `unimp` and a trap
         // return, which end below.
@@ -321,16 +348,23 @@ impl Machine {
             Flow::Trap(DecodedTrap::Breakpoint) => return Err(Stop::Trap(Trap::Ebreak)),
             Flow::TrapReturn(trap_return) => return Err(Stop::TrapReturn(trap_return)),
             Flow::Jump { target, link } => {
+                // The target is computed as a register value, wrapping as
+                // RV32 does, and is an address where it is taken.
                 let target = match target {
-                    Target::Direct { offset } => pc.wrapping_add(offset.as_u32()),
+                    Target::Direct { offset } => pc.get().wrapping_add(offset.as_u32()),
                     Target::Indirect { base, offset } => {
                         r(base)?.wrapping_add(offset.as_u32()) & !1
                     }
                 };
-                return self.transfer(target, link.written().unwrap_or(Reg::ZERO), next, bus);
+                return self.transfer(
+                    Address::new(target),
+                    link.written().unwrap_or(Reg::ZERO),
+                    next,
+                    bus,
+                );
             }
             Flow::Return { through } => {
-                return self.transfer(r(through)? & !1, Reg::ZERO, next, bus);
+                return self.transfer(Address::new(r(through)? & !1), Reg::ZERO, next, bus);
             }
             Flow::Branch {
                 comparison,
@@ -338,11 +372,11 @@ impl Machine {
                 right,
                 offset,
             } => {
-                self.pc = if comparison.evaluate(r(left)?, r(right)?) {
-                    pc.wrapping_add(offset.as_u32())
+                self.pc = Address::new(if comparison.evaluate(r(left)?, r(right)?) {
+                    pc.get().wrapping_add(offset.as_u32())
                 } else {
                     next
-                };
+                });
                 return Ok(());
             }
             Flow::Next => {}
@@ -354,7 +388,9 @@ impl Machine {
                 displacement,
                 kind,
             }) => {
-                let address = r(base)?.wrapping_add(displacement.cast_unsigned());
+                // The base register's word and the displacement, wrapping:
+                // the access's address.
+                let address = Address::new(r(base)?.wrapping_add(displacement.cast_unsigned()));
                 match kind {
                     AccessKind::Load {
                         into: Register::Integer(dest),
@@ -398,19 +434,19 @@ impl Machine {
             let input = |input| match input {
                 Input::Register(register) => r(register),
                 Input::Immediate(value) => Ok(value),
-                Input::Pc => Ok(pc),
+                Input::Pc => Ok(pc.get()),
             };
             let (left, right) = (input(left)?, input(right)?);
             self.registers.set(dest, op.evaluate(left, right));
         }
-        self.pc = next;
+        self.pc = Address::new(next);
         Ok(())
     }
 
     /// The instruction at the program counter, its length and its parcel.
     fn fetch(&self) -> Result<(Instruction, u32, u32), Stop> {
         let pc = self.pc;
-        if !pc.is_multiple_of(2) {
+        if !pc.get().is_multiple_of(2) {
             return Err(Stop::Misaligned {
                 address: pc,
                 attempt: Attempt::Fetch,
@@ -432,7 +468,7 @@ impl Machine {
         }
     }
 
-    fn fetch_parcel(&self, pc: u32, width: Width) -> Result<u32, Stop> {
+    fn fetch_parcel(&self, pc: Address<Image>, width: Width) -> Result<u32, Stop> {
         match self.memory.fetch(pc, width) {
             Some(Ok(parcel)) => Ok(parcel),
             Some(Err(Fault::NotCode)) => Err(Stop::NotCode { address: pc }),
@@ -449,8 +485,8 @@ impl Machine {
 }
 
 /// `address` aligned to `width`, or the stop that names it.
-fn aligned(address: u32, width: Width, attempt: Attempt) -> Result<(), Stop> {
-    if address.is_multiple_of(width.bytes()) {
+fn aligned(address: Address<Image>, width: Width, attempt: Attempt) -> Result<(), Stop> {
+    if address.get().is_multiple_of(width.bytes()) {
         Ok(())
     } else {
         Err(Stop::Misaligned { address, attempt })

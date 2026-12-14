@@ -9,10 +9,10 @@ use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 
 const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
-const CODE: u32 = 0x4000_0100;
+const CODE: Address<Image> = Address::new(0x4000_0100);
 
 /// Names one function, at CODE.
-fn one_function(pc: u32) -> Option<&'static str> {
+fn one_function(pc: Address<Image>) -> Option<&'static str> {
     (pc == CODE).then_some("vendor_fn")
 }
 
@@ -178,7 +178,7 @@ const fn stopped(stop: Stop) -> run::Ended {
     }
 }
 
-const fn unmapped(address: u32) -> run::Ended {
+const fn unmapped(address: Address<Image>) -> run::Ended {
     stopped(Stop::Unmapped {
         address,
         attempt: Attempt::Load,
@@ -303,7 +303,7 @@ fn a_stop_s_address_is_printed_as_what_owns_it() {
         })
     };
     assert_eq!(
-        reads(unmapped(registration::INIT_DATA + 4)).as_deref(),
+        reads(unmapped(Address::new(registration::INIT_DATA.get() + 4))).as_deref(),
         Some("0xfffc0004: init_data + 0x4")
     );
     assert_eq!(
@@ -312,7 +312,7 @@ fn a_stop_s_address_is_printed_as_what_owns_it() {
     );
     assert_eq!(
         reads(stopped(Stop::Unmapped {
-            address: 0xfffe_0010,
+            address: Address::new(0xfffe_0010),
             attempt: Attempt::Fetch,
         }))
         .as_deref(),
@@ -323,7 +323,7 @@ fn a_stop_s_address_is_printed_as_what_owns_it() {
         Some("0x40000100: in vendor_fn")
     );
     assert_eq!(
-        reads(unmapped(0x6000_0000)).as_deref(),
+        reads(unmapped(Address::new(0x6000_0000))).as_deref(),
         Some("0x60000000: nothing the run was given: no segment, no model")
     );
     assert_eq!(reads(stopped(Stop::UnsetRegister { register: 10 })), None);
@@ -461,7 +461,7 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
             vendor: vec![(50, write(1)), (53, write(3))],
         }),
         &|pc| (pc == CODE).then_some("phy_set_rx_gain_table"),
-        &[(0, CODE), (52, 0x2f00_9000)],
+        &[(0, CODE), (52, Address::new(0x2f00_9000))],
     );
     assert!(
         out.contains(
@@ -879,14 +879,16 @@ fn a_departure_admits_ours_in_the_place_of_the_vendor_s() {
 }
 
 /// The procedure the vendor's run marked a call of in the case below.
-const PROCEDURE: u32 = 0x4000_0800;
+const PROCEDURE: Address<Image> = Address::new(0x4000_0800);
 
 /// The vendor's code at [`CODE`] is a helper; [`PROCEDURE`] is named.
-fn helper_in_procedure(pc: u32) -> Option<&'static str> {
-    match pc {
-        CODE => Some("helper_fn"),
-        PROCEDURE => Some("procedure_fn"),
-        _ => None,
+fn helper_in_procedure(pc: Address<Image>) -> Option<&'static str> {
+    if pc == CODE {
+        Some("helper_fn")
+    } else if pc == PROCEDURE {
+        Some("procedure_fn")
+    } else {
+        None
     }
 }
 
