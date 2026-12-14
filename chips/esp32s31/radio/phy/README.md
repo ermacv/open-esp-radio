@@ -103,7 +103,7 @@ stateDiagram-v2
 
 The take-down holds the PHY's module clock again (a no-op where RF is
 open), ends the calibrations' obligations, makes the close's edges,
-releases TSENS, writes the PHY's own power, enable and reset fields off and
+writes the PHY's own power, enable and reset fields off and
 releases the calibration's module; the PHY's module, dropped after it,
 releases its clock last, so the next registration holds them once.
 
@@ -139,7 +139,7 @@ back to the module (`close_clock`) and `wake` takes a new one
 PHY whose clock is off cannot be written. In the same piece it takes the
 PHY: it makes the HAL's state of the PHY idle with
 its hardware, whatever it finds (the grant-protect request withdrawn, what
-the restore slot owed written back, TSENS released, by the take-down's own
+the restore slot owed written back, by the take-down's own
 atoms; each finds nothing after a cold start or a take-down), and writes a
 new state into the memory. It captures nothing as found: what the
 registration writes it writes whole. The core's destructor is the take-down. So every way out of the
@@ -164,9 +164,9 @@ The operations (`target_port::owner`):
   over the state and releases `PHY_CALIBRATION` after calibration,
   whatever its outcome. The call is its acceptance point;
 - `close` takes `RfOpen` and gives `RfClosed`: the temperature
-  observation and `phy_close_rf` run, the temperature sensor powers down
-  and `PHY` is released, as the last `esp_phy_disable` does. The
-  registration stays;
+  observation and `phy_close_rf` run and `PHY` is released, as the last
+  `esp_phy_disable` does; the sensor's switch-off after it is the sensor's
+  owner's. The registration stays;
 - `wake` takes `RfClosed` and gives `RfOpen`: `PHY` and `PHY_CALIBRATION`
   are held again, `phy_wakeup_init` restores the retained registration
   without calibration and `PHY_CALIBRATION` is released, whatever its
@@ -198,10 +198,9 @@ request and asks the restore slot what it owed
 (`PhyModule::end_obligations`), writes that back through the HAL's
 atoms in one `match` (the newest RX-DCO capture first, the Bluetooth
 TX-power control's four analog registers by bounded direct writes), makes
-each edge of `phy_close_rf`, releases TSENS where it is held, writes the
+each edge of `phy_close_rf`, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
-values (`hal::radio::phy::own_fields`: the analog-I2C peripheral's reset
-and power, `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
+values (`hal::radio::phy::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
 the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
 `RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
 update mode, the 40 MHz state, the tick's target) to the next take, and
@@ -374,15 +373,22 @@ after the limit is seen. This is a readiness policy, not a minimum delay or a
 The retained-wake frequency-ready edge already belongs to an asynchronous
 transaction and retries through the timer in 10 µs steps.
 
-The temperature read ([`analog::temperature`](src/analog/temperature/procedure.rs))
-is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read, the
-reset DAC primed to the first range's, the code sampled, the temperature
-computed in its range and the range's DAC written when the temperature lies
-outside it. Each bus call is one analog-bus transaction, each wait one 20 µs
-observation settle. A DAC written is a const-built field value; a DAC read
+The temperature read ([`analog::temperature`](src/analog/temperature.rs))
+is the sensor device's procedure (`hal::radio::phy::temperature::TemperatureReader::read`,
+`phy_tsens_temp_read` whole: the sensor's DAC read, the reset DAC primed to
+the first range's, the code sampled, the temperature computed in its range
+and the range's DAC written when the temperature lies outside it), over the
+powered sensor its owner lends to the operation: the registration, the
+close, the channel's selection and a tracking pass each take
+`&PoweredTemperature`, and the PHY keeps none of it. Each bus call is one
+analog-bus transaction, each wait one 20 µs observation settle. A DAC read
 from the bus outside the sensor's table is `PhyFault::TemperatureDac`, its
-code in the record, and nothing is sampled or written. The final temperature child of parameter tracking, the
-close's observation and the registration's reads call it.
+code in the record, and nothing is sampled or written. The final
+temperature child of parameter tracking, the close's observation and the
+registration's reads call it. The sensor's power is its owner's: powered
+before a registration (the vendor's `phy_tsens_read_init` and ESP-IDF's
+override, compared by `cargo vendor-run pair tsens-read-init`), switched
+off after a close and powered again before a wake.
 
 The tracking pass ([`target_port::pass`](src/target_port/pass.rs)) is a
 plain function: each child (the RFPLL's capacitor correction, the Wi-Fi

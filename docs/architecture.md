@@ -1356,7 +1356,7 @@ This section describes what the build holds.
   pass take `RfOpen` and give it back. An operation's failure or its
   future let go drops the core and takes the PHY down; so does the guard let go at the
   owner's end. The take-down ends the calibrations' obligations, makes the
-  close's edges, releases TSENS, writes the PHY's own power, enable and
+  close's edges, writes the PHY's own power, enable and
   reset fields off and releases the PHY's modules; a registration begins
   with the take, which makes the HAL's state of the PHY idle whatever it
   finds; what its bounded writes did is the

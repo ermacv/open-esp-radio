@@ -251,15 +251,30 @@ owner's word today and no sleep runs with the radio up.
 
 ## TSENS and peripheral SAR-I2C
 
-The route-owned temperature resource tracks idle and acquired/restore-pending
-states. First acquire asserts SAR-I2C reset, completes its named 1 µs settle
-(`SAR_I2C_RESET_SETTLE`, a settle that cannot refuse), powers the bus, releases
-reset, then clocks/resets/enables TSENS. Last release after RF close disables
-TSENS, its clock and peripheral power. Pending calibration restoration prevents
-release. The sequence assigns no
-literal zero to analog69.04. SOURCE: `phy/temperature.rs`, pinned ESP-IDF
-`phy_override.c::phy_set_tsens_power`, `sar_tsens_ctrl.c`,
-`sar_periph_ctrl_common.c` and S31 `regi2c_ctrl_ll.h`.
+The temperature sensor is a device beside the radio's partitions
+(`TemperatureDevice`, handed out by the radio's split in
+`ProtocolPartitions::sensor` and given back by its reunion): its own blocks,
+`LP_PERI_CLKRST.TSENS_CTRL`, `LP_TSENS` and the SAR's analog-I2C power and
+reset word `PMU.ANA_PERI_PWR_CTRL` (the PAC's `TemperatureSensorPeripherals`).
+Its owner powers it and lends the powered sensor to what reads it:
+
+- `power_on` is the override's first acquire: SAR-I2C reset held, its named
+  1 µs settle (`SAR_I2C_RESET_SETTLE`), the bus powered, reset released,
+  then TSENS clocked, reset pulsed and enabled. `power_on_for_registration`
+  opens the PHY's readout path first (`phy_tsens_read_init`'s four writes);
+- the power-on gives `PoweredTemperature`, whose reader
+  (`TemperatureReader`) reads the code and runs `phy_tsens_temp_read` whole
+  (`read`). A PHY operation is lent the powered sensor for its own length;
+- `PoweredTemperature::switch_off` gives `SwitchedOffTemperature`, whose
+  `power_on` gives the powered sensor again (RF closed between a close and a
+  wake). Both share one destructor, the switch-off: TSENS disabled, its
+  clock, the SAR's power, the SAR's reset held, which leaves the word at
+  zero, the value the power-on begins from; the switched-off sensor let go
+  writes it again.
+
+The sequence assigns no literal zero to analog69.04. SOURCE:
+`phy/temperature.rs`, pinned ESP-IDF `phy_override.c::phy_set_tsens_power`,
+`sar_tsens_ctrl.c`, `sar_periph_ctrl_common.c` and S31 `regi2c_ctrl_ll.h`.
 
 ## Modem PLL and transmit queue facts
 
@@ -347,8 +362,7 @@ through the HAL's atoms (`baseband::write_back_*`, the Bluetooth control's
 analog registers). The RX-DCO control field is not in the slot: a
 calibration clears it and leaves it at the value a stand run found it to
 hold (`rx_dco::clear_control`, `rx_dco::leave_control`).
-TSENS's release is total: held, released; not held, nothing. The right
-comes back for the reunion only through that take-down. A channel operation takes the client's
+The right comes back for the reunion only through that take-down. A channel operation takes the client's
 `channel_hal`, a borrow of the PHY's module (against its proof) and the MAC. Letting a loan go gives
 nothing back, because nothing left the domain.
 
