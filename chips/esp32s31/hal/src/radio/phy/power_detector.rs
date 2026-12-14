@@ -6,11 +6,8 @@
 
 use crate::{
     phy_blocks_mut,
-    radio::phy::{
-        baseband::ops,
-        restore::{TxDcPwdetLifecycleError, TxDcPwdetPrepareError, TxDcPwdetRestoreError},
-    },
-    system::owner::{SharedPhyAccess, phy_parts_mut},
+    radio::phy::baseband::ops,
+    system::owner::{SharedPhyAccess, phy_pac_mut},
 };
 
 /// Apply the complete power-detector register initialization leaf.
@@ -18,10 +15,8 @@ use crate::{
 /// Complete rev0 ROM `phy_pwdet_reg_init` at `0x2f82_634a`, size `0x5c`,
 /// performs six finite stores through the PAC's table-zero, table-one,
 /// control, reference, and auxiliary-mode identities.
-pub fn initialize_registers(
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), TxDcPwdetLifecycleError> {
-    crate::radio::phy::sequence::initialize_power_detector(phy_parts_mut(registers))
+pub fn initialize_registers(registers: &mut impl SharedPhyAccess) {
+    crate::radio::phy::sequence::initialize_power_detector(phy_pac_mut(registers));
 }
 
 /// Configure and enable the background TX power-control path.
@@ -56,14 +51,14 @@ pub fn configure_calibration_mode(registers: &mut impl SharedPhyAccess) {
 /// Prepare the two TX-DC power-detector fields for calibration.
 ///
 /// Pinned esp-phy-lib `phy_txdc_cal_pwdet_init`, size
-/// `0x232`, first reads `POWER_DETECTOR_TABLE_1` and
-/// `POWER_DETECTOR_CONTROL`, then replaces the low table byte with `0xf0` and
-/// the calibration field with `0x78`. The route restore slot retains the
-/// original fields and rejects an overlapping calibration before any MMIO.
-pub fn prepare_txdc_calibration(
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), TxDcPwdetPrepareError> {
-    crate::radio::phy::sequence::prepare_txdc(phy_parts_mut(registers))
+/// `0x232`, replaces the low table byte with `0xf0` and the calibration
+/// field with `0x78`: the TX DC calibration level's set-up. The vendor reads
+/// both fields first to write them back; ours writes the registration's
+/// values back ([`restore_txdc_calibration`]) and reads nothing.
+pub fn prepare_txdc_calibration(registers: &mut impl SharedPhyAccess) {
+    ops::apply_txdc_power_detector_calibration(
+        &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
+    );
 }
 
 /// Select the TX-DC PWDET SAR mode after the initial PBus setup.
@@ -79,14 +74,13 @@ pub fn configure_txdc_sar(registers: &mut impl SharedPhyAccess) {
 /// Restore the saved TX-DC fields and select the final SAR mode.
 ///
 /// The cleanup-enabled tail of the pinned esp-phy-lib
-/// `phy_txdc_cal_pwdet_init`, size `0x232`, restores
-/// the table-one low byte and control calibration field, then sets the
-/// two-bit SAR-mode field. A caller without a pending restore operation is
-/// rejected before any MMIO.
-pub fn restore_txdc_calibration(
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), TxDcPwdetRestoreError> {
-    crate::radio::phy::sequence::restore_txdc(phy_parts_mut(registers))
+/// `phy_txdc_cal_pwdet_init`, size `0x232`, writes the table-one low byte
+/// and the control's calibration field back, then sets the two-bit
+/// SAR-mode field: the TX DC calibration level's take-down. The vendor
+/// writes back what it read; ours writes the registration's values, which
+/// those fields hold whenever the calibration begins (no writer between).
+pub fn restore_txdc_calibration(registers: &mut impl SharedPhyAccess) {
+    ops::restore_txdc_power_detector(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
 
 /// Publish one power-detector reference word.

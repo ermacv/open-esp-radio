@@ -36,8 +36,7 @@ pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
 use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 #[cfg(test)]
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
-pub use crate::radio::phy::restore::Owed;
-use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEpoch};
+use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
 pub use lent::{PhyHardware, PhyLoan};
@@ -72,8 +71,6 @@ pub enum Written {
 pub struct PhyTakeDown {
     /// The close's write of the RF close control.
     pub close_control: Written,
-    /// The Bluetooth TX-power control's restore.
-    pub bluetooth_restore: Written,
 }
 
 /// The right to the PHY's one state place.

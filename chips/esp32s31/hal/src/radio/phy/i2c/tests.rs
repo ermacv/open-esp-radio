@@ -8,7 +8,6 @@ use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Entry, JournalLog};
 
 use super::{
-    BluetoothTxPowerControlCompletion, BluetoothTxPowerControlFailure,
     BluetoothTxPowerControlOperation, BluetoothTxPowerControlRegister,
     run_bluetooth_tx_power_control,
 };
@@ -19,7 +18,7 @@ use crate::peripherals::analog_bus::{
 use crate::radio::phy::on_journal::{Hardware, on_journal, quiet};
 use crate::radio::phy::registers::journal::HostIdle;
 
-type Outcome = Result<BluetoothTxPowerControlCompletion, BluetoothTxPowerControlFailure<Unsettled>>;
+type Outcome = Result<(), analog_bus::Fault<Unsettled>>;
 
 /// Each command on the bus: its direction, its byte's address and the byte
 /// written or read.
@@ -67,7 +66,7 @@ fn run<A: oer_tools_test_journal::Answers>(
     })
 }
 
-use BluetoothTxPowerControlOperation::{ConfigureCalibration, PrepareRestore, Restore};
+use BluetoothTxPowerControlOperation::{ConfigureCalibration, Restore};
 use BluetoothTxPowerControlRegister::{High0, High1, Low0, Low1};
 
 /// The bytes the bus holds before the operations: the low byte 0xa5, the
@@ -76,24 +75,20 @@ const SEEDED: [(BluetoothTxPowerControlRegister, u8); 3] =
     [(Low0, 0xa5), (High0, 0xd5), (High1, 0x80)];
 
 #[test]
-fn prepare_configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order() {
+fn configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order_unread() {
     // SOURCE: pinned `libphy.a`, `phy_bt_tx_gain_init`'s save and restore
     // of the four BBTOP bytes: the low bytes whole, each high byte read and
-    // its six-bit field replaced.
+    // its six-bit field replaced. The vendor reads the first low and high
+    // bytes to write them back; ours writes the registration's value
+    // (0xa5 here: the low bytes whole, its field 0x25 into the high bytes)
+    // and reads nothing to write back (tasks/681).
     let mut log = JournalLog::new(quiet());
     let outcomes = run(
         &mut log,
         &SEEDED,
-        &[PrepareRestore, ConfigureCalibration, Restore],
+        &[ConfigureCalibration, Restore { registration: 0xa5 }],
     );
-    assert_eq!(
-        outcomes,
-        [
-            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
-            Ok(BluetoothTxPowerControlCompletion::CalibrationConfigured),
-            Ok(BluetoothTxPowerControlCompletion::Restored),
-        ]
-    );
+    assert_eq!(outcomes, [Ok(()), Ok(())]);
     let read = |register: BluetoothTxPowerControlRegister, byte| {
         (ReadWrite::Read, register.address(), byte)
     };
@@ -103,9 +98,6 @@ fn prepare_configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order() 
     assert_eq!(
         bus_commands(&log)[SEEDED.len()..],
         [
-            // The preparation: the first low byte, then the first high.
-            read(Low0, 0xa5),
-            read(High0, 0xd5),
             // The calibration's: 2 into both low bytes and both fields.
             write(Low0, 2),
             write(Low1, 2),
@@ -113,56 +105,13 @@ fn prepare_configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order() 
             write(High0, 0xc2),
             read(High1, 0x80),
             write(High1, 0x82),
-            // The restore: the captured low byte and field.
+            // The restore: the registration's low byte and field.
             write(Low0, 0xa5),
             write(Low1, 0xa5),
             read(High0, 0xc2),
-            write(High0, 0xd5),
+            write(High0, 0xe5),
             read(High1, 0x82),
-            write(High1, 0x95),
-        ]
-    );
-}
-
-#[test]
-fn a_refused_operation_publishes_no_command() {
-    // A configuration or a restore without a capture is refused.
-    for operation in [ConfigureCalibration, Restore] {
-        let mut log = JournalLog::new(quiet());
-        assert_eq!(
-            run(&mut log, &[], &[operation]),
-            [Err(BluetoothTxPowerControlFailure::RestoreNotPending)],
-            "{operation:?}"
-        );
-        assert!(bus_commands(&log).is_empty(), "{operation:?}");
-    }
-    // A second preparation finds the slot held.
-    let mut log = JournalLog::new(quiet());
-    assert_eq!(
-        run(&mut log, &[], &[PrepareRestore, PrepareRestore]),
-        [
-            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
-            Err(BluetoothTxPowerControlFailure::RestorePending)
-        ]
-    );
-    assert_eq!(
-        bus_commands(&log).len(),
-        2,
-        "the first preparation's two reads"
-    );
-    // A finished restore releases the slot: a preparation after it is taken.
-    let mut log = JournalLog::new(quiet());
-    assert_eq!(
-        run(
-            &mut log,
-            &[],
-            &[PrepareRestore, Restore, PrepareRestore, Restore]
-        ),
-        [
-            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
-            Ok(BluetoothTxPowerControlCompletion::Restored),
-            Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
-            Ok(BluetoothTxPowerControlCompletion::Restored),
+            write(High1, 0xa5),
         ]
     );
 }
@@ -175,16 +124,13 @@ fn a_bus_wait_that_runs_out_names_its_byte() {
         AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
         oer_tools_test_journal::AsWritten,
     ));
-    let outcome = run(&mut log, &[], &[PrepareRestore]);
+    let outcome = run(&mut log, &[], &[ConfigureCalibration]);
     assert_eq!(
         outcome
             .into_iter()
-            .map(|outcome| outcome.map_err(|failure| match failure {
-                BluetoothTxPowerControlFailure::Bus(fault) => Some(fault.address),
-                _ => None,
-            }))
+            .map(|outcome| outcome.map_err(|fault| fault.address))
             .collect::<Vec<_>>(),
-        [Err(Some(Low0.address()))]
+        [Err(Low0.address())]
     );
 }
 

@@ -14,7 +14,7 @@ use super::{
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
 };
 use crate::peripherals::temperature_sensor::TemperatureDevice;
-use crate::radio::{domain::PhyHardware, phy::restore::PhyRouteState};
+use crate::radio::{domain::PhyHardware, phy::route::PhyRouteState};
 use crate::system::owner::SensedHardware;
 
 /// A register block's placement over one memory of a journal whose test

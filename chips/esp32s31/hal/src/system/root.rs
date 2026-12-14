@@ -44,7 +44,7 @@ use crate::{
     radio::domain::{CoexAbsent, RadioDomain, WifiMember},
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
     radio::modem::SharedRadioRegisters,
-    radio::phy::{RadioPhyRegisters, registration::PhyRegistration, restore::PhyRouteState},
+    radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
         Brownout, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock,
         MmuWindow, PsramRegisters, Soc,

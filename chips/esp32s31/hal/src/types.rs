@@ -69,11 +69,6 @@ pub use oer_chips_esp32s31_pac::{
     wifi_mac::pti::Txop as MacTxop,
 };
 
-pub use crate::radio::phy::restore::{
-    BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRestoreError,
-    TxDcPwdetLifecycleError, TxDcPwdetPrepareError, TxDcPwdetRestoreError,
-};
-
 pub use crate::radio::ieee80211::registers::WifiRxCsiControlMask;
 pub use crate::radio::ieee80211::station_wake::StaTbttScheduleError;
 
