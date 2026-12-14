@@ -93,7 +93,7 @@ fn stack() -> InterruptStack {
                 path: vec![(32, "handler".into())],
                 unresolved: vec![Unresolved {
                     reason: "indirect call".into(),
-                    site: 0x20,
+                    site: Some(0x20),
                     function: "handler".into(),
                 }],
             }],
@@ -191,4 +191,26 @@ fn the_linker_lists_what_it_placed_and_what_it_left() {
     assert!(text.contains("\n.bss.x\ta.o\tzero-filled\t4\tx\tisr\n"));
     assert!(text.ends_with("(left in place)\naddress\treached by\n0x9000\tisr\n"));
     assert!(!Linked::default().render().contains("left in place"));
+}
+
+#[test]
+fn a_hole_of_the_whole_image_has_no_address_in_the_text_or_the_record() {
+    let mut report = stack();
+    report.harts[0].levels[0].unresolved.push(Unresolved {
+        reason: "facts missing".into(),
+        site: None,
+        function: "the image".into(),
+    });
+    let text = report.render();
+    assert!(
+        text.ends_with(
+            "\x20   unresolved indirect call at 0x00000020 in handler\n\
+             \x20   unresolved facts missing in the image\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("0x00000000"), "{text}");
+    let record = serde_json::to_value(&report.harts[0].levels[0].unresolved).unwrap();
+    assert_eq!(record[0]["site"], serde_json::json!(0x20));
+    assert_eq!(record[1]["site"], serde_json::Value::Null);
 }

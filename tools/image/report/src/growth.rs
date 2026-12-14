@@ -328,9 +328,10 @@ impl Diff {
                         self.verdict = self.verdict.max(Verdict::Report);
                         push_line!(
                             self.output,
-                            "new hole: {}+{:#x}: {}; inline chain {:?} ({elf} bound `{name}`)",
+                            "new hole: {}{}: {}; inline chain {:?} ({elf} bound `{name}`)",
                             hole.function,
-                            hole.offset,
+                            hole.offset
+                                .map_or_else(String::new, |offset| format!("+{offset:#x}")),
                             hole.reason,
                             hole.inline_chain
                         );

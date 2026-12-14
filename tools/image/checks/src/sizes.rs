@@ -227,7 +227,16 @@ fn bound(
     } else {
         Some(oer_tools_image_stack::Lines::of(&image.elf)?)
     };
-    for &(site, reason) in &bound.unresolved {
+    for &(place, reason) in &bound.unresolved {
+        let Some(site) = place.address() else {
+            holes.insert(Hole {
+                function: "the image".to_owned(),
+                offset: None,
+                inline_chain: Vec::new(),
+                reason: reason.to_string(),
+            });
+            continue;
+        };
         let (function, offset) = match image.analysis.functions.range(..=site).next_back() {
             Some((&start, facts))
                 if site
@@ -243,7 +252,7 @@ fn bound(
         };
         holes.insert(Hole {
             function,
-            offset,
+            offset: Some(offset),
             inline_chain: match &lines {
                 Some(lines) => lines.inline_chain(site)?,
                 None => Vec::new(),

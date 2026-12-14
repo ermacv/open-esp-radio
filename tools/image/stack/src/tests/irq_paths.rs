@@ -103,7 +103,10 @@ fn a_local_frame_does_not_resolve_an_unknown_callee() {
     assert_eq!(analysis.functions[&at(TEXT)].frame, Some(Offset::new(16)));
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(TEXT + 8), Reason::RegisterCall)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Site(at(TEXT + 8)), Reason::RegisterCall)]
+    );
 }
 
 #[test]

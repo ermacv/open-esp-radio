@@ -215,10 +215,13 @@ impl<'a> Report<'a> {
             holes: bound
                 .unresolved
                 .iter()
-                .map(|&(site, reason)| Hole {
-                    site: site.get(),
+                .map(|&(place, reason)| Hole {
+                    site: place.address().map(Address::get),
                     reason: reason.to_string(),
-                    function: self.image.function_at(site),
+                    function: place.address().map_or_else(
+                        || "the image".to_owned(),
+                        |site| self.image.function_at(site),
+                    ),
                 })
                 .collect(),
             assumptions: bound.assumptions.iter().map(ToString::to_string).collect(),

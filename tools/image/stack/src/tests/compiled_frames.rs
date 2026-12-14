@@ -32,7 +32,10 @@ fn a_dynamic_frame_has_no_record_and_stays_unframed() {
     assert_eq!((facts.frame, facts.observed), (None, None));
     let bound = analysis.bound(at(dynamic)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(dynamic), Reason::Unframed)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Function(at(dynamic)), Reason::Unframed)]
+    );
 }
 
 /// A write of `sp` from `sp`.

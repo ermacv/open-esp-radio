@@ -68,8 +68,9 @@ struct DataReference {
 #[derive(Debug)]
 struct SramRange {
     name: String,
-    start: u64,
-    end: u64,
+    start: Address<Space>,
+    /// The address past its last byte.
+    end: Address<Space>,
 }
 
 #[derive(Debug)]
@@ -81,7 +82,14 @@ struct Sram {
 }
 
 impl Sram {
-    fn of(elf: &Executable<'_>, profile: &Profile, region: Region) -> Self {
+    /// The SRAM `region` of `elf` under `profile`'s placement ranges and
+    /// its allocated sections.
+    ///
+    /// # Errors
+    ///
+    /// A range's symbol, or an SRAM section's start or end, lies past
+    /// 32 bits.
+    fn of(elf: &Executable<'_>, profile: &Profile, region: Region) -> Result<Self> {
         let symbols = elf.addresses();
         let mut ranges = Vec::new();
         if let Some(placement) = &profile.facts.placement {
@@ -93,31 +101,36 @@ impl Sram {
                 if let (Some(&start_at), Some(&end_at)) =
                     (symbols.get(start.as_str()), symbols.get(end.as_str()))
                 {
+                    // The linked file's numbers, one step inside.
                     ranges.push(SramRange {
                         name: format!("{start}..{end}"),
-                        start: start_at,
-                        end: end_at,
+                        start: Address::of_field("placement range start", start_at)?,
+                        end: Address::of_field("placement range end", end_at)?,
                     });
                 }
             }
         }
         // Include allocated SRAM sections too: a section such as .hot.text
         // need not have its own placement range. NOLOAD stacks and DMA count.
-        ranges.extend(
-            elf.sections()
-                .filter(|section| section.allocated && section.size > 0)
-                .filter_map(|section| {
-                    let end = section.address.checked_add(section.size)?;
-                    (section.address < u64::from(region.end()) && end > u64::from(region.origin()))
-                        .then(|| SramRange {
-                            name: section.name.to_owned(),
-                            start: section.address,
-                            end,
-                        })
-                }),
-        );
+        for section in elf
+            .sections()
+            .filter(|section| section.allocated && section.size > 0)
+        {
+            let Some(end) = section.address.checked_add(section.size) else {
+                continue;
+            };
+            if section.address < u64::from(region.end()) && end > u64::from(region.origin()) {
+                // The linked file's numbers, one step inside: a section of
+                // the SRAM ends below 2^32.
+                ranges.push(SramRange {
+                    name: section.name.to_owned(),
+                    start: Address::of_field("SRAM section start", section.address)?,
+                    end: Address::of_field("SRAM section end", end)?,
+                });
+            }
+        }
         let placed = union_bytes(region, &ranges);
-        Self {
+        Ok(Self {
             region,
             source: format!(
                 "chips/{}/facts/chip.toml [memory] internal-sram, the ROM's reserves of [rom] sram included: stage two calls no ROM function",
@@ -125,7 +138,7 @@ impl Sram {
             ),
             ranges,
             placed,
-        }
+        })
     }
 
     fn free(&self) -> u64 {
@@ -136,19 +149,24 @@ impl Sram {
 /// Count the union, clipped to the usable contract region. In particular,
 /// IRQ stacks nested inside critical BSS must not be subtracted twice.
 fn union_bytes(region: Region, ranges: &[SramRange]) -> u64 {
+    let (origin, limit) = (Address::new(region.origin()), Address::new(region.end()));
     let mut ranges: Vec<_> = ranges
         .iter()
         .filter_map(|range| {
-            let start = range.start.max(u64::from(region.origin()));
-            let end = range.end.min(u64::from(region.end()));
+            let start = range.start.max(origin);
+            let end = range.end.min(limit);
             (start < end).then_some((start, end))
         })
         .collect();
     ranges.sort_unstable();
-    let mut end = u64::from(region.origin());
-    let mut total = 0;
+    let mut end = origin;
+    let mut total = 0_u64;
     for (start, next_end) in ranges {
-        total += next_end.saturating_sub(start.max(end));
+        // What the range adds past the union so far: none where the union
+        // already covers it.
+        if let Some(added) = next_end.checked_sub(start.max(end)) {
+            total = total.saturating_add(u64::from(added.get()));
+        }
         end = end.max(next_end);
     }
     total
@@ -212,7 +230,7 @@ impl InterruptPlacement {
             functions,
             references,
             objects,
-            sram: Sram::of(&elf, profile, stacks.contract.memory.sram),
+            sram: Sram::of(&elf, profile, stacks.contract.memory.sram)?,
             code: stacks
                 .code_placement
                 .summary(|address| stacks.name(address)),
@@ -296,8 +314,8 @@ impl InterruptPlacement {
                     .iter()
                     .map(|range| recorded::SramRange {
                         name: range.name.clone(),
-                        start: range.start,
-                        end: range.end,
+                        start: u64::from(range.start.get()),
+                        end: u64::from(range.end.get()),
                     })
                     .collect(),
                 placed: self.sram.placed,

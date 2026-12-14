@@ -372,7 +372,8 @@ pub struct WitnessStep {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hole {
-    pub site: u32,
+    /// Its address; none for a hole of the whole image.
+    pub site: Option<u32>,
     pub reason: String,
     pub function: String,
 }
@@ -458,8 +459,8 @@ impl Reachability {
         for hole in &root.holes {
             push_line!(
                 out,
-                "  hole\t{:#010x}\t{}\t{}",
-                hole.site,
+                "  hole\t{}\t{}\t{}",
+                place(hole.site),
                 hole.reason,
                 hole.function
             );
@@ -597,7 +598,8 @@ pub struct PathStep {
 #[serde(deny_unknown_fields)]
 pub struct Unresolved {
     pub reason: String,
-    pub site: u32,
+    /// Its address; none for a hole of the whole image.
+    pub site: Option<u32>,
     pub function: String,
     pub needs: String,
 }
@@ -697,10 +699,9 @@ impl TaskStack {
             for unresolved in &self.unresolved {
                 push_line!(
                     out,
-                    "    {} at {:#010x} in {} (needs: {})",
+                    "    {} {} (needs: {})",
                     unresolved.reason,
-                    unresolved.site,
-                    unresolved.function,
+                    located(unresolved.site, &unresolved.function),
                     unresolved.needs
                 );
             }
@@ -801,6 +802,20 @@ impl TaskStacks {
         }
         out
     }
+}
+
+/// Where a hole lies, as a report prints it: its address, or the image.
+pub fn place(site: Option<u32>) -> String {
+    site.map_or_else(|| "the image".to_owned(), |site| format!("{site:#010x}"))
+}
+
+/// Where a hole lies in a sentence: at its address in its function, or in
+/// the image.
+pub fn located(site: Option<u32>, function: &str) -> String {
+    site.map_or_else(
+        || "in the image".to_owned(),
+        |site| format!("at {site:#010x} in {function}"),
+    )
 }
 
 #[cfg(test)]

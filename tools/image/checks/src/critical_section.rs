@@ -123,7 +123,7 @@ fn audit_roots(
             return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.label(Address::new((*caller).get())).unwrap_or("unnamed")).into());
         }
         if let Some((site, reason)) = bound.unresolved.first() {
-            return Err(format!("critical section confined to hart {declared}: cannot prove {label} on hart {hart} excludes it; unresolved {site:#010x}: {reason}").into());
+            return Err(format!("critical section confined to hart {declared}: cannot prove {label} on hart {hart} excludes it; unresolved {site}: {reason}").into());
         }
         section.roots.push(root(Confinement::ProvenUnreachable));
     }

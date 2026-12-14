@@ -207,7 +207,11 @@ fn a_proven_direct_recursion_does_not_hide_another_cycle() {
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert!(bound.unresolved.contains(&(at(TEXT), Reason::Recursion)));
+    assert!(
+        bound
+            .unresolved
+            .contains(&(Place::Function(at(TEXT)), Reason::Recursion))
+    );
 }
 
 #[test]
@@ -220,7 +224,11 @@ fn an_indirect_self_call_is_not_a_proven_terminal_edge() {
     resolutions.add(at(TEXT + 32), Fact::FieldType, [TEXT].map(at));
     let bound = analysis.bound_with(at(TEXT), &resolutions).unwrap();
     assert_eq!(bound.bytes, None);
-    assert!(bound.unresolved.contains(&(at(TEXT), Reason::Recursion)));
+    assert!(
+        bound
+            .unresolved
+            .contains(&(Place::Function(at(TEXT)), Reason::Recursion))
+    );
 }
 
 #[test]
