@@ -54,7 +54,7 @@ nothing.
 
 | Case | Steps | Pass |
 |---|---|---|
-| `restore-fields` | in this boot, then in the next after a harness reset: the cold snapshot's reset cause; two starts, each a bring-up and a take-down from RF open; then the receiver's `restore-fields` table (the restore slot's fields at the boot's point and at each start's five), kept with the reset cause | each boot's table holds its eleven points in their order, none with the bus closed under RF open; the values, a domain off at rest and whether each tracking pass's common branch committed are records |
+| `restore-fields` | in this boot, then in the next after a harness reset: the cold snapshot's reset cause; two starts, each a bring-up and a take-down from RF open; then the receiver's `restore-fields` table (the written-back fields at the boot's point and at each start's five), kept with the reset cause | each boot's table holds its eleven points in their order, none with the bus closed under RF open; the values, a domain off at rest and whether each tracking pass's common branch committed are records |
 
 `first-frame` is the regression case of a first frame that began outside
 the ring and ended in it (`tasks/358`); it runs last, since it boots both

@@ -40,6 +40,7 @@ pub const PAIR: Pair<Cold> = Pair {
     cases: &CASES,
     models,
     run_ours,
+    answered: &[],
     differences: &[
         "phy_set_tsens_power is ESP-IDF's override, from its source",
         "the override's range write is the reading's",

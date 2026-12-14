@@ -119,7 +119,6 @@ fn one_by_one<A: Answers>(
         &mut crate::tx::sar::Unwatched,
         record,
     )
-    .expect("the restore slot is free")
     .map_err(Failure::TxDcPwdet)?;
     let dcode = crate::analog::dcode::dcode::<RomShortDelay, _>(
         timer,
@@ -165,8 +164,7 @@ fn chain_over<M: Answers>(make: impl Fn() -> M) -> (Result<TxChainDone, Failure>
                     hardware,
                     &mut results,
                     record,
-                )
-                .expect("the restore slot is free");
+                );
                 (answer, results)
             }))
         },

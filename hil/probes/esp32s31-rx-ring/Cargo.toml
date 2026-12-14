@@ -16,7 +16,7 @@ small-ring = []
 # The decided geometry: thirty-two descriptors of 1 664 octets, one ordinary
 # MPDU a buffer, and twenty-four spares.
 buffers-1664 = []
-# The restore slot's fields read at each point of a boot and a tracking
+# The fields the PHY's calibrations change and write back, read at each point of a boot and a tracking
 # pass at threshold zero after each bring-up's channel, answered by the
 # `restore-fields` request.
 restore-fields = []

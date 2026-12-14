@@ -50,8 +50,7 @@ use crate::{
 };
 
 /// What ends a pass before its end: the radio's failure, its site in the
-/// record, or the port's (the grant's request, the power detector's
-/// restore slot).
+/// record, or the port's (the grant's request).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
     Failure(Failure),
@@ -755,7 +754,7 @@ where
         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
         &mut super::calibration::Conversions(&slot),
         record,
-    )?
+    )
     .map_err(|fault| Stop::Failure(Failure::TxDcPwdet(fault)))?;
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.

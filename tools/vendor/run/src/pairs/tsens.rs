@@ -74,6 +74,7 @@ pub const PAIR: Pair<Case> = Pair {
     cases: &CASES,
     models,
     run_ours,
+    answered: &[],
     differences: &[
         "the DAC at reset is primed to DAC 5",
         "each side selects from the range it entered with",

@@ -228,9 +228,10 @@ fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its
 }
 
 #[test]
-fn the_power_detector_s_fields_written_back_are_the_fields_captured() {
-    // The capture reads the table's low byte and the calibration field;
-    // the write-back writes them, then the SAR control's two bits.
+fn the_power_detector_s_fields_are_written_back_to_the_registration_s_values() {
+    // Whatever the fields hold, the write-back writes the registration's
+    // 0x64 and 0x50, then the SAR control's two bits; it reads nothing to
+    // write back (tasks/681).
     use oer_tools_test_journal::JournalLog;
 
     use crate::radio::phy::on_journal::on_journal;
@@ -239,22 +240,14 @@ fn the_power_detector_s_fields_written_back_are_the_fields_captured() {
         on_journal(&mut log, fill, |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
             bb.fe.modify_power_detector_table_1(|w| {
-                w.set_bits_0_7_opaque(0x5a);
-            });
-            bb.fe.modify_power_detector_control(|w| {
-                w.set_bits_4_11_opaque(0xc3);
-            });
-            let saved = ops::capture_txdc_power_detector(bb);
-            bb.fe.modify_power_detector_table_1(|w| {
                 w.set_bits_0_7_opaque(0x11);
             });
             bb.fe.modify_power_detector_control(|w| {
                 w.set_bits_4_11_opaque(0x22);
             });
-            super::write_back_txdc_power_detector(hardware, saved);
-            let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
-            assert_eq!(bb.fe.read_power_detector_table_1().bits_0_7_opaque(), 0x5a);
-            assert_eq!(bb.fe.read_power_detector_control().bits_4_11_opaque(), 0xc3);
+            ops::restore_txdc_power_detector(bb);
+            assert_eq!(bb.fe.read_power_detector_table_1().bits_0_7_opaque(), 0x64);
+            assert_eq!(bb.fe.read_power_detector_control().bits_4_11_opaque(), 0x50);
             assert_eq!(
                 bb.fe
                     .read_power_detector_sar_control_status()
@@ -264,35 +257,30 @@ fn the_power_detector_s_fields_written_back_are_the_fields_captured() {
             );
         });
     }
-    let saved_fields = |hardware: &mut Hardware<'_, '_>| {
-        let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
-        bb.fe.modify_power_detector_table_1(|w| {
-            w.set_bits_0_7_opaque(0x5a);
-        });
-        bb.fe.modify_power_detector_control(|w| {
-            w.set_bits_4_11_opaque(0xc3);
-        });
-        ops::capture_txdc_power_detector(bb)
-    };
-    same(
-        |hardware| {
-            let saved = saved_fields(hardware);
-            super::write_back_txdc_power_detector(hardware, saved);
-        },
-        |hardware| {
-            let _saved = saved_fields(hardware);
+}
+
+#[test]
+fn the_registration_s_power_detector_values_are_what_its_initialization_writes() {
+    // The constants the write-back writes are the initialization's: its
+    // table image's low byte and its calibration field.
+    use oer_tools_test_journal::JournalLog;
+
+    use crate::radio::phy::on_journal::on_journal;
+    for fill in [0, u32::MAX] {
+        let mut log = JournalLog::new(quiet());
+        on_journal(&mut log, fill, |hardware| {
             let bb = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle;
-            bb.fe.modify_power_detector_table_1(|w| {
-                w.set_bits_0_7_opaque(0x5a);
-            });
-            bb.fe.modify_power_detector_control(|w| {
-                w.set_bits_4_11_opaque(0xc3);
-            });
-            bb.fe.modify_power_detector_sar_control_status(|w| {
-                w.set_bits_12_13_opaque(U32::constant::<0x3>());
-            });
-        },
-    );
+            ops::initialize_power_detector_registers(bb);
+            assert_eq!(
+                bb.fe.read_power_detector_table_1().bits_0_7_opaque(),
+                ops::POWER_DETECTOR_REGISTRATION_TABLE
+            );
+            assert_eq!(
+                bb.fe.read_power_detector_control().bits_4_11_opaque(),
+                ops::POWER_DETECTOR_REGISTRATION_CALIBRATION
+            );
+        });
+    }
 }
 
 #[test]

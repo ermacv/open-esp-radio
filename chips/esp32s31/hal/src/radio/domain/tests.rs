@@ -245,11 +245,9 @@ fn the_last_take_down_is_the_one_recorded_last() {
     for record in [
         PhyTakeDown {
             close_control: Written::Made,
-            bluetooth_restore: Written::Missed,
         },
         PhyTakeDown {
             close_control: Written::Missed,
-            bluetooth_restore: Written::Made,
         },
     ] {
         super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus)
@@ -298,19 +296,15 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
     let _parts = radio.into_parts();
 }
 
-/// With no grant-protect request and nothing owed, the obligations end
-/// with nothing and no write.
+/// With no grant-protect request, the obligations end with no write.
 #[test]
 fn the_obligations_of_an_idle_phy_end_with_nothing() {
     let mut radio = radio_domain();
     let mut right = PhyStateRight::issued();
     let mut bus = host_bus();
-    assert!(matches!(
-        super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus)
-            .0
-            .end_obligations(),
-        crate::radio::phy::restore::Owed::Nothing
-    ));
+    super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus)
+        .0
+        .end_obligations();
     right.returned();
     let _parts = radio.into_parts();
 }

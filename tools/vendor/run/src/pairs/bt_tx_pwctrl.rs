@@ -1,0 +1,187 @@
+//! The pair of `phy_bt_tx_pwctrl_init`: the library's Bluetooth TX power
+//! against ours, as a frame: the vendor's function runs with the procedure
+//! between its edges answered, ours is the TX power's level
+//! (`BluetoothTxPowerLevel`) set up and taken down around an empty body.
+
+use oer_chips_esp32s31_hal::{
+    peripherals::analog_bus::model::{
+        AnalogAsWritten, AnalogMaster, Command, HostScript, ReadWrite,
+    },
+    radio::phy::{
+        devices::{PbusScript, PhyDevices, WifiBaseband},
+        i2c::BluetoothTxPowerControlRegister as Register,
+        registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
+    },
+};
+use oer_chips_esp32s31_radio_phy::{
+    BluetoothTxPowerFault, BluetoothTxPowerLevel, PhyBluetoothTxPowerFailure,
+    PhyTxCalibrationParameters, RomShortDelay, record::PhyRecord, within,
+};
+use oer_tools_analysis_journal_run::planes::Mark;
+use oer_tools_analysis_riscv_execute::Reg;
+use oer_tools_test_journal::{AsWritten, JournalLog};
+
+use super::{Devices, Pair, Start, Step};
+
+/// The pair's one case: every word as the models' reset leaves it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cold;
+
+const CASES: [Cold; 1] = [Cold];
+
+/// The pair.
+pub const PAIR: Pair<Cold> = Pair {
+    name: "bt-tx-pwctrl",
+    vendor: "phy_bt_tx_pwctrl_init",
+    ours: "oer_chips_esp32s31_radio_phy::{BluetoothTxPowerLevel, within}",
+    start: Start::InLibrary,
+    arguments,
+    cases: &CASES,
+    models,
+    run_ours,
+    answered: &BODY,
+    differences: &[
+        "the control's two bytes are not read at the entry",
+        "the exit writes the registration's byte in place of the read ones",
+    ],
+    expected,
+};
+
+/// The procedure between the frame's edges that is answered: the TX power's
+/// search and the index it reads its DC codes by. The rest of the body
+/// (the paths' forces and the DC codes) runs on both sides: the vendor's
+/// environment, its frame's edge, enters and leaves through the same
+/// `phy_pbus_force_test`, so that one is not answered. SOURCE: Blobray
+/// `function-records --function phy_bt_tx_pwctrl_init` over
+/// `pin:esp32s31/libphy` (its call relocations).
+const BODY: [(&str, u32); 2] = [("phy_bt_bb_to_index", 0), ("phy_tx_pwctrl_init_cal_new", 0)];
+
+/// The vendor's two arguments, which its caller computes
+/// (`phy_bt_tx_gain_init` +0x32): zero, the index the answered
+/// `phy_bt_bb_to_index` reads.
+fn arguments(_case: Cold) -> Vec<(Reg, u32)> {
+    vec![(Reg::A0, 0), (Reg::A1, 0)]
+}
+
+/// The models: every word as written from zero, the hosts idle.
+fn models(_case: Cold) -> Devices {
+    PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            AnalogAsWritten::new(0),
+        ),
+        AsWritten,
+    )
+}
+
+/// The registration's byte of the control: `parameter_f0` as the stand
+/// read it on s31-a (oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
+const REGISTRATION: u8 = 14;
+
+/// How ours ended: the level's fault or the body's.
+#[derive(Debug)]
+enum Ended {
+    Level(BluetoothTxPowerFault),
+    Body(PhyBluetoothTxPowerFailure),
+}
+
+impl From<BluetoothTxPowerFault> for Ended {
+    fn from(fault: BluetoothTxPowerFault) -> Self {
+        Self::Level(fault)
+    }
+}
+
+/// Ours: the TX power's level set up and taken down around the body's
+/// paths and DC codes (zero, as the vendor's at index zero of its initial
+/// data); the TX power's search is absent, answered on the vendor's side.
+fn run_ours<'c>(
+    _case: Cold,
+    counter: &crate::ours::Counting<'c, Devices>,
+    log: &'c JournalLog<Devices, Mark>,
+    memories: RadioMemories,
+) -> Result<usize, String> {
+    let mut record = PhyRecord::CLEAN;
+    with_sensed_hardware(log, memories, |hardware| {
+        within(
+            BluetoothTxPowerLevel::<RomShortDelay, _, _>::new(
+                counter,
+                hardware,
+                &mut record,
+                PhyTxCalibrationParameters { dco: [0; 4] },
+                REGISTRATION,
+            ),
+            |level| level.force_paths([0; 4]).map_err(Ended::Body),
+        )
+        .map_err(|ended| match ended {
+            Ended::Level(fault) => format!("the level: {fault:?}"),
+            Ended::Body(failure) => format!("the body: {failure:?}"),
+        })
+    })
+    .map_err(|error| format!("{error:?}"))
+    .and_then(|ended| ended)
+    .map(|()| log.entries().len())
+}
+
+/// Whether `step` is a command of `direction` to `register`.
+fn command_to(step: &Step, direction: ReadWrite, register: Register) -> bool {
+    matches!(step, Step::Command(command)
+        if command.direction == direction && command.address == register.address())
+}
+
+/// How ours differs from the vendor's `phy_bt_tx_pwctrl_init`, computed
+/// from the vendor's steps (its frame and the body's paths): the vendor's,
+/// but
+///
+/// 1. **the control's two bytes are not read at the entry.** The vendor
+///    reads BBTOP `0x1c` (the low byte) and `0x1e` (the high byte's field)
+///    before it configures the control, to write them back; ours reads
+///    nothing to keep. Its steps from its first host selection to the one
+///    that selects the first write are dropped.
+/// 2. **the exit writes the registration's byte in place of the read
+///    ones.** The vendor's last write of each of the four registers puts
+///    back what it read; ours writes `parameter_f0`, the byte the
+///    registration's analog configuration wrote there: the low bytes
+///    whole, the high bytes' field (`BLUETOOTH_TX_POWER_HIGH_0`) into the
+///    byte as the vendor writes it.
+///
+/// SOURCE: the owner's word, 2026-12-14 (oer-notes `tasks/681`); the stand
+/// run of the same day: on both boards the four registers held
+/// `parameter_f0` whenever the level was made.
+fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
+    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
+    let first_write = vendor
+        .iter()
+        .position(
+            |step| matches!(step, Step::Command(command) if command.direction == ReadWrite::Write),
+        )
+        .unwrap_or(vendor.len());
+    // The capture: from the first host selection (the second step) to the
+    // one that selects the first write (kept): the two reads' selections,
+    // masks and commands, and the read of the selection after them.
+    let capture = 1..first_write.saturating_sub(1);
+    let last = |register| {
+        vendor
+            .iter()
+            .rposition(|step| command_to(step, ReadWrite::Write, register))
+    };
+    let lows = [last(Register::Low0), last(Register::Low1)];
+    let highs = [last(Register::High0), last(Register::High1)];
+    vendor
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !capture.contains(at))
+        .map(|(at, step)| match step {
+            Step::Command(command) if lows.contains(&Some(at)) => Step::Command(Command {
+                byte: REGISTRATION,
+                ..*command
+            }),
+            Step::Command(command) if highs.contains(&Some(at)) => Step::Command(Command {
+                byte: HIGH.value_in(REGISTRATION).apply(command.byte),
+                ..*command
+            }),
+            _ => *step,
+        })
+        .collect()
+}

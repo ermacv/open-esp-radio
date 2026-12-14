@@ -388,8 +388,8 @@ impl<D, K: ?Sized, R> PwdetPath<'_, D, K, R> {
     }
 }
 
-/// `phy_txdc_cal_pwdet_init`, whole but the restore slot's two fields,
-/// which its caller prepares before and restores after: inside its path
+/// `phy_txdc_cal_pwdet_init`, whole but its two power-detector fields,
+/// which its caller's level sets before and writes back after: inside its path
 /// ([`PwdetPath`]) the TX and RX off and on force tests around the wide
 /// tone, in `mode`'s Bluetooth use its path, the SAR's mode, and for each
 /// of the three rows its two force tests and its search

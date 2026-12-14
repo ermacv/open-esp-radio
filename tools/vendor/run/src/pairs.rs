@@ -27,9 +27,11 @@ use oer_chips_esp32s31_hal::radio::phy::devices::PhyDevices;
 
 use crate::ours::Counting;
 
+pub mod bt_tx_pwctrl;
 pub mod open_i2c;
 pub mod tsens;
 pub mod tsens_init;
+pub mod txdc_pwdet;
 
 /// The models a pair's sides run over.
 pub type Devices = PhyDevices<AsWritten>;
@@ -229,6 +231,11 @@ pub struct Pair<C: Copy + 'static> {
     /// returned (what follows, such as a guard's take-down at the end of
     /// its scope, is not compared), or its failure, in words.
     pub run_ours: RunOurs<C>,
+    /// The vendor's calls the run answers instead of running them, by
+    /// symbol, each with the value it gives in `a0`: a procedure between a
+    /// pair's edges that is not the pair's subject. Ours leaves the same
+    /// out: its side is the edges alone.
+    pub answered: &'static [(&'static str, u32)],
     /// Each stated difference's name; its reason and `SOURCE:` are the
     /// expectation's, in the pair's module.
     pub differences: &'static [&'static str],
@@ -279,6 +286,11 @@ impl<C: Copy> Pair<C> {
         let ours_end = ended.map(|_| ());
         let mut vendor_log = JournalLog::marked((self.models)(case));
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
+        let answered: Vec<(Address<Space>, u32)> = self
+            .answered
+            .iter()
+            .filter_map(|(name, value)| image.function(name).map(|at| (at, *value)))
+            .collect();
         let (installed, read) = run::run_after(
             image,
             (installer, &[]),
@@ -286,7 +298,7 @@ impl<C: Copy> Pair<C> {
             (entry, |_: &Memory| (self.arguments)(case)),
             run::Calls {
                 hold,
-                answered: &[],
+                answered: &answered,
                 marked: &[],
                 span: None,
                 paired: &[],
@@ -322,11 +334,22 @@ pub enum Paired {
     /// `phy_tsens_read_init` against the sensor's power-on for a
     /// registration.
     TsensReadInit,
+    /// `phy_txdc_cal_pwdet_init` against our TX DC through the power
+    /// detector inside its fields' level.
+    TxdcPwdet,
+    /// `phy_bt_tx_pwctrl_init` against our Bluetooth TX power's level.
+    BtTxPwctrl,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 3] = [Self::TsensTempRead, Self::OpenI2cXpd, Self::TsensReadInit];
+    pub const ALL: [Self; 5] = [
+        Self::TsensTempRead,
+        Self::OpenI2cXpd,
+        Self::TsensReadInit,
+        Self::TxdcPwdet,
+        Self::BtTxPwctrl,
+    ];
 
     /// The pair's name.
     pub const fn name(self) -> &'static str {
@@ -334,6 +357,8 @@ impl Paired {
             Self::TsensTempRead => tsens::PAIR.name,
             Self::OpenI2cXpd => open_i2c::PAIR.name,
             Self::TsensReadInit => tsens_init::PAIR.name,
+            Self::TxdcPwdet => txdc_pwdet::PAIR.name,
+            Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
         }
     }
 
@@ -343,6 +368,8 @@ impl Paired {
             Self::TsensTempRead => tsens::PAIR.vendor,
             Self::OpenI2cXpd => open_i2c::PAIR.vendor,
             Self::TsensReadInit => tsens_init::PAIR.vendor,
+            Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
+            Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
         }
     }
 
@@ -352,6 +379,8 @@ impl Paired {
             Self::TsensTempRead => tsens::PAIR.differences.len(),
             Self::OpenI2cXpd => open_i2c::PAIR.differences.len(),
             Self::TsensReadInit => tsens_init::PAIR.differences.len(),
+            Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
+            Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
         }
     }
 
@@ -373,6 +402,12 @@ impl Paired {
             Self::TsensReadInit => report(&tsens_init::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::TxdcPwdet => report(&txdc_pwdet::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::BtTxPwctrl => report(&bt_tx_pwctrl::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
         }
     }
 }
@@ -387,11 +422,12 @@ fn report<C: Copy>(
     label: impl Fn(&C) -> String,
 ) -> (String, usize, usize) {
     let mut out = format!(
-        "pair {}: vendor {}, ours {}, start {:?}, {} stated differences: {}\n",
+        "pair {}: vendor {}, ours {}, start {:?}, answered {:?}, {} stated differences: {}\n",
         pair.name,
         pair.vendor,
         pair.ours,
         pair.start,
+        pair.answered,
         pair.differences.len(),
         pair.differences.join("; ")
     );

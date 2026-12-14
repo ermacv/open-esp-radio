@@ -1,8 +1,8 @@
-# Removed by R2, which cleans the HAL by area (tasks/323): what the HAL still
-# calls, `core::debug_assert_eq` and with it `core::assert_eq`
-# (radio/phy/restore.rs), `u64::div_ceil` (power/sleep.rs) and
-# `slice::chunks_mut` (peripherals/entropy.rs). The root's configuration
-# without them.
+# Removed by R2, which cleans the HAL by area (tasks/323): what the HAL
+# still calls, `u64::div_ceil` (power/sleep.rs) and `slice::chunks_mut`
+# (peripherals/entropy.rs), and `core::assert_eq` with
+# `core::debug_assert_eq`, which only its tests call. The root's
+# configuration without them.
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding
     # independently checks table membership and refuses claimed storage.

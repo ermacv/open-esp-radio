@@ -33,7 +33,7 @@ pub mod prelude;
 
 pub(crate) mod registration;
 
-pub(crate) mod restore;
+pub(crate) mod route;
 
 pub mod rx_dco;
 

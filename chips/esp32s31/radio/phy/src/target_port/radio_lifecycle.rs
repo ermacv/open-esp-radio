@@ -342,8 +342,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                 PhyRfWakeOperation::ConfigurePowerDetectorRegisters => {
                     oer_chips_esp32s31_hal::radio::phy::power_detector::initialize_registers(
                         registers,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
+                    );
                 }
                 PhyRfWakeOperation::ConfigureI2cStageTwo => {
                     // A wait that runs out ends the wake as its edge's

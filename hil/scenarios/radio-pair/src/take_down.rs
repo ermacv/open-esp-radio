@@ -543,10 +543,7 @@ mod tests {
 
     fn down(close_control: Written) -> TakenDown {
         TakenDown::Down {
-            record: Some(service::TakeDownRecord {
-                close_control,
-                bluetooth_restore: Written::NotNeeded,
-            }),
+            record: Some(service::TakeDownRecord { close_control }),
             cycles: 1,
             polls: 0,
             finished: true,
@@ -570,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_let_go_registration_s_control_is_only_reported() {
-        for written in [Written::Made, Written::Missed, Written::NotNeeded] {
+        for written in [Written::Made, Written::Missed] {
             assert_eq!(
                 judged(
                     TakeDownKind::LetGoRegistration { polls: 3 },

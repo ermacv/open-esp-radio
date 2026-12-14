@@ -35,7 +35,7 @@
 //!     let _registers = module.hardware(&on);
 //! }
 //! ```
-use super::{ChipPhy, ModemClockModule, Owed, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
+use super::{ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
 use super::{RadioDomain, SharedRadioState};
 use crate::radio::phy::registers::AnalogBus;
 
@@ -180,15 +180,12 @@ impl<'a> PhyModule<'a> {
         (registers, restore, self.bus)
     }
 
-    /// End the PHY's obligations, its take-down's part in this domain: the
-    /// grant-protect request is withdrawn where it is programmed, and the
-    /// restore slot answers what must be restored, with the saved fields,
-    /// and holds none after it. The caller writes it back. No wait and no
-    /// refusal.
-    pub fn end_obligations(&mut self) -> Owed {
+    /// End the PHY's obligation in this domain, its take-down's part here:
+    /// the grant-protect request is withdrawn where it is programmed. No
+    /// wait and no refusal.
+    pub fn end_obligations(&mut self) {
         let SharedRadioState {
             registers,
-            phy,
             phy_grant_protected,
             ..
         } = &mut self.radio.state;
@@ -202,7 +199,6 @@ impl<'a> PhyModule<'a> {
             )
             .withdraw();
         }
-        phy.take_owed()
     }
 
     /// Record what the PHY's take-down's bounded writes did, as the last

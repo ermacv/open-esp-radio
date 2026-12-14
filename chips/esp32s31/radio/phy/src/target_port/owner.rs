@@ -11,15 +11,14 @@
 use core::mem::MaybeUninit;
 
 use oer_chips_esp32s31_hal::radio::domain::{
-    Owed, PhyClockOn, PhyModule, PhyTakeDown, RadioDomain, Written,
+    PhyClockOn, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
 use super::{
     PhyParamTrackingOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState,
-    PhyTargetObserver, PhyTargetPortError, SharedPhyAccess, TargetPhyParamTrackingError,
-    radio_lifecycle, read_i2c_direct, select_phy_channel_with_hal,
-    switch_phy_channel_with_hal_and_mac_restart, write_i2c_direct,
+    PhyTargetObserver, PhyTargetPortError, TargetPhyParamTrackingError, radio_lifecycle,
+    select_phy_channel_with_hal, switch_phy_channel_with_hal_and_mac_restart,
 };
 use super::{domain::register_state, registration::PhyRegisterFailed};
 use crate::channel::ChannelRequest;
@@ -108,9 +107,6 @@ where
 {
     /// RF is open.
     pub open: RfOpen<'a, T, D>,
-    /// What the restore slot owed at the take, written back: not needed
-    /// after a cold start or a take-down.
-    pub restore_at_take: Written,
 }
 
 /// A registration that did not complete: its cause. The PHY is down; the
@@ -192,7 +188,7 @@ where
     // memory, and the core is made from the module. From the core on, every
     // way out takes the PHY down, the module's release last.
     let (mut module, on) = radio.take_phy_module(right, bus);
-    let restore_at_take = idle_hal_state(timer, &mut module, &on);
+    module.end_obligations();
     let state = memory.write(PhyState::new(crate::PhyConfig::production()));
     let mut core = Core::new(PhyParts {
         module,
@@ -213,7 +209,6 @@ where
     match result {
         Ok(channel) => Ok(Registered {
             open: crate::owner::RfOpen(core, channel, on),
-            restore_at_take,
         }),
         Err(failure) => Err(RegistrationFailure { failure }),
     }
@@ -443,32 +438,15 @@ where
     open.radio().disable_wifi_rx();
 }
 
-/// Make the HAL's state of the PHY idle with its hardware: the
-/// grant-protect request withdrawn, what the restore slot owed written
-/// back (through the HAL's atoms and, for the Bluetooth TX-power control,
-/// its analog registers), TSENS and the SAR-I2C reference released where
-/// they are held. Each finds nothing and writes nothing after a cold start
-/// or a take-down. The take's opening, with the PHY's module held; the
-/// take-down runs the same atoms around the close's edges.
-fn idle_hal_state(
-    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
-    module: &mut PhyModule<'_>,
-    on: &PhyClockOn,
-) -> Written {
-    let owed = module.end_obligations();
-    let mut registers = module.hardware(on);
-    write_back(timer, &mut registers, owed)
-}
-
 /// The take-down's hardware, the core's destructor, in the reverse of the
 /// set-up's order:
 ///
 /// 1. the PHY's module clock is held again (a no-op where RF is open: the
 ///    accounting's set holds it), so the PHY's registers are clocked for
 ///    the writes;
-/// 2. the grant-protect request is withdrawn and what the restore slot
-///    owed is written back, through the HAL's atoms and, for the Bluetooth
-///    TX-power control, its analog registers;
+/// 2. the grant-protect request is withdrawn (a calibration's level
+///    writes its fields' known values back at its own end, inside the
+///    operation that made it);
 /// 3. the close's edges (`phy_close_rf`), each of them;
 /// 4. TSENS and the SAR-I2C reference are released where they are held;
 /// 5. the PHY's own power, enable and reset fields are written off
@@ -483,15 +461,11 @@ fn take_down_hardware<D: PhyShortDelay>(
     module: &mut PhyModule<'_>,
 ) -> PhyTakeDown {
     let on = module.open_clock();
-    let owed = module.end_obligations();
+    module.end_obligations();
     let mut registers = module.hardware(&on);
-    let bluetooth_restore = write_back(timer, &mut registers, owed);
     let close_control = take_down_phy_registers::<D, _>(timer, &mut registers);
     module.release_calibration_clocks();
-    PhyTakeDown {
-        close_control,
-        bluetooth_restore,
-    }
+    PhyTakeDown { close_control }
 }
 
 /// The PHY's take-down on its registers: every edge of the RF's close (the
@@ -513,46 +487,4 @@ pub(in crate::target_port) fn take_down_phy_registers<
     }
     oer_chips_esp32s31_hal::radio::phy::own_fields::switch_off(registers);
     close_control
-}
-
-/// The HAL's atoms for what the restore slot owed.
-struct HalWriteBack<'a, T: ?Sized, R> {
-    timer: &'a T,
-    registers: &'a mut R,
-}
-
-impl<T, R> crate::owner::WriteBackPort for HalWriteBack<'_, T, R>
-where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized,
-    R: SharedPhyAccess,
-{
-    type Error = PhyTargetPortError;
-    fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields) {
-        oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txdc_power_detector(
-            self.registers,
-            fields,
-        );
-    }
-    fn read(
-        &mut self,
-        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-    ) -> Result<u8, PhyTargetPortError> {
-        read_i2c_direct(self.timer, self.registers, register.request())
-    }
-    fn write(
-        &mut self,
-        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-        value: u8,
-    ) -> Result<(), PhyTargetPortError> {
-        write_i2c_direct(self.timer, self.registers, register.request(), value)
-    }
-}
-
-/// Write back what the restore slot owed through the HAL's atoms.
-fn write_back(
-    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
-    registers: &mut impl SharedPhyAccess,
-    owed: Owed,
-) -> Written {
-    crate::owner::write_back(&mut HalWriteBack { timer, registers }, owed)
 }

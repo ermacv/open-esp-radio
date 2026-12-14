@@ -144,21 +144,20 @@ fn the_tx_dc_sar_mode_is_one_read_modify_write_of_its_field() {
 }
 
 #[test]
-fn the_tx_dc_fields_are_read_then_set_and_restored_to_what_was_read() {
-    // SOURCE: phy_txdc_cal_pwdet_init (pinned esp-phy-lib): the table's
-    // low byte and the control's calibration field read, then 0xf0 and
-    // 0x78; at the end the two read back and the SAR mode 3. The memory
-    // reads all ones: what was read is 0xff each.
+fn the_tx_dc_fields_are_set_then_written_back_to_the_registration_s_values_unread() {
+    // SOURCE: phy_txdc_cal_pwdet_init (pinned esp-phy-lib): 0xf0 and 0x78,
+    // at the end the two fields back and the SAR mode 3. The vendor reads
+    // the two first to write them back; ours writes the registration's
+    // 0x64 and 0x50 and reads nothing (tasks/681). The memory reads all
+    // ones: a captured value would be 0xff, unlike the known values.
     same_accesses(
         u32::MAX,
         |hardware| {
-            prepare_txdc_calibration(hardware).expect("no calibration is pending");
-            restore_txdc_calibration(hardware).expect("the preparation is pending");
+            prepare_txdc_calibration(hardware);
+            restore_txdc_calibration(hardware);
         },
         |hardware| {
             let fe = &mut phy_blocks_mut(hardware).phy_baseband_config_oracle.fe;
-            let _table = fe.read_power_detector_table_1();
-            let _control = fe.read_power_detector_control();
             fe.modify_power_detector_table_1(|w| {
                 w.set_bits_0_7_opaque(0xf0);
             });
@@ -166,10 +165,10 @@ fn the_tx_dc_fields_are_read_then_set_and_restored_to_what_was_read() {
                 w.set_bits_4_11_opaque(0x78);
             });
             fe.modify_power_detector_table_1(|w| {
-                w.set_bits_0_7_opaque(0xff);
+                w.set_bits_0_7_opaque(0x64);
             });
             fe.modify_power_detector_control(|w| {
-                w.set_bits_4_11_opaque(0xff);
+                w.set_bits_4_11_opaque(0x50);
             });
             fe.modify_power_detector_sar_control_status(|w| {
                 w.set_bits_12_13_opaque(U32::constant::<3>());
@@ -611,8 +610,7 @@ fn the_background_mode_enables_the_detector_selects_mode_four_then_sets_bit_16()
 }
 
 #[test]
-fn the_initialization_writes_its_registers_then_circuit_four_and_is_refused_while_a_restore_is_owed()
- {
+fn the_initialization_writes_its_registers_then_circuit_four() {
     use crate::radio::phy::on_journal::{quiet, same_accesses};
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_reg_init`): the
     // baseband's six stores hold their own test (`baseband::ops::tests`).
@@ -621,7 +619,7 @@ fn the_initialization_writes_its_registers_then_circuit_four_and_is_refused_whil
             quiet,
             fill,
             |hardware| {
-                assert_eq!(super::initialize_registers(hardware), Ok(()));
+                super::initialize_registers(hardware);
             },
             |hardware| {
                 let blocks = phy_blocks_mut(hardware);
@@ -631,21 +629,6 @@ fn the_initialization_writes_its_registers_then_circuit_four_and_is_refused_whil
                 blocks.lp_aon_clkrst.modify_rtc_sar2_pwdet_cct(|w| {
                     w.set_rtc_sar2_pwdet_cct(U32::constant::<4>());
                 });
-            },
-        );
-        // With the TX DC fields owed, the refusal writes nothing.
-        same_accesses(
-            quiet,
-            fill,
-            |hardware| {
-                prepare_txdc_calibration(hardware).expect("no calibration is pending");
-                assert_eq!(
-                    super::initialize_registers(hardware),
-                    Err(super::TxDcPwdetLifecycleError::RestorePending)
-                );
-            },
-            |hardware| {
-                prepare_txdc_calibration(hardware).expect("no calibration is pending");
             },
         );
     }

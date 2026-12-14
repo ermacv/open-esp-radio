@@ -18,7 +18,7 @@ use crate::{
 
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
-use crate::radio::phy::{baseband::ops as bb_ops, restore::PhyRouteState};
+use crate::radio::phy::{baseband::ops as bb_ops, route::PhyRouteState};
 use crate::types::TxIqMismatchPolarity;
 
 pub use crate::radio::phy::registration::{PhyRegistrationEpoch, PhyRegistrationGrant};
@@ -27,7 +27,7 @@ use crate::radio::domain::PhyHardware;
 
 pub(crate) mod sealed {
 
-    use crate::radio::phy::restore::PhyRouteState;
+    use crate::radio::phy::route::PhyRouteState;
 
     use super::RadioPhyRegisters;
 
@@ -37,16 +37,9 @@ pub(crate) mod sealed {
         fn pac(&self) -> &RadioPhyRegisters<Self::Placement>;
         /// The route PHY software state lent together with the registers.
         fn route_state(&self) -> &PhyRouteState;
-        /// Borrow the shared PHY registers together with the route restore
-        /// slot that serializes PHY calibrations.
+        /// Borrow the shared PHY registers together with the route's state
+        /// (the PHY's registration epoch).
         fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &mut PhyRouteState);
-        /// The route state beside the analog bus.
-        fn restore_and_bus_mut(
-            &mut self,
-        ) -> (
-            &mut PhyRouteState,
-            &mut crate::radio::phy::registers::AnalogBus<Self::Placement>,
-        );
         /// The analog bus the PHY is lent with its registers.
         fn bus(&self) -> &crate::radio::phy::registers::AnalogBus<Self::Placement>;
         /// The analog bus the PHY is lent with its registers.
@@ -289,15 +282,6 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
         (self.registers, self.restore)
     }
 
-    fn restore_and_bus_mut(
-        &mut self,
-    ) -> (
-        &mut PhyRouteState,
-        &mut crate::radio::phy::registers::AnalogBus<P>,
-    ) {
-        (self.restore, self.bus)
-    }
-
     fn bus(&self) -> &crate::radio::phy::registers::AnalogBus<P> {
         self.bus
     }
@@ -351,15 +335,6 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for SensedHardware<'_, P> {
 
     fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &mut PhyRouteState) {
         sealed::SharedPhyAccess::parts_mut(&mut self.hardware)
-    }
-
-    fn restore_and_bus_mut(
-        &mut self,
-    ) -> (
-        &mut PhyRouteState,
-        &mut crate::radio::phy::registers::AnalogBus<P>,
-    ) {
-        sealed::SharedPhyAccess::restore_and_bus_mut(&mut self.hardware)
     }
 
     fn bus(&self) -> &crate::radio::phy::registers::AnalogBus<P> {
@@ -463,16 +438,6 @@ pub(crate) fn phy_blocks_mut<A: SharedPhyAccess + ?Sized>(
     &mut phy_pac_mut(access).peripherals
 }
 
-/// The route state beside the analog bus the access is lent.
-pub(crate) fn restore_and_bus_mut<A: SharedPhyAccess + ?Sized>(
-    access: &mut A,
-) -> (
-    &mut PhyRouteState,
-    &mut crate::radio::phy::registers::AnalogBus<PlacementOf<A>>,
-) {
-    sealed::SharedPhyAccess::restore_and_bus_mut(access)
-}
-
 /// The analog bus the access is lent.
 pub(crate) fn analog_bus<A: SharedPhyAccess + ?Sized>(
     access: &A,
@@ -485,12 +450,6 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
 ) -> &mut crate::radio::phy::registers::AnalogBus<PlacementOf<A>> {
     sealed::SharedPhyAccess::bus_mut(access)
-}
-
-pub(crate) fn phy_parts_mut<A: SharedPhyAccess + ?Sized>(
-    access: &mut A,
-) -> (&mut RadioPhyRegisters<PlacementOf<A>>, &mut PhyRouteState) {
-    sealed::SharedPhyAccess::parts_mut(access)
 }
 
 /// Opaque task-side owner of the running Wi-Fi MAC partition.

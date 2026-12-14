@@ -195,7 +195,7 @@ async fn vendor_from_clear<A: Answers>(
     )?;
     adc_rate(timer, hardware, PhyAdcRate::High, record, I2C)?;
     hal_i2c::configure_master_registers(hardware);
-    power_detector::initialize_registers(hardware).expect("the power detector initializes");
+    power_detector::initialize_registers(hardware);
     crate::hardware::configure_phy_front_end_registers(hardware);
     power_detector::configure_background(hardware);
     i2c_configuration(

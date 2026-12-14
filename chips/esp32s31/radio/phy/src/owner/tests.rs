@@ -1,6 +1,5 @@
 use super::*;
 use crate::{PhyConfig, PhyState};
-use oer_chips_esp32s31_hal::radio::domain::Written;
 
 fn at(micros: u64) -> Instant {
     Instant::from_micros(micros)
@@ -139,114 +138,6 @@ fn a_threshold_reaches_the_registered_state() {
             .temperature_tracking_debug()
             .calibration_threshold_override(),
         Some(0)
-    );
-}
-
-/// What the slot owed, as the take-down writes it back.
-#[derive(Debug, PartialEq)]
-enum Wrote {
-    TxDc,
-    Read(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister),
-    Write(
-        oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-        u8,
-    ),
-}
-
-/// A record of the writes; each high register reads `byte`, and an analog
-/// access from `fail_at` on misses its bound.
-struct Record {
-    wrote: std::vec::Vec<Wrote>,
-    byte: u8,
-    fail_at: usize,
-}
-
-impl Record {
-    fn new(byte: u8, fail_at: usize) -> Self {
-        Self {
-            wrote: std::vec::Vec::new(),
-            byte,
-            fail_at,
-        }
-    }
-
-    fn analog(&mut self, wrote: Wrote) -> Result<(), ()> {
-        let missed = self.wrote.len() >= self.fail_at;
-        self.wrote.push(wrote);
-        if missed { Err(()) } else { Ok(()) }
-    }
-}
-
-impl WriteBackPort for Record {
-    type Error = ();
-    fn txdc(&mut self, _fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields) {
-        self.wrote.push(Wrote::TxDc);
-    }
-    fn read(
-        &mut self,
-        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-    ) -> Result<u8, ()> {
-        self.analog(Wrote::Read(register)).map(|()| self.byte)
-    }
-    fn write(
-        &mut self,
-        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-        value: u8,
-    ) -> Result<(), ()> {
-        self.analog(Wrote::Write(register, value))
-    }
-}
-
-#[test]
-fn what_was_owed_is_written_back() {
-    use oer_chips_esp32s31_hal::radio::domain::Owed;
-    let cases = [
-        (Owed::Nothing, std::vec![]),
-        (Owed::TxDcPwdet(Default::default()), std::vec![Wrote::TxDc]),
-    ];
-    for (owed, expected) in cases {
-        let mut record = Record::new(0, usize::MAX);
-        assert_eq!(write_back(&mut record, owed), Written::NotNeeded);
-        assert_eq!(record.wrote, expected);
-    }
-}
-
-/// The Bluetooth control's low byte goes to both low registers and its
-/// high field into each high register's other lanes as read; a miss is
-/// recorded and every register is still attempted (a high register whose
-/// read missed has no byte to merge, so it is not written).
-#[test]
-fn the_bluetooth_control_is_written_back_whole_and_a_miss_is_recorded() {
-    use oer_chips_esp32s31_hal::radio::domain::Owed;
-    use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
-    let high = oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
-        .value_in(0xff);
-    let owed = Owed::BluetoothTxPowerControl { low: 0x5a, high };
-    let byte = 0x00;
-    let mut record = Record::new(byte, usize::MAX);
-    assert_eq!(write_back(&mut record, owed), Written::Made);
-    assert_eq!(
-        record.wrote,
-        [
-            Wrote::Write(Register::Low0, 0x5a),
-            Wrote::Write(Register::Low1, 0x5a),
-            Wrote::Read(Register::High0),
-            Wrote::Write(Register::High0, high.apply(byte)),
-            Wrote::Read(Register::High1),
-            Wrote::Write(Register::High1, high.apply(byte)),
-        ]
-    );
-    let mut missed = Record::new(byte, 1);
-    assert_eq!(write_back(&mut missed, owed), Written::Missed);
-    assert_eq!(
-        missed.wrote,
-        [
-            Wrote::Write(Register::Low0, 0x5a),
-            Wrote::Write(Register::Low1, 0x5a),
-            Wrote::Read(Register::High0),
-            Wrote::Read(Register::High1),
-        ],
-        "every register is still attempted"
     );
 }
 

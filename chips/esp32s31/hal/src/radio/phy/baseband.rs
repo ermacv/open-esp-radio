@@ -12,19 +12,10 @@ use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 pub mod model;
 pub mod ops;
 
-pub use ops::{TxDcPwdetFields, TxIqToneControlFields};
-
-/// Write back the TX-DC PWDET fields a calibration saved: the PHY's
-/// take-down's atom for what the restore slot owed.
-pub fn write_back_txdc_power_detector(
-    registers: &mut impl SharedPhyAccess,
-    fields: TxDcPwdetFields,
-) {
-    ops::restore_txdc_power_detector(
-        &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
-        fields,
-    );
-}
+pub use ops::{
+    POWER_DETECTOR_REGISTRATION_CALIBRATION, POWER_DETECTOR_REGISTRATION_TABLE,
+    TxIqToneControlFields,
+};
 
 /// Read every field of the first tone path's control (fe
 /// `TONE_PATH_0_CONTROL`): one read, no write. The TX-IQ calibration's

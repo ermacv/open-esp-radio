@@ -7,7 +7,6 @@ use super::{
     memory::ops as memory,
     power_detector::platform,
     registers::{RadioPhyParts, RadioPhyRegisters, RadioPlacement},
-    restore::{PhyRouteState, TxDcPwdetLifecycleError},
 };
 use crate::radio::modem::ops as modem;
 
@@ -68,16 +67,10 @@ pub(crate) fn observe_software_frequency_boundary<P: RadioPlacement>(phy: &Radio
     let _ = phy.sample_sdm_deadline_counter();
     frequency::observe_software_frequency_boundary(&phy.peripherals.phy_frequency_channel_oracle);
 }
-// SOURCE: ROM_REV0_PHY_POWER_DETECTOR. Refuse an overlapping restore before any MMIO.
-pub(crate) fn initialize_power_detector<P: RadioPlacement>(
-    (phy, restore): (&mut RadioPhyRegisters<P>, &mut PhyRouteState),
-) -> Result<(), TxDcPwdetLifecycleError> {
-    if restore.txdc_pending() {
-        return Err(TxDcPwdetLifecycleError::RestorePending);
-    }
+// SOURCE: ROM_REV0_PHY_POWER_DETECTOR.
+pub(crate) fn initialize_power_detector<P: RadioPlacement>(phy: &mut RadioPhyRegisters<P>) {
     bb::initialize_power_detector_registers(&mut phy.peripherals.phy_baseband_config_oracle);
     platform::select_circuit_initialization_mode(&mut phy.peripherals.lp_aon_clkrst);
-    Ok(())
 }
 pub(crate) fn enable_power_detector<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     bb::configure_power_detector_enabled(&mut parts.phy_baseband_config_oracle);
@@ -86,21 +79,4 @@ pub(crate) fn enable_power_detector<P: RadioPlacement>(parts: &mut RadioPhyParts
 pub(crate) fn configure_background_power_detector<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     enable_power_detector(parts);
     bb::enable_power_detector_background_control(&mut parts.phy_baseband_config_oracle);
-}
-
-pub(crate) fn prepare_txdc<P: RadioPlacement>(
-    (phy, restore): (&mut RadioPhyRegisters<P>, &mut PhyRouteState),
-) -> Result<(), super::restore::TxDcPwdetPrepareError> {
-    restore.prepare_txdc_with(
-        &mut phy.peripherals.phy_baseband_config_oracle,
-        bb::capture_txdc_power_detector,
-        bb::apply_txdc_power_detector_calibration,
-    )
-}
-pub(crate) fn restore_txdc<P: RadioPlacement>(
-    (phy, restore): (&mut RadioPhyRegisters<P>, &mut PhyRouteState),
-) -> Result<(), super::restore::TxDcPwdetRestoreError> {
-    restore.restore_txdc_with(|fields| {
-        bb::restore_txdc_power_detector(&mut phy.peripherals.phy_baseband_config_oracle, fields)
-    })
 }

@@ -1,4 +1,5 @@
-//! The restore slot's fields read at the points of a boot: the RX DCO
+//! The fields the PHY's calibrations change and write back, read at the
+//! points of a boot: the RX DCO
 //! control, TX-DC PWDET's two fields and the first tone path's control,
 //! each through the HAL's read-only observer, nothing of them written.
 //!

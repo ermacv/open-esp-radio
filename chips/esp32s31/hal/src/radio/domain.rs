@@ -1,7 +1,7 @@
 //! The shared radio domain of concurrently running protocols.
 //!
 //! [`RadioDomain`] owns the shared radio registers together with the shared
-//! PHY software state (registration epoch and calibration restore slots).
+//! PHY software state (its registration epoch).
 //! Protocol drivers hold only their own register partitions; the one owner of
 //! the domain, the radio system, transfers an owned PHY transaction for
 //! lifecycle and tracking. Client operations take short exclusive borrows;
@@ -36,8 +36,7 @@ pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
 use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 #[cfg(test)]
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
-pub use crate::radio::phy::restore::Owed;
-use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEpoch};
+use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
 pub use lent::{PhyHardware, PhyLoan};
@@ -53,12 +52,10 @@ struct SharedRadioState {
     last_phy_take_down: Option<PhyTakeDown>,
 }
 
-/// A bounded analog write of the PHY's take-down: not needed, made, or
-/// missed its bound and recorded.
+/// A bounded write of the PHY's take-down: made, or missed its bound and
+/// recorded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Written {
-    /// Not needed from the state the take-down found.
-    NotNeeded,
     /// Made.
     Made,
     /// Its bound passed: the take-down went on.
@@ -72,8 +69,6 @@ pub enum Written {
 pub struct PhyTakeDown {
     /// The close's write of the RF close control.
     pub close_control: Written,
-    /// The Bluetooth TX-power control's restore.
-    pub bluetooth_restore: Written,
 }
 
 /// The right to the PHY's one state place.

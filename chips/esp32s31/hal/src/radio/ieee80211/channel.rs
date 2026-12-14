@@ -1,6 +1,6 @@
 //! Narrow register capability for one PHY channel transaction.
 
-use crate::{radio::phy::restore::PhyRouteState, system::owner::SharedPhyAccess};
+use crate::{radio::phy::route::PhyRouteState, system::owner::SharedPhyAccess};
 
 use crate::{radio::ieee80211::registers::WifiRadioRegisters, radio::phy::RadioPhyRegisters};
 
@@ -78,15 +78,6 @@ impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
 
     fn parts_mut(&mut self) -> (&mut RadioPhyRegisters, &mut PhyRouteState) {
         self.registers.phy_parts_mut()
-    }
-
-    fn restore_and_bus_mut(
-        &mut self,
-    ) -> (
-        &mut PhyRouteState,
-        &mut crate::radio::phy::registers::AnalogBus,
-    ) {
-        (self.registers.restore, self.registers.bus)
     }
 
     fn bus(&self) -> &crate::radio::phy::registers::AnalogBus {

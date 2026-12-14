@@ -16,43 +16,27 @@ pub use commands::{
     PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
 };
 
-pub use crate::radio::phy::restore::{
-    BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRestoreError,
-};
 use crate::{
     peripherals::analog_bus,
     system::owner::{SharedPhyAccess, analog_bus as bus, analog_bus_mut as bus_mut},
 };
 use oer_portable_mmio::Placement;
 
-/// One complete Bluetooth TX-power analog-control operation.
+/// One complete Bluetooth TX-power analog-control operation: the two
+/// edges of the Bluetooth TX power's level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BluetoothTxPowerControlOperation {
-    /// Capture the two reviewed source values into the route restore slot.
-    PrepareRestore,
-    /// Force the four reviewed analog-control registers for calibration.
+    /// Force the four analog-control registers for the calibration.
     ConfigureCalibration,
-    /// Restore all four analog-control registers and release the restore slot.
-    Restore,
-}
-
-/// Semantic result of a complete Bluetooth TX-power control transaction.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BluetoothTxPowerControlCompletion {
-    RestorePrepared,
-    CalibrationConfigured,
-    Restored,
-}
-
-/// A Bluetooth TX-power control operation that did not complete.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BluetoothTxPowerControlFailure<E> {
-    /// The restore slot holds an earlier capture.
-    RestorePending,
-    /// A configuration or restore found no capture.
-    RestoreNotPending,
-    /// A bus transaction's wait ran out: the byte it stopped at.
-    Bus(analog_bus::Fault<E>),
+    /// Write the four registers back to the registration's value: the byte
+    /// the analog I2C configuration wrote there (the filter D-cap result
+    /// `parameter_f0`), to both low registers whole and its high field into
+    /// both high registers. Known values: nothing is read to be written
+    /// back.
+    Restore {
+        /// The registration's value of the four registers.
+        registration: u8,
+    },
 }
 
 /// The Bluetooth TX-power high field's value the calibration writes.
@@ -62,12 +46,8 @@ const CALIBRATION_HIGH: Placed =
         None => panic!("two fits the six-bit field"),
     };
 
-/// The high field's value before a capture.
-pub(crate) const UNCAPTURED_HIGH: Placed =
-    analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0.value_in(0);
-
-// The value captured from the first high register restores both: they lie
-// in the same bits of their bytes.
+// One field value restores both high registers: they lie in the same bits
+// of their bytes.
 const _: () = if !analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
     .same_lanes(analog_i2c::bbtop::bluetooth_tx_power_high_1::BLUETOOTH_TX_POWER_HIGH_1)
 {
@@ -106,75 +86,42 @@ const CALIBRATION_LOW: u8 = 2;
 
 /// One Bluetooth TX-power analog-control operation, whole: each byte a
 /// transaction of the analog bus (`analog_bus::read_byte`, `write_byte`),
-/// each of its waits a copy of `wait`, the restore slot updated as the
-/// vendor's leaves keep their saved bytes.
+/// each of its waits a copy of `wait`.
 ///
-/// - `PrepareRestore` reserves the slot, reads the first low byte and the
-///   first high byte and captures them.
 /// - `ConfigureCalibration` writes 2 to both low bytes and the calibration's
 ///   high field into both high bytes, each high byte read and its other lanes
 ///   kept.
-/// - `Restore` writes the captured values the same way and releases the slot.
+/// - `Restore` writes the registration's value the same way.
 ///
 /// SOURCE: pinned `libphy.a`, `phy_bt_tx_gain_init`'s save and restore of the
 /// four BBTOP bytes through `phy_i2c_readReg` and `phy_i2c_writeReg_Mask`.
+/// The vendor reads the first low and high bytes to write them back; ours
+/// writes the value the registration's analog I2C configuration wrote
+/// there, which they hold whenever the calibration begins (no writer
+/// between; oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
 ///
 /// # Errors
 ///
-/// The restore slot refused the operation (nothing written), or a bus wait
-/// ran out: the byte it stopped at; the bytes before it were written.
+/// A bus wait ran out: the byte it stopped at; the bytes before it were
+/// written.
 pub fn run_bluetooth_tx_power_control<W: crate::wait::Wait>(
     registers: &mut impl SharedPhyAccess,
     operation: BluetoothTxPowerControlOperation,
     wait: W,
-) -> Result<BluetoothTxPowerControlCompletion, BluetoothTxPowerControlFailure<W::Exhausted>> {
-    let (restore, bus) = crate::system::owner::restore_and_bus_mut(registers);
-    let master = &mut bus.master;
-    let restore_error = |error| match error {
-        BluetoothTxPowerControlRestoreError::RestoreNotPending => {
-            BluetoothTxPowerControlFailure::RestoreNotPending
-        }
-    };
+) -> Result<(), analog_bus::Fault<W::Exhausted>> {
+    let master = &mut bus_mut(registers).master;
     match operation {
-        BluetoothTxPowerControlOperation::PrepareRestore => {
-            restore
-                .prepare_bluetooth_tx_power_control()
-                .map_err(|error| match error {
-                    BluetoothTxPowerControlPrepareError::RestorePending => {
-                        BluetoothTxPowerControlFailure::RestorePending
-                    }
-                })?;
-            let low = analog_bus::read_byte(analog_bus::Master::new(master), LOW_0, wait)
-                .map_err(BluetoothTxPowerControlFailure::Bus)?;
-            restore
-                .capture_bluetooth_tx_power_control_low(low)
-                .map_err(restore_error)?;
-            let high = analog_bus::read_byte(analog_bus::Master::new(master), HIGH_0, wait)
-                .map_err(BluetoothTxPowerControlFailure::Bus)?;
-            restore
-                .capture_bluetooth_tx_power_control_high(
-                    analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
-                        .value_in(high),
-                )
-                .map_err(restore_error)?;
-            Ok(BluetoothTxPowerControlCompletion::RestorePrepared)
-        }
         BluetoothTxPowerControlOperation::ConfigureCalibration => {
-            restore
-                .bluetooth_tx_power_control_values()
-                .map_err(restore_error)?;
-            write_bluetooth_tx_power_control(master, CALIBRATION_LOW, CALIBRATION_HIGH, wait)?;
-            Ok(BluetoothTxPowerControlCompletion::CalibrationConfigured)
+            write_bluetooth_tx_power_control(master, CALIBRATION_LOW, CALIBRATION_HIGH, wait)
         }
-        BluetoothTxPowerControlOperation::Restore => {
-            let (low, high) = restore
-                .bluetooth_tx_power_control_values()
-                .map_err(restore_error)?;
-            write_bluetooth_tx_power_control(master, low, high, wait)?;
-            restore
-                .finish_bluetooth_tx_power_control_restore()
-                .map_err(restore_error)?;
-            Ok(BluetoothTxPowerControlCompletion::Restored)
+        BluetoothTxPowerControlOperation::Restore { registration } => {
+            write_bluetooth_tx_power_control(
+                master,
+                registration,
+                analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
+                    .value_in(registration),
+                wait,
+            )
         }
     }
 }
@@ -186,20 +133,17 @@ fn write_bluetooth_tx_power_control<P: Placement, W: crate::wait::Wait>(
     low: u8,
     high: Placed,
     wait: W,
-) -> Result<(), BluetoothTxPowerControlFailure<W::Exhausted>> {
-    let bus = BluetoothTxPowerControlFailure::Bus;
-    analog_bus::write_byte(analog_bus::Master::new(master), LOW_0, low, wait).map_err(bus)?;
-    analog_bus::write_byte(analog_bus::Master::new(master), LOW_1, low, wait).map_err(bus)?;
+) -> Result<(), analog_bus::Fault<W::Exhausted>> {
+    analog_bus::write_byte(analog_bus::Master::new(master), LOW_0, low, wait)?;
+    analog_bus::write_byte(analog_bus::Master::new(master), LOW_1, low, wait)?;
     for byte in [HIGH_0, HIGH_1] {
-        let read =
-            analog_bus::read_byte(analog_bus::Master::new(master), byte, wait).map_err(bus)?;
+        let read = analog_bus::read_byte(analog_bus::Master::new(master), byte, wait)?;
         analog_bus::write_byte(
             analog_bus::Master::new(master),
             byte,
             high.apply(read),
             wait,
-        )
-        .map_err(bus)?;
+        )?;
     }
     Ok(())
 }

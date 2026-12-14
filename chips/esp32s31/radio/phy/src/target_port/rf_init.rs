@@ -90,8 +90,7 @@ where
         return Ok(Err(fault));
     }
     hal_i2c::configure_master_registers(registers);
-    power_detector::initialize_registers(registers)
-        .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
+    power_detector::initialize_registers(registers);
     crate::hardware::configure_phy_front_end_registers(registers);
     // The vendor's `phy_tsens_read_init` and its override's power-on of
     // the temperature sensor stand here; the sensor's owner powered it

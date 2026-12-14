@@ -16,7 +16,7 @@
 
 /// A level of hardware run by [`within`]: what it borrows for the scope's
 /// life, its set-up and its take-down.
-pub(crate) trait Level {
+pub trait Level {
     /// What its set-up or take-down can meet: [`crate::fault::PhyFault`] for a level
     /// whose writes wait, [`core::convert::Infallible`] for one of plain
     /// writes.
@@ -49,7 +49,7 @@ impl<L: Level> Drop for Guard<'_, L> {
 /// reverse of a nesting's set-up when scopes nest. The answer: the
 /// set-up's fault; else the body's; else the take-down's; else the body's
 /// answer.
-pub(crate) fn within<L: Level, T, E: From<L::Fault>>(
+pub fn within<L: Level, T, E: From<L::Fault>>(
     level: L,
     body: impl FnOnce(&mut L) -> Result<T, E>,
 ) -> Result<T, E> {

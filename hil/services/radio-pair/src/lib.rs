@@ -1473,17 +1473,15 @@ pub enum TakenDown {
     Refused(Refusal),
 }
 
-/// What the PHY's take-down's bounded analog writes did.
+/// What the PHY's take-down's bounded writes did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct TakeDownRecord {
     pub close_control: Written,
-    pub bluetooth_restore: Written,
 }
 
-/// A bounded analog write of the take-down.
+/// A bounded write of the take-down.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Written {
-    NotNeeded,
     Made,
     Missed,
 }
@@ -1516,8 +1514,8 @@ pub enum Resetting {
 /// each of two starts, the take-down after it the fifth.
 pub const RESTORE_POINTS: usize = 1 + 2 * 5;
 
-/// Ask for the boot's table of the restore slot's fields: the fields the
-/// HAL's restore slot captures, read at each point the receiver passed
+/// Ask for the boot's table of the written-back fields: the fields the
+/// PHY's calibrations change and write back, read at each point the receiver passed
 /// since its boot. Answered by a receiver built with `restore-fields`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct RestoreFields;
@@ -1590,7 +1588,7 @@ pub enum BusForRead {
     Opened,
 }
 
-/// The restore slot's fields, each as the PAC types it.
+/// The written-back fields, each as the PAC types it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct RestoreFieldValues {
     /// fe `CONTROL` bits 23:22, the RX DCO control.
@@ -1604,7 +1602,7 @@ pub struct RestoreFieldValues {
 }
 
 /// The first tone path's control (fe `TONE_PATH_0_CONTROL`), every field
-/// the restore slot's tone capture keeps.
+/// the tone level writes back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ToneControl {
     pub selector_high: u8,

@@ -13,7 +13,7 @@ use oer_portable_clock::Timer;
 use core::marker::PhantomData;
 
 mod baseband;
-mod bluetooth;
+pub(crate) mod bluetooth;
 pub mod calibration;
 pub(crate) mod channel;
 pub(crate) mod pass;
@@ -24,7 +24,7 @@ pub(crate) mod tracking;
 use crate::{
     channel::ChannelRequest,
     state::PhyState,
-    target_executor::{PhyTargetPortError, read_i2c_direct, write_i2c_direct},
+    target_executor::{PhyTargetPortError, write_i2c_direct},
     tracking::parameters::PhyParamTrackingOutcome,
 };
 

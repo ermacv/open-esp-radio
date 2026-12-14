@@ -15,12 +15,25 @@ use {oer_chips_esp32s31_pac::fe::PhyFedataRecovered, oer_portable_mmio::Placemen
 
 use crate::radio::phy::i2c::PhyAdcRate;
 
-/// Opaque capture of the two fields owned by TX-DC PWDET calibration.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct TxDcPwdetFields {
-    table_low: u8,
-    calibration: u8,
-}
+/// The power detector's table byte (`POWER_DETECTOR_TABLE_1` bits 7:0)
+/// as the registration leaves it: the low byte of the PAC's fixed image
+/// `initialize_power_detector_table_1` (`0x00ff0f64`), which
+/// [`initialize_power_detector_registers`] writes and nothing but the TX DC
+/// calibration's level writes after it.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_reg_init`),
+/// BLOB_BX16_ROM_PWDET_IMAGE_20261027; Blobray over the pins
+/// `esp32s31/rom` and `esp32s31/libphy`: the field's only writers are
+/// `phy_pwdet_reg_init` and `phy_txdc_cal_pwdet_init`
+/// (oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
+pub const POWER_DETECTOR_REGISTRATION_TABLE: u8 = 0x64;
+
+/// The power detector's calibration field (`POWER_DETECTOR_CONTROL` bits
+/// 11:4) as the registration leaves it.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_reg_init` writes
+/// 0x50), the same Blobray reading as [`POWER_DETECTOR_REGISTRATION_TABLE`].
+pub const POWER_DETECTOR_REGISTRATION_CALIBRATION: u8 = 0x50;
 
 /// Opaque capture of the TX-IQ tone-control field state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -438,9 +451,8 @@ const POWER_DETECTOR_ENABLED_REFERENCE: u16 = 0x016a;
 pub fn initialize_power_detector_registers<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     bb.fe.initialize_power_detector_table_0();
     bb.fe.initialize_power_detector_table_1();
-    // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_control(|w| {
-        w.set_bits_4_11_opaque(0x50);
+        w.set_bits_4_11_opaque(POWER_DETECTOR_REGISTRATION_CALIBRATION);
     });
     write_power_detector_reference(bb, POWER_DETECTOR_INITIAL_REFERENCE);
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
@@ -482,14 +494,6 @@ pub fn enable_power_detector_background_control<P: PhyPlacement>(bb: &mut Baseba
     });
 }
 
-/// Capture the two fields owned by TX-DC PWDET calibration.
-pub fn capture_txdc_power_detector<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> TxDcPwdetFields {
-    TxDcPwdetFields {
-        table_low: bb.fe.read_power_detector_table_1().bits_0_7_opaque(),
-        calibration: bb.fe.read_power_detector_control().bits_4_11_opaque(),
-    }
-}
-
 /// Publish the two temporary TX-DC PWDET calibration fields.
 pub fn apply_txdc_power_detector_calibration<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
@@ -510,16 +514,17 @@ pub fn configure_txdc_power_detector_sar<P: PhyPlacement>(bb: &mut BasebandRegis
     });
 }
 
-/// Restore captured TX-DC fields and select final SAR mode.
-pub fn restore_txdc_power_detector<P: PhyPlacement>(
-    bb: &mut BasebandRegisters<P>,
-    fields: TxDcPwdetFields,
-) {
+/// Write the two TX-DC PWDET fields back to the registration's values
+/// ([`POWER_DETECTOR_REGISTRATION_TABLE`],
+/// [`POWER_DETECTOR_REGISTRATION_CALIBRATION`]) and select the final SAR
+/// mode: the TX DC calibration level's take-down. Known values: nothing is
+/// read first.
+pub fn restore_txdc_power_detector<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     bb.fe.modify_power_detector_table_1(|w| {
-        w.set_bits_0_7_opaque(fields.table_low);
+        w.set_bits_0_7_opaque(POWER_DETECTOR_REGISTRATION_TABLE);
     });
     bb.fe.modify_power_detector_control(|w| {
-        w.set_bits_4_11_opaque(fields.calibration);
+        w.set_bits_4_11_opaque(POWER_DETECTOR_REGISTRATION_CALIBRATION);
     });
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR, S31_ESP_PACS_SVD.
     bb.fe.modify_power_detector_sar_control_status(|w| {

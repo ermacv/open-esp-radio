@@ -15,8 +15,7 @@ use core::marker::PhantomData;
 
 use oer_chips_esp32s31_hal::{
     radio::phy::i2c::{
-        BluetoothTxPowerControlFailure, BluetoothTxPowerControlOperation as Control,
-        run_bluetooth_tx_power_control,
+        BluetoothTxPowerControlOperation as Control, run_bluetooth_tx_power_control,
     },
     system::owner::SharedPhyContext,
 };
@@ -70,6 +69,13 @@ where
 {
     use PhyBluetoothTxGainInitFailure as Failure;
     let timer = completer.timer;
+    // The byte the registration's analog I2C configuration wrote into the
+    // four Bluetooth TX-power control registers: what their level writes
+    // back at its end.
+    let registration = state
+        .rf_init_parameter_snapshot()
+        .filter_dcap()
+        .bluetooth_tx_power_control();
     let (tx, record) = state.tx_results_and_record();
     let capacitance = tx.capacitance().capacitance;
     let power = PhyTxPowerParameters {
@@ -112,7 +118,9 @@ where
         Err(fault) => return Ok(Err(Failure::TxDc(fault))),
     };
     let power =
-        match bluetooth_tx_power::<D, _, _>(timer, registers, record, power, rows[0]).await? {
+        match bluetooth_tx_power::<D, _, _>(timer, registers, record, power, registration, rows[0])
+            .await?
+        {
             Ok(power) => power,
             Err(failure) => return Ok(Err(Failure::TxPower(failure))),
         };
@@ -126,7 +134,7 @@ where
         PhyTxDcPwdetMode::Bluetooth,
         &mut Unwatched,
         record,
-    )? {
+    ) {
         return Ok(Err(Failure::TxDcPwdet(fault)));
     }
     let rows = place.power_detector_rows();
@@ -168,7 +176,7 @@ pub(super) fn publish_gain<D, K, R>(
 /// What the TX power's level can meet: the analog control's refusal (the
 /// port's) or the environment's fault (the radio's).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PowerFault {
+pub enum BluetoothTxPowerFault {
     Port(PhyTargetPortError),
     Radio(PhyFault),
 }
@@ -179,65 +187,85 @@ enum Stop {
     Failure(PhyBluetoothTxPowerFailure),
 }
 
-impl From<PowerFault> for Stop {
-    fn from(fault: PowerFault) -> Self {
+impl From<BluetoothTxPowerFault> for Stop {
+    fn from(fault: BluetoothTxPowerFault) -> Self {
         match fault {
-            PowerFault::Port(error) => Self::Port(error),
-            PowerFault::Radio(fault) => {
+            BluetoothTxPowerFault::Port(error) => Self::Port(error),
+            BluetoothTxPowerFault::Radio(fault) => {
                 Self::Failure(PhyBluetoothTxPowerFailure::Calibration(fault))
             }
         }
     }
 }
 
-/// The TX power's level: the analog control's restore prepared and its
-/// calibration configured, then the TX calibration's environment entered;
-/// taken down by the control's restore, then the environment's exit, the
-/// vendor's order.
-pub(super) struct PowerControl<'a, D, K: ?Sized, R> {
+/// The TX power's level: the analog control's calibration configured, then
+/// the TX calibration's environment entered; taken down by the control
+/// written back to the registration's value, then the environment's exit,
+/// the vendor's order. The vendor reads the control's first low and high
+/// bytes at the set-up to write them back; ours writes the value the
+/// registration's analog I2C configuration wrote there (`registration`),
+/// which they hold whenever this level is made (tasks/681).
+pub struct BluetoothTxPowerLevel<'a, D, K: ?Sized, R> {
     pub(super) timer: &'a K,
     pub(super) registers: &'a mut R,
     pub(super) record: &'a mut PhyRecord,
     pub(super) environment: PhyTxCalibrationParameters,
+    /// The registration's value of the four control registers.
+    pub(super) registration: u8,
     pub(super) short: PhantomData<D>,
 }
 
-impl<D, K, R> PowerControl<'_, D, K, R>
+impl<'a, D, K: ?Sized, R> BluetoothTxPowerLevel<'a, D, K, R> {
+    /// The level over the PHY's `registers`, its environment
+    /// `environment`, the control written back to `registration` at its
+    /// end; not yet set up: [`crate::scope::within`] or its waiting form
+    /// sets it up and takes it down. Its waits run on `timer`, kept in
+    /// `record`.
+    pub const fn new(
+        timer: &'a K,
+        registers: &'a mut R,
+        record: &'a mut PhyRecord,
+        environment: PhyTxCalibrationParameters,
+        registration: u8,
+    ) -> Self {
+        Self {
+            timer,
+            registers,
+            record,
+            environment,
+            registration,
+            short: PhantomData,
+        }
+    }
+}
+
+impl<D, K, R> BluetoothTxPowerLevel<'_, D, K, R>
 where
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     /// One operation of the analog control, whole. Its polls, an observation
-    /// settle each: the restore's preparation reads two bytes (2 polls,
-    /// 40 µs); the calibration's configuration and the restore write two
-    /// bytes and read and write two more (10 polls, 200 µs), the longest
-    /// stretch of the three with their accesses. A bus wait that ran out is
-    /// its edge's timeout, the record keeping which byte; the slot's refusal
-    /// is the HAL's invariant.
+    /// settle each: the calibration's configuration and the write-back
+    /// write two bytes and read and write two more (10 polls, 200 µs). A bus
+    /// wait that ran out is its edge's timeout, the record keeping which
+    /// byte.
     fn control(&mut self, operation: Control) -> Result<(), PhyTargetPortError> {
         run_bluetooth_tx_power_control(
             self.registers,
             operation,
             observed(self.timer, Polled::BusCommand),
         )
-        .map(|_| ())
-        .map_err(|failure| match failure {
-            BluetoothTxPowerControlFailure::Bus(fault) => {
-                self.record.exhausted(
-                    WaitSite::BluetoothTxPowerControl,
-                    crate::record::Transaction::AnalogBus(fault.address),
-                );
-                PhyTargetPortError::HardwareEdgeTimedOut
-            }
-            BluetoothTxPowerControlFailure::RestorePending
-            | BluetoothTxPowerControlFailure::RestoreNotPending => {
-                PhyTargetPortError::HardwareInvariant
-            }
+        .map_err(|fault| {
+            self.record.exhausted(
+                WaitSite::BluetoothTxPowerControl,
+                crate::record::Transaction::AnalogBus(fault.address),
+            );
+            PhyTargetPortError::HardwareEdgeTimedOut
         })
     }
 
     /// One force test of the body, at the TX power's site.
-    fn force(&mut self, command: ForceTest) -> Result<(), Stop> {
+    fn force(&mut self, command: ForceTest) -> Result<(), PhyBluetoothTxPowerFailure> {
         force(
             self.timer,
             self.registers,
@@ -245,23 +273,58 @@ where
             self.record,
             WaitSite::BluetoothTxPower,
         )
-        .map_err(|_| Stop::Failure(PhyBluetoothTxPowerFailure::PbusTimedOut(command)))
+        .map_err(|_| PhyBluetoothTxPowerFailure::PbusTimedOut(command))
+    }
+
+    /// The body's paths before the TX power: the power path and the
+    /// receive path forced, the forced path read and forced again, the TX
+    /// path forced, then the four DC codes `dco`.
+    ///
+    /// # Errors
+    ///
+    /// The force test that ran out.
+    pub fn force_paths(&mut self, dco: [u16; 4]) -> Result<(), PhyBluetoothTxPowerFailure> {
+        self.force(ForceTest::new(
+            PbusPoint::new(Selector::RftxB, PbusPath::First),
+            u16::from(BLUETOOTH_POWER_PATH) + 0x1c0,
+        ))?;
+        self.force(ForceTest::new(
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
+            0,
+        ))?;
+        let value =
+            oer_chips_esp32s31_hal::radio::phy::pbus::read_result(self.registers, FORCED_PATH);
+        self.force(ForceTest::new(FORCED_PATH, value | 2))?;
+        self.force(ForceTest::new(
+            PbusPoint::new(Selector::RftxA, PbusPath::Second),
+            u16::from(BLUETOOTH_TX_PATH) << 3,
+        ))?;
+        for (point, code) in [
+            PbusPoint::new(Selector::DcoA, PbusPath::First),
+            PbusPoint::new(Selector::DcoB, PbusPath::First),
+            PbusPoint::new(Selector::DcoA, PbusPath::Second),
+            PbusPoint::new(Selector::DcoB, PbusPath::Second),
+        ]
+        .into_iter()
+        .zip(dco)
+        {
+            self.force(ForceTest::new(point, code))?;
+        }
+        Ok(())
     }
 }
 
-impl<D, K, R> Level for PowerControl<'_, D, K, R>
+impl<D, K, R> Level for BluetoothTxPowerLevel<'_, D, K, R>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    type Fault = PowerFault;
+    type Fault = BluetoothTxPowerFault;
 
-    fn set_up(&mut self) -> Result<(), PowerFault> {
-        self.control(Control::PrepareRestore)
-            .map_err(PowerFault::Port)?;
+    fn set_up(&mut self) -> Result<(), BluetoothTxPowerFault> {
         self.control(Control::ConfigureCalibration)
-            .map_err(PowerFault::Port)?;
+            .map_err(BluetoothTxPowerFault::Port)?;
         enter_tx_calibration(
             self.timer,
             self.registers,
@@ -269,18 +332,23 @@ where
             self.record,
             WaitSite::TxCalibrationEnvironment,
         )
-        .map_err(PowerFault::Radio)
+        .map_err(BluetoothTxPowerFault::Radio)
     }
 
-    fn take_down(&mut self) -> Option<PowerFault> {
-        let control = self.control(Control::Restore).err().map(PowerFault::Port);
+    fn take_down(&mut self) -> Option<BluetoothTxPowerFault> {
+        let control = self
+            .control(Control::Restore {
+                registration: self.registration,
+            })
+            .err()
+            .map(BluetoothTxPowerFault::Port);
         let environment = exit_tx_calibration::<D, _>(
             self.timer,
             self.registers,
             self.record,
             WaitSite::TxCalibrationEnvironment,
         )
-        .map(PowerFault::Radio);
+        .map(BluetoothTxPowerFault::Radio);
         control.or(environment)
     }
 }
@@ -294,6 +362,7 @@ pub(super) async fn bluetooth_tx_power<D, K, R>(
     registers: &mut R,
     record: &mut PhyRecord,
     parameters: PhyTxPowerParameters,
+    registration: u8,
     dco: [u16; 4],
 ) -> Result<Result<PhyBluetoothTxPowerOutcome, PhyBluetoothTxPowerFailure>, PhyTargetPortError>
 where
@@ -301,53 +370,32 @@ where
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    let level = PowerControl::<D, K, R> {
+    let level = BluetoothTxPowerLevel::<D, K, R> {
         timer,
         registers,
         record,
         environment: parameters.environment,
+        registration,
         short: PhantomData,
     };
-    let answer = within_waiting(level, async |level: &mut PowerControl<'_, D, K, R>| {
-        level.force(ForceTest::new(
-            PbusPoint::new(Selector::RftxB, PbusPath::First),
-            u16::from(BLUETOOTH_POWER_PATH) + 0x1c0,
-        ))?;
-        level.force(ForceTest::new(
-            PbusPoint::new(Selector::Bb, PbusPath::Second),
-            0,
-        ))?;
-        let value =
-            oer_chips_esp32s31_hal::radio::phy::pbus::read_result(level.registers, FORCED_PATH);
-        level.force(ForceTest::new(FORCED_PATH, value | 2))?;
-        level.force(ForceTest::new(
-            PbusPoint::new(Selector::RftxA, PbusPath::Second),
-            u16::from(BLUETOOTH_TX_PATH) << 3,
-        ))?;
-        for (point, code) in [
-            PbusPoint::new(Selector::DcoA, PbusPath::First),
-            PbusPoint::new(Selector::DcoB, PbusPath::First),
-            PbusPoint::new(Selector::DcoA, PbusPath::Second),
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-        ]
-        .into_iter()
-        .zip(dco)
-        {
-            level.force(ForceTest::new(point, code))?;
-        }
-        let mut place = PhyTxPowerOutcome::UNMEASURED;
-        tx_power::<D, _>(
-            level.timer,
-            level.registers,
-            &parameters,
-            PhyTxPowerMode::Bluetooth,
-            &mut place,
-            level.record,
-            WaitSite::TxPower,
-        )
-        .map(|written| PhyBluetoothTxPowerOutcome::of(written.place()))
-        .map_err(|fault| Stop::Failure(PhyBluetoothTxPowerFailure::Calibration(fault)))
-    })
+    let answer = within_waiting(
+        level,
+        async |level: &mut BluetoothTxPowerLevel<'_, D, K, R>| {
+            level.force_paths(dco).map_err(Stop::Failure)?;
+            let mut place = PhyTxPowerOutcome::UNMEASURED;
+            tx_power::<D, _>(
+                level.timer,
+                level.registers,
+                &parameters,
+                PhyTxPowerMode::Bluetooth,
+                &mut place,
+                level.record,
+                WaitSite::TxPower,
+            )
+            .map(|written| PhyBluetoothTxPowerOutcome::of(written.place()))
+            .map_err(|fault| Stop::Failure(PhyBluetoothTxPowerFailure::Calibration(fault)))
+        },
+    )
     .await;
     match answer {
         Ok(outcome) => Ok(Ok(outcome)),

@@ -137,11 +137,8 @@ its drop is the last release; the core (`owner::Core`, over the target's
 back to the module (`close_clock`) and `wake` takes a new one
 (`open_clock`); the module lends the PHY's registers only against it, so a
 PHY whose clock is off cannot be written. In the same piece it takes the
-PHY: it makes the HAL's state of the PHY idle with
-its hardware, whatever it finds (the grant-protect request withdrawn, what
-the restore slot owed written back, by the take-down's own
-atoms; each finds nothing after a cold start or a take-down), and writes a
-new state into the memory. It captures nothing as found: what the
+PHY: it withdraws the grant-protect request, whatever it finds, and writes
+a new state into the memory. It captures nothing as found: what the
 registration writes it writes whole. The core's destructor is the take-down. So every way out of the
 PHY's life takes it down once, in the reverse of its set-up: a failure of
 the registration or of a transition, an operation's future let go, or the
@@ -194,11 +191,7 @@ the tracking's threshold.
 The take-down, the core's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order
 it holds `PHY` (so the registers are clocked), withdraws the grant-protect
-request and asks the restore slot what it owed
-(`PhyModule::end_obligations`), writes that back through the HAL's
-atoms in one `match` (the newest RX-DCO capture first, the Bluetooth
-TX-power control's four analog registers by bounded direct writes), makes
-each edge of `phy_close_rf`, writes the
+request (`PhyModule::end_obligations`), makes each edge of `phy_close_rf`, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
 values (`hal::radio::phy::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
 the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
