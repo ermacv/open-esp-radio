@@ -43,6 +43,7 @@ use oer_tools_analysis_journal_run::{
     link::{self, Families},
     report::Verdict,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image as ImageSpace};
 use oer_tools_pins_artifacts::{Manifest, Origin};
 use oer_tools_repository_checkout::Checkout;
 
@@ -269,7 +270,11 @@ fn read(path: &std::path::Path) -> Result<Vec<u8>, String> {
 /// The address of `function`, the vendor's function whose calls are the
 /// case's spans of kind "same result", where the case names one; the head
 /// line naming it is added to `out`.
-fn spanned(image: &Image, out: &mut String, function: Option<&str>) -> Result<Option<u32>, String> {
+fn spanned(
+    image: &Image,
+    out: &mut String,
+    function: Option<&str>,
+) -> Result<Option<Address<ImageSpace>>, String> {
     let Some(function) = function else {
         return Ok(None);
     };
@@ -283,6 +288,22 @@ fn spanned(image: &Image, out: &mut String, function: Option<&str>) -> Result<Op
     Ok(Some(at))
 }
 
+/// The chip's internal SRAM, its first address and the one past its end:
+/// the chip facts' words, one step inside.
+fn sram() -> Result<(Address<ImageSpace>, Address<ImageSpace>), String> {
+    oer_tools_chip_profile::Profile::tracked(CHIP)
+        .map_err(|error| error.to_string())?
+        .facts
+        .memory
+        .map(|memory| {
+            (
+                Address::new(memory.internal_sram.origin()),
+                Address::new(memory.internal_sram.end()),
+            )
+        })
+        .ok_or_else(|| "the chip's facts state no memory".to_owned())
+}
+
 /// Run `comparison` over the pins of `root`'s checkout (by default this
 /// tool's): its report and its judgement.
 fn compare(
@@ -294,12 +315,7 @@ fn compare(
         None => Checkout::discover("vendor-run"),
     }
     .map_err(|error| error.to_string())?;
-    let sram = oer_tools_chip_profile::Profile::tracked(CHIP)
-        .map_err(|error| error.to_string())?
-        .facts
-        .memory
-        .map(|memory| (memory.internal_sram.origin(), memory.internal_sram.end()))
-        .ok_or("the chip's facts state no memory")?;
+    let sram = sram()?;
     let (rom_path, rom_pin) = pinned(&checkout.root, ROM)?;
     let rom_bytes = read(&rom_path)?;
     let mut out = String::new();
@@ -524,13 +540,8 @@ fn all(
 /// The library-linked image a pair of [`pairs::Start::RomInLibrary`] runs
 /// in, its PHY state pointer on the pair's block, its pins' lines, and the
 /// installer's address.
-fn pair_image(root: &std::path::Path) -> Result<(Image, String, u32), String> {
-    let sram = oer_tools_chip_profile::Profile::tracked(CHIP)
-        .map_err(|error| error.to_string())?
-        .facts
-        .memory
-        .map(|memory| (memory.internal_sram.origin(), memory.internal_sram.end()))
-        .ok_or("the chip's facts state no memory")?;
+fn pair_image(root: &std::path::Path) -> Result<(Image, String, Address<ImageSpace>), String> {
+    let sram = sram()?;
     let (rom_path, rom_pin) = pinned(root, ROM)?;
     let rom_bytes = read(&rom_path)?;
     let (library_path, library_pin) = pinned(root, LIBRARY)?;

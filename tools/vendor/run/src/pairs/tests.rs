@@ -71,10 +71,10 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
 fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
     let entries = [
         Entry::Mark(Mark::Hold(1)),
-        Entry::Mark(Mark::PairedBegan(0x40)),
+        Entry::Mark(Mark::PairedBegan(Address::new(0x40))),
         Entry::Mark(Mark::Hold(1)),
-        Entry::Mark(Mark::PairedEnded(0x40)),
-        Entry::Mark(Mark::PairedBegan(0x40)),
+        Entry::Mark(Mark::PairedEnded(Address::new(0x40))),
+        Entry::Mark(Mark::PairedBegan(Address::new(0x40))),
         Entry::Mark(Mark::Hold(1)),
     ];
     let extents = extents(&entries);
@@ -84,13 +84,13 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
             Extent {
                 begins: 1,
                 ends: 3,
-                function: 0x40
+                function: Address::new(0x40)
             },
             // A call the record does not see return runs to its end.
             Extent {
                 begins: 4,
                 ends: 6,
-                function: 0x40
+                function: Address::new(0x40)
             },
         ]
     );

@@ -3,13 +3,18 @@
 use super::*;
 use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, Region};
 
+/// The image address of a test's word.
+const fn at(address: u32) -> Address<Space> {
+    Address::new(address)
+}
+
 const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
 /// The held function's address in these tests.
 const HOLD: u32 = 0x4000_1000;
 const CODE: u32 = 0x4000_0100;
 /// The calls of these tests: the hold alone.
 const HELD: Calls<'static> = Calls {
-    hold: Some(HOLD),
+    hold: Some(at(HOLD)),
     answered: &[],
     marked: &[],
     span: None,
@@ -27,6 +32,8 @@ const NOTHING: Calls<'static> = Calls {
 };
 /// An answered function's address in these tests, and its answer.
 const ANSWERED: (u32, u32) = (0x4000_2000, 40);
+/// The answered function as the calls give it.
+const ANSWERS: &[(Address<Space>, u32)] = &[(at(ANSWERED.0), ANSWERED.1)];
 
 fn log() -> JournalLog<AsWritten, Mark> {
     let mut log = JournalLog::marked(AsWritten);
@@ -50,11 +57,11 @@ fn a_half_word_is_refused_and_leaves_nothing() {
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(&log, HELD, &mut quiet);
     assert_eq!(
-        bus.load(0x6000_0004, Width::Half, CODE, Repeat::Changed),
+        bus.load(at(0x6000_0004), Width::Half, at(CODE), Repeat::Changed),
         Loaded::Refused
     );
     assert_eq!(
-        bus.store(0x6000_0004, Width::Half, 1, CODE),
+        bus.store(at(0x6000_0004), Width::Half, 1, at(CODE)),
         Stored::Refused
     );
     assert_eq!(log.entries(), []);
@@ -68,10 +75,13 @@ fn an_address_no_memory_holds_is_not_the_bus_s() {
     let mut bus = JournalBus::new(&log, HELD, &mut quiet);
     for address in [0x5fff_fffc, 0x6000_0010, 0x7000_0000] {
         assert_eq!(
-            bus.load(address, Width::Word, CODE, Repeat::Changed),
+            bus.load(at(address), Width::Word, at(CODE), Repeat::Changed),
             Loaded::NotMine
         );
-        assert_eq!(bus.store(address, Width::Word, 1, CODE), Stored::NotMine);
+        assert_eq!(
+            bus.store(at(address), Width::Word, 1, at(CODE)),
+            Stored::NotMine
+        );
     }
     assert_eq!(log.entries(), []);
 }
@@ -82,22 +92,25 @@ fn a_repeat_moves_one_microsecond_is_answered_and_counted_not_recorded() {
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(&log, HELD, &mut quiet);
     assert_eq!(
-        bus.load(0x6000_0008, Width::Word, CODE, Repeat::Changed),
+        bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Changed),
         Loaded::Value(0x55)
     );
     assert_eq!(log.time().now(), 0, "a first read moves no time");
     assert_eq!(
-        bus.load(0x6000_0008, Width::Word, CODE, Repeat::Unchanged),
+        bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Unchanged),
         Loaded::Value(0x55)
     );
     assert_eq!(
-        bus.load(0x6000_0008, Width::Word, CODE, Repeat::Unchanged),
+        bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Unchanged),
         Loaded::Value(0x55)
     );
     assert_eq!(log.time().now(), 2);
     // The samples are not recorded: their count is, before the next entry.
     assert_eq!(log.entries(), [read(8)]);
-    assert_eq!(bus.store(0x6000_0004, Width::Word, 1, CODE), Stored::Done);
+    assert_eq!(
+        bus.store(at(0x6000_0004), Width::Word, 1, at(CODE)),
+        Stored::Done
+    );
     let entries = log.entries();
     assert_eq!(
         entries.get(..2),
@@ -105,7 +118,7 @@ fn a_repeat_moves_one_microsecond_is_answered_and_counted_not_recorded() {
     );
     assert_eq!(entries.len(), 3);
     // One address, one label, from the first entry.
-    assert_eq!(bus.labels, [(0, CODE)]);
+    assert_eq!(bus.labels, [(0, at(CODE))]);
 }
 
 #[test]
@@ -113,16 +126,16 @@ fn a_repeat_of_another_word_than_the_last_read_is_recorded_as_a_read() {
     let log = log();
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(&log, HELD, &mut quiet);
-    bus.load(0x6000_0008, Width::Word, CODE, Repeat::Changed);
+    bus.load(at(0x6000_0008), Width::Word, at(CODE), Repeat::Changed);
     assert_eq!(
-        bus.load(0x6000_000c, Width::Word, CODE, Repeat::Unchanged),
+        bus.load(at(0x6000_000c), Width::Word, at(CODE), Repeat::Unchanged),
         Loaded::Value(0x55)
     );
     assert_eq!(log.entries(), [read(8), read(12)]);
     assert_eq!(log.time().now(), 0, "no sample moved the time");
     // After a store, no read waits: a repeat is recorded.
-    bus.store(0x6000_0004, Width::Word, 1, CODE);
-    bus.load(0x6000_000c, Width::Word, CODE, Repeat::Unchanged);
+    bus.store(at(0x6000_0004), Width::Word, 1, at(CODE));
+    bus.load(at(0x6000_000c), Width::Word, at(CODE), Repeat::Unchanged);
     assert_eq!(log.entries().len(), 4);
 }
 
@@ -137,15 +150,15 @@ fn the_samples_a_run_ends_in_are_marked_at_its_end() {
         .flat_map(|word| word.to_le_bytes())
         .collect();
     let memory = Memory::new(vec![
-        Segment::new(CODE, Contents::Code(bytes)),
-        Segment::stack(0x3000_0000, 0x100),
+        Segment::new(at(CODE), Contents::Code(bytes)),
+        Segment::stack(at(0x3000_0000), 0x100),
     ])
     .unwrap();
-    let image = Image::of(memory, 0x3000_0100);
+    let image = Image::of(memory, at(0x3000_0100));
     let log = log();
     let run = run(
         &image,
-        CODE,
+        at(CODE),
         &[(Reg::A0, 0x6000_0000)],
         NOTHING,
         &log,
@@ -181,18 +194,18 @@ fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
     // A `jal` of four bytes at CODE + 2 links CODE + 6; the label is the
     // address two bytes before the link.
     registers.set(Reg::RA, CODE.wrapping_add(6));
-    assert_eq!(bus.call(HOLD, &mut registers), Called::Taken);
+    assert_eq!(bus.call(at(HOLD), &mut registers), Called::Taken);
     assert_eq!(log.time().now(), 7);
     assert_eq!(log.entries(), [Entry::Mark(Mark::Hold(7))]);
-    assert_eq!(bus.labels, [(0, CODE.wrapping_add(4))]);
+    assert_eq!(bus.labels, [(0, at(CODE.wrapping_add(4)))]);
     // A store after it is the next entry, from another address.
     assert_eq!(
-        bus.store(0x6000_0000, Width::Word, 1, CODE.wrapping_add(8)),
+        bus.store(at(0x6000_0000), Width::Word, 1, at(CODE.wrapping_add(8))),
         Stored::Done
     );
     assert_eq!(
         bus.labels,
-        [(0, CODE.wrapping_add(4)), (1, CODE.wrapping_add(8))]
+        [(0, at(CODE.wrapping_add(4))), (1, at(CODE.wrapping_add(8)))]
     );
 }
 
@@ -203,16 +216,16 @@ fn a_hold_whose_argument_is_unset_and_another_call_are_not_taken() {
     let mut bus = JournalBus::new(&log, HELD, &mut quiet);
     let mut registers = Registers::new();
     registers.set(Reg::RA, CODE);
-    assert_eq!(bus.call(HOLD, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(HOLD), &mut registers), Called::NotTaken);
     registers.set(Reg::A0, 7);
     assert_eq!(
-        bus.call(HOLD.wrapping_add(4), &mut registers),
+        bus.call(at(HOLD.wrapping_add(4)), &mut registers),
         Called::NotTaken
     );
     // A run without a held function takes no call.
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut without = JournalBus::new(&log, NOTHING, &mut quiet);
-    assert_eq!(without.call(HOLD, &mut registers), Called::NotTaken);
+    assert_eq!(without.call(at(HOLD), &mut registers), Called::NotTaken);
     assert_eq!(log.time().now(), 0);
     assert_eq!(log.entries(), []);
 }
@@ -224,8 +237,8 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
     let mut bus = JournalBus::new(
         &log,
         Calls {
-            hold: Some(HOLD),
-            answered: &[ANSWERED],
+            hold: Some(at(HOLD)),
+            answered: ANSWERS,
             marked: &[],
             span: None,
             paired: &[],
@@ -235,17 +248,17 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
     );
     let mut registers = Registers::new();
     registers.set(Reg::RA, CODE);
-    assert_eq!(bus.call(ANSWERED.0, &mut registers), Called::Taken);
+    assert_eq!(bus.call(at(ANSWERED.0), &mut registers), Called::Taken);
     assert_eq!(registers.get(Reg::A0), Some(ANSWERED.1));
     assert_eq!(log.time().now(), 0);
     assert_eq!(log.entries(), []);
     assert_eq!(bus.labels, []);
     // Another address is not answered, and the hold is still a hold.
     assert_eq!(
-        bus.call(ANSWERED.0.wrapping_add(4), &mut registers),
+        bus.call(at(ANSWERED.0.wrapping_add(4)), &mut registers),
         Called::NotTaken
     );
-    assert_eq!(bus.call(HOLD, &mut registers), Called::Taken);
+    assert_eq!(bus.call(at(HOLD), &mut registers), Called::Taken);
     assert_eq!(log.entries(), [Entry::Mark(Mark::Hold(ANSWERED.1))]);
 }
 
@@ -255,25 +268,30 @@ fn a_byte_is_read_and_written_in_its_place_and_the_rest_of_its_word_is_kept() {
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(&log, HELD, &mut quiet);
     assert_eq!(
-        bus.store(0x6000_0004, Width::Word, 0x1122_3344, CODE),
+        bus.store(at(0x6000_0004), Width::Word, 0x1122_3344, at(CODE)),
         Stored::Done
     );
     // Each byte of the word, little-endian.
     for (byte, value) in [0_u32, 1, 2, 3].into_iter().zip([0x44, 0x33, 0x22, 0x11]) {
         assert_eq!(
-            bus.load(0x6000_0004 + byte, Width::Byte, CODE, Repeat::Changed),
+            bus.load(
+                at(0x6000_0004 + byte),
+                Width::Byte,
+                at(CODE),
+                Repeat::Changed
+            ),
             Loaded::Value(value),
             "byte {byte}"
         );
     }
     // A byte stored into the third byte changes it alone.
     assert_eq!(
-        bus.store(0x6000_0006, Width::Byte, 0xab, CODE),
+        bus.store(at(0x6000_0006), Width::Byte, 0xab, at(CODE)),
         Stored::Done
     );
     assert_eq!(log.word(STATUS, 4), Some(0x11ab_3344));
     assert_eq!(
-        bus.load(0x6000_0006, Width::Byte, CODE, Repeat::Changed),
+        bus.load(at(0x6000_0006), Width::Byte, at(CODE), Repeat::Changed),
         Loaded::Value(0xab)
     );
     // The word beside it is untouched.
@@ -289,28 +307,32 @@ fn each_argument_is_given_in_its_register() {
     // argument points, which no segment and no block holds.
     let load = 0x0006_2283_u32;
     let memory = Memory::new(vec![
-        Segment::new(CODE, Contents::Code(load.to_le_bytes().to_vec())),
-        Segment::stack(0x3000_0000, 0x100),
+        Segment::new(at(CODE), Contents::Code(load.to_le_bytes().to_vec())),
+        Segment::stack(at(0x3000_0000), 0x100),
     ])
     .unwrap();
-    let image = Image::of(memory, 0x3000_0100);
+    let image = Image::of(memory, at(0x3000_0100));
     let arguments = [
         (Reg::A0, 0x7000_0000),
         (Reg::A1, 0x7100_0000),
         (Reg::constant::<12>(), 0x7200_0000),
     ];
-    let run = run(&image, CODE, &arguments, NOTHING, &log(), &mut |_, _| {});
+    let run = run(
+        &image,
+        at(CODE),
+        &arguments,
+        NOTHING,
+        &log(),
+        &mut |_, _| {},
+    );
     assert!(
         matches!(
             run.ended,
             Ended::Stopped {
-                pc: CODE,
-                stop: Stop::Unmapped {
-                    address: 0x7200_0000,
-                    ..
-                },
+                pc,
+                stop: Stop::Unmapped { address, .. },
                 steps: 0,
-            }
+            } if pc == at(CODE) && address == at(0x7200_0000)
         ),
         "{:?}",
         run.ended
@@ -342,16 +364,16 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
     code.push(0x0000_8067);
     let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let memory = Memory::new(vec![
-        Segment::new(CODE, Contents::Code(bytes)),
-        Segment::stack(0x3000_0000, 0x100),
+        Segment::new(at(CODE), Contents::Code(bytes)),
+        Segment::stack(at(0x3000_0000), 0x100),
     ])
     .unwrap();
-    let image = Image::of(memory, STACK_TOP);
+    let image = Image::of(memory, at(STACK_TOP));
     let mut log = JournalLog::marked(AsWritten);
     log.block(SAVED_AT, 0);
     let run = run(
         &image,
-        CODE,
+        at(CODE),
         &[(Reg::A0, 0x6100_0000)],
         NOTHING,
         &log,
@@ -362,7 +384,7 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
         "{:?}",
         run.ended
     );
-    assert_eq!(log.word(SAVED_AT, 0), Some(SENTINEL), "ra");
+    assert_eq!(log.word(SAVED_AT, 0), Some(SENTINEL.get()), "ra");
     assert_eq!(log.word(SAVED_AT, 4), Some(STACK_TOP), "sp");
     let marks: Vec<(u8, Option<u32>)> = saved()
         .zip((4_usize..).step_by(4))
@@ -396,23 +418,23 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     code.extend([load_a1, store_at_a2(4), RET]);
     let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let memory = Memory::new(vec![
-        Segment::new(CODE, Contents::Code(bytes)),
-        Segment::stack(0x3000_0000, 0x100),
-        Segment::new(DATA, Contents::Data(vec![0; 4])),
+        Segment::new(at(CODE), Contents::Code(bytes)),
+        Segment::stack(at(0x3000_0000), 0x100),
+        Segment::new(at(DATA), Contents::Data(vec![0; 4])),
     ])
     .unwrap();
-    let image = Image::of(memory, 0x3000_0100);
+    let image = Image::of(memory, at(0x3000_0100));
     let mut log = JournalLog::marked(AsWritten);
     log.block(OUT, 0);
     let a2 = (Reg::constant::<12>(), 0x6100_0000);
     let given = core::cell::Cell::new(None);
     let (ran, second) = run_after(
         &image,
-        (CODE, &[(Reg::A0, DATA), (Reg::A1, 0x1234), a2]),
+        (at(CODE), &[(Reg::A0, DATA), (Reg::A1, 0x1234), a2]),
         &[],
-        (SECOND, |memory: &Memory| {
+        (at(SECOND), |memory: &Memory| {
             // The arguments are read from the memory the first left.
-            given.set(memory.read(DATA, 4));
+            given.set(memory.read(at(DATA), 4));
             vec![(Reg::A0, DATA), a2]
         }),
         NOTHING,
@@ -437,15 +459,15 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     assert_eq!(second.begins, 1);
     assert_eq!(log.entries().len(), 2);
     // The image's own memory is as it was: each chain starts from it.
-    assert_eq!(image.memory.read(DATA, 4), Some(vec![0; 4]));
+    assert_eq!(image.memory.read(at(DATA), 4), Some(vec![0; 4]));
 
     // A first entry that stops runs no second.
     let stopped = JournalLog::marked(AsWritten);
     let (ran, second) = run_after(
         &image,
-        (CODE, &[(Reg::A0, 0x7000_0000), (Reg::A1, 1), a2]),
+        (at(CODE), &[(Reg::A0, 0x7000_0000), (Reg::A1, 1), a2]),
         &[],
-        (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
+        (at(SECOND), |_: &Memory| vec![(Reg::A0, DATA), a2]),
         NOTHING,
         &stopped,
         &mut |_, _| {},
@@ -479,23 +501,23 @@ fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_secon
     code.extend([load_a1, store_at_a2(0), RET]);
     let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let memory = Memory::new(vec![
-        Segment::new(CODE, Contents::Code(bytes)),
-        Segment::stack(0x3000_0000, 0x100),
-        Segment::new(DATA, Contents::Data(vec![0; 4])),
+        Segment::new(at(CODE), Contents::Code(bytes)),
+        Segment::stack(at(0x3000_0000), 0x100),
+        Segment::new(at(DATA), Contents::Data(vec![0; 4])),
     ])
     .unwrap();
-    let image = Image::of(memory, 0x3000_0100);
+    let image = Image::of(memory, at(0x3000_0100));
     let a2 = (Reg::constant::<12>(), 0x6100_0000);
-    let first: (u32, &[(Reg, u32)]) = (CODE, &[(Reg::A0, DATA), (Reg::A1, 0x1234)]);
+    let first: Call<'_> = (at(CODE), &[(Reg::A0, DATA), (Reg::A1, 0x1234)]);
 
     let mut log = JournalLog::marked(AsWritten);
     log.block(OUT, 0);
-    let between: &[(u32, &[(Reg, u32)])] = &[(BETWEEN, &[(Reg::A0, DATA), (Reg::A1, 0x5678)])];
+    let between: &[Call<'_>] = &[(at(BETWEEN), &[(Reg::A0, DATA), (Reg::A1, 0x5678)])];
     let (ran, second) = run_after(
         &image,
         first,
         between,
-        (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
+        (at(SECOND), |_: &Memory| vec![(Reg::A0, DATA), a2]),
         NOTHING,
         &log,
         &mut |_, _| {},
@@ -518,12 +540,12 @@ fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_secon
     // An entry between that stops is the second; the second does not run.
     let mut stopped = JournalLog::marked(AsWritten);
     stopped.block(OUT, 0);
-    let failing: &[(u32, &[(Reg, u32)])] = &[(BETWEEN, &[(Reg::A0, 0x7000_0000), (Reg::A1, 1)])];
+    let failing: &[Call<'_>] = &[(at(BETWEEN), &[(Reg::A0, 0x7000_0000), (Reg::A1, 1)])];
     let (ran, second) = run_after(
         &image,
         first,
         failing,
-        (SECOND, |_: &Memory| vec![(Reg::A0, DATA), a2]),
+        (at(SECOND), |_: &Memory| vec![(Reg::A0, DATA), a2]),
         NOTHING,
         &stopped,
         &mut |_, _| {},
@@ -547,14 +569,15 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
     const PARENT: (u32, u32) = (0x4000_3000, 0x4000_3100);
     const CHILD: u32 = 0x4000_4000;
     const GRANDCHILD: u32 = 0x4000_5000;
+    const MARKED: &[(Address<Space>, Address<Space>)] = &[(at(PARENT.0), at(PARENT.1))];
     let log = log();
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(
         &log,
         Calls {
-            hold: Some(HOLD),
+            hold: Some(at(HOLD)),
             answered: &[],
-            marked: &[PARENT],
+            marked: MARKED,
             span: None,
             paired: &[],
             overridden: &[],
@@ -564,26 +587,29 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
     let mut registers = Registers::new();
     // The parent calls its child: the link a return into the parent.
     registers.set(Reg::RA, PARENT.0 + 0x10);
-    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(CHILD), &mut registers), Called::NotTaken);
     // The child's own jump keeps the link: no second mark.
-    assert_eq!(bus.call(CHILD + 0x20, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(CHILD + 0x20), &mut registers), Called::NotTaken);
     // The child's call links a return into the child: not the parent's.
     registers.set(Reg::RA, CHILD + 0x24);
-    assert_eq!(bus.call(GRANDCHILD, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(GRANDCHILD), &mut registers), Called::NotTaken);
     // The grandchild returns into the child, the child into the parent.
-    assert_eq!(bus.call(CHILD + 0x24, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(CHILD + 0x24), &mut registers), Called::NotTaken);
     registers.set(Reg::RA, PARENT.0 + 0x10);
-    assert_eq!(bus.call(PARENT.0 + 0x10, &mut registers), Called::NotTaken);
+    assert_eq!(
+        bus.call(at(PARENT.0 + 0x10), &mut registers),
+        Called::NotTaken
+    );
     // The same call site again, after the return: a second call, marked.
-    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(CHILD), &mut registers), Called::NotTaken);
     // A call outside the parent is not marked.
     registers.set(Reg::RA, CODE);
-    assert_eq!(bus.call(GRANDCHILD, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(GRANDCHILD), &mut registers), Called::NotTaken);
     assert_eq!(
         log.entries(),
         [
-            Entry::Mark(Mark::Called(CHILD)),
-            Entry::Mark(Mark::Called(CHILD))
+            Entry::Mark(Mark::Called(at(CHILD))),
+            Entry::Mark(Mark::Called(at(CHILD)))
         ]
     );
 }
@@ -592,15 +618,17 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
 fn the_calls_of_each_marked_function_are_marked_when_one_calls_another() {
     const OUTER: (u32, u32) = (0x4000_3000, 0x4000_3100);
     const INNER: (u32, u32) = (0x4000_3800, 0x4000_3900);
+    const MARKED: &[(Address<Space>, Address<Space>)] =
+        &[(at(OUTER.0), at(OUTER.1)), (at(INNER.0), at(INNER.1))];
     const CHILD: u32 = 0x4000_4000;
     let log = log();
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(
         &log,
         Calls {
-            hold: Some(HOLD),
+            hold: Some(at(HOLD)),
             answered: &[],
-            marked: &[OUTER, INNER],
+            marked: MARKED,
             span: None,
             paired: &[],
             overridden: &[],
@@ -610,22 +638,28 @@ fn the_calls_of_each_marked_function_are_marked_when_one_calls_another() {
     let mut registers = Registers::new();
     // The outer function calls the inner one, which calls the child.
     registers.set(Reg::RA, OUTER.0 + 0x10);
-    assert_eq!(bus.call(INNER.0, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(INNER.0), &mut registers), Called::NotTaken);
     registers.set(Reg::RA, INNER.0 + 0x8);
-    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(CHILD), &mut registers), Called::NotTaken);
     // The child returns into the inner function, the inner into the outer.
-    assert_eq!(bus.call(INNER.0 + 0x8, &mut registers), Called::NotTaken);
+    assert_eq!(
+        bus.call(at(INNER.0 + 0x8), &mut registers),
+        Called::NotTaken
+    );
     registers.set(Reg::RA, OUTER.0 + 0x10);
-    assert_eq!(bus.call(OUTER.0 + 0x10, &mut registers), Called::NotTaken);
+    assert_eq!(
+        bus.call(at(OUTER.0 + 0x10), &mut registers),
+        Called::NotTaken
+    );
     // The outer function calls the child itself.
     registers.set(Reg::RA, OUTER.0 + 0x20);
-    assert_eq!(bus.call(CHILD, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(CHILD), &mut registers), Called::NotTaken);
     assert_eq!(
         log.entries(),
         [
-            Entry::Mark(Mark::Called(INNER.0)),
-            Entry::Mark(Mark::Called(CHILD)),
-            Entry::Mark(Mark::Called(CHILD))
+            Entry::Mark(Mark::Called(at(INNER.0))),
+            Entry::Mark(Mark::Called(at(CHILD))),
+            Entry::Mark(Mark::Called(at(CHILD)))
         ]
     );
 }
@@ -645,7 +679,7 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
             hold: None,
             answered: &[],
             marked: &[],
-            span: Some(SPAN),
+            span: Some(at(SPAN)),
             paired: &[],
             overridden: &[],
         },
@@ -654,17 +688,17 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
     let mut registers = Registers::new();
     // The caller calls the span's function: the link its return.
     registers.set(Reg::RA, BACK);
-    assert_eq!(bus.call(SPAN, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(SPAN), &mut registers), Called::NotTaken);
     // Inside, a call and its return: neither ends the span.
     registers.set(Reg::RA, SPAN + 0x10);
-    assert_eq!(bus.call(INNER, &mut registers), Called::NotTaken);
-    assert_eq!(bus.call(SPAN + 0x10, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(INNER), &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(SPAN + 0x10), &mut registers), Called::NotTaken);
     // The function returns to its caller: the span ends.
-    assert_eq!(bus.call(BACK, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(BACK), &mut registers), Called::NotTaken);
     // A second call is a second span.
     registers.set(Reg::RA, BACK);
-    assert_eq!(bus.call(SPAN, &mut registers), Called::NotTaken);
-    assert_eq!(bus.call(BACK, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(SPAN), &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(BACK), &mut registers), Called::NotTaken);
     assert_eq!(
         log.entries(),
         [
@@ -690,6 +724,7 @@ fn a_call_of_a_paired_function_is_marked_to_its_return() {
     const PAIRED: u32 = 0x4000_9000;
     const INNER: u32 = 0x4000_a000;
     const BACK: u32 = CODE + 0x40;
+    const PAIRS: &[Address<Space>] = &[at(PAIRED)];
     let log = log();
     let mut at_edge = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(
@@ -699,26 +734,29 @@ fn a_call_of_a_paired_function_is_marked_to_its_return() {
             answered: &[],
             marked: &[],
             span: None,
-            paired: &[PAIRED],
+            paired: PAIRS,
             overridden: &[],
         },
         &mut at_edge,
     );
     let mut registers = Registers::new();
     registers.set(Reg::RA, BACK);
-    assert_eq!(bus.call(PAIRED, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(PAIRED), &mut registers), Called::NotTaken);
     // Inside, a call and its return end nothing.
     registers.set(Reg::RA, PAIRED + 0x10);
-    assert_eq!(bus.call(INNER, &mut registers), Called::NotTaken);
-    assert_eq!(bus.call(PAIRED + 0x10, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(INNER), &mut registers), Called::NotTaken);
+    assert_eq!(
+        bus.call(at(PAIRED + 0x10), &mut registers),
+        Called::NotTaken
+    );
     // The return to the caller ends the call; another function is none.
-    assert_eq!(bus.call(BACK, &mut registers), Called::NotTaken);
-    assert_eq!(bus.call(INNER, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(BACK), &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(INNER), &mut registers), Called::NotTaken);
     assert_eq!(
         log.entries(),
         [
-            Entry::Mark(Mark::PairedBegan(PAIRED)),
-            Entry::Mark(Mark::PairedEnded(PAIRED)),
+            Entry::Mark(Mark::PairedBegan(at(PAIRED))),
+            Entry::Mark(Mark::PairedEnded(at(PAIRED))),
         ]
     );
 }
@@ -727,6 +765,7 @@ fn a_call_of_a_paired_function_is_marked_to_its_return() {
 fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
     const WEAK: u32 = 0x4000_8000;
     const OTHER: u32 = 0x4000_9000;
+    const OVERRIDDEN: &[(Address<Space>, &str)] = &[(at(WEAK), "weak")];
     let log = log();
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(
@@ -737,7 +776,7 @@ fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
             marked: &[],
             span: None,
             paired: &[],
-            overridden: &[(WEAK, "weak")],
+            overridden: OVERRIDDEN,
         },
         &mut quiet,
     );
@@ -745,10 +784,10 @@ fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
     registers.set(Reg::RA, CODE + 0x40);
     // A call of the weak function is marked and left to its code; a jump
     // inside it and a call of another function are not marked.
-    assert_eq!(bus.call(WEAK, &mut registers), Called::NotTaken);
-    assert_eq!(bus.call(WEAK + 0x8, &mut registers), Called::NotTaken);
-    assert_eq!(bus.call(OTHER, &mut registers), Called::NotTaken);
-    assert_eq!(bus.call(WEAK, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(WEAK), &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(WEAK + 0x8), &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(OTHER), &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(at(WEAK), &mut registers), Called::NotTaken);
     assert_eq!(
         log.entries(),
         [

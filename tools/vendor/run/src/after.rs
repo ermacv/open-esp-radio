@@ -22,6 +22,7 @@ use oer_tools_analysis_journal_run::{
     planes::{self, Mark},
     run,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_analysis_riscv_execute::{Memory, Reg};
 
 use crate::{
@@ -47,7 +48,7 @@ pub enum Argument {
 /// one that does not resolve is left unset, and the run stops at its first
 /// read.
 pub fn resolve(
-    object: impl Fn(&str) -> Option<u32>,
+    object: impl Fn(&str) -> Option<Address<Space>>,
     memory: &Memory,
     arguments: &[(Reg, Argument)],
 ) -> Vec<(Reg, u32)> {
@@ -59,13 +60,15 @@ pub fn resolve(
                 Argument::Address {
                     object: name,
                     offset,
-                } => object(name).and_then(|at| at.checked_add(offset)),
+                    // The object's address and the offset into it: the
+                    // register's word.
+                } => object(name).and_then(|at| at.get().checked_add(offset)),
                 Argument::Byte {
                     object: name,
                     offset,
                 } => object(name)
-                    .and_then(|at| at.checked_add(offset))
-                    .and_then(|at| memory.read(at, 1))
+                    .and_then(|at| at.get().checked_add(offset))
+                    .and_then(|at| memory.read(Address::new(at), 1))
                     .and_then(|bytes| bytes.first().copied())
                     .map(u32::from),
             };
@@ -540,11 +543,11 @@ impl PhyGrantProtectPort for Grant {
 /// of kind "same result".
 pub fn compare(
     image: &Image,
-    registration: u32,
-    between: &[(u32, &[(Reg, u32)])],
-    entry: u32,
+    registration: Address<Space>,
+    between: &[run::Call<'_>],
+    entry: Address<Space>,
     family: Family,
-    hold: Option<u32>,
+    hold: Option<Address<Space>>,
     setup: registration::Setup,
 ) -> Compared {
     let registration::Setup { span, detector } = setup;
@@ -646,9 +649,12 @@ mod tests {
 
     #[test]
     fn an_argument_is_a_value_an_object_s_address_or_its_byte_as_the_memory_holds_it() {
-        let memory =
-            Memory::new(vec![Segment::new(0x100, Contents::Data(vec![0, 0, 7, 0]))]).unwrap();
-        let object = |name: &str| (name == "state").then_some(0x100);
+        let memory = Memory::new(vec![Segment::new(
+            Address::new(0x100),
+            Contents::Data(vec![0, 0, 7, 0]),
+        )])
+        .unwrap();
+        let object = |name: &str| (name == "state").then_some(Address::new(0x100));
         let arguments = [
             (Reg::A0, Argument::Value(5)),
             (

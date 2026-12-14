@@ -10,10 +10,12 @@
 //! becomes an address or an offset at its reader ([`Address::of_field`],
 //! [`Offset::of_field`]), which refuses what does not fit.
 //!
-//! The arithmetic is an address less an address (an offset, or none where
-//! the right one lies after the left), an address and an offset (an
-//! address, or none past the space), and comparison within one space;
-//! nothing else. A branch's target is a register value the machine
+//! The arithmetic is two named operations and comparison within one
+//! space, nothing else: an address less an address
+//! ([`Address::checked_sub`], an offset, or none where the start lies after
+//! it) and an address and an offset ([`Address::checked_add`], an address,
+//! or none past the space). Neither is an operator: an answer that may be
+//! none is not read as plain arithmetic. A branch's target is a register value the machine
 //! computes; it becomes an address where it is used as one.
 //!
 //! Positions of two sections are one type and compare: a reader that
@@ -25,7 +27,6 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
-use core::ops::{Add, Sub};
 
 use crate::Length;
 
@@ -84,27 +85,26 @@ impl<S> Address<S> {
             .map_err(|_| Wider { field, value })
     }
 
+    /// The bytes from `start` to this position: none where `start` lies
+    /// after it.
+    pub const fn checked_sub(self, start: Self) -> Option<Offset> {
+        match self.value.checked_sub(start.value) {
+            Some(bytes) => Some(Offset(bytes)),
+            None => None,
+        }
+    }
+
+    /// The position `offset` bytes after this one: none past the space.
+    pub const fn checked_add(self, offset: Offset) -> Option<Self> {
+        match self.value.checked_add(offset.0) {
+            Some(value) => Some(Self::new(value)),
+            None => None,
+        }
+    }
+
     /// The position as a record or a file writes it.
     pub const fn get(self) -> u32 {
         self.value
-    }
-}
-
-impl<S> Sub for Address<S> {
-    type Output = Option<Offset>;
-
-    /// The bytes from `start` to `self`: none where `start` lies after it.
-    fn sub(self, start: Self) -> Option<Offset> {
-        self.value.checked_sub(start.value).map(Offset)
-    }
-}
-
-impl<S> Add<Offset> for Address<S> {
-    type Output = Option<Self>;
-
-    /// The position `offset` bytes after `self`: none past the space.
-    fn add(self, offset: Offset) -> Option<Self> {
-        self.value.checked_add(offset.0).map(Self::new)
     }
 }
 

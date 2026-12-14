@@ -18,6 +18,7 @@
 use std::{collections::BTreeMap, fmt};
 
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use oer_tools_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
 
 /// The tool's stack: 64 KiB, eight times a stack of 8 KiB that a base
@@ -27,8 +28,8 @@ pub const STACK_BYTES: u32 = 0x1_0000;
 /// One function of a symbol table.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Function {
-    pub start: u32,
-    pub end: u32,
+    pub start: Address<Space>,
+    pub end: Address<Space>,
     pub name: String,
 }
 
@@ -47,9 +48,9 @@ pub enum RamError {
     /// A section ends past RV32's addresses.
     PastAddresses,
     /// Two sections give the byte at `address` two values.
-    TwoValues { address: u32 },
+    TwoValues { address: Address<Space> },
     /// A section's bytes run past its size, from `address`.
-    PastSize { address: u32 },
+    PastSize { address: Address<Space> },
 }
 
 /// Why the image could not be laid out.
@@ -65,7 +66,11 @@ pub enum LoadError {
     /// The file's RAM sections make no image.
     Ram { file: File, error: RamError },
     /// A file's RAM lies outside the RAM the caller gives.
-    OutsideRam { file: File, base: u32, end: u32 },
+    OutsideRam {
+        file: File,
+        base: Address<Space>,
+        end: Address<Space>,
+    },
     /// The RAM the caller gives has no room for the stack below the base
     /// image's RAM.
     NoRoomForStack,
@@ -133,11 +138,11 @@ pub struct Image {
     /// Its code, constants and RAM, and the tool's stack.
     pub memory: Memory,
     /// The top of the tool's stack: the entry's `sp`.
-    pub stack_top: u32,
+    pub stack_top: Address<Space>,
     /// Each function by its first address.
-    functions: BTreeMap<u32, Function>,
+    functions: BTreeMap<Address<Space>, Function>,
     /// Each data object's first address, by its name.
-    objects: BTreeMap<String, u32>,
+    objects: BTreeMap<String, Address<Space>>,
     /// The sections not placed, by name.
     pub skipped: Vec<String>,
 }
@@ -176,7 +181,7 @@ fn place(name: &str, executable: bool, kind: SectionKind, ram_families: &[&str])
 struct Placed {
     segments: Vec<Segment>,
     /// Its RAM's base and end.
-    ram: (u32, u32),
+    ram: (Address<Space>, Address<Space>),
 }
 
 /// Lay out `file`'s sections, its RAM within `ram`; its functions go to
@@ -185,16 +190,16 @@ struct Placed {
 fn lay_out(
     file: File,
     bytes: &[u8],
-    ram: (u32, u32),
+    ram: (Address<Space>, Address<Space>),
     ram_families: &[&str],
-    functions: &mut BTreeMap<u32, Function>,
-    objects: &mut BTreeMap<String, u32>,
+    functions: &mut BTreeMap<Address<Space>, Function>,
+    objects: &mut BTreeMap<String, Address<Space>>,
     skipped: &mut Vec<String>,
 ) -> Result<Placed, LoadError> {
     let elf = oer_tools_analysis_riscv_program::rv32::executable(bytes)
         .map_err(|error| LoadError::Elf { file, error })?;
     let mut segments = Vec::new();
-    let mut sections: Vec<(u32, u32, Option<&[u8]>)> = Vec::new();
+    let mut sections: Vec<Ram<'_>> = Vec::new();
     for section in elf.sections() {
         if section.size == 0 {
             continue;
@@ -203,8 +208,10 @@ fn lay_out(
             file,
             section: section.name.to_owned(),
         };
-        let base = u32::try_from(section.address).map_err(|_| past())?;
-        let size = u32::try_from(section.size).map_err(|_| past())?;
+        // The file's fields, one step inside: the section's first address
+        // and its size.
+        let base = Address::of_field("section address", section.address).map_err(|_| past())?;
+        let size = Offset::of_field("section size", section.size).map_err(|_| past())?;
         match place(section.name, section.executable, section.kind, ram_families) {
             Place::Code => {
                 segments.push(Segment::new(base, Contents::Code(section.data.to_vec())));
@@ -213,23 +220,25 @@ fn lay_out(
                 base,
                 Contents::ReadOnly(section.data.to_vec()),
             )),
-            Place::Ram => sections.push((
-                base,
-                size,
-                (section.kind == SectionKind::Program).then_some(section.data),
-            )),
+            Place::Ram => sections.push(
+                Ram::of(
+                    base,
+                    size,
+                    (section.kind == SectionKind::Program).then_some(section.data),
+                )
+                .ok_or(LoadError::Ram {
+                    file,
+                    error: RamError::PastAddresses,
+                })?,
+            ),
             Place::Skipped => skipped.push(section.name.to_owned()),
         }
     }
-    let (ram_base, ram_bytes) =
-        ram_image(&sections).map_err(|error| LoadError::Ram { file, error })?;
-    let ram_end = u32::try_from(ram_bytes.len())
-        .ok()
-        .and_then(|length| ram_base.checked_add(length))
-        .ok_or(LoadError::Ram {
-            file,
-            error: RamError::PastAddresses,
-        })?;
+    let RamImage {
+        base: ram_base,
+        end: ram_end,
+        bytes: ram_bytes,
+    } = ram_image(&sections).map_err(|error| LoadError::Ram { file, error })?;
     if ram_base < ram.0 || ram_end > ram.1 {
         return Err(LoadError::OutsideRam {
             file,
@@ -242,8 +251,8 @@ fn lay_out(
         elf.symbols()
             .filter(|symbol| symbol.kind == SymbolKind::Text && symbol.defined && symbol.size > 0)
             .filter_map(|symbol| {
-                let start = u32::try_from(symbol.address).ok()?;
-                let end = start.checked_add(u32::try_from(symbol.size).ok()?)?;
+                let start = Address::of_field("symbol address", symbol.address).ok()?;
+                let end = start.checked_add(Offset::of_field("symbol size", symbol.size).ok()?)?;
                 Some((
                     start,
                     Function {
@@ -258,7 +267,10 @@ fn lay_out(
         elf.symbols()
             .filter(|symbol| symbol.kind == SymbolKind::Data && symbol.defined && symbol.size > 0)
             .filter_map(|symbol| {
-                Some((symbol.name.to_owned(), u32::try_from(symbol.address).ok()?))
+                Some((
+                    symbol.name.to_owned(),
+                    Address::of_field("symbol address", symbol.address).ok()?,
+                ))
             }),
     );
     Ok(Placed {
@@ -279,7 +291,7 @@ impl Image {
     pub fn load(
         base: &[u8],
         linked: Option<&[u8]>,
-        ram: (u32, u32),
+        ram: (Address<Space>, Address<Space>),
         ram_families: &[&str],
     ) -> Result<Self, LoadError> {
         let mut functions = BTreeMap::new();
@@ -296,8 +308,12 @@ impl Image {
         )?;
         let mut segments = placed.segments;
         let (ram_base, _) = placed.ram;
+        // The stack's base: the base image's RAM less the stack's bytes,
+        // the tool's own placement, refused below the RAM given.
         let stack_base = ram_base
+            .get()
             .checked_sub(STACK_BYTES)
+            .map(Address::new)
             .filter(|&base| base >= ram.0)
             .ok_or(LoadError::NoRoomForStack)?;
         segments.push(Segment::stack(stack_base, STACK_BYTES));
@@ -342,7 +358,7 @@ impl Image {
     /// An image of `memory` alone, its stack's top at `stack_top` and no
     /// function named: a test's hand-built image.
     #[cfg(test)]
-    pub(crate) fn of(memory: Memory, stack_top: u32) -> Self {
+    pub(crate) fn of(memory: Memory, stack_top: Address<Space>) -> Self {
         Self {
             memory,
             stack_top,
@@ -353,12 +369,12 @@ impl Image {
     }
 
     /// The data object named `name`'s first address.
-    pub fn object(&self, name: &str) -> Option<u32> {
+    pub fn object(&self, name: &str) -> Option<Address<Space>> {
         self.objects.get(name).copied()
     }
 
     /// The function named `name`'s first address.
-    pub fn function(&self, name: &str) -> Option<u32> {
+    pub fn function(&self, name: &str) -> Option<Address<Space>> {
         self.functions
             .values()
             .find(|function| function.name == name)
@@ -366,7 +382,7 @@ impl Image {
     }
 
     /// The function whose code holds `address`.
-    pub fn function_at(&self, address: u32) -> Option<&Function> {
+    pub fn function_at(&self, address: Address<Space>) -> Option<&Function> {
         self.functions
             .range(..=address)
             .next_back()
@@ -375,32 +391,72 @@ impl Image {
     }
 }
 
+/// One RAM section: its first address, the one past its end, and its
+/// bytes where the file gives them.
+#[derive(Clone, Copy)]
+struct Ram<'b> {
+    base: Address<Space>,
+    end: Address<Space>,
+    data: Option<&'b [u8]>,
+}
+
+impl<'b> Ram<'b> {
+    /// The section of `size` bytes at `base`: none where it ends past
+    /// RV32's addresses.
+    fn of(base: Address<Space>, size: Offset, data: Option<&'b [u8]>) -> Option<Self> {
+        Some(Self {
+            base,
+            end: base.checked_add(size)?,
+            data,
+        })
+    }
+}
+
+/// One RAM image over every RAM section: its base, the address past its
+/// end and its bytes.
+struct RamImage {
+    base: Address<Space>,
+    end: Address<Space>,
+    bytes: Vec<u8>,
+}
+
 /// One RAM image over every RAM section: zero where no section gives a
 /// byte, each section's bytes where it does.
-fn ram_image(sections: &[(u32, u32, Option<&[u8]>)]) -> Result<(u32, Vec<u8>), RamError> {
+fn ram_image(sections: &[Ram<'_>]) -> Result<RamImage, RamError> {
     let base = sections
         .iter()
-        .map(|(base, _, _)| *base)
+        .map(|section| section.base)
         .min()
         .ok_or(RamError::None)?;
     let end = sections
         .iter()
-        .map(|(base, size, _)| base.checked_add(*size))
-        .try_fold(base, |end, section| section.map(|section| end.max(section)))
+        .map(|section| section.end)
+        .fold(base, Address::max);
+    let length = end
+        .checked_sub(base)
+        .and_then(|length| usize::try_from(length.get()).ok())
         .ok_or(RamError::PastAddresses)?;
-    let length = usize::try_from(end.wrapping_sub(base)).map_err(|_| RamError::PastAddresses)?;
     let mut bytes = vec![0_u8; length];
     let mut given: Vec<Option<u8>> = vec![None; length];
-    for (section_base, size, data) in sections {
-        let Some(data) = data else { continue };
-        if u32::try_from(data.len()).map_or(true, |length| length > *size) {
+    for section in sections {
+        let Some(data) = section.data else { continue };
+        let size = section
+            .end
+            .checked_sub(section.base)
+            .map_or(0, |size| size.get());
+        if u32::try_from(data.len()).map_or(true, |length| length > size) {
             return Err(RamError::PastSize {
-                address: *section_base,
+                address: section.base,
             });
         }
-        for (address, &byte) in (*section_base..).zip(data.iter()) {
-            let at =
-                usize::try_from(address.wrapping_sub(base)).map_err(|_| RamError::PastAddresses)?;
+        // Each byte's address is the machine's word from the section's
+        // base: the walk stays inside the section's size.
+        for (word, &byte) in (section.base.get()..).zip(data.iter()) {
+            let address = Address::new(word);
+            let at = address
+                .checked_sub(base)
+                .and_then(|at| usize::try_from(at.get()).ok())
+                .ok_or(RamError::PastAddresses)?;
             match given.get_mut(at) {
                 Some(slot @ None) => *slot = Some(byte),
                 Some(Some(earlier)) if *earlier == byte => {}
@@ -412,41 +468,52 @@ fn ram_image(sections: &[(u32, u32, Option<&[u8]>)]) -> Result<(u32, Vec<u8>), R
             }
         }
     }
-    Ok((base, bytes))
+    Ok(RamImage { base, end, bytes })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn size(bytes: u64) -> Offset {
+        Offset::of_field("size", bytes).unwrap()
+    }
+
+    fn ram(base: u32, bytes: u64, data: Option<&[u8]>) -> Ram<'_> {
+        Ram::of(Address::new(base), size(bytes), data).unwrap()
+    }
+
     #[test]
     fn the_ram_is_zero_where_no_section_gives_a_byte() {
-        let (base, bytes) = ram_image(&[
-            (0x100, 4, None),
-            (0x108, 2, Some(&[1, 2])),
-            (0x104, 2, None),
+        let RamImage { base, end, bytes } = ram_image(&[
+            ram(0x100, 4, None),
+            ram(0x108, 2, Some(&[1, 2])),
+            ram(0x104, 2, None),
         ])
         .unwrap();
-        assert_eq!(base, 0x100);
+        assert_eq!((base, end), (Address::new(0x100), Address::new(0x10a)));
         assert_eq!(bytes, [0, 0, 0, 0, 0, 0, 0, 0, 1, 2]);
     }
 
     #[test]
     fn two_sections_that_agree_on_a_byte_share_it_and_two_that_differ_are_refused() {
-        assert!(ram_image(&[(0x100, 2, Some(&[1, 2])), (0x101, 1, Some(&[2]))]).is_ok());
+        assert!(ram_image(&[ram(0x100, 2, Some(&[1, 2])), ram(0x101, 1, Some(&[2]))]).is_ok());
         assert_eq!(
-            ram_image(&[(0x100, 2, Some(&[1, 2])), (0x101, 1, Some(&[3]))]),
-            Err(RamError::TwoValues { address: 0x101 })
+            ram_image(&[ram(0x100, 2, Some(&[1, 2])), ram(0x101, 1, Some(&[3]))]).map(|_| ()),
+            Err(RamError::TwoValues {
+                address: Address::new(0x101)
+            })
         );
-        assert_eq!(ram_image(&[]), Err(RamError::None));
+        assert_eq!(ram_image(&[]).map(|_| ()), Err(RamError::None));
         assert_eq!(
-            ram_image(&[(0x100, 1, Some(&[1, 2]))]),
-            Err(RamError::PastSize { address: 0x100 })
+            ram_image(&[ram(0x100, 1, Some(&[1, 2]))]).map(|_| ()),
+            Err(RamError::PastSize {
+                address: Address::new(0x100)
+            })
         );
-        assert_eq!(
-            ram_image(&[(0xffff_fff0, 0x20, None)]),
-            Err(RamError::PastAddresses)
-        );
+        // A section that ends past RV32's addresses is no section.
+        assert!(Ram::of(Address::new(0xffff_fff0), size(0x20), None).is_none());
+        assert!(Ram::of(Address::new(0xffff_fff0), size(0x0f), None).is_some());
     }
 
     #[test]
@@ -487,19 +554,55 @@ mod tests {
     }
 
     #[test]
+    fn a_function_holds_its_code_from_its_first_address_to_before_its_end() {
+        let memory = Memory::new(vec![Segment::new(
+            Address::new(0x100),
+            Contents::Data(vec![0; 4]),
+        )])
+        .unwrap();
+        let mut image = Image::of(memory, Address::new(0x100));
+        let function = Function {
+            start: Address::new(0x4000),
+            end: Address::new(0x4010),
+            name: "f".to_owned(),
+        };
+        image.functions.insert(function.start, function);
+        let name = |at| {
+            image
+                .function_at(Address::new(at))
+                .map(|function| function.name.as_str())
+        };
+        assert_eq!(name(0x3fff), None);
+        assert_eq!(name(0x4000), Some("f"));
+        assert_eq!(name(0x400f), Some("f"));
+        assert_eq!(name(0x4010), None);
+        assert_eq!(image.function("f"), Some(Address::new(0x4000)));
+    }
+
+    #[test]
     fn a_segment_given_beside_the_image_is_read_and_one_over_it_is_refused() {
-        let memory = Memory::new(vec![Segment::new(0x100, Contents::Data(vec![0; 4]))]).unwrap();
-        let mut image = Image::of(memory, 0x100);
+        let memory = Memory::new(vec![Segment::new(
+            Address::new(0x100),
+            Contents::Data(vec![0; 4]),
+        )])
+        .unwrap();
+        let mut image = Image::of(memory, Address::new(0x100));
         image
-            .give(Segment::new(0x200, Contents::ReadOnly(vec![7, 8])))
+            .give(Segment::new(
+                Address::new(0x200),
+                Contents::ReadOnly(vec![7, 8]),
+            ))
             .unwrap();
-        assert_eq!(image.memory.read(0x200, 2), Some(vec![7, 8]));
-        assert_eq!(image.memory.read(0x100, 1), Some(vec![0]));
+        assert_eq!(image.memory.read(Address::new(0x200), 2), Some(vec![7, 8]));
+        assert_eq!(image.memory.read(Address::new(0x100), 1), Some(vec![0]));
         assert_eq!(
-            image.give(Segment::new(0x102, Contents::Data(vec![1; 4]))),
+            image.give(Segment::new(
+                Address::new(0x102),
+                Contents::Data(vec![1; 4])
+            )),
             Err(LoadError::Layout(Layout::Overlap {
-                first: 0x100,
-                second: 0x102
+                first: Address::new(0x100),
+                second: Address::new(0x102)
             }))
         );
         assert_eq!(image.memory.segments().len(), 2);

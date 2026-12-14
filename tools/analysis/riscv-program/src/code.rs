@@ -245,7 +245,7 @@ fn sized_functions<'data>(
             let Some(offset) = Address::<Section>::of_field("relocation offset", r.offset)
                 .ok()
                 .filter(|at| usize::try_from(at.get()).is_ok_and(|at| at < end))
-                .and_then(|at| at - function_start)
+                .and_then(|at| at.checked_sub(function_start))
             else {
                 continue;
             };

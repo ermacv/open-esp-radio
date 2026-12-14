@@ -2,8 +2,8 @@ use super::*;
 use oer_tools_test_journal::Width;
 
 const BLOCK: Region = Region::new("fe", 0x2010_0000, 0x100);
-const CHILD: u32 = 0x2f00_4000;
-const OTHER: u32 = 0x2f00_5000;
+const CHILD: Address<Image> = Address::new(0x2f00_4000);
+const OTHER: Address<Image> = Address::new(0x2f00_5000);
 
 fn access(direction: Direction, offset: usize, value: u32) -> Entry<Mark> {
     Entry::Access(Access {

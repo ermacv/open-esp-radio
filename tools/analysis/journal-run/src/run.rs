@@ -29,6 +29,7 @@ use oer_tools_test_journal::{Answers, JournalLog};
 use oer_tools_analysis_riscv_model::CallAbi;
 
 use crate::{image::Image, planes::Mark};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 
 #[cfg(test)]
 mod tests;
@@ -37,7 +38,7 @@ mod tests;
 const RUNS: Runs = Runs::base().with(M).with(C);
 
 /// The address a return to ends the run at: one no segment holds.
-const SENTINEL: u32 = 0xffff_fff0;
+const SENTINEL: Address<Space> = Address::new(0xffff_fff0);
 
 /// The most instructions one run makes.
 pub const BUDGET: u64 = 10_000_000;
@@ -77,7 +78,11 @@ pub enum Ended {
         registers: Vec<Clobbered>,
     },
     /// It stopped before its return.
-    Stopped { pc: u32, stop: Stop, steps: u64 },
+    Stopped {
+        pc: Address<Space>,
+        stop: Stop,
+        steps: u64,
+    },
     /// The machine could not be made: the sentinel lies in a segment.
     Unmade,
 }
@@ -86,25 +91,25 @@ pub enum Ended {
 #[derive(Clone, Copy, Debug)]
 pub struct Calls<'c> {
     /// The first address of the function whose calls are holds.
-    pub hold: Option<u32>,
+    pub hold: Option<Address<Space>>,
     /// Each address whose call returns, with the value it gives in `a0`.
-    pub answered: &'c [(u32, u32)],
+    pub answered: &'c [(Address<Space>, u32)],
     /// The extents (each function's first address and the one past its
     /// end) of the functions whose own calls are marked ([`Mark::Called`]):
     /// a call whose return address lies in one of them.
-    pub marked: &'c [(u32, u32)],
+    pub marked: &'c [(Address<Space>, Address<Space>)],
     /// The first address of the function whose calls are spans of the kind
     /// "same result": a call to it is marked [`Mark::SpanBegan`], its return
     /// [`Mark::SpanEnded`].
-    pub span: Option<u32>,
+    pub span: Option<Address<Space>>,
     /// The first address of each function a pair of the caller's holds:
     /// a call to it is marked [`Mark::PairedBegan`], its return
     /// [`Mark::PairedEnded`], so that a parting is placed in it.
-    pub paired: &'c [u32],
+    pub paired: &'c [Address<Space>],
     /// The first address of each weak function the product's link
     /// replaces by its own, with its name: a call to it is marked
     /// [`Mark::Overridden`], and its own code runs.
-    pub overridden: &'c [(u32, &'static str)],
+    pub overridden: &'c [(Address<Space>, &'static str)],
 }
 
 /// The run's bus onto a journal.
@@ -121,19 +126,19 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     samples: u32,
     /// The address of the last read recorded, while no other entry
     /// followed it: the word a sample must read to be that read's.
-    waited: Option<u32>,
+    waited: Option<Address<Space>>,
     /// The address each run of entries was made from, with the index of
     /// the entry it begins at; the report names its function.
-    labels: Vec<(usize, u32)>,
+    labels: Vec<(usize, Address<Space>)>,
     /// The return into each marked function of the call last marked from
     /// it, in the order of `marked`, while
     /// no transfer went back into that function.
-    marked_return: Vec<Option<u32>>,
+    marked_return: Vec<Option<Address<Space>>>,
     /// The return address of the span's call, while it runs.
-    span_return: Option<u32>,
+    span_return: Option<Address<Space>>,
     /// The paired function called and that call's return address, while
     /// it runs.
-    paired_return: Option<(u32, u32)>,
+    paired_return: Option<(Address<Space>, Address<Space>)>,
 }
 
 impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
@@ -164,7 +169,7 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
     }
 
     /// The next entry is made from `pc`.
-    fn label(&mut self, pc: u32) {
+    fn label(&mut self, pc: Address<Space>) {
         if self.labels.last().is_none_or(|&(_, last)| last != pc) {
             self.labels.push((self.entries, pc));
         }
@@ -185,8 +190,16 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
 }
 
 impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
-    fn load(&mut self, address: u32, width: Width, pc: u32, repeat: Repeat) -> Loaded {
-        let Some((memory, offset)) = usize::try_from(address)
+    fn load(
+        &mut self,
+        address: Address<Space>,
+        width: Width,
+        pc: Address<Space>,
+        repeat: Repeat,
+    ) -> Loaded {
+        // The journal's blocks lie at the host's addresses the caller placed
+        // them at: the image's word is the host's address.
+        let Some((memory, offset)) = usize::try_from(address.get())
             .ok()
             .and_then(|address| self.log.block_at(address))
         else {
@@ -217,8 +230,14 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
         Loaded::Value(value)
     }
 
-    fn store(&mut self, address: u32, width: Width, value: u32, pc: u32) -> Stored {
-        let Some((memory, offset)) = usize::try_from(address)
+    fn store(
+        &mut self,
+        address: Address<Space>,
+        width: Width,
+        value: u32,
+        pc: Address<Space>,
+    ) -> Stored {
+        let Some((memory, offset)) = usize::try_from(address.get())
             .ok()
             .and_then(|address| self.log.block_at(address))
         else {
@@ -238,14 +257,14 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
         Stored::Done
     }
 
-    fn call(&mut self, target: u32, registers: &mut Registers) -> Called {
+    fn call(&mut self, target: Address<Space>, registers: &mut Registers) -> Called {
         // A span is a call of its function to that call's return: the bus
         // sees every transfer, the call's link written, and the return is
         // the transfer back to that link.
         match (self.calls.span, self.span_return) {
             (Some(entry), None) if target == entry => {
                 if let Some(back) = registers.get(Reg::RA) {
-                    self.span_return = Some(back);
+                    self.span_return = Some(Address::new(back));
                     self.edge(Mark::SpanBegan);
                 }
             }
@@ -259,7 +278,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
         match self.paired_return {
             None if self.calls.paired.contains(&target) => {
                 if let Some(back) = registers.get(Reg::RA) {
-                    self.paired_return = Some((target, back));
+                    self.paired_return = Some((target, Address::new(back)));
                     self.flush();
                     self.mark(Mark::PairedBegan(target));
                 }
@@ -277,7 +296,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             // callee's own jumps keep that return, and its calls link
             // another. A transfer back into the function ends the callee.
             let last = self.marked_return.get(index).copied().flatten();
-            match registers.get(Reg::RA) {
+            match registers.get(Reg::RA).map(Address::new) {
                 _ if (start..end).contains(&target) => {
                     if let Some(slot) = self.marked_return.get_mut(index) {
                         *slot = None;
@@ -313,7 +332,9 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
         self.flush();
         self.waited = None;
         if let Some(caller) = registers.get(Reg::RA) {
-            self.label(caller.wrapping_sub(2));
+            // The call's own address: the link less the two bytes of a
+            // compressed call, the machine's word.
+            self.label(Address::new(caller.wrapping_sub(2)));
         }
         self.mark(Mark::Hold(micros));
         self.log.time().advance(micros);
@@ -325,7 +346,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
 /// was made from, with the index of the entry it begins at.
 pub struct Run {
     pub ended: Ended,
-    pub labels: Vec<(usize, u32)>,
+    pub labels: Vec<(usize, Address<Space>)>,
 }
 
 /// Run the function at `entry` of `image` with `arguments` in its
@@ -335,7 +356,7 @@ pub struct Run {
 /// `at_edge` with the models' answers once its mark is made.
 pub fn run<A: Answers>(
     image: &Image,
-    entry: u32,
+    entry: Address<Space>,
     arguments: &[(Reg, u32)],
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
@@ -351,6 +372,9 @@ pub fn run<A: Answers>(
     )
     .0
 }
+
+/// A call a run makes: the function's first address and its arguments.
+pub type Call<'a> = (Address<Space>, &'a [(Reg, u32)]);
 
 /// The second of two entries run in one machine.
 pub struct Second {
@@ -370,9 +394,9 @@ pub struct Second {
 /// run.
 pub fn run_after<A: Answers>(
     image: &Image,
-    first: (u32, &[(Reg, u32)]),
-    between: &[(u32, &[(Reg, u32)])],
-    (second, arguments): (u32, impl FnOnce(&Memory) -> Vec<(Reg, u32)>),
+    first: Call<'_>,
+    between: &[Call<'_>],
+    (second, arguments): (Address<Space>, impl FnOnce(&Memory) -> Vec<(Reg, u32)>),
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
     at_edge: &mut impl FnMut(Mark, &A),
@@ -400,7 +424,7 @@ pub fn run_after<A: Answers>(
 fn run_on<A: Answers, F: FnMut(Mark, &A)>(
     image: &Image,
     memory: Memory,
-    (entry, arguments): (u32, &[(Reg, u32)]),
+    (entry, arguments): Call<'_>,
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
     at_edge: &mut F,
@@ -420,7 +444,7 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
     };
     for register in saved() {
         let value = if register == Reg::SP {
-            image.stack_top
+            image.stack_top.get()
         } else {
             saved_value(register)
         };
@@ -437,7 +461,7 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
             let clobbered: Vec<Clobbered> = saved()
                 .filter_map(|register| {
                     let given = if register == Reg::SP {
-                        image.stack_top
+                        image.stack_top.get()
                     } else {
                         saved_value(register)
                     };

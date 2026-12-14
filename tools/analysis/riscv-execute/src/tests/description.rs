@@ -11,7 +11,7 @@ use super::{
     Bus, CODE, Called, Contents, End, Loaded, Machine, Memory, RUNS, Reg, Registers, Repeat,
     SENTINEL, Segment, Stop, Stored, Width,
 };
-use oer_tools_analysis_riscv_decode::{Register, decode};
+use oer_tools_analysis_riscv_decode::{Address, Image, Register, decode};
 
 /// What a step asked of the bus: each load's and store's address, width and
 /// value, and each transfer's target.
@@ -21,17 +21,30 @@ struct Recording(Vec<(u8, u32, u32)>);
 impl Bus for Recording {
     /// A load answers a value its address gives, so that an address made
     /// from another register reads another value.
-    fn load(&mut self, address: u32, width: Width, _: u32, _: Repeat) -> Loaded {
+    fn load(
+        &mut self,
+        address: Address<Image>,
+        width: Width,
+        _: Address<Image>,
+        _: Repeat,
+    ) -> Loaded {
+        let address = address.get();
         let value = address.rotate_left(7) ^ 0x9e37_79b9;
         self.0.push((0, address, width.bytes()));
         Loaded::Value(value)
     }
-    fn store(&mut self, address: u32, width: Width, value: u32, _: u32) -> Stored {
-        self.0.push((1, address, value ^ width.bytes()));
+    fn store(
+        &mut self,
+        address: Address<Image>,
+        width: Width,
+        value: u32,
+        _: Address<Image>,
+    ) -> Stored {
+        self.0.push((1, address.get(), value ^ width.bytes()));
         Stored::Done
     }
-    fn call(&mut self, target: u32, _: &mut Registers) -> Called {
-        self.0.push((2, target, 0));
+    fn call(&mut self, target: Address<Image>, _: &mut Registers) -> Called {
+        self.0.push((2, target.get(), 0));
         Called::NotTaken
     }
 }
@@ -49,9 +62,13 @@ fn step(
     bytes: &[u8],
     registers: &[u32; 32],
 ) -> Option<([Option<u32>; 32], Option<u32>, Recording)> {
-    let memory =
-        Memory::new(vec![Segment::new(CODE, Contents::Code(bytes.to_vec()))]).expect("one segment");
-    let mut machine = Machine::new(memory, CODE, SENTINEL, RUNS).expect("the sentinel apart");
+    let memory = Memory::new(vec![Segment::new(
+        Address::new(CODE),
+        Contents::Code(bytes.to_vec()),
+    )])
+    .expect("one segment");
+    let mut machine = Machine::new(memory, Address::new(CODE), Address::new(SENTINEL), RUNS)
+        .expect("the sentinel apart");
     for (n, &value) in registers.iter().enumerate().skip(1) {
         machine.registers_mut().set(Reg::every()[n], value);
     }
@@ -67,7 +84,7 @@ fn step(
             stop: Stop::Budget,
             pc,
             ..
-        } => Some(pc),
+        } => Some(pc.get()),
         // A stop (a trap, a misaligned access) leaves the program counter.
         End::Stopped { .. } | End::Returned { .. } => None,
     };

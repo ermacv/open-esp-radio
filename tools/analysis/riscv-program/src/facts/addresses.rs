@@ -152,7 +152,7 @@ impl<'f> FunctionLookup<'f> {
                 relation.matches += 1;
                 // The function starts at or below `canonical`, so at or
                 // below `raw`.
-                if let Some(offset) = Address::new(raw) - function.address {
+                if let Some(offset) = Address::new(raw).checked_sub(function.address) {
                     relation.nearest.get_or_insert(FunctionAddress {
                         entry: function.address,
                         offset,

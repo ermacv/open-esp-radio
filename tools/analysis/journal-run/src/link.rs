@@ -15,6 +15,7 @@ use std::{
 };
 
 use oer_tools_analysis_elf::{Executable, LinkedSymbol as Symbol, SymbolKind};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 
 /// The input section families the script places beside the toolchain's,
 /// each as `name name.*`: into the code, and into the data.
@@ -69,8 +70,8 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
 /// choice; a name a script cannot hold unquoted.
 pub fn script<'n>(
     names: impl Iterator<Item = (&'n str, u64)>,
-    outside: &[(&str, u32)],
-    base: u32,
+    outside: &[(&str, Address<Image>)],
+    base: Address<Image>,
     entry: &str,
     families: Families<'_>,
 ) -> Result<String, LinkError> {
@@ -260,11 +261,11 @@ mod tests {
             ]
             .into_iter(),
             &[
-                ("print", 0xfffe_0000),
-                ("format", 0xfffe_0010),
-                ("clock_get", 0xfffe_0020),
+                ("print", Address::new(0xfffe_0000)),
+                ("format", Address::new(0xfffe_0010)),
+                ("clock_get", Address::new(0xfffe_0020)),
             ],
-            0x2f00_0000,
+            Address::new(0x2f00_0000),
             "entry",
             NONE,
         )
@@ -298,7 +299,7 @@ mod tests {
         let two = script(
             [("f", 0x10), ("g", 0x20), ("f", 0x14)].into_iter(),
             &[],
-            0,
+            Address::new(0),
             "f",
             NONE,
         );
@@ -309,7 +310,7 @@ mod tests {
         let unscriptable = script(
             [("f", 0x10), (".Lanchor", 0x20)].into_iter(),
             &[],
-            0,
+            Address::new(0),
             "f",
             NONE,
         );
@@ -325,10 +326,10 @@ mod tests {
             code: &[".iram1"],
             data: &[".dram1"],
         };
-        let with = script(core::iter::empty(), &[], 0, "f", given).unwrap();
+        let with = script(core::iter::empty(), &[], Address::new(0), "f", given).unwrap();
         assert!(with.contains("  .text : { *(.text .text.* .iram1 .iram1.*) }\n"));
         assert!(with.contains("  .data : { *(.data .data.* .sdata .sdata.* .dram1 .dram1.*) }\n"));
-        let without = script(core::iter::empty(), &[], 0, "f", NONE).unwrap();
+        let without = script(core::iter::empty(), &[], Address::new(0), "f", NONE).unwrap();
         assert!(without.contains("  .text : { *(.text .text.*) }\n"));
         assert!(without.contains("  .data : { *(.data .data.* .sdata .sdata.*) }\n"));
         assert!(without.contains("  .bss : { *(.bss .bss.* .sbss .sbss.* COMMON) }\n"));
