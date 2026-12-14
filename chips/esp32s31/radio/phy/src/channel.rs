@@ -27,9 +27,44 @@ const WIFI_TX_GAIN_TABLE_LOW: [u16; 18] = [
     0x003f, 0x0037, 0x002f, 0x0027, 0x0027, 0x001f, 0x0017, 0x000f, 0x000f, 0x000d, 0x000c, 0x0007,
     0x0006, 0x0005, 0x0004, 0x0003, 0x0002, 0x0001,
 ];
-const WIFI_TX_GAIN_TABLE_MID: [u16; 18] = [
-    0x0100, 0x0100, 0x0100, 0x0100, 0x0080, 0x0080, 0x0080, 0x0080, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-];
+const WIFI_TX_GAIN_TABLE_MID: [WifiGainRow; 18] = {
+    use WifiGainRow::{First, Second, Third};
+    [
+        Third, Third, Third, Third, Second, Second, Second, Second, First, First, First, First,
+        First, First, First, First, First, First,
+    ]
+};
+
+/// The seed row of a Wi-Fi baseband gain: the three values Wi-Fi's middle
+/// table holds (0, 0x80, 0x100). A gain of the 32-bit output's rows (0x20,
+/// 0xa0), which neither recovered profile selects, is not among them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WifiGainRow {
+    /// Gain 0: the power detector's first row.
+    First,
+    /// Gain 0x80: its second row.
+    Second,
+    /// Gain 0x100: its third row.
+    Third,
+}
+
+impl WifiGainRow {
+    /// The gain's halfword, as the image holds it.
+    pub(crate) const fn gain(self) -> u16 {
+        match self {
+            Self::First => 0,
+            Self::Second => 0x80,
+            Self::Third => 0x100,
+        }
+    }
+}
+
+/// A generated Wi-Fi gain and the seed row its middle gain selects.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WifiTxGain {
+    pub value: crate::tx::gain::Value,
+    pub row: WifiGainRow,
+}
 const WIFI_TX_GAIN_TABLE_HIGH: [u16; 18] = [
     0x001b, 0x0018, 0x0015, 0x000e, 0x0006, 0x0000, 0xfff6, 0xffe9, 0xffe1, 0xffd7, 0xffd0, 0xffc9,
     0xffc4, 0xffbe, 0xffb8, 0xffb0, 0xffa5, 0xff97,
@@ -100,8 +135,8 @@ pub fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxGainIma
     // Two generated values a word of each halfword image, in the order
     // they are generated; their bytes fill half of a byte image's word.
     for half in oer_portable_bounded::Index::<16>::every() {
-        let first = next_wifi_tx_gain(&mut generator);
-        let second = next_wifi_tx_gain(&mut generator);
+        let first = next_wifi_tx_gain(&mut generator).value;
+        let second = next_wifi_tx_gain(&mut generator).value;
         let word_32 = half.coarse::<8>().slot(&mut image.output_32);
         let [b0, b1, b2, b3] = word_32.to_le_bytes();
         *word_32 = u32::from_le_bytes(if half.get() & 1 == 0 {
@@ -129,9 +164,7 @@ pub(crate) const fn begin_wifi_tx_gain(
 }
 
 #[inline(always)]
-pub(crate) fn next_wifi_tx_gain(
-    generator: &mut crate::tx::gain::Generator,
-) -> crate::tx::gain::Value {
+pub(crate) fn next_wifi_tx_gain(generator: &mut crate::tx::gain::Generator) -> WifiTxGain {
     let index = crate::tx::gain::select_gain_position(
         &WIFI_TX_GAIN_TABLE_HIGH,
         generator.table_index,
@@ -141,13 +174,14 @@ pub(crate) fn next_wifi_tx_gain(
     let residual = generator
         .target
         .wrapping_sub(index.read(&WIFI_TX_GAIN_TABLE_HIGH) as i16);
+    let row = index.read(&WIFI_TX_GAIN_TABLE_MID);
     let value = crate::tx::gain::Value {
         gain_72: index.read(&WIFI_TX_GAIN_TABLE_LOW),
-        gain_64: index.read(&WIFI_TX_GAIN_TABLE_MID),
+        gain_64: row.gain(),
         gain_32: residual.wrapping_sub(i16::from(generator.interpolation)) as u8,
     };
     generator.target = generator.target.wrapping_sub(4);
-    value
+    WifiTxGain { value, row }
 }
 
 /// A channel as the PHY tunes it: a frequency of its table and the

@@ -1348,18 +1348,20 @@ This section describes what the build holds.
   the bound's comparison, so a late wake that finds the conversion finished
   succeeds; an unready end reads no result. No interrupt handler and no
   hardware timer of its own take part; TIMG0 is free.
-  The PHY is a guard: its parts (the right and the memory of its state)
-  rest in the owner's frame, and a registration borrows them with the
-  domain and the timer, makes the core (whose destructor is the take-down)
-  before its first write and gives `RfOpen`; the close takes `RfOpen` and
+  The PHY is a guard: its parts (the domain, the right, the analog bus,
+  the PHY's state and the timer) rest in one place in the owner's frame,
+  made once (the PHY's take, the one reset of its block); a registration
+  borrows the place, makes the core from that borrow (whose destructor is
+  the take-down) before its first write and gives `RfOpen`, so the borrow
+  is the proof that the PHY is down and a second registration while a
+  guard lives does not compile; the close takes `RfOpen` and
   gives `RfClosed`, the wake the reverse, and the channel and a tracking
   pass take `RfOpen` and give it back. An operation's failure or its
   future let go drops the core and takes the PHY down; so does the guard let go at the
   owner's end. The take-down ends the calibrations' obligations, makes the
   close's edges, writes the PHY's own power, enable and
-  reset fields off and releases the PHY's modules; a registration begins
-  with the take, which makes the HAL's state of the PHY idle whatever it
-  finds; what its bounded writes did is the
+  reset fields off and releases the PHY's modules; what its bounded
+  writes did is the
   domain's record of the last take-down. While a guard lives the domain is
   reached through it.
   The domain is built once in the place its owner

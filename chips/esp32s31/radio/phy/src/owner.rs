@@ -1,17 +1,21 @@
 //! The PHY's one owner: RF's life as two guards over one core.
 //!
-//! The PHY's parts rest in its owner's frame: the one right the radio's
-//! split hands out ([`PhyStateRight`]) and the memory of its state. A
-//! registration borrows them with the radio's domain and gives the guard
-//! that RF is open, [`RfOpen`]; the close takes it and gives [`RfClosed`],
-//! the wake the reverse; the channel and a tracking pass take `RfOpen` and
-//! give it back. Both guards hold one core whose destructor is the PHY's
-//! take-down. The core is made before the registration's first write, so
-//! every way out of the PHY's life (a failure, an operation let go, the
-//! guard let go at the owner's end) takes the PHY down once, in the reverse
-//! of its set-up, and no path of failure is written. A transition moves the
-//! core and takes nothing down. While a guard lives the radio's domain and
-//! the right are reached only through it, so the reunion, which takes the
+//! The PHY's parts rest in one place in its owner's frame: the radio's
+//! domain, the one right the radio's split hands out ([`PhyStateRight`]),
+//! the analog bus, the PHY's state and the timer. A registration borrows
+//! the place and gives the guard that RF is open, [`RfOpen`]; the close
+//! takes it and gives [`RfClosed`], the wake the reverse; the channel and a
+//! tracking pass take `RfOpen` and give it back. Both guards hold one core,
+//! the place's borrow, whose destructor is the PHY's take-down. So the
+//! borrow is the proof that the PHY is down: while a guard lives the place
+//! is borrowed and a second registration does not compile; when the guard
+//! ends, its take-down has run. The core is made before the registration's
+//! first write, so every way out of the PHY's life (a failure, an
+//! operation let go, the guard let go at the owner's end) takes the PHY
+//! down once, in the reverse of its set-up, and no path of failure is
+//! written. A transition moves the core and takes nothing down; a failed
+//! transition drops it. While a guard lives the radio's domain and the
+//! right are reached only through it, so the reunion, which takes the
 //! right back, does not compile then.
 //!
 //! The guards are the owner's alone: none is `Copy` nor `Clone`, and only
@@ -21,7 +25,7 @@
 //! use oer_chips_esp32s31_radio_phy::owner::{Parts, RfOpen};
 //! fn requires_clone<T: Clone>() {}
 //! fn check<S: Parts>() {
-//!     requires_clone::<RfOpen<S>>();
+//!     requires_clone::<RfOpen<'static, S>>();
 //! }
 //! ```
 //!
@@ -48,25 +52,27 @@ pub trait Parts {
     fn state_mut(&mut self) -> &mut PhyState;
 }
 
-/// The core of RF's guards: the parts the registration borrowed, whose
-/// destructor is the PHY's take-down. Made only by this crate.
-pub(crate) struct Core<S: Parts> {
-    parts: S,
+/// The core of RF's guards: the borrow of the place the registration took,
+/// one word, whose destructor is the PHY's take-down. Made only by this
+/// crate.
+pub(crate) struct Core<'p, S: Parts> {
+    parts: &'p mut S,
 }
 
-impl<S: Parts> Core<S> {
-    /// The core over `parts`, made before the registration's first write.
-    pub(crate) const fn new(parts: S) -> Self {
+impl<'p, S: Parts> Core<'p, S> {
+    /// The core over the place `parts`, made before the registration's
+    /// first write.
+    pub(crate) const fn new(parts: &'p mut S) -> Self {
         Self { parts }
     }
 
     /// The parts, for an operation of this crate.
     pub(crate) fn parts(&mut self) -> &mut S {
-        &mut self.parts
+        self.parts
     }
 }
 
-impl<S: Parts> Drop for Core<S> {
+impl<S: Parts> Drop for Core<'_, S> {
     fn drop(&mut self) {
         self.parts.stop();
     }
@@ -76,15 +82,18 @@ impl<S: Parts> Drop for Core<S> {
 /// and given back by the channel and a tracking pass, with the PHY module's
 /// clocks held. Letting it go takes the PHY down.
 ///
+/// Two words on the target: the place's borrow and the channel tuned last
+/// (four bytes); the proof of the clock is empty.
+///
 /// ```compile_fail,E0423
 /// use oer_chips_esp32s31_radio_phy::owner::{Parts, RfOpen};
-/// fn forge<S: Parts>(parts: S) -> RfOpen<S> {
+/// fn forge<S: Parts>(parts: &mut S) -> RfOpen<'_, S> {
 ///     RfOpen(parts)
 /// }
 /// ```
 #[must_use = "letting the guard go takes the PHY down"]
-pub struct RfOpen<S: Parts>(
-    pub(crate) Core<S>,
+pub struct RfOpen<'p, S: Parts>(
+    pub(crate) Core<'p, S>,
     pub(crate) crate::channel::ChannelRequest,
     pub(crate) S::ClockOn,
 );
@@ -92,16 +101,17 @@ pub struct RfOpen<S: Parts>(
 /// The guard that RF is closed while the registration stays: made by a
 /// close's end, with the PHY module's clocks released: it holds no proof
 /// of the clock, so nothing lends the PHY's registers through it. Letting
-/// it go takes the PHY down.
+/// it go takes the PHY down. Two words: the place's borrow and the
+/// channel.
 #[must_use = "letting the guard go takes the PHY down"]
-pub struct RfClosed<S: Parts>(
-    pub(crate) Core<S>,
+pub struct RfClosed<'p, S: Parts>(
+    pub(crate) Core<'p, S>,
     pub(crate) crate::channel::ChannelRequest,
 );
 
 macro_rules! registered_guard {
     ($guard:ident) => {
-        impl<S: Parts> $guard<S> {
+        impl<S: Parts> $guard<'_, S> {
             /// The registered state.
             pub fn state(&self) -> &PhyState {
                 self.0.parts.state()
@@ -130,22 +140,23 @@ macro_rules! registered_guard {
 registered_guard!(RfOpen);
 registered_guard!(RfClosed);
 
-impl<S: Parts> RfOpen<S> {
+impl<'p, S: Parts> RfOpen<'p, S> {
     /// The parts with the proof that the module's clock is on.
     pub(crate) fn parts_and_clock(&mut self) -> (&mut S, &S::ClockOn) {
         (self.0.parts(), &self.2)
     }
 
-    /// A channel tuned by `tune` over the parts: the guard holds `request`
-    /// from its success on, and the channel it held before on a failure.
+    /// A channel tuned by `tune` over the parts: the guard comes back
+    /// holding `request`; a failure drops the core, which takes the PHY
+    /// down, so no guard outlives a channel the hardware does not hold.
     pub(crate) async fn tune<E>(
-        &mut self,
+        mut self,
         request: crate::channel::ChannelRequest,
         tune: impl AsyncFnOnce(&mut S, &S::ClockOn, crate::channel::ChannelRequest) -> Result<(), E>,
-    ) -> Result<(), E> {
+    ) -> Result<Self, E> {
         tune(self.0.parts(), &self.2, request).await?;
         self.1 = request;
-        Ok(())
+        Ok(self)
     }
 
     /// RF closed by `close` over the parts and the clock's proof, which it
@@ -155,21 +166,21 @@ impl<S: Parts> RfOpen<S> {
     pub(crate) fn close_with<E>(
         self,
         close: impl FnOnce(&mut S, S::ClockOn) -> Result<(), E>,
-    ) -> Result<RfClosed<S>, E> {
+    ) -> Result<RfClosed<'p, S>, E> {
         let RfOpen(mut core, channel, on) = self;
         close(core.parts(), on)?;
         Ok(RfClosed(core, channel))
     }
 }
 
-impl<S: Parts> RfClosed<S> {
+impl<'p, S: Parts> RfClosed<'p, S> {
     /// RF woken by `wake` over the parts on the channel the guard holds:
     /// the core and the channel move to the open guard; a failure drops
     /// the core, which takes the PHY down.
     pub(crate) async fn wake_with<E>(
         mut self,
         wake: impl AsyncFnOnce(&mut S, crate::channel::ChannelRequest) -> Result<S::ClockOn, E>,
-    ) -> Result<RfOpen<S>, E> {
+    ) -> Result<RfOpen<'p, S>, E> {
         let on = wake(self.0.parts(), self.1).await?;
         let RfClosed(core, channel) = self;
         Ok(RfOpen(core, channel, on))

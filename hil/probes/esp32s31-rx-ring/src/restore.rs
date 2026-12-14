@@ -16,7 +16,7 @@
 //! channel; built without, its observer is [`Unobserved`], which reads and
 //! runs nothing and refuses the table.
 
-use crate::radio::{BringUpObserver, Failure, Radio, RadioTimer, RfOpen, Unobserved};
+use crate::radio::{BringUpObserver, Failure, Place, Radio, RadioTimer, RfOpen, Unobserved};
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
@@ -41,12 +41,7 @@ pub(crate) trait Restore: BringUpObserver + Default {
     /// The radio split, before any request.
     fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus);
     /// The PHY's guard ended by a take-down.
-    fn taken_down(
-        &mut self,
-        radio: &mut Radio,
-        right: &mut PhyStateRight<ChipPhy>,
-        bus: &mut AnalogBus,
-    );
+    fn taken_down(&mut self, place: &mut Place<'_, '_>);
     /// The answer to [`service::RestoreFields`].
     fn table(&self) -> RestoreTable;
 }
@@ -60,13 +55,7 @@ impl Restore for Unobserved {
     ) {
     }
 
-    fn taken_down(
-        &mut self,
-        _radio: &mut Radio,
-        _right: &mut PhyStateRight<ChipPhy>,
-        _bus: &mut AnalogBus,
-    ) {
-    }
+    fn taken_down(&mut self, _place: &mut Place<'_, '_>) {}
 
     fn table(&self) -> RestoreTable {
         RestoreTable::Refused(service::Refusal::NotBuilt)
@@ -97,29 +86,27 @@ impl Book {
 }
 
 impl BringUpObserver for Book {
-    fn before_registration(
-        &mut self,
-        radio: &mut Radio,
-        right: &mut PhyStateRight<ChipPhy>,
-        bus: &mut AnalogBus,
-    ) {
+    fn before_registration(&mut self, place: &mut Place<'_, '_>) {
         self.starts = self.starts.saturating_add(1);
-        self.keep(RestoreAt::BeforeRegistration, at_rest(radio, right, bus));
+        self.keep(
+            RestoreAt::BeforeRegistration,
+            at_rest(place.registers_at_rest()),
+        );
     }
 
-    fn registered(&mut self, open: &mut RfOpen<'_, '_>) {
+    fn registered(&mut self, open: &mut RfOpen<'_, '_, '_>) {
         self.keep(RestoreAt::Registered, with_rf_open(open));
     }
 
     /// The channel's point, then one tracking pass at threshold zero (its
     /// common and transmit branches due) and its point; the vendor's
     /// threshold again.
-    async fn tuned<'a, 't>(
+    async fn tuned<'p, 'a, 't>(
         &mut self,
-        mut open: RfOpen<'a, 't>,
+        mut open: RfOpen<'p, 'a, 't>,
         sensor: &PoweredTemperature<'_>,
         timer: &RadioTimer<'_>,
-    ) -> Result<RfOpen<'a, 't>, Failure> {
+    ) -> Result<RfOpen<'p, 'a, 't>, Failure> {
         self.keep(RestoreAt::Tuned, with_rf_open(&mut open));
         let (mut open, pass) = crate::radio::track(
             open,
@@ -140,16 +127,14 @@ impl BringUpObserver for Book {
 
 impl Restore for Book {
     fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus) {
-        self.keep(RestoreAt::Boot, at_rest(radio, right, bus));
+        self.keep(
+            RestoreAt::Boot,
+            at_rest(radio.phy_module(right, bus).registers_at_rest()),
+        );
     }
 
-    fn taken_down(
-        &mut self,
-        radio: &mut Radio,
-        right: &mut PhyStateRight<ChipPhy>,
-        bus: &mut AnalogBus,
-    ) {
-        self.keep(RestoreAt::TakenDown, at_rest(radio, right, bus));
+    fn taken_down(&mut self, place: &mut Place<'_, '_>) {
+        self.keep(RestoreAt::TakenDown, at_rest(place.registers_at_rest()));
     }
 
     fn table(&self) -> RestoreTable {
@@ -162,11 +147,7 @@ impl Restore for Book {
 
 /// The fields at rest, no registration alive: the modem's domain read
 /// first, its bus clock opened for the read alone when closed.
-fn at_rest(
-    radio: &mut Radio,
-    right: &mut PhyStateRight<ChipPhy>,
-    analog: &mut AnalogBus,
-) -> FieldsRead {
+fn at_rest(registers: oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_>) -> FieldsRead {
     let mut clock = crate::image::modem_bus_clock();
     let conf = clock.read_modem_conf();
     if !conf.modem_apb_clk_en() || conf.modem_rst_en() {
@@ -181,7 +162,7 @@ fn at_rest(
             w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
         });
     }
-    let fields = values(&radio.phy_registers_at_rest(right, analog));
+    let fields = values(&registers);
     if let BusForRead::Opened = bus {
         clock.modify_modem_ctrl0(|w| {
             w.set_reg_modem_clk_en(RegModemClkEn::Disabled);
@@ -192,7 +173,7 @@ fn at_rest(
 
 /// The fields with RF open, through the bus as the HAL's power observation
 /// finds it; nothing opened.
-fn with_rf_open(open: &mut RfOpen<'_, '_>) -> FieldsRead {
+fn with_rf_open(open: &mut RfOpen<'_, '_, '_>) -> FieldsRead {
     if let ModemBus::Closed = open.radio().observe_power().1 {
         return FieldsRead::BusClosed;
     }

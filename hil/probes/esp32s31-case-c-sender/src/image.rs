@@ -816,6 +816,8 @@ async fn worker(
         mut sensor,
         rest,
     } = place(parts, &mut radio_memory);
+    // The PHY's one place, in this frame: its take, before any request.
+    let phy = crate::radio::Place::place(&mut phy_memory, &mut radio, &mut right, &mut bus, &timer);
     // The temperature sensor and the SAR's analog I2C powered before the
     // registration, as ESP-IDF's override powers them at the vendor's
     // `phy_tsens_read_init`, and lent powered to the PHY's operations for
@@ -829,11 +831,8 @@ async fn worker(
     let up = async {
         let brought = apart!(bring_up(
             &timer,
-            &mut radio,
-            &mut right,
-            &mut bus,
+            phy,
             &powered,
-            &mut phy_memory,
             rest,
             &mut platform,
             &mut unobserved,

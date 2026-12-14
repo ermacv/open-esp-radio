@@ -25,7 +25,7 @@ use crate::{channel::ChannelRequest, state::PhyState, target_executor::PhyTarget
 
 mod owner;
 pub use owner::{
-    ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
+    ChannelFailure, CloseFailure, PhyPlace, Registered, RegistrationFailure, RfClosed, RfOpen,
     TrackingFailure, WakeFailure, close, measure_temperature, register, select_channel,
     switch_channel, track, wake,
 };
@@ -37,8 +37,7 @@ pub use registration::{
 
 mod radio_lifecycle;
 pub use radio_lifecycle::{
-    PhyRfCloseTemperatureFailure, execute_rf_close_with_hal, execute_rf_wake_with_hal,
-    observe_temperature_with_hal,
+    execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
 };
 #[cfg(test)]
 mod journal_tests;
@@ -77,7 +76,9 @@ impl<G: PhyGrantProtectPort + ?Sized> PhyGrantProtectPort for &mut G {
     }
 }
 
-const RF_OPERATION_LIMIT: u32 = 100_000;
+/// The polls of the MAC's idle state after its stop, 1 µs apart: 100 ms
+/// at most. Ours: no source names the vendor's bound of this wait.
+const MAC_IDLE_POLLS: u32 = 100_000;
 const MAC_CHANNEL_SETTLE_US: u64 = 20;
 const MAC_CHANNEL_IDLE_SETTLE_US: u64 = 5;
 
@@ -186,23 +187,48 @@ pub(crate) async fn with_mac_stopped<
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
     C: MacChannelSwitch,
+    E: From<PhyTargetPortError>,
 >(
     timer: &T,
     channel: &mut C,
-    select: impl AsyncFnOnce(&mut C) -> Result<(), PhyTargetPortError>,
-) -> Result<(), PhyTargetPortError> {
+    select: impl AsyncFnOnce(&mut C) -> Result<(), E>,
+) -> Result<(), E> {
+    let waited = |refused| E::from(PhyTargetPortError::from(refused));
     channel.request_mac_stop();
-    delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_SETTLE_US).await?;
-    for _ in 0..RF_OPERATION_LIMIT {
+    delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_SETTLE_US)
+        .await
+        .map_err(waited)?;
+    for _ in 0..MAC_IDLE_POLLS {
         if channel.mac_active_state() == 0 {
-            delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_IDLE_SETTLE_US).await?;
+            delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_IDLE_SETTLE_US)
+                .await
+                .map_err(waited)?;
             select(channel).await?;
             channel.restart_mac();
             return Ok(());
         }
-        delay::<D, _>(timer, Kind::Completion, 1).await?;
+        delay::<D, _>(timer, Kind::Completion, 1)
+            .await
+            .map_err(waited)?;
     }
-    Err(PhyTargetPortError::HardwareEdgeTimedOut)
+    Err(E::from(PhyTargetPortError::HardwareEdgeTimedOut))
+}
+
+/// Why a channel's selection or switch did not complete.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChannelError {
+    /// The channel's procedure (`phy_chip_set_chan`): its fault, the record
+    /// keeping its site.
+    Channel(crate::channel::PhyChipChannelFailure),
+    /// The MAC's stop around a switch: a wait refused, or the MAC not idle
+    /// within its polls.
+    Mac(PhyTargetPortError),
+}
+
+impl From<PhyTargetPortError> for ChannelError {
+    fn from(error: PhyTargetPortError) -> Self {
+        Self::Mac(error)
+    }
 }
 
 /// The leaf completer of the target ports, waiting on their timer.
@@ -231,18 +257,16 @@ impl<
         request: ChannelRequest,
         channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
         observer: &mut O,
-    ) -> Result<(), PhyTargetPortError> {
-        match channel::channel::<D, _, _, _>(
+    ) -> Result<(), ChannelError> {
+        channel::channel::<D, _, _, _>(
             self.timer,
             channel,
             observer,
             state,
             crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
             request,
-        ) {
-            Ok(()) => Ok(()),
-            Err(_failure) => Err(PhyTargetPortError::UnexpectedBinding),
-        }
+        )
+        .map_err(ChannelError::Channel)
     }
 
     async fn switch_channel_hal_with_mac_restart<P, O: PhyTargetObserver>(
@@ -251,8 +275,8 @@ impl<
         request: ChannelRequest,
         channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
         observer: &mut O,
-    ) -> Result<(), PhyTargetPortError> {
-        with_mac_stopped::<D, _, _>(self.timer, channel, async |channel| {
+    ) -> Result<(), ChannelError> {
+        with_mac_stopped::<D, _, _, _>(self.timer, channel, async |channel| {
             self.select_channel_hal(state, request, channel, observer)
                 .await
         })
@@ -271,7 +295,7 @@ pub(crate) async fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyTarge
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
-) -> Result<(), PhyTargetPortError> {
+) -> Result<(), ChannelError> {
     TargetCompleter::<D, _>::new(timer)
         .select_channel_hal(state, request, channel, observer)
         .await
@@ -288,7 +312,7 @@ pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
-) -> Result<(), PhyTargetPortError> {
+) -> Result<(), ChannelError> {
     TargetCompleter::<D, _>::new(timer)
         .switch_channel_hal_with_mac_restart(state, request, channel, observer)
         .await

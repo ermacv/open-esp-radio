@@ -256,7 +256,7 @@ fn power<const N: usize>(
 pub(crate) fn up(
     readings: &mut Readings,
     reset_cause: u32,
-    open: &mut RfOpen<'_, '_>,
+    open: &mut RfOpen<'_, '_, '_>,
     sensor: &PoweredTemperature<'_>,
 ) {
     readings.clear();

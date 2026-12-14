@@ -9,9 +9,9 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
-    PhyRfCloseTemperatureFailure, PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop,
-    TxDc, calibration, channel, dcode, execute_rf_close_with_hal, execute_rf_wake_with_hal,
-    measure, observe_temperature_with_hal, pass,
+    PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop, TxDc, calibration, channel,
+    dcode, execute_rf_close_with_hal, execute_rf_wake_with_hal, measure,
+    observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{
@@ -615,14 +615,7 @@ fn close(
     state: &mut PhyState,
 ) -> Result<String, String> {
     observe_temperature_with_hal(counter, hardware, state)
-        .map_err(|failure| match failure {
-            PhyRfCloseTemperatureFailure::Recoverable(error) => {
-                format!("the temperature, recoverable: {error:?}")
-            }
-            PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => {
-                format!("the temperature, hardware ambiguous: {error:?}")
-            }
-        })
+        .map_err(|fault| format!("the temperature: {fault:?}"))
         .and_then(|()| {
             let mut record = PhyRecord::CLEAN;
             execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware, &mut record)

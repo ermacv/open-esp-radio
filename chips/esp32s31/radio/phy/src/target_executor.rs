@@ -72,8 +72,6 @@ pub enum PhyTargetPortError {
     HardwareEdgeTimedOut,
     HardwareCapabilityUnavailable,
     HardwareInvariant,
-    RfOperationLimit,
-    UnexpectedBinding,
     DeadlineOverflow,
 }
 
@@ -83,8 +81,6 @@ impl oer_portable_diagnostics::DiagnosticPath for PhyTargetPortError {
             Self::HardwareEdgeTimedOut => "HardwareEdgeTimedOut",
             Self::HardwareCapabilityUnavailable => "HardwareCapabilityUnavailable",
             Self::HardwareInvariant => "HardwareInvariant",
-            Self::RfOperationLimit => "RfOperationLimit",
-            Self::UnexpectedBinding => "UnexpectedBinding",
             Self::DeadlineOverflow => "DeadlineOverflow",
         });
     }

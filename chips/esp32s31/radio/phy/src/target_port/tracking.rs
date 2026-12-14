@@ -406,9 +406,7 @@ where
 ///
 /// # Errors
 ///
-/// The grant's request, or a generated record whose seed row neither
-/// pinned profile selects (`UnexpectedBinding`, as before), after the
-/// take-downs of the levels it had opened; the state keeps the base and
+/// The grant's request, after the take-downs of the levels it had opened; the state keeps the base and
 /// the reference it had. A failure in the middle of the publication
 /// leaves Wi-Fi's bank half-written: the pass ends with it and its caller
 /// (`owner::track`) is left no PHY, so the bank is written whole again
@@ -457,7 +455,8 @@ where
                                 state,
                                 frequency,
                                 decision.gain_base,
-                            )
+                            );
+                            Ok::<(), PhyTargetPortError>(())
                         },
                     )
                 },
@@ -475,16 +474,15 @@ fn publish_wifi_gain<R: SharedPhyContext>(
     state: &PhyState,
     frequency: crate::analog::rfpll::TableFrequency,
     gain_base: i8,
-) -> Result<(), PhyTargetPortError> {
+) {
     let mut generator = state.tracking_gain_generator(frequency, gain_base);
     let base = oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers);
     for entry in 0..32u8 {
-        let value = crate::channel::next_wifi_tx_gain(&mut generator);
-        // The quartet of the general seed view; both pinned profiles select
-        // its seed rows, and a record of another row is refused.
-        let (seed, config) = state
-            .tracking_gain_seed(value.gain_64)
-            .ok_or(PhyTargetPortError::UnexpectedBinding)?;
+        let crate::channel::WifiTxGain { value, row } =
+            crate::channel::next_wifi_tx_gain(&mut generator);
+        // The quartet of the general seed view: Wi-Fi's middle table holds
+        // the three rows both pinned profiles select, and no other.
+        let (seed, config) = state.tracking_gain_seed(row);
         oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
             registers,
             PhyGainMemoryEntry::transmit(
@@ -497,7 +495,6 @@ fn publish_wifi_gain<R: SharedPhyContext>(
             ),
         );
     }
-    Ok(())
 }
 
 /// One pass of the calibration tracking over `state`'s places: the common

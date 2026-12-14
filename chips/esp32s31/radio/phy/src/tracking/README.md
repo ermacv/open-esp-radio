@@ -60,9 +60,9 @@ every way out (`scope::within`), are the vendor's: the BBPLL calibration
 (`phy_wifi_set_tx_gain_new`) ⊃ the 32 records of Wi-Fi's bank from the table
 memory's base. No wait leaves through the timer: the force's settles are
 1 µs each. A compact generator keeps only arithmetic state, never a whole
-image. Both pinned profiles select seed quartets within the seed portion of
-the unchanged seed/output32 concatenation; a record of another row is
-refused as `UnexpectedBinding`, after the take-downs.
+image. Wi-Fi's middle gain table holds three values (0, 0x80, 0x100), each
+a seed row both pinned profiles select (`channel::WifiGainRow`); a row of
+the 32-bit output is none of them, so the publication cannot meet one.
 
 Full cold registration and cache replay belong to
 [calibration/registration](../calibration/registration.rs), not the periodic
