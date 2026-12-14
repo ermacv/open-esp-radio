@@ -10,11 +10,11 @@
 
 use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::model::{AnalogAsWritten, AnalogMaster, HostScript},
+    peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE,
     radio::phy::{
         devices::{PbusScript, PhyDevices, WifiBaseband},
         registers::journal::words,
         registers::journal::{HostIdle, RadioMemories, with_temperature_device},
-        temperature::SAR_I2C_RESET_SETTLE,
     },
 };
 use oer_chips_esp32s31_radio_phy::{PhyShortDelay, RomShortDelay};
@@ -34,7 +34,7 @@ const CASES: [Cold; 1] = [Cold];
 pub const PAIR: Pair<Cold> = Pair {
     name: "tsens-read-init",
     vendor: "phy_tsens_read_init",
-    ours: "oer_chips_esp32s31_hal::radio::phy::temperature::TemperatureDevice::power_on_for_registration",
+    ours: "oer_chips_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice::power_on_for_registration",
     start: Start::InLibrary,
     arguments,
     cases: &CASES,

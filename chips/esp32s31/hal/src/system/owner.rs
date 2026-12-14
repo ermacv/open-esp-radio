@@ -320,7 +320,7 @@ impl<P: RadioPlacement> PhyInitializationAccess for PhyHardware<'_, P> {}
 /// them: what an operation that reads the sensor is lent.
 pub struct SensedHardware<'a, P: RadioPlacement = crate::radio::phy::registers::ChipPlacement> {
     pub(crate) hardware: PhyHardware<'a, P>,
-    pub(crate) sensor: crate::radio::phy::temperature::TemperatureReader<'a, P>,
+    pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
 }
 
 impl<'a, P: RadioPlacement> SensedHardware<'a, P> {
@@ -332,7 +332,7 @@ impl<'a, P: RadioPlacement> SensedHardware<'a, P> {
     /// `hardware` with the powered sensor's reader beside it.
     pub fn new(
         hardware: PhyHardware<'a, P>,
-        sensor: crate::radio::phy::temperature::TemperatureReader<'a, P>,
+        sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
     ) -> Self {
         Self { hardware, sensor }
     }
@@ -377,26 +377,33 @@ impl<P: RadioPlacement> SharedPhyContext for SensedHardware<'_, P> {}
 impl<P: RadioPlacement> sealed::PhyInitializationAccess for SensedHardware<'_, P> {}
 impl<P: RadioPlacement> PhyInitializationAccess for SensedHardware<'_, P> {}
 
-/// An access that is lent the powered temperature sensor: the PHY's
-/// readings of it.
+/// An access that is lent the powered temperature sensor: the sensor's
+/// atoms over the access's analog bus.
 pub trait SensorAccess: SharedPhyAccess {
-    /// The sensor's code alone: one read of its control word.
+    /// The sensor's code: one read of its control word.
     fn temperature_code(&self) -> u8;
 
-    /// One reading ([`crate::radio::phy::temperature::PoweredTemperature::read`])
-    /// over the access's analog bus, each transaction's wait a copy of
-    /// `wait`.
+    /// The sensor's DAC field read over the access's bus, its wait `wait`.
     ///
     /// # Errors
     ///
-    /// The reading's [`crate::radio::phy::temperature::SensorFault`].
-    fn read_temperature<W: crate::wait::Wait>(
+    /// The transaction's fault: its wait ran out.
+    fn read_temperature_dac<W: crate::wait::Wait>(
         &mut self,
         wait: W,
-    ) -> Result<
-        crate::radio::phy::temperature::Reading,
-        crate::radio::phy::temperature::SensorFault<W::Exhausted>,
-    >;
+    ) -> Result<u8, crate::peripherals::analog_bus::Fault<W::Exhausted>>;
+
+    /// `dac` written into the sensor's DAC field over the access's bus,
+    /// its wait `wait`.
+    ///
+    /// # Errors
+    ///
+    /// The transaction's fault: its wait ran out.
+    fn write_temperature_dac<W: crate::wait::Wait>(
+        &mut self,
+        dac: crate::peripherals::temperature_sensor::SensorDac,
+        wait: W,
+    ) -> Result<(), crate::peripherals::analog_bus::Fault<W::Exhausted>>;
 }
 
 impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
@@ -404,15 +411,24 @@ impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
         self.sensor.code()
     }
 
-    fn read_temperature<W: crate::wait::Wait>(
+    fn read_temperature_dac<W: crate::wait::Wait>(
         &mut self,
         wait: W,
-    ) -> Result<
-        crate::radio::phy::temperature::Reading,
-        crate::radio::phy::temperature::SensorFault<W::Exhausted>,
-    > {
-        self.sensor.read(
+    ) -> Result<u8, crate::peripherals::analog_bus::Fault<W::Exhausted>> {
+        self.sensor.read_dac(
             crate::peripherals::analog_bus::Master::new(&mut self.hardware.bus.master),
+            wait,
+        )
+    }
+
+    fn write_temperature_dac<W: crate::wait::Wait>(
+        &mut self,
+        dac: crate::peripherals::temperature_sensor::SensorDac,
+        wait: W,
+    ) -> Result<(), crate::peripherals::analog_bus::Fault<W::Exhausted>> {
+        self.sensor.write_dac(
+            crate::peripherals::analog_bus::Master::new(&mut self.hardware.bus.master),
+            dac,
             wait,
         )
     }
@@ -556,7 +572,7 @@ impl RadioAccess {
         platform: &'hal mut P,
         radio: &'hal mut RadioDomain,
         bus: &'hal mut crate::radio::phy::registers::AnalogBus,
-        sensor: crate::radio::phy::temperature::TemperatureReader<'hal>,
+        sensor: crate::peripherals::temperature_sensor::TemperatureReader<'hal>,
         _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> channel::RadioChannelHal<'hal, P> {
         let (phy, restore) = radio.phy_parts_mut();

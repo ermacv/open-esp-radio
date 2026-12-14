@@ -112,11 +112,7 @@ pub trait PhyTargetObserver {
     /// One completed or expired readiness wait, measured after the 2-us settle.
     fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: bool) {}
     /// Emitted only after the sensor child commits its observed temperature.
-    fn temperature_completed(
-        &mut self,
-        _outcome: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
-    ) {
-    }
+    fn temperature_completed(&mut self, _outcome: crate::PhyTemperatureOutcome) {}
 }
 
 /// Observer used by production integrations which need no diagnostic side

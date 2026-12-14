@@ -263,8 +263,12 @@ Its owner powers it and lends the powered sensor to what reads it:
   then TSENS clocked, reset pulsed and enabled. `power_on_for_registration`
   opens the PHY's readout path first (`phy_tsens_read_init`'s four writes);
 - the power-on gives `PoweredTemperature`, whose reader
-  (`TemperatureReader`) reads the code and runs `phy_tsens_temp_read` whole
-  (`read`). A PHY operation is lent the powered sensor for its own length;
+  (`TemperatureReader`) gives the sensor's atoms: its code (one read of the
+  control word) and its DAC field read and written over the analog bus
+  (`read_dac`, `write_dac`, a `SensorDac` code built in a const item). The
+  reading procedure (`phy_tsens_temp_read`: the range, the selection, the
+  prime after a reset) is the PHY's driver over those atoms; a PHY
+  operation is lent the powered sensor for its own length;
 - `PoweredTemperature::switch_off` gives `SwitchedOffTemperature`, whose
   `power_on` gives the powered sensor again (RF closed between a close and a
   wake). Both share one destructor, the switch-off: TSENS disabled, its
@@ -273,7 +277,7 @@ Its owner powers it and lends the powered sensor to what reads it:
   writes it again.
 
 The sequence assigns no literal zero to analog69.04. SOURCE:
-`phy/temperature.rs`, pinned ESP-IDF `phy_override.c::phy_set_tsens_power`,
+`peripherals/temperature_sensor.rs`, pinned ESP-IDF `phy_override.c::phy_set_tsens_power`,
 `sar_tsens_ctrl.c`, `sar_periph_ctrl_common.c` and S31 `regi2c_ctrl_ll.h`.
 
 ## Modem PLL and transmit queue facts

@@ -1,5 +1,5 @@
 #![no_std]
-use oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature;
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_radio_phy::{NoopPhyTargetObserver, RfOpen, RomShortDelay, executor::wait::WaitTally};
 
 pub fn hold<T>(mut open: RfOpen<'_, T, RomShortDelay>, sensor: &PoweredTemperature<'_>)

@@ -226,15 +226,9 @@ fn the_code_is_the_sensor_s_output_read_once() {
 }
 
 #[test]
-fn each_range_is_known_by_its_dac_and_no_other_dac_names_one() {
-    for range in [
-        TemperatureRange::Dac5,
-        TemperatureRange::Dac7,
-        TemperatureRange::Dac15,
-        TemperatureRange::Dac11,
-        TemperatureRange::Dac10,
-    ] {
-        assert_eq!(TemperatureRange::of_dac(range.dac()), Some(range));
+fn a_dac_code_is_placed_where_it_fits_its_field_and_refused_past_it() {
+    for code in [0, 5, 15] {
+        assert_eq!(SensorDac::new(code).map(SensorDac::code), Some(code));
     }
-    assert_eq!(TemperatureRange::of_dac(0), None);
+    assert_eq!(SensorDac::new(0xff), None);
 }

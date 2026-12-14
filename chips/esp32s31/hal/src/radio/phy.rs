@@ -37,8 +37,6 @@ pub(crate) mod restore;
 
 pub mod rx_dco;
 
-pub mod temperature;
-
 #[cfg(test)]
 mod entry_tests;
 #[cfg(test)]

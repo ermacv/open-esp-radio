@@ -25,6 +25,7 @@ pub mod entropy;
 pub mod reset_cause;
 pub mod software_interrupt;
 pub mod system_timer;
+pub mod temperature_sensor;
 pub mod timg0_alarm;
 pub mod timg1_alarm;
 pub mod usb_serial_jtag;

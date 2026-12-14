@@ -23,8 +23,8 @@ use crate::radio::{
 use crate::restore::Restore as _;
 use crate::usb;
 use core::mem::MaybeUninit;
-use oer_chips_esp32s31_hal::radio::phy::temperature::{
-    PoweredTemperature, Reading, SAR_I2C_RESET_SETTLE, TemperatureDevice,
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::{
+    PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
 };
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
@@ -51,7 +51,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{
-    CalibrationThreshold, PhyShortDelay, PhyTargetObserver, RomShortDelay,
+    CalibrationThreshold, PhyShortDelay, PhyTargetObserver, PhyTemperatureOutcome, RomShortDelay,
 };
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
@@ -1769,7 +1769,7 @@ impl ConversionTally<'_> {
 }
 
 impl PhyTargetObserver for &mut ConversionTally<'_> {
-    fn temperature_completed(&mut self, outcome: Reading) {
+    fn temperature_completed(&mut self, outcome: PhyTemperatureOutcome) {
         let mut dac = self.1;
         dac.temperature_completed(outcome);
     }

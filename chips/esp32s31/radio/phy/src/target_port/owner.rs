@@ -173,7 +173,7 @@ pub async fn register<'a, T, D, O>(
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut AnalogBus,
-    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
+    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     memory: &'a mut MaybeUninit<PhyState>,
     observer: O,
 ) -> Result<Registered<'a, T, D>, RegistrationFailure>
@@ -226,7 +226,7 @@ where
 /// the temperature observation's among them, takes the PHY down.
 pub async fn close<'a, T, D, P>(
     open: RfOpen<'a, T, D>,
-    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
+    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     _platform: &mut P,
 ) -> Result<RfClosed<'a, T, D>, CloseFailure>
 where
@@ -300,7 +300,7 @@ where
 pub async fn select_channel<'a, T, D, P, O>(
     mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
-    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
+    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     platform: &mut P,
     request: ChannelRequest,
     observer: &mut O,
@@ -336,7 +336,7 @@ where
 pub async fn switch_channel<'a, T, D, P, O>(
     mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
-    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
+    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     platform: &mut P,
     request: ChannelRequest,
     observer: &mut O,
@@ -378,7 +378,7 @@ where
 /// length.
 pub fn track<'a, T, D, O>(
     mut open: RfOpen<'a, T, D>,
-    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
+    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     mut observer: O,
 ) -> Result<(RfOpen<'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where

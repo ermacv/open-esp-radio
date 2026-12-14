@@ -365,7 +365,7 @@ fn the_program_writes_its_results_into_the_state() {
     state.apply_rx_saturation(crate::rx::saturation::PhyRxSaturation {
         saturated_samples: 1,
     });
-    state.apply_temperature_outcome(oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
+    state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature: 33,
         sensor_index: 2,
         next_dac: 15,

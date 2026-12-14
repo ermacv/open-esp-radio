@@ -372,7 +372,7 @@ pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
     pub(crate) analog: crate::radio::phy::registers::AnalogBus,
-    pub(crate) sensor: crate::radio::phy::temperature::TemperatureDevice,
+    pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
 }
 
 impl RadioPartitions {
@@ -418,7 +418,9 @@ impl RadioPartitions {
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
             },
             analog: crate::radio::phy::registers::AnalogBus::new(analog_bus),
-            sensor: crate::radio::phy::temperature::TemperatureDevice::new(temperature_sensor),
+            sensor: crate::peripherals::temperature_sensor::TemperatureDevice::new(
+                temperature_sensor,
+            ),
         }
     }
 }
@@ -450,7 +452,7 @@ impl RadioHardware {
     /// The temperature sensor's SAR power and reset word, before the
     /// split ([`TemperatureDevice::observe_power_word`]). Writes nothing.
     ///
-    /// [`TemperatureDevice::observe_power_word`]: crate::radio::phy::temperature::TemperatureDevice::observe_power_word
+    /// [`TemperatureDevice::observe_power_word`]: crate::peripherals::temperature_sensor::TemperatureDevice::observe_power_word
     pub fn observe_sensor_power_word(&self) -> u32 {
         self.partitions.sensor.observe_power_word()
     }
@@ -613,7 +615,7 @@ pub struct ProtocolPartitions {
     pub analog: crate::radio::phy::registers::AnalogBus,
     /// The temperature sensor's device: its owner powers it and lends the
     /// powered sensor to what reads it.
-    pub sensor: crate::radio::phy::temperature::TemperatureDevice,
+    pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
 }
 
 /// A test's place for a split's domain, its own memory for the test's

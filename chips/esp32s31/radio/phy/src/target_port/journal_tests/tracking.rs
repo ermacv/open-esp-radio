@@ -155,8 +155,8 @@ fn over<A: Answers, T>(
 }
 
 /// The temperature `celsius`, as a sensor read gives it.
-const fn at(celsius: i16) -> oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
-    oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
+const fn at(celsius: i16) -> crate::PhyTemperatureOutcome {
+    crate::PhyTemperatureOutcome {
         temperature: celsius,
         sensor_index: 2,
         next_dac: 15,

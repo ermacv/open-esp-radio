@@ -57,7 +57,7 @@ fn temperature_partition_matches_all_reviewed_boundaries() {
 
 fn state(temperature: i16) -> PhyState {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_temperature_outcome(oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
+    state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature,
         sensor_index: 3,
         next_dac: 4,

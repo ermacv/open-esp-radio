@@ -626,7 +626,7 @@ fn the_program_writes_the_temperature_it_read() {
         FrequencyReadiness::Never,
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        state.apply_temperature_outcome(oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
+        state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
             temperature: read.wrapping_add(7),
             sensor_index: 2,
             next_dac: 15,

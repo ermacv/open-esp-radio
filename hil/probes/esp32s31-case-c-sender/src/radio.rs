@@ -8,8 +8,10 @@
 
 use core::mem::MaybeUninit;
 
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::{
+    PoweredTemperature, TemperatureDevice,
+};
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
-use oer_chips_esp32s31_hal::radio::phy::temperature::{PoweredTemperature, TemperatureDevice};
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
@@ -186,7 +188,7 @@ impl FirstDac {
 impl PhyTargetObserver for &FirstDac {
     fn temperature_completed(
         &mut self,
-        outcome: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
+        outcome: oer_chips_esp32s31_radio_phy::PhyTemperatureOutcome,
     ) {
         self.seen(outcome.found_dac);
     }

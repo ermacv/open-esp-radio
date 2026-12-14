@@ -16,9 +16,9 @@
 //! runs nothing and refuses the table.
 
 use crate::radio::{BringUpObserver, Failure, Radio, RadioTimer, RfOpen, Unobserved};
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
-use oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 use oer_chips_esp32s31_radio_phy::owner::{ChipPhy, PhyStateRight};

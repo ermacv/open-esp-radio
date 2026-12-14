@@ -13,10 +13,8 @@ use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
 };
-use crate::radio::{
-    domain::PhyHardware,
-    phy::{restore::PhyRouteState, temperature::TemperatureDevice},
-};
+use crate::peripherals::temperature_sensor::TemperatureDevice;
+use crate::radio::{domain::PhyHardware, phy::restore::PhyRouteState};
 use crate::system::owner::SensedHardware;
 
 /// A register block's placement over one memory of a journal whose test

@@ -2,7 +2,7 @@
 //! boot's two snapshots in pages and the receive path's counters
 //! (`oer-hil-services-radio-pair`'s `Radio` endpoints).
 
-use oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature;
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::{
     radio::ieee80211::dma::receive::{NextAt, Standing},
     radio::phy::power_words::RadioPowerWords,

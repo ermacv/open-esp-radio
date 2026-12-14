@@ -11,7 +11,7 @@ use crate::radio::{
 };
 use crate::usb;
 use core::mem::MaybeUninit;
-use oer_chips_esp32s31_hal::radio::phy::temperature::SAR_I2C_RESET_SETTLE;
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,

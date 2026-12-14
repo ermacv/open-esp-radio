@@ -373,7 +373,7 @@ pub static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
     // (oer-notes `research/671-eight-write-blocks-2026-12-13.md`, block 2).
     replaced_by: "ESP-IDF's override (components/esp_phy/src/phy_override.c:78)",
     // Its first acquisition, as ours runs it (the HAL's
-    // `radio::phy::temperature`): three read-modify-writes of the SAR I2C's
+    // `peripherals::temperature_sensor`): three read-modify-writes of the SAR I2C's
     // power and reset word and three of the sensor's clock and reset word.
     ours_at_most: 12,
 }];

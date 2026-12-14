@@ -14,7 +14,7 @@ struct ChannelRegisters<'radio> {
     phy: &'radio mut RadioPhyRegisters,
     restore: &'radio mut PhyRouteState,
     bus: &'radio mut crate::radio::phy::registers::AnalogBus,
-    sensor: crate::radio::phy::temperature::TemperatureReader<'radio>,
+    sensor: crate::peripherals::temperature_sensor::TemperatureReader<'radio>,
 }
 
 impl ChannelRegisters<'_> {
@@ -50,7 +50,7 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
         phy: &'radio mut RadioPhyRegisters,
         restore: &'radio mut PhyRouteState,
         bus: &'radio mut crate::radio::phy::registers::AnalogBus,
-        sensor: crate::radio::phy::temperature::TemperatureReader<'radio>,
+        sensor: crate::peripherals::temperature_sensor::TemperatureReader<'radio>,
     ) -> Self {
         Self {
             platform,
@@ -105,15 +105,24 @@ impl<P> crate::system::owner::SensorAccess for RadioChannelHal<'_, P> {
         self.registers.sensor.code()
     }
 
-    fn read_temperature<W: crate::wait::Wait>(
+    fn read_temperature_dac<W: crate::wait::Wait>(
         &mut self,
         wait: W,
-    ) -> Result<
-        crate::radio::phy::temperature::Reading,
-        crate::radio::phy::temperature::SensorFault<W::Exhausted>,
-    > {
-        self.registers.sensor.read(
+    ) -> Result<u8, crate::peripherals::analog_bus::Fault<W::Exhausted>> {
+        self.registers.sensor.read_dac(
             crate::peripherals::analog_bus::Master::new(&mut self.registers.bus.master),
+            wait,
+        )
+    }
+
+    fn write_temperature_dac<W: crate::wait::Wait>(
+        &mut self,
+        dac: crate::peripherals::temperature_sensor::SensorDac,
+        wait: W,
+    ) -> Result<(), crate::peripherals::analog_bus::Fault<W::Exhausted>> {
+        self.registers.sensor.write_dac(
+            crate::peripherals::analog_bus::Master::new(&mut self.registers.bus.master),
+            dac,
             wait,
         )
     }

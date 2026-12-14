@@ -10,7 +10,6 @@
 //! `lbu a1, 22(a5)`). SOURCE: Blobray `function-records` of the five
 //! functions on `pin:esp32s31/rom`.
 
-use oer_chips_esp32s31_hal::radio::phy::temperature::{TemperatureRange, selected_from};
 use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::model::{
         AnalogAsWritten, AnalogMaster, Command, HostScript, ReadWrite,
@@ -24,6 +23,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_radio_phy::{
     PhyConfig, PhyRfCloseTemperatureFailure, PhyState, observe_temperature_with_hal,
 };
+use oer_chips_esp32s31_radio_phy::{TemperatureRange, selected_from};
 use oer_tools_test_journal::AsWritten;
 
 use super::{Devices, Pair, Start, Step};

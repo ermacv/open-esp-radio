@@ -1,5 +1,5 @@
 #![no_std]
-use oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature;
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};

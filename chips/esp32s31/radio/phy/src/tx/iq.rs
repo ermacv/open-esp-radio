@@ -133,7 +133,7 @@ pub struct PhyTxIqInitParameters {
 pub struct PhyTxIqInitOutcome {
     pub coefficient: [u16; 2],
     pub external_dcode: [u8; 2],
-    pub temperature: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
+    pub temperature: crate::PhyTemperatureOutcome,
 }
 
 impl PhyTxIqInitOutcome {
@@ -141,7 +141,7 @@ impl PhyTxIqInitOutcome {
     pub const UNMEASURED: Self = Self {
         coefficient: [0; 2],
         external_dcode: [0; 2],
-        temperature: oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
+        temperature: crate::PhyTemperatureOutcome {
             temperature: 0,
             sensor_index: 0,
             next_dac: 0,

@@ -149,7 +149,7 @@ impl<'a> PhyModule<'a> {
     pub fn sensed<'h>(
         &'h mut self,
         on: &PhyClockOn,
-        sensor: &'h crate::radio::phy::temperature::PoweredTemperature<'_>,
+        sensor: &'h crate::peripherals::temperature_sensor::PoweredTemperature<'_>,
     ) -> crate::system::owner::SensedHardware<'h> {
         crate::system::owner::SensedHardware::new(self.hardware(on), sensor.reader())
     }

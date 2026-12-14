@@ -5557,10 +5557,6 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/phy/i2c.rs", 269, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
     ("radio/phy/restore.rs", 222, PHY_DRIVER),
-    // `phy_tsens_temp_read` and its range table moved here from the PHY:
-    // the reading is the powered sensor device's (tasks/681, step 2b).
-    ("radio/phy/temperature.rs", 463, PHY_DRIVER),
-    ("radio/phy/temperature/", 111, PHY_DRIVER),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
@@ -8109,7 +8105,7 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     "chips/esp32s31/hal/src/power/platform.rs",
     "chips/esp32s31/hal/src/radio/phy/power_words.rs",
     // The sensor's SAR power word for the pair's snapshots.
-    "chips/esp32s31/hal/src/radio/phy/temperature.rs",
+    "chips/esp32s31/hal/src/peripherals/temperature_sensor.rs",
     "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
     // The radio pair's cold snapshot keeps the console's words as received
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).

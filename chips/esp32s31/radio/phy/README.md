@@ -373,14 +373,15 @@ after the limit is seen. This is a readiness policy, not a minimum delay or a
 The retained-wake frequency-ready edge already belongs to an asynchronous
 transaction and retries through the timer in 10 µs steps.
 
-The temperature read ([`analog::temperature`](src/analog/temperature.rs))
-is the sensor device's procedure (`hal::radio::phy::temperature::TemperatureReader::read`,
-`phy_tsens_temp_read` whole: the sensor's DAC read, the reset DAC primed to
-the first range's, the code sampled, the temperature computed in its range
-and the range's DAC written when the temperature lies outside it), over the
-powered sensor its owner lends to the operation: the registration, the
-close, the channel's selection and a tracking pass each take
-`&PoweredTemperature`, and the PHY keeps none of it. Each bus call is one
+The temperature read ([`analog::temperature`](src/analog/temperature/procedure.rs))
+is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read, the
+reset DAC primed to the first range's, the code sampled, the temperature
+computed in its range and the range's DAC written when the temperature lies
+outside it. It runs over the atoms of the powered sensor its owner lends to
+the operation (`hal::peripherals::temperature_sensor`: the code, the DAC
+field's read and write over the bus) and needs no RF open: the
+registration, the close, the channel's selection and a tracking pass each
+take `&PoweredTemperature`, and the PHY keeps none of it. Each bus call is one
 analog-bus transaction, each wait one 20 µs observation settle. A DAC read
 from the bus outside the sensor's table is `PhyFault::TemperatureDac`, its
 code in the record, and nothing is sampled or written. The final
