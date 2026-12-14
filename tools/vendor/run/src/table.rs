@@ -1,5 +1,5 @@
 //! Every comparison's outcome in one table: its exit code and its counts
-//! (access blocks, write blocks, time's partings); and every pair's in a
+//! (access blocks, write blocks, state parts, time's partings); and every pair's in a
 //! second: its exit code, its cases, how many part, and its stated
 //! differences counted, so that the list of pairs and what each lets
 //! through is seen. As rows a later run reads back (`table.tsv`, a pair's
@@ -47,12 +47,13 @@ pub enum Base {
 }
 
 /// A row's fields: its exit code and its counts, `-` where it has none.
-fn fields(ran: Ran) -> [String; 4] {
+fn fields(ran: Ran) -> Vec<String> {
     match ran {
-        Ran::Judged { code, counts } => [
+        Ran::Judged { code, counts } => vec![
             code.to_string(),
             counts.access_blocks.to_string(),
             counts.write_blocks.to_string(),
+            counts.state_parts.to_string(),
             counts.time_partings.to_string(),
         ],
         Ran::Paired {
@@ -60,14 +61,15 @@ fn fields(ran: Ran) -> [String; 4] {
             cases,
             parted,
             differences,
-        } => [
+        } => vec![
             code.to_string(),
             cases.to_string(),
             parted.to_string(),
             differences.to_string(),
         ],
-        Ran::Failed => [
+        Ran::Failed => vec![
             "2".to_owned(),
+            "-".to_owned(),
             "-".to_owned(),
             "-".to_owned(),
             "-".to_owned(),
@@ -76,8 +78,9 @@ fn fields(ran: Ran) -> [String; 4] {
 }
 
 /// The rows as `table.tsv` holds them: a line each, the comparison, its
-/// exit code, its access blocks, its write blocks and its time's
-/// partings, separated by tabs.
+/// exit code, its access blocks, its write blocks, its state parts and its
+/// time's partings (a pair: its exit code, cases, parted and stated
+/// differences), separated by tabs.
 pub fn rows(rows: &[Row]) -> String {
     rows.iter()
         .map(|row| format!("{}\t{}\n", row.name, fields(row.ran).join("\t")))
@@ -90,18 +93,25 @@ fn row(line: &str) -> Option<(String, Ran)> {
     let name = fields.next()?.to_owned();
     let values: Vec<&str> = fields.collect();
     let ran = match values.as_slice() {
-        ["2", "-", "-", "-"] => Ran::Failed,
+        ["2", "-", "-", "-", "-"] => Ran::Failed,
         [code, cases, parted, differences] if name.starts_with(PAIR) => Ran::Paired {
             code: code.parse().ok()?,
             cases: cases.parse().ok()?,
             parted: parted.parse().ok()?,
             differences: differences.parse().ok()?,
         },
-        [code, access_blocks, write_blocks, time_partings] => Ran::Judged {
+        [
+            code,
+            access_blocks,
+            write_blocks,
+            state_parts,
+            time_partings,
+        ] => Ran::Judged {
             code: code.parse().ok()?,
             counts: Counts {
                 access_blocks: access_blocks.parse().ok()?,
                 write_blocks: write_blocks.parse().ok()?,
+                state_parts: state_parts.parse().ok()?,
                 time_partings: time_partings.parse().ok()?,
             },
         },
@@ -140,11 +150,15 @@ fn change(before: Option<&Ran>, ran: Ran) -> String {
     if before == ran {
         return String::new();
     }
-    let labels = match ran {
-        Ran::Paired { .. } => ["exit", "cases", "parted", "stated differences"],
-        Ran::Judged { .. } | Ran::Failed => {
-            ["exit", "access blocks", "write blocks", "time partings"]
-        }
+    let labels: &[&str] = match ran {
+        Ran::Paired { .. } => &["exit", "cases", "parted", "stated differences"],
+        Ran::Judged { .. } | Ran::Failed => &[
+            "exit",
+            "access blocks",
+            "write blocks",
+            "state parts",
+            "time partings",
+        ],
     };
     let changed: Vec<String> = labels
         .iter()
@@ -162,23 +176,24 @@ fn table(out: &mut String, header: &str, rows: &[Row], base: Option<&Base>, pair
     let selected = |name: &str| name.starts_with(PAIR) == pairs;
     out.push_str(header);
     for one in rows.iter().filter(|one| selected(&one.name)) {
-        let [first, second, third, fourth] = fields(one.ran);
+        let cells = fields(one.ran).join(" | ");
         let since = match base {
             None => "no base".to_owned(),
             Some(Base::Unreadable(_)) => "base unread".to_owned(),
             Some(Base::Rows(rows)) => change(rows.get(&one.name), one.ran),
         };
         out.push_str(&format!(
-            "| {} | {first} | {second} | {third} | {fourth} | {since} |\n",
+            "| {} | {cells} | {since} |\n",
             one.name.strip_prefix(PAIR).unwrap_or(&one.name)
         ));
     }
     if let Some(Base::Rows(before)) = base {
-        for name in before.keys().filter(|name| selected(name)) {
+        for (name, was) in before.iter().filter(|(name, _)| selected(name)) {
             if !rows.iter().any(|one| &one.name == name) {
                 out.push_str(&format!(
-                    "| {} | | | | | **gone** |\n",
-                    name.strip_prefix(PAIR).unwrap_or(name)
+                    "| {} |{} **gone** |\n",
+                    name.strip_prefix(PAIR).unwrap_or(name),
+                    " |".repeat(fields(*was).len())
                 ));
             }
         }
@@ -191,8 +206,8 @@ pub fn markdown(rows: &[Row], base: Option<&Base>) -> String {
     let mut out = String::new();
     table(
         &mut out,
-        "| comparison | exit | access blocks | write blocks | time partings | since the base |\n\
-         |---|---:|---:|---:|---:|---|\n",
+        "| comparison | exit | access blocks | write blocks | state parts | time partings | since the base |\n\
+         |---|---:|---:|---:|---:|---:|---|\n",
         rows,
         base,
         false,
