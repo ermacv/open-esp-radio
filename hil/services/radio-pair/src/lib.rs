@@ -611,6 +611,7 @@ pub enum WaitSite {
     ChannelFrequency,
     ChannelTxCap,
     TrackingRfpll,
+    CloseI2c,
 }
 
 /// The kind of the transaction whose wait ran out, as the PHY's

@@ -327,6 +327,7 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::TrackingTemperature => S::TrackingTemperature,
         WaitSite::TxIqTemperature => S::TxIqTemperature,
         WaitSite::CloseTemperature => S::CloseTemperature,
+        WaitSite::CloseI2c => S::CloseI2c,
         WaitSite::TrackingRfpll => S::TrackingRfpll,
     }
 }
@@ -825,7 +826,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     }
     held.coex = Some(coexisting);
     let dac = FirstDac::default();
-    let (mut open, _pass) = track_if_due(open, sensor, timer, &dac)?;
+    let (open, _pass) = track_if_due(open, sensor, timer, &dac)?;
     let channel = CHANNEL;
     let (open, channel_micros) = apart!(tune(
         open,
