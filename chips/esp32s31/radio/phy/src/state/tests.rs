@@ -11,11 +11,10 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         found_dac: 4,
     });
     assert_eq!(
-        state.rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL, None),
+        state.rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL),
         crate::tracking::rfpll::Request {
             current_temperature: 20,
             reference_temperature: 20,
-            threshold_override: None,
             current: crate::analog::rfpll::table_frequency!(11),
         }
     );
@@ -28,14 +27,14 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
     });
     assert_eq!(
         state
-            .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL, Some(7))
+            .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL)
             .reference_temperature,
         20
     );
     state.commit_rfpll_tracking(25);
     assert_eq!(
         state
-            .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL, None)
+            .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL)
             .reference_temperature,
         25
     );
@@ -43,6 +42,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
 
 #[test]
 fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
+    use crate::tracking::temperature::Temperature;
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
         temperature: 20,
@@ -52,41 +52,54 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     });
     // A cold registration commits the common reference with its RX-gain
     // tables, not at its temperature step.
-    assert_eq!(
-        state
-            .calibration_tracking_parameters(None)
-            .common_reference_temperature,
-        0
-    );
+    assert_eq!(state.calibration_references(), (20, 0, 20));
     state.commit_rx_gain_tables();
-    let initial = state.calibration_tracking_parameters(None);
-    assert_eq!(initial.common_reference_temperature, 20);
-    assert_eq!(initial.transmit_reference_temperature, 20);
-    assert_eq!(initial.transmit_reference_temperature, 20);
+    assert_eq!(state.calibration_references(), (20, 20, 20));
 
-    // Each branch commits its own reference at the current temperature,
-    // when it ends; the other's stays.
+    // Each branch commits its own reference at the temperature that
+    // decided it, whatever the state's temperature is after it; the
+    // other's stays.
     state.apply_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 50,
+        temperature: 55,
         sensor_index: 2,
         next_dac: 15,
         found_dac: 15,
     });
-    state.commit_common_reference();
-    let common = state.calibration_tracking_parameters(Some(31));
-    assert_eq!(common.threshold_override, Some(31));
-    assert_eq!(common.common_reference_temperature, 50);
-    assert_eq!(common.transmit_reference_temperature, 20);
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 60,
+    state.commit_common_reference(Temperature::from_sensor_units(50));
+    assert_eq!(state.calibration_references(), (55, 50, 20));
+    state.commit_transmit_reference(Temperature::from_sensor_units(60));
+    assert_eq!(state.calibration_references(), (55, 50, 60));
+}
+
+#[test]
+fn the_inputs_are_each_branch_s_shift_from_the_measurement_and_the_time_since() {
+    use crate::tracking::{
+        decision::Measured,
+        temperature::{Temperature, TemperatureShift},
+    };
+    use oer_portable_time::{Duration, Instant};
+    let mut state = PhyState::new(PhyConfig::production());
+    state.apply_register_temperature_outcome(PhyTemperatureOutcome {
+        temperature: 20,
         sensor_index: 2,
         next_dac: 15,
         found_dac: 15,
     });
-    state.commit_transmit_reference();
-    let transmit = state.calibration_tracking_parameters(None);
-    assert_eq!(transmit.common_reference_temperature, 50);
-    assert_eq!(transmit.transmit_reference_temperature, 60);
+    state.commit_rx_gain_tables();
+    state.commit_rfpll_tracking(10);
+    let measured = Measured::new(Temperature::from_sensor_units(95));
+    let never = state.tracking_inputs(&measured, Instant::from_micros(7));
+    assert_eq!(never.temperature, Temperature::from_sensor_units(95));
+    assert_eq!(never.rfpll, TemperatureShift::from_sensor_units(85));
+    assert_eq!(never.common, TemperatureShift::from_sensor_units(75));
+    assert_eq!(never.transmit, TemperatureShift::from_sensor_units(75));
+    // The TX power's from the bounded 80, from its last tracking's 20 (the
+    // registration's).
+    assert_eq!(never.tx_power, TemperatureShift::from_sensor_units(60));
+    assert_eq!(never.since, None, "no pass yet");
+    state.mark_tracked(Instant::from_micros(1_000));
+    let after = state.tracking_inputs(&measured, Instant::from_micros(4_000));
+    assert_eq!(after.since, Some(Duration::from_micros(3_000)));
 }
 
 #[test]
@@ -159,20 +172,6 @@ fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
             .wifi_calibration_gain_image(crate::analog::rfpll::table_frequency!(11), pending)
             .seed,
         expected_seed
-    );
-}
-
-#[test]
-fn runtime_views_are_independent_named_state() {
-    let mut state = PhyState::default();
-    state.set_temperature_tracking_debug(0x78, 0x9a);
-
-    assert_eq!(
-        state.temperature_tracking_debug(),
-        PhyTemperatureTrackingDebug {
-            first: 0x78,
-            second: 0x9a,
-        }
     );
 }
 

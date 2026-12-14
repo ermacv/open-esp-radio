@@ -25,7 +25,6 @@ use crate::{
     channel::ChannelRequest,
     state::PhyState,
     target_executor::{PhyTargetPortError, write_i2c_direct},
-    tracking::parameters::PhyParamTrackingOutcome,
 };
 
 mod owner;

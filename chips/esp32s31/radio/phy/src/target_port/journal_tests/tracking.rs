@@ -27,17 +27,77 @@ use crate::{
         tracking::{Stop, calibration},
     },
     tracking::calibration::PhyCalibrationTrackingFailure as Failure,
+    tracking::decision::{Branch, Decided, Measured, TrackingDecision},
     tracking::parameters::CalibrationProgress,
 };
 
 type Hardware<'a, 'b, A> =
     SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
-/// The threshold no delta misses: every branch is due.
-const DUE: Option<u8> = Some(0);
+/// The calibration's threshold no shift misses: both its branches run.
+const DUE: u16 = 0;
 
-/// The threshold of the runs that select by the references.
-const THRESHOLD: Option<u8> = Some(30);
+/// The calibration's threshold of the runs that select by the references:
+/// the vendor's (`phy_cal_param_track`).
+const THRESHOLD: u16 = 30;
+
+/// The state's temperature, as a value.
+fn temperature_of(state: &PhyState) -> crate::tracking::temperature::Temperature {
+    crate::tracking::temperature::Temperature::from_sensor_units(state.calibration_references().0)
+}
+
+/// The decision a policy with the vendor's numbers makes on `measured`
+/// over `state`: the RFPLL at a shift of 15, the TX power at 10, each
+/// calibration branch at `calibration`.
+fn vendor_decided(state: &PhyState, measured: Measured, calibration: u16) -> Decided {
+    use crate::tracking::temperature::TemperatureShift;
+    let inputs = state.tracking_inputs(&measured, oer_portable_time::Instant::from_micros(0));
+    let at = |shift: TemperatureShift, threshold: u16| {
+        if shift >= TemperatureShift::from_sensor_units(threshold) {
+            Branch::Run
+        } else {
+            Branch::Keep
+        }
+    };
+    measured.decide(TrackingDecision {
+        rfpll: at(inputs.rfpll, 15),
+        tx_power: at(inputs.tx_power, 10),
+        common: at(inputs.common, calibration),
+        transmit: at(inputs.transmit, calibration),
+    })
+}
+
+/// How a test's pass is decided: as written, or by the vendor's numbers
+/// with the calibration's threshold given.
+#[derive(Clone, Copy, Debug)]
+enum Decide {
+    Fixed(TrackingDecision),
+    Vendor(u16),
+}
+
+/// Every branch runs.
+const ALL: TrackingDecision = TrackingDecision {
+    rfpll: Branch::Run,
+    tx_power: Branch::Run,
+    common: Branch::Run,
+    transmit: Branch::Run,
+};
+
+/// No branch runs.
+const NONE: TrackingDecision = TrackingDecision {
+    rfpll: Branch::Keep,
+    tx_power: Branch::Keep,
+    common: Branch::Keep,
+    transmit: Branch::Keep,
+};
+
+/// The pass decided as `how` says, on `measured` over `state`.
+fn decided(state: &PhyState, measured: Measured, how: Decide) -> Decided {
+    match how {
+        Decide::Fixed(decision) => measured.decide(decision),
+        Decide::Vendor(threshold) => vendor_decided(state, measured, threshold),
+    }
+}
 
 /// The models of a pass: PBUS and every analog host idle at once, the
 /// baseband enabled, the synthesizer ready at once, the estimator ready
@@ -68,9 +128,20 @@ fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritt
             period: 211,
         },
     });
+    devices.temperature = oer_chips_esp32s31_hal::radio::phy::devices::TemperatureSensor::new(
+        oer_chips_esp32s31_hal::radio::phy::devices::SensorOutput::Code(WARM_CODE),
+    );
     change(&mut devices);
     devices
 }
+
+/// The models' sensor code, which reads [`WARM`].
+const WARM_CODE: u8 = 183;
+
+/// The temperature the models' sensor reads, at the range the read
+/// selects: above 94, in another Wi-Fi PHY-I2C band than a state at zero,
+/// so a pass from it changes the band.
+const WARM: i16 = 115;
 
 fn ready() -> PhyDevices<AsWritten> {
     models(|_| {})
@@ -101,13 +172,13 @@ impl<A: Answers> PhyGrantProtectPort for Grant<'_, A> {
 fn results(
     state: &PhyState,
 ) -> (
-    crate::tracking::calibration::PhyCalibrationTrackingParameters,
+    (i16, i16, i16),
     crate::analog::dcode::PhyDcodeOutcome,
     [[u16; 4]; 3],
     crate::rx::gain_calibration::PhyRxGainTables,
 ) {
     (
-        state.calibration_tracking_parameters(None),
+        state.calibration_references(),
         *state.tx_results().dcode(),
         state.tx_dc_pwdet_parameters().dco,
         state.rx_gain_tables(),
@@ -176,7 +247,7 @@ const TUNED: ChannelRequest = ChannelRequest {
 fn transmit_due(state: &mut PhyState) {
     fresh(state);
     state.apply_temperature_outcome(at(50));
-    state.commit_common_reference();
+    state.commit_common_reference(temperature_of(state));
 }
 
 /// A state for a pass on [`TUNED`], both references and the temperature at
@@ -194,9 +265,10 @@ fn fresh(state: &mut PhyState) {
 fn program<A: Answers>(
     log: &mut JournalLog<A>,
     prepare: impl FnOnce(&mut PhyState),
-    threshold: Option<u8>,
+    threshold: u16,
 ) -> Ran<Result<CalibrationProgress, Stop>> {
     over(log, prepare, async |timer, hardware, grant, state| {
+        let decided = vendor_decided(state, Measured::new(temperature_of(state)), threshold);
         calibration::<RomShortDelay, _, _, _, _>(
             timer,
             hardware,
@@ -204,7 +276,7 @@ fn program<A: Answers>(
             &mut NoopPhyTargetObserver,
             state,
             TUNED,
-            threshold,
+            &decided,
         )
     })
 }
@@ -349,6 +421,10 @@ fn vendor_order<A: Answers>(
     branches: Branches,
 ) -> Result<CalibrationProgress, Failure> {
     use oer_chips_esp32s31_hal::radio::phy::{baseband, frequency};
+    // Each branch's reference is the temperature that decided it (tasks/682;
+    // the vendor commits the reading its channel's restore made, which the
+    // pass's pair states).
+    let decided_at = temperature_of(state);
     let mut progress = CalibrationProgress::default();
     if matches!(branches, Branches::Both) {
         grant.set_grant_protect(true).expect("the grant is free");
@@ -357,7 +433,7 @@ fn vendor_order<A: Answers>(
         crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
         release(hardware, grant);
         steps?;
-        state.commit_common_reference();
+        state.commit_common_reference(decided_at);
         progress.common = true;
     }
     grant.set_grant_protect(true).expect("the grant is free");
@@ -375,7 +451,7 @@ fn vendor_order<A: Answers>(
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
     release(hardware, grant);
     steps?;
-    state.commit_transmit_reference();
+    state.commit_transmit_reference(decided_at);
     progress.transmit = true;
     Ok(progress)
 }
@@ -393,7 +469,7 @@ type Difference = Option<oer_tools_test_journal::Difference<oer_tools_test_journ
 fn compared(
     make: impl Fn() -> PhyDevices<AsWritten>,
     prepare: fn(&mut PhyState),
-    threshold: Option<u8>,
+    threshold: u16,
     branches: Branches,
 ) -> (Difference, [Answered; 2]) {
     let mut first = None;
@@ -430,7 +506,7 @@ fn compared(
 
 /// Both branches due: the program's trace is the vendor's, each branch
 /// bracketed by its grant where the vendor's is, both references written
-/// at the temperature the channel read.
+/// at the temperature that decided them, not the one the channel read.
 #[test]
 fn both_branches_trace_the_vendor_s_order() {
     let (difference, [ours, vendor]) = compared(ready, fresh, DUE, Branches::Both);
@@ -451,15 +527,9 @@ fn both_branches_trace_the_vendor_s_order() {
     let (_, seeded_codes, seeded_rows, _) = results(&seeded);
     assert_ne!(codes, seeded_codes, "the D-codes are written");
     assert_ne!(rows, seeded_rows, "the TX DC rows are written");
-    let parameters = ours.state.calibration_tracking_parameters(None);
-    assert_eq!(
-        parameters.common_reference_temperature,
-        parameters.current_temperature
-    );
-    assert_eq!(
-        parameters.transmit_reference_temperature,
-        parameters.current_temperature
-    );
+    let (temperature, common, transmit) = ours.state.calibration_references();
+    assert_eq!((common, transmit), (0, 0), "the decided 0");
+    assert_eq!(temperature, WARM, "the channel's reading");
 }
 
 /// The transmit branch alone: the common one's reference is at the
@@ -491,6 +561,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
     let mut log = JournalLog::new(ready());
     let memories = RadioMemories::new(&mut log, 0);
     let mut state = after;
+    let decided = vendor_decided(&state, Measured::new(temperature_of(&state)), THRESHOLD);
     let mut grant = Grant {
         log: &log,
         held: false,
@@ -505,7 +576,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
             &mut NoopPhyTargetObserver,
             &mut state,
             TUNED,
-            THRESHOLD,
+            &decided,
         )
     })
     .expect("each memory holds its block's window");
@@ -536,7 +607,7 @@ fn places<A: Answers>(
 fn a_fault_ends_in_the_take_downs(
     make: fn() -> PhyDevices<AsWritten>,
     prepare: fn(&mut PhyState),
-    threshold: Option<u8>,
+    threshold: u16,
     branches: Branches,
     fault: fn(&Failure) -> bool,
 ) {
@@ -684,7 +755,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
     type Case = (
         fn() -> PhyDevices<AsWritten>,
         fn(&mut PhyState),
-        Option<u8>,
+        u16,
         fn(&Failure) -> bool,
         WaitSite,
     );
@@ -765,14 +836,15 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
     }
 }
 
-/// A state whose common reference is the temperature, 50, and whose
-/// transmit reference is `delta` below it.
+/// A state whose common reference is the temperature, [`WARM`] (what the
+/// pass's measurement reads), and whose transmit reference is `delta`
+/// below it.
 fn transmit_behind(state: &mut PhyState, delta: i16) {
     fresh(state);
-    state.apply_temperature_outcome(at(50 - delta));
-    state.commit_transmit_reference();
-    state.apply_temperature_outcome(at(50));
-    state.commit_common_reference();
+    state.apply_temperature_outcome(at(WARM - delta));
+    state.commit_transmit_reference(temperature_of(state));
+    state.apply_temperature_outcome(at(WARM));
+    state.commit_common_reference(temperature_of(state));
 }
 
 /// The transmit branch is decided by the threshold the pass is given,
@@ -781,7 +853,7 @@ fn transmit_behind(state: &mut PhyState, delta: i16) {
 /// grant show whether it ran.
 #[test]
 fn the_transmit_branch_is_decided_by_the_threshold_given() {
-    for (delta, threshold, runs) in [(20, Some(10), true), (35, Some(40), false)] {
+    for (delta, threshold, runs) in [(20, 10, true), (35, 40, false)] {
         let mut log = JournalLog::new(ready());
         let ran = program(&mut log, |state| transmit_behind(state, delta), threshold);
         assert_eq!(
@@ -819,23 +891,12 @@ fn warm(state: &mut PhyState) {
     state.apply_temperature_outcome(at(60));
 }
 
-/// The pass's policy: every child enabled, the calibration's threshold
-/// `threshold`, the RFPLL's the state's own.
-const fn policy(threshold: Option<u8>) -> crate::tracking::parameters::PhyParamTrackingPolicy {
-    crate::tracking::parameters::PhyParamTrackingPolicy {
-        tracking_inhibited: false,
-        rfpll_cap_tracking_enabled: true,
-        rfpll_cap_tracking_threshold: None,
-        calibration_tracking_threshold: threshold,
-        calibration_tracking_enabled: true,
-    }
-}
-
-/// The program's pass under `policy` over a state `prepare` set.
+/// The program's pass over a state `prepare` set: the measurement, then
+/// the pass decided as `how` says on it.
 fn pass<A: Answers>(
     log: &mut JournalLog<A>,
     prepare: impl FnOnce(&mut PhyState),
-    policy: crate::tracking::parameters::PhyParamTrackingPolicy,
+    how: Decide,
 ) -> Ran<
     Result<
         crate::tracking::parameters::PhyParamTrackingOutcome,
@@ -843,6 +904,10 @@ fn pass<A: Answers>(
     >,
 > {
     over(log, prepare, async |timer, hardware, grant, state| {
+        let measured =
+            crate::target_port::pass::measure(timer, hardware, state, &mut NoopPhyTargetObserver)
+                .map_err(crate::target_port::TargetPhyParamTrackingError::Step)?;
+        let decided = decided(state, measured, how);
         crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
             timer,
             hardware,
@@ -850,82 +915,41 @@ fn pass<A: Answers>(
             &mut NoopPhyTargetObserver,
             state,
             TUNED,
-            policy,
+            decided,
         )
     })
 }
 
-/// The pass's children, in the vendor's order.
+/// The pass's steps, in their order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Child {
+    Temperature,
     Rfpll,
     WifiI2c,
     TxPower,
     Calibration,
-    Temperature,
 }
 
-/// `phy_param_track_tot`'s children written out in its order (SOURCE:
-/// libphy `phy_param_track_tot`): the RFPLL capacitance when the policy
-/// enables it, the Wi-Fi PHY-I2C band, the Wi-Fi TX power, the
-/// calibration tracking when enabled, the temperature. Each child's answer
-/// is its part of the outcome; a child that fails ends the order there,
-/// named. Before each child, the analog bus's commands so far are kept in
-/// `commands`.
+/// The pass written out in its order: the temperature measured first (the
+/// vendor's last child of `phy_param_track_tot`, before the pass here: the
+/// owner's word, 2026-12-14, oer-notes `tasks/682`), the decision made on
+/// it, then `phy_param_track_tot`'s children in its order (SOURCE: libphy
+/// `phy_param_track_tot`): the RFPLL capacitance, the Wi-Fi PHY-I2C band,
+/// the Wi-Fi TX power, the calibration tracking, each as the decision
+/// names it. Each child's answer is its part of the outcome; a step that
+/// fails ends the order there, named. Before each step, the analog bus's
+/// commands so far are kept in `commands`.
 async fn vendor_pass(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>,
     grant: &mut Grant<'_, PhyDevices<AsWritten>>,
     state: &mut PhyState,
-    policy: crate::tracking::parameters::PhyParamTrackingPolicy,
+    how: Decide,
     commands: &mut std::vec::Vec<(Child, usize)>,
 ) -> Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child> {
-    let mut outcome = crate::tracking::parameters::PhyParamTrackingOutcome {
-        tracking_inhibited: policy.tracking_inhibited,
-        rfpll_corrected: false,
-        wifi_i2c_changed: false,
-        tx_power: crate::tracking::parameters::TxPowerProgress::default(),
-        calibration: CalibrationProgress::default(),
-    };
-    if policy.tracking_inhibited {
-        return Ok(outcome);
-    }
     let mut before = |child, grant: &Grant<'_, PhyDevices<AsWritten>>| {
         commands.push((child, grant.log.answers().analog.commands()));
     };
-    if policy.rfpll_cap_tracking_enabled {
-        before(Child::Rfpll, grant);
-        outcome.rfpll_corrected = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-            timer,
-            hardware,
-            grant,
-            state,
-            TUNED,
-            policy.rfpll_cap_tracking_threshold,
-        )
-        .map_err(|_| Child::Rfpll)?;
-    }
-    before(Child::WifiI2c, grant);
-    outcome.wifi_i2c_changed =
-        crate::tracking::i2c::track(timer, hardware, state).map_err(|_| Child::WifiI2c)?;
-    before(Child::TxPower, grant);
-    outcome.tx_power.wifi = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-        timer, hardware, grant, state, TUNED,
-    )
-    .map_err(|_| Child::TxPower)?;
-    if policy.calibration_tracking_enabled {
-        before(Child::Calibration, grant);
-        outcome.calibration = calibration::<RomShortDelay, _, _, _, _>(
-            timer,
-            hardware,
-            grant,
-            &mut NoopPhyTargetObserver,
-            state,
-            TUNED,
-            policy.calibration_tracking_threshold,
-        )
-        .map_err(|_| Child::Calibration)?;
-    }
     before(Child::Temperature, grant);
     let temperature = crate::analog::temperature::temperature(
         timer,
@@ -935,7 +959,54 @@ async fn vendor_pass(
     )
     .map_err(|_| Child::Temperature)?;
     state.apply_temperature_outcome(temperature);
-    Ok(outcome)
+    let decided = decided(
+        state,
+        Measured::new(
+            crate::tracking::temperature::Temperature::from_sensor_units(temperature.temperature),
+        ),
+        how,
+    );
+    let decision = decided.decision();
+    before(Child::Rfpll, grant);
+    let rfpll_corrected = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+        timer,
+        hardware,
+        grant,
+        state,
+        TUNED,
+        decision.rfpll,
+    )
+    .map_err(|_| Child::Rfpll)?;
+    before(Child::WifiI2c, grant);
+    let wifi_i2c_changed =
+        crate::tracking::i2c::track(timer, hardware, state).map_err(|_| Child::WifiI2c)?;
+    before(Child::TxPower, grant);
+    let wifi = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+        timer,
+        hardware,
+        grant,
+        state,
+        TUNED,
+        decision.tx_power,
+    )
+    .map_err(|_| Child::TxPower)?;
+    before(Child::Calibration, grant);
+    let calibration = calibration::<RomShortDelay, _, _, _, _>(
+        timer,
+        hardware,
+        grant,
+        &mut NoopPhyTargetObserver,
+        state,
+        TUNED,
+        &decided,
+    )
+    .map_err(|_| Child::Calibration)?;
+    Ok(crate::tracking::parameters::PhyParamTrackingOutcome {
+        rfpll_corrected,
+        wifi_i2c_changed,
+        tx_power: crate::tracking::parameters::TxPowerProgress { wifi },
+        calibration,
+    })
 }
 
 /// The program's pass, as it ran.
@@ -956,7 +1027,7 @@ type VendorPass = Ran<Result<crate::tracking::parameters::PhyParamTrackingOutcom
 fn compared_pass(
     make: impl Fn() -> PhyDevices<AsWritten>,
     prepare: fn(&mut PhyState),
-    policy: crate::tracking::parameters::PhyParamTrackingPolicy,
+    how: Decide,
 ) -> (
     Difference,
     OurPass,
@@ -968,10 +1039,10 @@ fn compared_pass(
     let mut commands = std::vec::Vec::new();
     let difference = oer_tools_test_journal::compare_runs(
         make,
-        |log| ours = Some(pass(log, prepare, policy)),
+        |log| ours = Some(pass(log, prepare, how)),
         |log| {
             theirs = Some(over(log, prepare, async |timer, hardware, grant, state| {
-                vendor_pass(timer, hardware, grant, state, policy, &mut commands).await
+                vendor_pass(timer, hardware, grant, state, how, &mut commands).await
             }));
         },
     );
@@ -987,7 +1058,7 @@ fn compared_pass(
 /// among them, and the state's results are the vendor order's.
 #[test]
 fn the_pass_traces_the_vendor_s_order_and_reports_each_child() {
-    let (difference, ours, theirs, _) = compared_pass(ready, warm, policy(DUE));
+    let (difference, ours, theirs, _) = compared_pass(ready, warm, Decide::Fixed(ALL));
     assert_eq!(difference, None);
     let Ok(outcome) = ours.answer else {
         panic!("the pass ends: {:?}", ours.answer)
@@ -1011,10 +1082,10 @@ fn the_pass_traces_the_vendor_s_order_and_reports_each_child() {
 /// memory), and the outcome names no correction.
 #[test]
 fn a_pass_without_the_rfpll_writes_none_of_it() {
-    let without = crate::tracking::parameters::PhyParamTrackingPolicy {
-        rfpll_cap_tracking_enabled: false,
-        ..policy(DUE)
-    };
+    let without = Decide::Fixed(TrackingDecision {
+        rfpll: Branch::Keep,
+        ..ALL
+    });
     let (difference, ours, theirs, _) = compared_pass(ready, warm, without);
     assert_eq!(difference, None);
     let Ok(outcome) = ours.answer else {
@@ -1024,7 +1095,7 @@ fn a_pass_without_the_rfpll_writes_none_of_it() {
     assert!(!outcome.rfpll_corrected);
     let with = {
         let mut log = JournalLog::new(ready());
-        let _ran = pass(&mut log, warm, policy(DUE));
+        let _ran = pass(&mut log, warm, Decide::Fixed(ALL));
         places(&log).len()
     };
     let mut log = JournalLog::new(ready());
@@ -1038,11 +1109,11 @@ fn a_pass_without_the_rfpll_writes_none_of_it() {
 #[test]
 fn the_policy_s_calibration_threshold_decides_the_branch() {
     for (prepare, threshold, runs) in [
-        (behind_20 as fn(&mut PhyState), Some(10), true),
-        (behind_35, Some(40), false),
+        (behind_20 as fn(&mut PhyState), 10, true),
+        (behind_35, 40, false),
     ] {
         let mut log = JournalLog::new(ready());
-        let ran = pass(&mut log, prepare, policy(threshold));
+        let ran = pass(&mut log, prepare, Decide::Vendor(threshold));
         let Ok(outcome) = ran.answer else {
             panic!("the pass ends: {:?}", ran.answer)
         };
@@ -1072,7 +1143,7 @@ fn behind_35(state: &mut PhyState) {
 /// child's where it keeps one.
 #[test]
 fn a_failed_child_ends_the_pass_with_its_error() {
-    let (_, _, _, commands) = compared_pass(ready, warm, policy(DUE));
+    let (_, _, _, commands) = compared_pass(ready, warm, Decide::Fixed(ALL));
     for (child, site) in [
         (Child::Rfpll, None),
         (Child::WifiI2c, Some(WaitSite::TrackingField)),
@@ -1082,7 +1153,8 @@ fn a_failed_child_ends_the_pass_with_its_error() {
             .iter()
             .find(|(named, _)| *named == child)
             .expect("the child runs in the whole pass");
-        let (difference, ours, theirs, _) = compared_pass(|| stuck_from(first), warm, policy(DUE));
+        let (difference, ours, theirs, _) =
+            compared_pass(|| stuck_from(first), warm, Decide::Fixed(ALL));
         assert_eq!(
             theirs.answer,
             Err(child),
@@ -1107,41 +1179,47 @@ fn a_failed_child_ends_the_pass_with_its_error() {
     }
 }
 
-/// An inhibited pass runs no child: no access, no grant.
+/// A decision that names no branch writes nothing but the measurement and
+/// the band's change: the trace is the temperature's read and the Wi-Fi
+/// PHY-I2C band alone, and no grant is asked.
 #[test]
-fn an_inhibited_pass_runs_no_child() {
-    let mut log = JournalLog::new(ready());
-    let ran = pass(
-        &mut log,
-        fresh,
-        crate::tracking::parameters::PhyParamTrackingPolicy {
-            tracking_inhibited: true,
-            ..policy(DUE)
+fn a_decision_that_names_no_branch_writes_nothing() {
+    let mut ours = None;
+    let difference = oer_tools_test_journal::compare_runs(
+        ready,
+        |log| ours = Some(pass(log, warm, Decide::Fixed(NONE))),
+        |log| {
+            let _ran = over(log, warm, async |timer, hardware, _grant, state| {
+                let temperature = crate::analog::temperature::temperature(
+                    timer,
+                    hardware,
+                    state.record_mut(),
+                    WaitSite::TrackingTemperature,
+                )
+                .expect("the temperature is read");
+                state.apply_temperature_outcome(temperature);
+                crate::tracking::i2c::track(timer, hardware, state).expect("the I2C band ends");
+            });
         },
     );
-    let Ok(outcome) = ran.answer else {
-        panic!("an inhibited pass ends")
+    assert_eq!(difference, None);
+    let Some(ran) = ours else {
+        panic!("the pass ran")
     };
-    assert!(outcome.tracking_inhibited);
+    let Ok(outcome) = ran.answer else {
+        panic!("the pass ends: {:?}", ran.answer)
+    };
+    assert!(!outcome.rfpll_corrected);
+    assert!(!outcome.tx_power.wifi);
     assert_eq!(outcome.calibration, CalibrationProgress::default());
     assert!(ran.edges.is_empty());
-    let acquired = {
-        let mut log = JournalLog::new(ready());
-        let _ran = over(
-            &mut log,
-            fresh,
-            async |_timer, _hardware, _grant, _state| {},
-        );
-        places(&log).len()
-    };
-    assert_eq!(places(&log).len(), acquired);
 }
 
 /// A child's failure ends the pass with it: the calibration's RX gain
-/// stopped, the temperature after it is not read (the record's last site
-/// is the RX gain's), the pass's error is the calibration's.
+/// stopped (the record's last site is the RX gain's), the pass's error is
+/// the calibration's.
 #[test]
-fn a_failed_child_ends_the_pass_before_the_temperature() {
+fn a_failed_child_ends_the_pass_with_the_calibration_s_error() {
     let mut log = JournalLog::new(models(|devices| {
         devices.fe.estimator = Estimator::new(EstimatorScript {
             ready: Readiness::For(0),
@@ -1150,7 +1228,7 @@ fn a_failed_child_ends_the_pass_before_the_temperature() {
             signal: Signal::Constant([0; 4]),
         });
     }));
-    let ran = pass(&mut log, warm, policy(DUE));
+    let ran = pass(&mut log, warm, Decide::Fixed(ALL));
     assert!(
         matches!(
             ran.answer,
@@ -1165,35 +1243,42 @@ fn a_failed_child_ends_the_pass_before_the_temperature() {
     );
 }
 
-/// A policy without the RFPLL and the calibration runs neither: the trace
-/// is the vendor order's without them, the outcome names neither, and the
+/// A decision without the RFPLL and the calibration runs neither: the
+/// trace is the measurement and the order's other children, the outcome names neither, and the
 /// one grant asked is the TX power's around its gain publication
 /// (`phy_wifi_set_tx_gain_new`), requested then released.
 #[test]
 fn a_disabled_child_does_not_run() {
-    let disabled = crate::tracking::parameters::PhyParamTrackingPolicy {
-        rfpll_cap_tracking_enabled: false,
-        calibration_tracking_enabled: false,
-        ..policy(DUE)
-    };
+    let disabled = Decide::Fixed(TrackingDecision {
+        rfpll: Branch::Keep,
+        common: Branch::Keep,
+        transmit: Branch::Keep,
+        ..ALL
+    });
     let mut ours = None;
     let difference = oer_tools_test_journal::compare_runs(
         ready,
         |log| ours = Some(pass(log, warm, disabled)),
         |log| {
             let _ran = over(log, warm, async |timer, hardware, grant, state| {
-                crate::tracking::i2c::track(timer, hardware, state).expect("the I2C band ends");
-                crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                    timer, hardware, grant, state, TUNED,
-                )
-                .expect("the TX power ends");
-                crate::analog::temperature::temperature(
+                let temperature = crate::analog::temperature::temperature(
                     timer,
                     hardware,
                     state.record_mut(),
                     WaitSite::TrackingTemperature,
                 )
                 .expect("the temperature is read");
+                state.apply_temperature_outcome(temperature);
+                crate::tracking::i2c::track(timer, hardware, state).expect("the I2C band ends");
+                crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                    timer,
+                    hardware,
+                    grant,
+                    state,
+                    TUNED,
+                    Branch::Run,
+                )
+                .expect("the TX power ends");
             });
         },
     );
@@ -1225,6 +1310,7 @@ fn power_gain_base(state: &PhyState) -> i8 {
     crate::tracking::power::decide_tx_power_tracking(
         crate::tracking::power::PhyTxPowerTrackingRequest { enabled: true },
         state.tx_power_tracking_parameters(),
+        Branch::Run,
     )
     .gain_base
 }
@@ -1287,7 +1373,12 @@ fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
                 power_due,
                 async |timer, hardware, grant, state| {
                     crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, TUNED,
+                        timer,
+                        hardware,
+                        grant,
+                        state,
+                        TUNED,
+                        Branch::Run,
                     )
                 },
             ));
@@ -1328,11 +1419,21 @@ fn an_unchanged_gain_base_touches_no_hardware() {
         power_due,
         async |timer, hardware, grant, state| {
             let first = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                timer, hardware, grant, state, TUNED,
+                timer,
+                hardware,
+                grant,
+                state,
+                TUNED,
+                Branch::Run,
             );
             let accesses = grant.log.accesses().len();
             let second = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                timer, hardware, grant, state, TUNED,
+                timer,
+                hardware,
+                grant,
+                state,
+                TUNED,
+                Branch::Run,
             );
             (first, second, grant.log.accesses().len() - accesses)
         },
@@ -1362,7 +1463,12 @@ fn a_refused_grant_takes_down_the_bbpll_calibration() {
                     // Held already: the request is refused.
                     grant.held = true;
                     crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, TUNED,
+                        timer,
+                        hardware,
+                        grant,
+                        state,
+                        TUNED,
+                        Branch::Run,
                     )
                 },
             ));
@@ -1498,7 +1604,12 @@ fn the_rfpll_corrects_in_the_vendor_order() {
                 rfpll_due,
                 async |timer, hardware, grant, state| {
                     let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, TUNED, DUE,
+                        timer,
+                        hardware,
+                        grant,
+                        state,
+                        TUNED,
+                        Branch::Run,
                     );
                     (answer, timer.now())
                 },
@@ -1527,7 +1638,7 @@ fn the_rfpll_corrects_in_the_vendor_order() {
     assert_eq!(delta, Ok(-1), "the memory's correction ran");
     assert_eq!(
         ours.state
-            .rfpll_tracking_request(TUNED, None)
+            .rfpll_tracking_request(TUNED)
             .reference_temperature,
         40
     );
@@ -1547,7 +1658,12 @@ fn an_rfpll_not_due_touches_no_hardware() {
         async |timer, hardware, grant, state| {
             let accesses = grant.log.accesses().len();
             let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                timer, hardware, grant, state, TUNED, THRESHOLD,
+                timer,
+                hardware,
+                grant,
+                state,
+                TUNED,
+                Branch::Keep,
             );
             (answer, grant.log.accesses().len() - accesses)
         },
@@ -1556,7 +1672,7 @@ fn an_rfpll_not_due_touches_no_hardware() {
     assert_eq!(ran.edges, []);
     assert_eq!(
         ran.state
-            .rfpll_tracking_request(TUNED, None)
+            .rfpll_tracking_request(TUNED)
             .reference_temperature,
         0
     );
@@ -1579,7 +1695,12 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
                 rfpll_due,
                 async |timer, hardware, grant, state| {
                     crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, TUNED, DUE,
+                        timer,
+                        hardware,
+                        grant,
+                        state,
+                        TUNED,
+                        Branch::Run,
                     )
                 },
             ));
@@ -1608,7 +1729,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
     );
     assert_eq!(
         ours.state
-            .rfpll_tracking_request(TUNED, None)
+            .rfpll_tracking_request(TUNED)
             .reference_temperature,
         0
     );
@@ -1649,7 +1770,12 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
                 rfpll_due,
                 async |timer, hardware, grant, state| {
                     crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
-                        timer, hardware, grant, state, TUNED, DUE,
+                        timer,
+                        hardware,
+                        grant,
+                        state,
+                        TUNED,
+                        Branch::Run,
                     )
                 },
             ));
@@ -1671,7 +1797,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(
         ours.state
-            .rfpll_tracking_request(TUNED, None)
+            .rfpll_tracking_request(TUNED)
             .reference_temperature,
         40
     );
@@ -1701,13 +1827,14 @@ struct Stretch {
     settles: u64,
 }
 
-/// The pass under `policy` over `make`'s models on a marked journal, from
-/// a new state `prepare` set, TSENS acquired: a microsecond a sample, each
-/// settle marked.
+/// The pass decided as `how` says, on the state's temperature, over
+/// `make`'s models on a marked journal, from a new state `prepare` set,
+/// TSENS acquired: a microsecond a sample, each settle marked. The
+/// measurement before it is not the pass's stretch.
 fn stretch<A: Answers>(
     make: impl FnOnce() -> A,
     prepare: impl FnOnce(&mut PhyState),
-    policy: crate::tracking::parameters::PhyParamTrackingPolicy,
+    how: Decide,
 ) -> Stretch {
     use crate::journal_runs::{Mark, Marking};
     use oer_portable_clock::Clock;
@@ -1717,6 +1844,7 @@ fn stretch<A: Answers>(
     let counter = Marking::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
+    let decided = decided(&state, Measured::new(temperature_of(&state)), how);
     let (answer, micros) = with_sensed_hardware(log, memories, |hardware| {
         let began = counter.now().as_micros();
         let answer = crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
@@ -1726,7 +1854,7 @@ fn stretch<A: Answers>(
             &mut NoopPhyTargetObserver,
             &mut state,
             TUNED,
-            policy,
+            decided,
         );
         (answer, counter.now().as_micros().saturating_sub(began))
     })
@@ -1782,13 +1910,21 @@ fn the_light_pass_is_one_stretch_within_its_bound() {
     use crate::target_port::pass::PASS_LIGHT_STRETCH;
     // The RFPLL's 2 µs, its search's sixty capacitor settles of 5 µs and
     // 494 observation settles of 20 µs; the band's two field writes; the
-    // TX power's force and release, 2 µs each; the temperature's ten
-    // observation settles.
+    // TX power's force and release, 2 µs each. The temperature is the
+    // measurement before the pass, not in it.
     assert_eq!(
         PASS_LIGHT_STRETCH.as_micros(),
-        (2 + 60 * 5 + 494 * 20) + 2 * 4 * 20 + 2 * 2 + 10 * 20
+        (2 + 60 * 5 + 494 * 20) + 2 * 4 * 20 + 2 * 2
     );
-    let light = stretch(longest, warm, policy(Some(u8::MAX)));
+    let light = stretch(
+        longest,
+        warm,
+        Decide::Fixed(TrackingDecision {
+            common: Branch::Keep,
+            transmit: Branch::Keep,
+            ..ALL
+        }),
+    );
     every_child(light.outcome);
     assert_eq!(light.outcome.calibration, CalibrationProgress::default());
     within_its_bound(&light, PASS_LIGHT_STRETCH);
@@ -1817,9 +1953,9 @@ fn the_common_pass_is_one_stretch_within_its_bound() {
         longest,
         |state| {
             warm(state);
-            state.commit_transmit_reference();
+            state.commit_transmit_reference(temperature_of(state));
         },
-        policy(THRESHOLD),
+        Decide::Vendor(THRESHOLD),
     );
     every_child(common.outcome);
     assert_eq!(
@@ -1857,9 +1993,9 @@ fn the_transmit_pass_is_one_stretch_within_its_bound() {
         longest,
         |state| {
             warm(state);
-            state.commit_common_reference();
+            state.commit_common_reference(temperature_of(state));
         },
-        policy(THRESHOLD),
+        Decide::Vendor(THRESHOLD),
     );
     every_child(transmit.outcome);
     assert_eq!(
@@ -1884,7 +2020,7 @@ fn the_longest_pass_is_one_stretch_within_its_bound() {
         PASS_COMMON_STRETCH.as_micros() + PASS_TRANSMIT_STRETCH.as_micros()
             - PASS_LIGHT_STRETCH.as_micros()
     );
-    let both = stretch(longest, warm, policy(DUE));
+    let both = stretch(longest, warm, Decide::Fixed(ALL));
     every_child(both.outcome);
     assert_eq!(
         both.outcome.calibration,
@@ -1894,7 +2030,15 @@ fn the_longest_pass_is_one_stretch_within_its_bound() {
         }
     );
     within_its_bound(&both, PASS_LONGEST_STRETCH);
-    let light = stretch(longest, warm, policy(Some(u8::MAX)));
+    let light = stretch(
+        longest,
+        warm,
+        Decide::Fixed(TrackingDecision {
+            common: Branch::Keep,
+            transmit: Branch::Keep,
+            ..ALL
+        }),
+    );
     assert!(
         light.micros < both.micros,
         "{} {}",

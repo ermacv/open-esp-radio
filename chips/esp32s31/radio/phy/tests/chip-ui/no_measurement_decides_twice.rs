@@ -1,0 +1,16 @@
+#![no_std]
+use oer_chips_esp32s31_radio_phy::tracking::{Branch, Measured, TrackingDecision};
+
+const ALL: TrackingDecision = TrackingDecision {
+    rfpll: Branch::Run,
+    tx_power: Branch::Run,
+    common: Branch::Run,
+    transmit: Branch::Run,
+};
+
+/// A measurement is used once: the decision takes it.
+pub fn twice(measured: Measured) {
+    let _first = measured.decide(ALL);
+    #[cfg(ui_reject)]
+    let _second = measured.decide(ALL); // ui-error: E0382
+}

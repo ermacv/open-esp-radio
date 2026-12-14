@@ -499,6 +499,17 @@ impl PhyState {
         self.common.references.commit_rfpll(reference);
     }
 
+    /// The temperature and the calibration's two references, for a test
+    /// that reads what a pass committed.
+    #[cfg(test)]
+    pub(crate) const fn calibration_references(&self) -> (i16, i16, i16) {
+        (
+            self.common.temperature,
+            self.common.references.common(),
+            self.common.references.transmit(),
+        )
+    }
+
     /// The calibration tracking's common branch ended in success: its
     /// reference is the temperature that decided it.
     pub(crate) const fn commit_common_reference(

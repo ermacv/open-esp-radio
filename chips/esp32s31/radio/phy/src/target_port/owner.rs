@@ -15,12 +15,15 @@ use oer_chips_esp32s31_hal::radio::domain::{
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
-use crate::tracking::decision::{Decided, Measured};
+use crate::tracking::{
+    decision::{Decided, Measured},
+    parameters::PhyParamTrackingOutcome,
+};
 
 use super::{
-    PhyParamTrackingOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState,
-    PhyTargetObserver, PhyTargetPortError, TargetPhyParamTrackingError, radio_lifecycle,
-    select_phy_channel_with_hal, switch_phy_channel_with_hal_and_mac_restart,
+    PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState, PhyTargetObserver, PhyTargetPortError,
+    TargetPhyParamTrackingError, radio_lifecycle, select_phy_channel_with_hal,
+    switch_phy_channel_with_hal_and_mac_restart,
 };
 use super::{domain::register_state, registration::PhyRegisterFailed};
 use crate::channel::ChannelRequest;
@@ -395,22 +398,7 @@ where
         registers.reborrow(),
         sensor.reader(),
     );
-    let started = oer_portable_clock::Clock::now(timer).as_micros();
-    let temperature = crate::analog::temperature::temperature(
-        timer,
-        &mut registers,
-        parts.state.record_mut(),
-        crate::record::WaitSite::TrackingTemperature,
-    )?;
-    parts.state.apply_observed_temperature_outcome(
-        temperature,
-        Some(started),
-        Some(oer_portable_clock::Clock::now(timer).as_micros()),
-    );
-    observer.temperature_completed(temperature);
-    Ok(Measured::new(
-        crate::tracking::temperature::Temperature::from_sensor_units(temperature.temperature),
-    ))
+    super::pass::measure(timer, &mut registers, parts.state, observer)
 }
 
 /// Run one tracking pass with the protocols running, as the vendor's

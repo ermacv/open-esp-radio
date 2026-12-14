@@ -52,6 +52,46 @@ pub(crate) const PASS_LONGEST_STRETCH: oer_portable_time::Duration =
         PASS_COMMON_STRETCH.as_micros() + super::tracking::TRANSMIT_BRANCH_BOUND.as_micros(),
     );
 
+/// The pass's measurement: the sensor read once, the value and its window
+/// written into `state` (the record of what was measured and when, and the
+/// temperature the children read), given as the [`Measured`] the decision
+/// is made on. The vendor's last child of `phy_param_track_tot`, here before
+/// the pass.
+///
+/// # Errors
+///
+/// The reading's: its wait ran out, its site in the record.
+pub fn measure<T, R, O>(
+    timer: &T,
+    registers: &mut R,
+    state: &mut PhyState,
+    observer: &mut O,
+) -> Result<crate::tracking::decision::Measured, super::PhyTargetPortError>
+where
+    T: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
+    O: PhyTargetObserver,
+{
+    let started = oer_portable_clock::Clock::now(timer).as_micros();
+    let temperature = crate::analog::temperature::temperature(
+        timer,
+        registers,
+        state.record_mut(),
+        crate::record::WaitSite::TrackingTemperature,
+    )?;
+    state.apply_observed_temperature_outcome(
+        temperature,
+        Some(started),
+        Some(oer_portable_clock::Clock::now(timer).as_micros()),
+    );
+    observer.temperature_completed(temperature);
+    Ok(crate::tracking::decision::Measured::new(
+        crate::tracking::temperature::Temperature::from_sensor_units(temperature.temperature),
+    ))
+}
+
 /// One pass over `state` as `decided` names it: what each child committed. Every
 /// child is a plain function and no wait leaves through the timer, so the
 /// pass is one too: its longest stretch is the whole pass,

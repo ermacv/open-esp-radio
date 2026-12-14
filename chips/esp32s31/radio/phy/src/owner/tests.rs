@@ -129,19 +129,6 @@ fn the_calibration_snapshot_is_the_live_state_s() {
 }
 
 #[test]
-fn a_threshold_reaches_the_registered_state() {
-    let stops = core::cell::Cell::new(0);
-    let mut open = open(&stops);
-    open.set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
-    assert_eq!(
-        open.state()
-            .temperature_tracking_debug()
-            .calibration_threshold_override(),
-        Some(0)
-    );
-}
-
-#[test]
 fn the_record_is_read_through_either_guard_and_outlives_rf_closed() {
     use crate::record::{PhyRecord, Transaction, WaitSite};
     use oer_chips_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
