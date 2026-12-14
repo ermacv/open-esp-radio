@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::parabola::{NoVertex, Points, vertex};
 use crate::replay::{Curve, Lookup};
-use crate::{Component, Measure, Word};
+use crate::{Component, Measure, Reading, Word};
 
 /// One measured curve: its start, its least (tenths of a code) and the
 /// two components' curves the lookup answers from.
@@ -80,7 +80,7 @@ pub fn errors(
     curves: &[Measured],
     spacing: u16,
     points: Points,
-    noise: u16,
+    noise: Reading,
     runs: u32,
 ) -> (Vec<i64>, usize, usize, u64) {
     let mut errors = Vec::new();
@@ -145,7 +145,7 @@ pub fn far_start(
     start: Start,
     spacing: u16,
     points: Points,
-    noise: u16,
+    noise: Reading,
     runs: u32,
     bound: u32,
 ) -> Far {
@@ -249,12 +249,13 @@ fn tenths(value: i64) -> String {
 }
 
 /// The tables of `curves` with readings carrying `noise`.
-pub fn report(curves: &[Measured], noise: u16, runs: u32) -> String {
+pub fn report(curves: &[Measured], noise: Reading, runs: u32) -> String {
     let mut out = format!(
-        "{} curves, {runs} runs each, noise {noise} a reading\n\none fit from the start: \
+        "{} curves, {runs} runs each, noise {} a reading\n\none fit from the start: \
          points, spacing: vertex error in codes median / 90 % / max; no vertex: not convex %, \
          outside the points %; readings the model answered per mille\n",
-        curves.len()
+        curves.len(),
+        noise.get()
     );
     for points in [Points::Three, Points::Five] {
         for spacing in 4..=12 {
@@ -355,7 +356,7 @@ pub fn registration(scans: &[crate::record::Scan]) -> (Vec<Measured>, usize) {
 /// The tables of a registration's `curves` with readings carrying `noise`:
 /// how far each recorded start lies from the vendor's result, and the far
 /// start from the recorded start.
-pub fn registration_report(curves: &[Measured], left: usize, noise: u16, runs: u32) -> String {
+pub fn registration_report(curves: &[Measured], left: usize, noise: Reading, runs: u32) -> String {
     let mut away: BTreeMap<u64, usize> = BTreeMap::new();
     for measured in curves {
         let distance = (i64::from(measured.start).saturating_mul(10))
@@ -371,12 +372,13 @@ pub fn registration_report(curves: &[Measured], left: usize, noise: u16, runs: u
         .collect();
     let mut out = format!(
         "{} curves, {left} scans the step scan does not replay left out, {runs} runs each, noise \
-         {noise} a reading\n\nthe recorded start from the vendor's result, codes (curves): {}\n\n\
+         {} a reading\n\nthe recorded start from the vendor's result, codes (curves): {}\n\n\
          from the recorded start, three points, at most 8 fits, each fit without a vertex moving \
          to its least reading: spacing: fits needed (count of runs); runs without a vertex; vertex \
          from the vendor's result in codes median / 90 % / max; readings the model answered per \
          mille\n",
         curves.len(),
+        noise.get(),
         away.join(", ")
     );
     for spacing in [4, 8, 12] {

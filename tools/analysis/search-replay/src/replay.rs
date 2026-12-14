@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use crate::record::Scan;
-use crate::{Component, Measure, Word, step};
+use crate::{Code, Component, Measure, Reading, Word, step};
 
 /// Where the step scan replayed in the record's order left it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -152,20 +152,20 @@ impl Curve {
     }
 
     /// The reading at `code`, and whether the model gave it.
-    pub fn at(&self, code: u16) -> (u16, Answer) {
-        if let Some(&reading) = self.readings.get(&code) {
-            return (reading, Answer::Recorded);
+    pub fn at(&self, code: Code) -> (Reading, Answer) {
+        if let Some(&reading) = self.readings.get(&code.get()) {
+            return (Reading::new(reading), Answer::Recorded);
         }
         match self.fit {
-            Some(fit) => (fit.at(code), Answer::Modelled),
-            None => (u16::MAX, Answer::Modelled),
+            Some(fit) => (Reading::new(fit.at(code.get())), Answer::Modelled),
+            None => (Reading::new(u16::MAX), Answer::Modelled),
         }
     }
 
     /// The fitted parabola's value at `code`, in tenths of a reading,
     /// rounded; none without a fit.
-    pub fn fitted_tenths(&self, code: u16) -> Option<i64> {
-        self.fit.and_then(|fit| fit.at_tenths(code))
+    pub fn fitted_tenths(&self, code: Code) -> Option<i64> {
+        self.fit.and_then(|fit| fit.at_tenths(code.get()))
     }
 
     /// Where the fitted parabola is least, in tenths of a code, rounded, if
@@ -287,14 +287,14 @@ fn divide_rounded(numerator: i128, denominator: i128) -> Option<i128> {
 /// (the sum of three draws in `-noise..=noise`) on each reading.
 pub struct Lookup<'c> {
     curves: &'c [Curve; 2],
-    noise: u16,
+    noise: Reading,
     state: u64,
     /// The answers the model gave.
     pub modelled: u32,
 }
 
 impl<'c> Lookup<'c> {
-    pub fn new(curves: &'c [Curve; 2], noise: u16, seed: u64) -> Self {
+    pub fn new(curves: &'c [Curve; 2], noise: Reading, seed: u64) -> Self {
         Self {
             curves,
             noise,
@@ -307,10 +307,12 @@ impl<'c> Lookup<'c> {
         self.state ^= self.state << 13;
         self.state ^= self.state >> 7;
         self.state ^= self.state << 17;
-        let span = u64::from(self.noise).saturating_mul(2).saturating_add(1);
+        let span = u64::from(self.noise.get())
+            .saturating_mul(2)
+            .saturating_add(1);
         i64::try_from(self.state.checked_rem(span).unwrap_or_default())
             .unwrap_or_default()
-            .saturating_sub(i64::from(self.noise))
+            .saturating_sub(i64::from(self.noise.get()))
     }
 }
 
@@ -321,19 +323,19 @@ impl Measure for Lookup<'_> {
             Component::First => first,
             Component::Second => second,
         };
-        let (reading, answer) = curve.at(component.of(word));
+        let (reading, answer) = curve.at(Code::new(component.of(word)));
         if answer == Answer::Modelled {
             self.modelled = self.modelled.saturating_add(1);
         }
         let noise: i64 = (0..3).map(|_| self.draw()).sum();
-        u16::try_from(i64::from(reading).saturating_add(noise).max(0)).unwrap_or(u16::MAX)
+        u16::try_from(i64::from(reading.get()).saturating_add(noise).max(0)).unwrap_or(u16::MAX)
     }
 }
 
 /// The spread of one reading: the root mean square of the differences
 /// between two readings of one code within a scan's component, over the
 /// square root of two, rounded; `None` without a code read twice.
-pub fn noise(scans: &[Scan]) -> Option<u16> {
+pub fn noise(scans: &[Scan]) -> Option<Reading> {
     let mut squares = 0_u64;
     let mut pairs = 0_u64;
     for scan in scans {
@@ -351,7 +353,7 @@ pub fn noise(scans: &[Scan]) -> Option<u16> {
     }
     // sqrt(squares / pairs / 2).
     let variance = squares.checked_div(pairs.checked_mul(2)?)?;
-    u16::try_from(variance.isqrt()).ok()
+    u16::try_from(variance.isqrt()).ok().map(Reading::new)
 }
 
 #[cfg(test)]

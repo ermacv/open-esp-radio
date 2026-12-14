@@ -1,6 +1,6 @@
 use super::{result, scan};
-use crate::Counted;
 use crate::synthetic::Bowl;
+use crate::{Code, Counted};
 
 /// The radio's own cases of a component's result
 /// (`dc_power_detector.rs`'s tests): the same samples, the same code.
@@ -8,10 +8,16 @@ use crate::synthetic::Bowl;
 fn a_component_s_result_is_the_radio_s_on_its_own_cases() {
     // Up from 266: 200, 100, 150, 110; down from 246: 100, 120, 300.
     let mut samples = [200, 100, 150, 110, 100, 120, 300];
-    assert_eq!(result(&mut samples, 3, 256, 10, 10), 256);
+    assert_eq!(
+        result(&mut samples, 3, Code::new(256), 10, 10),
+        Code::new(256)
+    );
     // Up from 266: 100, 100, 121, 121; down from 246: 100, 100, 100.
     let mut samples = [100, 100, 121, 121, 100, 100, 100];
-    assert_eq!(result(&mut samples, 3, 256, 10, 10), 256);
+    assert_eq!(
+        result(&mut samples, 3, Code::new(256), 10, 10),
+        Code::new(256)
+    );
 }
 
 /// Near its start the scan lands on the least word; farther, its band

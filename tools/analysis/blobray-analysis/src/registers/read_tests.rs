@@ -195,7 +195,7 @@ fn read_states_and_sink_storage_are_reused() {
         assert_eq!(repeated.spent(), 0);
         let result = reads
             .reads(
-                0,
+                oer_tools_analysis_address::Address::<oer_tools_analysis_address::Image>::new(0),
                 &number(0x20000),
                 Width::Word,
                 MemoryKind::Load,
@@ -306,7 +306,7 @@ fn a_large_straight_line_function_gets_a_size_proportional_budget() {
     );
     let result = reads
         .reads(
-            0,
+            oer_tools_analysis_address::Address::<oer_tools_analysis_address::Image>::new(0),
             &number(0x20000),
             Width::Word,
             MemoryKind::Load,
@@ -369,7 +369,7 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
         );
         let result = reads
             .reads(
-                0,
+                oer_tools_analysis_address::Address::<oer_tools_analysis_address::Image>::new(0),
                 &number(0x20000),
                 Width::Word,
                 MemoryKind::Load,
@@ -401,7 +401,7 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
             .expect("next function still analyzed");
         let result = reads
             .reads(
-                0,
+                oer_tools_analysis_address::Address::<oer_tools_analysis_address::Image>::new(0),
                 &number(0x20000),
                 Width::Word,
                 MemoryKind::Load,

@@ -75,6 +75,7 @@
     clippy::unwrap_used,
     reason = "host tool: the ban covers the code an image reaches"
 )]
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_riscv_model::*;
 mod dispatch;
 #[cfg(test)]
@@ -84,7 +85,7 @@ mod tables;
 mod value_sets;
 mod values;
 pub use dispatch::{RecognizedTables, jump_tables};
-pub use references::PreparedReferences;
+pub use references::{PreparedReferences, ReferenceIndex};
 pub use tables::{
     JumpTableSource, ProvenTables, research_following_tables,
     research_following_tables_with_options,
@@ -424,8 +425,11 @@ fn analyze_pass(
     leaders[0] = true;
     work.push(input.extent.start);
     let in_scope = |address: u64| address >= input.extent.start && address < end;
-    for site in input.relocations.first_at(input.extent.start)..input.relocations.first_at(end) {
-        let raw = &input.relocations[site];
+    for site in input.relocations.between(
+        Offset::of_field("function start", input.extent.start)?,
+        Offset::of_field("function end", end)?,
+    ) {
+        let raw = input.relocations.relocation(site);
         control.checkpoint(1)?;
         if !in_scope(raw.offset) {
             continue;
@@ -554,10 +558,11 @@ fn analyze_pass(
         let mut relocated = None;
         let mut relevant = 0;
         let mut unknown = false;
-        for site in input.relocations.first_at(offset.saturating_sub(4))
-            ..input.relocations.first_at(offset.saturating_add(1))
-        {
-            let r = &input.relocations[site];
+        for site in input.relocations.between(
+            Offset::of_field("instruction offset", offset.saturating_sub(4))?,
+            Offset::of_field("instruction offset", offset.saturating_add(1))?,
+        ) {
+            let r = input.relocations.relocation(site);
             control.checkpoint(1)?;
             if input.image.is_some() {
                 break;

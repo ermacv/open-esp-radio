@@ -17,8 +17,8 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_tools_analysis_address::{Address, Image as Space};
 use oer_tools_analysis_journal_run::{
     image::Image,
-    planes::{self, Mark, Planed, Time},
-    run,
+    planes::{self, Asked, Mark, Planed, Time},
+    report, run,
 };
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
@@ -78,14 +78,15 @@ impl Step {
                 access.value
             ),
             Self::Time(time) => match time {
-                Time::Hold(micros) => format!("hold {micros} µs"),
-                Time::Timer(micros) => format!("timer {micros} µs"),
+                Time::Hold(asked) => format!("hold {} µs", asked.as_micros()),
+                Time::Timer(asked) => format!("timer {} µs", asked.as_micros()),
                 Time::Wait { word, bound, ended } => format!(
-                    "wait {}+{:#05x}, bound {bound:?}, {ended:?}",
+                    "wait {}+{:#05x}, bound {:?}, {ended:?}",
                     word.region.name(),
-                    word.offset
+                    word.offset,
+                    bound.map(Asked::as_micros)
                 ),
-                Time::Unplaced(mark) => format!("mark {mark:?}"),
+                Time::Unplaced(mark) => format!("mark {}", report::shown(mark)),
             },
         }
     }

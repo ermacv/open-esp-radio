@@ -197,7 +197,10 @@ fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
     registers.set(Reg::RA, CODE.wrapping_add(6));
     assert_eq!(bus.call(at(HOLD), &mut registers), Called::Taken);
     assert_eq!(log.time().now(), 7);
-    assert_eq!(log.entries(), [Entry::Mark(Mark::Hold(7))]);
+    assert_eq!(
+        log.entries(),
+        [Entry::Mark(Mark::Hold(Asked::from_micros(7)))]
+    );
     assert_eq!(bus.labels, [(0, at(CODE.wrapping_add(4)))]);
     // A store after it is the next entry, from another address.
     assert_eq!(
@@ -260,7 +263,12 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
         Called::NotTaken
     );
     assert_eq!(bus.call(at(HOLD), &mut registers), Called::Taken);
-    assert_eq!(log.entries(), [Entry::Mark(Mark::Hold(ANSWERED.1))]);
+    assert_eq!(
+        log.entries(),
+        [Entry::Mark(Mark::Hold(Asked::from_micros(u64::from(
+            ANSWERED.1
+        ))))]
+    );
 }
 
 #[test]

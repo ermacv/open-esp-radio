@@ -1,6 +1,6 @@
 use super::*;
 use crate::blocks::{Border, Kind};
-use oer_tools_analysis_journal_run::planes::{Mark, view};
+use oer_tools_analysis_journal_run::planes::{Asked, Mark, view};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 
 const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
@@ -15,8 +15,8 @@ fn write(value: u32) -> Entry<Mark> {
     })
 }
 
-fn hold(micros: u32) -> Entry<Mark> {
-    Entry::Mark(Mark::Hold(micros))
+fn hold(micros: u64) -> Entry<Mark> {
+    Entry::Mark(Mark::Hold(Asked::from_micros(micros)))
 }
 
 fn block(ours: std::ops::Range<usize>, vendor: std::ops::Range<usize>) -> Block {

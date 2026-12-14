@@ -620,15 +620,17 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         Ok(())
     }
 
-    pub fn reads(
+    /// The uses of what the load at `at` reads.
+    pub fn reads<S>(
         &self,
-        offset: u64,
+        at: Address<S>,
         _address: &AbstractValue,
         width: Width,
         _access: MemoryKind,
         c: &mut Work,
     ) -> Result<ReadUses> {
-        self.source_reads(self.source_at(offset), width_mask(width), c)
+        // The engine keys its sites by their positions' numbers.
+        self.source_reads(self.source_at(u64::from(at.get())), width_mask(width), c)
     }
 
     pub(super) fn source_reads(

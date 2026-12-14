@@ -126,7 +126,7 @@ pub(super) fn visit(
             )?;
             raw.sort_unstable_by_key(|raw| (raw.offset, raw.index));
             let references = PreparedReferences::new(&raw, section.get() as u32, &isa, control)?;
-            for (index, raw) in references.iter().enumerate() {
+            for (index, raw) in references.places() {
                 control.checkpoint(1)?;
                 if oer_tools_analysis_riscv_program::rv32::kind(raw.relocation_type).role
                     == Role::PcRelativeLow
@@ -135,7 +135,7 @@ pub(super) fn visit(
                     let high = references
                         .pair(index)
                         .filter(|_| normalized.known)
-                        .and_then(|high| references.get(high));
+                        .map(|high| references.relocation(high));
                     visitor(raw, high, normalized, control)?;
                 }
             }

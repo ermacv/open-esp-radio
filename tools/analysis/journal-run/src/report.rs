@@ -8,7 +8,7 @@
 use oer_tools_analysis_address::{Address, Image};
 use oer_tools_test_journal::{Access, Direction, Width};
 
-use crate::planes::{self, Ended, Parting, Planed, Time, Viewed};
+use crate::planes::{self, Ended, Mark, Parting, Planed, Time, Viewed};
 
 #[cfg(test)]
 mod tests;
@@ -55,21 +55,35 @@ fn access(access: &Access) -> String {
     )
 }
 
+/// A mark as printed: a length asked for in microseconds, any other by
+/// its derived form.
+pub fn shown(mark: &Mark) -> String {
+    match mark {
+        Mark::Settle(asked) => format!("Settle({})", asked.as_micros()),
+        Mark::Timer(asked) => format!("Timer({})", asked.as_micros()),
+        Mark::Hold(asked) => format!("Hold({})", asked.as_micros()),
+        other => format!("{other:?}"),
+    }
+}
+
 fn time(time: &Time, samples: u32) -> String {
     match time {
-        Time::Hold(micros) => format!("hold {micros} µs"),
-        Time::Timer(micros) => format!("timer {micros} µs"),
+        Time::Hold(asked) => format!("hold {} µs", asked.as_micros()),
+        Time::Timer(asked) => format!("timer {} µs", asked.as_micros()),
         Time::Wait { word, bound, ended } => format!(
             "wait {}+{:#05x}, bound {}, {}, {samples} samples",
             word.region.name(),
             word.offset,
-            bound.map_or_else(|| "none".to_owned(), |micros| format!("{micros} µs")),
+            bound.map_or_else(
+                || "none".to_owned(),
+                |asked| format!("{} µs", asked.as_micros())
+            ),
             match ended {
                 Ended::Ready => "ready",
                 Ended::RanOut => "ran out",
             },
         ),
-        Time::Unplaced(mark) => format!("unplaced mark {mark:?}"),
+        Time::Unplaced(mark) => format!("unplaced mark {}", shown(mark)),
     }
 }
 

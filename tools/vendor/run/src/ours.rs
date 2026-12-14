@@ -10,7 +10,7 @@ use oer_chips_esp32s31_radio_phy::executor::wait::{
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
-use oer_tools_analysis_journal_run::planes::{self, Mark};
+use oer_tools_analysis_journal_run::planes::{self, Asked, Mark};
 
 use crate::{registration::Models, span::Analog};
 
@@ -54,7 +54,8 @@ impl<A: Answers> SettleCounter for Counting<'_, A> {
 
     fn sample(&self) -> u32 {
         if let Some(micros) = self.asked.take() {
-            self.log.mark(Mark::Settle(micros));
+            self.log
+                .mark(Mark::Settle(Asked::from_micros(u64::from(micros))));
         }
         self.log.time().sample()
     }
@@ -70,7 +71,8 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
         match kind {
             Waited::SettleSpun => {}
             Waited::SettleTimed | Waited::Completion | Waited::BusBusy => {
-                self.log.mark(Mark::Timer(asked_micros));
+                // The tally's word: the asked microseconds.
+                self.log.mark(Mark::Timer(Asked::from_micros(asked_micros)));
             }
         }
     }
@@ -169,12 +171,12 @@ mod tests {
         assert_eq!(
             log.entries(),
             [
-                Entry::Mark(Mark::Settle(2)),
+                Entry::Mark(Mark::Settle(Asked::from_micros(2))),
                 Entry::Mark(Mark::Polled {
                     reads: 3,
                     ready: true
                 }),
-                Entry::Mark(Mark::Timer(50)),
+                Entry::Mark(Mark::Timer(Asked::from_micros(50))),
                 Entry::Mark(Mark::PollBegan),
             ]
         );

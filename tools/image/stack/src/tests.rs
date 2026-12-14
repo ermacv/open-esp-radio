@@ -3838,7 +3838,7 @@ fn shared_sections_give_the_inline_chain_copied_ones_give() {
                 (function.address.get()..function.address.get() + function.size.get()).step_by(2)
             {
                 let expected: Vec<String> = copied
-                    .frames(u64::from(address))
+                    .frames(oer_tools_analysis_address::Address::new(address))
                     .unwrap()
                     .into_iter()
                     .filter_map(|frame| frame.function)
@@ -4157,7 +4157,7 @@ fn a_source_line_is_the_innermost_frame_s_file_and_line() {
             (function.address.get()..function.address.get() + function.size.get()).step_by(2)
         {
             let expected = copied
-                .frames(u64::from(address))
+                .frames(oer_tools_analysis_address::Address::new(address))
                 .unwrap()
                 .into_iter()
                 .find_map(|frame| match (frame.file, frame.line) {

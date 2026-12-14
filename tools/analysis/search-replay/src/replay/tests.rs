@@ -1,7 +1,7 @@
 use super::{Answer, Curve, Lookup, Mismatch, check, divide_rounded, noise};
 use crate::record::Scan;
 use crate::synthetic::Bowl;
-use crate::{Component, Measure, Word, step};
+use crate::{Code, Component, Measure, Reading, Word, step};
 
 /// The scan the step scan makes over `bowl` from `start`, as a record
 /// would hold it.
@@ -37,7 +37,10 @@ fn recorded(bowl: &mut Bowl, start: Word) -> (Scan, Word) {
 #[test]
 fn the_step_scan_replayed_in_its_record_s_order_gives_the_recorded_result() {
     for (least, noise) in [([256, 256], 0), ([250, 262], 4), ([262, 249], 9)] {
-        let (scan, result) = recorded(&mut Bowl::noisy(least, 4, noise, 7), [256, 256]);
+        let (scan, result) = recorded(
+            &mut Bowl::noisy(least, 4, Reading::new(noise), 7),
+            [256, 256],
+        );
         assert_eq!(scan.start(), Some([256, 256]));
         assert_eq!(check(&scan), Ok(result), "{least:?} {noise}");
     }
@@ -92,16 +95,28 @@ fn a_curve_answers_its_readings_and_models_the_codes_between() {
         .map(|code: u16| (code, 1000 + 3 * code.abs_diff(258).pow(2)))
         .collect();
     let curve = Curve::of(&points);
-    assert_eq!(curve.at(268), (1300, Answer::Recorded));
-    assert_eq!(curve.at(258), (1000, Answer::Modelled));
-    assert_eq!(curve.at(255), (1027, Answer::Modelled));
+    assert_eq!(
+        curve.at(Code::new(268)),
+        (Reading::new(1300), Answer::Recorded)
+    );
+    assert_eq!(
+        curve.at(Code::new(258)),
+        (Reading::new(1000), Answer::Modelled)
+    );
+    assert_eq!(
+        curve.at(Code::new(255)),
+        (Reading::new(1027), Answer::Modelled)
+    );
     assert_eq!(curve.least(), Some(258));
 }
 
 #[test]
 fn repeated_readings_average_and_give_the_noise() {
     let curve = Curve::of(&[(10, 100), (10, 104), (11, 200), (12, 300)]);
-    assert_eq!(curve.at(10), (102, Answer::Recorded));
+    assert_eq!(
+        curve.at(Code::new(10)),
+        (Reading::new(102), Answer::Recorded)
+    );
     let scan = Scan {
         pass: 0,
         row: 0,
@@ -111,7 +126,7 @@ fn repeated_readings_average_and_give_the_noise() {
         ],
     };
     // Differences 6 and 8: sqrt((36 + 64) / 2 / 2) = 5.
-    assert_eq!(noise(&[scan]), Some(5));
+    assert_eq!(noise(&[scan]), Some(Reading::new(5)));
     assert_eq!(noise(&[]), None);
 }
 
@@ -119,7 +134,7 @@ fn repeated_readings_average_and_give_the_noise() {
 fn a_lookup_counts_the_model_s_answers() {
     let points: Vec<(u16, u16)> = [(240, 1100), (248, 1010), (268, 1010), (276, 1100)].to_vec();
     let curves = [Curve::of(&points), Curve::of(&points)];
-    let mut lookup = Lookup::new(&curves, 0, 1);
+    let mut lookup = Lookup::new(&curves, Reading::new(0), 1);
     assert_eq!(lookup.measure(Component::First, [248, 0]), 1010);
     lookup.measure(Component::Second, [0, 258]);
     assert_eq!(lookup.modelled, 1);

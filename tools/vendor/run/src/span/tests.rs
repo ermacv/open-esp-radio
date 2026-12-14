@@ -1,7 +1,7 @@
 //! Spans found, counted, paired and compared on records made by hand.
 
 use super::*;
-use oer_tools_analysis_journal_run::planes::view;
+use oer_tools_analysis_journal_run::planes::{Asked, view};
 use oer_tools_test_journal::{Access, Width};
 
 const BLOCK: Region = Region::new("block", 0x6000_0000, 0x40);
@@ -104,7 +104,7 @@ fn inside_a_span_the_accesses_and_the_time_are_counted_and_each_word_keeps_its_l
         BEGAN,
         write(4, 1),
         read(8, 0),
-        Entry::Mark(Mark::Hold(5)),
+        Entry::Mark(Mark::Hold(Asked::from_micros(5))),
         // A wait on the machine: a read and its repeats.
         read(12, 1),
         Entry::Mark(Mark::Samples(3)),

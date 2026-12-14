@@ -3,6 +3,7 @@
 //! These views replace extracting archive members and running `nm` or
 //! `strings` on input objects: the bytes stay inside the process.
 use crate::in_process::Executable;
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_blobray_domain::{
     ArtifactInventory, ElfInventory, LibraryFunction, SectionRecord,
 };
@@ -133,11 +134,10 @@ pub fn read_only_data(elf: &ElfInventory) -> impl Iterator<Item = &SectionRecord
     })
 }
 
-/// Whether section `index` of `elf` is read-only data the toolchain marked
-/// as NUL-terminated strings (`SHF_STRINGS`), such as `.rodata.str1.4`.
-pub fn is_string_section(elf: &ElfInventory, index: u32) -> bool {
-    read_only_data(elf)
-        .any(|section| section.index == index && SectionFlags(section.flags).strings())
+/// Whether `section`, of read-only data, is one the toolchain marked as
+/// NUL-terminated strings (`SHF_STRINGS`), such as `.rodata.str1.4`.
+pub fn holds_strings(section: &SectionRecord) -> bool {
+    SectionFlags(section.flags).strings()
 }
 
 /// Every NUL-terminated run of at least `minimum` text bytes in `bytes`, with
@@ -181,8 +181,8 @@ pub fn escape(bytes: &[u8]) -> String {
 
 /// The NUL-terminated text starting at `offset` of `bytes`, escaped, or `None`
 /// when it is not text or has no terminator.
-pub fn string_at(bytes: &[u8], offset: u64) -> Option<String> {
-    let tail = bytes.get(usize::try_from(offset).ok()?..)?;
+pub fn string_at(bytes: &[u8], offset: Offset) -> Option<String> {
+    let tail = bytes.get(usize::try_from(offset.get()).ok()?..)?;
     let end = tail.iter().position(|byte| *byte == 0)?;
     let run = &tail[..end];
     run.iter()
@@ -231,7 +231,7 @@ pub fn string_sections(
                 continue;
             }
             for section in read_only_data(elf) {
-                if is_string_section(elf, section.index) {
+                if holds_strings(section) {
                     let bytes = section_bytes(&object.id, section, executables, control)?;
                     sections.insert((object.id.clone(), section.index), bytes);
                 }
@@ -265,7 +265,13 @@ pub fn referenced_strings(
         let Some(bytes) = sections.get(&(function.symbol.object.clone(), section)) else {
             continue;
         };
-        let Some(offset) = target.offset.checked_add_signed(addend.unwrap_or(0)) else {
+        // The record's numbers, one step inside: a string past 32 bits is
+        // no string of the image.
+        let Some(offset) = target
+            .offset
+            .checked_add_signed(addend.unwrap_or(0))
+            .and_then(|offset| Offset::of_field("string offset", offset).ok())
+        else {
             continue;
         };
         if let Some(text) = string_at(bytes, offset).filter(|text| !text.is_empty()) {

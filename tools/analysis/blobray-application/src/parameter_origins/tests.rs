@@ -31,7 +31,7 @@ fn call(
         callee.as_bytes().to_vec(),
         Edge {
             caller: function(Some(caller)),
-            offset,
+            offset: oer_tools_analysis_address::Offset::of_field("fixture", offset).unwrap(),
             kind: Kind::Transfer,
             arguments: arguments.to_vec(),
             declarations: Vec::new(),
@@ -272,7 +272,7 @@ fn every_stop_names_its_site_and_cause() {
         b"target".to_vec(),
         Edge {
             caller: function(None),
-            offset: 0x5,
+            offset: oer_tools_analysis_address::Offset::new(0x5),
             kind: Kind::Relocation,
             arguments: vec![parameter(0)],
             declarations: Vec::new(),

@@ -1,7 +1,7 @@
 use super::{Far, Fit, Measured, Start, errors, far_start, fit_at};
-use crate::Component;
 use crate::parabola::Points;
 use crate::replay::{Curve, Lookup};
+use crate::{Component, Reading};
 
 /// A curve read at every code from 200 to 320: 1000 + (code - 258)^2.
 fn measured() -> Measured {
@@ -21,12 +21,17 @@ fn measured() -> Measured {
 fn one_fit_on_an_exact_parabola_finds_its_vertex() {
     let curve = measured();
     assert_eq!(curve.least, 2580);
-    let mut lookup = Lookup::new(&curve.curves, 0, 1);
+    let mut lookup = Lookup::new(&curve.curves, Reading::new(0), 1);
     let (fit, lowest) = fit_at(&mut lookup, &curve, 256, 8, Points::Three);
     assert_eq!(fit, Fit::Vertex(2580));
     assert_eq!(lowest, 256);
-    let (errors, not_convex, outside, modelled) =
-        errors(std::slice::from_ref(&curve), 8, Points::Five, 0, 3);
+    let (errors, not_convex, outside, modelled) = errors(
+        std::slice::from_ref(&curve),
+        8,
+        Points::Five,
+        Reading::new(0),
+        3,
+    );
     assert_eq!(
         (errors, not_convex, outside, modelled),
         (vec![0, 0, 0], 0, 0, 0)
@@ -36,7 +41,7 @@ fn one_fit_on_an_exact_parabola_finds_its_vertex() {
 #[test]
 fn a_far_start_moves_to_its_least_reading_until_the_vertex_lies_inside() {
     let curve = measured();
-    let mut lookup = Lookup::new(&curve.curves, 0, 1);
+    let mut lookup = Lookup::new(&curve.curves, Reading::new(0), 1);
     // From 290 at spacing 8: 282..298, falling to the left: outside.
     assert_eq!(
         fit_at(&mut lookup, &curve, 290, 8, Points::Three).0,
@@ -53,7 +58,7 @@ fn a_far_start_moves_to_its_least_reading_until_the_vertex_lies_inside() {
         Start::Away(32),
         8,
         Points::Three,
-        0,
+        Reading::new(0),
         1,
         8,
     );
@@ -69,7 +74,7 @@ fn a_far_start_moves_to_its_least_reading_until_the_vertex_lies_inside() {
         Start::Away(32),
         8,
         Points::Three,
-        0,
+        Reading::new(0),
         1,
         2,
     );
@@ -109,7 +114,10 @@ fn recorded(bowl: &mut crate::synthetic::Bowl, start: crate::Word) -> crate::rec
 #[test]
 fn a_registration_s_curves_are_its_scans_from_their_recorded_start_to_the_vendor_s_result() {
     use crate::synthetic::Bowl;
-    let scan = recorded(&mut Bowl::noisy([250, 262], 4, 0, 7), [256, 256]);
+    let scan = recorded(
+        &mut Bowl::noisy([250, 262], 4, Reading::new(0), 7),
+        [256, 256],
+    );
     let result = crate::replay::check(&scan).unwrap();
     let mut broken = scan.clone();
     broken.points[0].pop();
@@ -123,10 +131,18 @@ fn a_registration_s_curves_are_its_scans_from_their_recorded_start_to_the_vendor
     }
     // From the recorded start, six codes from the result at most: one fit
     // at spacing 12 finds the vertex, near the result.
-    let far = far_start(&curves, Start::Recorded, 12, Points::Three, 0, 1, 8);
+    let far = far_start(
+        &curves,
+        Start::Recorded,
+        12,
+        Points::Three,
+        Reading::new(0),
+        1,
+        8,
+    );
     assert_eq!((far.needed.get(&1).copied(), far.failed), (Some(2), 0));
     assert!(far.errors.iter().all(|&error| error <= 10), "{far:?}");
-    let report = super::registration_report(&curves, left, 0, 1);
+    let report = super::registration_report(&curves, left, Reading::new(0), 1);
     assert!(
         report.contains("1 scans the step scan does not replay"),
         "{report}"

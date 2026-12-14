@@ -116,9 +116,9 @@ fn holds(tally: &Tally) -> String {
     let each: Vec<String> = tally
         .holds
         .iter()
-        .map(|(micros, count)| format!("{count}x{micros}"))
+        .map(|(asked, count)| format!("{count}x{}", asked.as_micros()))
         .collect();
-    format!("{} = {} us", each.join("+"), tally.held())
+    format!("{} = {} us", each.join("+"), tally.held().as_micros())
 }
 
 /// The entry by procedure: each procedure's writes, our polls begun, each

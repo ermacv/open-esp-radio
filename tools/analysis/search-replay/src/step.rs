@@ -11,7 +11,7 @@
 //! from `base - step down` alike. The result is [`result`]: the middle of
 //! the codes whose smoothed power lies in the minimum's band.
 
-use crate::{Component, Measure, Word};
+use crate::{Code, Component, Measure, Word};
 
 /// Prechecks at most, each component.
 const PRECHECKS: u8 = 2;
@@ -82,7 +82,10 @@ pub fn scan(measure: &mut impl Measure, start: Word) -> Word {
                 boundary = offset;
             }
         }
-        working = component.with(working, result(&mut samples, boundary, base, up, down));
+        working = component.with(
+            working,
+            result(&mut samples, boundary, Code::new(base), up, down).get(),
+        );
     }
     working
 }
@@ -93,7 +96,7 @@ pub fn scan(measure: &mut impl Measure, start: Word) -> Word {
 /// the band is the lesser head's plus the heads' difference, at least
 /// [`BAND`]; the result is the middle, rounded up, of the last codes within
 /// it each way.
-pub fn result(samples: &mut [u16], boundary: u8, base: u16, up: u8, down: u8) -> u16 {
+pub fn result(samples: &mut [u16], boundary: u8, base: Code, up: u8, down: u8) -> Code {
     let boundary = usize::from(boundary);
     for index in 0..samples.len() {
         let head = index == 0 || index == boundary.wrapping_add(1);
@@ -122,7 +125,7 @@ pub fn result(samples: &mut [u16], boundary: u8, base: u16, up: u8, down: u8) ->
         .unwrap_or(first);
     let threshold = first.abs_diff(first_negative).max(BAND);
     let minimum = first.min(first_negative);
-    let base = base.cast_signed();
+    let base = base.get().cast_signed();
     let low_bound = base.wrapping_sub(i16::from(down));
     let mut upper = base.wrapping_add(i16::from(up));
     let mut lower = low_bound;
@@ -142,7 +145,7 @@ pub fn result(samples: &mut [u16], boundary: u8, base: u16, up: u8, down: u8) ->
             lower = candidate;
         }
     }
-    (upper.wrapping_add(lower).wrapping_add(1) / 2).cast_unsigned()
+    Code::new((upper.wrapping_add(lower).wrapping_add(1) / 2).cast_unsigned())
 }
 
 #[cfg(test)]

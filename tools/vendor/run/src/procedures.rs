@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use oer_tools_analysis_address::{Address, Image};
-use oer_tools_analysis_journal_run::planes::{self, Mark, Planed, Time};
+use oer_tools_analysis_journal_run::planes::{self, Asked, Mark, Planed, Time};
 use oer_tools_test_journal::{Access, Direction, Entry, Region};
 
 /// What one side asked in one procedure.
@@ -26,19 +26,21 @@ pub struct Tally {
     /// Reads of the words our side polls anywhere in the entry.
     pub polled_word_reads: u32,
     /// Holds by their length in microseconds: how many of each.
-    pub holds: BTreeMap<u64, u32>,
+    pub holds: BTreeMap<Asked, u32>,
     /// Waits for a device the view places, and their samples.
     pub waits: u32,
     pub samples: u32,
 }
 
 impl Tally {
-    /// The holds' sum in microseconds.
-    pub fn held(&self) -> u64 {
-        self.holds
-            .iter()
-            .map(|(&micros, &count)| micros.saturating_mul(u64::from(count)))
-            .sum()
+    /// The holds' sum.
+    pub fn held(&self) -> Asked {
+        Asked::from_micros(
+            self.holds
+                .iter()
+                .map(|(&asked, &count)| asked.as_micros().saturating_mul(u64::from(count)))
+                .fold(0, u64::saturating_add),
+        )
     }
 }
 

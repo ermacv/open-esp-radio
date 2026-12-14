@@ -1,7 +1,9 @@
 //! One corpus producer for the shared result/argument port, in two analyses.
 use super::*;
 use crate::registers::{CallKey, CallLinks, CallSites, Callees, Calls};
-use oer_tools_analysis_blobray_analysis::registers::{ArgumentProgram, ArgumentSource};
+use oer_tools_analysis_blobray_analysis::registers::{
+    ArgumentProgram, ArgumentRegister, ArgumentSource,
+};
 use oer_tools_analysis_blobray_artifacts::{PreparedKind, PreparedObject, prepare_captured};
 use oer_tools_analysis_blobray_domain::ElfKind;
 use oer_tools_analysis_riscv_analysis::{AnalysisSummary, PreparedReferences, ProvenTables};
@@ -603,13 +605,14 @@ pub(super) fn analyze(
                                 let audit_entries = entry_required
                                     && entry_complete != Some(SummaryOutcome::Available(()));
                                 if results_required || audit_entries {
+                                    // The argument registers past the signature's
+                                    // arguments: none, without an audit of entries.
                                     let entries = if audit_entries {
-                                        (0x3fc00u32)
-                                            & (u32::MAX
-                                                << (10
-                                                    + applied_signature.map_or(8, |s| s.arguments)))
+                                        ArgumentRegister::past(
+                                            applied_signature.map_or(8, |s| s.arguments),
+                                        )
                                     } else {
-                                        0
+                                        oer_portable_bounded::Set::default()
                                     };
                                     match audit(
                                         &facts,
@@ -1143,7 +1146,7 @@ fn audit<S>(
     facts: &Facts<'_, S>,
     summaries: &dyn CallSummaries,
     links: &CallLinks,
-    entries: u32,
+    entries: oer_portable_bounded::Set<ArgumentRegister>,
     decoder: &dyn FunctionSemantics,
     conflicts: &mut Vec<RawConflict>,
     limits: &mut FunctionLimits,
@@ -1367,7 +1370,7 @@ mod tests {
                 &facts,
                 &NoSummaries,
                 &links,
-                u32::MAX,
+                oer_portable_bounded::Set::all(),
                 &decoder,
                 &mut conflicts,
                 &mut FunctionLimits::default(),

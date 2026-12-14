@@ -15,6 +15,7 @@
 //! parameter is followed to the callers of the caller's name. Two
 //! functions of one name are one function to the walk.
 use crate::references::{Kind, Stored};
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
 use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::{
@@ -112,7 +113,9 @@ pub enum Origin {
 #[derive(Clone, Debug)]
 pub struct Edge {
     pub caller: LibraryFunction,
-    pub offset: u64,
+    /// The call site's position from the start of its function's space:
+    /// its section's offset in an object, its VMA in an image.
+    pub offset: Offset,
     pub kind: Kind,
     /// `a0`..`a7` at the site; empty when the site has no register state.
     pub arguments: Vec<ArgumentValue>,
@@ -274,7 +277,7 @@ impl<'a> Walk<'a> {
             c.checkpoint(1)?;
             self.chain.push(Site {
                 caller: edge.caller.clone(),
-                offset: edge.offset,
+                offset: u64::from(edge.offset.get()),
                 kind: edge.kind,
                 argument: parameter,
                 declarations: edge

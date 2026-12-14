@@ -1,6 +1,11 @@
 use super::*;
 use oer_tools_test_journal::Width;
 
+/// A length the run's code asks for.
+const fn us(micros: u64) -> Asked {
+    Asked::from_micros(micros)
+}
+
 const STATUS: Region = Region::new("status", 0x1000, 0x100);
 
 fn read(offset: usize, value: u32) -> Entry<Mark> {
@@ -43,7 +48,7 @@ const WORD: Word = Word {
 fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
     let record = [
         write(4, 1),
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(us(20))),
         read(8, 0x8000_0000),
         read(8, 0x8000_0000),
         read(8, 0),
@@ -61,7 +66,7 @@ fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
             accessed(read(8, 0x8000_0000)),
             Planed::Time(Time::Wait {
                 word: WORD,
-                bound: Some(20),
+                bound: Some(us(20)),
                 ended: Ended::Ready
             }),
             accessed(write(4, 0)),
@@ -75,7 +80,7 @@ fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
 #[test]
 fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
     let record = [
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(us(20))),
         read(8, 1),
         read(12, 7),
         read(8, 1),
@@ -90,7 +95,7 @@ fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
             accessed(read(8, 1)),
             Planed::Time(Time::Wait {
                 word: WORD,
-                bound: Some(20),
+                bound: Some(us(20)),
                 ended: Ended::RanOut
             }),
             accessed(read(12, 7)),
@@ -101,20 +106,20 @@ fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
 #[test]
 fn a_settle_no_poll_ends_is_a_hold_and_so_is_a_taken_call() {
     let record = [
-        Entry::Mark(Mark::Settle(1)),
+        Entry::Mark(Mark::Settle(us(1))),
         write(0, 1),
-        Entry::Mark(Mark::Settle(2)),
-        Entry::Mark(Mark::Hold(2)),
-        Entry::Mark(Mark::Timer(50)),
+        Entry::Mark(Mark::Settle(us(2))),
+        Entry::Mark(Mark::Hold(us(2))),
+        Entry::Mark(Mark::Timer(us(50))),
     ];
     assert_eq!(
         entries(&view(&record)),
         [
-            Planed::Time(Time::Hold(1)),
+            Planed::Time(Time::Hold(us(1))),
             accessed(write(0, 1)),
-            Planed::Time(Time::Hold(2)),
-            Planed::Time(Time::Hold(2)),
-            Planed::Time(Time::Timer(50)),
+            Planed::Time(Time::Hold(us(2))),
+            Planed::Time(Time::Hold(us(2))),
+            Planed::Time(Time::Timer(us(50))),
         ]
     );
 }
@@ -166,7 +171,7 @@ fn samples_that_follow_no_read_are_kept_as_themselves() {
 
 #[test]
 fn places_of_different_lengths_are_not_the_same() {
-    let hold = |micros| time(0, Time::Hold(micros));
+    let hold = |micros| time(0, Time::Hold(us(micros)));
     let shorter = Place {
         after: 0,
         first: vec![hold(1)],
@@ -206,7 +211,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
         Entry::Mark(Mark::Samples(1)),
         write(0, 0),
         Entry::Mark(polled),
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(us(20))),
         write(0, 1),
         Entry::Mark(polled),
     ];
@@ -217,7 +222,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
             accessed(write(0, 0)),
             Planed::Time(Time::Unplaced(polled)),
             accessed(write(0, 1)),
-            Planed::Time(Time::Unplaced(Mark::Settle(20))),
+            Planed::Time(Time::Unplaced(Mark::Settle(us(20)))),
             Planed::Time(Time::Unplaced(polled)),
         ]
     );
@@ -227,7 +232,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
 fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
     let first = view(&[
         write(4, 1),
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(us(20))),
         read(8, 0),
         Entry::Mark(Mark::Polled {
             reads: 1,
@@ -263,30 +268,30 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     // The first: a bounded wait after the command, then a hold of 1 and 2 µs.
     let first = view(&[
         write(4, 1),
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(us(20))),
         read(8, 1),
         read(8, 0),
         Entry::Mark(Mark::Polled {
             reads: 2,
             ready: true,
         }),
-        Entry::Mark(Mark::Settle(1)),
+        Entry::Mark(Mark::Settle(us(1))),
         write(0, 1),
-        Entry::Mark(Mark::Settle(2)),
+        Entry::Mark(Mark::Settle(us(2))),
     ]);
     // The second: its read found ready at once (no wait seen), and the
     // holds the other way round.
     let second = view(&[
         write(4, 1),
         read(8, 0),
-        Entry::Mark(Mark::Hold(2)),
+        Entry::Mark(Mark::Hold(us(2))),
         write(0, 1),
-        Entry::Mark(Mark::Hold(1)),
+        Entry::Mark(Mark::Hold(us(1))),
     ]);
     let places = time_places(&first, &second);
     let wait = Planed::Time(Time::Wait {
         word: WORD,
-        bound: Some(20),
+        bound: Some(us(20)),
         ended: Ended::Ready,
     });
     let entries = |viewed: &[Viewed]| viewed.iter().map(|viewed| viewed.entry).collect::<Vec<_>>();
@@ -294,13 +299,19 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     assert_eq!(places[0].after, 2);
     assert_eq!(
         entries(&places[0].first),
-        [wait, Planed::Time(Time::Hold(1))]
+        [wait, Planed::Time(Time::Hold(us(1)))]
     );
-    assert_eq!(entries(&places[0].second), [Planed::Time(Time::Hold(2))]);
+    assert_eq!(
+        entries(&places[0].second),
+        [Planed::Time(Time::Hold(us(2)))]
+    );
     assert!(!places[0].same());
     assert_eq!(places[1].after, 3);
-    assert_eq!(entries(&places[1].first), [Planed::Time(Time::Hold(2))]);
-    assert_eq!(entries(&places[1].second), [Planed::Time(Time::Hold(1))]);
+    assert_eq!(entries(&places[1].first), [Planed::Time(Time::Hold(us(2)))]);
+    assert_eq!(
+        entries(&places[1].second),
+        [Planed::Time(Time::Hold(us(1)))]
+    );
     assert!(!places[1].same());
     // The same run on both sides is the same at every place, samples aside.
     assert!(time_places(&first, &first).iter().all(Place::same));
@@ -314,7 +325,7 @@ fn a_word_ready_at_its_first_read_shows_no_wait_on_either_side() {
     let polled = |reads| Mark::Polled { reads, ready: true };
     // Ours: a poll's settle, its one read, ready.
     let ours = view(&[
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(us(20))),
         read(8, 0),
         Entry::Mark(polled(1)),
     ]);
@@ -339,21 +350,21 @@ fn a_wait_is_compared_by_its_word_and_end_and_its_bound_only_where_both_state_on
     };
     // The machine's wait states no bound: its word and end decide.
     assert!(same_ask(
-        &wait(Some(20), Ended::Ready),
+        &wait(Some(us(20)), Ended::Ready),
         &wait(None, Ended::Ready)
     ));
     assert!(same_ask(
         &wait(None, Ended::Ready),
-        &wait(Some(20), Ended::Ready)
+        &wait(Some(us(20)), Ended::Ready)
     ));
     assert!(!same_ask(
-        &wait(Some(20), Ended::RanOut),
+        &wait(Some(us(20)), Ended::RanOut),
         &wait(None, Ended::Ready)
     ));
     // Two bounds are compared.
     assert!(!same_ask(
-        &wait(Some(20), Ended::Ready),
-        &wait(Some(10), Ended::Ready)
+        &wait(Some(us(20)), Ended::Ready),
+        &wait(Some(us(10)), Ended::Ready)
     ));
     let other = Planed::Time(Time::Wait {
         word: Word {
@@ -366,15 +377,15 @@ fn a_wait_is_compared_by_its_word_and_end_and_its_bound_only_where_both_state_on
     assert!(!same_ask(&wait(None, Ended::Ready), &other));
     // A hold and a timer's wait of one length ask the same.
     assert!(same_ask(
-        &Planed::Time(Time::Hold(100)),
-        &Planed::Time(Time::Timer(100))
+        &Planed::Time(Time::Hold(us(100))),
+        &Planed::Time(Time::Timer(us(100)))
     ));
     assert!(!same_ask(
-        &Planed::Time(Time::Hold(100)),
-        &Planed::Time(Time::Timer(10))
+        &Planed::Time(Time::Hold(us(100))),
+        &Planed::Time(Time::Timer(us(10)))
     ));
     assert!(!same_ask(
-        &Planed::Time(Time::Hold(1)),
+        &Planed::Time(Time::Hold(us(1))),
         &wait(None, Ended::Ready)
     ));
 }
@@ -387,19 +398,19 @@ fn a_settle_before_a_poll_s_start_is_a_hold_and_the_poll_its_own() {
     };
     // A hold of 10 µs, then a poll found ready at its first read.
     let record = [
-        Entry::Mark(Mark::Settle(10)),
+        Entry::Mark(Mark::Settle(us(10))),
         Entry::Mark(Mark::PollBegan),
         read(8, 0),
         Entry::Mark(ready),
     ];
     assert_eq!(
         entries(&view(&record)),
-        [Planed::Time(Time::Hold(10)), accessed(read(8, 0))]
+        [Planed::Time(Time::Hold(us(10))), accessed(read(8, 0))]
     );
     // A poll's own bound follows its start: still a wait.
     let record = [
         Entry::Mark(Mark::PollBegan),
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(us(20))),
         read(8, 1),
         read(8, 0),
         Entry::Mark(Mark::Polled {
@@ -413,7 +424,7 @@ fn a_settle_before_a_poll_s_start_is_a_hold_and_the_poll_its_own() {
             accessed(read(8, 1)),
             Planed::Time(Time::Wait {
                 word: WORD,
-                bound: Some(20),
+                bound: Some(us(20)),
                 ended: Ended::Ready,
             }),
         ]
@@ -427,10 +438,10 @@ fn a_call_s_mark_asks_nothing_of_time_and_is_no_access() {
         Entry::Mark(Mark::Called(oer_tools_analysis_address::Address::new(
             0x4000_4000,
         ))),
-        Entry::Mark(Mark::Hold(2)),
+        Entry::Mark(Mark::Hold(us(2))),
     ];
     assert_eq!(
         entries(&view(&record)),
-        [accessed(read(8, 0)), Planed::Time(Time::Hold(2))]
+        [accessed(read(8, 0)), Planed::Time(Time::Hold(us(2)))]
     );
 }

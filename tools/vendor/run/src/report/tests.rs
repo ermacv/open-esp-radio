@@ -4,7 +4,7 @@ use super::*;
 use crate::pbus_clear::CASES;
 use oer_chips_esp32s31_radio_phy::record::PhyRecord;
 use oer_portable_mmio::HostTooSmall;
-use oer_tools_analysis_journal_run::planes::{Departure, Kinds, Mark, view};
+use oer_tools_analysis_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
 use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 
@@ -53,11 +53,19 @@ fn judged(compared: &Compared) -> (Verdict, String) {
 
 /// Ours: a write, a hold of 1 µs, a write.
 fn ours_run() -> Vec<Entry<Mark>> {
-    vec![write(1), Entry::Mark(Mark::Settle(1)), write(2)]
+    vec![
+        write(1),
+        Entry::Mark(Mark::Settle(Asked::from_micros(1))),
+        write(2),
+    ]
 }
 
 fn vendor_run() -> Vec<Entry<Mark>> {
-    vec![write(1), Entry::Mark(Mark::Hold(1)), write(2)]
+    vec![
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        write(2),
+    ]
 }
 
 #[test]
@@ -114,7 +122,11 @@ fn a_state_alone_differing_differs_and_each_difference_is_counted() {
 
 #[test]
 fn the_access_plane_alone_differing_differs() {
-    let vendor = vec![write(1), Entry::Mark(Mark::Hold(1)), write(3)];
+    let vendor = vec![
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        write(3),
+    ];
     let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("accesses differ at 1"), "{out}");
@@ -131,7 +143,11 @@ fn the_access_plane_alone_differing_differs() {
 
 #[test]
 fn the_time_plane_alone_differing_differs() {
-    let vendor = vec![write(1), Entry::Mark(Mark::Hold(2)), write(2)];
+    let vendor = vec![
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
+        write(2),
+    ];
     let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(out.contains("accesses same"), "{out}");
@@ -228,7 +244,7 @@ const fn unmapped(address: Address<Image>) -> run::Ended {
 
 #[test]
 fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
-    let both = [write(1), Entry::Mark(Mark::Hold(2))];
+    let both = [write(1), Entry::Mark(Mark::Hold(Asked::from_micros(2)))];
     let (out, verdict) = registered(&registration_of(
         Ok(Some(Ok("registered".to_owned()))),
         &both,
@@ -248,7 +264,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
     let (out, verdict) = registered(&registration_of(
         Ok(Some(Ok("registered".to_owned()))),
         &both,
-        &[write(2), Entry::Mark(Mark::Hold(2))],
+        &[write(2), Entry::Mark(Mark::Hold(Asked::from_micros(2)))],
         returned(),
     ));
     assert_eq!(verdict, Verdict::Differs, "{out}");
@@ -257,7 +273,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
     let (out, verdict) = registered(&registration_of(
         Ok(Some(Ok("registered".to_owned()))),
         &both,
-        &[write(1), Entry::Mark(Mark::Hold(3))],
+        &[write(1), Entry::Mark(Mark::Hold(Asked::from_micros(3)))],
         returned(),
     ));
     assert_eq!(verdict, Verdict::Differs, "{out}");
@@ -281,7 +297,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         .counts
     };
     assert_eq!(
-        counts(&[write(1), Entry::Mark(Mark::Hold(3))]),
+        counts(&[write(1), Entry::Mark(Mark::Hold(Asked::from_micros(3)))]),
         Counts {
             access_blocks: 0,
             write_blocks: 0,
@@ -290,7 +306,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         }
     );
     assert_eq!(
-        counts(&[write(2), Entry::Mark(Mark::Hold(2))]),
+        counts(&[write(2), Entry::Mark(Mark::Hold(Asked::from_micros(2)))]),
         Counts {
             access_blocks: 1,
             write_blocks: 1,
@@ -388,7 +404,11 @@ fn each_verdict_has_its_own_exit_code() {
 
 #[test]
 fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label() {
-    let vendor = vec![write(1), Entry::Mark(Mark::Hold(2)), write(3)];
+    let vendor = vec![
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
+        write(3),
+    ];
     let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
     assert_eq!(verdict, Verdict::Differs, "{out}");
     assert!(
@@ -470,7 +490,10 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
         reads: 2,
         polls: 1,
         polled_word_reads: 1,
-        holds: holds.iter().copied().collect(),
+        holds: holds
+            .iter()
+            .map(|&(micros, count)| (Asked::from_micros(micros), count))
+            .collect(),
         waits: 0,
         samples: 0,
     };
@@ -693,7 +716,7 @@ fn registered_both(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> (String, Ver
 
 #[test]
 fn a_comparison_in_which_neither_side_makes_an_access_compares_nothing() {
-    let only_time = [Entry::Mark(Mark::Hold(2))];
+    let only_time = [Entry::Mark(Mark::Hold(Asked::from_micros(2)))];
     let (out, verdict) = registered_both(&only_time, &only_time);
     assert_eq!(verdict, Verdict::NothingCompared, "{out}");
     assert!(out.contains("nothing compared: neither side made an access"));
