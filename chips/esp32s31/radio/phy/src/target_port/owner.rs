@@ -15,6 +15,8 @@ use oer_chips_esp32s31_hal::radio::domain::{
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
+use crate::tracking::decision::{Decided, Measured};
+
 use super::{
     PhyParamTrackingOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState,
     PhyTargetObserver, PhyTargetPortError, TargetPhyParamTrackingError, radio_lifecycle,
@@ -362,11 +364,60 @@ where
     Ok(open)
 }
 
+/// Measure the temperature for a tracking pass: the sensor read once
+/// (the vendor's last child of `phy_param_track_tot`, made before the pass
+/// here), its value and window kept in the state as the record of what was
+/// measured and when, and given as the [`Measured`] a decision is made on.
+/// The children of the pass read the temperature from the state, which
+/// this writes.
+///
+/// # Errors
+///
+/// The reading's: the sensor's wait ran out, its site in the record. The
+/// PHY stays open; nothing of the pass ran.
+pub fn measure_temperature<T, D, O>(
+    open: &mut RfOpen<'_, T, D>,
+    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
+    observer: &mut O,
+) -> Result<Measured, PhyTargetPortError>
+where
+    T: oer_portable_settle::SettleCounter
+        + oer_portable_clock::Clock
+        + crate::executor::wait::WaitTally,
+    D: PhyShortDelay,
+    O: PhyTargetObserver,
+{
+    let (parts, on) = open.parts_and_clock();
+    let timer = parts.timer;
+    let mut loan = parts.module.loan(on);
+    let (registers, _grant) = loan.hardware_and_grant();
+    let mut registers = oer_chips_esp32s31_hal::system::owner::SensedHardware::new(
+        registers.reborrow(),
+        sensor.reader(),
+    );
+    let started = oer_portable_clock::Clock::now(timer).as_micros();
+    let temperature = crate::analog::temperature::temperature(
+        timer,
+        &mut registers,
+        parts.state.record_mut(),
+        crate::record::WaitSite::TrackingTemperature,
+    )?;
+    parts.state.apply_observed_temperature_outcome(
+        temperature,
+        Some(started),
+        Some(oer_portable_clock::Clock::now(timer).as_micros()),
+    );
+    observer.temperature_completed(temperature);
+    Ok(Measured::new(
+        crate::tracking::temperature::Temperature::from_sensor_units(temperature.temperature),
+    ))
+}
+
 /// Run one tracking pass with the protocols running, as the vendor's
-/// `phy_param_track_tot` does under its PHY lock: the guard's domain
-/// serializes the radio, and the tracking graph brackets its RF-sensitive
-/// regions with the grant-protect request. The pass's instant is the
-/// state's last tracking.
+/// `phy_param_track_tot` does under its PHY lock, each branch as `decided`
+/// names it: the guard's domain serializes the radio, and the tracking
+/// graph brackets its RF-sensitive regions with the grant-protect request.
+/// The pass's instant is the state's last tracking.
 ///
 /// A plain function: every child of the pass is one, and no wait leaves
 /// through the timer; the caller's level is held off for the pass's
@@ -375,6 +426,7 @@ pub fn track<'a, T, D, O>(
     mut open: RfOpen<'a, T, D>,
     sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     mut observer: O,
+    decided: Decided,
 ) -> Result<(RfOpen<'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where
     T: oer_portable_settle::SettleCounter
@@ -385,8 +437,6 @@ where
 {
     let channel = open.1;
     let (parts, on) = open.parts_and_clock();
-    let policy =
-        crate::tracking::parameters::PhyParamTrackingPolicy::for_registered_state(parts.state);
     let timer = parts.timer;
     let result: Result<_, TargetPhyParamTrackingError> = {
         let mut loan = parts.module.loan(on);
@@ -403,7 +453,7 @@ where
             &mut observer,
             parts.state,
             channel,
-            policy,
+            decided,
         )
     };
     match result {

@@ -1,19 +1,8 @@
-//! The calibration tracking's values: what a pass decides from, and how
-//! it fails. Its program is `target_port::tracking`.
+//! The calibration tracking's values: how it fails. Its program is `target_port::tracking`.
 //!
 //! The current S31 vendor graph has one RX reference and one shared TX
 //! reference; each branch is bracketed by a grant-protect request, as
 //! `phy_cal_param_track` does.
-
-pub mod decision;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyCalibrationTrackingParameters {
-    pub current_temperature: i16,
-    pub common_reference_temperature: i16,
-    pub transmit_reference_temperature: i16,
-    pub threshold_override: Option<u8>,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyCalibrationTrackingFailure {

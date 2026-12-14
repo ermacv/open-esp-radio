@@ -1,7 +1,7 @@
 //! `phy_cal_param_track` as one plain function: the common branch (the
 //! D-code, the RX gain and the channel's restore) and the transmit branch
 //! (Wi-Fi's TX DC through the power detector and its gain), each run when
-//! the temperature has left its reference by the threshold.
+//! the pass's decision names it.
 //!
 //! Each branch's levels are scopes taken down once on every way out
 //! ([`crate::scope::within`]), in the reverse of their set-up:
@@ -303,9 +303,7 @@ pub(crate) const TRANSMIT_BRANCH_BOUND: oer_portable_time::Duration =
 /// `phy_rfpll_cap_track_new` as one plain function: whether the capacitor's
 /// correction ran.
 ///
-/// The decision is `tracking::rfpll::Request::is_due` (the temperature's
-/// distance from the RFPLL's reference against the threshold). When due,
-/// the levels, each taken down once on every way out: the grant protect ⊃
+/// Whether it runs is `branch`, the policy's. When it runs, the levels, each taken down once on every way out: the grant protect ⊃
 /// the hardware frequency control off (`phy_dis_hw_set_freq_new`: the
 /// calibration mode, its 2 µs, the boundary observed) ⊃ the capacitor's
 /// search (`phy_rfpll_cap_init_cal_track`) and, for a non-zero delta, the
@@ -329,7 +327,7 @@ pub fn rfpll<D, K, R, G>(
     grant: &mut G,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-    threshold: Option<u8>,
+    branch: crate::tracking::decision::Branch,
 ) -> Result<bool, PhyTargetPortError>
 where
     D: PhyShortDelay,
@@ -337,10 +335,10 @@ where
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
-    let request = state.rfpll_tracking_request(channel, threshold);
-    if !request.is_due() {
+    if let crate::tracking::decision::Branch::Keep = branch {
         return Ok(false);
     }
+    let request = state.rfpll_tracking_request(channel);
     within(
         Protected { registers, grant },
         |protected: &mut Protected<'_, '_, R, G>| {
@@ -383,7 +381,8 @@ where
 /// `phy_wifi_track_tx_power_new` → `phy_txpwr_cal_track_new` for Wi-Fi as
 /// one plain function: whether the gain base changed and was published.
 ///
-/// The decision is `tracking::power`'s. On a change the levels, each
+/// Whether the gain base is recomputed is `recompute`, the policy's; it is
+/// published when it differs (`tracking::power`). On a change the levels, each
 /// taken down once on every way out: the BBPLL calibration ⊃ the grant
 /// protect ⊃ the forced TX/RX ⊃ the 32 gain records of Wi-Fi's bank from
 /// the table memory's base. After the take-downs the tracking's temperature
@@ -420,6 +419,7 @@ pub fn tx_power<D, K, R, G>(
     grant: &mut G,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
+    recompute: crate::tracking::decision::Branch,
 ) -> Result<bool, PhyTargetPortError>
 where
     D: PhyShortDelay,
@@ -431,6 +431,7 @@ where
     let decision = crate::tracking::power::decide_tx_power_tracking(
         crate::tracking::power::PhyTxPowerTrackingRequest { enabled: true },
         state.tx_power_tracking_parameters(),
+        recompute,
     );
     if !decision.update_required {
         return Ok(false);
@@ -499,11 +500,15 @@ fn publish_wifi_gain<R: SharedPhyContext>(
     Ok(())
 }
 
-/// One pass of the calibration tracking over `state`'s places, the
-/// threshold overridden by `threshold` where it is some: the branches that
-/// ran to their end.
+/// One pass of the calibration tracking over `state`'s places: the
+/// branches `decided` names, both decided before either runs, on the
+/// measurement `decided` carries, which each commits as its reference. The
+/// branches that ran to their end.
 ///
-/// SOURCE: libphy `phy_cal_param_track`.
+/// SOURCE: libphy `phy_cal_param_track`. The vendor decides the transmit
+/// branch after the common one, on the reading its channel's restore made,
+/// and commits that reading; ours decides both on the pass's measurement
+/// (the owner's word, 2026-12-14, oer-notes `tasks/682`).
 ///
 /// # Errors
 ///
@@ -517,7 +522,7 @@ pub fn calibration<D, K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-    threshold: Option<u8>,
+    decided: &crate::tracking::decision::Decided,
 ) -> Result<CalibrationProgress, Stop>
 where
     D: PhyShortDelay,
@@ -528,27 +533,17 @@ where
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {
+    use crate::tracking::decision::Branch;
+    let decision = decided.decision();
     let mut progress = CalibrationProgress::default();
-    if state
-        .calibration_tracking_parameters(threshold)
-        .decision()
-        .common
-        .is_due()
-    {
+    if let Branch::Run = decision.common {
         common::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
-        state.commit_common_reference();
+        state.commit_common_reference(decided.temperature());
         progress.common = true;
     }
-    // The second delta reads the temperature the common branch's channel
-    // wrote, as the vendor's reads `phy_param[0]` after its restore.
-    if state
-        .calibration_tracking_parameters(threshold)
-        .decision()
-        .transmit
-        .is_due()
-    {
+    if let Branch::Run = decision.transmit {
         transmit::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
-        state.commit_transmit_reference();
+        state.commit_transmit_reference(decided.temperature());
         progress.transmit = true;
     }
     Ok(progress)

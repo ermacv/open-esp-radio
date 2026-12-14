@@ -8,45 +8,6 @@
 //! incomplete hardware execution ends the pass with its error, and the
 //! PHY's core, dropped with it, takes the PHY down.
 
-/// Driver-owned projections consumed by the outer tracking function.
-///
-/// `tracking_inhibited` is the OR of the two vendor guard bytes. Collapsing
-/// them is exact because the body never distinguishes which guard stopped the
-/// operation. Production code can obtain this policy only from a registered
-/// PHY epoch; the type is crate-private so integration cannot manufacture a
-/// second parameter-image model.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyParamTrackingPolicy {
-    pub(crate) tracking_inhibited: bool,
-    pub(crate) rfpll_cap_tracking_enabled: bool,
-    pub(crate) rfpll_cap_tracking_threshold: Option<u8>,
-    pub(crate) calibration_tracking_threshold: Option<u8>,
-    pub(crate) calibration_tracking_enabled: bool,
-}
-
-impl PhyParamTrackingPolicy {
-    /// Project the pinned ESP32-S31 policy for one active registered epoch.
-    ///
-    /// Both lifecycle guards are clear, and calibration and RFPLL-cap
-    /// tracking are enabled. The vendor's diagnostic printing has no
-    /// counterpart: it changes no hardware work. Compiled comparisons
-    /// cover current child effects and the RFPLL-enabled parent. The selected
-    /// RFPLL action already uses `tracking::rfpll::thermal`, including the
-    /// current measured search and frequency-control envelope. Runtime service
-    /// selection separately requires a fresh dated temperature observation.
-    /// Runtime setters publish the remaining choices into `PhyState`.
-    pub const fn for_registered_state(state: &crate::state::PhyState) -> Self {
-        let debug = state.temperature_tracking_debug();
-        Self {
-            tracking_inhibited: false,
-            rfpll_cap_tracking_enabled: true,
-            rfpll_cap_tracking_threshold: debug.rfpll_threshold_override(),
-            calibration_tracking_threshold: debug.calibration_threshold_override(),
-            calibration_tracking_enabled: true,
-        }
-    }
-}
-
 /// Non-I/O arithmetic of `phy_temp_to_power_new` in the current PHY archive.
 ///
 /// The function first truncates the temperature subtraction to a signed 16-bit
@@ -82,7 +43,6 @@ pub struct TxPowerProgress {
 /// which children committed an update.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyParamTrackingOutcome {
-    pub tracking_inhibited: bool,
     /// The RFPLL capacitance correction ran and committed its reference.
     pub rfpll_corrected: bool,
     /// The Wi-Fi PHY-I2C temperature band changed and was rewritten.

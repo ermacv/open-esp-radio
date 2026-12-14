@@ -11,54 +11,31 @@ const PARAMETERS: PhyTxPowerTrackingParameters = PhyTxPowerTrackingParameters {
 const REQUEST: PhyTxPowerTrackingRequest = PhyTxPowerTrackingRequest { enabled: true };
 
 #[test]
-fn decision_holds_the_relaxed_threshold_and_bounds_the_temperature() {
-    let decision = decide_tx_power_tracking(
-        REQUEST,
-        PhyTxPowerTrackingParameters {
-            current_temperature: 85,
-            reference_temperature: 78,
-            previous_tracking_temperature: 71,
-            ..PARAMETERS
-        },
-    );
-    assert_eq!(decision.bounded_temperature, 80);
-    assert_eq!(decision.threshold, 10);
-    assert!(!decision.recomputed);
-    assert_eq!(decision.gain_base, PARAMETERS.previous_tracking_gain_base);
+fn a_kept_gain_base_stays_and_a_recomputation_starts_from_the_bounded_temperature() {
+    use crate::tracking::decision::Branch;
+    let hot = PhyTxPowerTrackingParameters {
+        current_temperature: 85,
+        reference_temperature: 72,
+        previous_tracking_temperature: 71,
+        ..PARAMETERS
+    };
+    let kept = decide_tx_power_tracking(REQUEST, hot, Branch::Keep);
+    assert_eq!(kept.bounded_temperature, 80);
+    assert!(!kept.recomputed);
+    assert_eq!(kept.gain_base, PARAMETERS.previous_tracking_gain_base);
 
-    // Nine degrees from the last tracking: below the threshold, whatever
-    // the reference delta (the strict pair would have recomputed).
-    let decision = decide_tx_power_tracking(
-        REQUEST,
-        PhyTxPowerTrackingParameters {
-            current_temperature: 9,
-            reference_temperature: 0,
-            previous_tracking_temperature: 0,
-            ..PARAMETERS
-        },
-    );
-    assert_eq!(decision.threshold, 10);
-    assert!(!decision.recomputed);
-
-    // Ten degrees: at the threshold, recomputed from the reference.
-    let decision = decide_tx_power_tracking(
-        REQUEST,
-        PhyTxPowerTrackingParameters {
-            current_temperature: 16,
-            reference_temperature: 0,
-            previous_tracking_temperature: 6,
-            ..PARAMETERS
-        },
-    );
-    assert!(decision.recomputed);
-    assert_eq!(decision.gain_base, 2);
+    // Recomputed from 80, not 85: (80 - 72) / 8 = 1.
+    let recomputed = decide_tx_power_tracking(REQUEST, hot, Branch::Run);
+    assert!(recomputed.recomputed);
+    assert_eq!(recomputed.gain_base, 1);
 }
 
 #[test]
 fn disabled_or_equal_gain_base_requires_no_update() {
     let mut disabled = REQUEST;
     disabled.enabled = false;
-    let decision = decide_tx_power_tracking(disabled, PARAMETERS);
+    let decision =
+        decide_tx_power_tracking(disabled, PARAMETERS, crate::tracking::decision::Branch::Run);
     assert!(decision.recomputed);
     assert!(!decision.update_required);
 
@@ -68,12 +45,13 @@ fn disabled_or_equal_gain_base_requires_no_update() {
         wifi_gain_base: 3,
         ..PARAMETERS
     };
-    let decision = decide_tx_power_tracking(REQUEST, same);
+    let decision = decide_tx_power_tracking(REQUEST, same, crate::tracking::decision::Branch::Run);
     assert_eq!(decision.gain_base, 3);
     assert!(!decision.update_required);
 
     // From the published 1, the same recomputation is an update.
-    let decision = decide_tx_power_tracking(REQUEST, PARAMETERS);
+    let decision =
+        decide_tx_power_tracking(REQUEST, PARAMETERS, crate::tracking::decision::Branch::Run);
     assert_eq!(decision.gain_base, 3);
     assert!(decision.update_required);
 }

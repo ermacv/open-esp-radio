@@ -1,8 +1,49 @@
-//! Acquisition provenance for the retained PHY sensor value.
+//! The PHY's temperature, in its sensor's units, and the acquisition
+//! provenance of the retained value.
 //!
 //! The clock is the runtime's monotonic microsecond clock. Age is measured
 //! conservatively from the start of the acquisition, including sensor waits.
 //! A timestamp from inspecting state never makes a measurement fresh.
+
+/// A temperature in the PHY's sensor units (`temperature_from_code`'s
+/// result), not degrees Celsius.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Temperature(i16);
+
+impl Temperature {
+    /// The temperature of `units` sensor units.
+    pub const fn from_sensor_units(units: i16) -> Self {
+        Self(units)
+    }
+
+    /// Its sensor units.
+    pub const fn sensor_units(self) -> i16 {
+        self.0
+    }
+
+    /// How far it lies from `reference`, warmer or cooler.
+    pub const fn shift_from(self, reference: Self) -> TemperatureShift {
+        TemperatureShift(self.0.abs_diff(reference.0))
+    }
+}
+
+/// The distance of two temperatures, in the PHY's sensor units, without a
+/// direction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct TemperatureShift(u16);
+
+impl TemperatureShift {
+    /// The shift of `units` sensor units: a threshold a policy compares
+    /// shifts with.
+    pub const fn from_sensor_units(units: u16) -> Self {
+        Self(units)
+    }
+
+    /// Its sensor units.
+    pub const fn sensor_units(self) -> u16 {
+        self.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Acquisition {

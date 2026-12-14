@@ -123,15 +123,6 @@ macro_rules! registered_guard {
             pub fn calibration_snapshot(&self) -> crate::PhyCalibrationSnapshot {
                 self.state().calibration_snapshot(self.1)
             }
-
-            /// Select the calibration tracking's thermal threshold for the
-            /// next passes of this registration.
-            pub fn set_calibration_threshold(&mut self, threshold: crate::CalibrationThreshold) {
-                self.0
-                    .parts
-                    .state_mut()
-                    .set_calibration_threshold(threshold);
-            }
         }
     };
 }

@@ -7,35 +7,12 @@
 //! (`chips/esp32s31/vendor/artifacts.toml`). See the
 //! [module contract](rfpll/README.md).
 
-/// What decides a correction: the temperature, the RFPLL's reference, the
-/// channel the frequency memory is restored to, and the debug policy's
-/// threshold, if it sets one.
+/// What a correction starts from: the temperature, the RFPLL's
+/// reference, and the channel the frequency memory is restored to. Whether
+/// it runs is the policy's ([`crate::tracking::decision::TrackingDecision`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Request {
     pub current_temperature: i16,
     pub reference_temperature: i16,
     pub current: crate::analog::rfpll::TableFrequency,
-    pub threshold_override: Option<u8>,
 }
-
-impl Request {
-    /// Threshold in PHY sensor units, without a Celsius conversion claim.
-    /// An explicit zero admits work even when temperature is unchanged.
-    pub const fn threshold(self) -> u8 {
-        match self.threshold_override {
-            Some(value) => value,
-            None => 15,
-        }
-    }
-
-    /// Whether the temperature has moved from the reference by the threshold
-    /// or more, warming or cooling.
-    pub const fn is_due(self) -> bool {
-        self.current_temperature
-            .abs_diff(self.reference_temperature)
-            >= self.threshold() as u16
-    }
-}
-
-#[cfg(test)]
-mod tests;

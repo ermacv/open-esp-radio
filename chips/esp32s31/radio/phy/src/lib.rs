@@ -162,8 +162,8 @@ pub use executor::wait::PhyShortDelay;
 pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 pub use scope::{Level, within};
 pub use state::{
-    CalibrationThreshold, Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig,
-    PhyState, PhyWifiCalibration,
+    Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
+    PhyWifiCalibration,
 };
 pub use target_executor::PhyTargetPortError;
 pub use target_executor::RomShortDelay;
@@ -174,8 +174,8 @@ pub use target_port::pass::pass;
 pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
 pub use target_port::{
     ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
-    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
-    switch_channel, track, wake,
+    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, measure_temperature,
+    register, select_channel, switch_channel, track, wake,
 };
 pub use target_port::{
     NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,
