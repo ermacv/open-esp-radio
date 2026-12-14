@@ -30,6 +30,7 @@ use crate::ours::Counting;
 pub mod open_i2c;
 pub mod tsens;
 pub mod tsens_init;
+pub mod txdc_pwdet;
 
 /// The models a pair's sides run over.
 pub type Devices = PhyDevices<AsWritten>;
@@ -322,11 +323,19 @@ pub enum Paired {
     /// `phy_tsens_read_init` against the sensor's power-on for a
     /// registration.
     TsensReadInit,
+    /// `phy_txdc_cal_pwdet_init` against our TX DC through the power
+    /// detector inside its fields' level.
+    TxdcPwdet,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 3] = [Self::TsensTempRead, Self::OpenI2cXpd, Self::TsensReadInit];
+    pub const ALL: [Self; 4] = [
+        Self::TsensTempRead,
+        Self::OpenI2cXpd,
+        Self::TsensReadInit,
+        Self::TxdcPwdet,
+    ];
 
     /// The pair's name.
     pub const fn name(self) -> &'static str {
@@ -334,6 +343,7 @@ impl Paired {
             Self::TsensTempRead => tsens::PAIR.name,
             Self::OpenI2cXpd => open_i2c::PAIR.name,
             Self::TsensReadInit => tsens_init::PAIR.name,
+            Self::TxdcPwdet => txdc_pwdet::PAIR.name,
         }
     }
 
@@ -343,6 +353,7 @@ impl Paired {
             Self::TsensTempRead => tsens::PAIR.vendor,
             Self::OpenI2cXpd => open_i2c::PAIR.vendor,
             Self::TsensReadInit => tsens_init::PAIR.vendor,
+            Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
         }
     }
 
@@ -352,6 +363,7 @@ impl Paired {
             Self::TsensTempRead => tsens::PAIR.differences.len(),
             Self::OpenI2cXpd => open_i2c::PAIR.differences.len(),
             Self::TsensReadInit => tsens_init::PAIR.differences.len(),
+            Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
         }
     }
 
@@ -371,6 +383,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::TsensReadInit => report(&tsens_init::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TxdcPwdet => report(&txdc_pwdet::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
         }

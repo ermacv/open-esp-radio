@@ -165,6 +165,7 @@ pub use state::{
 };
 pub use target_executor::PhyTargetPortError;
 pub use target_executor::RomShortDelay;
+pub use target_port::calibration::tx_dc_pwdet;
 pub use target_port::channel::channel;
 pub use target_port::pass::pass;
 pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
@@ -182,7 +183,9 @@ pub use target_port::{
     execute_rf_close_with_hal, observe_temperature_with_hal, register_state,
 };
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
+pub use tx::dc_power_detector::PhyTxDcPwdetMode;
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
+pub use tx::sar::{Readiness, Unwatched, Watch};
 pub use {
     analog::{
         dcode::PhyDcodeOutcome,

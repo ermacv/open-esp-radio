@@ -70,7 +70,7 @@ pub(crate) enum ToneArm {
 }
 
 /// A watcher of conversions: told each conversion's readiness poll.
-pub(crate) trait Watch {
+pub trait Watch {
     /// Whether it watches: one that does not costs no clock read.
     const WATCHES: bool;
     fn conversion(&mut self, readiness: Readiness);
@@ -78,7 +78,7 @@ pub(crate) trait Watch {
 
 /// A watcher that watches nothing.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Unwatched;
+pub struct Unwatched;
 
 impl Watch for Unwatched {
     const WATCHES: bool = false;

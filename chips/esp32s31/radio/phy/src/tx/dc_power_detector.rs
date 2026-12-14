@@ -48,7 +48,7 @@ pub struct PhyTxDcPwdetOutcome {
 
 /// Which use of `phy_txdc_cal_pwdet_init` runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PhyTxDcPwdetMode {
+pub enum PhyTxDcPwdetMode {
     /// Wi-Fi's.
     Wifi,
     /// Bluetooth's `(1, 0, 1)`: its path's PBUS read and force after the

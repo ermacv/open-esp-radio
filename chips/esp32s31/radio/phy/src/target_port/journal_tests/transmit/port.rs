@@ -427,7 +427,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                     Some(WaitSite::TxDcPowerDetectorSearch)
                 );
             }
-            Conversion::After(_) => assert!(matches!(result, Ok(_)), "{result:?}"),
+            Conversion::After(_) => assert!(result.is_ok(), "{result:?}"),
         }
     }
 }

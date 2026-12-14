@@ -42,7 +42,12 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Level for TxDcP
 
 /// The TX DC through the power detector, whole, inside its fields' level
 /// ([`TxDcPwdetFields`]).
-pub(crate) fn tx_dc_pwdet<
+///
+/// # Errors
+///
+/// The procedure's fault ([`crate::tx::dc_power_detector`]'s); the level's
+/// take-down has run.
+pub fn tx_dc_pwdet<
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
