@@ -6,6 +6,7 @@ use crate::tests::at;
 use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{StorageEvidence, UnknownUse, audit_function_addresses};
 use oer_tools_analysis_elf::dwarf::gimli;
+use oer_tools_analysis_riscv_model::Reg;
 use oer_tools_analysis_riscv_model::Work;
 use oer_tools_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
 
@@ -52,7 +53,7 @@ fn a_pointer_parameter_names_its_function_field_at_the_load() {
                 .field(
                     &types,
                     load.site,
-                    load.base,
+                    Reg::every()[usize::from(load.base)],
                     load.offset,
                     &mut Work::new(u64::MAX)
                 )?
@@ -124,7 +125,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
                 .field(
                     &types,
                     load.site,
-                    load.base,
+                    Reg::every()[usize::from(load.base)],
                     load.offset,
                     &mut Work::new(u64::MAX)
                 )?
@@ -172,20 +173,20 @@ fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
     let locations = Locations::default();
     assert!(
         locations
-            .field(&types, at(100), 2, 36, &mut Work::new(u64::MAX))
+            .field(&types, at(100), Reg::SP, 36, &mut Work::new(u64::MAX))
             .unwrap()
             .is_some()
     );
     assert!(
         locations
-            .field(&types, at(200), 2, 36, &mut Work::new(u64::MAX))
+            .field(&types, at(200), Reg::SP, 36, &mut Work::new(u64::MAX))
             .unwrap()
             .is_none(),
         "ranges stay half-open"
     );
     assert!(
         locations
-            .field(&types, at(100), 2, 40, &mut Work::new(u64::MAX))
+            .field(&types, at(100), Reg::SP, 40, &mut Work::new(u64::MAX))
             .unwrap()
             .is_none(),
         "only initialized pieces are evidence"

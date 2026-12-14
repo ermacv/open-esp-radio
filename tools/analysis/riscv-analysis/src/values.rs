@@ -269,11 +269,12 @@ fn prepare(
         control.checkpoint(1)?;
         if raw.offset.checked_add(4) == Some(node.offset)
             && raw.offset >= input.extent.start
-            && isa.value_relocation(raw, SemanticOp::Link { dest: 0 }) == ValueRelocation::CallUpper
+            && isa.value_relocation(raw, SemanticOp::Link { dest: Reg::ZERO })
+                == ValueRelocation::CallUpper
             && let Some((base, ..)) = node.decoded.flow.through_register()
         {
             let start = (raw.offset - input.extent.start) as usize;
-            if matches!(isa.lift(&input.bytes[start..start + 4]).operation(), SemanticOp::Upper { dest, pc_relative: true, .. } if dest == base && dest != 0)
+            if matches!(isa.lift(&input.bytes[start..start + 4]).operation(), SemanticOp::Upper { dest, pc_relative: true, .. } if dest == base && dest != Reg::ZERO)
             {
                 result.opaque_call = true;
                 result.name_callee(CalleeAt::Relocation(site));
@@ -348,39 +349,28 @@ fn position(control: &mut Work, section: u32, offset: u64) {
     control.set_position(p);
 }
 fn validate(op: SemanticOp) -> Result<()> {
-    let operand = |v| matches!(v, Operand::Immediate(_) | Operand::Register(0..=31));
     let valid = match op {
-        SemanticOp::Integer {
-            dest, left, right, ..
-        } => dest < 32 && operand(left) && operand(right),
-        SemanticOp::Upper { dest, .. }
-        | SemanticOp::Link { dest }
-        | SemanticOp::Opaque { dest } => dest < 32,
+        SemanticOp::Integer { .. }
+        | SemanticOp::Upper { .. }
+        | SemanticOp::Link { .. }
+        | SemanticOp::Opaque { .. } => true,
         SemanticOp::Memory {
             kind,
-            base,
             dest,
             source,
             width,
             ..
-        } => {
-            base < 32
-                && dest.is_none_or(|r| r < 32)
-                && source.is_none_or(|r| r < 32)
-                && match kind {
-                    MemoryKind::Load => dest.is_some() && source.is_none(),
-                    MemoryKind::Store => dest.is_none() && source.is_some(),
-                    MemoryKind::LoadReserved => {
-                        width == Width::Word && dest.is_some() && source.is_none()
-                    }
-                    MemoryKind::StoreConditional | MemoryKind::Atomic => {
-                        width == Width::Word && dest.is_some() && source.is_some()
-                    }
-                    MemoryKind::FloatLoad | MemoryKind::FloatStore => {
-                        width == Width::Word && dest.is_none() && source.is_none()
-                    }
-                }
-        }
+        } => match kind {
+            MemoryKind::Load => dest.is_some() && source.is_none(),
+            MemoryKind::Store => dest.is_none() && source.is_some(),
+            MemoryKind::LoadReserved => width == Width::Word && dest.is_some() && source.is_none(),
+            MemoryKind::StoreConditional | MemoryKind::Atomic => {
+                width == Width::Word && dest.is_some() && source.is_some()
+            }
+            MemoryKind::FloatLoad | MemoryKind::FloatStore => {
+                width == Width::Word && dest.is_none() && source.is_none()
+            }
+        },
         SemanticOp::Fence {
             fm,
             predecessor,
@@ -388,9 +378,9 @@ fn validate(op: SemanticOp) -> Result<()> {
         } => fm < 16 && predecessor < 16 && successor < 16,
         SemanticOp::None | SemanticOp::Unsupported => true,
     };
-    // INVARIANT: the semantic producer is this tool's lifter, whose operands
-    // name registers 0 to 31 (0 to 15 for some fields). Removed by typed
-    // register operands in `SemanticOp`.
+    // INVARIANT: the semantic producer is this tool's lifter: a memory
+    // operation's kind agrees with its operands and width, and a fence's
+    // fields are four bits.
     if valid {
         Ok(())
     } else {
@@ -402,7 +392,7 @@ fn validate(op: SemanticOp) -> Result<()> {
 }
 fn operand(s: &State, op: Operand) -> Value {
     match op {
-        Operand::Register(r) => s.get(r as usize).copied().unwrap_or(Value::Unknown),
+        Operand::Register(r) => s.get(r.get()).copied().unwrap_or(Value::Unknown),
         Operand::Immediate(v) => Value::Constant(v),
     }
 }
@@ -467,7 +457,7 @@ fn lower(base: Value, r: Relocation) -> Value {
 }
 #[derive(Clone, Copy, Default)]
 struct Effects {
-    register: Option<(u8, Value)>,
+    register: Option<(Reg, Value)>,
     memory: Option<(MemoryKind, u8, Value, Option<Value>)>,
     gap: Option<SemanticGapReason>,
 }
@@ -519,7 +509,7 @@ fn transfer(
                     effects.register = dest.map(|r| {
                         (
                             r,
-                            if r == 0 {
+                            if r == Reg::ZERO {
                                 Value::Constant(0)
                             } else {
                                 Value::Unknown
@@ -533,7 +523,7 @@ fn transfer(
                 | SemanticOp::Opaque { dest } => {
                     effects.register = Some((
                         dest,
-                        if dest == 0 {
+                        if dest == Reg::ZERO {
                             Value::Constant(0)
                         } else {
                             Value::Unknown
@@ -699,12 +689,12 @@ fn transfer(
         SemanticOp::Unsupported => unreachable!("unsupported operation carries a gap"),
     }
     if let Some((r, v)) = effects.register {
-        if r != 0 {
-            if let Some(slot) = state.get_mut(r as usize) {
+        if r != Reg::ZERO {
+            if let Some(slot) = state.get_mut(r.get()) {
                 *slot = v;
             }
         } else {
-            effects.register = Some((0, Value::Constant(0)));
+            effects.register = Some((Reg::ZERO, Value::Constant(0)));
         }
     }
     if operation.interrupt_wait {
@@ -771,7 +761,7 @@ const MAX_SLICE: usize = 32;
 fn table_dispatch(
     input: &FunctionInput<'_>,
     at: usize,
-    target: u8,
+    target: Reg,
     nodes: &[Node],
     operations: &[Operation],
     states: &[Option<State>],
@@ -781,10 +771,10 @@ fn table_dispatch(
 ) -> Result<Option<(AbstractValue, AbstractValue, u8, i32)>> {
     // The nearest node before `from` on its unique fall-through chain that writes
     // `register`, within the slice's reach.
-    let mut writer = |from: usize, register: u8| -> Result<Option<usize>> {
+    let mut writer = |from: usize, register: Reg| -> Result<Option<usize>> {
         // An encoded destination x0 discards its result; it cannot supply
         // a load, address addition or scaling definition to this slice.
-        if register == 0 {
+        if register == Reg::ZERO {
             return Ok(None);
         }
         let mut j = from;
@@ -823,7 +813,7 @@ fn table_dispatch(
         }
         Ok(None)
     };
-    let value = |node: usize, register: u8| states[node].map(|state| state[register as usize]);
+    let value = |node: usize, register: Reg| states[node].map(|state| state[register.get()]);
     let Some(load) = writer(at, target)? else {
         return Ok(None);
     };
@@ -1347,18 +1337,17 @@ fn analyze_with_symbols(
                         && target < input.extent.start + input.extent.length;
                 }
             }
-            let transfer = match node.decoded.flow {
-                InstructionFlow::Jump { displacement, link } => {
-                    let address = (node.offset as u32).wrapping_add(displacement as u32);
-                    (link
-                        || u64::from(address) < input.extent.start
-                        || u64::from(address) >= input.extent.start + input.extent.length)
-                        .then_some((Value::Image(address), link))
-                }
-                flow @ (InstructionFlow::Indirect { .. } | InstructionFlow::Return { .. }) => {
-                    let (base, displacement, link) = flow.through_register().unwrap_or_default();
+            let flow = node.decoded.flow;
+            let transfer = if let InstructionFlow::Jump { displacement, link } = flow {
+                let address = (node.offset as u32).wrapping_add(displacement as u32);
+                (link
+                    || u64::from(address) < input.extent.start
+                    || u64::from(address) >= input.extent.start + input.extent.length)
+                    .then_some((Value::Image(address), link))
+            } else if let Some((base, displacement, link)) = flow.through_register() {
+                {
                     let target = indirect_target(
-                        returned[base as usize],
+                        returned[base.get()],
                         displacement,
                         &mut symbols.sets,
                         control,
@@ -1398,7 +1387,8 @@ fn analyze_with_symbols(
                         Some((target, link))
                     }
                 }
-                _ => None,
+            } else {
+                None
             };
             if let Some((target, call)) = transfer {
                 if !call && !operations[i].opaque_call {
@@ -1456,7 +1446,7 @@ fn analyze_with_symbols(
                 sink.record(
                     &FunctionRecord::Value {
                         offset: node.offset,
-                        register,
+                        register: register.number(),
                         value,
                         relocation,
                     },
@@ -1788,8 +1778,8 @@ fn evaluate(
                 c,
             )?;
             effects.register = Some((dest, v));
-            if dest != 0 {
-                state[dest as usize] = v;
+            if dest != Reg::ZERO {
+                state[dest.get()] = v;
             }
         }
         SemanticOp::Memory {
@@ -1818,7 +1808,7 @@ fn evaluate(
                 symbols.binary(
                     node.offset,
                     IntegerOp::Add,
-                    incoming[base as usize],
+                    incoming[base.get()],
                     Value::Constant(displacement as u32),
                     input,
                     c,
@@ -1828,7 +1818,7 @@ fn evaluate(
                 Some(r) if kind == MemoryKind::Store => Some(symbols.binary(
                     node.offset,
                     IntegerOp::And,
-                    incoming[r as usize],
+                    incoming[r.get()],
                     Value::Constant(match width {
                         1 => 255,
                         2 => 65535,
@@ -1862,10 +1852,10 @@ fn evaluate(
                 if kind == MemoryKind::Load
                     && width == 4
                     && let (Some(at), Some(dest)) = (at, dest)
-                    && dest != 0
+                    && dest != Reg::ZERO
                     && let Some(value) = state.word(at)
                 {
-                    state[dest as usize] = value;
+                    state[dest.get()] = value;
                     effects.register = Some((dest, value));
                 }
             }
@@ -1881,8 +1871,8 @@ fn evaluate(
             }
             if kind == MemoryKind::Load
                 && let Some(dest) = dest
-                && dest != 0
-                && state[dest as usize] == Value::Unknown
+                && dest != Reg::ZERO
+                && state[dest.get()] == Value::Unknown
             {
                 let v = symbols.expression(
                     node.offset,
@@ -1893,7 +1883,7 @@ fn evaluate(
                     },
                     c,
                 )?;
-                state[dest as usize] = v;
+                state[dest.get()] = v;
                 effects.register = Some((dest, v));
             }
         }
@@ -1943,8 +1933,8 @@ fn evaluate(
         }
     }
     state[0] = Value::Constant(0);
-    if matches!(effects.register, Some((0, _))) {
-        effects.register = Some((0, Value::Constant(0)));
+    if matches!(effects.register, Some((register, _)) if register == Reg::ZERO) {
+        effects.register = Some((Reg::ZERO, Value::Constant(0)));
     }
     Ok((state, effects))
 }
@@ -1989,7 +1979,7 @@ fn callee<'a>(
                 // Adjacency identifies a candidate pair, not a dataflow
                 // proof. A bypass, overwrite or different upper at a join
                 // must not lend this relocation's callee to either port.
-                if incoming.get(usize::from(base)) != Some(&upper) {
+                if incoming.get(base.get()) != Some(&upper) {
                     return None;
                 }
             }
@@ -2001,7 +1991,7 @@ fn callee<'a>(
             let (base, offset, true) = node.decoded.flow.through_register()? else {
                 return None;
             };
-            match incoming[usize::from(base)] {
+            match incoming[base.get()] {
                 Value::Constant(at) | Value::Image(at) => Some(Callee::Address(Address::new(
                     at.wrapping_add(offset as u32) & !1,
                 ))),
@@ -2041,12 +2031,7 @@ fn proven_noreturn(
     let Some((base, displacement, true)) = node.decoded.flow.through_register() else {
         return Ok(false);
     };
-    let targets = sets.get(
-        incoming
-            .get(usize::from(base))
-            .copied()
-            .unwrap_or(Value::Unknown),
-    );
+    let targets = sets.get(incoming.get(base.get()).copied().unwrap_or(Value::Unknown));
     for value in targets.values.iter().take(targets.len) {
         control.checkpoint(1)?;
         let (Value::Constant(address) | Value::Image(address)) = value else {
@@ -2079,6 +2064,11 @@ fn returned(values: Option<&[u32]>, sets: &mut Sets, c: &mut Work) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Integer register `number`, as a test states it.
+    fn x(number: u8) -> Reg {
+        Reg::every()[usize::from(number)]
+    }
 
     /// The one step of `operation`.
     fn transfer_one(
@@ -2383,14 +2373,14 @@ mod tests {
         let ops = vec![
             SemanticOp::Integer {
                 op: IntegerOp::Add,
-                dest: 5,
-                left: Operand::Register(10),
-                right: Operand::Register(11),
+                dest: x(5),
+                left: Operand::Register(x(10)),
+                right: Operand::Register(x(11)),
             },
             SemanticOp::Integer {
                 op: IntegerOp::Add,
-                dest: 6,
-                left: Operand::Register(5),
+                dest: x(6),
+                left: Operand::Register(x(5)),
                 right: Operand::Immediate(1),
             },
             set(7, 42),
@@ -2495,18 +2485,18 @@ mod tests {
     fn set(dest: u8, n: u32) -> SemanticOp {
         SemanticOp::Integer {
             op: IntegerOp::Add,
-            dest,
-            left: Operand::Register(0),
+            dest: x(dest),
+            left: Operand::Register(x(0)),
             right: Operand::Immediate(n),
         }
     }
     fn read(base: u8) -> SemanticOp {
         SemanticOp::Memory {
             kind: MemoryKind::Load,
-            base,
+            base: x(base),
             displacement: 0,
             width: Width::Word,
-            dest: Some(10),
+            dest: Some(x(10)),
             source: None,
             swap: false,
             signed: false,
@@ -2539,8 +2529,8 @@ mod tests {
             set(5, 1),
             SemanticOp::Integer {
                 op: IntegerOp::Add,
-                dest: 5,
-                left: Operand::Register(5),
+                dest: x(5),
+                left: Operand::Register(x(5)),
                 right: Operand::Immediate(1),
             },
             read(5),
@@ -2584,7 +2574,7 @@ mod tests {
                     text: String::new(),
                     flow: if i == 3 {
                         InstructionFlow::Indirect {
-                            base: 6,
+                            base: x(6),
                             offset: 0,
                             link: false,
                         }
@@ -2688,7 +2678,7 @@ mod tests {
                             text: String::new(),
                             flow: if i == last {
                                 InstructionFlow::Indirect {
-                                    base: 6,
+                                    base: x(6),
                                     offset: 0,
                                     link,
                                 }
@@ -2826,10 +2816,10 @@ mod tests {
         let ops = vec![
             SemanticOp::Memory {
                 kind: MemoryKind::Load,
-                base: 11,
+                base: x(11),
                 displacement: 0,
                 width: Width::Word,
-                dest: Some(15),
+                dest: Some(x(15)),
                 source: None,
                 swap: false,
                 signed: false,
@@ -2837,8 +2827,8 @@ mod tests {
             SemanticOp::None,
         ];
         let bytes = [0, 0, 1, 0];
-        let through = |base| InstructionFlow::Indirect {
-            base,
+        let through = |base: u8| InstructionFlow::Indirect {
+            base: x(base),
             offset: 0,
             link: false,
         };
@@ -2958,7 +2948,7 @@ mod tests {
         )));
         // A return records nothing; a dispatch its caller already expanded is
         // no gap and records no registers: its table is a `Dispatch` record.
-        let (complete, returned) = run(InstructionFlow::Return { base: 1 }, &[], false);
+        let (complete, returned) = run(InstructionFlow::Return { base: x(1) }, &[], false);
         assert!(complete);
         assert!(
             returned
@@ -3024,15 +3014,15 @@ mod tests {
         let mut sets = Sets::new();
         let mut step = |state: State, kind, base, displacement, width, register: u8| {
             let (dest, source) = if kind == MemoryKind::Load {
-                (Some(register), None)
+                (Some(x(register)), None)
             } else {
-                (None, Some(register))
+                (None, Some(x(register)))
             };
             transfer_one(
                 Operation {
                     steps: Lifted::one(SemanticOp::Memory {
                         kind,
-                        base,
+                        base: x(base),
                         displacement,
                         width,
                         dest,
@@ -3093,6 +3083,35 @@ mod tests {
         assert_eq!(joined.slot(-12), None);
         assert!(join(&mut joined, &entry, &mut sets, &mut Work::new(u64::MAX)).unwrap());
         assert_eq!(joined.slot(-8), None);
+        // lw zero, 8(sp): the spilled word is read, x0 stays zero and the
+        // record of the write says so.
+        let (out, effects) = transfer_one(
+            Operation {
+                steps: Lifted::one(SemanticOp::Memory {
+                    kind: MemoryKind::Load,
+                    base: Reg::SP,
+                    displacement: 8,
+                    width: Width::Word,
+                    dest: Some(Reg::ZERO),
+                    source: None,
+                    swap: false,
+                    signed: false,
+                }),
+                interrupt_wait: false,
+                opaque_call: false,
+                callee: None,
+                relocation: None,
+                gap: None,
+            },
+            &node,
+            &input,
+            stored,
+            &mut Work::new(u64::MAX),
+            &mut sets,
+        )
+        .unwrap();
+        assert_eq!(out[0], Value::Constant(0));
+        assert_eq!(effects.register, Some((Reg::ZERO, Value::Constant(0))));
     }
     #[test]
     fn conflicts_and_calls_cannot_propagate_stale_values() {
@@ -3128,7 +3147,7 @@ mod tests {
         state[10] = Value::Constant(42);
         let (out, effects) = transfer_one(
             Operation {
-                steps: Lifted::one(SemanticOp::Link { dest: 1 }),
+                steps: Lifted::one(SemanticOp::Link { dest: x(1) }),
                 interrupt_wait: false,
                 opaque_call: true,
                 callee: None,
@@ -3234,8 +3253,21 @@ mod tests {
             assert_eq!(result.unwrap_err().code, ErrorCode::ResourceLimited);
             assert!(records.0.is_empty());
         }
+        // A register past the 32 is not written; a load without its
+        // destination is still the producer's fault.
         assert_eq!(
-            validate(SemanticOp::Link { dest: 32 }).unwrap_err().code,
+            validate(SemanticOp::Memory {
+                kind: MemoryKind::Load,
+                base: x(2),
+                displacement: 0,
+                width: Width::Word,
+                dest: None,
+                source: None,
+                swap: false,
+                signed: false,
+            })
+            .unwrap_err()
+            .code,
             ErrorCode::Invariant
         );
     }
@@ -3274,7 +3306,7 @@ mod tests {
         incoming[8] = Value::Constant(0x60000000);
         incoming[5] = Value::Constant(42);
         let operation = Operation {
-            steps: Lifted::one(SemanticOp::Link { dest: 1 }),
+            steps: Lifted::one(SemanticOp::Link { dest: x(1) }),
             interrupt_wait: false,
             opaque_call: true,
             callee: None,
@@ -3352,7 +3384,7 @@ mod tests {
         dispatch_records_through(
             entered,
             InstructionFlow::Indirect {
-                base: 15,
+                base: x(15),
                 offset: 0,
                 link: false,
             },
@@ -3364,23 +3396,23 @@ mod tests {
     fn dispatch_records_through(entered: &[usize], jump: InstructionFlow) -> Vec<FunctionRecord> {
         let (target, ..) = jump.through_register().unwrap();
         let ops = vec![
-            SemanticOp::Opaque { dest: 11 },
+            SemanticOp::Opaque { dest: x(11) },
             set(12, 0x5000),
             SemanticOp::Integer {
                 op: IntegerOp::Shl,
-                dest: 13,
-                left: Operand::Register(11),
+                dest: x(13),
+                left: Operand::Register(x(11)),
                 right: Operand::Immediate(2),
             },
             SemanticOp::Integer {
                 op: IntegerOp::Add,
-                dest: 13,
-                left: Operand::Register(13),
-                right: Operand::Register(12),
+                dest: x(13),
+                left: Operand::Register(x(13)),
+                right: Operand::Register(x(12)),
             },
             SemanticOp::Memory {
                 kind: MemoryKind::Load,
-                base: 13,
+                base: x(13),
                 displacement: 0,
                 width: Width::Word,
                 dest: Some(target),
@@ -3482,17 +3514,17 @@ mod tests {
     #[test]
     fn a_captured_indexed_address_survives_a_merge_but_not_a_clobbered_path() {
         let jump = InstructionFlow::Indirect {
-            base: 15,
+            base: x(15),
             offset: 0,
             link: false,
         };
         let ops = vec![
             SemanticOp::Memory {
                 kind: MemoryKind::Load,
-                base: 10,
+                base: x(10),
                 displacement: 0,
                 width: Width::Byte,
-                dest: Some(11),
+                dest: Some(x(11)),
                 source: None,
                 swap: false,
                 signed: false,
@@ -3500,24 +3532,24 @@ mod tests {
             set(12, 0x5000),
             SemanticOp::Integer {
                 op: IntegerOp::Shl,
-                dest: 13,
-                left: Operand::Register(11),
+                dest: x(13),
+                left: Operand::Register(x(11)),
                 right: Operand::Immediate(2),
             },
             SemanticOp::Integer {
                 op: IntegerOp::Add,
-                dest: 13,
-                left: Operand::Register(13),
-                right: Operand::Register(12),
+                dest: x(13),
+                left: Operand::Register(x(13)),
+                right: Operand::Register(x(12)),
             },
             SemanticOp::None,
             SemanticOp::None,
             SemanticOp::Memory {
                 kind: MemoryKind::Load,
-                base: 13,
+                base: x(13),
                 displacement: -8,
                 width: Width::Word,
-                dest: Some(15),
+                dest: Some(x(15)),
                 source: None,
                 swap: false,
                 signed: false,
@@ -3536,10 +3568,10 @@ mod tests {
             }]
         ));
         let mut clobbered = ops.clone();
-        clobbered[5] = SemanticOp::Opaque { dest: 13 };
+        clobbered[5] = SemanticOp::Opaque { dest: x(13) };
         assert!(dispatch_records_with_edges(&[(4, 6)], jump, clobbered).is_empty());
         let mut unknown_base = ops;
-        unknown_base[1] = SemanticOp::Opaque { dest: 12 };
+        unknown_base[1] = SemanticOp::Opaque { dest: x(12) };
         assert!(dispatch_records_with_edges(&[(4, 6)], jump, unknown_base).is_empty());
     }
 
@@ -3547,26 +3579,26 @@ mod tests {
     fn a_dispatch_retains_every_load_displacement() {
         for displacement in [i32::MIN, -8, -3, 0, 4, i32::MAX] {
             let ops = vec![
-                SemanticOp::Opaque { dest: 11 },
+                SemanticOp::Opaque { dest: x(11) },
                 set(12, 0x5000),
                 SemanticOp::Integer {
                     op: IntegerOp::Shl,
-                    dest: 13,
-                    left: Operand::Register(11),
+                    dest: x(13),
+                    left: Operand::Register(x(11)),
                     right: Operand::Immediate(2),
                 },
                 SemanticOp::Integer {
                     op: IntegerOp::Add,
-                    dest: 13,
-                    left: Operand::Register(13),
-                    right: Operand::Register(12),
+                    dest: x(13),
+                    left: Operand::Register(x(13)),
+                    right: Operand::Register(x(12)),
                 },
                 SemanticOp::Memory {
                     kind: MemoryKind::Load,
-                    base: 13,
+                    base: x(13),
                     displacement,
                     width: Width::Word,
-                    dest: Some(15),
+                    dest: Some(x(15)),
                     source: None,
                     swap: false,
                     signed: true,
@@ -3574,7 +3606,7 @@ mod tests {
                 SemanticOp::None,
             ];
             let jump = InstructionFlow::Indirect {
-                base: 15,
+                base: x(15),
                 offset: 0,
                 link: false,
             };
@@ -3592,13 +3624,13 @@ mod tests {
             assert!(dispatch_records_of(&[3], jump, ops.clone()).is_empty());
             let mut zero = ops;
             if let SemanticOp::Memory { dest, .. } = &mut zero[4] {
-                *dest = Some(0);
+                *dest = Some(Reg::ZERO);
             }
             assert!(
                 dispatch_records_of(
                     &[],
                     InstructionFlow::Indirect {
-                        base: 0,
+                        base: x(0),
                         offset: 0,
                         link: false
                     },
@@ -3614,49 +3646,49 @@ mod tests {
         let ops = vec![
             SemanticOp::Memory {
                 kind: MemoryKind::Load,
-                base: 10,
+                base: x(10),
                 displacement: 0,
                 width: Width::Byte,
-                dest: Some(11),
+                dest: Some(x(11)),
                 source: None,
                 swap: false,
                 signed: false,
             },
             SemanticOp::Integer {
                 op: IntegerOp::And,
-                dest: 14,
-                left: Operand::Register(11),
+                dest: x(14),
+                left: Operand::Register(x(11)),
                 right: Operand::Immediate(0xfe),
             },
             SemanticOp::Upper {
-                dest: 12,
+                dest: x(12),
                 value: 0x5000,
                 pc_relative: false,
             },
             SemanticOp::Integer {
                 op: IntegerOp::Add,
-                dest: 12,
-                left: Operand::Register(12),
+                dest: x(12),
+                left: Operand::Register(x(12)),
                 right: Operand::Immediate(0),
             },
             SemanticOp::Integer {
                 op: IntegerOp::Shl,
-                dest: 13,
-                left: Operand::Register(11),
+                dest: x(13),
+                left: Operand::Register(x(11)),
                 right: Operand::Immediate(2),
             },
             SemanticOp::Integer {
                 op: IntegerOp::Add,
-                dest: 13,
-                left: Operand::Register(13),
-                right: Operand::Register(12),
+                dest: x(13),
+                left: Operand::Register(x(13)),
+                right: Operand::Register(x(12)),
             },
             SemanticOp::Memory {
                 kind: MemoryKind::Load,
-                base: 13,
+                base: x(13),
                 displacement: -8,
                 width: Width::Word,
-                dest: Some(15),
+                dest: Some(x(15)),
                 source: None,
                 swap: false,
                 signed: true,
@@ -3666,7 +3698,7 @@ mod tests {
         let records = dispatch_records_of(
             &[],
             InstructionFlow::Indirect {
-                base: 15,
+                base: x(15),
                 offset: 0,
                 link: false,
             },
@@ -3701,7 +3733,7 @@ mod tests {
         assert_eq!(dispatch_records(&[3]), []);
         // A return is never a dispatch.
         assert_eq!(
-            dispatch_records_through(&[], InstructionFlow::Return { base: 1 }),
+            dispatch_records_through(&[], InstructionFlow::Return { base: x(1) }),
             []
         );
     }

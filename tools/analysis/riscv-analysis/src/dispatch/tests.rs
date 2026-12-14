@@ -1,6 +1,11 @@
 use super::*;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
+/// Integer register `number`, as a test states it.
+fn x(number: u8) -> Reg {
+    Reg::every()[usize::from(number)]
+}
+
 const TEXT: u32 = 1;
 
 /// The review reproducer: neither source's entry zero is the smallest target.
@@ -200,7 +205,7 @@ fn records(bounded: bool) -> Vec<FunctionRecord> {
                 length: 4,
                 text: "jalr zero, 0(a5)".into(),
                 flow: InstructionFlow::Indirect {
-                    base: 15,
+                    base: x(15),
                     offset: 0,
                     link: false,
                 },

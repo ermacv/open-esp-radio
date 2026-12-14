@@ -17,8 +17,8 @@ impl FunctionSemantics for RiscvDecoder {
         };
         Some((
             comparison,
-            Operand::Register(left.number()),
-            Operand::Register(right.number()),
+            Operand::Register(left),
+            Operand::Register(right),
         ))
     }
 
@@ -60,10 +60,10 @@ impl FunctionSemantics for RiscvDecoder {
                 return Lifted::one(SemanticOp::Unsupported);
             }
             Flow::Jump { link, .. } => Some(SemanticOp::Link {
-                dest: link.written().map_or(0, |register| register.number()),
+                dest: link.written().unwrap_or(Reg::ZERO),
             }),
             // A return is `jalr x0`: it links no register.
-            Flow::Return { .. } => Some(SemanticOp::Link { dest: 0 }),
+            Flow::Return { .. } => Some(SemanticOp::Link { dest: Reg::ZERO }),
             Flow::Next | Flow::Branch { .. } | Flow::TrapReturn(_) | Flow::Trap(Trap::Illegal) => {
                 None
             }
@@ -71,9 +71,7 @@ impl FunctionSemantics for RiscvDecoder {
         // A CSR access's only integer-register effect is the old CSR value,
         // outside the integer model.
         if let Some(csr) = instruction.csr() {
-            return Lifted::one(SemanticOp::Opaque {
-                dest: csr.dest.number(),
-            });
+            return Lifted::one(SemanticOp::Opaque { dest: csr.dest });
         }
         if let Some(fence) = instruction.fence() {
             let bits = |s: FenceSet| {
@@ -100,9 +98,7 @@ impl FunctionSemantics for RiscvDecoder {
         }
         // An F operation's only integer effect is its integer destination.
         Lifted::one(match instruction.writes().integers().next() {
-            Some(dest) => SemanticOp::Opaque {
-                dest: dest.number(),
-            },
+            Some(dest) => SemanticOp::Opaque { dest },
             None => SemanticOp::None,
         })
     }
@@ -161,7 +157,7 @@ const _: () = {
 /// immediates, or an upper value (`lui`'s constant, `auipc`'s address).
 fn computation(computation: Computation) -> SemanticOp {
     let operand = |input| match input {
-        Input::Register(register) => Some(Operand::Register(register.number())),
+        Input::Register(register) => Some(Operand::Register(register)),
         Input::Immediate(value) => Some(Operand::Immediate(value)),
         Input::Pc => None,
     };
@@ -171,7 +167,7 @@ fn computation(computation: Computation) -> SemanticOp {
         left,
         right,
     } = computation;
-    let dest = dest.number();
+
     match (left, right) {
         (Input::Pc, Input::Immediate(value)) => SemanticOp::Upper {
             dest,
@@ -220,11 +216,11 @@ fn accesses(memory: Memory) -> impl Iterator<Item = SemanticOp> {
             .zip((1..).map(move |k: u32| top.wrapping_sub(k.wrapping_mul(4)).cast_signed()))
             .map(move |(register, displacement)| SemanticOp::Memory {
                 kind,
-                base: Reg::SP.number(),
+                base: Reg::SP,
                 displacement,
                 width: Width::Word,
-                dest: (kind == MemoryKind::Load).then_some(register.number()),
-                source: (kind == MemoryKind::Store).then_some(register.number()),
+                dest: (kind == MemoryKind::Load).then_some(register),
+                source: (kind == MemoryKind::Store).then_some(register),
                 swap: false,
                 signed: false,
             })
@@ -236,7 +232,7 @@ fn accesses(memory: Memory) -> impl Iterator<Item = SemanticOp> {
 /// outside the integer model: a float access names no register.
 fn access_of(access: Access) -> SemanticOp {
     let integer = |register| match register {
-        Register::Integer(register) => Some(register.number()),
+        Register::Integer(register) => Some(register),
         Register::Float(_) => None,
     };
     let (kind, width, dest, source, swap, signed) = match access.kind {
@@ -268,7 +264,7 @@ fn access_of(access: Access) -> SemanticOp {
         AccessKind::LoadReserved { into } => (
             MemoryKind::LoadReserved,
             Width::Word,
-            Some(into.number()),
+            Some(into),
             None,
             false,
             false,
@@ -276,23 +272,23 @@ fn access_of(access: Access) -> SemanticOp {
         AccessKind::StoreConditional { from, result } => (
             MemoryKind::StoreConditional,
             Width::Word,
-            Some(result.number()),
-            Some(from.number()),
+            Some(result),
+            Some(from),
             false,
             false,
         ),
         AccessKind::Atomic { op, from, into } => (
             MemoryKind::Atomic,
             Width::Word,
-            Some(into.number()),
-            Some(from.number()),
+            Some(into),
+            Some(from),
             op == AmoOp::Swap,
             false,
         ),
     };
     SemanticOp::Memory {
         kind,
-        base: access.base.number(),
+        base: access.base,
         displacement: access.displacement,
         width,
         dest,

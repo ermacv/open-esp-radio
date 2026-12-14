@@ -1336,7 +1336,7 @@ mod tests {
             decoded: DecodedOp {
                 length: 4,
                 text: String::new(),
-                flow: InstructionFlow::Return { base: 1 },
+                flow: InstructionFlow::Return { base: Reg::RA },
             },
         }]
     }

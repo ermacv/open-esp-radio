@@ -506,7 +506,7 @@ impl<S> StoredProvenanceEvaluator<'_, '_, S> {
                     else {
                         return None;
                     };
-                    node.input.map(|input| input.register(register))
+                    node.input.map(|input| input.register(register.number()))
                 })
                 .unwrap_or_default()
         } else {
@@ -618,11 +618,11 @@ mod tests {
                     opaque: 0,
                     operation: SemanticOp::Memory {
                         kind: MemoryKind::Store,
-                        base: 5,
+                        base: Reg::T0,
                         displacement: 0,
                         width: Width::Word,
                         dest: None,
-                        source: Some(6),
+                        source: Some(Reg::constant::<6>()),
                         signed: false,
                         swap: false,
                     },

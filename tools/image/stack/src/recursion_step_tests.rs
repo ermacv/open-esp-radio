@@ -12,8 +12,8 @@ const AT: u32 = 0x1000;
 /// `a0 = 5`.
 const KNOWN: SemanticOp = SemanticOp::Integer {
     op: IntegerOp::Add,
-    dest: 10,
-    left: Operand::Register(0),
+    dest: Reg::A0,
+    left: Operand::Register(Reg::ZERO),
     right: Operand::Immediate(5),
 };
 
@@ -54,4 +54,13 @@ fn an_unknown_operation_ends_the_proof() {
 fn an_unknown_step_inside_a_form_ends_the_proof() {
     assert!(goes_on(&[KNOWN, KNOWN]));
     assert!(!goes_on(&[KNOWN, SemanticOp::Unsupported, KNOWN]));
+}
+
+#[test]
+fn zero_reads_zero_whatever_is_written_to_it() {
+    let mut state = State::entry();
+    state.write(Reg::ZERO, Value::Constant(5));
+    state.write(Reg::A0, Value::Constant(5));
+    assert_eq!(state.register(Reg::ZERO), Value::Constant(0));
+    assert_eq!(state.register(Reg::A0), Value::Constant(5));
 }

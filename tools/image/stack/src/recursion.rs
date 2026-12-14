@@ -51,16 +51,16 @@ impl State {
         }
     }
 
-    fn register(&self, register: u8) -> Value {
+    fn register(&self, register: Reg) -> Value {
         self.registers
-            .get(register as usize)
+            .get(register.get())
             .copied()
             .unwrap_or(Value::Unknown)
     }
 
-    fn write(&mut self, register: u8, value: Value) {
-        if register != 0
-            && let Some(destination) = self.registers.get_mut(register as usize)
+    fn write(&mut self, register: Reg, value: Value) {
+        if register != Reg::ZERO
+            && let Some(destination) = self.registers.get_mut(register.get())
         {
             *destination = value;
         }

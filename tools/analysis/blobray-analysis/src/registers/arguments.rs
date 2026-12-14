@@ -334,7 +334,7 @@ mod tests {
             opaque: 0,
             operation: SemanticOp::None,
             branch: None,
-            flow: InstructionFlow::Return { base: 1 },
+            flow: InstructionFlow::Return { base: Reg::RA },
             address: None,
             value: None,
             address_atom: ReadAtom::Unknown,

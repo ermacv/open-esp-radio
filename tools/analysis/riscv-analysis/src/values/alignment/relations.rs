@@ -192,10 +192,14 @@ fn transfer_equality(
     {
         return Ok(0);
     }
-    let Some(dest) = operation.op().destination_register().filter(|r| *r != 0) else {
+    let Some(dest) = operation
+        .op()
+        .destination_register()
+        .filter(|r| *r != Reg::ZERO)
+    else {
         return Ok(bits);
     };
-    let mut outgoing = bits & !(1u32 << dest);
+    let mut outgoing = bits & !(1u32 << dest.number());
     if bits != 0
         && let Some(mut state) = states[at]
     {
@@ -219,8 +223,8 @@ fn transfer_equality(
             true,
             abi,
         )?;
-        if out[usize::from(dest)] == aligned {
-            outgoing |= 1u32 << dest;
+        if out[dest.get()] == aligned {
+            outgoing |= 1u32 << dest.number();
         }
     }
     Ok(outgoing)

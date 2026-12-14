@@ -15,6 +15,11 @@ use oer_tools_analysis_riscv_analysis::*;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 
+/// Integer register `number`, as a test states it.
+fn x(number: u8) -> Reg {
+    Reg::every()[usize::from(number)]
+}
+
 const TABLE: u32 = 0x1000;
 const SITE: u64 = 60;
 const ENTRIES: [u64; 6] = [72, 62, 70, 64, 68, 66];
@@ -55,11 +60,11 @@ impl FunctionDecoder for Fixture {
             },
             50 if self.bounded => InstructionFlow::Branch { displacement: 24 },
             SITE => InstructionFlow::Indirect {
-                base: 15,
+                base: x(15),
                 offset: 0,
                 link: false,
             },
-            62..=74 => InstructionFlow::Return { base: 1 },
+            62..=74 => InstructionFlow::Return { base: x(1) },
             _ => InstructionFlow::Next,
         };
         Some(DecodedOp {
@@ -83,8 +88,8 @@ impl FunctionDecoder for Fixture {
 fn set(dest: u8, value: u32) -> SemanticOp {
     SemanticOp::Integer {
         op: IntegerOp::Add,
-        dest,
-        left: Operand::Register(0),
+        dest: x(dest),
+        left: Operand::Register(x(0)),
         right: Operand::Immediate(value),
     }
 }
@@ -98,22 +103,22 @@ impl FunctionSemantics for Fixture {
                 52 => set(13, TABLE),
                 54 => SemanticOp::Integer {
                     op: IntegerOp::Shl,
-                    dest: 14,
-                    left: Operand::Register(11),
+                    dest: x(14),
+                    left: Operand::Register(x(11)),
                     right: Operand::Immediate(2),
                 },
                 56 => SemanticOp::Integer {
                     op: IntegerOp::Add,
-                    dest: 14,
-                    left: Operand::Register(14),
-                    right: Operand::Register(13),
+                    dest: x(14),
+                    left: Operand::Register(x(14)),
+                    right: Operand::Register(x(13)),
                 },
                 58 => SemanticOp::Memory {
                     kind: MemoryKind::Load,
-                    base: 14,
+                    base: x(14),
                     displacement: 0,
                     width: oer_tools_analysis_riscv_decode::Width::Word,
-                    dest: Some(15),
+                    dest: Some(x(15)),
                     source: None,
                     swap: false,
                     signed: false,
@@ -127,13 +132,13 @@ impl FunctionSemantics for Fixture {
         match u64::from(bytes[0]) * 2 {
             0..=12 => Some((
                 Comparison::Equal,
-                Operand::Register(10),
-                Operand::Register(0),
+                Operand::Register(x(10)),
+                Operand::Register(x(0)),
             )),
             50 if self.bounded => Some((
                 Comparison::LessUnsigned,
-                Operand::Register(12),
-                Operand::Register(11),
+                Operand::Register(x(12)),
+                Operand::Register(x(11)),
             )),
             _ => None,
         }

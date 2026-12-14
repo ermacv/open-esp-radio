@@ -1,6 +1,11 @@
 use super::*;
 use oer_tools_analysis_riscv_model::{FunctionDecoder, InstructionFlow};
 
+/// Integer register `number`, as a test states it.
+fn x(number: u8) -> Reg {
+    Reg::every()[usize::from(number)]
+}
+
 #[test]
 fn base_classification_preserves_the_provenance_instruction_restriction() {
     for bytes in [
@@ -32,30 +37,30 @@ fn semantic_register_queries_do_not_describe_all_machine_reads() {
     let branch = 0x00b5_0463u32.to_le_bytes(); // beq a0, a1, +8
     let op = riscv().lift(&branch).operation();
     assert_eq!(op, SemanticOp::None);
-    assert!(!op.reads_register(10));
+    assert!(!op.reads_register(x(10)));
     assert_eq!(
         riscv().branch(&branch),
         Some((
             Comparison::Equal,
-            Operand::Register(10),
-            Operand::Register(11)
+            Operand::Register(x(10)),
+            Operand::Register(x(11))
         ))
     );
 
     let indirect = 0x0005_00e7u32.to_le_bytes(); // jalr ra, 0(a0)
     let op = riscv().lift(&indirect).operation();
-    assert_eq!(op.destination_register(), Some(1));
-    assert!(!op.reads_register(10));
+    assert_eq!(op.destination_register(), Some(x(1)));
+    assert!(!op.reads_register(x(10)));
     assert_eq!(
         riscv().decode(&indirect).unwrap().flow.through_register(),
-        Some((10, 0, true))
+        Some((Reg::A0, 0, true))
     );
 
     // csrw mscratch, sp and fmv.w.x fa0, zero read integer operands
     // omitted by Opaque/None. The provenance base-instruction gate excludes both.
     for (word, source) in [(0x3401_1073u32, 2), (0xf000_0553, 0)] {
         let bytes = word.to_le_bytes();
-        assert!(!riscv().lift(&bytes).operation().reads_register(source));
+        assert!(!riscv().lift(&bytes).operation().reads_register(x(source)));
         assert!(!riscv().is_base(&bytes));
     }
 }
@@ -66,8 +71,8 @@ fn compressed_and_full_instructions_lift_without_display_parsing() {
         riscv().lift(&[0x05, 0x05]).operation(),
         SemanticOp::Integer {
             op: IntegerOp::Add,
-            dest: 10,
-            left: Operand::Register(10),
+            dest: x(10),
+            left: Operand::Register(x(10)),
             right: Operand::Immediate(1)
         }
     );
@@ -75,8 +80,8 @@ fn compressed_and_full_instructions_lift_without_display_parsing() {
         riscv().lift(&[0x02, 0x45]).operation(),
         SemanticOp::Memory {
             kind: MemoryKind::Load,
-            base: 2,
-            dest: Some(10),
+            base: Reg::SP,
+            dest: Some(Reg::A0),
             width: Width::Word,
             displacement: 0,
             ..
@@ -85,7 +90,7 @@ fn compressed_and_full_instructions_lift_without_display_parsing() {
     assert!(matches!(
         riscv().lift(&0x60000537u32.to_le_bytes()).operation(),
         SemanticOp::Upper {
-            dest: 10,
+            dest: Reg::A0,
             value: 0x60000000,
             pc_relative: false
         }
@@ -106,7 +111,7 @@ fn csr_accesses_write_only_their_destination() {
     for (word, dest) in [(0xf140_26f3u32, 13), (0x3401_1073, 0), (0x3401_1173, 2)] {
         assert_eq!(
             riscv().lift(&word.to_le_bytes()).operation(),
-            SemanticOp::Opaque { dest },
+            SemanticOp::Opaque { dest: x(dest) },
             "{word:#010x}"
         );
     }
@@ -144,7 +149,7 @@ fn stack_forms_decode_as_the_assembler_wrote_them() {
         assert_eq!(decoded.length, 2);
         let returns = text.starts_with("cm.popret");
         assert_eq!(
-            decoded.flow == InstructionFlow::Return { base: 1 },
+            decoded.flow == InstructionFlow::Return { base: Reg::RA },
             returns,
             "{text}"
         );
@@ -173,11 +178,11 @@ fn stack_forms_decode_as_the_assembler_wrote_them() {
 fn word(kind: MemoryKind, displacement: i32, register: u8) -> SemanticOp {
     SemanticOp::Memory {
         kind,
-        base: 2,
+        base: x(2),
         displacement,
         width: Width::Word,
-        dest: (kind == MemoryKind::Load).then_some(register),
-        source: (kind == MemoryKind::Store).then_some(register),
+        dest: (kind == MemoryKind::Load).then_some(x(register)),
+        source: (kind == MemoryKind::Store).then_some(x(register)),
         swap: false,
         signed: false,
     }
@@ -187,8 +192,8 @@ fn word(kind: MemoryKind, displacement: i32, register: u8) -> SemanticOp {
 fn add(dest: u8, left: u8, right: u32) -> SemanticOp {
     SemanticOp::Integer {
         op: IntegerOp::Add,
-        dest,
-        left: Operand::Register(left),
+        dest: x(dest),
+        left: Operand::Register(x(left)),
         right: Operand::Immediate(right),
     }
 }
@@ -200,7 +205,7 @@ const LONGEST: [u8; 13] = [27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 9, 8, 1];
 fn every_zcmp_form_lifts_to_its_steps_in_the_specification_s_order() {
     use MemoryKind::{Load, Store};
     let steps = |half: u16| riscv().lift(&half.to_le_bytes()).steps().to_vec();
-    let ret = SemanticOp::Link { dest: 0 };
+    let ret = SemanticOp::Link { dest: x(0) };
     // cm.push {ra}, -16 to -64: the shortest list, every adjustment.
     for (half, adjustment) in [(0xb842, 16), (0xb846, 32), (0xb84a, 48), (0xb84e, 64)] {
         assert_eq!(
@@ -284,7 +289,9 @@ fn an_instruction_of_one_operation_is_one_step() {
 #[test]
 fn integer_forms_lift_to_their_operations() {
     use IntegerOp::*;
-    use Operand::{Immediate as I, Register as R};
+    use Operand::Immediate as I;
+    // A register operand of the table, by its number.
+    let r = |number| Operand::Register(x(number));
     // (LLVM encoding, operation, destination, left, right)
     let words: &[(u32, IntegerOp, u8, u8, Operand)] = &[
         (
@@ -292,31 +299,31 @@ fn integer_forms_lift_to_their_operations() {
             ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::One),
             10,
             11,
-            R(12),
+            r(12),
         ),
         (
             0x20c5c533,
             ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Two),
             10,
             11,
-            R(12),
+            r(12),
         ),
         (
             0x20f4e2b3,
             ShiftAdd(oer_tools_analysis_riscv_decode::ShiftAddScale::Three),
             5,
             9,
-            R(15),
+            r(15),
         ),
-        (0x40c5f533, AndNot, 10, 11, R(12)),
-        (0x40c5e533, OrNot, 10, 11, R(12)),
-        (0x40c5c533, XorNot, 10, 11, R(12)),
-        (0x0ac5c533, Min, 10, 11, R(12)),
-        (0x0ac5d533, Minu, 10, 11, R(12)),
-        (0x0ac5e533, Max, 10, 11, R(12)),
-        (0x0ac5f533, Maxu, 10, 11, R(12)),
-        (0x60c59533, RotateLeft, 10, 11, R(12)),
-        (0x60c5d533, RotateRight, 10, 11, R(12)),
+        (0x40c5f533, AndNot, 10, 11, r(12)),
+        (0x40c5e533, OrNot, 10, 11, r(12)),
+        (0x40c5c533, XorNot, 10, 11, r(12)),
+        (0x0ac5c533, Min, 10, 11, r(12)),
+        (0x0ac5d533, Minu, 10, 11, r(12)),
+        (0x0ac5e533, Max, 10, 11, r(12)),
+        (0x0ac5f533, Maxu, 10, 11, r(12)),
+        (0x60c59533, RotateLeft, 10, 11, r(12)),
+        (0x60c5d533, RotateRight, 10, 11, r(12)),
         (0x6075d513, RotateRight, 10, 11, I(7)),
         (0x60059513, CountLeadingZeros, 10, 11, I(0)),
         (0x60159513, CountTrailingZeros, 10, 11, I(0)),
@@ -326,13 +333,13 @@ fn integer_forms_lift_to_their_operations() {
         (0x0805c533, And, 10, 11, I(0xffff)),
         (0x2875d513, OrCombineBytes, 10, 11, I(0)),
         (0x6985d513, ByteReverse, 10, 11, I(0)),
-        (0x28c59533, BitSet, 10, 11, R(12)),
+        (0x28c59533, BitSet, 10, 11, r(12)),
         (0x29f59513, BitSet, 10, 11, I(31)),
-        (0x48c59533, BitClear, 10, 11, R(12)),
+        (0x48c59533, BitClear, 10, 11, r(12)),
         (0x48359513, BitClear, 10, 11, I(3)),
-        (0x68c59533, BitInvert, 10, 11, R(12)),
+        (0x68c59533, BitInvert, 10, 11, r(12)),
         (0x68459513, BitInvert, 10, 11, I(4)),
-        (0x48c5d533, BitExtract, 10, 11, R(12)),
+        (0x48c5d533, BitExtract, 10, 11, r(12)),
         (0x4855d513, BitExtract, 10, 11, I(5)),
     ];
     for (word, op, dest, left, right) in words {
@@ -340,8 +347,8 @@ fn integer_forms_lift_to_their_operations() {
             riscv().lift(&word.to_le_bytes()).operation(),
             SemanticOp::Integer {
                 op: *op,
-                dest: *dest,
-                left: Operand::Register(*left),
+                dest: x(*dest),
+                left: Operand::Register(x(*left)),
                 right: *right,
             },
             "{word:#010x}"
@@ -354,15 +361,15 @@ fn integer_forms_lift_to_their_operations() {
         (0x9d69, And, 10, I(0xffff)),
         (0x9ded, SignExtendHalf, 11, I(0)),
         (0x9e75, Xor, 12, I(u32::MAX)),
-        (0x9ed9, Mul, 13, R(14)),
+        (0x9ed9, Mul, 13, r(14)),
     ];
     for (half, op, dest, right) in halves {
         assert_eq!(
             riscv().lift(&half.to_le_bytes()).operation(),
             SemanticOp::Integer {
                 op: *op,
-                dest: *dest,
-                left: Operand::Register(*dest),
+                dest: x(*dest),
+                left: Operand::Register(x(*dest)),
                 right: *right,
             },
             "{half:#06x}"
@@ -395,8 +402,11 @@ fn zcb_memory_forms_lift_to_loads_and_stores() {
             panic!("{half:#06x} is not a memory operation");
         };
         assert_eq!(kind == MemoryKind::Load, *load);
-        assert_eq!((b, displacement, w, s), (*base, *offset, *width, *signed));
-        assert_eq!(if *load { dest } else { source }, Some(*register));
+        assert_eq!(
+            (b, displacement, w, s),
+            (x(*base), *offset, *width, *signed)
+        );
+        assert_eq!(if *load { dest } else { source }, Some(x(*register)));
     }
 }
 
@@ -431,7 +441,7 @@ fn loads_and_stores_lift_to_float_memory_without_integer_registers() {
         riscv().lift(&[0x07, 0x25, 0xc1, 0xff]).operation(),
         SemanticOp::Memory {
             kind: MemoryKind::FloatLoad,
-            base: 2,
+            base: x(2),
             displacement: -4,
             width: Width::Word,
             dest: None,
@@ -444,7 +454,7 @@ fn loads_and_stores_lift_to_float_memory_without_integer_registers() {
         riscv().lift(&[0xbe, 0xe0]).operation(),
         SemanticOp::Memory {
             kind: MemoryKind::FloatStore,
-            base: 2,
+            base: x(2),
             displacement: 64,
             width: Width::Word,
             dest: None,
@@ -460,11 +470,11 @@ fn only_an_integer_destination_is_an_integer_effect() {
     // fmv.x.w a0, fa0 and fcvt.w.s a0, fa0 write a0; fadd.s and fmv.w.x do not.
     assert_eq!(
         riscv().lift(&[0x53, 0x05, 0x05, 0xe0]).operation(),
-        SemanticOp::Opaque { dest: 10 }
+        SemanticOp::Opaque { dest: x(10) }
     );
     assert_eq!(
         riscv().lift(&[0x53, 0x15, 0x05, 0xc0]).operation(),
-        SemanticOp::Opaque { dest: 10 }
+        SemanticOp::Opaque { dest: x(10) }
     );
     assert_eq!(
         riscv().lift(&[0x53, 0xf0, 0x20, 0x00]).operation(),
@@ -492,8 +502,8 @@ fn every_immediate_shift_lifts_its_own_amount() {
                 riscv().lift(&word.to_le_bytes()).operation(),
                 SemanticOp::Integer {
                     op,
-                    dest: 11,
-                    left: Operand::Register(12),
+                    dest: x(11),
+                    left: Operand::Register(x(12)),
                     right: Operand::Immediate(amount),
                 },
                 "{word:#010x}"
@@ -507,8 +517,8 @@ fn every_immediate_shift_lifts_its_own_amount() {
                 riscv().lift(&half.to_le_bytes()).operation(),
                 SemanticOp::Integer {
                     op,
-                    dest: 10,
-                    left: Operand::Register(10),
+                    dest: x(10),
+                    left: Operand::Register(x(10)),
                     right: Operand::Immediate(amount),
                 },
                 "{half:#06x}"

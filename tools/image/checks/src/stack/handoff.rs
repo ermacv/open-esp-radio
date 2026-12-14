@@ -422,13 +422,16 @@ pub(super) fn installs_stack_pointer(
             continue;
         }
         match operation {
-            SemanticOp::Integer { dest: 2, .. } | SemanticOp::Upper { dest: 2, .. } => {
+            SemanticOp::Integer { dest: Reg::SP, .. } | SemanticOp::Upper { dest: Reg::SP, .. } => {
                 return Err(format!(
                     "sp is written at {pc:#010x} other than by `la sp, symbol`"
                 ));
             }
             SemanticOp::Integer { .. } | SemanticOp::Upper { .. } | SemanticOp::Fence { .. } => {}
-            SemanticOp::Memory { dest: Some(2), .. } => {
+            SemanticOp::Memory {
+                dest: Some(Reg::SP),
+                ..
+            } => {
                 return Err(format!("sp is loaded at {pc:#010x}"));
             }
             SemanticOp::Memory { .. } => {}
