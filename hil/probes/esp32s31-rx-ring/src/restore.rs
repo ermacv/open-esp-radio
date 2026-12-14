@@ -148,7 +148,7 @@ fn at_rest(radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>) -> FieldsRead 
             w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
         });
     }
-    let fields = values(&radio.phy_hardware(right));
+    let fields = values(&radio.phy_registers_at_rest(right));
     if let BusForRead::Opened = bus {
         clock.modify_modem_ctrl0(|w| {
             w.set_reg_modem_clk_en(RegModemClkEn::Disabled);

@@ -326,11 +326,17 @@ and returns its handle (`Occupied<RadioDomain<B>>`) with the protocol
 partitions and the PHY's state right, `PhyStateRight<ChipPhy>`; the reunion
 takes the handle and every partition, empties the place and cannot refuse.
 The radio domain carries no state of an upper layer: the PHY's state has its
-own owner. The PHY's registers are lent from the domain for one operation,
-to the holder of the PHY's right: `RadioDomain::phy_hardware` gives
-`PhyHardware` (the register partition and its route state) and `phy_loan`
-gives `PhyLoan` (the same with the grant-protect request). The PHY's
-take-down ends what such loans left: `end_phy_obligations` withdraws the
+own owner. A taken PHY is made from its module: `RadioDomain::take_phy_module`
+takes the domain and the PHY's right, holds `PERIPH_PHY_MODULE`'s modem
+clocks (its first write) and answers `PhyModule` with `PhyClockOn`, the
+proof that the clock is on; the module's drop is the last release. A close
+gives the proof back (`close_clock`), a wake takes a new one (`open_clock`).
+The PHY's registers are lent by the module for one operation, against the
+proof: `hardware` gives `PhyHardware` (the register partition and its route
+state) and `loan` gives `PhyLoan` (the same with the grant-protect request);
+at rest, while no module is taken, the right's holder reads them through
+`phy_registers_at_rest`. The PHY's take-down ends what such loans left:
+`PhyModule::end_obligations` withdraws the
 grant-protect request and answers what the restore slot owed (`Owed`, with
 the saved fields), holding none after it; the take-down writes it back
 through the HAL's atoms (`baseband::write_back_*`, the Bluetooth control's
@@ -339,7 +345,7 @@ calibration clears it and leaves it at the value a stand run found it to
 hold (`rx_dco::clear_control`, `rx_dco::leave_control`).
 TSENS's release is total: held, released; not held, nothing. The right
 comes back for the reunion only through that take-down. A channel operation takes the client's
-`channel_hal`, a borrow of the domain and the MAC. Letting a loan go gives
+`channel_hal`, a borrow of the PHY's module (against its proof) and the MAC. Letting a loan go gives
 nothing back, because nothing left the domain.
 
 ## Typical AES

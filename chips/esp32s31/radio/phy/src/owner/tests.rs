@@ -46,25 +46,26 @@ fn open(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
             state: PhyState::new(PhyConfig::production()),
         }),
         crate::channel::REGISTRATION_CHANNEL,
+        (),
     )
 }
 
 /// A transition, as `close` makes it: the core moves, nothing stops.
 fn closed(open: RfOpen<Counted<'_>>) -> RfClosed<Counted<'_>> {
-    let RfOpen(core, channel) = open;
+    let RfOpen(core, channel, ()) = open;
     RfClosed(core, channel)
 }
 
 /// A transition, as `wake` makes it.
 fn woken(closed: RfClosed<Counted<'_>>) -> RfOpen<Counted<'_>> {
     let RfClosed(core, channel) = closed;
-    RfOpen(core, channel)
+    RfOpen(core, channel, ())
 }
 
 /// An operation that fails, as a close whose edge misses its bound: the
 /// core it took is dropped.
 fn failed_close(open: RfOpen<Counted<'_>>) -> Result<RfClosed<Counted<'_>>, ()> {
-    let RfOpen(_core, _) = open;
+    let RfOpen(_core, _, ()) = open;
     Err(())
 }
 
@@ -300,6 +301,7 @@ fn open_with_the_mic(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
             ),
         }),
         crate::channel::REGISTRATION_CHANNEL,
+        (),
     )
 }
 
@@ -312,7 +314,7 @@ fn a_channel_tuned_is_the_guard_s_and_its_cap_and_snapshot_read_it() {
     assert_eq!(open.channel(), crate::channel::REGISTRATION_CHANNEL);
     assert_eq!(open.channel_power_cap(), crate::PhyChannelPowerCap::None);
     assert_eq!(open.calibration_snapshot().wifi.calibration_channel, 11);
-    let tuned: Result<(), ()> = ended(open.tune(FOURTEEN, async |_, request| {
+    let tuned: Result<(), ()> = ended(open.tune(FOURTEEN, async |_, _, request| {
         assert_eq!(request, FOURTEEN);
         Ok(())
     }));
@@ -330,7 +332,8 @@ fn a_channel_tuned_is_the_guard_s_and_its_cap_and_snapshot_read_it() {
 fn a_failed_tuning_keeps_the_channel_the_guard_held() {
     let stops = core::cell::Cell::new(0);
     let mut open = open_with_the_mic(&stops);
-    let tuned: Result<(), &str> = ended(open.tune(FOURTEEN, async |_, _| Err("the tuning failed")));
+    let tuned: Result<(), &str> =
+        ended(open.tune(FOURTEEN, async |_, _, _| Err("the tuning failed")));
     assert_eq!(tuned, Err("the tuning failed"));
     assert_eq!(open.channel(), crate::channel::REGISTRATION_CHANNEL);
     assert_eq!(open.channel_power_cap(), crate::PhyChannelPowerCap::None);
@@ -343,10 +346,10 @@ fn a_failed_tuning_keeps_the_channel_the_guard_held() {
 fn close_and_wake_carry_the_channel() {
     let stops = core::cell::Cell::new(0);
     let mut open = open_with_the_mic(&stops);
-    let tuned: Result<(), ()> = ended(open.tune(FOURTEEN, async |_, _| Ok(())));
+    let tuned: Result<(), ()> = ended(open.tune(FOURTEEN, async |_, _, _| Ok(())));
     assert_eq!(tuned, Ok(()));
     let closed = open
-        .close_with(|_| Ok::<(), ()>(()))
+        .close_with(|_, ()| Ok::<(), ()>(()))
         .expect("the close ends");
     assert_eq!(closed.channel(), FOURTEEN);
     assert_eq!(
@@ -370,12 +373,12 @@ fn a_failed_close_or_wake_takes_the_phy_down() {
     let stops = core::cell::Cell::new(0);
     assert!(
         open_with_the_mic(&stops)
-            .close_with(|_| Err::<(), ()>(()))
+            .close_with(|_, ()| Err::<(), ()>(()))
             .is_err()
     );
     assert_eq!(stops.get(), 1);
     let closed = open_with_the_mic(&stops)
-        .close_with(|_| Ok::<(), ()>(()))
+        .close_with(|_, ()| Ok::<(), ()>(()))
         .expect("the close ends");
     assert!(ended(closed.wake_with(async |_, _| Err::<(), ()>(()))).is_err());
     assert_eq!(stops.get(), 2);
