@@ -1,7 +1,7 @@
 //! Expression observations and bounded CFG bit dataflow, never physical field inference.
 use crate::navigation::Facts;
 use oer_tools_analysis_blobray_domain::*;
-use oer_tools_analysis_riscv_decode::{Address, Comparison, IntegerOp};
+use oer_tools_analysis_riscv_decode::{Address, Comparison, IntegerOp, Width};
 use oer_tools_analysis_riscv_model::*;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -20,19 +20,18 @@ fn constant(v: &AbstractValue) -> Option<u32> {
         None
     }
 }
-fn width_mask(width: u8) -> Option<u32> {
+fn width_mask(width: Width) -> u32 {
     match width {
-        1 => Some(0xff),
-        2 => Some(0xffff),
-        4 => Some(u32::MAX),
-        _ => None,
+        Width::Byte => 0xff,
+        Width::Half => 0xffff,
+        Width::Word => u32::MAX,
     }
 }
 /// A read-modify-write replaces every stored bit except those copied
 /// identically from the same word. A write without any preserved bit has no
 /// replacement mask; its stored provenance still describes the whole write.
-pub fn write_mask(width: u8, stored: &[StoredBits]) -> Option<RegisterMask> {
-    let mask = width_mask(width)?;
+pub fn write_mask(width: Width, stored: &[StoredBits]) -> Option<RegisterMask> {
+    let mask = width_mask(width);
     let preserved = stored.iter().fold(0, |bits, run| {
         if matches!(run.source, StoredBitsSource::Load { low, same_word: true, .. } if low == run.low)
         {
@@ -1004,7 +1003,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 entry.set(
                     register,
                     ReadCell {
-                        flow: D::seed(self, source, 4, false, u32::MAX, c)?,
+                        flow: D::seed(self, source, Width::Word, false, u32::MAX, c)?,
                         ..ReadCell::default()
                     },
                 );
@@ -1245,11 +1244,12 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                         }
                     }
                 };
-                let mask = width_mask(width).unwrap_or(u32::MAX);
+                let mask = width_mask(width);
+                let bytes = width.bytes();
                 if let Some(source) = source {
                     let value = input.register(source);
                     if let Some(offset) = stack {
-                        for byte in 0..usize::from(width) {
+                        for byte in 0..usize::from(bytes) {
                             let flow =
                                 D::map(self, value.flow, |i| (i < 8).then_some(i + byte * 8), c)?;
                             let atom = value
@@ -1291,7 +1291,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                     let mut forwarded = 0;
                     if let Some(offset) = stack {
                         let mut constant = Some(0u32);
-                        for byte in 0..usize::from(width) {
+                        for byte in 0..usize::from(bytes) {
                             let key = offset.wrapping_add(byte as i64);
                             let slots = self.stacks.values(input.slots)?;
                             let slot = slots
@@ -1316,23 +1316,23 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                                 .zip(cell.atom.constant())
                                 .map(|(a, b)| a | ((b & 255) << (byte * 8)));
                         }
-                        if signed && width < 4 {
-                            if forwarded & (1 << (width * 8 - 1)) != 0 {
+                        if signed && bytes < 4 {
+                            if forwarded & (1 << (bytes * 8 - 1)) != 0 {
                                 forwarded |= !mask;
                             }
                             value.flow = D::map(
                                 self,
                                 value.flow,
-                                |i| Some(i.min(usize::from(width) * 8 - 1)),
+                                |i| Some(i.min(usize::from(bytes) * 8 - 1)),
                                 c,
                             )?;
                             value.known = value
                                 .known
-                                .wire(|i| Some(i.min(usize::from(width) * 8 - 1)));
+                                .wire(|i| Some(i.min(usize::from(bytes) * 8 - 1)));
                         }
                         value.atom = constant
                             .map(|v| {
-                                ReadAtom::Constant(match (width, signed) {
+                                ReadAtom::Constant(match (bytes, signed) {
                                     (1, true) => v as i8 as i32 as u32,
                                     (2, true) => v as i16 as i32 as u32,
                                     _ => v,
@@ -1460,7 +1460,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                         )
                     {
                         let source = self.result_sources.get(id).ok_or_else(read_invariant)?.2;
-                        cell.flow = D::seed(self, source, 4, false, u32::MAX, c)?;
+                        cell.flow = D::seed(self, source, Width::Word, false, u32::MAX, c)?;
                     }
                     output.set(register, cell);
                 }
@@ -1481,7 +1481,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                     })
                 {
                     let source = self.result_sources.get(index).ok_or_else(read_invariant)?.2;
-                    let seed = D::seed(self, source, 4, false, u32::MAX, c)?;
+                    let seed = D::seed(self, source, Width::Word, false, u32::MAX, c)?;
                     if instruction.call {
                         let mut cell = output.register(register);
                         cell.flow = D::join(self, cell.flow, seed, c)?;
@@ -1660,7 +1660,7 @@ impl<'f, 'a, S> ReadUsesEvaluator<'f, 'a, S> {
         &self,
         at: Address<S>,
         address: &AbstractValue,
-        width: u8,
+        width: Width,
         access: MemoryKind,
         c: &mut Work,
     ) -> Result<ReadUses> {

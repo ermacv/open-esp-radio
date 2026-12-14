@@ -30,7 +30,7 @@ impl Bus for Recording {
     ) -> Loaded {
         let address = address.get();
         let value = address.rotate_left(7) ^ 0x9e37_79b9;
-        self.0.push((0, address, width.bytes()));
+        self.0.push((0, address, u32::from(width.bytes())));
         Loaded::Value(value)
     }
     fn store(
@@ -40,7 +40,8 @@ impl Bus for Recording {
         value: u32,
         _: Address<Image>,
     ) -> Stored {
-        self.0.push((1, address.get(), value ^ width.bytes()));
+        self.0
+            .push((1, address.get(), value ^ u32::from(width.bytes())));
         Stored::Done
     }
     fn call(&mut self, target: Address<Image>, _: &mut Registers) -> Called {

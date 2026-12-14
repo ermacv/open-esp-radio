@@ -21,7 +21,7 @@ pub struct MemoryObservation<'a, S> {
     pub record: u64,
     pub offset: Address<S>,
     pub access: MemoryKind,
-    pub width: u8,
+    pub width: Width,
     pub address: &'a AbstractValue,
     pub value: Option<&'a AbstractValue>,
 }
@@ -53,7 +53,7 @@ pub struct FunctionIndex<'a, S> {
     /// from its record's offset once, and its record.
     inputs: Vec<(Address<S>, usize)>,
     transfers: Vec<(Address<S>, usize)>,
-    accesses: Vec<(Address<S>, usize)>,
+    accesses: Vec<(Address<S>, Width, usize)>,
 }
 
 /// A function's records and their expressions by id: the part of a
@@ -109,6 +109,20 @@ fn transfer<S>(
         _ => unreachable!("transfer index contains only transfer positions"),
     }
 }
+/// A record's access width as a type: one, two or four bytes; another
+/// number breaks the RV32 profile the record declares.
+fn access_width(bytes: u8) -> Result<Width> {
+    match bytes {
+        1 => Ok(Width::Byte),
+        2 => Ok(Width::Half),
+        4 => Ok(Width::Word),
+        other => Err(Error::new(
+            ErrorCode::Integrity,
+            format!("a memory access of {other} bytes"),
+        )),
+    }
+}
+
 fn lookup_work(len: usize) -> u64 {
     len.max(1).ilog2() as u64 + 1
 }
@@ -180,9 +194,11 @@ impl<'a, S> FunctionIndex<'a, S> {
                 FunctionRecord::Transfer { offset, .. } => out
                     .transfers
                     .push((Address::of_field("transfer offset", *offset)?, record)),
-                FunctionRecord::MemoryAccess { offset, .. } => out
-                    .accesses
-                    .push((Address::of_field("memory access offset", *offset)?, record)),
+                FunctionRecord::MemoryAccess { offset, width, .. } => out.accesses.push((
+                    Address::of_field("memory access offset", *offset)?,
+                    access_width(*width)?,
+                    record,
+                )),
                 _ => (),
             }
         }
@@ -347,12 +363,11 @@ impl<'a, S> FunctionIndex<'a, S> {
         // is emitted and for the records after the last: where the budget
         // ends, the same accesses are emitted as by a walk of every record.
         let mut charged = 0;
-        for &(at, record) in &self.accesses {
+        for &(at, width, record) in &self.accesses {
             c.checkpoint(record.saturating_sub(charged) as u64 + 1)?;
             charged = record + 1;
             let Some(FunctionRecord::MemoryAccess {
                 access,
-                width,
                 address,
                 value,
                 ..
@@ -365,7 +380,7 @@ impl<'a, S> FunctionIndex<'a, S> {
                     record: record as u64,
                     offset: at,
                     access: *access,
-                    width: *width,
+                    width,
                     address,
                     value: value.as_ref(),
                 },

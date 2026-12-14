@@ -917,11 +917,11 @@ pub fn register_accesses(
             crate::registers::observe(analyzed.records, &facts, ranges, c, &mut |o, c| {
                 let stored = reads.stored(&o, c)?;
                 let mask = o.mask.or_else(|| {
-                    let FunctionRecord::MemoryAccess { width, .. } = o.fact else {
+                    let FunctionRecord::MemoryAccess { .. } = o.fact else {
                         return None;
                     };
                     stored.as_deref().and_then(|stored| {
-                        oer_tools_analysis_blobray_analysis::registers::write_mask(*width, stored)
+                        oer_tools_analysis_blobray_analysis::registers::write_mask(o.width, stored)
                     })
                 });
                 summary.observations += 1;
@@ -936,7 +936,7 @@ pub fn register_accesses(
                     indexed: o.indexed,
                     mask,
                     stored,
-                    reads: reads.reads(o.fact, c)?,
+                    reads: reads.reads(&o, c)?,
                 };
                 if let Some(reason) = register_limit_reason(&observation) {
                     function_limits.result(&[reason]);

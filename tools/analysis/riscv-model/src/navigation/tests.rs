@@ -554,3 +554,34 @@ fn accesses_end_with_the_budget_where_a_walk_of_every_record_ends() {
         assert_eq!(end.is_ok(), walked_end.is_ok(), "budget {budget}");
     }
 }
+
+#[test]
+fn an_access_s_width_is_one_two_or_four_bytes_and_another_is_refused() {
+    for (bytes, width) in [(1, Width::Byte), (2, Width::Half), (4, Width::Word)] {
+        let mut record = access(0);
+        if let FunctionRecord::MemoryAccess { width: field, .. } = &mut record {
+            *field = bytes;
+        }
+        let records = [record];
+        let index = Index::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX))
+            .expect("an access width");
+        let mut seen = Vec::new();
+        index
+            .accesses(&mut Work::new(u64::MAX), &mut |access, _| {
+                seen.push(access.width);
+                Ok(())
+            })
+            .expect("the accesses");
+        assert_eq!(seen, [width]);
+    }
+    for bytes in [0, 3, 8] {
+        let mut record = access(0);
+        if let FunctionRecord::MemoryAccess { width: field, .. } = &mut record {
+            *field = bytes;
+        }
+        assert!(matches!(
+            Index::new(&[record], RecordPolicy::Canonical, &mut Work::new(u64::MAX)),
+            Err(error) if error.code == ErrorCode::Integrity
+        ));
+    }
+}

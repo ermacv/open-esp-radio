@@ -67,7 +67,7 @@ impl Machine {
                 attempt: Attempt::Load,
             }),
             None => match bus.load(address, width, self.pc, self.arrive(address, dest)) {
-                Loaded::Value(value) => Ok(value & width.mask()),
+                Loaded::Value(value) => Ok(value & crate::mask(width)),
                 Loaded::NotMine => Err(Stop::Unmapped {
                     address,
                     attempt: Attempt::Load,
@@ -86,7 +86,7 @@ impl Machine {
     ) -> Result<(), Stop> {
         aligned(address, width, Attempt::Store)?;
         self.arrivals.clear();
-        let value = value & width.mask();
+        let value = value & crate::mask(width);
         match self.memory.store(address, width, value) {
             Some(Ok(())) => Ok(()),
             Some(Err(Fault::ReadOnly)) => Err(Stop::ReadOnly { address }),

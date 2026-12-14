@@ -77,7 +77,7 @@ fn compressed_and_full_instructions_lift_without_display_parsing() {
             kind: MemoryKind::Load,
             base: 2,
             dest: Some(10),
-            width: 4,
+            width: Width::Word,
             displacement: 0,
             ..
         }
@@ -175,7 +175,7 @@ fn word(kind: MemoryKind, displacement: i32, register: u8) -> SemanticOp {
         kind,
         base: 2,
         displacement,
-        width: 4,
+        width: Width::Word,
         dest: (kind == MemoryKind::Load).then_some(register),
         source: (kind == MemoryKind::Store).then_some(register),
         swap: false,
@@ -373,12 +373,12 @@ fn integer_forms_lift_to_their_operations() {
 #[test]
 fn zcb_memory_forms_lift_to_loads_and_stores() {
     // (LLVM encoding, load, register, base, offset, width, signed)
-    let forms: &[(u16, bool, u8, u8, i32, u8, bool)] = &[
-        (0x81e8, true, 10, 11, 3, 1, false),
-        (0x8430, true, 12, 8, 2, 2, false),
-        (0x87d4, true, 13, 15, 0, 2, true),
-        (0x88d8, false, 14, 9, 1, 1, false),
-        (0x8d3c, false, 15, 10, 2, 2, false),
+    let forms: &[(u16, bool, u8, u8, i32, Width, bool)] = &[
+        (0x81e8, true, 10, 11, 3, Width::Byte, false),
+        (0x8430, true, 12, 8, 2, Width::Half, false),
+        (0x87d4, true, 13, 15, 0, Width::Half, true),
+        (0x88d8, false, 14, 9, 1, Width::Byte, false),
+        (0x8d3c, false, 15, 10, 2, Width::Half, false),
     ];
     for (half, load, register, base, offset, width, signed) in forms {
         let SemanticOp::Memory {
@@ -433,7 +433,7 @@ fn loads_and_stores_lift_to_float_memory_without_integer_registers() {
             kind: MemoryKind::FloatLoad,
             base: 2,
             displacement: -4,
-            width: 4,
+            width: Width::Word,
             dest: None,
             source: None,
             swap: false,
@@ -446,7 +446,7 @@ fn loads_and_stores_lift_to_float_memory_without_integer_registers() {
             kind: MemoryKind::FloatStore,
             base: 2,
             displacement: 64,
-            width: 4,
+            width: Width::Word,
             dest: None,
             source: None,
             swap: false,

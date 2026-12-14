@@ -314,14 +314,14 @@ impl Domain for Provenance {
     fn seed(
         e: &mut FlowEngine<'_, '_, Self>,
         source: usize,
-        width: u8,
+        width: Width,
         signed: bool,
         outputs: u32,
         c: &mut Work,
     ) -> Result<Self::Flow> {
         c.checkpoint(1)?;
         let source = e.domain.words.get(source).copied().unwrap_or(source);
-        let count = usize::from(width).saturating_mul(8).min(32);
+        let count = usize::from(width.bytes()).saturating_mul(8).min(32);
         let mut value = ProvenanceValue::default();
         for (i, tag) in value.0.iter_mut().enumerate() {
             if outputs & (1 << i) == 0 {
@@ -341,7 +341,7 @@ impl Domain for Provenance {
         e: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         source: usize,
-        width: u8,
+        width: Width,
         signed: bool,
         forwarded: u32,
         c: &mut Work,
@@ -488,13 +488,11 @@ impl<S> StoredProvenanceEvaluator<'_, '_, S> {
         &self,
         at: Address<S>,
         address: &AbstractValue,
-        width: u8,
+        width: Width,
         value: Option<&AbstractValue>,
         c: &mut Work,
     ) -> Result<Vec<StoredBits>> {
-        let Some(mask) = width_mask(width) else {
-            return Ok(Vec::new());
-        };
+        let mask = width_mask(width);
         let mut cell = if self.engine.prepared {
             self.engine
                 .at(u64::from(at.get()))
@@ -557,7 +555,7 @@ impl<S> StoredProvenanceEvaluator<'_, '_, S> {
                                     loaded,
                                     loaded_width,
                                     address,
-                                    width,
+                                    width.bytes(),
                                 ),
                             },
                         }
@@ -622,7 +620,7 @@ mod tests {
                         kind: MemoryKind::Store,
                         base: 5,
                         displacement: 0,
-                        width: 4,
+                        width: Width::Word,
                         dest: None,
                         source: Some(6),
                         signed: false,
@@ -652,7 +650,7 @@ mod tests {
             .stored(
                 oer_tools_analysis_riscv_decode::Address::new(0),
                 &AbstractValue::Constant { value: 0x20000 },
-                4,
+                Width::Word,
                 value,
                 &mut Work::new(u64::MAX),
             )
@@ -694,7 +692,7 @@ mod tests {
                 .stored(
                     oer_tools_analysis_riscv_decode::Address::new(0),
                     &AbstractValue::Unknown,
-                    4,
+                    Width::Word,
                     None,
                     &mut Work::new(u64::MAX)
                 )
@@ -707,7 +705,7 @@ mod tests {
                 .stored(
                     oer_tools_analysis_riscv_decode::Address::new(4),
                     &AbstractValue::Unknown,
-                    4,
+                    Width::Word,
                     None,
                     &mut Work::new(u64::MAX)
                 )
@@ -720,7 +718,7 @@ mod tests {
                 .stored(
                     oer_tools_analysis_riscv_decode::Address::new(4),
                     &AbstractValue::Unknown,
-                    4,
+                    Width::Word,
                     Some(&AbstractValue::Constant { value: 7 }),
                     &mut Work::new(u64::MAX)
                 )
@@ -737,10 +735,24 @@ mod tests {
             Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
-        let a = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
-            .expect("source a");
-        let b = Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut Work::new(u64::MAX))
-            .expect("source b");
+        let a = Provenance::seed(
+            &mut engine,
+            0,
+            Width::Word,
+            false,
+            u32::MAX,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("source a");
+        let b = Provenance::seed(
+            &mut engine,
+            1,
+            Width::Word,
+            false,
+            u32::MAX,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("source b");
         assert_eq!(
             Provenance::join(&mut engine, a, a, &mut Work::new(u64::MAX)).expect("same"),
             a
@@ -808,8 +820,15 @@ mod tests {
             may: [0; 32],
             inverted: 0,
         };
-        let source = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
-            .expect("seed");
+        let source = Provenance::seed(
+            &mut engine,
+            0,
+            Width::Word,
+            false,
+            u32::MAX,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("seed");
         let mut covered = 0;
         let result = Provenance::call_mapping(
             &mut engine,
@@ -871,12 +890,12 @@ mod tests {
             )
             .expect("word bits")
         };
-        let numeric = seed(0, 4);
-        assert_eq!(seed(1, 4), numeric);
-        assert_ne!(seed(2, 1).bit(0), numeric.bit(0));
-        let abstract_word = seed(3, 4);
-        assert_eq!(seed(4, 4), abstract_word);
-        assert_ne!(seed(5, 4), abstract_word);
+        let numeric = seed(0, Width::Word);
+        assert_eq!(seed(1, Width::Word), numeric);
+        assert_ne!(seed(2, Width::Byte).bit(0), numeric.bit(0));
+        let abstract_word = seed(3, Width::Word);
+        assert_eq!(seed(4, Width::Word), abstract_word);
+        assert_ne!(seed(5, Width::Word), abstract_word);
     }
     #[test]
     fn constant_add_subtract_and_shift_add_keep_low_bits_before_carry_or_borrow() {
@@ -939,11 +958,24 @@ mod tests {
             Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
-        let word = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
-            .expect("word");
-        let incoming_word =
-            Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut Work::new(u64::MAX))
-                .expect("forwarded word");
+        let word = Provenance::seed(
+            &mut engine,
+            0,
+            Width::Word,
+            false,
+            u32::MAX,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("word");
+        let incoming_word = Provenance::seed(
+            &mut engine,
+            1,
+            Width::Word,
+            false,
+            u32::MAX,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("forwarded word");
         for flow in [
             ProvenanceValue::default(),
             ProvenanceValue::constant(0xa5),
@@ -954,7 +986,7 @@ mod tests {
                     &mut engine,
                     flow,
                     0,
-                    4,
+                    Width::Word,
                     false,
                     forwarded,
                     &mut Work::new(u64::MAX),
@@ -983,7 +1015,7 @@ mod tests {
             &mut engine,
             conflict,
             0,
-            4,
+            Width::Word,
             false,
             u32::MAX,
             &mut Work::new(u64::MAX),
@@ -1012,7 +1044,7 @@ mod tests {
         let flow = Provenance::seed(
             &mut evaluator.engine,
             0,
-            4,
+            Width::Word,
             false,
             u32::MAX,
             &mut Work::new(u64::MAX),
@@ -1052,8 +1084,15 @@ mod tests {
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let a = ReadCell {
-            flow: Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
-                .expect("word a"),
+            flow: Provenance::seed(
+                &mut engine,
+                0,
+                Width::Word,
+                false,
+                u32::MAX,
+                &mut Work::new(u64::MAX),
+            )
+            .expect("word a"),
             ..ReadCell::default()
         };
         for (op, value) in [
@@ -1065,7 +1104,7 @@ mod tests {
                 flow: Provenance::seed(
                     &mut engine,
                     1,
-                    4,
+                    Width::Word,
                     false,
                     u32::MAX,
                     &mut Work::new(u64::MAX),

@@ -42,7 +42,7 @@ pub struct MmioReadUses {
 }
 
 impl MmioReadUses {
-    pub fn new(reads: &ReadUses, width: u8) -> Self {
+    pub fn new(reads: &ReadUses, width: oer_tools_analysis_riscv_decode::Width) -> Self {
         let used = reads.uses.iter().fold(0, |bits, usage| bits | usage.bits);
         let unknown = reads
             .unknown
@@ -50,7 +50,7 @@ impl MmioReadUses {
             .fold(0, |bits, limit| bits | limit.bits);
         let preserved = reads.preserved;
         let full = u32::MAX
-            .checked_shr(32u32.saturating_sub(u32::from(width) * 8))
+            .checked_shr(32u32.saturating_sub(u32::from(width.bytes()) * 8))
             .unwrap_or(0);
         Self {
             used,
@@ -297,7 +297,7 @@ mod tests {
             preserved: 8,
             unused: 0xf0,
         };
-        let projected = MmioReadUses::new(&reads, 1);
+        let projected = MmioReadUses::new(&reads, oer_tools_analysis_riscv_decode::Width::Byte);
         assert_eq!(
             projected,
             MmioReadUses {
@@ -310,11 +310,23 @@ mod tests {
         reads.uses[0].sink = ReadSink::Return { register: 11 };
         reads.uses[1].sink = ReadSink::Branch { site: 24 };
         reads.unknown[0].limit = ReadLimitKind::WorkLimit;
-        assert_eq!(MmioReadUses::new(&reads, 1), projected);
+        assert_eq!(
+            MmioReadUses::new(&reads, oer_tools_analysis_riscv_decode::Width::Byte),
+            projected
+        );
         reads.uses[0].precision = ReadPrecision::May;
-        assert_eq!(MmioReadUses::new(&reads, 1), projected);
-        assert_eq!(MmioReadUses::new(&reads, 2).unused, 0xfff0);
+        assert_eq!(
+            MmioReadUses::new(&reads, oer_tools_analysis_riscv_decode::Width::Byte),
+            projected
+        );
+        assert_eq!(
+            MmioReadUses::new(&reads, oer_tools_analysis_riscv_decode::Width::Half).unused,
+            0xfff0
+        );
         reads.uses[1].bits = 0x13;
-        assert_ne!(MmioReadUses::new(&reads, 1), projected);
+        assert_ne!(
+            MmioReadUses::new(&reads, oer_tools_analysis_riscv_decode::Width::Byte),
+            projected
+        );
     }
 }

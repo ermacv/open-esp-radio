@@ -4,7 +4,7 @@
 //! also admits affine expression bases; different bases may alias.
 use super::value_sets::Sets;
 use super::*;
-use oer_tools_analysis_riscv_decode::{Address, IntegerOp};
+use oer_tools_analysis_riscv_decode::{Address, IntegerOp, Width};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod alignment;
@@ -364,18 +364,16 @@ fn validate(op: SemanticOp) -> Result<()> {
                 && dest.is_none_or(|r| r < 32)
                 && source.is_none_or(|r| r < 32)
                 && match kind {
-                    MemoryKind::Load => {
-                        ACCESS_WIDTHS.contains(&width) && dest.is_some() && source.is_none()
+                    MemoryKind::Load => dest.is_some() && source.is_none(),
+                    MemoryKind::Store => dest.is_none() && source.is_some(),
+                    MemoryKind::LoadReserved => {
+                        width == Width::Word && dest.is_some() && source.is_none()
                     }
-                    MemoryKind::Store => {
-                        ACCESS_WIDTHS.contains(&width) && dest.is_none() && source.is_some()
-                    }
-                    MemoryKind::LoadReserved => width == 4 && dest.is_some() && source.is_none(),
                     MemoryKind::StoreConditional | MemoryKind::Atomic => {
-                        width == 4 && dest.is_some() && source.is_some()
+                        width == Width::Word && dest.is_some() && source.is_some()
                     }
                     MemoryKind::FloatLoad | MemoryKind::FloatStore => {
-                        width == 4 && dest.is_none() && source.is_none()
+                        width == Width::Word && dest.is_none() && source.is_none()
                     }
                 }
         }
@@ -387,9 +385,8 @@ fn validate(op: SemanticOp) -> Result<()> {
         SemanticOp::None | SemanticOp::Unsupported => true,
     };
     // INVARIANT: the semantic producer is this tool's lifter, whose operands
-    // name registers 0 to 31 (0 to 15 for some fields) and widths of
-    // `ACCESS_WIDTHS`. Removed by typed register and width operands in
-    // `SemanticOp`.
+    // name registers 0 to 31 (0 to 15 for some fields). Removed by typed
+    // register operands in `SemanticOp`.
     if valid {
         Ok(())
     } else {
@@ -494,6 +491,7 @@ fn transfer(
                     swap,
                     ..
                 } => {
+                    let width = width.bytes();
                     effects.memory = Some((
                         kind,
                         width,
@@ -615,6 +613,7 @@ fn transfer(
             swap,
             signed,
         } => {
+            let width = width.bytes();
             let address = if let Some(r) = rel {
                 sets.map(operand(&state, Operand::Register(base)), control, |v, _| {
                     Ok(lower(v, r))
@@ -828,7 +827,7 @@ fn table_dispatch(
         kind: MemoryKind::Load,
         base: address,
         displacement,
-        width: 4,
+        width: Width::Word,
         ..
     } = operations[load].op()
     else {
@@ -1136,7 +1135,7 @@ fn analyze_with_symbols(
                 operation.op(),
                 SemanticOp::Memory {
                     kind: MemoryKind::Store,
-                    width: 1,
+                    width: Width::Byte,
                     ..
                 }
             ) && let Some(bound) =
@@ -1805,6 +1804,7 @@ fn evaluate(
                     .memory
                     .is_some_and(|memory| memory.2 != Value::Unknown)) =>
         {
+            let width = width.bytes();
             // The shared transfer has already resolved a relocated load's
             // effective address. Never reconstruct it from an incomplete
             // relocation upper or apply its immediate a second time.
@@ -2501,7 +2501,7 @@ mod tests {
             kind: MemoryKind::Load,
             base,
             displacement: 0,
-            width: 4,
+            width: Width::Word,
             dest: Some(10),
             source: None,
             swap: false,
@@ -2824,7 +2824,7 @@ mod tests {
                 kind: MemoryKind::Load,
                 base: 11,
                 displacement: 0,
-                width: 4,
+                width: Width::Word,
                 dest: Some(15),
                 source: None,
                 swap: false,
@@ -3055,32 +3055,32 @@ mod tests {
         entry[2] = Value::Stack(-16);
         entry[13] = Value::Constant(0x5006_0dc6);
         // sw a3, 8(sp); lw a5, 8(sp): the spilled pointer comes back.
-        let stored = step(entry, MemoryKind::Store, 2, 8, 4, 13);
+        let stored = step(entry, MemoryKind::Store, 2, 8, Width::Word, 13);
         assert_eq!(stored.slot(-8), Some(Value::Constant(0x5006_0dc6)));
         assert_eq!(
-            step(stored, MemoryKind::Load, 2, 8, 4, 15)[15],
+            step(stored, MemoryKind::Load, 2, 8, Width::Word, 15)[15],
             Value::Constant(0x5006_0dc6)
         );
         // A narrower load, an overlapping byte store and a store through an
         // unknown pointer each lose it.
         assert_eq!(
-            step(stored, MemoryKind::Load, 2, 8, 2, 15)[15],
+            step(stored, MemoryKind::Load, 2, 8, Width::Half, 15)[15],
             Value::Unknown
         );
-        let byte = step(stored, MemoryKind::Store, 2, 11, 1, 13);
+        let byte = step(stored, MemoryKind::Store, 2, 11, Width::Byte, 13);
         assert_eq!(
-            step(byte, MemoryKind::Load, 2, 8, 4, 15)[15],
+            step(byte, MemoryKind::Load, 2, 8, Width::Word, 15)[15],
             Value::Unknown
         );
-        let aliased = step(stored, MemoryKind::Store, 14, 0, 4, 13);
+        let aliased = step(stored, MemoryKind::Store, 14, 0, Width::Word, 13);
         assert_eq!(
-            step(aliased, MemoryKind::Load, 2, 8, 4, 15)[15],
+            step(aliased, MemoryKind::Load, 2, 8, Width::Word, 15)[15],
             Value::Unknown
         );
         // A disjoint stack store keeps it; an unknown word replaces it.
-        let disjoint = step(stored, MemoryKind::Store, 2, 4, 4, 13);
+        let disjoint = step(stored, MemoryKind::Store, 2, 4, Width::Word, 13);
         assert_eq!(disjoint.slot(-8), Some(Value::Constant(0x5006_0dc6)));
-        let replaced = step(stored, MemoryKind::Store, 2, 8, 4, 14);
+        let replaced = step(stored, MemoryKind::Store, 2, 8, Width::Word, 14);
         assert_eq!(replaced.slot(-8), None);
         // A join keeps a slot only where both paths hold it.
         let mut joined = stored;
@@ -3375,7 +3375,7 @@ mod tests {
                 kind: MemoryKind::Load,
                 base: 13,
                 displacement: 0,
-                width: 4,
+                width: Width::Word,
                 dest: Some(target),
                 source: None,
                 swap: false,
@@ -3484,7 +3484,7 @@ mod tests {
                 kind: MemoryKind::Load,
                 base: 10,
                 displacement: 0,
-                width: 1,
+                width: Width::Byte,
                 dest: Some(11),
                 source: None,
                 swap: false,
@@ -3509,7 +3509,7 @@ mod tests {
                 kind: MemoryKind::Load,
                 base: 13,
                 displacement: -8,
-                width: 4,
+                width: Width::Word,
                 dest: Some(15),
                 source: None,
                 swap: false,
@@ -3558,7 +3558,7 @@ mod tests {
                     kind: MemoryKind::Load,
                     base: 13,
                     displacement,
-                    width: 4,
+                    width: Width::Word,
                     dest: Some(15),
                     source: None,
                     swap: false,
@@ -3609,7 +3609,7 @@ mod tests {
                 kind: MemoryKind::Load,
                 base: 10,
                 displacement: 0,
-                width: 1,
+                width: Width::Byte,
                 dest: Some(11),
                 source: None,
                 swap: false,
@@ -3648,7 +3648,7 @@ mod tests {
                 kind: MemoryKind::Load,
                 base: 13,
                 displacement: -8,
-                width: 4,
+                width: Width::Word,
                 dest: Some(15),
                 source: None,
                 swap: false,

@@ -1,7 +1,7 @@
 //! Candidate memory addresses one analyzed function accesses.
 use crate::*;
 use oer_tools_analysis_blobray_analysis::navigation::Facts;
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Width};
 mod arguments;
 mod callees;
 pub(crate) use arguments::{CallKey, CallLinks, Calls};
@@ -14,6 +14,8 @@ fn invalid(s: &str) -> Error {
 pub(crate) struct Candidate<'a> {
     pub record: u64,
     pub fact: &'a FunctionRecord,
+    /// The access's width, as the function's index holds it.
+    pub width: Width,
     /// The exact data address the access reaches, where one is known.
     pub address: Option<Address<Image>>,
     pub alternative: Option<u8>,
@@ -87,7 +89,8 @@ impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
     pub fn contract_narrowed_bits(&self) -> [u64; 2] {
         self.evaluator.contract_narrowed_bits()
     }
-    pub fn reads(&mut self, fact: &FunctionRecord, c: &mut Work) -> Result<Option<ReadUses>> {
+    pub fn reads(&mut self, candidate: &Candidate<'_>, c: &mut Work) -> Result<Option<ReadUses>> {
+        let fact = candidate.fact;
         if let FunctionRecord::MemoryAccess {
             offset,
             access:
@@ -96,7 +99,6 @@ impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
                 | MemoryKind::FloatLoad
                 | MemoryKind::Atomic),
             address,
-            width,
             ..
         } = fact
         {
@@ -104,7 +106,7 @@ impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
             let mut reads = self.evaluator.reads(
                 Address::of_field("memory access offset", *offset)?,
                 address,
-                *width,
+                candidate.width,
                 *access,
                 c,
             )?;
@@ -227,7 +229,6 @@ impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
             offset,
             access: MemoryKind::Store,
             address,
-            width,
             value,
             ..
         } = candidate.fact
@@ -243,7 +244,7 @@ impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
             let mut stored = self.provenance.stored(
                 Address::of_field("memory access offset", *offset)?,
                 address,
-                *width,
+                candidate.width,
                 value.as_ref(),
                 c,
             )?;
@@ -306,7 +307,7 @@ pub(crate) fn observe<'a, S>(
     let mut indexed_addresses =
         oer_tools_analysis_blobray_analysis::registers::IndexedAddresses::new(facts.expressions());
     let mut observe = |record: u64,
-                       width: u8,
+                       width: Width,
                        address: &'a AbstractValue,
                        mask: Option<RegisterMask>,
                        c: &mut Work| {
@@ -321,7 +322,7 @@ pub(crate) fn observe<'a, S>(
                 && !ranges.is_empty()
                 && !ranges.iter().any(|r| {
                     u64::from(resolved) < r.end().unwrap_or(0)
-                        && u64::from(r.start) < u64::from(resolved) + u64::from(width)
+                        && u64::from(r.start) < u64::from(resolved) + u64::from(width.bytes())
                 })
             {
                 return Ok(());
@@ -330,6 +331,7 @@ pub(crate) fn observe<'a, S>(
                 Candidate {
                     record,
                     fact,
+                    width,
                     // The access's exact value, an address where it is used.
                     address: resolved.map(Address::new),
                     alternative,
@@ -355,14 +357,14 @@ const MAX_CHECKED_INDICES: u32 = 4096;
 /// [`MAX_CHECKED_INDICES`], the address at some index does.
 fn in_ranges(
     indexed: &IndexedAddress,
-    width: u8,
+    width: Width,
     ranges: &[ImageRegion],
     c: &mut Work,
 ) -> Result<bool> {
     let hits = |address: u32| {
         ranges.iter().any(|r| {
             u64::from(address) < r.end().unwrap_or(0)
-                && u64::from(r.start) < u64::from(address) + u64::from(width)
+                && u64::from(r.start) < u64::from(address) + u64::from(width.bytes())
         })
     };
     if ranges.is_empty() || hits(indexed.base) {

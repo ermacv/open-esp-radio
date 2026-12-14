@@ -38,44 +38,16 @@ use oer_portable_bounded::bits::U8;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Address, Computation, Extend, Extension, Flow, Image, Input, Instruction,
     Length, LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,
-    TrapReturn, decode, length,
+    TrapReturn, Width, decode, length,
 };
 use std::collections::BTreeMap;
 
-/// The width of an access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Width {
-    Byte,
-    Half,
-    Word,
-}
-
-impl Width {
-    /// Its bytes.
-    pub const fn bytes(self) -> u32 {
-        match self {
-            Self::Byte => 1,
-            Self::Half => 2,
-            Self::Word => 4,
-        }
-    }
-
-    /// The width of the decoder's access.
-    const fn of(width: oer_tools_analysis_riscv_decode::Width) -> Self {
-        match width {
-            oer_tools_analysis_riscv_decode::Width::Byte => Self::Byte,
-            oer_tools_analysis_riscv_decode::Width::Half => Self::Half,
-            oer_tools_analysis_riscv_decode::Width::Word => Self::Word,
-        }
-    }
-
-    /// Its value's bits: the low `bytes` of a word.
-    const fn mask(self) -> u32 {
-        match self {
-            Self::Byte => 0xff,
-            Self::Half => 0xffff,
-            Self::Word => u32::MAX,
-        }
+/// Its value's bits: the low `bytes` of a word.
+const fn mask(width: Width) -> u32 {
+    match width {
+        Width::Byte => 0xff,
+        Width::Half => 0xffff,
+        Width::Word => u32::MAX,
     }
 }
 
@@ -396,7 +368,7 @@ impl Machine {
                         into: Register::Integer(dest),
                         width,
                     } => {
-                        let value = self.load(address, Width::of(width.width()), dest, bus)?;
+                        let value = self.load(address, width.width(), dest, bus)?;
                         let value = match width {
                             LoadWidth::Byte(Extend::Sign) => base::extend(value, Width::Byte),
                             LoadWidth::Half(Extend::Sign) => base::extend(value, Width::Half),
@@ -409,7 +381,7 @@ impl Machine {
                     AccessKind::Store {
                         from: Register::Integer(src),
                         width,
-                    } => self.store(address, Width::of(width), r(src)?, bus)?,
+                    } => self.store(address, width, r(src)?, bus)?,
                     // The float file and the A extension's accesses are
                     // not of the set.
                     AccessKind::Load { .. }
@@ -463,7 +435,7 @@ impl Machine {
         // A half's parcel has its upper bytes zero, past the instruction:
         // `decode` reads only the length the low bits give.
         match decode(&parcel.to_le_bytes(), self.runs.extensions()) {
-            Ok(decoded) => Ok((decoded.instruction(), width.bytes(), parcel)),
+            Ok(decoded) => Ok((decoded.instruction(), u32::from(width.bytes()), parcel)),
             Err(_) => Err(Stop::Undecoded { parcel }),
         }
     }
@@ -486,7 +458,7 @@ impl Machine {
 
 /// `address` aligned to `width`, or the stop that names it.
 fn aligned(address: Address<Image>, width: Width, attempt: Attempt) -> Result<(), Stop> {
-    if address.get().is_multiple_of(width.bytes()) {
+    if address.get().is_multiple_of(u32::from(width.bytes())) {
         Ok(())
     } else {
         Err(Stop::Misaligned { address, attempt })

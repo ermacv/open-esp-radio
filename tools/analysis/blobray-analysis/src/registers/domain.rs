@@ -68,7 +68,7 @@ pub(super) trait Domain: Sized {
     fn seed(
         e: &mut FlowEngine<'_, '_, Self>,
         source: usize,
-        width: u8,
+        width: Width,
         signed: bool,
         outputs: u32,
         c: &mut Work,
@@ -77,7 +77,7 @@ pub(super) trait Domain: Sized {
         e: &mut FlowEngine<'_, '_, Self>,
         flow: Self::Flow,
         source: usize,
-        width: u8,
+        width: Width,
         signed: bool,
         _forwarded: u32,
         c: &mut Work,
@@ -127,7 +127,7 @@ pub(super) trait Domain: Sized {
         _outputs: u32,
         _instruction: ReadInstruction<'_>,
         _kind: MemoryKind,
-        _width: u8,
+        _width: Width,
         _c: &mut Work,
     ) -> Result<()> {
         Ok(())
@@ -210,7 +210,7 @@ impl Domain for Reads {
     fn seed(
         e: &mut FlowEngine<'_, '_, Self>,
         source: usize,
-        width: u8,
+        width: Width,
         signed: bool,
         _: u32,
         c: &mut Work,
@@ -264,7 +264,7 @@ impl Domain for Reads {
         outputs: u32,
         instruction: ReadInstruction<'_>,
         kind: MemoryKind,
-        width: u8,
+        width: Width,
         c: &mut Work,
     ) -> Result<()> {
         e.read_store(flow, outputs, instruction, kind, width, c)
@@ -415,8 +415,14 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         self.domain.flows.intern(c)
     }
 
-    fn read_seed(&mut self, source: usize, width: u8, signed: bool, c: &mut Work) -> Result<usize> {
-        let count = u32::from(width).saturating_mul(8).min(32) as usize;
+    fn read_seed(
+        &mut self,
+        source: usize,
+        width: Width,
+        signed: bool,
+        c: &mut Work,
+    ) -> Result<usize> {
+        let count = u32::from(width.bytes()).saturating_mul(8).min(32) as usize;
         let mut dependency = ReadDependency::empty(source);
         for (i, bits) in dependency.exact.iter_mut().enumerate() {
             if i < count {
@@ -435,9 +441,10 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         outputs: u32,
         instruction: ReadInstruction<'_>,
         kind: MemoryKind,
-        width: u8,
+        width: Width,
         c: &mut Work,
     ) -> Result<()> {
+        let width = width.bytes();
         let len = self.domain.flows.values(flow)?.len();
         for index in 0..len {
             c.checkpoint(1)?;
@@ -617,15 +624,11 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         &self,
         offset: u64,
         _address: &AbstractValue,
-        width: u8,
+        width: Width,
         _access: MemoryKind,
         c: &mut Work,
     ) -> Result<ReadUses> {
-        self.source_reads(
-            self.source_at(offset),
-            width_mask(width).unwrap_or(u32::MAX),
-            c,
-        )
+        self.source_reads(self.source_at(offset), width_mask(width), c)
     }
 
     pub(super) fn source_reads(

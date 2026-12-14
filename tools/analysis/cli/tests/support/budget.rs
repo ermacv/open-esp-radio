@@ -164,7 +164,7 @@ pub fn field_accesses(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
     offset: i64,
-    width: Option<u8>,
+    width: Option<oer_tools_analysis_riscv_decode::Width>,
     limit: u64,
 ) -> Ran<(Vec<String>, String)> {
     ran(limit, |control| {

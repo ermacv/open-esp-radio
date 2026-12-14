@@ -174,7 +174,7 @@ enum Command<B: Binding> {
         offset: i64,
         /// Only accesses of this many bytes: 1, 2 or 4.
         #[arg(long, value_parser = parse_width)]
-        width: Option<u8>,
+        width: Option<oer_tools_analysis_riscv_decode::Width>,
         #[command(flatten)]
         assumptions: Assumptions,
         #[command(flatten)]
@@ -384,12 +384,14 @@ struct InProcessOptions {
     max_work_units: u64,
 }
 
-fn parse_width(text: &str) -> std::result::Result<u8, String> {
+fn parse_width(text: &str) -> std::result::Result<oer_tools_analysis_riscv_decode::Width, String> {
+    use oer_tools_analysis_riscv_decode::Width;
     let width: u8 = text.parse().map_err(|error| format!("{error}"))?;
-    if oer_tools_analysis_riscv_model::ACCESS_WIDTHS.contains(&width) {
-        Ok(width)
-    } else {
-        Err(format!("{width}: a load or store moves 1, 2 or 4 bytes"))
+    match width {
+        1 => Ok(Width::Byte),
+        2 => Ok(Width::Half),
+        4 => Ok(Width::Word),
+        _ => Err(format!("{width}: a load or store moves 1, 2 or 4 bytes")),
     }
 }
 
@@ -708,7 +710,7 @@ fn run<B: Binding>(
 fn field_accesses(
     inputs: Vec<Given>,
     offset: i64,
-    width: Option<u8>,
+    width: Option<oer_tools_analysis_riscv_decode::Width>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     files: &mut impl Files,
@@ -770,7 +772,7 @@ fn field_accesses(
                 pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
                 offset,
-                width,
+                width: width.map(|width| width.bytes()),
                 functions,
                 blocked,
                 partial,
@@ -2421,7 +2423,7 @@ mod cli_tests {
             else {
                 panic!("field-accesses");
             };
-            assert_eq!(parsed.map(u32::from), width.parse().ok());
+            assert_eq!(parsed.map(|parsed| parsed.bytes()), width.parse().ok());
         }
         for width in ["0", "3", "8"] {
             let error = parse(width).err().expect(width);
