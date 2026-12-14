@@ -6,8 +6,8 @@ pub struct DataView<'a> {
     pub span: DataSpan,
     pub bytes: &'a [u8],
     pub relocations: &'a [FunctionRelocation],
-    pub address_space: CodeAddressSpace,
-    pub section_address: u64,
+    /// Where the data's section starts, in its file's space.
+    pub section_start: CodeStart,
     pub max_relocation_width: u8,
 }
 impl PreparedObject<'_> {
@@ -234,11 +234,7 @@ impl PreparedObject<'_> {
                 span,
                 bytes,
                 relocations: &prepared.relocations,
-                address_space: match &self.read {
-                    Read::Executable { .. } => CodeAddressSpace::Image,
-                    Read::Object(_) => CodeAddressSpace::Section,
-                },
-                section_address: origin,
+                section_start: self.read.start(origin)?,
                 max_relocation_width,
             },
             control,

@@ -1,11 +1,25 @@
 //! Function analysis values and ISA port, with explicit object/address identity.
 use crate::*;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CodeAddressSpace {
-    Section,
-    Image,
+/// Where a function's code or a section's data starts, in the space its
+/// file gives: a linked image's address, or a place in a relocatable
+/// object's section. The space a reader then holds the function's
+/// positions in is chosen once, by matching this.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodeStart {
+    Image(Address<Image>),
+    Section(Address<Section>),
+}
+
+impl CodeStart {
+    /// The start as the analysis's records hold a position: a number of
+    /// either space.
+    pub fn get(self) -> u32 {
+        match self {
+            Self::Image(at) => at.get(),
+            Self::Section(at) => at.get(),
+        }
+    }
 }
 
 /// Immutable load bytes in the selected image's virtual address space. The

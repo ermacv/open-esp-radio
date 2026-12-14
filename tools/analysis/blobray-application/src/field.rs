@@ -57,8 +57,8 @@ pub struct FieldAccess {
 /// An unresolved base is the [`FieldRoot::Unknown`] root. With `absolute_roots`,
 /// pointers loaded from absolute addresses can root a field chain; a direct
 /// access to an absolute address is never a field.
-pub fn field_accesses(
-    facts: &FunctionIndex<'_>,
+pub fn field_accesses<S>(
+    facts: &FunctionIndex<'_, S>,
     offset: i64,
     width: Option<u8>,
     absolute_roots: bool,
@@ -87,7 +87,7 @@ pub fn field_accesses(
             other => other,
         };
         accesses.push(FieldAccess {
-            offset: access.offset,
+            offset: u64::from(access.offset.get()),
             access: access.access,
             width: access.width,
             root,
@@ -120,9 +120,9 @@ const MAX_DEPTH: usize = 64;
 
 /// `value` as a root, the displacements loaded before the last, and the
 /// last displacement.
-fn fold(
+fn fold<S>(
     value: &AbstractValue,
-    facts: &FunctionIndex<'_>,
+    facts: &FunctionIndex<'_, S>,
     absolute_roots: bool,
     depth: usize,
     c: &mut Work,

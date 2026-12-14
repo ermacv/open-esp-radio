@@ -68,6 +68,24 @@ use oer_tools_analysis_blobray_artifacts::inspect_source;
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
 
+/// Runs `$body` once, with `$space` the space of the positions `$start`
+/// names: a function's records are read in one space, chosen here by its
+/// file's kind, and the body is written once for both.
+macro_rules! in_space {
+    ($start:expr, $space:ident => $body:block) => {
+        match $start {
+            oer_tools_analysis_riscv_model::CodeStart::Image(_) => {
+                type $space = oer_tools_analysis_riscv_decode::Image;
+                $body
+            }
+            oer_tools_analysis_riscv_model::CodeStart::Section(_) => {
+                type $space = oer_tools_analysis_riscv_decode::Section;
+                $body
+            }
+        }
+    };
+}
+
 pub mod access_groups;
 pub mod call_arguments;
 pub mod captured;

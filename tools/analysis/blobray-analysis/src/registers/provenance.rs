@@ -453,13 +453,17 @@ fn same_provenance_word(a: &AbstractValue, aw: u8, b: &AbstractValue, bw: u8) ->
 }
 
 /// Stored bits from a second instantiation of the shared CFG engine.
-pub struct StoredProvenanceEvaluator<'f, 'a> {
+/// Stored bits of one function's records, asked by the positions of the
+/// space `S` its facts hold.
+pub struct StoredProvenanceEvaluator<'f, 'a, S> {
     engine: FlowEngine<'f, 'a, Provenance>,
+    space: PhantomData<S>,
 }
-impl<'f, 'a> StoredProvenanceEvaluator<'f, 'a> {
-    pub fn new(facts: &'f Facts<'a>) -> Self {
+impl<'f, 'a, S> StoredProvenanceEvaluator<'f, 'a, S> {
+    pub fn new(facts: &'f Facts<'a, S>) -> Self {
         Self {
-            engine: FlowEngine::new(facts),
+            engine: FlowEngine::new(facts.expressions()),
+            space: PhantomData,
         }
     }
     pub fn analyze(
@@ -479,10 +483,10 @@ impl<'f, 'a> StoredProvenanceEvaluator<'f, 'a> {
     }
 }
 
-impl StoredProvenanceEvaluator<'_, '_> {
+impl<S> StoredProvenanceEvaluator<'_, '_, S> {
     pub fn stored(
         &self,
-        site: u64,
+        at: Address<S>,
         address: &AbstractValue,
         width: u8,
         value: Option<&AbstractValue>,
@@ -493,7 +497,7 @@ impl StoredProvenanceEvaluator<'_, '_> {
         };
         let mut cell = if self.engine.prepared {
             self.engine
-                .at(site)
+                .at(u64::from(at.get()))
                 .and_then(|id| self.engine.nodes.get(id))
                 .filter(|node| !node.unsettled)
                 .and_then(|node| {
@@ -603,7 +607,7 @@ impl StoredProvenanceEvaluator<'_, '_> {
 mod tests {
     use super::*;
     fn store<'a>(
-        reads: &mut StoredProvenanceEvaluator<'_, 'a>,
+        reads: &mut StoredProvenanceEvaluator<'_, 'a, oer_tools_analysis_riscv_decode::Section>,
         cell: ReadCell<ProvenanceValue>,
         value: Option<&AbstractValue>,
     ) -> Vec<StoredBits> {
@@ -646,7 +650,7 @@ mod tests {
         reads.engine.prepared = true;
         reads
             .stored(
-                0,
+                oer_tools_analysis_riscv_decode::Address::new(0),
                 &AbstractValue::Constant { value: 0x20000 },
                 4,
                 value,
@@ -656,7 +660,9 @@ mod tests {
     }
     #[test]
     fn a_limit_invalidates_only_the_forward_closure_and_literal_facts_survive() {
-        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
+        let facts =
+            Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
+                .expect("facts");
         let mut reads = StoredProvenanceEvaluator::new(&facts);
         let entry = ReadCell::constant(42);
         store(&mut reads, entry, None);
@@ -686,7 +692,7 @@ mod tests {
         assert_eq!(
             reads
                 .stored(
-                    0,
+                    oer_tools_analysis_riscv_decode::Address::new(0),
                     &AbstractValue::Unknown,
                     4,
                     None,
@@ -699,7 +705,7 @@ mod tests {
         assert_eq!(
             reads
                 .stored(
-                    4,
+                    oer_tools_analysis_riscv_decode::Address::new(4),
                     &AbstractValue::Unknown,
                     4,
                     None,
@@ -712,7 +718,7 @@ mod tests {
         assert_eq!(
             reads
                 .stored(
-                    4,
+                    oer_tools_analysis_riscv_decode::Address::new(4),
                     &AbstractValue::Unknown,
                     4,
                     Some(&AbstractValue::Constant { value: 7 }),
@@ -727,8 +733,10 @@ mod tests {
     fn fixed_cells_join_equal_tags_and_discard_conflicts_and_absence() {
         assert_eq!(std::mem::size_of::<ProvenanceValue>(), 32 * 4);
         assert_eq!(std::mem::size_of::<<Provenance as Domain>::Byte>(), 8 * 4);
-        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts);
+        let facts =
+            Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
+                .expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let a = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
             .expect("source a");
         let b = Provenance::seed(&mut engine, 1, 4, false, u32::MAX, &mut Work::new(u64::MAX))
@@ -789,8 +797,10 @@ mod tests {
     }
     #[test]
     fn call_composition_keeps_unknown_contributions_from_other_arguments() {
-        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts);
+        let facts =
+            Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
+                .expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let mapping = ReturnedArgument {
             argument: 10,
             register: 10,
@@ -824,8 +834,10 @@ mod tests {
     }
     #[test]
     fn word_tags_normalize_numeric_addresses_and_keep_width_and_abstract_identity() {
-        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts);
+        let facts =
+            Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
+                .expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let addresses = [
             AbstractValue::Constant { value: 0x20000 },
             AbstractValue::ImageAddress { address: 0x20000 },
@@ -923,8 +935,10 @@ mod tests {
     }
     #[test]
     fn a_stack_reload_keeps_forwarded_tags_including_unknown_and_constants() {
-        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts);
+        let facts =
+            Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
+                .expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let word = Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
             .expect("word");
         let incoming_word =
@@ -979,7 +993,9 @@ mod tests {
     }
     #[test]
     fn a_known_loaded_value_retains_its_word_identity_when_value_knowledge_joins_away() {
-        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
+        let facts =
+            Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
+                .expect("facts");
         let address = AbstractValue::Constant { value: 0x20000 };
         let mut evaluator = StoredProvenanceEvaluator::new(&facts);
         evaluator.engine.sources.push(ReadSource {
@@ -1031,8 +1047,10 @@ mod tests {
     }
     #[test]
     fn a_known_neutral_word_operand_keeps_the_other_words_bits() {
-        let facts = Facts::new(&[], &mut Work::new(u64::MAX)).expect("facts");
-        let mut engine = FlowEngine::<Provenance>::new(&facts);
+        let facts =
+            Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
+                .expect("facts");
+        let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let a = ReadCell {
             flow: Provenance::seed(&mut engine, 0, 4, false, u32::MAX, &mut Work::new(u64::MAX))
                 .expect("word a"),

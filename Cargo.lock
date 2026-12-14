@@ -2585,6 +2585,7 @@ name = "oer-tools-analysis-blobray-domain"
 version = "0.1.0"
 dependencies = [
  "oer-tools-analysis-function-identity",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
  "serde",
 ]

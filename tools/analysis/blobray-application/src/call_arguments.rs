@@ -9,6 +9,7 @@
 //! expansion: a value does not prove that the path reaching the call runs.
 use crate::references::{self, Kind, Target, Targets};
 use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::{
     AbstractValue, Error, ErrorCode, Expression, FunctionIndex, Result, ValueAlternative, Work,
 };
@@ -35,8 +36,8 @@ pub struct CallSite {
 
 /// Arguments at the same relocation, exact-transfer and may-transfer sites
 /// selected by `callers`. Input state always belongs to this transfer.
-pub fn call_sites(
-    facts: &FunctionIndex<'_>,
+pub fn call_sites<S>(
+    facts: &FunctionIndex<'_, S>,
     names: &[String],
     targets: &Targets,
     c: &mut Work,
@@ -65,18 +66,18 @@ pub fn call_sites(
             kind: site.kind,
             destination: site.destination,
             alternatives: site.alternatives,
-            arguments: arguments(facts, site.site, c)?,
+            arguments: arguments(facts, Address::of_field("call site", site.site)?, c)?,
         })
     })
     .collect()
 }
 
-pub(crate) fn arguments(
-    facts: &FunctionIndex<'_>,
-    offset: u64,
+pub(crate) fn arguments<S>(
+    facts: &FunctionIndex<'_, S>,
+    at: Address<S>,
     c: &mut Work,
 ) -> Result<Vec<ArgumentValue>> {
-    let Some(input) = facts.call_inputs(offset, c)? else {
+    let Some(input) = facts.call_inputs(at, c)? else {
         return Ok(Vec::new());
     };
     input
@@ -88,9 +89,9 @@ pub(crate) fn arguments(
         .collect()
 }
 
-fn argument(
+fn argument<S>(
     value: &AbstractValue,
-    facts: &FunctionIndex<'_>,
+    facts: &FunctionIndex<'_, S>,
     c: &mut Work,
 ) -> Result<ArgumentValue> {
     c.checkpoint(1)?;
@@ -147,9 +148,9 @@ fn argument(
     })
 }
 
-fn leaf(
+fn leaf<S>(
     value: &ValueAlternative,
-    facts: &FunctionIndex<'_>,
+    facts: &FunctionIndex<'_, S>,
     c: &mut Work,
 ) -> Result<ArgumentValue> {
     c.checkpoint(1)?;

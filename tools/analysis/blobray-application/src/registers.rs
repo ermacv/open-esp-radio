@@ -1,6 +1,7 @@
 //! Candidate memory addresses one analyzed function accesses.
 use crate::*;
 use oer_tools_analysis_blobray_analysis::navigation::Facts;
+use oer_tools_analysis_riscv_decode::{Address, Image};
 mod arguments;
 mod callees;
 pub(crate) use arguments::{CallKey, CallLinks, Calls};
@@ -13,7 +14,8 @@ fn invalid(s: &str) -> Error {
 pub(crate) struct Candidate<'a> {
     pub record: u64,
     pub fact: &'a FunctionRecord,
-    pub address: Option<u32>,
+    /// The exact data address the access reaches, where one is known.
+    pub address: Option<Address<Image>>,
     pub alternative: Option<u8>,
     /// The progression of an unresolved address computed from one index.
     pub indexed: Option<IndexedAddress>,
@@ -22,14 +24,15 @@ pub(crate) struct Candidate<'a> {
 
 /// Two lazy domains of one CFG engine supply selected read uses and stored
 /// provenance, with independent function budgets.
-pub(crate) struct ReadObservations<'f, 'a> {
-    evaluator: oer_tools_analysis_blobray_analysis::registers::ReadUsesEvaluator<'f, 'a>,
-    provenance: oer_tools_analysis_blobray_analysis::registers::StoredProvenanceEvaluator<'f, 'a>,
-    facts: &'f Facts<'a>,
+pub(crate) struct ReadObservations<'f, 'a, S> {
+    evaluator: oer_tools_analysis_blobray_analysis::registers::ReadUsesEvaluator<'f, 'a, S>,
+    provenance:
+        oer_tools_analysis_blobray_analysis::registers::StoredProvenanceEvaluator<'f, 'a, S>,
+    facts: &'f Facts<'a, S>,
     decoder: &'f dyn FunctionSemantics,
     ranges: &'f [ImageRegion],
     abi: Option<CallAbi>,
-    calls: callees::CallSites<'f, 'a>,
+    calls: callees::CallSites<'f, 'a, S>,
     callees: &'f Callees,
     function: &'f LibraryFunction,
     summaries: &'f dyn CallSummaries,
@@ -39,10 +42,10 @@ pub(crate) struct ReadObservations<'f, 'a> {
     symbolic_stores: bool,
 }
 
-impl<'f, 'a> ReadObservations<'f, 'a> {
+impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        facts: &'f Facts<'a>,
+        facts: &'f Facts<'a, S>,
         decoder: &'f dyn FunctionSemantics,
         ranges: &'f [ImageRegion],
         abi: Option<CallAbi>,
@@ -98,7 +101,13 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
         } = fact
         {
             self.analyze_reads(c)?;
-            let mut reads = self.evaluator.reads(*offset, address, *width, *access, c)?;
+            let mut reads = self.evaluator.reads(
+                Address::of_field("memory access offset", *offset)?,
+                address,
+                *width,
+                *access,
+                c,
+            )?;
             for usage in &mut reads.uses {
                 if let ReadSink::CallArgument { site, callee, .. } = &mut usage.sink {
                     *callee = self.calls.at(*site, self.function, self.callees, c)?;
@@ -180,7 +189,9 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
                 .calls
                 .at(site, self.function, self.callees, c)?
                 .ok_or_else(|| Error::new(ErrorCode::Integrity, "missing selected callee"))?;
-            let mut reads = self.evaluator.result_reads(site, register, c)?;
+            let mut reads =
+                self.evaluator
+                    .result_reads(Address::of_field("call site", site)?, register, c)?;
             for usage in &mut reads.uses {
                 if let ReadSink::CallArgument { site, callee, .. } = &mut usage.sink {
                     *callee = self.calls.at(*site, self.function, self.callees, c)?;
@@ -192,7 +203,11 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
                     site,
                     callee: Box::new(callee),
                     register,
-                    arguments: crate::call_arguments::arguments(self.facts, site, c)?,
+                    arguments: crate::call_arguments::arguments(
+                        self.facts,
+                        Address::of_field("call site", site)?,
+                        c,
+                    )?,
                     reads,
                 },
                 c,
@@ -225,9 +240,13 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
             let summaries = self.summaries;
             self.provenance
                 .analyze(self.abi, self.decoder, &Calls { links, summaries }, c)?;
-            let mut stored = self
-                .provenance
-                .stored(*offset, address, *width, value.as_ref(), c)?;
+            let mut stored = self.provenance.stored(
+                Address::of_field("memory access offset", *offset)?,
+                address,
+                *width,
+                value.as_ref(),
+                c,
+            )?;
             // A same-word source follows the selected address alternative of
             // this store, even when its abstract address names several words.
             for run in &mut stored {
@@ -238,7 +257,7 @@ impl<'f, 'a> ReadObservations<'f, 'a> {
                 } = &mut run.source
                     && address.is_none()
                 {
-                    *address = candidate.address;
+                    *address = candidate.address.map(Address::get);
                 }
             }
             Ok(Some(stored))
@@ -277,15 +296,15 @@ type Observer<'a> = dyn FnMut(Candidate<'_>, &mut Work) -> Result<()> + 'a;
 /// An unresolved address is always kept; it carries its indexed progression
 /// when it has one and, with nonempty `ranges`, the progression may reach a
 /// range: its base lies in one, or its bounded index reaches one.
-pub(crate) fn observe<'a>(
+pub(crate) fn observe<'a, S>(
     records: &'a [FunctionRecord],
-    facts: &Facts<'a>,
+    facts: &Facts<'a, S>,
     ranges: &[ImageRegion],
     c: &mut Work,
     emit: &mut Observer<'_>,
 ) -> Result<()> {
     let mut indexed_addresses =
-        oer_tools_analysis_blobray_analysis::registers::IndexedAddresses::new(facts);
+        oer_tools_analysis_blobray_analysis::registers::IndexedAddresses::new(facts.expressions());
     let mut observe = |record: u64,
                        width: u8,
                        address: &'a AbstractValue,
@@ -311,7 +330,8 @@ pub(crate) fn observe<'a>(
                 Candidate {
                     record,
                     fact,
-                    address: resolved,
+                    // The access's exact value, an address where it is used.
+                    address: resolved.map(Address::new),
                     alternative,
                     indexed: if resolved.is_none() { indexed } else { None },
                     mask,
@@ -351,7 +371,7 @@ fn in_ranges(
     match indexed.count {
         Some(count) if count <= MAX_CHECKED_INDICES => {
             c.checkpoint(u64::from(count) * (ranges.len() as u64 + 1))?;
-            Ok((1..count).any(|i| hits(indexed.at(i))))
+            Ok((1..count).any(|i| hits(indexed.at(i).get())))
         }
         _ => Ok(false),
     }
@@ -443,7 +463,11 @@ mod tests {
 
     /// The work `observe` spends over `records` with `ranges`.
     fn work(records: &[FunctionRecord], ranges: &[ImageRegion]) -> u64 {
-        let facts = Facts::new(records, &mut Work::new(u64::MAX)).unwrap();
+        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
+            records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let mut spent = Work::new(u64::MAX);
         observe(records, &facts, ranges, &mut spent, &mut |_, _| Ok(())).unwrap();
         spent.spent()
@@ -519,7 +543,11 @@ mod tests {
                 relocation: None,
             });
         }
-        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
+        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let mut candidates = Vec::new();
         observe(
             &records,
@@ -527,7 +555,7 @@ mod tests {
             ranges,
             &mut Work::new(u64::MAX),
             &mut |c, _| {
-                candidates.push((c.address, c.indexed));
+                candidates.push((c.address.map(Address::get), c.indexed));
                 Ok(())
             },
         )

@@ -2747,10 +2747,13 @@ mod tests {
                     true,
                 )
                 .expect("mixed target analysis");
-                let facts =
-                    FunctionIndex::new(&sink.0, RecordPolicy::Canonical, &mut Work::new(u64::MAX))
-                        .expect("one canonical state at each instruction");
-                let site = last as u64 * 2;
+                let facts = FunctionIndex::<oer_tools_analysis_riscv_decode::Section>::new(
+                    &sink.0,
+                    RecordPolicy::Canonical,
+                    &mut Work::new(u64::MAX),
+                )
+                .expect("one canonical state at each instruction");
+                let site = Address::new(last as u32 * 2);
                 let finite = targets.len() <= MAX_VALUE_ALTERNATIVES;
                 let inputs = facts
                     .call_inputs(site, &mut Work::new(u64::MAX))
@@ -2804,7 +2807,7 @@ mod tests {
                         .filter(|r| matches!(r,
                             FunctionRecord::SemanticGap {
                                 offset, reason: SemanticGapReason::UnexpandedControlFlow
-                            } if *offset == site
+                            } if *offset == u64::from(site.get())
                         ))
                         .count(),
                     usize::from(!link && finite && targets.iter().any(local))
