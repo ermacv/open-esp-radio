@@ -4,7 +4,7 @@
 //! view holds what it made after its registration.
 
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    JournalPlacement, with_sensed_hardware,
+    JournalPlacement, SensorPower, with_powered_sensed_hardware,
 };
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
@@ -553,23 +553,33 @@ pub fn compare(
     let registration::Setup { span, detector } = setup;
     let (ours_log, memories) = registration::journal(detector);
     let mut begins = 0;
+    let mut ends = 0;
     let mut ours_start = State::default();
+    let mut ours_end = State::default();
     let (ours, ours_edges) = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
-        let ended = with_sensed_hardware(&ours_log, memories, |hardware| {
-            match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
+        // The sensor's owner powers it before the registration and switches
+        // it off after the compared part, as the image's composition does.
+        let ended = with_powered_sensed_hardware(
+            &ours_log,
+            memories,
+            SensorPower::ForRegistration,
+            |hardware| match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
                 Some(Ok(tuned)) => {
                     begins = ours_log.entries().len();
                     ours_start = registration::state(&ours_log);
-                    family.ours(&counter, hardware, &mut state, tuned)
+                    let ended = family.ours(&counter, hardware, &mut state, tuned);
+                    ends = ours_log.entries().len();
+                    ours_end = registration::state(&ours_log);
+                    ended
                 }
                 Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),
                 None => Some(Err(format!(
                     "our registration did not end within {POLLS} polls"
                 ))),
-            }
-        });
+            },
+        );
         (ended, counter.edges())
     };
     let (vendor_log, _memories) = registration::journal(detector);
@@ -601,7 +611,11 @@ pub fn compare(
         None => (first, 0),
     };
     let ours_all = ours_log.entries();
-    let (ours_before, ours_entries) = ours_all.split_at_checked(begins).unwrap_or((&[], &[]));
+    let (ours_before, ours_entries) = ours_all
+        .get(..ends)
+        .unwrap_or_default()
+        .split_at_checked(begins)
+        .unwrap_or((&[], &[]));
     let vendor_all = vendor_log.entries();
     let (vendor_before, vendor_entries) = vendor_all
         .split_at_checked(vendor_begins)
@@ -609,7 +623,7 @@ pub fn compare(
     let (ours_view, vendor_view) = (planes::view(ours_entries), planes::view(vendor_entries));
     Compared {
         ours,
-        ours_state: (ours_start, registration::state(&ours_log)),
+        ours_state: (ours_start, ours_end),
         vendor,
         vendor_state: (vendor_start, registration::state(&vendor_log)),
         procedures: family

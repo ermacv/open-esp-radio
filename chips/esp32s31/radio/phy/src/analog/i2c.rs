@@ -23,12 +23,12 @@ mod journal_tests;
 mod procedure;
 mod profile;
 
-pub use procedure::RcCalibration;
 #[cfg(test)]
 pub(crate) use procedure::{
     CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, SdmStability,
     configuration_bound,
 };
+pub use procedure::{OpenI2c, RcCalibration, SdmStability, open_i2c_xpd_with_hal};
 pub(crate) use procedure::{
     adc_rate, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power, open_i2c_xpd,
     rc_calibration, read_parameter_18e, read_sar2_initial_code, rfpll_charge_pump,

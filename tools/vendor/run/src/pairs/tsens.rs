@@ -70,6 +70,7 @@ pub const PAIR: Pair<Case> = Pair {
     vendor: "phy_tsens_temp_read",
     ours: "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal",
     start: Start::RomInLibrary,
+    arguments: |_| Vec::new(),
     cases: &CASES,
     models,
     run_ours,
@@ -98,17 +99,35 @@ fn models(case: Case) -> Devices {
 }
 
 /// Ours: the read over a fresh state, and how it ended.
-fn run_ours(
-    counter: &crate::ours::Counting<'_, Devices>,
-    hardware: &mut super::Hardware<'_, '_>,
-) -> Result<(), String> {
+fn run_ours<'c>(
+    _case: Case,
+    counter: &crate::ours::Counting<'c, Devices>,
+    log: &'c oer_tools_test_journal::JournalLog<
+        Devices,
+        oer_tools_analysis_journal_run::planes::Mark,
+    >,
+    memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
+) -> Result<usize, String> {
     let mut state = PhyState::new(PhyConfig::production());
-    observe_temperature_with_hal(counter, hardware, &mut state).map_err(|failure| match failure {
-        PhyRfCloseTemperatureFailure::Recoverable(error) => format!("recoverable: {error:?}"),
-        PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => {
-            format!("hardware ambiguous: {error:?}")
-        }
-    })
+    oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware(
+        log,
+        memories,
+        |hardware| {
+            observe_temperature_with_hal(counter, hardware, &mut state).map_err(|failure| {
+                match failure {
+                    PhyRfCloseTemperatureFailure::Recoverable(error) => {
+                        format!("recoverable: {error:?}")
+                    }
+                    PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => {
+                        format!("hardware ambiguous: {error:?}")
+                    }
+                }
+            })
+        },
+    )
+    .map_err(|error| format!("{error:?}"))
+    .and_then(|ended| ended)
+    .map(|()| log.entries().len())
 }
 
 /// Whether `step` is a command of the DAC's register.

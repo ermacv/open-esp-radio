@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     executor::wait::{
-        Departure, Kind, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
+        Kind, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
         poll::{poll_ended, poll_started},
     },
     fault::PhyFault,
@@ -94,8 +94,8 @@ pub(crate) async fn open_i2c_xpd<
 ) -> Result<Result<SdmStability, PhyFault>, PhyWaitRefused> {
     super::configure_open_i2c_pre_delay(registers);
     // The vendor reads the power word here and writes its tie zero; ours
-    // writes nothing, the tie being a write trigger.
-    timer.departed(Departure::BbI2cTieReleasedBeforeOpen);
+    // writes nothing, the tie being a write trigger: a stated difference of
+    // the pair `cargo vendor-run pair open-i2c-xpd`.
     delay::<D, T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS).await?;
     Ok(open_i2c_power::<D, T>(timer, registers, record, site))
 }
@@ -122,8 +122,8 @@ pub(crate) fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?S
         }
     }
     // The vendor reads the power word before it writes the tie set, after
-    // the RF circuits' power; ours writes the trigger without reading.
-    counter.departed(Departure::BbI2cTieReadBeforeSet);
+    // the RF circuits' power; ours writes the trigger without reading: a
+    // stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
     super::configure_open_i2c_power(registers);
     let started = poll_started(counter);
     let mut reads = 0_u32;
@@ -662,4 +662,44 @@ pub(crate) fn rfpll_charge_pump<D: PhyShortDelay, K: SettleCounter + WaitTally +
         parameter_18e,
         lock_observed,
     })
+}
+
+/// Which call of the vendor's `phy_open_i2c_xpd_new` a caller makes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenI2c {
+    /// `phy_open_i2c_xpd_new(true)`, the registration's: the pre-delay
+    /// registers, the 100 µs, then the power.
+    WithDelay,
+    /// `phy_open_i2c_xpd_new(false)`, the wake's: the power alone.
+    PowerOnly,
+}
+
+/// `phy_open_i2c_xpd_new` over the HAL, its record `state`'s: the opening
+/// a comparison pairs with the vendor's function.
+///
+/// # Errors
+///
+/// The outer error: the timer refused the delay. The inner: a sample's
+/// wait ran out; the record keeps its byte.
+pub async fn open_i2c_xpd_with_hal<
+    D: PhyShortDelay,
+    T: Timer + SettleCounter + WaitTally + ?Sized,
+>(
+    timer: &T,
+    registers: &mut impl SharedPhyAccess,
+    state: &mut crate::PhyState,
+    call: OpenI2c,
+) -> Result<Result<SdmStability, PhyFault>, PhyWaitRefused> {
+    let record = state.record_mut();
+    match call {
+        OpenI2c::WithDelay => {
+            open_i2c_xpd::<D, T>(timer, registers, record, WaitSite::ColdOpenI2c).await
+        }
+        OpenI2c::PowerOnly => Ok(open_i2c_power::<D, T>(
+            timer,
+            registers,
+            record,
+            WaitSite::WakeOpenI2c,
+        )),
+    }
 }

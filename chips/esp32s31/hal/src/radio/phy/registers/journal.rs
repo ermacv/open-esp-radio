@@ -103,13 +103,71 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
     with_sensed_hardware(log, memories, |sensed| run(sensed.hardware_mut()))
 }
 
+/// How the sensor's owner powers it before a journal's run: as before a
+/// registration, or as before a wake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SensorPower {
+    /// `power_on_for_registration`: the readout path, then the power-on.
+    ForRegistration,
+    /// `power_on`.
+    Plain,
+}
+
+/// [`with_hardware`], with the temperature sensor powered on the same
+/// journal first, as the sensor's owner powers it before the PHY's
+/// operation, its reader beside the registers, and switched off after
+/// `run`. The caller marks the part of the journal it compares inside
+/// `run`: the power-on lies before it, the switch-off after.
+pub fn with_powered_sensed_hardware<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    power: SensorPower,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    lend(log, memories, |hardware, sensor| {
+        let powered = match power {
+            SensorPower::ForRegistration => sensor.power_on_for_registration(|| {}),
+            SensorPower::Plain => sensor.power_on(|| {}),
+        };
+        run(&mut SensedHardware::new(hardware, powered.reader()))
+    })
+}
+
 /// [`with_hardware`], with the temperature sensor's reader beside the
 /// registers, over the same memories, the sensor taken as powered: its
 /// power is its owner's, not the procedure's under test.
-pub fn with_sensed_hardware<A: Answers, M: Copy, R>(
-    log: &JournalLog<A, M>,
+pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
     memories: RadioMemories,
-    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'_, A, M>>) -> R,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    lend(log, memories, |hardware, sensor| {
+        run(&mut SensedHardware::new(
+            hardware,
+            sensor.reader_taken_as_powered(),
+        ))
+    })
+}
+
+/// The temperature sensor's device over `memories` of `log`, lent to
+/// `run`: a comparison of its own procedures.
+pub fn with_temperature_device<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl FnOnce(&mut TemperatureDevice<JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    lend(log, memories, |_hardware, sensor| run(sensor))
+}
+
+/// The PHY's registers and the temperature sensor's device over
+/// `memories` of `log`, lent to `run`.
+fn lend<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl for<'h> FnOnce(
+        PhyHardware<'h, JournalPlacement<'l, A, M>>,
+        &'h mut TemperatureDevice<JournalPlacement<'l, A, M>>,
+    ) -> R,
 ) -> Result<R, HostTooSmall> {
     macro_rules! parts {
         ($($name:ident: $module:ident::$part:ident @ $memory:ident),* $(,)?) => {
@@ -221,15 +279,15 @@ pub fn with_sensed_hardware<A: Answers, M: Copy, R>(
         master: i2c_ana_mst,
         command_memory: phy_i2c_command_ram,
     };
-    let sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
-    Ok(run(&mut SensedHardware::new(
+    let mut sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
+    Ok(run(
         PhyHardware {
             registers: &mut registers,
             restore: &mut restore,
             bus: &mut bus,
         },
-        sensor.reader_taken_as_powered(),
-    )))
+        &mut sensor,
+    ))
 }
 
 /// When a device's status reads idle, by the run's time (made up for a

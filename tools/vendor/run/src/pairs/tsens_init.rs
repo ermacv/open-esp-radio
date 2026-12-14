@@ -1,0 +1,231 @@
+//! The pair of `phy_tsens_read_init`: the library's opening of the
+//! temperature sensor's readout and its power, against ours
+//! (`TemperatureDevice::power_on_for_registration`), from the same models.
+//!
+//! The vendor's run links libphy's weak `phy_set_tsens_power`, which the
+//! firmware never runs: ESP-IDF overrides it. What the vendor's firmware
+//! does at that call is therefore not a step the interpreter executed; the
+//! expectation writes it out from the override's source, as one named item
+//! (`idf_tsens_power_on`).
+
+use oer_chips_esp32s31_hal::{
+    peripherals::analog_bus::model::{AnalogAsWritten, AnalogMaster, HostScript},
+    radio::phy::{
+        devices::{PbusScript, PhyDevices, WifiBaseband},
+        registers::journal::{HostIdle, RadioMemories, with_temperature_device},
+        temperature::SAR_I2C_RESET_SETTLE,
+    },
+    regions,
+};
+use oer_chips_esp32s31_pac::{lp_peri_clkrst::tsens_ctrl, pmu::ana_peri_pwr_ctrl, tsens::ctrl};
+use oer_chips_esp32s31_radio_phy::{PhyShortDelay, RomShortDelay};
+use oer_tools_analysis_journal_run::planes::{Mark, Time};
+use oer_tools_analysis_riscv_execute::Reg;
+use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog, Region, Width};
+
+use super::{Devices, Pair, Start, Step};
+
+/// The pair's one case: every word as the models' reset leaves it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cold;
+
+const CASES: [Cold; 1] = [Cold];
+
+/// The pair.
+pub const PAIR: Pair<Cold> = Pair {
+    name: "tsens-read-init",
+    vendor: "phy_tsens_read_init",
+    ours: "oer_chips_esp32s31_hal::radio::phy::temperature::TemperatureDevice::power_on_for_registration",
+    start: Start::InLibrary,
+    arguments,
+    cases: &CASES,
+    models,
+    run_ours,
+    differences: &[
+        "phy_set_tsens_power is ESP-IDF's override, from its source",
+        "the override's range write is the reading's",
+    ],
+    expected,
+};
+
+/// The vendor's function takes no argument.
+fn arguments(_case: Cold) -> Vec<(Reg, u32)> {
+    Vec::new()
+}
+
+/// The models: the hosts idle, every word as written from zero.
+fn models(_case: Cold) -> Devices {
+    PhyDevices::with_analog(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+        AnalogMaster::new(
+            HostScript::Idle(HostIdle::AtFirstRead),
+            AnalogAsWritten::new(0),
+        ),
+        AsWritten,
+    )
+}
+
+/// Ours: the power-on for a registration, its settle on the counter. The
+/// compared part ends where the power-on returns; the sensor's switch-off,
+/// at the end of the powered guard's scope, follows it.
+fn run_ours<'c>(
+    _case: Cold,
+    counter: &crate::ours::Counting<'c, Devices>,
+    log: &'c JournalLog<Devices, Mark>,
+    memories: RadioMemories,
+) -> Result<usize, String> {
+    with_temperature_device(log, memories, |device| {
+        let _powered = device.power_on_for_registration(|| {
+            <RomShortDelay as PhyShortDelay>::settle(counter, SAR_I2C_RESET_SETTLE);
+        });
+        log.entries().len()
+    })
+    .map_err(|error| format!("{error:?}"))
+}
+
+/// The word of `region` at `offset` the steps say it holds: its last read
+/// or write, the models' reset value zero where they never reached it.
+fn last_of(steps: &[Step], region: Region, offset: usize) -> u32 {
+    steps
+        .iter()
+        .rev()
+        .find_map(|step| match step {
+            Step::Access(access) if access.region == region && access.offset == offset => {
+                Some(access.value)
+            }
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// A read-modify-write of `region` at `offset`, from `word`: the read of
+/// `word`, then the write of `word` with `set` set and `clear` cleared; the
+/// word becomes what was written.
+fn modify(
+    into: &mut Vec<Step>,
+    word: &mut u32,
+    (region, offset): (Region, usize),
+    set: u32,
+    clear: u32,
+) {
+    let access = |direction, value| {
+        Step::Access(Access {
+            region,
+            offset,
+            width: Width::Word,
+            direction,
+            value,
+        })
+    };
+    into.push(access(Direction::Read, *word));
+    *word = (*word | set) & !clear;
+    into.push(access(Direction::Write, *word));
+}
+
+/// What ESP-IDF's override `phy_set_tsens_power(true)` writes, from the
+/// words as `before` leaves them: `temperature_sensor_power_acquire`'s
+/// first user.
+///
+/// SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7,
+/// `components/esp_phy/src/phy_override.c` (`phy_set_tsens_power`),
+/// `components/esp_hw_support/sar_tsens_ctrl.c`
+/// (`temperature_sensor_power_acquire`),
+/// `components/esp_hw_support/sar_periph_ctrl_common.c`
+/// (`regi2c_saradc_enable`),
+/// `components/esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h`
+/// (`regi2c_ctrl_ll_i2c_sar_periph_enable`: the SAR I2C's reset held, 1 µs,
+/// its power, its reset released) and
+/// `components/esp_hal_ana_conv/esp32s31/include/hal/temperature_sensor_ll.h`
+/// (`temperature_sensor_ll_bus_clk_enable`, `_reset_module`, `_enable`).
+/// Its last call, `temperature_sensor_hal_init`, writes the sensor's range
+/// over the analog bus: not here (see [`expected`], 2).
+fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
+    let pmu = (regions::pmu::REGION, ana_peri_pwr_ctrl::OFFSET);
+    let clock = (regions::lp_periclkrst::REGION, tsens_ctrl::OFFSET);
+    let sensor = (regions::lp_tsens::REGION, ctrl::OFFSET);
+    let mut sar = last_of(before, pmu.0, pmu.1);
+    let mut clocking = last_of(before, clock.0, clock.1);
+    let mut control = last_of(before, sensor.0, sensor.1);
+    let mut steps = Vec::new();
+    modify(
+        &mut steps,
+        &mut sar,
+        pmu,
+        0,
+        ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK,
+    );
+    steps.push(Step::Time(Time::Hold(1)));
+    modify(
+        &mut steps,
+        &mut sar,
+        pmu,
+        ana_peri_pwr_ctrl::XPD_PERIF_I2C_MASK,
+        0,
+    );
+    modify(
+        &mut steps,
+        &mut sar,
+        pmu,
+        ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK,
+        0,
+    );
+    modify(
+        &mut steps,
+        &mut clocking,
+        clock,
+        tsens_ctrl::LP_TSENS_CLK_EN_MASK,
+        0,
+    );
+    modify(
+        &mut steps,
+        &mut clocking,
+        clock,
+        tsens_ctrl::LP_TSENS_RST_EN_MASK,
+        0,
+    );
+    modify(
+        &mut steps,
+        &mut clocking,
+        clock,
+        0,
+        tsens_ctrl::LP_TSENS_RST_EN_MASK,
+    );
+    modify(&mut steps, &mut control, sensor, ctrl::POWER_UP_MASK, 0);
+    steps
+}
+
+/// How ours differs from the vendor's `phy_tsens_read_init`, computed from
+/// the vendor's steps: the vendor's up to its call of `phy_set_tsens_power`,
+/// then [`idf_tsens_power_on`] in that call's place:
+///
+/// 1. **`phy_set_tsens_power` is ESP-IDF's override, from its source.** The
+///    vendor's run executes libphy's weak leaf, which writes the sensor's
+///    `POWER_UP` alone (its last read and write of `LP_TSENS.CTRL`); the
+///    firmware links ESP-IDF's override instead. Those two steps are
+///    dropped and the override's writes stand in their place, written out
+///    from the source named at [`idf_tsens_power_on`], not executed.
+/// 2. **The override's range write is the reading's.** The override ends
+///    in `temperature_sensor_hal_init`, which writes the sensor's range
+///    (`I2C_SARADC_TSENS_DAC`) over the analog bus; ours writes no range
+///    here: every reading writes its range's DAC before its conversion (the
+///    pair `tsens-temp-read`).
+///
+/// Where ours powers the sensor (before a registration, the owner's word,
+/// 2026-12-14, oer-notes `tasks/681`) the pair does not hold: the image's
+/// composition does, and a stand run shows it.
+fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
+    let sensor = (regions::lp_tsens::REGION, ctrl::OFFSET);
+    let leaf = vendor
+        .iter()
+        .rposition(|step| {
+            matches!(step, Step::Access(access)
+                if access.region == sensor.0 && access.offset == sensor.1
+                    && access.direction == Direction::Read)
+        })
+        .unwrap_or(vendor.len());
+    let before = vendor.get(..leaf).unwrap_or(vendor);
+    let mut expected = before.to_vec();
+    expected.extend(idf_tsens_power_on(before));
+    expected
+}
