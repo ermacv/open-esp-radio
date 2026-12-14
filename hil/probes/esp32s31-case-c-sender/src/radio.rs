@@ -9,6 +9,7 @@
 use core::mem::MaybeUninit;
 
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
+use oer_chips_esp32s31_hal::radio::phy::temperature::{PoweredTemperature, TemperatureDevice};
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
@@ -28,7 +29,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyChannelWidth, PhyState, PhyTargetObserver,
-    PhyTemperatureOutcome, PhyTxTargetPowerProfile, RomShortDelay, TableFrequency, enable_wifi_rx,
+    PhyTxTargetPowerProfile, RomShortDelay, TableFrequency, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
@@ -183,7 +184,10 @@ impl FirstDac {
 }
 
 impl PhyTargetObserver for &FirstDac {
-    fn temperature_completed(&mut self, outcome: PhyTemperatureOutcome) {
+    fn temperature_completed(
+        &mut self,
+        outcome: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
+    ) {
         self.seen(outcome.found_dac);
     }
 }
@@ -450,6 +454,7 @@ pub(crate) async fn register<'a, 't>(
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut AnalogBus,
+    sensor: &PoweredTemperature<'_>,
     memory: &'a mut MaybeUninit<PhyState>,
 ) -> Result<(RfOpen<'a, 't>, u32), Failure> {
     let registration = core::pin::pin!(
@@ -458,6 +463,7 @@ pub(crate) async fn register<'a, 't>(
             radio,
             right,
             bus,
+            sensor,
             memory,
             NoopPhyTargetObserver,
         )
@@ -471,23 +477,25 @@ pub(crate) async fn register<'a, 't>(
 /// told to `dac`.
 pub(crate) fn track_if_due<'a, 't>(
     open: RfOpen<'a, 't>,
+    sensor: &PoweredTemperature<'_>,
     timer: &RadioTimer<'_>,
     dac: &FirstDac,
 ) -> Result<(RfOpen<'a, 't>, Option<service::TrackingPass>), Failure> {
     if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
         return Ok((open, None));
     }
-    track(open, dac).map(|(open, pass)| (open, Some(pass)))
+    track(open, sensor, dac).map(|(open, pass)| (open, Some(pass)))
 }
 
 /// The PHY's tracking pass, observed by `observer`: RF's proof, and the
 /// pass as the PHY answered it with the temperature it left in the state.
 pub(crate) fn track<'a, 't>(
     open: RfOpen<'a, 't>,
+    sensor: &PoweredTemperature<'_>,
     observer: impl PhyTargetObserver,
 ) -> Result<(RfOpen<'a, 't>, service::TrackingPass), Failure> {
-    let (open, outcome) =
-        oer_chips_esp32s31_radio_phy::track(open, observer).map_err(|_| (phase::MAINTAIN, 0))?;
+    let (open, outcome) = oer_chips_esp32s31_radio_phy::track(open, sensor, observer)
+        .map_err(|_| (phase::MAINTAIN, 0))?;
     let child = |updated: bool| {
         if updated {
             service::Child::Updated
@@ -520,6 +528,7 @@ pub(crate) fn track<'a, 't>(
 async fn tune<'a, 't>(
     open: RfOpen<'a, 't>,
     clocked: &mut WifiClocked,
+    sensor: &PoweredTemperature<'_>,
     platform: &mut (),
     channel: Ghz2_4Channel,
     timer: &RadioTimer<'_>,
@@ -530,6 +539,7 @@ async fn tune<'a, 't>(
     let open = apart!(oer_chips_esp32s31_radio_phy::select_channel(
         open,
         clocked,
+        sensor,
         platform,
         phy_channel(channel),
         &mut observer,
@@ -593,6 +603,9 @@ pub(crate) struct Placed<'p> {
     pub(crate) right: PhyStateRight<ChipPhy>,
     /// The analog bus, lent to a registration for its life.
     pub(crate) bus: AnalogBus,
+    /// The temperature sensor's device, powered before a registration and
+    /// lent powered to the PHY's operations.
+    pub(crate) sensor: TemperatureDevice,
     /// What the bring-up takes beside them.
     pub(crate) rest: Rest,
 }
@@ -627,11 +640,13 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
         wifi_coex: coex,
         phy: right,
         analog: bus,
+        sensor,
     } = partitions;
     Placed {
         radio,
         right,
         bus,
+        sensor,
         rest: Rest {
             wifi,
             coex,
@@ -664,6 +679,7 @@ pub(crate) trait BringUpObserver {
     async fn tuned<'a, 't>(
         &mut self,
         open: RfOpen<'a, 't>,
+        sensor: &PoweredTemperature<'_>,
         timer: &RadioTimer<'_>,
     ) -> Result<RfOpen<'a, 't>, Failure>;
 }
@@ -686,6 +702,7 @@ impl BringUpObserver for Unobserved {
     async fn tuned<'a, 't>(
         &mut self,
         open: RfOpen<'a, 't>,
+        _sensor: &PoweredTemperature<'_>,
         _timer: &RadioTimer<'_>,
     ) -> Result<RfOpen<'a, 't>, Failure> {
         Ok(open)
@@ -701,6 +718,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut AnalogBus,
+    sensor: &PoweredTemperature<'_>,
     memory: &'a mut MaybeUninit<PhyState>,
     rest: Rest,
     platform: &mut (),
@@ -719,7 +737,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     let _before = timer.tally().take();
     observer.before_registration(radio, right, bus);
     let began = timer.now();
-    let registered = register(timer, radio, right, bus, memory).await;
+    let registered = register(timer, radio, right, bus, sensor, memory).await;
     let register_micros = micros_between(began, timer.now());
     // The registration's waits are kept whether it completed or failed.
     timer.tally().registered();
@@ -735,15 +753,28 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
         let radio = open.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
-        crate::pair::power_words_into(&mut held.powered, observed, platform);
+        crate::pair::power_words_into(
+            &mut held.powered,
+            observed,
+            sensor.observe_power_word(),
+            platform,
+        );
     }
     held.coex = Some(coexisting);
     let dac = FirstDac::default();
-    let (mut open, _pass) = track_if_due(open, timer, &dac)?;
+    let (mut open, _pass) = track_if_due(open, sensor, timer, &dac)?;
     enable_wifi_rx(&mut open);
     let channel = CHANNEL;
-    let (open, channel_micros) = apart!(tune(open, &mut clocked, platform, channel, timer, &dac))?;
-    let mut open = apart!(observer.tuned(open, timer))?;
+    let (open, channel_micros) = apart!(tune(
+        open,
+        &mut clocked,
+        sensor,
+        platform,
+        channel,
+        timer,
+        &dac
+    ))?;
+    let mut open = apart!(observer.tuned(open, sensor, timer))?;
     let ceiling = Country::new(*b"DE")
         .ok()
         .and_then(RegulatoryDomain::of)
@@ -813,6 +844,7 @@ pub(crate) async fn prepare<'a, 't>(
     mac: MacColdStartConfig,
     channel: Ghz2_4Channel,
     timer: &RadioTimer<'_>,
+    sensor: &PoweredTemperature<'_>,
     platform: &mut (),
     dac: &FirstDac,
 ) -> Result<(MacPrepared, RfOpen<'a, 't>, u32), Failure> {
@@ -822,7 +854,8 @@ pub(crate) async fn prepare<'a, 't>(
             .await
             .map_err(|_| (phase::MAC_COLD, 0))?
     };
-    let (open, channel_micros) = apart!(tune(open, clocked, platform, channel, timer, dac))?;
+    let (open, channel_micros) =
+        apart!(tune(open, clocked, sensor, platform, channel, timer, dac))?;
     Ok((prepared, open, channel_micros))
 }
 

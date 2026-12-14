@@ -447,6 +447,14 @@ pub struct RadioHardware {
 }
 
 impl RadioHardware {
+    /// The temperature sensor's SAR power and reset word, before the
+    /// split ([`TemperatureDevice::observe_power_word`]). Writes nothing.
+    ///
+    /// [`TemperatureDevice::observe_power_word`]: crate::radio::phy::temperature::TemperatureDevice::observe_power_word
+    pub fn observe_sensor_power_word(&self) -> u32 {
+        self.partitions.sensor.observe_power_word()
+    }
+
     /// The radio's power, clock and reset words and the modem bus, as the
     /// domain observes them ([`RadioDomain::observe_power`]), before the
     /// split. Writes nothing.

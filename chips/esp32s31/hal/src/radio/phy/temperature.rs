@@ -89,6 +89,13 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
     /// held, the settle, its power, its reset released; then the sensor's
     /// clock, its reset pulsed, its power.
     pub fn power_on(&mut self, settle: impl FnOnce()) -> PoweredTemperature<'_, P> {
+        let core = SensorCore { device: self };
+        core.device.write_power_on(settle);
+        PoweredTemperature(core)
+    }
+
+    /// The power-on's writes.
+    fn write_power_on(&mut self, settle: impl FnOnce()) {
         ops::hold_sar_reset(&mut self.sar);
         settle();
         ops::power_on_sar(&mut self.sar);
@@ -97,7 +104,18 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
         ops::set_reset(&mut self.clock_reset, Reset::Asserted);
         ops::set_reset(&mut self.clock_reset, Reset::Released);
         ops::set_power(&mut self.sensor, PowerUp::Enabled);
-        PoweredTemperature { device: self }
+    }
+
+    /// The switch-off's writes: the sensor's power, its clock, the SAR's
+    /// power, the SAR's reset held. The override's last release writes the
+    /// first three; the reset held leaves the word as the power-on's first
+    /// write begins from. Known values whatever the sensor's state: a
+    /// second switch-off writes what the first did.
+    fn write_switch_off(&mut self) {
+        ops::set_power(&mut self.sensor, PowerUp::Disabled);
+        ops::set_clock(&mut self.clock_reset, LpTsensClkEn::Disabled);
+        ops::power_off_sar(&mut self.sar);
+        ops::hold_sar_reset(&mut self.sar);
     }
 
     /// The SAR's power and reset word as the record keeps it: a
@@ -107,18 +125,65 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
     }
 }
 
-/// The temperature sensor powered: made from the device by a power-on;
-/// its drop switches it off.
-#[must_use = "letting the powered sensor go switches it off"]
-pub struct PoweredTemperature<'s, P: RadioPlacement = ChipPlacement> {
+/// The core of the sensor's two guards: the device a power-on borrowed,
+/// whose destructor is the switch-off.
+struct SensorCore<'s, P: RadioPlacement> {
     device: &'s mut TemperatureDevice<P>,
 }
 
-impl<P: RadioPlacement> PoweredTemperature<'_, P> {
+impl<P: RadioPlacement> Drop for SensorCore<'_, P> {
+    fn drop(&mut self) {
+        self.device.write_switch_off();
+    }
+}
+
+/// The temperature sensor powered: made from the device by a power-on, and
+/// from a switched-off sensor by its power-on again. Letting it go switches
+/// it off.
+#[must_use = "letting the powered sensor go switches it off"]
+pub struct PoweredTemperature<'s, P: RadioPlacement = ChipPlacement>(SensorCore<'s, P>);
+
+/// The temperature sensor switched off while its owner keeps it for a
+/// later power-on (RF closed between a close and a wake): made by
+/// [`PoweredTemperature::switch_off`]. Letting it go writes the switch-off's
+/// known values again.
+#[must_use = "letting the sensor go writes its switch-off again"]
+pub struct SwitchedOffTemperature<'s, P: RadioPlacement = ChipPlacement>(SensorCore<'s, P>);
+
+impl<'s, P: RadioPlacement> SwitchedOffTemperature<'s, P> {
+    /// The SAR's power and reset word while switched off: a diagnostic's
+    /// reading. Writes nothing.
+    pub fn observe_power_word(&self) -> u32 {
+        self.0.device.observe_power_word()
+    }
+
+    /// Power the sensor on again: [`TemperatureDevice::power_on`]'s writes.
+    pub fn power_on(self, settle: impl FnOnce()) -> PoweredTemperature<'s, P> {
+        let SwitchedOffTemperature(core) = self;
+        core.device.write_power_on(settle);
+        PoweredTemperature(core)
+    }
+}
+
+impl<'s, P: RadioPlacement> PoweredTemperature<'s, P> {
+    /// Switch the sensor off and keep it for a later power-on: the
+    /// switch-off's writes.
+    pub fn switch_off(self) -> SwitchedOffTemperature<'s, P> {
+        let PoweredTemperature(core) = self;
+        core.device.write_switch_off();
+        SwitchedOffTemperature(core)
+    }
+
+    /// The SAR's power and reset word while powered: a diagnostic's
+    /// reading. Writes nothing.
+    pub fn observe_power_word(&self) -> u32 {
+        self.0.device.observe_power_word()
+    }
+
     /// The powered sensor's reader, for one operation's readings.
     pub fn reader(&self) -> TemperatureReader<'_, P> {
         TemperatureReader {
-            sensor: &self.device.sensor,
+            sensor: &self.0.device.sensor,
         }
     }
 
@@ -213,20 +278,6 @@ impl<P: RadioPlacement> TemperatureReader<'_, P> {
             next_dac: next.dac(),
             found_dac: dac,
         })
-    }
-}
-
-impl<P: RadioPlacement> Drop for PoweredTemperature<'_, P> {
-    /// The switch-off: the sensor's power, its clock, the SAR's power, the
-    /// SAR's reset held. The override's last release writes the first
-    /// three; the reset held leaves the word as the power-on's first write
-    /// begins from.
-    fn drop(&mut self) {
-        let device = &mut *self.device;
-        ops::set_power(&mut device.sensor, PowerUp::Disabled);
-        ops::set_clock(&mut device.clock_reset, LpTsensClkEn::Disabled);
-        ops::power_off_sar(&mut device.sar);
-        ops::hold_sar_reset(&mut device.sar);
     }
 }
 
@@ -407,3 +458,6 @@ pub const fn temperature_from_code(code: u8, calibration: i8) -> i16 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

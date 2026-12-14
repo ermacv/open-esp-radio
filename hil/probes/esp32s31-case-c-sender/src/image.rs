@@ -11,6 +11,7 @@ use crate::radio::{
 };
 use crate::usb;
 use core::mem::MaybeUninit;
+use oer_chips_esp32s31_hal::radio::phy::temperature::SAR_I2C_RESET_SETTLE;
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
@@ -33,6 +34,7 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
+use oer_chips_esp32s31_radio_phy::{PhyShortDelay, RomShortDelay};
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_portable_clock::{Clock, Timer};
@@ -301,6 +303,7 @@ fn main(
             pair::cold(
                 u32::from(reset_cause.code()),
                 observed,
+                parts.radio.observe_sensor_power_word(),
                 agc_disable,
                 platform,
                 pads.received(),
@@ -810,8 +813,16 @@ async fn worker(
         mut radio,
         mut right,
         mut bus,
+        mut sensor,
         rest,
     } = place(parts, &mut radio_memory);
+    // The temperature sensor and the SAR's analog I2C powered before the
+    // registration, as ESP-IDF's override powers them at the vendor's
+    // `phy_tsens_read_init`, and lent powered to the PHY's operations for
+    // the run; its drop, after RF's guard, switches it off.
+    let powered = sensor.power_on_for_registration(|| {
+        <RomShortDelay as PhyShortDelay>::settle(&timer, SAR_I2C_RESET_SETTLE);
+    });
     let mut unobserved = crate::radio::Unobserved;
     // Coexistence stays held for the run.
     let mut held = crate::radio::Held::new();
@@ -821,6 +832,7 @@ async fn worker(
             &mut radio,
             &mut right,
             &mut bus,
+            &powered,
             &mut phy_memory,
             rest,
             &mut platform,
@@ -869,6 +881,7 @@ async fn worker(
             mac,
             channel,
             &timer,
+            &powered,
             &mut platform,
             &dac,
         ))?;
@@ -938,7 +951,7 @@ async fn worker(
         record: crate::radio::phy_record_of(open.state().record()),
     });
     let mut up = pair::Readings::new();
-    pair::up(&mut up, reset, &mut open);
+    pair::up(&mut up, reset, &mut open, &powered);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
     // The last round's ends, written by the rounds where they are kept.

@@ -2,6 +2,7 @@
 //! boot's two snapshots in pages and the receive path's counters
 //! (`oer-hil-services-radio-pair`'s `Radio` endpoints).
 
+use oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature;
 use oer_chips_esp32s31_hal::{
     radio::ieee80211::dma::receive::{NextAt, Standing},
     radio::phy::power_words::RadioPowerWords,
@@ -67,13 +68,14 @@ pub(crate) fn page_with(readings: &[Reading], then: &[Reading], page: u8) -> Sna
 pub(crate) fn cold(
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
+    sar: u32,
     agc_disable: Value,
     platform: ChipClockWords,
     console: UsbReceived,
     debugger: Attached,
 ) -> Readings {
     let mut readings = Readings::new();
-    cause_and_power(&mut readings, reset_cause, observed, platform);
+    cause_and_power(&mut readings, reset_cause, observed, sar, platform);
     // Before the first registration: the AGC's disable gate as the boot
     // left it, beside the reset's cause.
     push(&mut readings, Item::AgcDisableGate, 0, agc_disable);
@@ -149,10 +151,11 @@ fn cause_and_power(
     readings: &mut Readings,
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
+    sar: u32,
     platform: ChipClockWords,
 ) {
     push(readings, Item::ResetCause, 0, Value::Word(reset_cause));
-    power(readings, observed, platform);
+    power(readings, observed, sar, platform);
 }
 
 /// The power, clock and reset words written into `readings`, emptied
@@ -160,18 +163,21 @@ fn cause_and_power(
 pub(crate) fn power_words_into(
     readings: &mut PowerReadings,
     observed: (RadioPowerWords, ModemBus<'_>),
+    sar: u32,
     platform: ChipClockWords,
 ) {
     readings.clear();
-    power(readings, observed, platform);
+    power(readings, observed, sar, platform);
 }
 
-/// The radio's power, clock and reset words ([`crate::radio::Radio::observe_power`]) and
-/// the platform clocks' ([`Radio::observe_platform_clocks`]): a modem
-/// block's word unreadable while its register bus is closed.
+/// The radio's power, clock and reset words ([`crate::radio::Radio::observe_power`]),
+/// the temperature sensor's SAR power and reset word `sar` as its owner
+/// observes it, and the platform clocks' ([`Radio::observe_platform_clocks`]):
+/// a modem block's word unreadable while its register bus is closed.
 fn power<const N: usize>(
     readings: &mut heapless::Vec<Reading, N>,
     observed: (RadioPowerWords, ModemBus<'_>),
+    sar: u32,
     platform: ChipClockWords,
 ) {
     let (words, bus) = observed;
@@ -185,7 +191,7 @@ fn power<const N: usize>(
         (Item::PmuHpActiveIcgModem, words.pmu_hp_active_icg_modem),
         (Item::PmuHpActiveHpCkPower, words.pmu_hp_active_hp_ck_power),
         (Item::PmuRfPwc, words.pmu_rf_pwc),
-        (Item::PmuAnaPeriPwrCtrl, words.pmu_ana_peri_pwr_ctrl),
+        (Item::PmuAnaPeriPwrCtrl, sar),
         (Item::HpSysClkrstModemCtrl0, words.hp_sys_clkrst_modem_ctrl0),
         (Item::HpSysClkrstModemConf, words.hp_sys_clkrst_modem_conf),
     ] {
@@ -247,19 +253,30 @@ fn power<const N: usize>(
 /// PHY's registers lent from `radio`. Written into `readings`, the place
 /// it lies in for the registration's life, emptied first: a level task's
 /// future does not carry a snapshot built and moved (tasks/676).
-pub(crate) fn up(readings: &mut Readings, reset_cause: u32, open: &mut RfOpen<'_, '_>) {
+pub(crate) fn up(
+    readings: &mut Readings,
+    reset_cause: u32,
+    open: &mut RfOpen<'_, '_>,
+    sensor: &PoweredTemperature<'_>,
+) {
     readings.clear();
     let calibration = Some(open.calibration_snapshot());
     {
         let radio = open.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
-        cause_and_power(readings, reset_cause, observed, platform);
+        cause_and_power(
+            readings,
+            reset_cause,
+            observed,
+            sensor.observe_power_word(),
+            platform,
+        );
     }
     let (temperature, frequency) = {
         let mut hardware = open.hardware();
         (
-            oer_chips_esp32s31_hal::radio::phy::temperature::read_code(&hardware),
+            sensor.reader().code(),
             oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut hardware),
         )
     };

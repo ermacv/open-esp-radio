@@ -18,11 +18,13 @@ pub async fn reunite<T>(
         + oer_portable_clock::Clock
         + WaitTally,
 {
+    let sensor = partitions.sensor.power_on_for_registration(|| {});
     let Ok(registered) = oer_chips_esp32s31_radio_phy::register::<_, RomShortDelay, _>(
         timer,
         &mut shared,
         &mut partitions.phy,
         &mut partitions.analog,
+        &sensor,
         memory,
         NoopPhyTargetObserver,
     )

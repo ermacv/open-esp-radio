@@ -18,6 +18,7 @@
 use crate::radio::{BringUpObserver, Failure, Radio, RadioTimer, RfOpen, Unobserved};
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
+use oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 use oer_chips_esp32s31_radio_phy::owner::{ChipPhy, PhyStateRight};
@@ -115,6 +116,7 @@ impl BringUpObserver for Book {
     async fn tuned<'a, 't>(
         &mut self,
         mut open: RfOpen<'a, 't>,
+        sensor: &PoweredTemperature<'_>,
         _timer: &RadioTimer<'_>,
     ) -> Result<RfOpen<'a, 't>, Failure> {
         self.keep(RestoreAt::Tuned, with_rf_open(&mut open));
@@ -123,6 +125,7 @@ impl BringUpObserver for Book {
         );
         let tracked = oer_chips_esp32s31_radio_phy::track(
             open,
+            sensor,
             oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver,
         );
         let (mut open, outcome) = tracked.map_err(|_| (crate::radio::phase::MAINTAIN, 1))?;

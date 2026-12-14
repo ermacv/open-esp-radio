@@ -219,9 +219,10 @@ where
     }
 }
 
-/// Close RF: the last `esp_phy_disable`. The temperature preflight and
-/// `phy_close_rf` run, the temperature sensor powers down (`phy_xpd_tsens`)
-/// and `PHY` is released. The registration stays, for [`wake`]. A failure,
+/// Close RF: the last `esp_phy_disable`. The temperature preflight (over
+/// the powered `sensor` lent for this operation) and `phy_close_rf` run and
+/// `PHY` is released; the sensor's switch-off (`phy_xpd_tsens`, the
+/// override's release) is its owner's, after this close. The registration stays, for [`wake`]. A failure,
 /// the temperature observation's among them, takes the PHY down.
 pub async fn close<'a, T, D, P>(
     open: RfOpen<'a, T, D>,
