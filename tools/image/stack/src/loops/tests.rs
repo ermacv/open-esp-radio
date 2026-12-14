@@ -1,4 +1,4 @@
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_address::{Address, Image};
 
 /// [`super::head`] over the tests' words, each an address.
 fn head(edges: &[(u32, u32)], entry: u32, address: u32) -> Option<u32> {

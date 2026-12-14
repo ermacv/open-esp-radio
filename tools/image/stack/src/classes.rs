@@ -47,7 +47,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset, Reg};
+use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_tools_analysis_riscv_decode::Reg;
 
 use crate::Reason;
 use crate::archive::{self, Exit};

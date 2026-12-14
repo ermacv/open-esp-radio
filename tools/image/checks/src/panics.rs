@@ -19,7 +19,7 @@
 //! what it does not name has 0, the target of every budget. Counts above or
 //! below the budget are warnings; no site count fails the build.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_address::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_image_stack::Analysis;

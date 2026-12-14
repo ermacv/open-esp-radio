@@ -2,7 +2,7 @@
 //! and the exception that records the overflow. Guard coverage never gates an image.
 
 use super::{HartStack, InterruptStacks};
-use oer_tools_analysis_riscv_decode::{Address, Offset};
+use oer_tools_analysis_address::{Address, Offset};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -154,7 +154,7 @@ impl InterruptStacks {
 #[cfg(test)]
 mod tests {
     use super::super::{Required, tests::partial};
-    use oer_tools_analysis_riscv_decode::{Address, Offset};
+    use oer_tools_analysis_address::{Address, Offset};
     use std::collections::BTreeSet;
 
     fn report(frame: Option<u32>) -> super::InterruptStacks {

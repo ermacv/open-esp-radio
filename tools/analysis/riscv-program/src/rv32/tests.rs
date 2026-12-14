@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_analysis_riscv_decode::Offset;
+use oer_tools_analysis_address::Offset;
 
 /// The table, pinned: a changed row changes every registered fingerprint and
 /// must be a deliberate change of this test and of the registered

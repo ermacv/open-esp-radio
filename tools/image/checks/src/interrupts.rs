@@ -5,7 +5,7 @@
 //! violations and unresolved bounds; handler entries and panic safety are
 //! mandatory under either policy.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -1342,7 +1342,7 @@ fn level_writers(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use oer_tools_analysis_riscv_decode::Address;
+    use oer_tools_analysis_address::Address;
     #[test]
     fn a_table_entry_for_a_core_without_an_interrupt_stack_is_refused() {
         let entry = |core| TableEntry {
@@ -1575,7 +1575,7 @@ pub(crate) mod tests {
                         (
                             Address::new(root),
                             facts(
-                                oer_tools_analysis_riscv_decode::Address::new(root),
+                                oer_tools_analysis_address::Address::new(root),
                                 entry,
                                 Some(helper),
                             ),
@@ -1583,7 +1583,7 @@ pub(crate) mod tests {
                         (
                             Address::new(helper),
                             facts(
-                                oer_tools_analysis_riscv_decode::Address::new(helper),
+                                oer_tools_analysis_address::Address::new(helper),
                                 "outlined_helper",
                                 None,
                             ),
@@ -1619,7 +1619,7 @@ pub(crate) mod tests {
                     (
                         Address::new(sram),
                         facts(
-                            oer_tools_analysis_riscv_decode::Address::new(sram),
+                            oer_tools_analysis_address::Address::new(sram),
                             entry,
                             Some(leaf),
                         ),
@@ -1627,7 +1627,7 @@ pub(crate) mod tests {
                     (
                         Address::new(leaf),
                         facts(
-                            oer_tools_analysis_riscv_decode::Address::new(leaf),
+                            oer_tools_analysis_address::Address::new(leaf),
                             "outlined_helper",
                             None,
                         ),

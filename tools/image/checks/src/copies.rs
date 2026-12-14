@@ -31,7 +31,7 @@
 //! every site with its return address, its caller's code range and its
 //! roots, and the copy entries' code ranges, and prints the report.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 

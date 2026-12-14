@@ -2,7 +2,7 @@
 
 use super::Result;
 use oer_chips_family_facts::{Memory, RegionKind};
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use oer_tools_image_stack::{
     Analysis, Class, Function, HartStack, Resolutions, Stacks, task_poll_sites,
 };

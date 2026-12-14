@@ -1,7 +1,7 @@
 //! Borrowed ELF function views; no linker or ISA semantics.
+use oer_tools_analysis_address::Address;
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_elf::{Place, RawSymbol, SectionIndex, SectionKind, SymbolIndex, Target};
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::*;
 
 pub struct FunctionView<'a> {

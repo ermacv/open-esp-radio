@@ -1,7 +1,7 @@
 //! The bus's rules, through `Bus`, without an image; the run's set-up.
 
 use super::*;
-use oer_tools_analysis_riscv_decode::Offset;
+use oer_tools_analysis_address::Offset;
 use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, Region};
 
 /// The image address of a test's word.

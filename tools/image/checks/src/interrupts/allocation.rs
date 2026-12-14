@@ -2,8 +2,8 @@
 
 use super::{InterruptStacks, Result};
 use oer_chips_family_facts::{InterruptContract, Memory};
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_elf::{Executable, StorageBounds};
-use oer_tools_analysis_riscv_decode::Offset;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]

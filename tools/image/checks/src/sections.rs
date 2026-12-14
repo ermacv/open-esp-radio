@@ -2,7 +2,7 @@
 //! hot code and the interrupt entries' code. One place, read by every
 //! report that asks; an address is placed by its section's range.
 
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
+use oer_tools_analysis_address::{Address, Image, Offset};
 
 /// A section's addresses, from its start to before its end.
 pub type Range = (Address<Image>, Address<Image>);

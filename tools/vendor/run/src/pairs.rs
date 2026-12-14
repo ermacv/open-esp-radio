@@ -14,12 +14,12 @@
 
 use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{Command, OnTheBus, bus_view};
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_tools_analysis_address::{Address, Image as Space};
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Mark, Planed, Time},
     run,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 

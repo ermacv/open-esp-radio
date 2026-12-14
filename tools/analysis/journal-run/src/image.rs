@@ -17,8 +17,8 @@
 
 use std::{collections::BTreeMap, fmt};
 
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use oer_tools_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
 
 /// The tool's stack: 64 KiB, eight times a stack of 8 KiB that a base

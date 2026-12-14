@@ -11,8 +11,8 @@
 
 use std::collections::BTreeMap;
 
+use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_journal_run::planes::{self, Mark, Planed, Time};
-use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_test_journal::{Access, Direction, Entry, Region};
 
 /// What one side asked in one procedure.

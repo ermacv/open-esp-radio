@@ -4,7 +4,7 @@
 //! frame, so the bound of a root that reaches such a function still names it
 //! when its machine code does not bound it either.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_address::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -102,7 +102,7 @@ impl CoveragePolicy {
     pub fn coverage(
         &self,
         functions: &[Function],
-        sizes: &BTreeMap<Address<Space>, oer_tools_analysis_riscv_decode::Offset>,
+        sizes: &BTreeMap<Address<Space>, oer_tools_analysis_address::Offset>,
     ) -> Result<Coverage> {
         if sizes.is_empty() {
             return Err(

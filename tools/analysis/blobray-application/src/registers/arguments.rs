@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum CallKey {
-    Address(oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>),
+    Address(oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>),
     Symbol(Vec<u8>),
 }
 impl CallKey {
@@ -17,7 +17,7 @@ impl CallKey {
         // The catalog's address of the callee.
         target
             .address
-            .map(|address| Self::Address(oer_tools_analysis_riscv_decode::Address::new(address)))
+            .map(|address| Self::Address(oer_tools_analysis_address::Address::new(address)))
             .or_else(|| {
                 target
                     .function

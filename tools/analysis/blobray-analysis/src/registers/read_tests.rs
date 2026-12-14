@@ -162,11 +162,9 @@ fn graph(depth: u64) -> Vec<FunctionRecord> {
 fn read_states_and_sink_storage_are_reused() {
     {
         let records = graph(128);
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            &records,
-            &mut Work::new(u64::MAX),
-        )
-        .expect("facts");
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+                .expect("facts");
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         let mut steps = Work::new(u64::MAX);
         reads
@@ -221,11 +219,9 @@ fn read_states_and_sink_storage_are_reused() {
 fn operation_errors_propagate_unchanged() {
     for provenance in [false, true] {
         let records = graph(128);
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            &records,
-            &mut Work::new(u64::MAX),
-        )
-        .expect("facts");
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+                .expect("facts");
         let mut control = Work::new(16);
         let result = if provenance {
             FlowEngine::<provenance::Provenance>::new(facts.expressions()).analyze(
@@ -253,9 +249,8 @@ fn operation_errors_propagate_unchanged() {
 
 #[test]
 fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
-    let facts =
-        Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut Work::new(u64::MAX))
-            .expect("facts");
+    let facts = Facts::<oer_tools_analysis_address::Section>::new(&[], &mut Work::new(u64::MAX))
+        .expect("facts");
     let mut reads = FlowEngine::<Reads>::new(facts.expressions());
     let mut c = Work::new(u64::MAX);
     let address = number(0x20000);
@@ -292,7 +287,7 @@ fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
 fn a_large_straight_line_function_gets_a_size_proportional_budget() {
     let records = graph(8192);
     let facts =
-        Facts::<oer_tools_analysis_riscv_decode::Section>::new(&records, &mut Work::new(u64::MAX))
+        Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
             .expect("large facts");
     let mut reads = FlowEngine::<Reads>::new(facts.expressions());
     let mut work = Work::new(u64::MAX);
@@ -355,11 +350,9 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
     let local_limit = read_work_limit(258);
     let mut budget = Work::new(local_limit * 3);
     {
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            &records,
-            &mut Work::new(u64::MAX),
-        )
-        .expect("large facts");
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+                .expect("large facts");
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         reads
             .analyze(
@@ -393,11 +386,9 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
     }
     {
         let records = graph(2);
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            &records,
-            &mut Work::new(u64::MAX),
-        )
-        .expect("small facts");
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+                .expect("small facts");
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         reads
             .analyze(
@@ -478,11 +469,9 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                 relocation: None,
             });
         }
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            &records,
-            &mut Work::new(u64::MAX),
-        )
-        .expect("facts");
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+                .expect("facts");
         let mut reads = ReadUsesEvaluator::new(&facts);
         reads
             .analyze(
@@ -496,7 +485,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
         for site in [4, 12] {
             let result = reads
                 .reads(
-                    oer_tools_analysis_riscv_decode::Address::new(site),
+                    oer_tools_analysis_address::Address::new(site),
                     &number(0x20000),
                     Width::Word,
                     MemoryKind::Load,
@@ -515,7 +504,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
         assert_eq!(
             provenance
                 .stored(
-                    oer_tools_analysis_riscv_decode::Address::new(16),
+                    oer_tools_analysis_address::Address::new(16),
                     &number(0x20000),
                     Width::Word,
                     None,
@@ -601,7 +590,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
         });
     }
     let facts =
-        Facts::<oer_tools_analysis_riscv_decode::Section>::new(&records, &mut Work::new(u64::MAX))
+        Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
             .expect("facts");
     let mut reads = ReadUsesEvaluator::new(&facts);
     reads
@@ -617,7 +606,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
         assert_eq!(
             reads
                 .reads(
-                    oer_tools_analysis_riscv_decode::Address::new(site),
+                    oer_tools_analysis_address::Address::new(site),
                     &number(0x20000),
                     Width::Word,
                     MemoryKind::Load,
@@ -635,7 +624,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
     assert!(!provenance.work_limited());
     let stored = provenance
         .stored(
-            oer_tools_analysis_riscv_decode::Address::new(24),
+            oer_tools_analysis_address::Address::new(24),
             &number(0x20000),
             Width::Word,
             None,
@@ -700,11 +689,9 @@ fn a_write_replaces_the_bits_of_its_width_that_it_does_not_copy() {
 fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
     {
         let records = graph(2);
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            &records,
-            &mut Work::new(u64::MAX),
-        )
-        .unwrap();
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+                .unwrap();
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         reads
             .prepare(&Decoder, &mut |_, _, _| Ok(false), &mut Work::new(u64::MAX))

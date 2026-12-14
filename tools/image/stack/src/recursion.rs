@@ -7,7 +7,8 @@
 //! acyclic local graph. Unknown conditions fork; missing semantics, unknown
 //! local jumps, cycles and the local resource limits leave recursion unknown.
 use crate::{Function, Transfer, TransferKind, image};
-use oer_tools_analysis_riscv_decode::{Address, Image, Length, Offset};
+use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_tools_analysis_riscv_decode::Length;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;

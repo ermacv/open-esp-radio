@@ -19,7 +19,7 @@ use crate::linker::strict::Placement;
 pub struct Requested {
     pub name: String,
     pub symbols: Vec<String>,
-    pub size: oer_tools_analysis_riscv_decode::Offset,
+    pub size: oer_tools_analysis_address::Offset,
 }
 
 /// One input section of the link's inputs, as the selection reads it.
@@ -67,10 +67,7 @@ pub fn select_data(
         .iter()
         .map(|&(address, function)| {
             Ok(data::Reached {
-                address: oer_tools_analysis_riscv_decode::Address::of_field(
-                    "reached address",
-                    address,
-                )?,
+                address: oer_tools_analysis_address::Address::of_field("reached address", address)?,
                 functions: [function.to_owned()].into(),
             })
         })

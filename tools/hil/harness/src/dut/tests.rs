@@ -293,7 +293,7 @@ fn images() -> Vec<crate::examine::Image> {
     vec![crate::examine::Image {
         label: "runtime",
         functions: vec![crate::examine::Function {
-            start: oer_tools_analysis_riscv_decode::Address::of_field(
+            start: oer_tools_analysis_address::Address::of_field(
                 "examined pc",
                 crate::fakes::EXAMINED_PC - 4,
             )

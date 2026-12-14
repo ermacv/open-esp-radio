@@ -46,8 +46,8 @@ pub mod facts;
 pub mod mapping;
 pub mod rv32;
 pub mod tables;
+use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_elf::{ProgramHeaderKind, SectionKind};
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 
 /// `PF_X` of an [`ImageSegment`]'s raw ELF permissions.

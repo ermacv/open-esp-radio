@@ -1,7 +1,8 @@
 //! Library queries share outcome accounting before projecting function facts.
 use super::*;
 use crate::{call_arguments, field, parameter_origins, references};
-use oer_tools_analysis_riscv_decode::{Address, Width};
+use oer_tools_analysis_address::Address;
+use oer_tools_analysis_riscv_decode::Width;
 
 type Emit<'e, T> = dyn FnMut(&T, &mut Work) -> Result<()> + 'e;
 

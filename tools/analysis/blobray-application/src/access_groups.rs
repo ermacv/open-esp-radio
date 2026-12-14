@@ -36,9 +36,7 @@ impl AccessFilter {
                     || address.is_some_and(|address| self.words.contains(&(address & !3)))
                     || indexed.is_some_and(|indexed| {
                         self.words.iter().any(|word| {
-                            indexed.may_reach_word(oer_tools_analysis_riscv_decode::Address::new(
-                                *word,
-                            ))
+                            indexed.may_reach_word(oer_tools_analysis_address::Address::new(*word))
                         })
                     });
                 word && self.names(function.name.as_deref())

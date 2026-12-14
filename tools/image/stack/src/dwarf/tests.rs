@@ -3,7 +3,7 @@ use super::*;
 use crate::tests::at;
 use object::write::Object;
 use object::{Architecture, BinaryFormat, Endianness, SectionKind};
-use oer_tools_analysis_riscv_decode::Offset;
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_riscv_model::Callee;
 
 /// Tiny DWARF4 fixtures. Attribute values are already encoded in their
@@ -447,16 +447,22 @@ fn noreturn_inherits_origins_and_specifications_but_conflicts_stay_false() {
     let elf = fixture.finish();
     let (dwarf, _) = read_fixture(&elf);
     for pc in [100, 120] {
-        assert!(dwarf.noreturn(Callee::Address(
-            oer_tools_analysis_riscv_decode::Address::new(pc)
-        )));
+        assert!(
+            dwarf.noreturn(Callee::Address(oer_tools_analysis_address::Address::new(
+                pc
+            )))
+        );
     }
-    assert!(!dwarf.noreturn(Callee::Address(
-        oer_tools_analysis_riscv_decode::Address::new(140)
-    )));
-    assert!(dwarf.noreturn(Callee::Address(
-        oer_tools_analysis_riscv_decode::Address::new(160)
-    )));
+    assert!(
+        !dwarf.noreturn(Callee::Address(oer_tools_analysis_address::Address::new(
+            140
+        )))
+    );
+    assert!(
+        dwarf.noreturn(Callee::Address(oer_tools_analysis_address::Address::new(
+            160
+        )))
+    );
 }
 
 #[test]
@@ -529,14 +535,16 @@ fn noreturn_uses_the_nearest_flag_and_rejects_broken_or_cyclic_inheritance() {
     }
     let elf = fixture.finish();
     let (dwarf, _) = read_fixture(&elf);
-    assert!(dwarf.noreturn(Callee::Address(
-        oer_tools_analysis_riscv_decode::Address::new(100)
-    )));
+    assert!(
+        dwarf.noreturn(Callee::Address(oer_tools_analysis_address::Address::new(
+            100
+        )))
+    );
     for pc in [120, 140, 160, 180, 200, 220, 240, 260] {
         assert!(
-            !dwarf.noreturn(Callee::Address(
-                oer_tools_analysis_riscv_decode::Address::new(pc)
-            )),
+            !dwarf.noreturn(Callee::Address(oer_tools_analysis_address::Address::new(
+                pc
+            ))),
             "PC {pc}"
         );
     }

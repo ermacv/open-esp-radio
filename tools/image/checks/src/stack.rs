@@ -26,7 +26,7 @@ pub mod reachability;
 pub mod rom;
 pub mod sites;
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;

@@ -9,9 +9,9 @@ publish = false
 description = "The life cycle every HIL scenario program runs through: build the image, lease and flash the board, connect, run the cases, release"
 
 [dependencies]
+oer-tools-analysis-address = { path = "../../analysis/address" }
 oer-tools-hil-link = { path = "../link" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
-oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-image-build = { path = "../../image/build" }
 oer-tools-image-bundle = { path = "../../image/bundle" }

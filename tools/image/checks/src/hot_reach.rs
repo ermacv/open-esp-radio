@@ -13,7 +13,7 @@
 //! through a pointer the code is passed is not seen, so each list is "at
 //! least". A report: it decides nothing and fails no build.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_image_report::hot::{CachedData, HotReach, Reached, Unreached};

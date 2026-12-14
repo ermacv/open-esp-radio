@@ -2,8 +2,9 @@
 use super::{Field, TypeFacts};
 use crate::dwarf::locations::Place;
 use crate::image::{Walk, length};
+use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_decode::{Address, Image, IntegerOp, Offset};
+use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};

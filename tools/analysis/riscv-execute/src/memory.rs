@@ -3,7 +3,7 @@
 
 use crate::Width;
 use oer_portable_bounded::bits::{U8, U16};
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
+use oer_tools_analysis_address::{Address, Image, Offset};
 
 /// What a segment holds and what may be done with it.
 #[derive(Clone, Debug, Eq, PartialEq)]

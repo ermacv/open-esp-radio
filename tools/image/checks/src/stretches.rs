@@ -5,7 +5,7 @@
 //! unmask in its function, or to its return. Each loop on a path is passed
 //! once and named. A report: it decides nothing and fails no build.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_address::{Address, Image as Space};
 use std::collections::BTreeSet;
 
 use oer_tools_image_report::masks::{

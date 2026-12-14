@@ -5,7 +5,7 @@
 //! argument bit. Result constants require a proof at every return; argument
 //! dependencies describe consumed bits and physical result positions.
 use crate::{Deserialize, LocalBudgetExceeded, Serialize};
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_address::{Address, Image};
 
 /// Absence of proof and exhaustion of a local resource are different outcomes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

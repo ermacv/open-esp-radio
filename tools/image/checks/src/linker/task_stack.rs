@@ -13,7 +13,7 @@
 //! stacks lie in.
 
 use crate::{Result, stack::StackAudit};
-use oer_tools_analysis_riscv_decode::Offset;
+use oer_tools_analysis_address::Offset;
 use oer_tools_chip_profile::policy::StackPolicy;
 use serde::{Deserialize, Serialize};
 

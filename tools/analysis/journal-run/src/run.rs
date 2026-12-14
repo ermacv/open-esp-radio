@@ -29,7 +29,7 @@ use oer_tools_test_journal::{Answers, JournalLog};
 use oer_tools_analysis_riscv_model::CallAbi;
 
 use crate::{image::Image, planes::Mark};
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_address::{Address, Image as Space};
 
 #[cfg(test)]
 mod tests;

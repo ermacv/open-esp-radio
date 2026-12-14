@@ -4,7 +4,7 @@ use object::write::{
     Object, Relocation as WriteRelocation, StandardSection, Symbol as WriteSymbol, SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolScope};
-use oer_tools_analysis_riscv_decode::{Address, Offset};
+use oer_tools_analysis_address::{Address, Offset};
 
 #[derive(Clone, Copy)]
 enum Reference {

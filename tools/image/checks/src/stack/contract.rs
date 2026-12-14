@@ -2,7 +2,7 @@
 //! `[memory]` map, the `[interrupts]` contract and the interrupt stacks'
 //! margin.
 
-use oer_tools_analysis_riscv_decode::Offset;
+use oer_tools_analysis_address::Offset;
 use oer_tools_chip_profile::Profile;
 
 use oer_chips_family_facts::generate::{Root, Stage};

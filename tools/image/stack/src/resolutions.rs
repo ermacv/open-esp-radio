@@ -4,7 +4,7 @@
 //! Every fact gives a superset of what its sites can reach, so the facts of
 //! one site unite. An empty set never resolves a site: it is a hole (a
 //! no-candidate hole), never a site that reaches nothing.
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_address::{Address, Image};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

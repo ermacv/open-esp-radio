@@ -15,19 +15,16 @@ fn an_address_less_an_earlier_one_is_the_offset_between_them() {
 #[test]
 fn an_address_and_an_offset_is_an_address_within_the_space() {
     let start = At::new(0x4000_0100);
-    let next = start.checked_add(Offset::from(Length::Bits32));
+    let next = start.checked_add(Offset::WORD);
     assert_eq!(next, Some(At::new(0x4000_0104)));
     assert_eq!(
-        start.checked_add(Offset::from(Length::Bits16)),
+        start.checked_add(Offset::new(2)),
         Some(At::new(0x4000_0102))
     );
     // Past 2^32 there is no address.
+    assert_eq!(At::new(u32::MAX).checked_add(Offset::new(2)), None);
     assert_eq!(
-        At::new(u32::MAX).checked_add(Offset::from(Length::Bits16)),
-        None
-    );
-    assert_eq!(
-        At::new(u32::MAX - 1).checked_add(Offset::from(Length::Bits16)),
+        At::new(u32::MAX - 1).checked_add(Offset::new(2)),
         None,
         "u32::MAX - 1 + 2 passes the space"
     );
@@ -41,13 +38,8 @@ fn an_address_and_an_offset_is_an_address_within_the_space() {
 fn a_walk_and_its_offset_agree() {
     let start = At::new(0x100);
     let mut at = start;
-    for length in [
-        Length::Bits32,
-        Length::Bits16,
-        Length::Bits16,
-        Length::Bits32,
-    ] {
-        at = at.checked_add(Offset::from(length)).unwrap();
+    for length in [4, 2, 2, 4] {
+        at = at.checked_add(Offset::new(length)).unwrap();
     }
     assert_eq!(at.checked_sub(start).map(Offset::get), Some(12));
 }

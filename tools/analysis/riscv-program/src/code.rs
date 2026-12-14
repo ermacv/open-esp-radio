@@ -4,11 +4,11 @@
 //! them, at their places in their sections. Addresses and sizes are
 //! RV32's, 32 bits.
 
+use oer_tools_analysis_address::{Address, Image, Offset, Section};
 use oer_tools_analysis_elf::{
     Contents, Error, Executable, LinkedSection, LinkedSymbol, Place, Relocation, Result, Symbol,
     SymbolKind, Target,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset, Section};
 use std::collections::BTreeMap;
 
 /// A code symbol with every other name at its address.

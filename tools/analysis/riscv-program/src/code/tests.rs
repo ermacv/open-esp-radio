@@ -4,8 +4,8 @@ use object::write::{
     SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolScope};
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_elf::Object;
-use oer_tools_analysis_riscv_decode::Offset;
 
 /// A relocatable RV32 object whose `.text` holds `f` and its alias `g` at
 /// offset 0 (eight bytes: `lui a5, 0; lw a4, 0(a5)`, both relocated against

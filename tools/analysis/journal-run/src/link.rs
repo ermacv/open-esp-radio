@@ -14,8 +14,8 @@ use std::{
     process::Command,
 };
 
+use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_elf::{Executable, LinkedSymbol as Symbol, SymbolKind};
-use oer_tools_analysis_riscv_decode::{Address, Image};
 
 /// The input section families the script places beside the toolchain's,
 /// each as `name name.*`: into the code, and into the data.

@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_analysis_riscv_decode::Offset;
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_riscv_model::UnknownCallBehavior;
 
 /// The image address of a test's word.
@@ -2438,8 +2438,8 @@ fn only_data_neither_writable_nor_executable_reads_as_constant() {
     );
     let words = with_facts(&elf, |facts| {
         Ok([
-            facts.read_only_word(oer_tools_analysis_riscv_decode::Address::new(RODATA)),
-            facts.read_only_word(oer_tools_analysis_riscv_decode::Address::new(TEXT)),
+            facts.read_only_word(oer_tools_analysis_address::Address::new(RODATA)),
+            facts.read_only_word(oer_tools_analysis_address::Address::new(TEXT)),
         ])
     })
     .unwrap();
@@ -3124,7 +3124,7 @@ fn a_waker_vtable_in_writable_data_is_counted() {
             .collect();
         assert_eq!(words.len(), 1, "{words:x?}");
         assert_eq!(
-            facts.read_only_word(oer_tools_analysis_riscv_decode::Address::new(words[0])),
+            facts.read_only_word(oer_tools_analysis_address::Address::new(words[0])),
             None,
             "{words:x?}"
         );
@@ -3985,11 +3985,11 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
             let b = &companion.address_uses()[0];
             assert_eq!(
                 a.function.nearest.unwrap().entry,
-                oer_tools_analysis_riscv_decode::Address::new(TEXT)
+                oer_tools_analysis_address::Address::new(TEXT)
             );
             assert_eq!(
                 b.function.nearest.unwrap().entry,
-                oer_tools_analysis_riscv_decode::Address::new(companion_base)
+                oer_tools_analysis_address::Address::new(companion_base)
             );
             assert_eq!(
                 function_use(a, &analysis)?.unwrap().function,

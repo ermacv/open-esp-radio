@@ -5,7 +5,8 @@
 //! [`Instruction::memory`](crate::Instruction::memory),
 //! [`Instruction::fence`](crate::Instruction::fence) and
 //! [`Instruction::csr`](crate::Instruction::csr).
-use crate::{Address, Image, IntegerOp, Operand, Reg};
+use crate::{IntegerOp, Operand, Reg};
+use oer_tools_analysis_address::{Address, Image};
 
 /// An input of a computation: a register, a number the encoding holds, or
 /// the instruction's own address.

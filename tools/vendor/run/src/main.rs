@@ -38,12 +38,12 @@ mod time;
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
+use oer_tools_analysis_address::{Address, Image as ImageSpace};
 use oer_tools_analysis_journal_run::{
     image::Image,
     link::{self, Families},
     report::Verdict,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image as ImageSpace};
 use oer_tools_pins_artifacts::{Manifest, Origin};
 use oer_tools_repository_checkout::Checkout;
 

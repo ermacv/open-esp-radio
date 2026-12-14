@@ -1,0 +1,12 @@
+[package]
+name = "oer-tools-analysis-address"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Positions and extents in an analysed 32-bit image: Address<S> of the image's or a section's space, Offset, and the refusal of a wider file field"
+
+[lints]
+workspace = true

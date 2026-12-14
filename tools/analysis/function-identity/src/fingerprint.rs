@@ -17,7 +17,7 @@
 //! relocations; the token sequence is the similarity feature of changed
 //! functions ([`similarity_ppm`]).
 
-use oer_tools_analysis_riscv_decode::{Offset, Wider};
+use oer_tools_analysis_address::{Offset, Wider};
 use oer_tools_analysis_riscv_program::code::{Code, Reference, Site};
 use oer_tools_analysis_riscv_program::rv32;
 use sha2::{Digest, Sha256};

@@ -72,7 +72,7 @@ impl CallSummaries for Scoped<'_> {
 struct Summaries {
     contracts: BTreeMap<Vec<u8>, CallSummary>,
     contract_addresses: BTreeMap<
-        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+        oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>,
         Option<Vec<u8>>,
     >,
     entries: Vec<Entry>,
@@ -80,10 +80,8 @@ struct Summaries {
 }
 #[derive(Default)]
 struct Groups {
-    addresses: BTreeMap<
-        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
-        Group,
-    >,
+    addresses:
+        BTreeMap<oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>, Group>,
     symbols: BTreeMap<Vec<u8>, Group>,
 }
 impl Groups {
@@ -171,7 +169,7 @@ impl Summaries {
                 c.checkpoint(1)?;
                 let slot = out
                     .contract_addresses
-                    .entry(oer_tools_analysis_riscv_decode::Address::new(address))
+                    .entry(oer_tools_analysis_address::Address::new(address))
                     .or_insert_with(|| Some(name.to_vec()));
                 if slot.as_deref().is_some_and(|n| n != name) {
                     *slot = None;
@@ -217,7 +215,7 @@ impl Summaries {
             if out
                 .groups
                 .addresses
-                .contains_key(&oer_tools_analysis_riscv_decode::Address::new(address))
+                .contains_key(&oer_tools_analysis_address::Address::new(address))
             {
                 out.contracts.remove(name);
             }
@@ -1346,7 +1344,7 @@ mod tests {
         auditing: bool,
     ) -> Result<SummaryOutcome<()>> {
         let mut setup = Work::new(u64::MAX);
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(records, &mut setup)?;
+        let facts = Facts::<oer_tools_analysis_address::Section>::new(records, &mut setup)?;
         let catalog = Callees::capture(&[], &mut setup)?;
         let function = LibraryFunction {
             input: 0,

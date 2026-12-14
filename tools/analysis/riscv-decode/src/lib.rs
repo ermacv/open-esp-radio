@@ -51,9 +51,6 @@
 use core::fmt;
 use oer_portable_bounded::Set;
 
-pub use address::{Address, Image, Offset, Section, Wider};
-
-mod address;
 mod atomic;
 mod base;
 mod compressed;
@@ -402,6 +399,16 @@ impl Length {
             Self::Bits16 => 2,
             Self::Bits32 => 4,
         }
+    }
+}
+
+impl From<Length> for oer_tools_analysis_address::Offset {
+    /// An instruction's length: the offset of the next one.
+    fn from(length: Length) -> Self {
+        Self::new(match length {
+            Length::Bits16 => 2,
+            Length::Bits32 => 4,
+        })
     }
 }
 

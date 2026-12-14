@@ -203,7 +203,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
     let references = cached_hook_references(
         &elf,
         &[Function {
-            address: oer_tools_analysis_riscv_decode::Address::new(0),
+            address: oer_tools_analysis_address::Address::new(0),
             size: Offset::new(32),
             names: vec!["handler".into()],
             section: oer_tools_analysis_elf::SectionIndex::new(1),
@@ -234,7 +234,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
         data[0].target,
         object
             .address
-            .checked_add(oer_tools_analysis_riscv_decode::Offset::WORD)
+            .checked_add(oer_tools_analysis_address::Offset::WORD)
             .unwrap()
     );
     assert!(
@@ -541,7 +541,7 @@ mod terminal {
         ]
         .into_iter()
         .map(|(offset, name)| Function {
-            address: oer_tools_analysis_riscv_decode::Address::new(address(offset)),
+            address: oer_tools_analysis_address::Address::new(address(offset)),
             size: Offset::new(8),
             names: vec![name.to_owned()],
             section: oer_tools_analysis_elf::SectionIndex::new(1),

@@ -4,8 +4,8 @@
 //! consumer's rules; machine-register aliases are prepared separately from
 //! instructions.
 use super::{Entry, Reader, Unit, dwarf_error, next_operation, origin_reference, reference};
+use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 
 /// Code from its first address to the one past its end.
 type Range = (Address<Image>, Address<Image>);

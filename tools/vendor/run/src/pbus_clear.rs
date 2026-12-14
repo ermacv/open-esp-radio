@@ -16,12 +16,12 @@ use oer_chips_esp32s31_radio_phy::{
 };
 use oer_portable_mmio::HostTooSmall;
 use oer_portable_time::Duration;
+use oer_tools_analysis_address::{Address, Image as Space};
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Viewed},
     run,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use crate::{

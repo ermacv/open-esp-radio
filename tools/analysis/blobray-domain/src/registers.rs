@@ -1,6 +1,6 @@
 //! Register-access observations are separate from physical hardware declarations.
 use crate::*;
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_address::{Address, Image};
 
 /// For a load or selected call-result word: what happens to each bit of the loaded value inside the function.
 /// Every bit of the access or result-word width is in exactly one class:

@@ -4,7 +4,7 @@
 //! (`oer_chips_family_platform_interrupt_table::Class`, and the level task
 //! table for a task), never a level number or a handler's name.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_address::{Address, Image as Space};
 use oer_tools_image_stack::{Analysis, Class, Resolutions, TableEntry, task_poll_sites};
 use std::collections::BTreeSet;
 use std::fmt;
