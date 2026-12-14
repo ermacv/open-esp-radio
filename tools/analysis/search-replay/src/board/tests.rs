@@ -2,7 +2,7 @@ use super::{codes, compare, render, render_codes};
 use crate::compare::Start;
 use crate::record::Scan;
 use crate::synthetic::Bowl;
-use crate::{Component, Measure, Search, Word, step};
+use crate::{Component, Measure, Reading, Search, Word, step};
 
 /// A record of `passes` passes of one row, each the step scan over a
 /// noisy bowl.
@@ -24,7 +24,7 @@ fn record(passes: u32) -> Vec<Scan> {
     }
     (0..passes)
         .map(|pass| {
-            let mut bowl = Bowl::noisy([259, 253], 4, 2, u64::from(pass) + 3);
+            let mut bowl = Bowl::noisy([259, 253], 4, Reading::new(2), u64::from(pass) + 3);
             let mut recording = Recording {
                 bowl: &mut bowl,
                 points: [Vec::new(), Vec::new()],

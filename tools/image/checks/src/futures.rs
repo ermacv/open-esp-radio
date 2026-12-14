@@ -397,7 +397,7 @@ pub(crate) trait Chain {
 
 impl Chain for oer_tools_analysis_elf::dwarf::Symbolizer {
     fn chain(&self, address: u32) -> Frames {
-        self.frames(u64::from(address))
+        self.frames(oer_tools_analysis_address::Address::new(address))
             .map(|frames| {
                 frames
                     .into_iter()

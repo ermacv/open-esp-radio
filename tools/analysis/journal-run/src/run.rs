@@ -28,7 +28,10 @@ use oer_tools_test_journal::{Answers, JournalLog};
 
 use oer_tools_analysis_riscv_model::CallAbi;
 
-use crate::{image::Image, planes::Mark};
+use crate::{
+    image::Image,
+    planes::{Asked, Mark},
+};
 use oer_tools_analysis_address::{Address, Image as Space};
 
 #[cfg(test)]
@@ -336,7 +339,8 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             // compressed call, the machine's word.
             self.label(Address::new(caller.wrapping_sub(2)));
         }
-        self.mark(Mark::Hold(micros));
+        // The argument register's word: the hold's microseconds.
+        self.mark(Mark::Hold(Asked::from_micros(u64::from(micros))));
         self.log.time().advance(micros);
         Called::Taken
     }

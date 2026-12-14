@@ -18,7 +18,7 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_chips_esp32s31_radio_phy::{PhyShortDelay, RomShortDelay};
-use oer_tools_analysis_journal_run::planes::{Mark, Time};
+use oer_tools_analysis_journal_run::planes::{Asked, Mark, Time};
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog, Region, Width};
 
@@ -150,7 +150,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
     let mut control = last_of(before, sensor.0, sensor.1);
     let mut steps = Vec::new();
     modify(&mut steps, &mut sar, pmu, 0, words::SAR_RESET_RELEASED);
-    steps.push(Step::Time(Time::Hold(1)));
+    steps.push(Step::Time(Time::Hold(Asked::from_micros(1))));
     modify(&mut steps, &mut sar, pmu, words::SAR_POWERED, 0);
     modify(&mut steps, &mut sar, pmu, words::SAR_RESET_RELEASED, 0);
     modify(&mut steps, &mut clocking, clock, words::SENSOR_CLOCK, 0);

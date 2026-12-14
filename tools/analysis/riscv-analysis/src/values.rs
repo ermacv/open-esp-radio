@@ -19,13 +19,13 @@ pub(super) enum Value {
     Constant(u32),
     Image(u32),
     Section(u32, i64),
-    Symbol(usize, i64),
+    Symbol(ReferenceIndex, i64),
     Stack(i64),
     // An incomplete relocation upper is never exported as a resolved address.
     Upper {
-        symbol: usize,
+        symbol: ReferenceIndex,
         addend: i64,
-        site: usize,
+        site: ReferenceIndex,
         pc: bool,
     },
 }
@@ -175,10 +175,10 @@ fn join(old: &mut State, new: &State, sets: &mut Sets, control: &mut Work) -> Re
 #[derive(Clone, Copy)]
 struct Relocation {
     role: ValueRelocation,
-    site: usize,
-    symbol: usize,
+    site: ReferenceIndex,
+    symbol: ReferenceIndex,
     addend: i64,
-    pair: Option<usize>,
+    pair: Option<ReferenceIndex>,
 }
 #[derive(Clone, Copy)]
 struct Operation {
@@ -212,7 +212,7 @@ impl Operation {
 #[derive(Clone, Copy)]
 enum CalleeAt {
     Address(u32),
-    Relocation(usize),
+    Relocation(ReferenceIndex),
 }
 
 fn prepare(
@@ -259,10 +259,13 @@ fn prepare(
         }
         return Ok(result);
     }
-    for site in input.relocations.first_at(node.offset.saturating_sub(4))
-        ..input.relocations.first_at(node.offset.saturating_add(1))
-    {
-        let raw = &input.relocations[site];
+    // The node's number, one step inside: an RV32 function's offset.
+    let at = |offset: u64| Offset::of_field("instruction offset", offset);
+    for site in input.relocations.between(
+        at(node.offset.saturating_sub(4))?,
+        at(node.offset.saturating_add(1))?,
+    ) {
+        let raw = input.relocations.relocation(site);
         control.checkpoint(1)?;
         if raw.offset.checked_add(4) == Some(node.offset)
             && raw.offset >= input.extent.start
@@ -742,7 +745,7 @@ fn public(v: Value, input: &FunctionInput<'_>, sets: &Sets) -> AbstractValue {
         Value::Image(address) => AbstractValue::ImageAddress { address },
         Value::Section(section, offset) => AbstractValue::Section { section, offset },
         Value::Symbol(i, addend) => AbstractValue::Symbol {
-            symbol: input.relocations[i].target.symbol.clone(),
+            symbol: input.relocations.relocation(i).target.symbol.clone(),
             addend,
         },
         Value::Stack(offset) => AbstractValue::EntryStack { offset },
@@ -1434,7 +1437,7 @@ fn analyze_with_symbols(
             }
         }
         let relocation = operations[i].relocation.map(|r| {
-            let raw = &input.relocations[r.site];
+            let raw = input.relocations.relocation(r.site);
             RelocationSite {
                 section: raw.section,
                 index: raw.index,
@@ -1975,7 +1978,7 @@ fn callee<'a>(
         Some(CalleeAt::Address(address)) => Some(Callee::Address(Address::new(address))),
         Some(CalleeAt::Relocation(site)) => {
             let reference = input.relocations.normalized(site);
-            if input.relocations.get(site)?.offset != node.offset {
+            if input.relocations.relocation(site).offset != node.offset {
                 let (base, ..) = node.decoded.flow.through_register()?;
                 let upper = Value::Upper {
                     symbol: input.relocations.symbol(site)?,
@@ -3317,24 +3320,27 @@ mod tests {
     #[test]
     fn upper_address_requires_flowing_identity_and_exact_pcrel_pair() {
         let upper = Value::Upper {
-            symbol: 3,
+            symbol: crate::ReferenceIndex::at(3),
             addend: 8,
-            site: 7,
+            site: crate::ReferenceIndex::at(7),
             pc: true,
         };
         let mut r = Relocation {
             role: ValueRelocation::LowerPcRelative,
-            site: 9,
-            symbol: 3,
+            site: crate::ReferenceIndex::at(9),
+            symbol: crate::ReferenceIndex::at(3),
             addend: 8,
-            pair: Some(7),
+            pair: Some(crate::ReferenceIndex::at(7)),
         };
-        assert_eq!(lower(offset(upper, 0), r), Value::Symbol(3, 8));
+        assert_eq!(
+            lower(offset(upper, 0), r),
+            Value::Symbol(crate::ReferenceIndex::at(3), 8)
+        );
         assert_eq!(offset(upper, 1), Value::Unknown);
-        r.pair = Some(6);
+        r.pair = Some(crate::ReferenceIndex::at(6));
         assert_eq!(lower(upper, r), Value::Unknown);
-        r.pair = Some(7);
-        r.symbol = 4;
+        r.pair = Some(crate::ReferenceIndex::at(7));
+        r.symbol = crate::ReferenceIndex::at(4);
         assert_eq!(lower(upper, r), Value::Unknown);
         assert_eq!(lower(Value::Constant(0), r), Value::Unknown);
     }

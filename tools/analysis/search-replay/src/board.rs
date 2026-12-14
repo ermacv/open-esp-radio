@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use crate::compare::{Start, searches};
 use crate::record::Scan;
 use crate::replay::{self, Curve, Lookup, Mismatch};
-use crate::{Counted, Search, Word};
+use crate::{Counted, Reading, Search, Word};
 
 /// One search from one start over the record.
 #[derive(Clone, Debug)]
@@ -42,7 +42,7 @@ pub struct Board {
     /// most.
     pub recorded: [u32; 3],
     /// One reading's noise; `None` where no code was read twice.
-    pub noise: Option<u16>,
+    pub noise: Option<Reading>,
     /// The reference's result against the fitted least, over the scans:
     /// median and most.
     pub reference_from_least: [u16; 2],
@@ -102,7 +102,7 @@ pub fn compare(scans: &[Scan], dense: &[crate::dense::Row], runs: u32) -> Result
         curves: &curves,
         references: &references,
         leasts: &leasts,
-        noise: noise.unwrap_or(0),
+        noise: noise.unwrap_or(Reading::new(0)),
     };
     let mut rows = Vec::new();
     for start in [Start::Cold, Start::Warm { drift: 0 }] {
@@ -128,7 +128,7 @@ struct Record<'r> {
     curves: &'r [[Curve; 2]],
     references: &'r [Word],
     leasts: &'r [Option<Word>],
-    noise: u16,
+    noise: Reading,
 }
 
 impl Record<'_> {
@@ -232,7 +232,7 @@ pub fn render(board: &Board, conversion_nanos: Option<u64>) -> String {
     let [least_median, least_most] = board.reference_from_least;
     let noise = board.noise.map_or_else(
         || "none (no code read twice)".to_owned(),
-        |noise| noise.to_string(),
+        |noise| noise.get().to_string(),
     );
     let mut out = format!(
         "scans\t{}\npasses\t{}\nrecorded measurements a pass\t{low}/{median}/{high}\nnoise of one reading\t{noise}\nreference from the fitted least, median/max\t{least_median}/{least_most}\n\nsearch\tstart\tmeasurements a pass min/median/max\tconversions a pass, median\ttime a pass, median, us\tmodelled answers, per mille\tfrom reference median/max\tfrom fitted least median/max\n",
@@ -298,7 +298,7 @@ pub fn codes(scans: &[Scan]) -> Result<Vec<Codes>, Mismatch> {
             Curve::of(scan.of(crate::Component::Second)),
         ];
         let run = |points| {
-            let mut lookup = Lookup::new(&curves, 0, 1);
+            let mut lookup = Lookup::new(&curves, Reading::new(0), 1);
             Search::Parabola { points }.run(&mut lookup, start)
         };
         found.push(Codes {

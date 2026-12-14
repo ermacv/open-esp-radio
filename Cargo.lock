@@ -2546,6 +2546,7 @@ dependencies = [
 name = "oer-tools-analysis-blobray-analysis"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-bounded",
  "oer-tools-analysis-address",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-riscv-decode",
@@ -2557,6 +2558,7 @@ name = "oer-tools-analysis-blobray-application"
 version = "0.1.0"
 dependencies = [
  "object",
+ "oer-portable-bounded",
  "oer-tools-analysis-address",
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
@@ -2620,6 +2622,7 @@ dependencies = [
  "addr2line",
  "gimli",
  "object",
+ "oer-tools-analysis-address",
 ]
 
 [[package]]
@@ -2639,6 +2642,7 @@ name = "oer-tools-analysis-journal-run"
 version = "0.1.0"
 dependencies = [
  "oer-portable-mmio",
+ "oer-portable-time",
  "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
@@ -2713,6 +2717,7 @@ dependencies = [
 name = "oer-tools-analysis-search-replay"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-time",
  "serde",
  "serde_json",
 ]

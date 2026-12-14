@@ -41,6 +41,35 @@ pub mod spacing;
 pub mod step;
 pub mod synthetic;
 
+/// A code of one component: what a search moves.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Code(u16);
+
+impl Code {
+    pub const fn new(code: u16) -> Self {
+        Self(code)
+    }
+
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+/// A reading of the power a search minimises, on the estimator's scale; a
+/// reading's noise is on the same scale.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Reading(u16);
+
+impl Reading {
+    pub const fn new(reading: u16) -> Self {
+        Self(reading)
+    }
+
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
 /// A code word: its two components, searched one after the other.
 pub type Word = [u16; 2];
 

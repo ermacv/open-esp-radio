@@ -1,4 +1,5 @@
 use super::{MIN_STRING, matches, string_at, strings};
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_riscv_model::Work;
 
 #[test]
@@ -27,11 +28,18 @@ fn strings_are_terminated_text_runs_with_exact_escapes() {
         ],
         "short, control-byte and unterminated runs are not strings"
     );
-    assert_eq!(string_at(bytes, 0).as_deref(), Some("0x%x,0x%x"));
-    assert_eq!(string_at(bytes, 10).as_deref(), Some("ab"));
-    assert_eq!(string_at(bytes, 30), None, "control bytes are not text");
-    assert_eq!(string_at(bytes, 40), None, "no terminator");
-    assert_eq!(string_at(bytes, 400), None);
+    assert_eq!(
+        string_at(bytes, Offset::new(0)).as_deref(),
+        Some("0x%x,0x%x")
+    );
+    assert_eq!(string_at(bytes, Offset::new(10)).as_deref(), Some("ab"));
+    assert_eq!(
+        string_at(bytes, Offset::new(30)),
+        None,
+        "control bytes are not text"
+    );
+    assert_eq!(string_at(bytes, Offset::new(40)), None, "no terminator");
+    assert_eq!(string_at(bytes, Offset::new(400)), None);
 }
 
 /// A GNU archive of one member, `phy.o`, holding the bytes of an empty

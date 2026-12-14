@@ -388,7 +388,13 @@ fn the_queries_are_refused_below_their_cost_and_whole_from_it() {
     println!(
         "{}",
         sweep("field accesses", |limit| {
-            budget::field_accesses(&libraries, summaries(), 0, None, limit)
+            budget::field_accesses(
+                &libraries,
+                summaries(),
+                oer_tools_analysis_address::Displacement::new(0),
+                None,
+                limit,
+            )
         })
     );
     let callees = ["read_word".to_owned()];

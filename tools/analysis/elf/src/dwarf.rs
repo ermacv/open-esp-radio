@@ -179,11 +179,14 @@ impl Symbolizer {
     /// The frames at `address`, innermost (the inlined function) first and
     /// the out-of-line function last; empty where the DWARF describes no
     /// code.
-    pub fn frames(&self, address: u64) -> Result<Vec<Frame>> {
+    pub fn frames(
+        &self,
+        address: oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>,
+    ) -> Result<Vec<Frame>> {
         let error = |error: gimli::Error| Error::new(format!("DWARF at {address:#010x}: {error}"));
         let mut frames = self
             .context
-            .find_frames(address)
+            .find_frames(u64::from(address.get()))
             .skip_all_loads()
             .map_err(error)?;
         let mut out = Vec::new();

@@ -1,10 +1,10 @@
 use super::{Curve, Start, render, row, searches};
-use crate::Search;
+use crate::{Reading, Search};
 
 const QUIET: Curve = Curve {
     least: [250, 270],
     rise: 4,
-    noise: 0,
+    noise: Reading::new(0),
 };
 
 #[test]
@@ -37,7 +37,10 @@ fn a_warm_start_measures_less_than_a_cold_one() {
 
 #[test]
 fn the_runs_are_the_same_from_the_same_seeds() {
-    let noisy = Curve { noise: 6, ..QUIET };
+    let noisy = Curve {
+        noise: Reading::new(6),
+        ..QUIET
+    };
     let a = row(noisy, Search::Golden { reach: 60 }, Start::Cold, 20);
     let b = row(noisy, Search::Golden { reach: 60 }, Start::Cold, 20);
     assert_eq!(

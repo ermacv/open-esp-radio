@@ -30,14 +30,17 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
         Entry::Access(access(bus, 0x20, Direction::Read, 0)),
         Entry::Access(access(bus, 0, Direction::Write, 0x0505_0669)),
         Entry::Access(access(bus, 0, Direction::Read, 0x0100_0669)),
-        Entry::Mark(Mark::Hold(2)),
+        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
         Entry::Access(access(sensor, 0, Direction::Read, 7)),
     ];
     let steps = steps(&entries);
     assert_eq!(steps.len(), 4, "{steps:?}");
     assert!(matches!(steps.first(), Some(Step::Access(first)) if first.offset == 0x20));
     assert!(matches!(steps.get(1), Some(Step::Command(command)) if command.byte == 0x05));
-    assert_eq!(steps.get(2), Some(&Step::Time(Time::Hold(2))));
+    assert_eq!(
+        steps.get(2),
+        Some(&Step::Time(Time::Hold(Asked::from_micros(2))))
+    );
     assert!(matches!(steps.get(3), Some(Step::Access(read)) if read.region == sensor));
 }
 
@@ -55,11 +58,17 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
         })
     };
     // A hold and a timer's wait of one length ask the same.
-    assert!(Step::Time(Time::Hold(2)).same(&Step::Time(Time::Timer(2))));
-    assert!(!Step::Time(Time::Hold(2)).same(&Step::Time(Time::Hold(3))));
+    assert!(
+        Step::Time(Time::Hold(Asked::from_micros(2)))
+            .same(&Step::Time(Time::Timer(Asked::from_micros(2))))
+    );
+    assert!(
+        !Step::Time(Time::Hold(Asked::from_micros(2)))
+            .same(&Step::Time(Time::Hold(Asked::from_micros(3))))
+    );
     // A wait's bound is compared only where both state one.
-    assert!(wait(Some(20)).same(&wait(None)));
-    assert!(!wait(Some(20)).same(&wait(Some(10))));
+    assert!(wait(Some(Asked::from_micros(20))).same(&wait(None)));
+    assert!(!wait(Some(Asked::from_micros(20))).same(&wait(Some(Asked::from_micros(10)))));
     let one = Step::Access(access(regions::lp_tsens::REGION, 0, Direction::Read, 1));
     let two = Step::Access(access(regions::lp_tsens::REGION, 0, Direction::Read, 2));
     assert!(one.same(&one) && !one.same(&two));
@@ -70,12 +79,12 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
 #[test]
 fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
     let entries = [
-        Entry::Mark(Mark::Hold(1)),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
         Entry::Mark(Mark::PairedBegan(Address::new(0x40))),
-        Entry::Mark(Mark::Hold(1)),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
         Entry::Mark(Mark::PairedEnded(Address::new(0x40))),
         Entry::Mark(Mark::PairedBegan(Address::new(0x40))),
-        Entry::Mark(Mark::Hold(1)),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
     ];
     let extents = extents(&entries);
     assert_eq!(

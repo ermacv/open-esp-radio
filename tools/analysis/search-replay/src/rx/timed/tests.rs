@@ -117,10 +117,39 @@ fn the_clocks_give_a_line_of_offsets_and_its_bound() {
         reading(60_001_000, 60_011_020, 60_000_000),
     ]))
     .unwrap();
-    assert_eq!(clocks.offset, [4_000, 10_000]);
+    assert_eq!(
+        clocks.readings,
+        [paired(1_000, 5_000), paired(60_001_000, 60_011_000)]
+    );
     assert_eq!(clocks.bound(), 20);
-    assert_eq!(clocks.offset_at(30_001_000), 7_000);
-    assert_eq!(clocks.near(), (1_000, 5_000));
+    // Halfway, the line's offset is halfway: 7 000.
+    assert_eq!(
+        clocks.sender_line(DomainInstant::from_micros(30_001_000)),
+        30_008_000
+    );
+    assert_eq!(clocks.near(), paired(1_000, 5_000));
+}
+
+/// A reading of the receiver's instant and the sender's.
+const fn paired(receiver: u64, sender: u64) -> Paired {
+    Paired {
+        receiver: DomainInstant::from_micros(receiver),
+        sender: DomainInstant::from_micros(sender),
+    }
+}
+
+#[test]
+fn a_reading_that_puts_the_sender_before_its_epoch_is_refused() {
+    // The sender's board reads 10 at host 100, the receiver's at host 0:
+    // the sender's instant at the receiver's reading would be -90.
+    let early = serde_json::json!({
+        "receiver": {"board": 1_000, "host_before": 0, "host_after": 0},
+        "sender": {"board": 10, "host_before": 100, "host_after": 100},
+    });
+    assert_eq!(
+        clocks(&json(&vec![early, reading(1_000, 5_020, 0)])),
+        Err(Refusal::SenderBeforeEpoch)
+    );
 }
 
 /// Bursts of 50 ms every 100 ms, and attempts every 5 ms at a telling gain
@@ -128,8 +157,7 @@ fn the_clocks_give_a_line_of_offsets_and_its_bound() {
 /// by `true_shift` from the host's line.
 fn bursty(true_shift: i64) -> (Clocks, Vec<Burst>, Vec<Timed>) {
     let clocks = Clocks {
-        at: [0, 60_000_000],
-        offset: [1_000_000, 1_000_000],
+        readings: [paired(0, 1_000_000), paired(60_000_000, 61_000_000)],
         bound: [25_000, 25_000],
     };
     let bursts: Vec<Burst> = (0..20_u64)
@@ -208,7 +236,7 @@ fn a_reading_counts_what_it_saw_by_where_it_fell() {
     assert_eq!(read.first.silence_busy, 0);
     assert_eq!(read.runs.silence_busy, 0);
     assert_eq!(read.runs.burst_busy, read.runs.burst);
-    assert_eq!(read.cycles_micros, Some(28));
+    assert_eq!(read.cycles_time, Some(DomainDuration::from_micros(28)));
 }
 
 #[test]
@@ -230,7 +258,7 @@ fn a_pass_counts_its_lost_attempts_and_their_time() {
     assert_eq!(all_lost, all_on);
     // Each lost attempt but a pass's first is 5 ms after the one before.
     let first = costs.first().unwrap();
-    assert_eq!(first.span_micros, 29 * 5_000 + 28);
+    assert_eq!(first.span.as_micros(), 29 * 5_000 + 28);
     assert!(costs.iter().all(|cost| cost.place == PassPlace::Across));
 }
 
@@ -261,8 +289,7 @@ fn the_report_names_its_five_points() {
 #[test]
 fn a_reading_with_one_active_attempt_of_several_is_busy() {
     let clocks = Clocks {
-        at: [0, 60_000_000],
-        offset: [0, 0],
+        readings: [paired(0, 0), paired(60_000_000, 60_000_000)],
         bound: [0, 0],
     };
     let bursts = [Burst {

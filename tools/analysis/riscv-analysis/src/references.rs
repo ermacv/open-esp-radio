@@ -1,11 +1,26 @@
 //! Section-scoped normalization. ISA owns pairing; consumers use bounded indexes.
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_riscv_model::*;
 use std::ops::Deref;
+
+/// A reference's place in one function's prepared references: made only by
+/// the table it indexes, so every read of it lies inside that table.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ReferenceIndex(usize);
+
+#[cfg(test)]
+impl ReferenceIndex {
+    /// The place `place`, for a test's values.
+    pub(crate) const fn at(place: usize) -> Self {
+        Self(place)
+    }
+}
+
 pub struct PreparedReferences {
     raw: Vec<FunctionRelocation>,
     normalized: Vec<NormalizedReference>,
-    symbols: Vec<Option<usize>>,
-    pairs: Vec<Option<usize>>,
+    symbols: Vec<Option<ReferenceIndex>>,
+    pairs: Vec<Option<ReferenceIndex>>,
 }
 fn vector<T>(count: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
@@ -74,29 +89,47 @@ impl PreparedReferences {
                 symbols
                     .get(at)
                     .copied()
-                    .filter(|&i| raw[i].target.symbol == normalized.target.symbol),
+                    .filter(|&i| raw[i].target.symbol == normalized.target.symbol)
+                    .map(ReferenceIndex),
             );
             result.pairs.push(normalized.paired.and_then(|key| {
                 physical
                     .binary_search_by_key(&key, |&i| (raw[i].section, raw[i].index))
                     .ok()
-                    .map(|at| physical[at])
+                    .map(|at| ReferenceIndex(physical[at]))
             }));
             result.normalized.push(normalized);
         }
         Ok(result)
     }
-    pub fn first_at(&self, offset: u64) -> usize {
-        self.raw.partition_point(|r| r.offset < offset)
+    /// The first reference at or after `offset`, by its place.
+    fn first_at(&self, offset: Offset) -> usize {
+        self.raw
+            .partition_point(|r| r.offset < u64::from(offset.get()))
     }
-    pub fn normalized(&self, index: usize) -> &NormalizedReference {
-        &self.normalized[index]
+    /// The references from `from` up to, not including, `to`.
+    pub fn between(&self, from: Offset, to: Offset) -> impl Iterator<Item = ReferenceIndex> {
+        (self.first_at(from)..self.first_at(to)).map(ReferenceIndex)
     }
-    pub fn symbol(&self, index: usize) -> Option<usize> {
-        self.symbols[index]
+    /// Every relocation with its place, in order.
+    pub fn places(&self) -> impl Iterator<Item = (ReferenceIndex, &FunctionRelocation)> {
+        self.raw
+            .iter()
+            .enumerate()
+            .map(|(index, raw)| (ReferenceIndex(index), raw))
     }
-    pub fn pair(&self, index: usize) -> Option<usize> {
-        self.pairs[index]
+    /// The relocation at `index`.
+    pub fn relocation(&self, index: ReferenceIndex) -> &FunctionRelocation {
+        &self.raw[index.0]
+    }
+    pub fn normalized(&self, index: ReferenceIndex) -> &NormalizedReference {
+        &self.normalized[index.0]
+    }
+    pub fn symbol(&self, index: ReferenceIndex) -> Option<ReferenceIndex> {
+        self.symbols[index.0]
+    }
+    pub fn pair(&self, index: ReferenceIndex) -> Option<ReferenceIndex> {
+        self.pairs[index.0]
     }
 }
 impl Deref for PreparedReferences {

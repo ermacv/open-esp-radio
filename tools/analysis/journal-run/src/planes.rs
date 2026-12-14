@@ -27,9 +27,18 @@
 
 use std::collections::BTreeMap;
 
+use oer_portable_time::DomainDuration;
 use oer_tools_analysis_address::{Address, Image};
 
 use oer_tools_test_journal::{Access, Direction, Entry, Region};
+
+/// The clock of a run: the one both sides ask their holds, settles and
+/// waits of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunClock {}
+
+/// A length of time a run's code asks for.
+pub type Asked = DomainDuration<RunClock>;
 
 /// A mark a run makes beside its accesses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,19 +46,19 @@ pub enum Mark {
     /// A procedure run natively, through its counter: a settle begun, its
     /// limit in microseconds: a hold, or the bound of the poll that ends
     /// next.
-    Settle(u32),
+    Settle(Asked),
     /// A procedure run natively, through its counter: the poll the last
     /// settle bounds ended after `reads` reads, ready or not.
     Polled { reads: u32, ready: bool },
     /// A procedure run natively, through its counter: a timer's wait asked
     /// for these microseconds.
-    Timer(u64),
+    Timer(Asked),
     /// A procedure run natively, through its counter: a poll begins, its
     /// first read next. A settle the next mark of which this is was a hold
     /// before the poll, never its bound.
     PollBegan,
     /// The machine: a taken call held for these microseconds.
-    Hold(u32),
+    Hold(Asked),
     /// The machine: the reads after the last one, each a repeat of a load
     /// that changed nothing, answered and counted, not recorded: the
     /// samples of a wait.
@@ -126,14 +135,14 @@ pub struct Word {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Time {
     /// A hold of these microseconds.
-    Hold(u64),
+    Hold(Asked),
     /// A timer's wait of these microseconds.
-    Timer(u64),
+    Timer(Asked),
     /// A wait for a device: the word, its bound in microseconds (none: no
     /// bound) and how it ended.
     Wait {
         word: Word,
-        bound: Option<u32>,
+        bound: Option<Asked>,
         ended: Ended,
     },
     /// A mark no rule of the view places: shown, and compared as itself.
@@ -165,7 +174,7 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             Entry::Access(access) => access_and_repeats(entries, at, access, &mut viewed),
             Entry::Mark(Mark::Settle(micros)) => settle(entries, at, micros, &mut viewed),
             Entry::Mark(Mark::Hold(micros)) => {
-                viewed.push(time(at, Time::Hold(u64::from(micros))));
+                viewed.push(time(at, Time::Hold(micros)));
                 at.saturating_add(1)
             }
             Entry::Mark(Mark::Timer(micros)) => {
@@ -254,7 +263,7 @@ fn access_and_repeats(
 
 /// A settle at `at` of `micros`: a wait when a poll ends before the next
 /// mark, else a hold. The index after it.
-fn settle(entries: &[Entry<Mark>], at: usize, micros: u32, viewed: &mut Vec<Viewed>) -> usize {
+fn settle(entries: &[Entry<Mark>], at: usize, micros: Asked, viewed: &mut Vec<Viewed>) -> usize {
     let start = at.saturating_add(1);
     let end = entries
         .get(start..)
@@ -267,7 +276,7 @@ fn settle(entries: &[Entry<Mark>], at: usize, micros: u32, viewed: &mut Vec<View
         Some(Entry::Mark(Mark::Polled { reads, ready })) => Some((end, *reads, *ready)),
         _ => None,
     }) else {
-        viewed.push(time(at, Time::Hold(u64::from(micros))));
+        viewed.push(time(at, Time::Hold(micros)));
         return start;
     };
     let mut word = None;

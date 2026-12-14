@@ -10,7 +10,8 @@
 //! the size of a variable, a field or a copy. Both are 32 bits wide: everything
 //! analysed is RV32, whose addresses wrap at 2^32. A file's wider field
 //! becomes an address or an offset at its reader ([`Address::of_field`],
-//! [`Offset::of_field`]), which refuses what does not fit.
+//! [`Offset::of_field`]), which refuses what does not fit. A
+//! [`Displacement`] is the signed bytes from one position to another.
 //!
 //! The arithmetic is three named operations and comparison within one
 //! space, nothing else: an address less an address
@@ -228,6 +229,24 @@ impl Offset {
             Some(bytes) => Some(Self(bytes)),
             None => None,
         }
+    }
+}
+
+/// The signed bytes from a position to another in the same space: a
+/// field's displacement from its root, a load's from its base register.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct Displacement(i32);
+
+impl Displacement {
+    /// `bytes` bytes, after the position where positive, before it where
+    /// negative.
+    pub const fn new(bytes: i32) -> Self {
+        Self(bytes)
+    }
+
+    /// The displacement as a record or a command line writes it.
+    pub const fn get(self) -> i32 {
+        self.0
     }
 }
 

@@ -1,7 +1,7 @@
 //! The printer on views made by hand.
 
 use super::*;
-use crate::planes::{Mark, view};
+use crate::planes::{Asked, Mark, view};
 use oer_tools_test_journal::{Entry, Region};
 
 const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
@@ -58,9 +58,18 @@ fn a_function_no_name_is_given_for_is_its_address() {
 #[test]
 fn two_views_that_part_are_printed_each_under_its_own_label() {
     // The first: a write, a hold of 1 µs, a write of 2, a write of 4.
-    let first = view(&[write(1), Entry::Mark(Mark::Hold(1)), write(2), write(4)]);
+    let first = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        write(2),
+        write(4),
+    ]);
     // The second: the same first write, a hold of 3 µs, then a write of 5.
-    let second = view(&[write(1), Entry::Mark(Mark::Hold(3)), write(5)]);
+    let second = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(3))),
+        write(5),
+    ]);
     let (verdict, out) = printed(
         Side {
             label: "a",
@@ -119,7 +128,11 @@ fn each_side_that_knows_its_functions_places_its_entries_in_them() {
 
 #[test]
 fn the_same_views_are_same_and_print_no_side() {
-    let first = view(&[write(1), Entry::Mark(Mark::Hold(1)), write(2)]);
+    let first = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        write(2),
+    ]);
     let (verdict, out) = printed(
         Side {
             label: "a",
@@ -138,8 +151,17 @@ fn the_same_views_are_same_and_print_no_side() {
 
 #[test]
 fn both_sides_place_their_entries_in_their_own_functions_in_the_sides_order() {
-    let first = view(&[write(1), Entry::Mark(Mark::Hold(1)), write(2)]);
-    let second = view(&[write(1), Entry::Mark(Mark::Hold(3)), write(5), write(6)]);
+    let first = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        write(2),
+    ]);
+    let second = view(&[
+        write(1),
+        Entry::Mark(Mark::Hold(Asked::from_micros(3))),
+        write(5),
+        write(6),
+    ]);
     // The parting's entry of each side begins a function of its own, and
     // the second side's next entry begins another.
     let (verdict, out) = printed(
@@ -198,7 +220,11 @@ fn each_side_prints_the_accesses_around_the_parting_and_no_further() {
     // between them, by their record entries.
     let alike: Vec<Entry<Mark>> = (0..11).map(write).collect();
     let mut first = alike.clone();
-    first.extend([write(100), Entry::Mark(Mark::Hold(2)), write(101)]);
+    first.extend([
+        write(100),
+        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
+        write(101),
+    ]);
     first.extend((102..110).map(write));
     let mut second = alike;
     second.extend((200..210).map(write));

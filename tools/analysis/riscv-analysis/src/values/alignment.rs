@@ -1,6 +1,7 @@
 //! A structural induction proof over the existing CFG and prepared semantics.
 //! No execution samples, instruction decoding or second value interpreter.
 use super::*;
+use oer_tools_analysis_address::Displacement;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
 pub(super) mod relations;
@@ -10,7 +11,8 @@ pub(super) mod relations;
 pub(super) struct Bound {
     pub store: usize,
     pub initial: Value,
-    pub first_offset: u32,
+    /// The first store's displacement from the initial pointer.
+    pub first_offset: Displacement,
     pub exit: u64,
     pub proof: AlignmentLoopProof,
 }
@@ -24,7 +26,8 @@ impl Bound {
         FunctionRecord::StoreAddressRange {
             offset: nodes[self.store].offset,
             initial: public(self.initial, input, sets),
-            first_offset: self.first_offset,
+            // The record's number: the displacement's 32 bits.
+            first_offset: self.first_offset.get().cast_unsigned(),
             count: self.proof.mask,
             proof: self.proof,
         }
@@ -210,7 +213,7 @@ pub(super) fn prove(
     // At exit, d = 0 for the zero residue, otherwise (mask+1)-r. Hence
     // 0 <= d <= mask, and initial+d is the unique aligned word in that
     // forward modular interval: (initial.wrapping_add(mask)) & !mask.
-    let first_offset = (displacement as u32).wrapping_add(u32::from(step < store));
+    let first_offset = Displacement::new(displacement.wrapping_add(i32::from(step < store)));
     Ok(Some(Bound {
         store,
         initial,

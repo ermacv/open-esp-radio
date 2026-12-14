@@ -109,3 +109,10 @@ fn extents_add_subtract_and_multiply_within_32_bits() {
     assert_eq!(at(48).checked_mul(0), Some(at(0)));
     assert_eq!(at(0x8000_0000).checked_mul(2), None);
 }
+
+#[test]
+fn a_displacement_is_signed_bytes_and_orders_by_them() {
+    assert_eq!(Displacement::new(-8).get(), -8);
+    assert!(Displacement::new(-8) < Displacement::new(0));
+    assert!(Displacement::new(0) < Displacement::new(212));
+}

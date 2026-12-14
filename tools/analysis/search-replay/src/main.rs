@@ -36,7 +36,7 @@
 use std::io::Write as _;
 
 use oer_tools_analysis_search_replay::compare::{Curve, Start, render, row, searches};
-use oer_tools_analysis_search_replay::{board, record};
+use oer_tools_analysis_search_replay::{Reading, board, record};
 
 /// Runs per row.
 const RUNS: u32 = 400;
@@ -78,7 +78,7 @@ fn synthetic() -> String {
     let mut rows = Vec::new();
     for least in [[256, 256], [240, 275]] {
         for rise in [2, 4, 8] {
-            for noise in [0, 3, 6, 12] {
+            for noise in [0, 3, 6, 12].map(Reading::new) {
                 let curve = Curve { least, rise, noise };
                 for start in [Start::Cold, Start::Warm { drift: 3 }] {
                     for search in searches(start) {
@@ -116,7 +116,7 @@ fn spacing(points: &str) -> Result<String, String> {
     let scans = record::scans(&bytes).map_err(|refusal| format!("{points}: {refusal:?}"))?;
     let rows = oer_tools_analysis_search_replay::dense::rows(&bytes)
         .map_err(|refusal| format!("{points}: {refusal:?}"))?;
-    let noise = oer_tools_analysis_search_replay::replay::noise(&scans).unwrap_or(0);
+    let noise = oer_tools_analysis_search_replay::replay::noise(&scans).unwrap_or(Reading::new(0));
     let curves = oer_tools_analysis_search_replay::spacing::measured(&scans, &rows);
     Ok(oer_tools_analysis_search_replay::spacing::report(
         &curves, noise, 200,
@@ -128,7 +128,7 @@ fn spacing(points: &str) -> Result<String, String> {
 fn registration(points: &str) -> Result<String, String> {
     let bytes = std::fs::read(points).map_err(|error| format!("{points}: {error}"))?;
     let scans = record::scans(&bytes).map_err(|refusal| format!("{points}: {refusal:?}"))?;
-    let noise = oer_tools_analysis_search_replay::replay::noise(&scans).unwrap_or(0);
+    let noise = oer_tools_analysis_search_replay::replay::noise(&scans).unwrap_or(Reading::new(0));
     let (curves, left) = oer_tools_analysis_search_replay::spacing::registration(&scans);
     Ok(oer_tools_analysis_search_replay::spacing::registration_report(&curves, left, noise, 200))
 }
@@ -220,9 +220,10 @@ fn by_time(journals: &str, turns: &str, clocks: &str, passes: &str) -> Result<St
         move |refusal| format!("{path}: {refusal:?}")
     }
     let clock = timed::clocks(&read(clocks)?).map_err(refused(clocks))?;
-    let (receiver, sender) = clock.near();
-    let attempts = timed::attempts(&read(journals)?, receiver).map_err(refused(journals))?;
-    let bursts = timed::bursts(&read(turns)?, sender).map_err(refused(turns))?;
+    let near = clock.near();
+    let attempts =
+        timed::attempts(&read(journals)?, near.receiver.as_micros()).map_err(refused(journals))?;
+    let bursts = timed::bursts(&read(turns)?, near.sender.as_micros()).map_err(refused(turns))?;
     let cycles = timed::pass_cycles(&read(passes)?).map_err(refused(passes))?;
     Ok(timed::report(&clock, &bursts, &attempts, &cycles))
 }

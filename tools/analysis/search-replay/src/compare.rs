@@ -3,7 +3,7 @@
 //! curve's least word.
 
 use crate::synthetic::Bowl;
-use crate::{Counted, Search, Word, parabola};
+use crate::{Counted, Reading, Search, Word, parabola};
 
 /// Where a search starts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +23,7 @@ pub const MIDDLE: Word = [256, 256];
 pub struct Curve {
     pub least: Word,
     pub rise: u32,
-    pub noise: u16,
+    pub noise: Reading,
 }
 
 /// What one search did over one curve and its runs.
@@ -162,7 +162,8 @@ pub fn render(rows: &[Row]) -> String {
         let [least_median, least_most] = row.from_least;
         out.push_str(&format!(
             "{least_first},{least_second}\t{}\t{}\t{search}\t{start}\t{low}/{median}/{high}\t{reference_median}/{reference_most}\t{least_median}/{least_most}\n",
-            row.curve.rise, row.curve.noise,
+            row.curve.rise,
+            row.curve.noise.get(),
         ));
     }
     out

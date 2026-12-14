@@ -248,7 +248,7 @@ fn late_names_use_the_last_reference_and_missing_names_stay_absent() {
 
 fn field_accesses(
     records: &[FunctionRecord],
-    offset: i64,
+    offset: i32,
     width: Option<oer_tools_analysis_riscv_decode::Width>,
 ) -> Vec<super::FieldAccess> {
     let facts =
@@ -258,8 +258,14 @@ fn field_accesses(
             &mut Work::new(u64::MAX),
         )
         .expect("navigation fixture should succeed");
-    super::field_accesses(&facts, offset, width, false, &mut Work::new(u64::MAX))
-        .expect("navigation fixture should succeed")
+    super::field_accesses(
+        &facts,
+        oer_tools_analysis_address::Displacement::new(offset),
+        width,
+        false,
+        &mut Work::new(u64::MAX),
+    )
+    .expect("navigation fixture should succeed")
 }
 
 #[test]
@@ -274,13 +280,25 @@ fn field_errors_during_folding_and_name_lookup_reach_the_caller() {
     .expect("navigation fixture should succeed");
     let mut measured = Work::new(u64::MAX);
     assert!(
-        !super::field_accesses(&facts, 148, None, false, &mut measured)
-            .expect("navigation fixture should succeed")
-            .is_empty()
+        !super::field_accesses(
+            &facts,
+            oer_tools_analysis_address::Displacement::new(148),
+            None,
+            false,
+            &mut measured
+        )
+        .expect("navigation fixture should succeed")
+        .is_empty()
     );
     for limit in 0..measured.spent() {
-        let error =
-            super::field_accesses(&facts, 148, None, false, &mut Work::new(limit)).unwrap_err();
+        let error = super::field_accesses(
+            &facts,
+            oer_tools_analysis_address::Displacement::new(148),
+            None,
+            false,
+            &mut Work::new(limit),
+        )
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited);
     }
     drop(facts);

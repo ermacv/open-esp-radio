@@ -39,11 +39,11 @@ fn vendor() -> Vec<Entry<Mark>> {
         Entry::Mark(Mark::Called(CHILD)),
         read(0x4),
         write(0x4, 2),
-        Entry::Mark(Mark::Hold(1)),
+        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
         read(0x8),
         write(0x8, 3),
         Entry::Mark(Mark::Called(OTHER)),
-        Entry::Mark(Mark::Hold(2)),
+        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
         write(0xc, 4),
         read(0x8),
     ]
@@ -56,13 +56,13 @@ fn ours() -> Vec<Entry<Mark>> {
         write(0x0, 1),
         read(0x4),
         write(0x4, 2),
-        Entry::Mark(Mark::Settle(1)),
+        Entry::Mark(Mark::Settle(Asked::from_micros(1))),
         Entry::Mark(Mark::PollBegan),
-        Entry::Mark(Mark::Settle(20)),
+        Entry::Mark(Mark::Settle(Asked::from_micros(20))),
         read(0x8),
         ready(),
         write(0x8, 3),
-        Entry::Mark(Mark::Settle(2)),
+        Entry::Mark(Mark::Settle(Asked::from_micros(2))),
         write(0xc, 4),
         read(0x8),
     ]
@@ -90,17 +90,26 @@ fn each_entry_is_the_procedure_of_the_write_after_it() {
         (child.ours.polled_word_reads, child.vendor.polled_word_reads),
         (1, 1)
     );
-    assert_eq!(child.ours.holds, BTreeMap::from([(1, 1)]));
+    assert_eq!(
+        child.ours.holds,
+        BTreeMap::from([(Asked::from_micros(1), 1)])
+    );
     assert_eq!(child.vendor.holds, child.ours.holds);
     // The other: the hold of 2 µs before its write, and the read after the
     // last write, which is the last procedure's.
-    assert_eq!(other.ours.holds, BTreeMap::from([(2, 1)]));
+    assert_eq!(
+        other.ours.holds,
+        BTreeMap::from([(Asked::from_micros(2), 1)])
+    );
     assert_eq!(other.vendor.holds, other.ours.holds);
     assert_eq!(
         (other.ours.polled_word_reads, other.vendor.polled_word_reads),
         (1, 1)
     );
-    assert_eq!((other.ours.held(), other.vendor.held()), (2, 2));
+    assert_eq!(
+        (other.ours.held(), other.vendor.held()),
+        (Asked::from_micros(2), Asked::from_micros(2))
+    );
 }
 
 #[test]

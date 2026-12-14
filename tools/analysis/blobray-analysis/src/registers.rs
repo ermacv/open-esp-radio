@@ -10,7 +10,7 @@ mod arguments;
 mod domain;
 mod provenance;
 use arguments::ReturnedDependency;
-pub use arguments::{ArgumentProgram, ArgumentSource, CallAt};
+pub use arguments::{ArgumentProgram, ArgumentRegister, ArgumentSource, CallAt};
 use domain::{Domain, FlowValue, Reads};
 pub use provenance::StoredProvenanceEvaluator;
 
@@ -1665,8 +1665,7 @@ impl<'f, 'a, S> ReadUsesEvaluator<'f, 'a, S> {
         access: MemoryKind,
         c: &mut Work,
     ) -> Result<ReadUses> {
-        self.engine
-            .reads(u64::from(at.get()), address, width, access, c)
+        self.engine.reads(at, address, width, access, c)
     }
 }
 

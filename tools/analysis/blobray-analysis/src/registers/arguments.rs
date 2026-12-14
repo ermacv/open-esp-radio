@@ -25,6 +25,64 @@ impl<'s, F: Fn(u64) -> Option<&'s CallSummary>> CallAt<'s> for F {
     }
 }
 
+oer_portable_bounded::members! {
+    /// An argument register of the psABI, `a0` to `a7`: an entry source an
+    /// audit of a function's contract follows.
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    pub enum ArgumentRegister {
+        A0,
+        A1,
+        A2,
+        A3,
+        A4,
+        A5,
+        A6,
+        A7,
+    }
+}
+
+impl ArgumentRegister {
+    /// Every argument register, `a0` first.
+    pub const EVERY: [Self; 8] = [
+        Self::A0,
+        Self::A1,
+        Self::A2,
+        Self::A3,
+        Self::A4,
+        Self::A5,
+        Self::A6,
+        Self::A7,
+    ];
+
+    /// The registers past a signature's first `arguments`: those an audit
+    /// of its entries follows. Eight or more arguments leave none.
+    pub fn past(arguments: u8) -> oer_portable_bounded::Set<Self> {
+        oer_portable_bounded::Set::of_each(Self::EVERY.into_iter().skip(usize::from(arguments)))
+    }
+
+    /// Its register number: `a0` is `x10`.
+    const fn number(self) -> u8 {
+        match self {
+            Self::A0 => 10,
+            Self::A1 => 11,
+            Self::A2 => 12,
+            Self::A3 => 13,
+            Self::A4 => 14,
+            Self::A5 => 15,
+            Self::A6 => 16,
+            Self::A7 => 17,
+        }
+    }
+}
+
+/// The entry registers of `registers` as the evaluator's word of register
+/// numbers.
+fn entry_word(registers: oer_portable_bounded::Set<ArgumentRegister>) -> u32 {
+    registers
+        .members()
+        .fold(0, |word, register| word | 1 << register.number())
+}
+
 /// Origin of a contract audit, kept separate from the summary's ABI wiring.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArgumentSource {
@@ -96,9 +154,10 @@ impl ArgumentProgram {
         calls: &dyn CallAt<'_>,
         c: &mut Work,
         observe: &mut ObserveArgument<'_>,
-        entry_registers: u32,
+        entry_registers: oer_portable_bounded::Set<ArgumentRegister>,
     ) -> Result<SummaryOutcome<ArgumentSummary>> {
         let (limit, scope) = self.allowance(true);
+        let entry_registers = entry_word(entry_registers);
         c.within(limit, scope, Counted::Charges, |work| {
             self.summarize_inner(calls, work, Some(observe), true, entry_registers)
         })
@@ -227,6 +286,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_entry_registers_are_those_past_the_signature_s_arguments() {
+        use ArgumentRegister::{A0, A1, A2, A3, A4, A5, A6, A7};
+        let members = |arguments| {
+            ArgumentRegister::past(arguments)
+                .members()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(members(0), [A0, A1, A2, A3, A4, A5, A6, A7]);
+        assert_eq!(members(2), [A2, A3, A4, A5, A6, A7]);
+        assert_eq!(members(7), [A7]);
+        assert_eq!(members(8), []);
+        assert_eq!(members(9), []);
+    }
+
+    #[test]
     fn summary_and_audit_apply_the_reported_formulas() {
         let report = AnalysisResources::new(
             "test",
@@ -351,7 +425,12 @@ mod tests {
             let mut c = Work::new(3);
             let program = returning();
             let result = if audit {
-                program.audit(&|_| None, &mut c, &mut |_, _, _| Ok(()), u32::MAX)
+                program.audit(
+                    &|_| None,
+                    &mut c,
+                    &mut |_, _, _| Ok(()),
+                    oer_portable_bounded::Set::all(),
+                )
             } else {
                 program.summarize(&|_| None, &mut c)
             };

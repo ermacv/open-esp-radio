@@ -23,6 +23,7 @@
 
 use std::collections::BTreeMap;
 
+use oer_portable_time::{DomainDuration, DomainInstant};
 use serde::Deserialize;
 
 use super::{Attempt, Bank, Ended, Stage, estimates};
@@ -66,6 +67,8 @@ pub enum Refusal {
     Bank { pass: usize, bank: u32 },
     /// The clocks were not read twice, before and after.
     Clocks,
+    /// A reading puts the sender's instant before its clock's epoch.
+    SenderBeforeEpoch,
     /// An off turn without its on.
     Turn,
 }
@@ -312,40 +315,61 @@ struct ClockReading {
     sender: Reading,
 }
 
-/// The two clocks against the host's: the sender's offset from the
-/// receiver at two of the receiver's instants, and the bound of each, µs.
+/// The receiver board's clock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceiverClock {}
+
+/// The sender board's clock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SenderClock {}
+
+/// One reading of the two clocks: the receiver's instant, and the
+/// sender's at the same moment of the host's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Paired {
+    pub receiver: DomainInstant<ReceiverClock>,
+    pub sender: DomainInstant<SenderClock>,
+}
+
+impl Paired {
+    /// The sender's time less the receiver's, µs.
+    fn offset(self) -> i64 {
+        signed_micros(self.sender.as_micros())
+            .saturating_sub(signed_micros(self.receiver.as_micros()))
+    }
+}
+
+/// The two clocks against the host's: the two readings, and the bound of
+/// each, µs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Clocks {
-    /// The receiver's instants of the two readings.
-    pub at: [i64; 2],
-    /// The sender's time less the receiver's at each.
-    pub offset: [i64; 2],
+    /// The two readings, in the receiver's order.
+    pub readings: [Paired; 2],
     /// Half the two round trips of each reading.
     pub bound: [i64; 2],
 }
 
 impl Clocks {
-    /// The receiver's and the sender's instants of the first reading, for
-    /// widening their low 32-bit times.
-    pub fn near(&self) -> (u64, u64) {
-        let [at, _] = self.at;
-        let [offset, _] = self.offset;
-        (
-            u64::try_from(at).unwrap_or(0),
-            u64::try_from(at.saturating_add(offset)).unwrap_or(0),
-        )
+    /// The first reading, for widening the two sides' low 32-bit times.
+    pub const fn near(&self) -> Paired {
+        let [first, _] = self.readings;
+        first
     }
 
-    /// The host's offset at the receiver's instant `at`, drawn on the line
-    /// between the two readings.
-    pub fn offset_at(&self, at: i64) -> i64 {
-        let [a0, a1] = self.at;
-        let [o0, o1] = self.offset;
+    /// The sender's time at the receiver's instant `at`, µs, on the line
+    /// between the two readings: a signed line, as a fitted shift may
+    /// carry it before the sender's epoch.
+    fn sender_line(&self, at: DomainInstant<ReceiverClock>) -> i64 {
+        let [first, second] = self.readings;
+        let a0 = signed_micros(first.receiver.as_micros());
+        let a1 = signed_micros(second.receiver.as_micros());
+        let (o0, o1) = (first.offset(), second.offset());
+        let at = signed_micros(at.as_micros());
         let along = i128::from(o1.saturating_sub(o0))
             .saturating_mul(i128::from(at.saturating_sub(a0)))
             .checked_div(i128::from(a1.saturating_sub(a0)))
             .unwrap_or(0);
-        o0.saturating_add(i64::try_from(along).unwrap_or(0))
+        at.saturating_add(o0.saturating_add(i64::try_from(along).unwrap_or(0)))
     }
 
     /// The host's bound: the greater of the two readings'.
@@ -370,6 +394,9 @@ pub fn clocks(json: &[u8]) -> Result<Clocks, Refusal> {
     let [first, second] = readings.as_slice() else {
         return Err(Refusal::Clocks);
     };
+    // A reading: the receiver's instant, the sender's at it (the
+    // receiver's board time moved by the offset against the host), and the
+    // reading's bound.
     let one = |reading: &ClockReading| {
         let middle = |r: &Reading| signed_micros(r.host_before.saturating_add(r.host_after) / 2);
         let half = |r: &Reading| signed_micros(r.host_after.saturating_sub(r.host_before) / 2);
@@ -377,17 +404,20 @@ pub fn clocks(json: &[u8]) -> Result<Clocks, Refusal> {
         let offset = signed_micros(reading.sender.board)
             .saturating_sub(middle(&reading.sender))
             .saturating_sub(receiver.saturating_sub(middle(&reading.receiver)));
-        (
-            receiver,
-            offset,
+        let sender = u64::try_from(receiver.saturating_add(offset))
+            .map_err(|_| Refusal::SenderBeforeEpoch)?;
+        Ok((
+            Paired {
+                receiver: DomainInstant::from_micros(reading.receiver.board),
+                sender: DomainInstant::from_micros(sender),
+            },
             half(&reading.receiver).saturating_add(half(&reading.sender)),
-        )
+        ))
     };
-    let (a0, o0, b0) = one(first);
-    let (a1, o1, b1) = one(second);
+    let (p0, b0) = one(first)?;
+    let (p1, b1) = one(second)?;
     Ok(Clocks {
-        at: [a0, a1],
-        offset: [o0, o1],
+        readings: [p0, p1],
         bound: [b0, b1],
     })
 }
@@ -417,8 +447,8 @@ pub struct Scale<'r> {
 impl Scale<'_> {
     /// The sender's instant of the receiver's `end`, shifted by `shift`.
     fn sender(clocks: &Clocks, end: u64, shift: i64) -> i64 {
-        let at = signed_micros(end);
-        at.saturating_add(clocks.offset_at(at))
+        clocks
+            .sender_line(DomainInstant::from_micros(end))
             .saturating_add(shift)
     }
 
@@ -565,11 +595,26 @@ fn median(values: &mut [u64]) -> Option<u64> {
     values.get(values.len() / 2).copied()
 }
 
-/// An attempt's µs from its cycles at [`CYCLES_PER_MICROSECOND`].
-pub fn cycles_micros(cycles: u64) -> u64 {
-    cycles
-        .checked_div(u64::from(CYCLES_PER_MICROSECOND))
-        .unwrap_or(0)
+/// A length on the receiver's clock.
+pub type ReceiverDuration = DomainDuration<ReceiverClock>;
+
+/// A count of the receiver CPU's cycles.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Cycles(u64);
+
+impl Cycles {
+    pub const fn new(count: u64) -> Self {
+        Self(count)
+    }
+
+    /// Their time at [`CYCLES_PER_MICROSECOND`], in whole µs.
+    pub fn duration(self) -> ReceiverDuration {
+        DomainDuration::from_micros(
+            self.0
+                .checked_div(u64::from(CYCLES_PER_MICROSECOND))
+                .unwrap_or(0),
+        )
+    }
 }
 
 /// A pass by where its attempts fell.
@@ -636,8 +681,8 @@ impl Tally {
 pub struct Readings {
     pub first: Tally,
     pub runs: Tally,
-    pub cycles_micros: Option<u64>,
-    pub span_micros: Option<u64>,
+    pub cycles_time: Option<ReceiverDuration>,
+    pub span: Option<ReceiverDuration>,
 }
 
 /// The readings of `k` attempts at `gain`.
@@ -664,7 +709,7 @@ pub fn readings(scale: &Scale<'_>, attempts: &[Timed], gain: Gain, k: usize) -> 
             if let (Some(head), Some(tail)) = (window.first(), window.last()) {
                 let start = head
                     .end
-                    .saturating_sub(cycles_micros(u64::from(head.cycles)));
+                    .saturating_sub(Cycles::new(u64::from(head.cycles)).duration().as_micros());
                 spans.push(tail.end.saturating_sub(start));
             }
         }
@@ -676,8 +721,8 @@ pub fn readings(scale: &Scale<'_>, attempts: &[Timed], gain: Gain, k: usize) -> 
     Readings {
         first,
         runs,
-        cycles_micros: median(&mut cycles).map(cycles_micros),
-        span_micros: median(&mut spans),
+        cycles_time: median(&mut cycles).map(|cycles| Cycles::new(cycles).duration()),
+        span: median(&mut spans).map(DomainDuration::from_micros),
     }
 }
 
@@ -694,11 +739,11 @@ pub struct PassCost {
     /// The attempts of exhausted estimates: made and answered nothing.
     pub lost: usize,
     /// The receive part's span on the clock: the first attempt's start to
-    /// the last's end, µs.
-    pub span_micros: u64,
+    /// the last's end.
+    pub span: ReceiverDuration,
     /// The lost attempts' time: each one's distance from the attempt
-    /// before it in the pass, µs.
-    pub lost_micros: u64,
+    /// before it in the pass.
+    pub lost_time: ReceiverDuration,
 }
 
 /// Each pass's cost.
@@ -716,7 +761,11 @@ pub fn costs(scale: &Scale<'_>, attempts: &[Timed]) -> Vec<PassCost> {
             let mut previous: Option<u64> = None;
             for attempt in &at {
                 let took = previous.map_or_else(
-                    || cycles_micros(u64::from(attempt.cycles)),
+                    || {
+                        Cycles::new(u64::from(attempt.cycles))
+                            .duration()
+                            .as_micros()
+                    },
                     |previous| attempt.end.saturating_sub(previous),
                 );
                 if lost(&attempt) {
@@ -724,13 +773,13 @@ pub fn costs(scale: &Scale<'_>, attempts: &[Timed]) -> Vec<PassCost> {
                 }
                 previous = Some(attempt.end);
             }
-            let span_micros = match (at.first(), at.last()) {
-                (Some(head), Some(tail)) => tail.end.saturating_sub(
-                    head.end
-                        .saturating_sub(cycles_micros(u64::from(head.cycles))),
-                ),
-                _ => 0,
-            };
+            let span_micros =
+                match (at.first(), at.last()) {
+                    (Some(head), Some(tail)) => tail.end.saturating_sub(head.end.saturating_sub(
+                        Cycles::new(u64::from(head.cycles)).duration().as_micros(),
+                    )),
+                    _ => 0,
+                };
             let count = |place: Place| places.iter().filter(|at| **at == place).count();
             PassCost {
                 pass,
@@ -740,8 +789,8 @@ pub fn costs(scale: &Scale<'_>, attempts: &[Timed]) -> Vec<PassCost> {
                 off: count(Place::Off),
                 edge: count(Place::Edge),
                 lost: at.iter().filter(lost).count(),
-                span_micros,
-                lost_micros,
+                span: DomainDuration::from_micros(span_micros),
+                lost_time: DomainDuration::from_micros(lost_micros),
             }
         })
         .collect()
@@ -841,8 +890,12 @@ pub fn report(
     };
     let mut out = String::new();
     // 1. The common scale.
-    let [o0, o1] = clocks.offset;
-    let [a0, a1] = clocks.at;
+    let [first, second] = clocks.readings;
+    let (o0, o1) = (first.offset(), second.offset());
+    let (a0, a1) = (
+        signed_micros(first.receiver.as_micros()),
+        signed_micros(second.receiver.as_micros()),
+    );
     let [b0, b1] = clocks.bound;
     out.push_str(&format!(
         "1. The common scale\n\n\
@@ -1012,8 +1065,8 @@ pub fn report(
                 share(read.runs.burst_busy, read.runs.burst),
                 share(read.runs.silence_busy, read.runs.silence),
                 read.runs.edge,
-                micros(read.cycles_micros),
-                micros(read.span_micros),
+                micros(read.cycles_time.map(DomainDuration::as_micros)),
+                micros(read.span.map(DomainDuration::as_micros)),
             ));
         }
     }
@@ -1035,7 +1088,8 @@ pub fn report(
         .iter()
         .map(|attempt| u64::from(attempt.cycles))
         .collect();
-    let cycles_median = median(&mut cycles).map_or(0, cycles_micros);
+    let cycles_median =
+        median(&mut cycles).map_or(0, |cycles| Cycles::new(cycles).duration().as_micros());
     out.push_str(&format!(
         "\n4. What an attempt and a pass cost\n\n\
          An attempt's time on the clock is its end's distance from the attempt before it in the pass: median {} in a burst, {} in silence, {} at an edge. Its own cycles (enable to ready) are {cycles_median} µs at {CYCLES_PER_MICROSECOND} MHz, the same in both; the rest is the search's own work between attempts. A lost attempt is one of an exhausted estimate.\n\n\
@@ -1047,11 +1101,10 @@ pub fn report(
     ));
     let costs = costs(&scale, attempts);
     for cost in &costs {
-        let whole = passes
-            .get(cost.pass)
-            .copied()
-            .flatten()
-            .map_or_else(|| "—".to_owned(), |cycles| milli(cycles_micros(cycles)));
+        let whole = passes.get(cost.pass).copied().flatten().map_or_else(
+            || "—".to_owned(),
+            |cycles| milli(Cycles::new(cycles).duration().as_micros()),
+        );
         let place = match cost.place {
             PassPlace::Silence => "silence",
             PassPlace::Burst => "burst",
@@ -1065,8 +1118,8 @@ pub fn report(
             cost.off,
             cost.edge,
             cost.lost,
-            milli(cost.lost_micros),
-            milli(cost.span_micros),
+            milli(cost.lost_time.as_micros()),
+            milli(cost.span.as_micros()),
         ));
     }
     // 5. What the record cannot say.

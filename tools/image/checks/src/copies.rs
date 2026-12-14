@@ -324,7 +324,7 @@ pub trait Locate {
 
 impl Locate for oer_tools_analysis_elf::dwarf::Symbolizer {
     fn locate(&self, address: Address<Space>) -> Vec<String> {
-        self.frames(u64::from(address.get()))
+        self.frames(address)
             .map(|frames| {
                 frames
                     .into_iter()

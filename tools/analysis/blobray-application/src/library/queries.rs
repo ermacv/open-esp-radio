@@ -1,7 +1,7 @@
 //! Library queries share outcome accounting before projecting function facts.
 use super::*;
 use crate::{call_arguments, field, parameter_origins, references};
-use oer_tools_analysis_address::Address;
+use oer_tools_analysis_address::{Address, Offset};
 use oer_tools_analysis_riscv_decode::Width;
 
 type Emit<'e, T> = dyn FnMut(&T, &mut Work) -> Result<()> + 'e;
@@ -77,7 +77,7 @@ fn query(
 pub fn field_accesses(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    offset: i64,
+    offset: oer_tools_analysis_address::Displacement,
     width: Option<Width>,
     decoders: &dyn crate::sets::Decoders,
     control: &mut Work,
@@ -389,7 +389,7 @@ fn index_pass(
                             reference.target,
                             parameter_origins::Edge {
                                 caller: analyzed.function.clone(),
-                                offset: reference.site,
+                                offset: Offset::of_field("call site", reference.site)?,
                                 kind: reference.kind,
                                 arguments: call_arguments::arguments(
                                     &facts,

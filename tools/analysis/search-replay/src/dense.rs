@@ -16,9 +16,9 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::Component;
 use crate::record::Refusal;
 use crate::replay::Curve;
+use crate::{Code, Component};
 
 /// One row of a pass: its dense points by component, and its leakage
 /// readings, each a candidate and a reading.
@@ -152,7 +152,7 @@ pub fn means(points: &[(u16, u16)]) -> BTreeMap<u16, i64> {
 pub fn deviation(fit: &Curve, measured: &BTreeMap<u16, i64>) -> Option<i64> {
     measured
         .iter()
-        .map(|(&code, &mean)| Some(fit.fitted_tenths(code)?.abs_diff(mean)))
+        .map(|(&code, &mean)| Some(fit.fitted_tenths(Code::new(code))?.abs_diff(mean)))
         .collect::<Option<Vec<u64>>>()?
         .into_iter()
         .max()

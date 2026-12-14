@@ -662,7 +662,7 @@ impl Lines {
     pub fn inline_chain(&self, address: Address<Image>) -> Result<Vec<String>> {
         Ok(self
             .symbolizer
-            .frames(u64::from(address.get()))
+            .frames(address)
             .map_err(|error| invalid(error.to_string()))?
             .into_iter()
             .filter_map(|frame| frame.function)
@@ -675,7 +675,7 @@ impl Lines {
     pub fn source_line(&self, address: Address<Image>) -> Result<Option<String>> {
         let frames = self
             .symbolizer
-            .frames(u64::from(address.get()))
+            .frames(address)
             .map_err(|error| invalid(error.to_string()))?;
         Ok(frames
             .into_iter()

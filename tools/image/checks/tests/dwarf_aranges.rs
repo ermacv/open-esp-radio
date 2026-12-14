@@ -165,7 +165,9 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         let copied = Symbolizer::new(&after).expect("staged symbolizer");
         let shared = Symbolizer::shared(Arc::from(&after[..])).expect("shared symbolizer");
         let leaf = fixed.symbol("leaf").expect("leaf symbol");
-        let frames = copied.frames(leaf.address).expect("leaf frames");
+        let frames = copied
+            .frames(oer_tools_analysis_address::Address::of_field("leaf", leaf.address).unwrap())
+            .expect("leaf frames");
         assert!(frames.iter().any(|frame| {
             frame
                 .file
@@ -179,16 +181,20 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
             for address in
                 (function.address.get()..function.address.get() + function.size.get()).step_by(2)
             {
-                let frames = copied.frames(u64::from(address)).expect("staged frames");
+                let frames = copied
+                    .frames(oer_tools_analysis_address::Address::new(address))
+                    .expect("staged frames");
                 assert_eq!(
                     frames,
                     original
-                        .frames(u64::from(address))
+                        .frames(oer_tools_analysis_address::Address::new(address))
                         .expect("original frames")
                 );
                 assert_eq!(
                     frames,
-                    shared.frames(u64::from(address)).expect("shared frames")
+                    shared
+                        .frames(oer_tools_analysis_address::Address::new(address))
+                        .expect("shared frames")
                 );
             }
         }

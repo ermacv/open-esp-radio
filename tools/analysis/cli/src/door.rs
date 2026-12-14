@@ -170,8 +170,8 @@ enum Command<B: Binding> {
         #[arg(long = "input", required = true, value_name = "ROLE=PATH", value_parser = BindingParser::<B>::new())]
         inputs: Vec<B>,
         /// The field's byte displacement from its pointer or root.
-        #[arg(long, allow_negative_numbers = true)]
-        offset: i64,
+        #[arg(long, allow_negative_numbers = true, value_parser = parse_displacement)]
+        offset: oer_tools_analysis_address::Displacement,
         /// Only accesses of this many bytes: 1, 2 or 4.
         #[arg(long, value_parser = parse_width)]
         width: Option<oer_tools_analysis_riscv_decode::Width>,
@@ -382,6 +382,16 @@ struct InProcessOptions {
     /// The work units the operation may spend.
     #[arg(long, default_value_t = WORK_UNITS)]
     max_work_units: u64,
+}
+
+/// A field's displacement as the command line gives it: a signed 32-bit
+/// number of bytes, the input's one step to its type.
+fn parse_displacement(
+    text: &str,
+) -> std::result::Result<oer_tools_analysis_address::Displacement, String> {
+    text.parse::<i32>()
+        .map(oer_tools_analysis_address::Displacement::new)
+        .map_err(|error| format!("{text}: {error}"))
 }
 
 fn parse_width(text: &str) -> std::result::Result<oer_tools_analysis_riscv_decode::Width, String> {
@@ -709,7 +719,7 @@ fn run<B: Binding>(
 /// access of the field at `offset` (of `width` bytes, when given).
 fn field_accesses(
     inputs: Vec<Given>,
-    offset: i64,
+    offset: oer_tools_analysis_address::Displacement,
     width: Option<oer_tools_analysis_riscv_decode::Width>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
@@ -771,7 +781,7 @@ fn field_accesses(
                 call_summaries: assumptions.call_summaries,
                 pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
-                offset,
+                offset: i64::from(offset.get()),
                 width: width.map(|width| width.bytes()),
                 functions,
                 blocked,
