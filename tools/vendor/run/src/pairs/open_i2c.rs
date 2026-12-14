@@ -5,7 +5,7 @@ use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::model::{AnalogAsWritten, AnalogMaster, HostScript},
     radio::phy::{
         devices::{PbusScript, PhyDevices, WifiBaseband},
-        registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
+        registers::journal::{HostIdle, RadioMemories, with_sensed_hardware, words},
     },
 };
 use oer_chips_esp32s31_radio_phy::{
@@ -129,8 +129,8 @@ fn reads_mac_time(step: &Step) -> bool {
 ///    (`SDM_SAMPLES`, at least that time in holds). Every read of the
 ///    counter is dropped.
 fn expected(_case: OpenI2c, vendor: &[Step]) -> Vec<Step> {
-    let tie = oer_chips_esp32s31_pac::pmu::imm_hp_ck_power_0::OFFSET;
-    let sar = oer_chips_esp32s31_pac::pmu::ana_peri_pwr_ctrl::OFFSET;
+    let tie = words::BB_I2C_TIE.offset;
+    let sar = words::SAR_POWER_WORD.offset;
     let first_hold = vendor
         .iter()
         .position(|step| matches!(step, Step::Time(_)))

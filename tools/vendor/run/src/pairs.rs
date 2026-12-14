@@ -197,6 +197,16 @@ pub fn with_state_block(mut image: Image) -> Result<Image, String> {
     Ok(image)
 }
 
+/// Our side of a pair: our procedure for a case over the journal's
+/// memories, and the count of the journal's entries when it returned (or
+/// its failure, in words).
+pub type RunOurs<C> = for<'c> fn(
+    C,
+    &Counting<'c, Devices>,
+    &'c JournalLog<Devices, Mark>,
+    RadioMemories,
+) -> Result<usize, String>;
+
 /// A pair: the vendor's symbol, our procedure, the start, the cases, the
 /// models of a case, our side's run, the stated differences and the
 /// expectation computed from the vendor's steps.
@@ -218,12 +228,7 @@ pub struct Pair<C: Copy + 'static> {
     /// ended: the count of the journal's entries when the procedure
     /// returned (what follows, such as a guard's take-down at the end of
     /// its scope, is not compared), or its failure, in words.
-    pub run_ours: for<'c> fn(
-        C,
-        &Counting<'c, Devices>,
-        &'c JournalLog<Devices, Mark>,
-        RadioMemories,
-    ) -> Result<usize, String>,
+    pub run_ours: RunOurs<C>,
     /// Each stated difference's name; its reason and `SOURCE:` are the
     /// expectation's, in the pair's module.
     pub differences: &'static [&'static str],

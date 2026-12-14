@@ -25,8 +25,7 @@ mod profile;
 
 #[cfg(test)]
 pub(crate) use procedure::{
-    CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, SdmStability,
-    configuration_bound,
+    CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, configuration_bound,
 };
 pub use procedure::{OpenI2c, RcCalibration, SdmStability, open_i2c_xpd_with_hal};
 pub(crate) use procedure::{

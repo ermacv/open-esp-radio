@@ -343,3 +343,54 @@ impl HostIdle {
         }
     }
 }
+
+/// The words a comparison with the vendor's steps names, each by its
+/// journal place (its block's region and its offset) and the bits it
+/// tests: what a tool outside the HAL writes an expectation with.
+pub mod words {
+    use super::{pac, regions};
+    use oer_tools_test_journal::Region;
+
+    /// A word of a block on the journal.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Word {
+        /// Its block's region.
+        pub region: Region,
+        /// Its byte offset in the block.
+        pub offset: usize,
+    }
+
+    /// `PMU.IMM_HP_CK_POWER_0`: the baseband I2C tie's trigger word.
+    pub const BB_I2C_TIE: Word = Word {
+        region: regions::pmu::REGION,
+        offset: pac::pmu::imm_hp_ck_power_0::OFFSET,
+    };
+
+    /// `PMU.ANA_PERI_PWR_CTRL`: the SAR's analog I2C power and reset.
+    pub const SAR_POWER_WORD: Word = Word {
+        region: regions::pmu::REGION,
+        offset: pac::pmu::ana_peri_pwr_ctrl::OFFSET,
+    };
+    /// The SAR's analog I2C powered (`XPD_PERIF_I2C`).
+    pub const SAR_POWERED: u32 = pac::pmu::ana_peri_pwr_ctrl::XPD_PERIF_I2C_MASK;
+    /// The SAR's analog I2C out of reset (`RSTB_PERIF_I2C`).
+    pub const SAR_RESET_RELEASED: u32 = pac::pmu::ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK;
+
+    /// `LP_PERI_CLKRST.TSENS_CTRL`: the sensor's clock and reset.
+    pub const SENSOR_CLOCK_RESET: Word = Word {
+        region: regions::lp_periclkrst::REGION,
+        offset: pac::lp_peri_clkrst::tsens_ctrl::OFFSET,
+    };
+    /// The sensor's clock enabled (`LP_TSENS_CLK_EN`).
+    pub const SENSOR_CLOCK: u32 = pac::lp_peri_clkrst::tsens_ctrl::LP_TSENS_CLK_EN_MASK;
+    /// The sensor's reset asserted (`LP_TSENS_RST_EN`).
+    pub const SENSOR_RESET: u32 = pac::lp_peri_clkrst::tsens_ctrl::LP_TSENS_RST_EN_MASK;
+
+    /// `LP_TSENS.CTRL`: the sensor's control word.
+    pub const SENSOR_CONTROL: Word = Word {
+        region: regions::lp_tsens::REGION,
+        offset: pac::tsens::ctrl::OFFSET,
+    };
+    /// The sensor powered (`POWER_UP`).
+    pub const SENSOR_POWER: u32 = pac::tsens::ctrl::POWER_UP_MASK;
+}

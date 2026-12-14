@@ -37,16 +37,14 @@ fn bus_commands<A: oer_tools_test_journal::Answers>(
         .collect()
 }
 
-/// `operations` in order on a PHY over `log`, its TSENS acquired when
-/// `tsens`, the bytes `seeded` written first; each operation's outcome.
+/// `operations` in order on a PHY over `log`, the bytes `seeded` written
+/// first; each operation's outcome.
 fn run<A: oer_tools_test_journal::Answers>(
     log: &mut JournalLog<A>,
-    tsens: bool,
     seeded: &[(BluetoothTxPowerControlRegister, u8)],
     operations: &[BluetoothTxPowerControlOperation],
 ) -> Vec<Outcome> {
     on_journal(log, 0, |hardware: &mut Hardware<'_, '_, A>| {
-        if tsens {}
         let counter = VirtualCounter::new(0, 1);
         const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
             Some(limit) => limit,
@@ -85,7 +83,6 @@ fn prepare_configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order() 
     let mut log = JournalLog::new(quiet());
     let outcomes = run(
         &mut log,
-        true,
         &SEEDED,
         &[PrepareRestore, ConfigureCalibration, Restore],
     );
@@ -133,7 +130,7 @@ fn a_refused_operation_publishes_no_command() {
     for operation in [ConfigureCalibration, Restore] {
         let mut log = JournalLog::new(quiet());
         assert_eq!(
-            run(&mut log, true, &[], &[operation]),
+            run(&mut log, &[], &[operation]),
             [Err(BluetoothTxPowerControlFailure::RestoreNotPending)],
             "{operation:?}"
         );
@@ -142,7 +139,7 @@ fn a_refused_operation_publishes_no_command() {
     // A second preparation finds the slot held.
     let mut log = JournalLog::new(quiet());
     assert_eq!(
-        run(&mut log, true, &[], &[PrepareRestore, PrepareRestore]),
+        run(&mut log, &[], &[PrepareRestore, PrepareRestore]),
         [
             Ok(BluetoothTxPowerControlCompletion::RestorePrepared),
             Err(BluetoothTxPowerControlFailure::RestorePending)
@@ -158,7 +155,6 @@ fn a_refused_operation_publishes_no_command() {
     assert_eq!(
         run(
             &mut log,
-            true,
             &[],
             &[PrepareRestore, Restore, PrepareRestore, Restore]
         ),
@@ -179,7 +175,7 @@ fn a_bus_wait_that_runs_out_names_its_byte() {
         AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
         oer_tools_test_journal::AsWritten,
     ));
-    let outcome = run(&mut log, true, &[], &[PrepareRestore]);
+    let outcome = run(&mut log, &[], &[PrepareRestore]);
     assert_eq!(
         outcome
             .into_iter()

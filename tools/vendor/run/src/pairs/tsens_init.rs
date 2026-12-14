@@ -12,12 +12,11 @@ use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::model::{AnalogAsWritten, AnalogMaster, HostScript},
     radio::phy::{
         devices::{PbusScript, PhyDevices, WifiBaseband},
+        registers::journal::words,
         registers::journal::{HostIdle, RadioMemories, with_temperature_device},
         temperature::SAR_I2C_RESET_SETTLE,
     },
-    regions,
 };
-use oer_chips_esp32s31_pac::{lp_peri_clkrst::tsens_ctrl, pmu::ana_peri_pwr_ctrl, tsens::ctrl};
 use oer_chips_esp32s31_radio_phy::{PhyShortDelay, RomShortDelay};
 use oer_tools_analysis_journal_run::planes::{Mark, Time};
 use oer_tools_analysis_riscv_execute::Reg;
@@ -141,57 +140,22 @@ fn modify(
 /// Its last call, `temperature_sensor_hal_init`, writes the sensor's range
 /// over the analog bus: not here (see [`expected`], 2).
 fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
-    let pmu = (regions::pmu::REGION, ana_peri_pwr_ctrl::OFFSET);
-    let clock = (regions::lp_periclkrst::REGION, tsens_ctrl::OFFSET);
-    let sensor = (regions::lp_tsens::REGION, ctrl::OFFSET);
+    let place = |word: words::Word| (word.region, word.offset);
+    let pmu = place(words::SAR_POWER_WORD);
+    let clock = place(words::SENSOR_CLOCK_RESET);
+    let sensor = place(words::SENSOR_CONTROL);
     let mut sar = last_of(before, pmu.0, pmu.1);
     let mut clocking = last_of(before, clock.0, clock.1);
     let mut control = last_of(before, sensor.0, sensor.1);
     let mut steps = Vec::new();
-    modify(
-        &mut steps,
-        &mut sar,
-        pmu,
-        0,
-        ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK,
-    );
+    modify(&mut steps, &mut sar, pmu, 0, words::SAR_RESET_RELEASED);
     steps.push(Step::Time(Time::Hold(1)));
-    modify(
-        &mut steps,
-        &mut sar,
-        pmu,
-        ana_peri_pwr_ctrl::XPD_PERIF_I2C_MASK,
-        0,
-    );
-    modify(
-        &mut steps,
-        &mut sar,
-        pmu,
-        ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK,
-        0,
-    );
-    modify(
-        &mut steps,
-        &mut clocking,
-        clock,
-        tsens_ctrl::LP_TSENS_CLK_EN_MASK,
-        0,
-    );
-    modify(
-        &mut steps,
-        &mut clocking,
-        clock,
-        tsens_ctrl::LP_TSENS_RST_EN_MASK,
-        0,
-    );
-    modify(
-        &mut steps,
-        &mut clocking,
-        clock,
-        0,
-        tsens_ctrl::LP_TSENS_RST_EN_MASK,
-    );
-    modify(&mut steps, &mut control, sensor, ctrl::POWER_UP_MASK, 0);
+    modify(&mut steps, &mut sar, pmu, words::SAR_POWERED, 0);
+    modify(&mut steps, &mut sar, pmu, words::SAR_RESET_RELEASED, 0);
+    modify(&mut steps, &mut clocking, clock, words::SENSOR_CLOCK, 0);
+    modify(&mut steps, &mut clocking, clock, words::SENSOR_RESET, 0);
+    modify(&mut steps, &mut clocking, clock, 0, words::SENSOR_RESET);
+    modify(&mut steps, &mut control, sensor, words::SENSOR_POWER, 0);
     steps
 }
 
@@ -215,7 +179,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 /// 2026-12-14, oer-notes `tasks/681`) the pair does not hold: the image's
 /// composition does, and a stand run shows it.
 fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
-    let sensor = (regions::lp_tsens::REGION, ctrl::OFFSET);
+    let sensor = (words::SENSOR_CONTROL.region, words::SENSOR_CONTROL.offset);
     let leaf = vendor
         .iter()
         .rposition(|step| {

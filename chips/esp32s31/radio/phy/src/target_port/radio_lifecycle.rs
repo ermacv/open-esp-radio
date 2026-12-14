@@ -42,7 +42,7 @@ pub fn observe_temperature_with_hal<
         + ?Sized,
 >(
     clock: &K,
-    registers: &mut (impl SharedPhyAccess + oer_chips_esp32s31_hal::system::owner::SensorAccess),
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SensorAccess,
     state: &mut PhyState,
 ) -> Result<(), PhyRfCloseTemperatureFailure> {
     let started = Some(clock.now().as_micros());
