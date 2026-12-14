@@ -53,7 +53,10 @@ pub(crate) fn report_and_select(
     directory: &std::path::Path,
     stacks: &InterruptStacks,
     declared: &[DeclaredIrqStack],
-    unknown: &BTreeMap<u32, String>,
+    unknown: &BTreeMap<
+        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+        String,
+    >,
 ) -> Result<Vec<Allocation>> {
     crate::write_over(
         fs,
@@ -68,9 +71,12 @@ pub(crate) fn report_and_select(
 /// reaches.
 fn unknown_frames<'a>(
     hart: &oer_tools_image_stack::HartStack,
-    unknown: &'a BTreeMap<u32, String>,
+    unknown: &'a BTreeMap<
+        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+        String,
+    >,
 ) -> Vec<&'a str> {
-    let reached: std::collections::BTreeSet<u32> = hart
+    let reached: std::collections::BTreeSet<_> = hart
         .levels
         .iter()
         .chain(std::iter::once(&hart.exception))
@@ -86,7 +92,10 @@ fn unknown_frames<'a>(
 pub(crate) fn select(
     stacks: &InterruptStacks,
     declared: &[DeclaredIrqStack],
-    unknown: &BTreeMap<u32, String>,
+    unknown: &BTreeMap<
+        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+        String,
+    >,
 ) -> Result<Vec<Allocation>> {
     for declaration in declared {
         if !stacks
@@ -246,6 +255,7 @@ fn verify_bound(
 mod tests {
     use super::*;
     use crate::interrupts::{LinkedStack, tests::partial};
+    use oer_tools_analysis_riscv_decode::Address;
 
     fn link(stacks: &mut InterruptStacks, planned: &[Allocation]) {
         let mut bottom = u64::from(stacks.contract.memory.sram.origin());
@@ -292,8 +302,12 @@ mod tests {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(1000);
         // A function the exception's bound reaches, of unknown frame.
-        stacks.harts[0].exception.bound.reached.insert(0x4000_0040);
-        let unknown = BTreeMap::from([(0x4000_0040, "asm_helper".to_owned())]);
+        stacks.harts[0]
+            .exception
+            .bound
+            .reached
+            .insert(Address::new(0x4000_0040));
+        let unknown = BTreeMap::from([(Address::new(0x4000_0040), "asm_helper".to_owned())]);
         let error = select(&stacks, &[], &unknown).unwrap_err().to_string();
         for named in [
             "hart boot",
@@ -313,7 +327,7 @@ mod tests {
         )?;
         assert!(!planned[0].from_bound);
         // A function of unknown frame the hart does not reach changes nothing.
-        let elsewhere = BTreeMap::from([(0x4000_0080, "elsewhere".to_owned())]);
+        let elsewhere = BTreeMap::from([(Address::new(0x4000_0080), "elsewhere".to_owned())]);
         assert!(select(&stacks, &[], &elsewhere)?[0].from_bound);
         Ok(())
     }
@@ -325,8 +339,10 @@ mod tests {
         assert!(select(&stacks, &[], &BTreeMap::new())?[0].from_bound);
         // A trap return in the exception's code: the sum over levels the
         // bound is breaks, and the bound sizes nothing.
-        stacks.harts[0].exception.bound.level_drops =
-            vec![(0x2f00_1000, oer_tools_image_stack::LevelDrop::Return)];
+        stacks.harts[0].exception.bound.level_drops = vec![(
+            Address::new(0x2f00_1000),
+            oer_tools_image_stack::LevelDrop::Return,
+        )];
         let error = select(&stacks, &[], &BTreeMap::new())
             .unwrap_err()
             .to_string();

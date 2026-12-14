@@ -2,7 +2,8 @@
 use super::locations::Locations;
 use super::{Field, TypeFacts};
 use crate::Analysis;
-use oer_tools_analysis_riscv_decode::IntegerOp;
+use crate::image::{length, widened};
+use oer_tools_analysis_riscv_decode::{Address, Image, IntegerOp, Length, Offset};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::TargetValue};
@@ -46,13 +47,13 @@ pub struct AddressUseAudit {
     /// Concrete stores encountered before the proof completed or failed.
     pub stores: Vec<TypedStore>,
     /// The use/instruction at which a proof stopped being known.
-    pub barrier: Option<u32>,
+    pub barrier: Option<Address<Image>>,
 }
 
 /// A typed word store observed in the materialized register's lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TypedStore {
-    pub site: u32,
+    pub site: Address<Image>,
     pub base: u8,
     pub displacement: i32,
     pub field: super::FunctionPointerType,
@@ -65,8 +66,8 @@ pub struct TypedStore {
 pub struct PcRelativeUse {
     pub low: usize,
     pub high: Option<usize>,
-    pub target: Option<u32>,
-    pub functions: BTreeSet<u32>,
+    pub target: Option<Address<Image>>,
+    pub functions: BTreeSet<Address<Image>>,
     /// No inferred callback owner exists when a pair/target is unknown.
     /// Such a use conservatively prevents type exclusion for the image.
     pub unknown: Option<UnknownUse>,
@@ -78,14 +79,14 @@ pub struct FunctionPointerAudit<'a, 'elf> {
     pub(super) image: &'a ImageFacts<'elf>,
     pub(super) analysis: &'a Analysis,
     pub(super) types: &'a TypeFacts,
-    pub(super) uses: BTreeMap<u32, Vec<AddressUseAudit>>,
+    pub(super) uses: BTreeMap<Address<Image>, Vec<AddressUseAudit>>,
     pc_relative: Vec<PcRelativeUse>,
 }
 
 #[derive(Clone, Copy)]
 struct AddressUse {
     index: usize,
-    site: u32,
+    site: Address<Image>,
     section: usize,
     role: Role,
     exact: bool,
@@ -94,7 +95,7 @@ struct AddressUse {
 impl FunctionPointerAudit<'_, '_> {
     /// Per-function results, including every merged symbol's uses. An empty
     /// slice means the address is taken but no storage evidence was found.
-    pub fn uses(&self) -> impl Iterator<Item = (u32, &[AddressUseAudit])> {
+    pub fn uses(&self) -> impl Iterator<Item = (Address<Image>, &[AddressUseAudit])> {
         self.uses
             .iter()
             .map(|(&function, uses)| (function, uses.as_slice()))
@@ -116,10 +117,10 @@ impl FunctionPointerAudit<'_, '_> {
         Ok(compatible(self.types, field, storage))
     }
 
-    pub(super) fn owns(&self, entry: u32) -> bool {
+    pub(super) fn owns(&self, entry: Address<Image>) -> bool {
         self.image
             .functions()
-            .binary_search_by_key(&entry, |f| f.address.get())
+            .binary_search_by_key(&entry, |f| f.address)
             .is_ok()
     }
 
@@ -129,7 +130,7 @@ impl FunctionPointerAudit<'_, '_> {
         &self,
         fields: &BTreeSet<Field>,
         control: &mut Work,
-    ) -> Result<BTreeSet<u32>> {
+    ) -> Result<BTreeSet<Address<Image>>> {
         let mut targets = BTreeSet::new();
         let unbound = self.pc_relative.iter().any(|use_| use_.unknown.is_some());
         if unbound {
@@ -216,7 +217,7 @@ pub fn audit_function_addresses<'a, 'elf>(
                 .map(|addend| normalized.target.offset.wrapping_add_signed(addend));
             if let TargetValue::Resolved(value) = original.value
                 && normalized_value == Some(value)
-                && let Ok(target) = u32::try_from(value)
+                && let Ok(target) = Address::of_field("relocation target", value)
             {
                 observation.target = Some(target);
                 if let Some(projected) = crate::relocations::function_use(original, analysis)? {
@@ -229,14 +230,14 @@ pub fn audit_function_addresses<'a, 'elf>(
                     for &function in &observation.functions {
                         let high_use = AddressUse {
                             index: high_index,
-                            site: original.relocation.at as u32,
+                            site: widened(original.relocation.at),
                             section: original.relocation.section,
                             role: original.role,
                             exact: projected.exact && projected.function == Some(function),
                         };
                         let low_use = AddressUse {
                             index: low_index,
-                            site: low.offset as u32,
+                            site: widened(low.offset),
                             section: low.section as usize,
                             role: Role::PcRelativeLow,
                             exact: high_use.exact,
@@ -269,7 +270,7 @@ pub fn audit_function_addresses<'a, 'elf>(
         pc_relative.push(observation);
         Ok(())
     })?;
-    let mut entries: BTreeMap<u32, Vec<AddressUse>> = BTreeMap::new();
+    let mut entries: BTreeMap<Address<Image>, Vec<AddressUse>> = BTreeMap::new();
     for (index, address_use) in image.address_uses().iter().enumerate() {
         control.checkpoint(1)?;
         // LO12 names the AUIPC label, not a callback. Paired high uses
@@ -297,7 +298,7 @@ pub fn audit_function_addresses<'a, 'elf>(
             let into = entries.entry(function).or_default();
             into.push(AddressUse {
                 index,
-                site: address_use.relocation.at as u32,
+                site: widened(address_use.relocation.at),
                 section: address_use.relocation.section,
                 role: address_use.role,
                 exact: projected.exact && projected.function == Some(function),
@@ -313,7 +314,7 @@ pub fn audit_function_addresses<'a, 'elf>(
                 entry.role == Role::AbsoluteHigh
                     && low.role == Role::AbsoluteLow
                     && low.section == entry.section
-                    && low.site == entry.site + 4
+                    && entry.site.checked_add(Offset::from(Length::Bits32)) == Some(low.site)
             });
             let proof = if !entry.exact || low.is_some_and(|low| !low.exact) {
                 Proof::unknown(UnknownUse::NonExactAddress, entry.site)
@@ -354,14 +355,14 @@ struct Proof {
     fields: BTreeSet<Field>,
     reason: Option<UnknownUse>,
     stores: Vec<TypedStore>,
-    barrier: Option<u32>,
+    barrier: Option<Address<Image>>,
 }
 
 impl Proof {
-    fn unknown(reason: UnknownUse, site: u32) -> Self {
+    fn unknown(reason: UnknownUse, site: Address<Image>) -> Self {
         Self::default().stop(reason, site)
     }
-    fn stop(mut self, reason: UnknownUse, site: u32) -> Self {
+    fn stop(mut self, reason: UnknownUse, site: Address<Image>) -> Self {
         self.reason = Some(reason);
         self.barrier = Some(site);
         self
@@ -369,8 +370,8 @@ impl Proof {
 }
 
 fn record(
-    uses: &mut BTreeMap<u32, Vec<AddressUseAudit>>,
-    function: u32,
+    uses: &mut BTreeMap<Address<Image>, Vec<AddressUseAudit>>,
+    function: Address<Image>,
     index: usize,
     proof: &Proof,
     merge_high: bool,
@@ -431,7 +432,7 @@ fn code_use(
     analysis: &Analysis,
     types: &TypeFacts,
     locations: &Locations,
-    function: u32,
+    function: Address<Image>,
     high: AddressUse,
     low: AddressUse,
     low_reference: Option<&FunctionRelocation>,
@@ -456,22 +457,22 @@ fn code_use(
     if owner.section != high.section || low.section != high.section {
         unknown!(ForeignCode, low.site);
     }
-    if let Some(&site) = locations
-        .unclosed
-        .get(&(owner.section, owner.address.get()))
-    {
+    if let Some(&site) = locations.unclosed.get(&(owner.section, owner.address)) {
         unknown!(ControlFlow, site);
     }
     let incoming = |site| {
         locations.entries.contains(&(owner.section, site))
             || image
                 .functions()
-                .binary_search_by_key(&site, |f| f.address.get())
+                .binary_search_by_key(&site, |f| f.address)
                 .is_ok()
     };
     let isa = crate::set::decoder(image)?;
     let code = crate::image::function_bytes(image.file(), owner)?;
-    let bytes_at = |site: u32| code.get(site.wrapping_sub(owner.address.get()) as usize..);
+    let bytes_at = |site: Address<Image>| {
+        site.checked_sub(owner.address)
+            .and_then(|offset| code.get(offset.get() as usize..))
+    };
     let Some(bytes) = bytes_at(high.site) else {
         unknown!(UnsupportedMaterialization, high.site);
     };
@@ -490,7 +491,9 @@ fn code_use(
     {
         unknown!(UnsupportedMaterialization, high.site);
     }
-    let mut site = high.site + 4;
+    let Some(mut site) = high.site.checked_add(Offset::from(Length::Bits32)) else {
+        unknown!(UnsupportedMaterialization, high.site);
+    };
     if site > low.site {
         unknown!(UnsupportedMaterialization, low.site);
     }
@@ -505,7 +508,8 @@ fn code_use(
         let Some(decoded) = isa.decode(bytes) else {
             unknown!(UnsupportedMaterialization, site);
         };
-        if !isa.is_base(bytes) || site + u32::from(decoded.length) > low.site {
+        let next = length(decoded.length).and_then(|length| site.checked_add(Offset::from(length)));
+        if !isa.is_base(bytes) || next.is_none_or(|next| next > low.site) {
             unknown!(UnsupportedMaterialization, site);
         }
         if decoded.flow != InstructionFlow::Next {
@@ -518,7 +522,10 @@ fn code_use(
         if op.reads_register(high_register) {
             unknown!(EscapedValue, site);
         }
-        site += u32::from(decoded.length);
+        let Some(next) = next else {
+            unknown!(UnsupportedMaterialization, site);
+        };
+        site = next;
     }
     if incoming(low.site) {
         unknown!(IncomingPath, low.site);
@@ -546,14 +553,15 @@ fn code_use(
     else {
         unknown!(UnsupportedMaterialization, low.site);
     };
+    // The materialized word, as the machine computes it.
     let upper = if pc_relative {
-        value.wrapping_add(high.site)
+        value.wrapping_add(high.site.get())
     } else {
         value
     };
     if base != high_register
         || register != high_register
-        || upper.wrapping_add(immediate) != function
+        || upper.wrapping_add(immediate) != function.get()
     {
         unknown!(UnsupportedMaterialization, low.site);
     }
@@ -561,10 +569,13 @@ fn code_use(
         Code {
             isa,
             bytes: code,
-            address: owner.address.get(),
+            address: owner.address,
         },
         &incoming,
-        low.site + u32::from(second.length),
+        match length(second.length).and_then(|length| low.site.checked_add(Offset::from(length))) {
+            Some(next) => next,
+            None => unknown!(UnsupportedMaterialization, low.site),
+        },
         register,
         &mut |store, control| {
             let mut field =
@@ -599,17 +610,17 @@ fn code_use(
 /// How the straight-line lifetime of a materialized register ends.
 pub(super) enum Lifetime {
     /// An instruction at this site redefines the register.
-    Redefined(u32),
+    Redefined(Address<Image>),
     /// The proof stops at this site.
-    Unknown(UnknownUse, u32),
+    Unknown(UnknownUse, Address<Image>),
 }
 
 /// A word store of the materialized register through another base: the
 /// storage fields are asked at its site and, failing that, at the next one.
 #[derive(Clone, Copy)]
 pub(super) struct LifetimeStore {
-    pub(super) site: u32,
-    pub(super) next: u32,
+    pub(super) site: Address<Image>,
+    pub(super) next: Address<Image>,
     pub(super) base: u8,
     pub(super) displacement: i32,
 }
@@ -619,7 +630,7 @@ pub(super) struct LifetimeStore {
 pub(super) struct Code<'c> {
     pub(super) isa: RiscvDecoder,
     pub(super) bytes: &'c [u8],
-    pub(super) address: u32,
+    pub(super) address: Address<Image>,
 }
 
 /// Walk the straight-line lifetime of `register` in `code` from `site`. Each word store of it through another base is
@@ -634,13 +645,16 @@ pub(super) fn lifetime(
         bytes: code,
         address,
     }: Code<'_>,
-    incoming: &dyn Fn(u32) -> bool,
-    mut site: u32,
+    incoming: &dyn Fn(Address<Image>) -> bool,
+    mut site: Address<Image>,
     register: u8,
     store: &mut dyn FnMut(LifetimeStore, &mut Work) -> Result<bool>,
     control: &mut Work,
 ) -> Result<Lifetime> {
-    while let Some(bytes) = code.get(site.wrapping_sub(address) as usize..) {
+    while let Some(bytes) = site
+        .checked_sub(address)
+        .and_then(|offset| code.get(offset.get() as usize..))
+    {
         if bytes.is_empty() {
             break;
         }
@@ -654,7 +668,11 @@ pub(super) fn lifetime(
         if !isa.is_base(bytes) || decoded.flow != InstructionFlow::Next {
             return Ok(Lifetime::Unknown(UnknownUse::ControlFlow, site));
         }
-        let next = site.wrapping_add(u32::from(decoded.length));
+        let Some(next) =
+            length(decoded.length).and_then(|length| site.checked_add(Offset::from(length)))
+        else {
+            return Ok(Lifetime::Unknown(UnknownUse::IncompleteLifetime, site));
+        };
         let op = isa.lift(bytes).operation();
         if op.reads_register(register) {
             match op {

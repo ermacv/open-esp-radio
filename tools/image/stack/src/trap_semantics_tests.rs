@@ -100,6 +100,14 @@ fn trap_encodings_end_only_paths_with_terminal_image_semantics() {
     );
 }
 
+/// The fixture's entries, each an address.
+fn typed(entries: &[(u32, Option<u32>)]) -> Vec<(u32, Option<Address<Image>>)> {
+    entries
+        .iter()
+        .map(|&(hart, entry)| (hart, entry.map(Address::new)))
+        .collect()
+}
+
 pub(crate) fn fixture(handlers: &[&[u32]], valid: bool) -> (Vec<u8>, Vec<(u32, Option<u32>)>) {
     let entry_words = PLATFORM_ENTRY.len() + 1;
     let mut at = TEXT + handlers.len() as u32 * entry_words as u32 * 4;
@@ -144,7 +152,7 @@ fn proof(handlers: &[&[u32]], valid: bool) -> TrapFact {
         crate::prove_traps(
             image,
             &unknown,
-            &entries,
+            &typed(&entries),
             &UnknownCallBehavior,
             &mut Work::new(u64::MAX),
         )
@@ -243,7 +251,7 @@ fn the_handlers_own_noreturn_flag_cannot_hide_a_return_or_trap() {
             let fact = crate::prove_traps(
                 image,
                 &unknown,
-                &entries,
+                &typed(&entries),
                 &ClaimsNoReturn,
                 &mut Work::new(u64::MAX),
             )?;
@@ -263,7 +271,7 @@ fn missing_hart_entries_and_terminal_input_never_establish_the_fact() {
         let fact = crate::prove_traps(
             image,
             &unknown,
-            &entries,
+            &typed(&entries),
             &UnknownCallBehavior,
             &mut Work::new(u64::MAX),
         )?;
@@ -276,7 +284,7 @@ fn missing_hart_entries_and_terminal_input_never_establish_the_fact() {
             crate::prove_traps(
                 image,
                 &unknown,
-                &entries,
+                &typed(&entries),
                 &UnknownCallBehavior,
                 &mut Work::new(u64::MAX)
             )
@@ -298,7 +306,7 @@ fn trap_proof_preserves_cancellation() {
         let error = crate::prove_traps(
             image,
             &unknown,
-            &entries,
+            &typed(&entries),
             &UnknownCallBehavior,
             &mut cancelled,
         )
@@ -331,6 +339,6 @@ fn the_conservative_sweep_does_not_carry_table_facts_across_a_trap() {
         swept
             .transfers
             .iter()
-            .any(|t| t.site == TEXT + 12 && t.target.is_none())
+            .any(|t| t.site == at(TEXT + 12) && t.target.is_none())
     );
 }

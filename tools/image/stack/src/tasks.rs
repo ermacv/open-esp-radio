@@ -12,6 +12,7 @@
 //! set whose executor the image never runs links no boundary. The calls are
 //! direct, so the polls assume nothing.
 use crate::{Analysis, Dwarf, Resolutions, TransferKind};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use std::collections::BTreeMap;
 
@@ -35,7 +36,7 @@ pub fn task_poll_resolutions(
     control: &mut Work,
 ) -> Result<Resolutions> {
     let invalid = |message: String| Error::new(ErrorCode::Integrity, message);
-    let name = |address: u32| {
+    let name = |address: Address<Image>| {
         analysis
             .functions
             .get(&address)

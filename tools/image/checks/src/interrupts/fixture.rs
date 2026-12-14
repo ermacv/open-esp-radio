@@ -6,6 +6,7 @@ use super::{
     Analysis, BTreeMap, BTreeSet, Class, Contract, HandlerCode, HartStack, InterruptStacks,
     LinkedStack,
 };
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_image_stack::{Function, FunctionFacts, Resolutions, Stacks, TableEntry, TrapEntry};
 
 pub(crate) fn contract() -> Contract {
@@ -26,7 +27,7 @@ pub(crate) fn contract() -> Contract {
 
 pub(crate) fn partial(partial: u64) -> InterruptStacks {
     let bound = oer_tools_image_stack::Bound {
-        root: 0,
+        root: Address::new(0),
         bytes: None,
         partial,
         unresolved: Vec::new(),
@@ -123,12 +124,12 @@ pub(crate) fn facts(address: u32, size: u32) -> FunctionFacts {
 pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlacement {
     let mut stacks = partial(0);
     let exception = stacks.contract.memory.sram.origin() + 0x1000;
-    let mut functions = BTreeMap::from([(exception, facts(exception, 4))]);
+    let mut functions = BTreeMap::from([(Address::new(exception), facts(exception, 4))]);
     for (index, handler) in handlers.iter().enumerate() {
         let mut value = facts(handler.address.get(), handler.size);
         value.function = handler.clone();
         value.frame = Some(if index == 0 { 32 } else { 0 });
-        functions.insert(handler.address.get(), value);
+        functions.insert(handler.address, value);
     }
     let analysis = Analysis {
         traps: Default::default(),
@@ -140,11 +141,11 @@ pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlace
     let mut level = stacks.harts[0].exception.clone();
     level.level = 1;
     level.bound = analysis
-        .bound_with(handlers[0].address.get(), &resolutions)
+        .bound_with(handlers[0].address, &resolutions)
         .expect("a bound");
     stacks.harts[0].levels = vec![level];
     stacks.harts[0].exception.bound = analysis
-        .bound_with(exception, &resolutions)
+        .bound_with(Address::new(exception), &resolutions)
         .expect("a bound");
     let table: Vec<_> = handlers
         .iter()
@@ -157,7 +158,7 @@ pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlace
             line: 16 + index as u32,
             level: 1,
             core: 0,
-            handler: Some(handler.address.get()),
+            handler: Some(handler.address),
         })
         .collect();
     let inputs = Stacks {
@@ -165,8 +166,8 @@ pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlace
         cores: &[0],
         vectors: &[],
         exception: TrapEntry {
-            entry: exception,
-            handler: exception,
+            entry: Address::new(exception),
+            handler: Address::new(exception),
             frame: 0,
         },
         exception_copies: 1,

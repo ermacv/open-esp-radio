@@ -2,6 +2,7 @@
 //! the machine-code analysis cannot bound alone: each one's frame and the
 //! functions it calls, checked against the companion where the analysis can.
 use crate::{Analysis, FrameSource, Reason, Transfer, TransferKind};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -12,7 +13,8 @@ use std::collections::BTreeSet;
 pub struct Summary {
     pub name: String,
     /// The function's start, which must carry `name` in its ELF.
-    pub address: u32,
+    #[serde(deserialize_with = "image_address")]
+    pub address: Address<Image>,
     /// Bytes below the entry `sp`.
     pub frame: u64,
     /// The functions it calls or jumps to, by name.
@@ -33,6 +35,13 @@ pub fn parse(text: &str) -> Result<Vec<Summary>> {
         .map_err(|error| Error::new(ErrorCode::InvalidRequest, format!("summaries: {error}")))
 }
 
+/// A summary's address, its record's word one step inside.
+fn image_address<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> core::result::Result<Address<Image>, D::Error> {
+    u32::deserialize(deserializer).map(Address::new)
+}
+
 fn integrity(message: String) -> Error {
     Error::new(ErrorCode::Integrity, message)
 }
@@ -49,7 +58,7 @@ fn integrity(message: String) -> Error {
 /// images.
 pub(crate) fn apply(
     analysis: &mut Analysis,
-    image: &BTreeSet<u32>,
+    image: &BTreeSet<Address<Image>>,
     summaries: &[Summary],
     control: &mut Work,
 ) -> Result<BTreeSet<String>> {
@@ -58,7 +67,7 @@ pub(crate) fn apply(
             .functions
             .values()
             .find(|facts| facts.function.names.iter().any(|n| n == name))
-            .map(|facts| facts.function.address.get())
+            .map(|facts| facts.function.address)
     };
     for summary in summaries {
         let facts = analysis.functions.get(&summary.address).ok_or_else(|| {
@@ -80,7 +89,7 @@ pub(crate) fn apply(
     // and the summaries that apply say.
     let mut reached = BTreeSet::new();
     let mut used = BTreeSet::new();
-    let mut pending: Vec<u32> = Vec::new();
+    let mut pending: Vec<Address<Image>> = Vec::new();
     for &address in image {
         pending.push(address);
     }
@@ -115,8 +124,7 @@ pub(crate) fn apply(
             let mut omitted = Vec::new();
             for transfer in &facts.transfers {
                 if let Some(target) = transfer.target
-                    && (target < function.address.get()
-                        || target - function.address.get() >= function.size)
+                    && !crate::inside(function, target)
                     && !calls.contains(&target)
                 {
                     omitted.push(transfer.site);
@@ -128,6 +136,10 @@ pub(crate) fn apply(
                     targets.insert(target);
                 }
                 if facts.frame != Some(summary.frame) || targets != calls {
+                    let words = |set: &BTreeSet<Address<Image>>| {
+                        set.iter().map(|a| a.get()).collect::<BTreeSet<u32>>()
+                    };
+                    let (targets, calls) = (words(&targets), words(&calls));
                     return Err(integrity(format!(
                         "summary of {} disagrees with its machine code: frame {:?} and calls \
                          {targets:x?}, summarized as {} and {calls:x?}",

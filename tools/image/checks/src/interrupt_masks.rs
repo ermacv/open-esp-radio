@@ -10,6 +10,7 @@
 //! `SOURCE:` lines): `mstatus` and the CLIC's `mintthresh`.
 
 use oer_tools_analysis_riscv_decode::Extensions;
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 pub(crate) use oer_tools_image_report::masks::Mask;
 use oer_tools_image_report::masks::{MaskSite, Masking, Masks};
 
@@ -78,8 +79,8 @@ pub(crate) enum Found {
 
 /// One row of the scan: its address, its function's and what is there.
 pub(crate) struct Site {
-    pub(crate) address: u32,
-    pub(crate) function: u32,
+    pub(crate) address: Address<Space>,
+    pub(crate) function: Address<Space>,
     pub(crate) found: Found,
 }
 
@@ -101,11 +102,11 @@ impl Site {
 /// Zicsr encoding, so it accesses no CSR. One longer than 32 bits ends
 /// the scan with a row of its own, so that the report says what it did not
 /// read.
-pub(crate) fn scan(address: u32, code: &[u8], set: Extensions) -> Vec<Site> {
+pub(crate) fn scan(address: Address<Space>, code: &[u8], set: Extensions) -> Vec<Site> {
     let mut sites = Vec::new();
     let mut at = 0_usize;
+    let mut here = address;
     while let Some(bytes @ &[_, ..]) = code.get(at..) {
-        let here = address.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
         let decoded = oer_tools_analysis_riscv_decode::decode(bytes, set);
         let Some(length) =
             decoded.map_or_else(|refusal| refusal.length(), |decoded| Some(decoded.length()))
@@ -135,6 +136,10 @@ pub(crate) fn scan(address: u32, code: &[u8], set: Extensions) -> Vec<Site> {
             });
         }
         at = at.saturating_add(length.bytes());
+        let Some(next) = here.checked_add(Offset::from(length)) else {
+            break;
+        };
+        here = next;
     }
     sites
 }
@@ -158,11 +163,11 @@ pub(crate) fn sites(image: &Image) -> Result<Vec<(Site, String)>> {
         };
         let name = image
             .names
-            .label(function.address.get())
+            .label(function.address)
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{:#010x}", function.address));
         rows.extend(
-            scan(function.address.get(), code, set)
+            scan(function.address, code, set)
                 .into_iter()
                 .map(|site| (site, name.clone())),
         );
@@ -186,7 +191,7 @@ pub(crate) fn part(rows: &[(Site, String)]) -> Masks {
                     Found::Unread => Masking::Unread,
                 };
                 Some(MaskSite {
-                    address: site.address,
+                    address: site.address.get(),
                     found,
                     function: function.clone(),
                 })

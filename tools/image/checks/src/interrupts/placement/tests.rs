@@ -10,16 +10,16 @@ fn inventory() -> (InterruptStacks, Analysis) {
     let mut stacks = partial(0);
     let mut level = stacks.harts[0].exception.clone();
     level.level = 1;
-    level.bound.reached = BTreeSet::from([0x5000_1000, 0x5000_2000]);
+    level.bound.reached = BTreeSet::from([0x5000_1000, 0x5000_2000].map(Address::new));
     let mut p2 = level.clone();
     p2.level = 2;
-    p2.bound.reached = BTreeSet::from([0x5000_1000]);
+    p2.bound.reached = BTreeSet::from([0x5000_1000].map(Address::new));
     stacks.harts[0].levels = vec![level, p2];
-    stacks.harts[0].exception.bound.reached = BTreeSet::from([0x5000_2000]);
+    stacks.harts[0].exception.bound.reached = BTreeSet::from([0x5000_2000].map(Address::new));
     let mut other = stacks.harts[0].clone();
     other.core = 1;
     other.levels.truncate(1);
-    other.levels[0].bound.reached = BTreeSet::from([0x5000_1000]);
+    other.levels[0].bound.reached = BTreeSet::from([0x5000_1000].map(Address::new));
     other.exception.bound.reached.clear();
     stacks.harts.push(other);
     stacks.contract.interrupts.harts.push(1);
@@ -32,15 +32,15 @@ fn inventory() -> (InterruptStacks, Analysis) {
         .irq_stack_guard_bytes
         .insert(1, 1024);
     stacks.names = BTreeMap::from([
-        (0x5000_1000, "alpha::small".into()),
-        (0x5000_2000, "beta::large".into()),
+        (Address::new(0x5000_1000), "alpha::small".into()),
+        (Address::new(0x5000_2000), "beta::large".into()),
     ]);
-    stacks.handler_code.cached = vec![0x5000_1000, 0x5000_2000];
+    stacks.handler_code.cached = vec![Address::new(0x5000_1000), Address::new(0x5000_2000)];
     let analysis = Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
-            (0x5000_1000, facts(0x5000_1000, 12)),
-            (0x5000_2000, facts(0x5000_2000, 28)),
+            (Address::new(0x5000_1000), facts(0x5000_1000, 12)),
+            (Address::new(0x5000_2000), facts(0x5000_2000, 28)),
         ]),
         code: Vec::new(),
         summaries: BTreeSet::new(),
@@ -67,7 +67,7 @@ fn shared_cached_functions_count_once_in_the_image_and_once_at_each_level() {
             .iter()
             .map(|function| function.address)
             .collect::<Vec<_>>(),
-        [0x5000_2000, 0x5000_1000]
+        [0x5000_2000, 0x5000_1000].map(Address::new)
     );
     assert_eq!(
         levels[&Level {
@@ -199,13 +199,17 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
             names: vec!["handler".into()],
             section: 1,
         }],
-        &BTreeSet::from([0]),
+        &BTreeSet::from([0].map(Address::new)),
         &stacks.contract.memory,
         &mut |_| Ok(Vec::new()),
     )
     .unwrap();
     assert_eq!(references.len(), 3);
-    assert!(!references.iter().any(|(_, site, _)| *site == 8));
+    assert!(
+        !references
+            .iter()
+            .any(|(_, site, _)| *site == Address::new(8))
+    );
     let (data, objects) = cached_data(&elf, &references, &stacks);
     assert_eq!(data.len(), 3);
     assert_eq!(objects.len(), 1);
@@ -237,7 +241,7 @@ fn cached_code_targets_are_not_counted_as_data() {
     let elf = Executable::read(&bytes).unwrap();
     // The synthetic text section occupies 0..32; the data classifier should
     // reject a code target even when the caller supplied it as a reference.
-    let (data, objects) = cached_data(&elf, &[(0, 4, 16)], &stacks);
+    let (data, objects) = cached_data(&elf, &[(Address::new(0), Address::new(4), 16)], &stacks);
     assert!(data.is_empty());
     assert!(objects.is_empty());
 }
@@ -503,7 +507,10 @@ mod terminal {
     /// The references `terminal_data` gives for the fixture, its contexts
     /// of `classes` (`None` the exception) each strict over the function at
     /// its offset, with the panic hook named `hook`.
-    fn references(classes: &[(Option<Class>, u64)], hook: &str) -> (Fixture, Vec<(u32, u32, u64)>) {
+    fn references(
+        classes: &[(Option<Class>, u64)],
+        hook: &str,
+    ) -> (Fixture, Vec<crate::interrupts::Reference>) {
         let fixture = fixture();
         let address = |offset: u64| u32::try_from(fixture.text + offset).unwrap();
         let functions: Vec<Function> = [
@@ -528,7 +535,7 @@ mod terminal {
                 .map(|function| {
                     let mut facts = crate::interrupts::fixture::facts(function.address.get(), 8);
                     facts.function = function.clone();
-                    (function.address.get(), facts)
+                    (function.address, facts)
                 })
                 .collect(),
             code: Vec::new(),
@@ -536,7 +543,7 @@ mod terminal {
         };
         let names: crate::stack::Names = functions
             .iter()
-            .map(|function| (function.address.get(), function.names[0].clone()))
+            .map(|function| (function.address, function.names[0].clone()))
             .collect();
         let placement = CodePlacement {
             contexts: classes
@@ -546,7 +553,7 @@ mod terminal {
                     hart: 0,
                     level: u32::try_from(level).unwrap(),
                     class,
-                    strict: BTreeSet::from([address(offset)]),
+                    strict: BTreeSet::from([address(offset)].map(Address::new)),
                     tasks: BTreeSet::new(),
                     task_roots: BTreeSet::new(),
                     cached_paths: BTreeMap::new(),
@@ -578,7 +585,10 @@ mod terminal {
     fn a_hardware_handler_s_cached_data_is_refused() {
         let (fixture, references) = references(&[(Some(Class::Hardware), HANDLER)], "other");
         let handler = u32::try_from(fixture.text + HANDLER).unwrap();
-        assert_eq!(references, [(handler, handler, fixture.data)]);
+        assert_eq!(
+            references,
+            [(Address::new(handler), Address::new(handler), fixture.data)]
+        );
         let mut report = stacks(Vec::new());
         report.terminal_data = references;
         for policy in [Required::Product, Required::Diagnostic] {
@@ -611,6 +621,13 @@ mod terminal {
         let (fixture, references) = references(&[], "oer_platform_panic_hook");
         let hook = u32::try_from(fixture.text + HOOK).unwrap();
         // The callee's address, made at HOOK, is code: not refused.
-        assert_eq!(references, [(hook, hook + 4, fixture.data + 0x30)]);
+        assert_eq!(
+            references,
+            [(
+                Address::new(hook),
+                Address::new(hook + 4),
+                fixture.data + 0x30
+            )]
+        );
     }
 }

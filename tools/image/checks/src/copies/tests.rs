@@ -48,7 +48,7 @@ fn root_code(name: &'static str, at: u32, target: u32) -> Code {
 /// No source: every site is named by its caller alone.
 struct Nowhere;
 impl Locate for Nowhere {
-    fn locate(&self, _: u32) -> Vec<String> {
+    fn locate(&self, _: Address<oer_tools_analysis_riscv_decode::Image>) -> Vec<String> {
         Vec::new()
     }
 }
@@ -57,7 +57,7 @@ impl Locate for Nowhere {
 fn root(image: &Image, label: &str, entry: u32) -> Root {
     let bound = image
         .analysis
-        .bound_with(entry, &image.resolutions)
+        .bound_with(Address::new(entry), &image.resolutions)
         .unwrap();
     Root::of(label, false, &image.analysis, &image.names, &bound.reached)
 }
@@ -186,7 +186,7 @@ fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
         copies.entries,
         [oer_tools_image_report::copies::Code {
             name: "memmove".to_owned(),
-            address: memmove,
+            address: memmove.get(),
             size: 4,
         }]
     );
@@ -233,9 +233,9 @@ fn an_instruction_longer_than_32_bits_has_no_length() {
         &[],
     );
     let elf = oer_tools_analysis_elf::Executable::read(&image.elf).unwrap();
-    assert_eq!(instruction_length(&elf, TEXT), None);
-    assert_eq!(instruction_length(&elf, TEXT + 4), Some(4));
-    assert_eq!(instruction_length(&elf, TEXT + 8), Some(2));
+    assert_eq!(instruction_length(&elf, Address::new(TEXT)), None);
+    assert_eq!(instruction_length(&elf, Address::new(TEXT + 4)), Some(4));
+    assert_eq!(instruction_length(&elf, Address::new(TEXT + 8)), Some(2));
 }
 
 #[test]
@@ -255,12 +255,15 @@ fn a_copy_entry_behind_an_alias_that_sorts_first_is_still_one() {
         &[("aaa_shared_body", "compiler_builtins::mem::memcpy")],
     ));
     // The case: the report's label is the alias, not the entry's name.
-    assert_eq!(image.names.label(SMALL), Some("aaa_shared_body"));
+    assert_eq!(
+        image.names.label(Address::new(SMALL)),
+        Some("aaa_shared_body")
+    );
     let sites = sites(&image, &[], None);
     assert_eq!(
         sites
             .iter()
-            .map(|site| (site.caller, site.entry, site.bytes))
+            .map(|site| (site.caller.get(), site.entry.get(), site.bytes))
             .collect::<Vec<_>>(),
         [(LARGE, SMALL, Some(64))]
     );
@@ -311,7 +314,11 @@ fn looping(name: &'static str, at: u32, target: u32) -> Code {
 /// The one site's marks of `program`, the hot code being `hot`.
 fn marks(program: &[Code], hot: &[(u32, u32)]) -> (Repeated, Option<Hot>) {
     let image = image(program, &[]);
-    let sites = sites(&image, hot, None);
+    let hot: Vec<_> = hot
+        .iter()
+        .map(|&(start, end)| (Address::new(start), Address::new(end)))
+        .collect();
+    let sites = sites(&image, &hot, None);
     let [site] = &sites[..] else {
         panic!("one site: {sites:?}")
     };
@@ -342,8 +349,8 @@ fn a_copy_in_a_loop_of_its_own_function_is_repeated_there() {
         marks(&program, &[]),
         (
             Repeated::Yes {
-                function: TEXT,
-                head: TEXT + 12,
+                function: Address::new(TEXT),
+                head: Address::new(TEXT + 12),
                 calls: 0
             },
             None
@@ -366,8 +373,8 @@ fn a_copy_called_from_a_loop_two_calls_above_names_that_loop() {
     assert_eq!(
         marks(&program, &[]).0,
         Repeated::Yes {
-            function: WAIT,
-            head: WAIT + 8,
+            function: Address::new(WAIT),
+            head: Address::new(WAIT + 8),
             calls: 2
         }
     );
@@ -375,14 +382,14 @@ fn a_copy_called_from_a_loop_two_calls_above_names_that_loop() {
     assert_eq!(
         marks(&program, &[(POLL, BOOK)]).1,
         Some(Hot {
-            function: POLL,
+            function: Address::new(POLL),
             calls: 1
         })
     );
     assert_eq!(
         marks(&program, &[(BOOK, MEMCPY)]).1,
         Some(Hot {
-            function: BOOK,
+            function: Address::new(BOOK),
             calls: 0
         })
     );
@@ -427,7 +434,7 @@ fn a_way_through_a_jump_not_followed_is_unknown_not_no() {
     assert_eq!(
         marks(&program, &[]).0,
         Repeated::Unknown {
-            function: DISPATCH,
+            function: Address::new(DISPATCH),
             calls: 1
         }
     );
@@ -494,7 +501,7 @@ fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
         .render();
     assert!(!report.contains("\tbook\tloop"), "{report}");
     // Hot one call above: listed.
-    let hot = sites(&image, &[(POLL, BOOK)], None);
+    let hot = sites(&image, &[(Address::new(POLL), Address::new(BOOK))], None);
     let report = copies(&image, &hot, &Nowhere, Path::new("/root"), None)
         .unwrap()
         .render();

@@ -21,6 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 
 use crate::{Analysis, Bound, Resolutions, TransferKind};
@@ -37,12 +38,12 @@ pub const SATURATION: u64 = 1 << 40;
 
 /// A function as the walk visits it: its address, and whether it is the
 /// once-unfolded call of a terminal recursive function.
-type Node = (u32, bool);
+type Node = (Address<Image>, bool);
 
 /// One step of a chain.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Step {
-    pub function: u32,
+    pub function: Address<Image>,
     pub frame: u64,
     /// Bytes below the root's entry `sp` at the function's entry.
     pub entry: u64,
@@ -61,9 +62,9 @@ pub struct Chain {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Next {
     /// The function the chain avoids, besides the earlier ones.
-    pub avoided: u32,
+    pub avoided: Address<Image>,
     /// The largest frames of the previous chain no chain avoids.
-    pub unavoidable: Vec<u32>,
+    pub unavoidable: Vec<Address<Image>>,
     pub chain: Option<Chain>,
 }
 
@@ -87,7 +88,7 @@ pub enum Profile {
         installed: u64,
         /// Each function's cost: the bound less the bound with its frame
         /// zero.
-        costs: Vec<(u32, u64)>,
+        costs: Vec<(Address<Image>, u64)>,
         next: Vec<Next>,
         shares: Vec<Share>,
     },
@@ -114,8 +115,8 @@ struct Graph<'a> {
 /// the functions no chain may enter.
 #[derive(Clone, Copy)]
 struct Scenario<'s> {
-    zero: Option<u32>,
-    avoid: &'s BTreeSet<u32>,
+    zero: Option<Address<Image>>,
+    avoid: &'s BTreeSet<Address<Image>>,
 }
 
 impl Analysis {
@@ -138,7 +139,7 @@ impl Analysis {
         };
         let root = (bound.root, false);
         graph.build(root);
-        let installed_entries: Vec<u32> = resolutions
+        let installed_entries: Vec<Address<Image>> = resolutions
             .installed_entries()
             .iter()
             .copied()
@@ -167,7 +168,7 @@ impl Analysis {
         }
         let worst = graph.chain(root, plain);
         let near = graph.near(root, found.saturating_mul(100 - NEAR_PERCENT) / 100);
-        let mut costs: Vec<(u32, u64)> = near
+        let mut costs: Vec<(Address<Image>, u64)> = near
             .into_iter()
             .map(|function| {
                 let without = total(
@@ -296,7 +297,7 @@ impl Graph<'_> {
             if !self.analysis.preserves(facts, transfer) {
                 continue;
             }
-            let targets: Vec<u32> = match transfer.target {
+            let targets: Vec<Address<Image>> = match transfer.target {
                 Some(target) => vec![target],
                 None => {
                     if self.resolutions.refused_site(transfer.site).is_some()
@@ -436,7 +437,7 @@ impl Graph<'_> {
 
     /// The functions of the chains from `root` whose depth reaches
     /// `threshold`.
-    fn near(&self, root: Node, threshold: u64) -> BTreeSet<u32> {
+    fn near(&self, root: Node, threshold: u64) -> BTreeSet<Address<Image>> {
         let none = BTreeSet::new();
         let plain = Scenario {
             zero: None,

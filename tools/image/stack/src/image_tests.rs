@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::at;
 
 fn observation(records: &[FunctionRecord]) -> Observation {
     let mut observer = Observer {
@@ -99,7 +100,7 @@ fn closed_graph_keeps_the_shared_contract_for_every_edge_and_gap() {
         );
     }
     assert!(observation(&[]).open_graph.closed());
-    assert!(!observation(&[]).closed_except(0x1000));
+    assert!(!observation(&[]).closed_except(at(0x1000)));
 }
 
 #[test]
@@ -139,8 +140,8 @@ fn closed_except_requires_only_the_external_unresolved_indirect_exit() {
     let exit = edge(0x1000, None, EdgeKind::Indirect, true);
     let observed = observation(&[exit.clone(), exit.clone()]);
     assert!(!observed.open_graph.closed());
-    assert!(observed.closed_except(0x1000));
-    assert!(!observed.closed_except(0x1004));
+    assert!(observed.closed_except(at(0x1000)));
+    assert!(!observed.closed_except(at(0x1004)));
     for other in [
         edge(0x1004, None, EdgeKind::Indirect, true),
         edge(0x1000, None, EdgeKind::Indirect, false),
@@ -156,11 +157,11 @@ fn closed_except_requires_only_the_external_unresolved_indirect_exit() {
         for records in [[exit.clone(), other.clone()], [other.clone(), exit.clone()]] {
             let observed = observation(&records);
             assert!(!observed.open_graph.closed());
-            assert!(!observed.closed_except(0x1000), "{records:?}");
+            assert!(!observed.closed_except(at(0x1000)), "{records:?}");
         }
     }
     let mut observed = observed;
     observed.open_graph.whole = true;
     assert!(!observed.open_graph.closed());
-    assert!(!observed.closed_except(0x1000));
+    assert!(!observed.closed_except(at(0x1000)));
 }

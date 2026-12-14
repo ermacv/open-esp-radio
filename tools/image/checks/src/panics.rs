@@ -19,6 +19,7 @@
 //! what it does not name has 0, the target of every budget. Counts above or
 //! below the budget are warnings; no site count fails the build.
 
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_image_stack::Analysis;
@@ -195,19 +196,19 @@ pub(crate) fn panic_entry(name: &str) -> bool {
 /// `entry`.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Site {
-    pub caller: u32,
-    pub site: u32,
-    pub entry: u32,
+    pub caller: Address<Space>,
+    pub site: Address<Space>,
+    pub entry: Address<Space>,
 }
 
 /// The panic sites in the functions of `reached`.
 pub fn sites(
     analysis: &Analysis,
     names: &crate::stack::Names,
-    reached: &BTreeSet<u32>,
+    reached: &BTreeSet<Address<Space>>,
 ) -> BTreeSet<Site> {
     // A panic entry is one by any of its names.
-    let entry = |address: u32| names.any(address, panic_entry);
+    let entry = |address: Address<Space>| names.any(address, panic_entry);
     let mut sites = BTreeSet::new();
     for &caller in reached {
         if entry(caller) {
@@ -238,7 +239,7 @@ pub struct Root {
     pub hardware: bool,
     pub sites: BTreeSet<Site>,
     /// The functions the root's bound reaches, by address.
-    pub reached: BTreeSet<u32>,
+    pub reached: BTreeSet<Address<Space>>,
 }
 
 impl Root {
@@ -248,7 +249,7 @@ impl Root {
         hardware: bool,
         analysis: &Analysis,
         names: &crate::stack::Names,
-        reached: &BTreeSet<u32>,
+        reached: &BTreeSet<Address<Space>>,
     ) -> Self {
         Self {
             label: label.into(),
@@ -405,7 +406,7 @@ pub struct Report<'a> {
 }
 
 impl Report<'_> {
-    fn name(&self, address: u32) -> String {
+    fn name(&self, address: Address<Space>) -> String {
         self.names
             .label(address)
             .map(str::to_owned)
@@ -531,7 +532,7 @@ impl Report<'_> {
                     self.layer(contract, site).key().to_owned()
                 },
                 caller: self.name(site.caller),
-                site: site.site,
+                site: site.site.get(),
                 entry: self.name(site.entry),
                 roots: self
                     .roots

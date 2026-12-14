@@ -45,6 +45,7 @@
 use crate::Analysis;
 use crate::cha::TypeFacts;
 use crate::dwarf::{Dwarf, Returned};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::facts::addresses::TargetValue;
@@ -64,11 +65,11 @@ fn unclassified(message: String) -> Error {
 /// The vtables the census has counted: at most one.
 #[derive(Default)]
 struct Census {
-    found: Option<(u32, [u32; 4])>,
+    found: Option<(Address<Image>, [Address<Image>; 4])>,
 }
 
 impl Census {
-    fn count(&mut self, address: u32, slots: [u32; 4]) -> Result<()> {
+    fn count(&mut self, address: Address<Image>, slots: [Address<Image>; 4]) -> Result<()> {
         match self.found {
             Some((first, _)) if first != address => Err(Error::new(
                 ErrorCode::Integrity,
@@ -95,23 +96,31 @@ pub fn waker_vtable(
     types: &TypeFacts,
     analysis: &Analysis,
     control: &mut Work,
-) -> Result<Option<[u32; 4]>> {
+) -> Result<Option<[Address<Image>; 4]>> {
     // Every relocated word of allocated data that names a function's entry:
     // its address and the function.
     let mut rows = BTreeMap::new();
-    for &(site, target) in image.words() {
+    for (site, target) in image.words() {
         control.checkpoint(1)?;
-        if analysis.functions.contains_key(&(target & !1)) {
-            rows.insert(site, target & !1);
+        // The word's low bit cleared: the function it names.
+        let function = Address::new(target.get() & !1);
+        if analysis.functions.contains_key(&function) {
+            rows.insert(site, function);
         }
     }
     // The four functions of the row of relocated words at `address`.
-    let row = |address: u32| -> Option<[u32; 4]> {
-        if !address.is_multiple_of(4) {
+    let row = |address: Address<Image>| -> Option<[Address<Image>; 4]> {
+        if !address.get().is_multiple_of(4) {
             return None;
         }
-        let function = |slot: u32| rows.get(&address.checked_add(4 * slot)?).copied();
-        Some([function(0)?, function(1)?, function(2)?, function(3)?])
+        let mut slots = [address; 4];
+        let mut at = Some(address);
+        for slot in &mut slots {
+            let here = at?;
+            *slot = rows.get(&here).copied()?;
+            at = here.checked_add(Offset::WORD);
+        }
+        Some(slots)
     };
     let mut census = Census::default();
     for address_use in image.address_uses() {
@@ -129,7 +138,7 @@ pub fn waker_vtable(
                      function's"
                 )));
             }
-            value => value.canonical(),
+            value => value.canonical().map(Address::new),
         };
         let Some(target) = target.filter(|&target| {
             analysis.functions.contains_key(&target)
@@ -138,7 +147,7 @@ pub fn waker_vtable(
             continue;
         };
         let vtable = (address_use.role == Role::Word)
-            .then(|| u32::try_from(site).ok())
+            .then(|| Address::of_field("relocation offset", site).ok())
             .flatten()
             .and_then(|address| Some((address, row(address)?)))
             // The other three return nothing.
@@ -174,7 +183,7 @@ pub fn waker_vtable(
             if address_use.role == Role::PcRelativeLow {
                 continue;
             }
-            let Some(target) = address_use.value.canonical() else {
+            let Some(target) = address_use.value.canonical().map(Address::new) else {
                 continue;
             };
             let Some(slots) = untyped.get(&target) else {
@@ -209,7 +218,7 @@ pub fn waker_vtable(
         let stored = image
             .file()
             .sections()
-            .any(|section| section.allocated && section.contains(u64::from(address)));
+            .any(|section| section.allocated && section.contains(u64::from(address.get())));
         if stored && census.found.is_none_or(|(vtable, _)| vtable != address) {
             return Err(unclassified(format!(
                 "a static `RawWakerVTable` at {address:#010x} holds no waker vtable the \

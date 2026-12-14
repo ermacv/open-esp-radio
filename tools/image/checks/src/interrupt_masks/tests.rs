@@ -2,7 +2,7 @@ use super::*;
 
 /// A scan by the decoder's whole set, as these tests' code needs.
 fn scan_set(address: u32, code: &[u8]) -> Vec<Site> {
-    scan(address, code, crate::every_decoded())
+    scan(Address::new(address), code, crate::every_decoded())
 }
 
 /// Little-endian words of 32-bit instructions.
@@ -50,7 +50,7 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
     assert_eq!(
         first
             .iter()
-            .map(|site| (site.address, site.mask()))
+            .map(|site| (site.address.get(), site.mask()))
             .collect::<Vec<_>>(),
         [
             (0x4000_0008, Some(Mask::ClearsMie)),
@@ -61,7 +61,7 @@ fn a_fixture_that_masks_in_two_functions_is_reported_by_function_and_address() {
     assert_eq!(
         second
             .iter()
-            .map(|site| (site.address, site.mask()))
+            .map(|site| (site.address.get(), site.mask()))
             .collect::<Vec<_>>(),
         [(0x4000_0104, Some(Mask::WritesThreshold))]
     );
@@ -112,7 +112,7 @@ fn a_mask_write_after_a_refused_word_is_reported() {
     assert_eq!(
         sites
             .iter()
-            .map(|site| (site.address, site.mask()))
+            .map(|site| (site.address.get(), site.mask()))
             .collect::<Vec<_>>(),
         [(0x4000_0004, Some(Mask::ClearsMie))]
     );
@@ -134,7 +134,7 @@ fn a_parcel_longer_than_32_bits_ends_the_scan_with_a_row_of_its_own() {
     assert_eq!(
         sites
             .iter()
-            .map(|site| (site.address, site.mask()))
+            .map(|site| (site.address.get(), site.mask()))
             .collect::<Vec<_>>(),
         [(0x4000_0000, Some(Mask::ClearsMie)), (0x4000_0004, None)]
     );

@@ -5,7 +5,7 @@
 //! [`Instruction::memory`](crate::Instruction::memory),
 //! [`Instruction::fence`](crate::Instruction::fence) and
 //! [`Instruction::csr`](crate::Instruction::csr).
-use crate::{IntegerOp, Operand, Reg};
+use crate::{Address, Image, IntegerOp, Operand, Reg};
 
 /// An input of a computation: a register, a number the encoding holds, or
 /// the instruction's own address.
@@ -59,11 +59,11 @@ impl Computation {
     /// The value of a computation of no register, by the instruction at
     /// `pc`: a `lui`'s constant, an `auipc`'s address. None for one that
     /// reads a register.
-    pub fn constant(self, pc: u32) -> Option<u32> {
+    pub fn constant(self, pc: Address<Image>) -> Option<u32> {
         let input = |input| match input {
             Input::Register(_) => None,
             Input::Immediate(value) => Some(value),
-            Input::Pc => Some(pc),
+            Input::Pc => Some(pc.get()),
         };
         Some(self.op.evaluate(input(self.left)?, input(self.right)?))
     }

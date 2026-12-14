@@ -5,6 +5,7 @@
 //! violations and unresolved bounds; handler entries and panic safety are
 //! mandatory under either policy.
 
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -52,16 +53,16 @@ pub struct InterruptStacks {
     pub summaries: BTreeSet<String>,
     /// Each table entry's vector-slot symbol and the functions it calls
     /// itself (the handler, unless inlined into it).
-    pub handlers: Vec<(u32, Vec<u32>)>,
+    pub handlers: Vec<(Address<Space>, Vec<Address<Space>>)>,
     /// Function and unresolved-site names by address, for the report.
-    names: BTreeMap<u32, String>,
+    names: BTreeMap<Address<Space>, String>,
     /// The refusals of the image itself (a crate of the link without its
     /// compiler facts, a forged form), with what each names: reported at
     /// address 0, which names no site.
     image_refusals: Vec<(oer_tools_image_stack::Reason, String)>,
     /// Own function frames, read from the analysis rather than a bound's
     /// critical path: a shorter path can still contain the largest frame.
-    pub frames: BTreeMap<u32, Option<u64>>,
+    pub frames: BTreeMap<Address<Space>, Option<u64>>,
     /// Copies of a CLIC level or route writer outside the functions it may
     /// run inside (the contract's `level-writers`), or a writer of which the
     /// DWARF shows no copy: where a source may take a level other than its
@@ -82,7 +83,7 @@ pub struct InterruptStacks {
     /// instruction site and referenced address; compiler-created constants
     /// count just like named state or tables. The image linker moves what
     /// they reach into SRAM, and any left fails every policy.
-    pub terminal_data: Vec<(u32, u32, u64)>,
+    pub terminal_data: Vec<(Address<Space>, Address<Space>, u64)>,
     /// The chip's address map and interrupt contract the bounds are held to.
     pub contract: Contract,
     /// The image's interrupt table, with each entry's class.
@@ -106,13 +107,13 @@ pub struct HandlerCode {
     /// Floating-point instructions and floating-point CSR accesses, by
     /// function and site: the handlers run with `mstatus.FS` off, so each
     /// raises an illegal-instruction exception.
-    pub float: Vec<(u32, u32)>,
+    pub float: Vec<(Address<Space>, Address<Space>)>,
     /// Calls into the panic machinery (`core::panicking`), by caller and
     /// callee: an interrupt that can panic.
-    pub panics: Vec<(u32, u32)>,
+    pub panics: Vec<(Address<Space>, Address<Space>)>,
     /// Functions in a cached region (flash or PSRAM): code that cannot run
     /// while the cache is off.
-    pub cached: Vec<u32>,
+    pub cached: Vec<Address<Space>>,
 }
 
 /// The interrupt gate's policy for code placement and stack bounds, apart
@@ -144,7 +145,7 @@ impl InterruptStacks {
                     let image: Vec<&String> = self
                         .image_refusals
                         .iter()
-                        .filter(|(refused, _)| site == 0 && *refused == reason)
+                        .filter(|(refused, _)| site == Address::new(0) && *refused == reason)
                         .map(|(_, detail)| detail)
                         .collect();
                     if !image.is_empty() {
@@ -195,11 +196,11 @@ impl InterruptStacks {
             )
             .into());
         }
-        let in_sram = |address: u32| {
+        let in_sram = |address: Address<Space>| {
             self.contract
                 .memory
                 .sram
-                .contains_range(u64::from(address), u64::from(address) + 4)
+                .contains_range(u64::from(address.get()), u64::from(address.get()) + 4)
         };
         // A floating-point instruction in a handler traps: the handlers run
         // with the FPU off.
@@ -452,7 +453,7 @@ impl InterruptStacks {
                 .map(|finding| recorded::Breach {
                     subject: finding.subject.clone(),
                     function: self.name(finding.function),
-                    site: finding.site,
+                    site: finding.site.get(),
                     breach: finding.breach.to_string(),
                 })
                 .collect(),
@@ -482,7 +483,7 @@ impl InterruptStacks {
         }
     }
 
-    fn call(&self, caller: u32, callee: u32) -> recorded::Call {
+    fn call(&self, caller: Address<Space>, callee: Address<Space>) -> recorded::Call {
         recorded::Call {
             caller: self.name(caller),
             callee: self.name(callee),
@@ -494,7 +495,7 @@ impl InterruptStacks {
         classes::context_class(&self.table, core, level) == Class::Hardware
     }
 
-    fn name(&self, address: u32) -> String {
+    fn name(&self, address: Address<Space>) -> String {
         self.names
             .get(&address)
             .cloned()
@@ -518,7 +519,7 @@ impl InterruptStacks {
                     oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
-        let name = |address: u32| self.name(address);
+        let name = |address: Address<Space>| self.name(address);
         let depth = |bytes: Option<u64>, partial: u64| match bytes {
             Some(bytes) => recorded::Depth::Bound(bytes),
             None => recorded::Depth::Partial(partial),
@@ -546,7 +547,7 @@ impl InterruptStacks {
                 drops: hart
                     .level_drops()
                     .into_iter()
-                    .map(|(site, drop)| (site, drop.to_string()))
+                    .map(|(site, drop)| (site.get(), drop.to_string()))
                     .collect(),
                 levels: hart
                     .levels
@@ -576,8 +577,8 @@ impl InterruptStacks {
                             .iter()
                             .map(|(site, reason)| recorded::Unresolved {
                                 reason: reason.to_string(),
-                                site: *site,
-                                function: name(*site),
+                                site: (*site).get(),
+                                function: name(Address::new((*site).get())),
                             })
                             .collect(),
                     })
@@ -603,7 +604,7 @@ impl InterruptStacks {
                     .handler_code
                     .float
                     .iter()
-                    .map(|&(function, site)| (name(function), site))
+                    .map(|&(function, site)| (name(function), site.get()))
                     .collect(),
                 panics: self
                     .handler_code
@@ -622,7 +623,7 @@ impl InterruptStacks {
                 .iter()
                 .map(|&(function, site, target)| recorded::TerminalReference {
                     function: name(function),
-                    site,
+                    site: site.get(),
                     target,
                 })
                 .collect(),
@@ -659,12 +660,12 @@ fn image_refusals(
 ) -> Vec<(oer_tools_image_stack::Reason, String)> {
     resolutions
         .refusals()
-        .filter(|refused| refused.at == 0)
+        .filter(|refused| refused.at == Address::new(0))
         .map(|refused| (refused.reason, refused.detail.clone()))
         .collect()
 }
 
-fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<u32, String>> {
+fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<Address<Space>, String>> {
     let mut names = image.names.labels();
     let lines = oer_tools_image_stack::Lines::of(&image.elf)?;
     for hart in harts {
@@ -834,6 +835,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         image
             .roots
             .address(oer_chips_family_facts::generate::RootKind::ExceptionEntry)
+            .map(Address::new)
             .ok_or("the runtime holds no declared exception entry")?,
         &mut control,
     )?;
@@ -890,23 +892,24 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .sections()
         .filter(|section| section.executable)
         .collect();
-    let strict_data_of = |subject: String, reached: &BTreeSet<u32>| -> Result<CachedData> {
-        let references: Vec<_> = cached_hook_references(
-            &parsed,
-            functions,
-            reached,
-            &contract.memory,
-            &mut |function| value_accesses(&facts, function),
-        )?
-        .into_iter()
-        .filter(|(_, _, target)| {
-            !code_sections
-                .iter()
-                .any(|section| section.contains(*target))
-        })
-        .collect();
-        Ok(classes::cached_data(subject, &parsed, &references))
-    };
+    let strict_data_of =
+        |subject: String, reached: &BTreeSet<Address<Space>>| -> Result<CachedData> {
+            let references: Vec<_> = cached_hook_references(
+                &parsed,
+                functions,
+                reached,
+                &contract.memory,
+                &mut |function| value_accesses(&facts, function),
+            )?
+            .into_iter()
+            .filter(|(_, _, target)| {
+                !code_sections
+                    .iter()
+                    .any(|section| section.contains(*target))
+            })
+            .collect();
+            Ok(classes::cached_data(subject, &parsed, &references))
+        };
     let mut hardware = Vec::new();
     let mut strict_data = Vec::new();
     for context in &mut code_placement.contexts {
@@ -993,10 +996,10 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
 pub(crate) fn cached_hook_references(
     elf: &oer_tools_analysis_elf::Executable<'_>,
     functions: &[oer_tools_image_stack::Function],
-    reached: &BTreeSet<u32>,
+    reached: &BTreeSet<Address<Space>>,
     memory: &oer_chips_family_facts::Memory,
-    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(u32, u64)>>,
-) -> Result<Vec<(u32, u32, u64)>> {
+    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(Address<Space>, u64)>>,
+) -> Result<Vec<Reference>> {
     use oer_tools_analysis_elf::Target;
     use oer_tools_analysis_riscv_program::rv32::{Role, kind};
     let cached = |target: u64| {
@@ -1013,12 +1016,12 @@ pub(crate) fn cached_hook_references(
             .and_then(|before| before.last())
             .filter(|function| {
                 at < u64::from(function.address.get()) + u64::from(function.size)
-                    && reached.contains(&function.address.get())
+                    && reached.contains(&function.address)
             })
     };
     // Each reached function's made addresses: its site, the address and the
     // extent of the symbol (or section) the relocation names.
-    let mut made: BTreeMap<u32, Vec<Made>> = BTreeMap::new();
+    let mut made: BTreeMap<Address<Space>, Vec<Made>> = BTreeMap::new();
     for section in elf.sections().filter(|section| section.executable) {
         for relocation in elf.relocations(section.index)? {
             if matches!(
@@ -1051,8 +1054,8 @@ pub(crate) fn cached_hook_references(
                 }
                 Target::Absolute | Target::Other => (target, target.saturating_add(1)),
             };
-            made.entry(function.address.get()).or_default().push((
-                u32::try_from(relocation.at)?,
+            made.entry(function.address).or_default().push((
+                Address::of_field("relocation offset", relocation.at)?,
                 target,
                 extent,
             ));
@@ -1061,31 +1064,33 @@ pub(crate) fn cached_hook_references(
     let mut references = BTreeSet::new();
     for function in functions
         .iter()
-        .filter(|function| made.contains_key(&function.address.get()))
+        .filter(|function| made.contains_key(&function.address))
     {
         let exact = accesses(function)?;
-        let made = made
-            .get(&function.address.get())
-            .map_or(&[][..], Vec::as_slice);
+        let made = made.get(&function.address).map_or(&[][..], Vec::as_slice);
         for (site, target) in named(made, &exact) {
             if cached(target) {
-                references.insert((function.address.get(), site, target));
+                references.insert((function.address, site, target));
             }
         }
     }
     Ok(references.into_iter().collect())
 }
 
+/// A static reference: the function, the instruction site in it and the
+/// address it references.
+pub(crate) type Reference = (Address<Space>, Address<Space>, u64);
+
 /// An address a relocation makes: its site, the address, and the extent of
 /// the symbol (or section) the relocation names.
-type Made = (u32, u64, (u64, u64));
+type Made = (Address<Space>, u64, (u64, u64));
 
 /// One function's references, each a site and the address it names: every
 /// exact access, and each `made` address (its site, the address, the extent
 /// of the symbol its relocation names) that no access reaches inside that
 /// extent: an address passed on, not accessed here.
-fn named(made: &[Made], exact: &[(u32, u64)]) -> Vec<(u32, u64)> {
-    let mut names: Vec<(u32, u64)> = exact.to_vec();
+fn named(made: &[Made], exact: &[(Address<Space>, u64)]) -> Vec<(Address<Space>, u64)> {
+    let mut names: Vec<(Address<Space>, u64)> = exact.to_vec();
     for &(site, target, (start, end)) in made {
         if !exact
             .iter()
@@ -1103,7 +1108,7 @@ fn named(made: &[Made], exact: &[(u32, u64)]) -> Vec<(u32, u64)> {
 pub(crate) fn value_accesses(
     facts: &ImageFacts<'_>,
     function: &oer_tools_image_stack::Function,
-) -> Result<Vec<(u32, u64)>> {
+) -> Result<Vec<(Address<Space>, u64)>> {
     let mut accesses = Accesses::default();
     oer_tools_image_stack::inspect_function(
         facts,
@@ -1125,7 +1130,7 @@ pub(crate) fn value_accesses(
 /// one exact value, by instruction site.
 #[derive(Default)]
 struct Accesses {
-    exact: Vec<(u32, u64)>,
+    exact: Vec<(Address<Space>, u64)>,
 }
 
 impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
@@ -1141,7 +1146,7 @@ impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
                 AbstractValue::Constant { value: address } | AbstractValue::ImageAddress { address },
             ..
         } = record
-            && let Ok(site) = u32::try_from(*offset)
+            && let Ok(site) = Address::of_field("access offset", *offset)
         {
             self.exact.push((site, u64::from(*address)));
         }
@@ -1169,8 +1174,8 @@ pub(crate) struct ImageCode<'a> {
 pub(crate) fn terminal_data(
     image: &ImageCode<'_>,
     code_placement: &CodePlacement,
-    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(u32, u64)>>,
-) -> Result<Vec<(u32, u32, u64)>> {
+    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(Address<Space>, u64)>>,
+) -> Result<Vec<Reference>> {
     let mut reached = BTreeSet::new();
     for context in &code_placement.contexts {
         if matches!(context.class, None | Some(Class::Hardware)) {
@@ -1200,7 +1205,7 @@ pub(crate) fn terminal_data(
 
 /// The image's panic hook, found by any of its names: an alias that sorts
 /// first leaves it found.
-pub(crate) fn panic_hook(names: &crate::stack::Names) -> Option<u32> {
+pub(crate) fn panic_hook(names: &crate::stack::Names) -> Option<Address<Space>> {
     names
         .addresses(|name| name == "oer_platform_panic_hook")
         .next()
@@ -1224,7 +1229,7 @@ fn panic_reached(
     analysis: &Analysis,
     names: &crate::stack::Names,
     resolutions: &oer_tools_image_stack::Resolutions,
-) -> Result<BTreeSet<u32>> {
+) -> Result<BTreeSet<Address<Space>>> {
     let mut reached = BTreeSet::new();
     // A panic entry is one by any of its names.
     for address in names.addresses(crate::panics::panic_entry) {
@@ -1236,11 +1241,12 @@ fn panic_reached(
 /// What the functions in `reached` do that interrupt context should not.
 fn handler_code(
     analysis: &Analysis,
-    reached: &BTreeSet<u32>,
+    reached: &BTreeSet<Address<Space>>,
     names: &crate::stack::Names,
     memory: &oer_chips_family_facts::Memory,
 ) -> HandlerCode {
-    let panicking = |address: u32| names.any(address, |name| name.starts_with("core::panicking::"));
+    let panicking =
+        |address: Address<Space>| names.any(address, |name| name.starts_with("core::panicking::"));
     let mut code = HandlerCode::default();
     for &function in reached {
         let Some(facts) = analysis.functions.get(&function) else {
@@ -1258,7 +1264,7 @@ fn handler_code(
                     .map(|target| (function, target)),
             );
         }
-        let at = (u64::from(function), u64::from(function) + 4);
+        let at = (u64::from(function.get()), u64::from(function.get()) + 4);
         if memory
             .cached()
             .iter()
@@ -1308,6 +1314,7 @@ fn level_writers(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use oer_tools_analysis_riscv_decode::Address;
     #[test]
     fn a_table_entry_for_a_core_without_an_interrupt_stack_is_refused() {
         let entry = |core| TableEntry {
@@ -1318,7 +1325,7 @@ pub(crate) mod tests {
             line: 16,
             level: 2,
             core,
-            handler: Some(0x4000_0000),
+            handler: Some(Address::new(0x4000_0000)),
         };
         reject_unstacked_cores(&[entry(0), entry(0)], &[0]).unwrap();
         reject_unstacked_cores(&[entry(0), entry(1)], &[0, 1]).unwrap();
@@ -1367,8 +1374,16 @@ pub(crate) mod tests {
             traps: Default::default(),
             harts: Vec::new(),
             summaries: BTreeSet::new(),
-            handlers,
-            names: BTreeMap::from([(timer(), "TIMER".to_owned())]),
+            handlers: handlers
+                .into_iter()
+                .map(|(handler, called)| {
+                    (
+                        Address::new(handler),
+                        called.into_iter().map(Address::new).collect(),
+                    )
+                })
+                .collect(),
+            names: BTreeMap::from([(Address::new(timer()), "TIMER".to_owned())]),
             image_refusals: Vec::new(),
             frames: BTreeMap::new(),
             level_writers: Vec::new(),
@@ -1465,8 +1480,8 @@ pub(crate) mod tests {
             code_facts: BTreeMap::new(),
             transfers: callee
                 .map(|target| Transfer {
-                    site: address.get(),
-                    target: Some(target),
+                    site: Address::new(address.get()),
+                    target: Some(Address::new(target)),
                     kind: TransferKind::Tail,
                     source: None,
                     table: None,
@@ -1506,7 +1521,7 @@ pub(crate) mod tests {
                     traps: Default::default(),
                     functions: BTreeMap::from([
                         (
-                            root,
+                            Address::new(root),
                             facts(
                                 oer_tools_analysis_riscv_decode::Address::new(root),
                                 entry,
@@ -1514,7 +1529,7 @@ pub(crate) mod tests {
                             ),
                         ),
                         (
-                            helper,
+                            Address::new(helper),
                             facts(
                                 oer_tools_analysis_riscv_decode::Address::new(helper),
                                 "outlined_helper",
@@ -1526,8 +1541,8 @@ pub(crate) mod tests {
                     summaries: BTreeSet::new(),
                 };
                 let names = BTreeMap::from([
-                    (root, entry.to_owned()),
-                    (helper, "outlined_helper".to_owned()),
+                    (Address::new(root), entry.to_owned()),
+                    (Address::new(helper), "outlined_helper".to_owned()),
                 ]);
                 let resolutions = oer_tools_image_stack::Resolutions::new();
                 let mut report = stacks(Vec::new());
@@ -1550,7 +1565,7 @@ pub(crate) mod tests {
                 // Moving the whole path into uncached SRAM makes it pass.
                 analysis.functions = BTreeMap::from([
                     (
-                        sram,
+                        Address::new(sram),
                         facts(
                             oer_tools_analysis_riscv_decode::Address::new(sram),
                             entry,
@@ -1558,7 +1573,7 @@ pub(crate) mod tests {
                         ),
                     ),
                     (
-                        leaf,
+                        Address::new(leaf),
                         facts(
                             oer_tools_analysis_riscv_decode::Address::new(leaf),
                             "outlined_helper",
@@ -1567,8 +1582,8 @@ pub(crate) mod tests {
                     ),
                 ]);
                 let names = BTreeMap::from([
-                    (sram, entry.to_owned()),
-                    (leaf, "outlined_helper".to_owned()),
+                    (Address::new(sram), entry.to_owned()),
+                    (Address::new(leaf), "outlined_helper".to_owned()),
                 ]);
                 report.panic_code = panic_path_code(
                     &analysis,
@@ -1590,18 +1605,21 @@ pub(crate) mod tests {
         // A block of two 4-byte statics at 0x5000_0400 and 0x5000_0404,
         // whose base the code makes once and whose second it touches.
         let block = (0x5000_0400, 0x5000_0408);
-        let made = [(0x1000, 0x5000_0400, block)];
+        let made = [(Address::new(0x1000), 0x5000_0400, block)];
         assert_eq!(
-            named(&made, &[(0x1008, 0x5000_0404)]),
-            [(0x1008, 0x5000_0404)]
+            named(&made, &[(Address::new(0x1008), 0x5000_0404)]),
+            [(Address::new(0x1008), 0x5000_0404)]
         );
         // An address made and passed on, no access inside its symbol: named
         // as made, beside an access elsewhere.
         let constant = (0x5000_1000, 0x5000_1010);
-        let passed = [(0x1010, 0x5000_1000, constant)];
+        let passed = [(Address::new(0x1010), 0x5000_1000, constant)];
         assert_eq!(
-            named(&passed, &[(0x1008, 0x5000_0404)]),
-            [(0x1008, 0x5000_0404), (0x1010, 0x5000_1000)]
+            named(&passed, &[(Address::new(0x1008), 0x5000_0404)]),
+            [
+                (Address::new(0x1008), 0x5000_0404),
+                (Address::new(0x1010), 0x5000_1000)
+            ]
         );
     }
 
@@ -1626,11 +1644,11 @@ pub(crate) mod tests {
         let function = image
             .functions
             .iter()
-            .find(|function| image.symbol("handler") == Some(function.address.get()))
+            .find(|function| image.symbol("handler") == Some(function.address))
             .unwrap();
         assert_eq!(
             value_accesses(&facts, function).unwrap(),
-            [(function.address.get() + 8, 0x5005_4404)]
+            [(Address::new(function.address.get() + 8), 0x5005_4404)]
         );
     }
 
@@ -1670,12 +1688,12 @@ pub(crate) mod tests {
         let function = image
             .functions
             .iter()
-            .find(|function| image.symbol("handler") == Some(function.address.get()))
+            .find(|function| image.symbol("handler") == Some(function.address))
             .unwrap();
         assert!(
             value_accesses(&facts, function)
                 .unwrap()
-                .contains(&(function.address.get() + 20, 0x5005_4404))
+                .contains(&(Address::new(function.address.get() + 20), 0x5005_4404))
         );
     }
 
@@ -1686,8 +1704,8 @@ pub(crate) mod tests {
         let constant = u64::from(report.contract.memory.psram.unwrap().origin()) + 0x1000;
         report
             .names
-            .insert(hook, "oer_platform_panic_hook".to_owned());
-        report.terminal_data = vec![(hook, hook + 4, constant)];
+            .insert(Address::new(hook), "oer_platform_panic_hook".to_owned());
+        report.terminal_data = vec![(Address::new(hook), Address::new(hook + 4), constant)];
         assert!(report.panic_code.cached.is_empty());
         for policy in [Required::Product, Required::Diagnostic] {
             let error = report.check(policy).unwrap_err().to_string();
@@ -1755,7 +1773,7 @@ pub(crate) mod tests {
     fn an_open_site_of_missing_facts_names_the_crate_its_file_and_why() {
         let reason = oer_tools_image_stack::Reason::FactsMissing;
         let mut report = partial(0);
-        report.harts[0].exception.bound.unresolved = vec![(0, reason)];
+        report.harts[0].exception.bound.unresolved = vec![(Address::new(0), reason)];
         report.image_refusals = vec![(
             reason,
             "oer_portable_waker (deps/oer_portable_waker-0123.taken.json): written by \
@@ -1785,7 +1803,7 @@ pub(crate) mod tests {
         level.bound = bound;
         report.harts[0].levels.push(level);
         let unknown = 0xffff_fffc;
-        report.harts[0].exception.bound.unresolved = vec![(unknown, reason)];
+        report.harts[0].exception.bound.unresolved = vec![(Address::new(unknown), reason)];
         report.names = report_names(&image, &report.harts).unwrap();
         let sites = report.open_sites(0);
         assert_eq!(
@@ -1822,7 +1840,8 @@ pub(crate) mod tests {
         report.harts[0].levels.push(level);
         // Also retain exception sites and addresses outside every function.
         let unknown = 0xffff_fffc;
-        report.harts[0].exception.bound.unresolved = vec![(root, reason), (unknown, reason)];
+        report.harts[0].exception.bound.unresolved =
+            vec![(root, reason), (Address::new(unknown), reason)];
         report.names = report_names(&image, &report.harts).unwrap();
 
         let expected = format!("unresolved {reason} at {site:#010x} in indirect+0xc");
@@ -1894,8 +1913,10 @@ pub(crate) mod tests {
         assert!(stacks.render().contains("nesting: checked"));
         // One such instruction breaks the sum over levels: no proof, and a
         // warning under the diagnostic policy.
-        stacks.harts[0].exception.bound.level_drops =
-            vec![(0x2f00_1000, oer_tools_image_stack::LevelDrop::Return)];
+        stacks.harts[0].exception.bound.level_drops = vec![(
+            Address::new(0x2f00_1000),
+            oer_tools_image_stack::LevelDrop::Return,
+        )];
         let error = stacks.check(Required::Product).unwrap_err().to_string();
         assert!(error.contains("conditional"), "{error}");
         let warnings = stacks.check(Required::Diagnostic).unwrap();
@@ -1921,8 +1942,8 @@ pub(crate) mod tests {
     fn floating_point_in_a_handler_fails_and_the_rest_is_reported() {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(1000);
-        stacks.handler_code.panics = vec![(0x2f00_1000, 0x4000_0000)];
-        stacks.handler_code.cached = vec![0x4000_0000];
+        stacks.handler_code.panics = vec![(Address::new(0x2f00_1000), Address::new(0x4000_0000))];
+        stacks.handler_code.cached = vec![Address::new(0x4000_0000)];
         assert!(stacks.check(Required::Product).is_ok());
         let report = stacks.render();
         assert!(
@@ -1930,7 +1951,7 @@ pub(crate) mod tests {
             "{report}"
         );
         assert!(report.contains("1 functions in cached memory"), "{report}");
-        stacks.handler_code.float = vec![(0x2f00_1000, 0x2f00_1004)];
+        stacks.handler_code.float = vec![(Address::new(0x2f00_1000), Address::new(0x2f00_1004))];
         let error = stacks.check(Required::Diagnostic).unwrap_err().to_string();
         assert!(error.contains("floating point at 0x2f001004"), "{error}");
     }

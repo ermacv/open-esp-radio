@@ -7,7 +7,7 @@
 //! acyclic local graph. Unknown conditions fork; missing semantics, unknown
 //! local jumps, cycles and the local resource limits leave recursion unknown.
 use crate::{Function, Transfer, TransferKind, image};
-use oer_tools_analysis_riscv_decode::Address;
+use oer_tools_analysis_riscv_decode::{Address, Image, Length, Offset};
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -171,8 +171,8 @@ fn condition(test: Comparison, left: Value, right: Value) -> Option<bool> {
 }
 
 struct Operation {
-    pc: u32,
-    length: u8,
+    pc: Address<Image>,
+    length: Length,
     flow: InstructionFlow,
     /// The instruction's operations in the order it performs them.
     steps: Lifted,
@@ -188,24 +188,27 @@ struct Pending {
 struct Execution<'a, 'i> {
     image: &'a ImageFacts<'i>,
     operations: &'a [Operation],
-    jumps: &'a [(u32, Vec<u32>)],
-    function: u32,
-    self_sites: &'a [u32],
+    jumps: &'a [(Address<Image>, Vec<Address<Image>>)],
+    function: Address<Image>,
+    self_sites: &'a [Address<Image>],
 }
 
 impl Execution<'_, '_> {
-    fn index(&self, target: u32) -> Option<usize> {
+    fn index(&self, target: Address<Image>) -> Option<usize> {
         self.operations
             .binary_search_by_key(&target, |operation| operation.pc)
             .ok()
     }
 
-    fn malformed_local_target(&self, target: u32) -> bool {
+    fn malformed_local_target(&self, target: Address<Image>) -> bool {
         let Some(last) = self.operations.last() else {
             return true;
         };
         target >= self.function
-            && target < last.pc + u32::from(last.length)
+            && last
+                .pc
+                .checked_add(Offset::from(last.length))
+                .is_none_or(|end| target < end)
             && self.index(target).is_none()
     }
 
@@ -223,7 +226,7 @@ impl Execution<'_, '_> {
     fn step(
         &self,
         state: &mut State,
-        pc: u32,
+        pc: Address<Image>,
         operation: SemanticOp,
         control: &mut Work,
     ) -> Result<bool> {
@@ -244,7 +247,7 @@ impl Execution<'_, '_> {
                 state.write(
                     dest,
                     Value::Constant(if pc_relative {
-                        pc.wrapping_add(value)
+                        pc.get().wrapping_add(value)
                     } else {
                         value
                     }),
@@ -339,8 +342,8 @@ impl Execution<'_, '_> {
                 let Some(operation) = self.operations.get(path.at) else {
                     return Ok(None);
                 };
-                let next_pc = operation.pc.wrapping_add(u32::from(operation.length));
-                let mut next = self.index(next_pc);
+                let next = operation.pc.checked_add(Offset::from(operation.length));
+                let mut next = next.and_then(|next_pc| self.index(next_pc));
                 let mut tail_exit = false;
                 match operation.flow {
                     // A trap or an environment call or breakpoint leaves the
@@ -352,7 +355,9 @@ impl Execution<'_, '_> {
                         let Some((test, left, right)) = operation.branch else {
                             return Ok(None);
                         };
-                        let target_pc = operation.pc.wrapping_add(displacement as u32);
+                        // The target is the machine's word, wrapping as RV32 does.
+                        let target_pc =
+                            Address::new(operation.pc.get().wrapping_add(displacement as u32));
                         let target = self.index(target_pc);
                         if target.is_none() {
                             return Ok(None);
@@ -377,7 +382,8 @@ impl Execution<'_, '_> {
                         // graph edge; it cannot lead to local code again.
                     }
                     InstructionFlow::Jump { displacement, link } => {
-                        let target = operation.pc.wrapping_add(displacement as u32);
+                        let target =
+                            Address::new(operation.pc.get().wrapping_add(displacement as u32));
                         if self.malformed_local_target(target) {
                             return Ok(None);
                         }
@@ -402,7 +408,9 @@ impl Execution<'_, '_> {
                     }
                     InstructionFlow::Indirect { base, offset, link } => {
                         let target = match path.state.register(base) {
-                            Value::Constant(value) => Some(value.wrapping_add(offset as u32) & !1),
+                            Value::Constant(value) => {
+                                Some(Address::new(value.wrapping_add(offset as u32) & !1))
+                            }
                             _ => None,
                         };
                         if link {
@@ -438,10 +446,11 @@ impl Execution<'_, '_> {
                             // The sweep's proven complete jump table gives
                             // every local successor of an unknown dispatch.
                             for target in targets {
-                                if self.malformed_local_target(*target & !1) {
+                                let target = Address::new(target.get() & !1);
+                                if self.malformed_local_target(target) {
                                     return Ok(None);
                                 }
-                                if let Some(target) = self.index(*target & !1) {
+                                if let Some(target) = self.index(target) {
                                     if pending.len() >= MAX_PENDING {
                                         return Ok(None);
                                     }
@@ -481,12 +490,12 @@ pub(crate) fn terminal_callees(
     image: &ImageFacts<'_>,
     function: &Function,
     transfers: &[Transfer],
-    jumps: &[(u32, Vec<u32>)],
+    jumps: &[(Address<Image>, Vec<Address<Image>>)],
     control: &mut Work,
 ) -> Result<bool> {
     let mut self_sites = Vec::new();
     for transfer in transfers {
-        if transfer.target == Some(function.address.get()) && transfer.kind == TransferKind::Call {
+        if transfer.target == Some(function.address) && transfer.kind == TransferKind::Call {
             self_sites.push(transfer.site);
         }
     }
@@ -496,10 +505,10 @@ pub(crate) fn terminal_callees(
     let bytes = image::function_bytes(image.file(), function)?;
     let isa = crate::set::decoder(image)?;
     let mut operations = Vec::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
+    let mut walk = image::Walk::of(function);
+    while walk.index < bytes.len() {
         control.checkpoint(1)?;
-        let Some(remaining) = bytes.get(offset..) else {
+        let Some(remaining) = bytes.get(walk.index..) else {
             return Ok(false);
         };
         let Some(decoded) = isa.decode(remaining) else {
@@ -508,18 +517,22 @@ pub(crate) fn terminal_callees(
         if operations.len() >= MAX_INSTRUCTIONS {
             return Ok(false);
         }
-        let length = usize::from(decoded.length);
-        let Some(raw) = remaining.get(..length) else {
+        let Some(length) = image::length(decoded.length) else {
+            return Ok(false);
+        };
+        let Some(raw) = remaining.get(..length.bytes()) else {
             return Ok(false);
         };
         operations.push(Operation {
-            pc: function.address.get() + offset as u32,
-            length: decoded.length,
+            pc: walk.pc,
+            length,
             flow: decoded.flow,
             steps: isa.lift(raw),
             branch: isa.branch(raw),
         });
-        offset += length;
+        if !walk.step(length) {
+            break;
+        }
     }
     if operations.is_empty() {
         return Ok(false);
@@ -528,7 +541,7 @@ pub(crate) fn terminal_callees(
         image,
         operations: &operations,
         jumps,
-        function: function.address.get(),
+        function: function.address,
         self_sites: &self_sites,
     };
     let Some(seeds) = execution.run(State::entry(), false, control)? else {

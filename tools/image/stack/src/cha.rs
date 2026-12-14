@@ -4,6 +4,7 @@
 use crate::dwarf::{Entry, Reader, Unit, reference, text};
 use crate::{Fact, Resolutions, TransferKind};
 use oer_tools_analysis_elf::dwarf::gimli;
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Result, Work};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -103,7 +104,7 @@ pub struct TypeFacts {
     types: BTreeMap<usize, Type>,
     /// Pieces of global variables: address, bytes (`None` for the whole
     /// variable), offset in the variable, the variable's type.
-    globals: Vec<(u32, Option<u64>, u64, usize)>,
+    globals: Vec<(Address<Image>, Option<u64>, u64, usize)>,
     /// Storage subroutine signatures, by DIE.
     signatures: BTreeMap<usize, Signature>,
 }
@@ -285,7 +286,11 @@ impl TypeFacts {
     /// The address of every object of the type `name` that a static holds,
     /// whole or as a member or array element at any depth (never behind a
     /// pointer), whether its section has contents or not.
-    pub(crate) fn static_objects(&self, name: &str, control: &mut Work) -> Result<Vec<u32>> {
+    pub(crate) fn static_objects(
+        &self,
+        name: &str,
+        control: &mut Work,
+    ) -> Result<Vec<Address<Image>>> {
         #[allow(clippy::too_many_arguments)]
         fn visit(
             facts: &TypeFacts,
@@ -347,7 +352,8 @@ impl TypeFacts {
                 if bytes.is_some_and(|bytes| within >= bytes) {
                     continue;
                 }
-                if let Some(address) = u32::try_from(within)
+                // The bytes into the variable, from its type's layout.
+                if let Some(address) = Offset::of_field("variable offset", within)
                     .ok()
                     .and_then(|within| start.checked_add(within))
                 {
@@ -371,7 +377,7 @@ impl TypeFacts {
         control: &mut Work,
     ) -> Result<()> {
         let mut operations = (*expression).operations(encoding);
-        let mut pending: Option<u32> = None;
+        let mut pending: Option<Address<Image>> = None;
         let mut at = 0u64;
         let mut pieces = Vec::new();
         let mut static_location = true;
@@ -383,10 +389,13 @@ impl TypeFacts {
                     | gimli::Operation::Piece { .. }
             );
             match operation {
-                gimli::Operation::Address { address } => pending = u32::try_from(address).ok(),
+                gimli::Operation::Address { address } => {
+                    pending = Address::of_field("DW_OP_addr", address).ok();
+                }
                 gimli::Operation::PlusConstant { value } => {
-                    pending =
-                        pending.and_then(|address| address.checked_add(u32::try_from(value).ok()?));
+                    pending = pending.and_then(|address| {
+                        address.checked_add(Offset::of_field("DW_OP_plus_uconst", value).ok()?)
+                    });
                 }
                 gimli::Operation::Piece { size_in_bits, .. } => {
                     let bytes = size_in_bits / 8;
@@ -478,16 +487,22 @@ impl TypeFacts {
 
     /// The function-pointer field a load from `address` reads, when exactly
     /// one global field there is one.
-    fn field(&self, address: u32) -> Option<Field> {
+    fn field(&self, address: Address<Image>) -> Option<Field> {
         let mut found = BTreeSet::new();
         for &(start, bytes, at, ty) in &self.globals {
             let Some(bytes) = bytes.or_else(|| self.size(ty)) else {
                 continue;
             };
-            if address < start || u64::from(address - start) >= bytes {
+            let Some(within) = address
+                .checked_sub(start)
+                .map(|within| u64::from(within.get()))
+            else {
+                continue;
+            };
+            if within >= bytes {
                 continue;
             }
-            self.fields_at(ty, at + u64::from(address - start), 0, &mut found);
+            self.fields_at(ty, at + within, 0, &mut found);
         }
         (found.len() == 1).then(|| *found.first().expect("one"))
     }
@@ -521,7 +536,7 @@ pub fn function_pointer_resolutions(
     let types = audit.types;
     let mut resolutions = Resolutions::new();
     for facts in analysis.functions.values() {
-        if !audit.owns(facts.function.address.get()) {
+        if !audit.owns(facts.function.address) {
             continue;
         }
         for transfer in &facts.transfers {
@@ -533,7 +548,8 @@ pub fn function_pointer_resolutions(
             let Some(load) = transfer.load else { continue };
             let address = load.address.or_else(|| {
                 let base = facts.unresolved_registers.get(&transfer.site)?[load.base as usize]?;
-                Some(base.wrapping_add(load.offset as u32))
+                // The base register's word and the load's offset: its address.
+                Some(Address::new(base.wrapping_add(load.offset as u32)))
             });
             let Some(field) = address.and_then(|address| types.field(address)) else {
                 continue;
@@ -632,7 +648,11 @@ mod tests {
                     &mut Work::new(u64::MAX),
                 )
                 .unwrap();
-            facts.globals
+            facts
+                .globals
+                .into_iter()
+                .map(|(address, bytes, at, ty)| (address.get(), bytes, at, ty))
+                .collect::<Vec<_>>()
         };
         // Address plus constant, including function-local statics.
         let merged = [0x03, 0, 0x20, 0, 0, 0x23, 8];

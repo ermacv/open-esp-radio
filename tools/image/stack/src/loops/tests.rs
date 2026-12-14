@@ -1,4 +1,13 @@
-use super::head;
+use oer_tools_analysis_riscv_decode::{Address, Image};
+
+/// [`super::head`] over the tests' words, each an address.
+fn head(edges: &[(u32, u32)], entry: u32, address: u32) -> Option<u32> {
+    let edges: Vec<(Address<Image>, Address<Image>)> = edges
+        .iter()
+        .map(|&(from, to)| (Address::new(from), Address::new(to)))
+        .collect();
+    super::head(&edges, Address::new(entry), Address::new(address)).map(Address::get)
+}
 
 /// Straight code from `0` to `n` by fall-through, in steps of 4.
 fn straight(n: u32) -> Vec<(u32, u32)> {

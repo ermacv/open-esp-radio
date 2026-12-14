@@ -10,6 +10,11 @@
 //! instructions. Instructions are not time: a read of a device's word, a
 //! wait of the hardware and a memory's speed are not in them.
 
+use oer_tools_analysis_riscv_decode::{Address, Image};
+
+/// A node of a graph the stretch walks: an instruction's or a function's
+/// address.
+type Node = Address<Image>;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Analysis, FunctionFacts, Resolutions, TransferKind};
@@ -17,8 +22,8 @@ use crate::{Analysis, FunctionFacts, Resolutions, TransferKind};
 /// A loop on a stretch's path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Loop {
-    pub function: u32,
-    pub head: u32,
+    pub function: Node,
+    pub head: Node,
     /// The loop's own instructions, its calls' not counted.
     pub instructions: u64,
     /// Its body calls a function.
@@ -29,9 +34,9 @@ pub struct Loop {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Open {
     /// A call at the site whose targets nothing resolves.
-    Call(u32),
+    Call(Node),
     /// A recursion into the function.
-    Recursion(u32),
+    Recursion(Node),
 }
 
 /// The longest stretch from a start.
@@ -42,7 +47,7 @@ pub struct Stretch {
     pub instructions: u64,
     /// The functions of the path, each with the instructions it adds of its
     /// own and how many times the path enters it.
-    pub functions: BTreeMap<u32, (u64, u64)>,
+    pub functions: BTreeMap<Node, (u64, u64)>,
     /// Each loop once, in the order the path meets it.
     pub loops: Vec<Loop>,
     pub open: BTreeSet<Open>,
@@ -74,18 +79,18 @@ impl Stretch {
 /// One function's graph: its instructions, internal edges, the calls at
 /// each instruction and where its paths end.
 struct Graph {
-    entry: u32,
-    nodes: Vec<u32>,
-    successors: BTreeMap<u32, Vec<u32>>,
-    predecessors: BTreeMap<u32, Vec<u32>>,
+    entry: Node,
+    nodes: Vec<Node>,
+    successors: BTreeMap<Node, Vec<Node>>,
+    predecessors: BTreeMap<Node, Vec<Node>>,
 }
 
 impl Graph {
     fn of(facts: &FunctionFacts) -> Self {
-        let entry = facts.function.address.get();
-        let mut nodes: BTreeSet<u32> = BTreeSet::from([entry]);
-        let mut successors: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        let mut predecessors: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let entry = facts.function.address;
+        let mut nodes: BTreeSet<Node> = BTreeSet::from([entry]);
+        let mut successors: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
+        let mut predecessors: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
         for &(from, to) in &facts.edges {
             nodes.insert(from);
             nodes.insert(to);
@@ -100,13 +105,13 @@ impl Graph {
         }
     }
 
-    fn next(&self, node: u32) -> &[u32] {
+    fn next(&self, node: Node) -> &[Node] {
         self.successors.get(&node).map_or(&[], Vec::as_slice)
     }
 
     /// A depth-first search from `start`: the edges back to a node on its
     /// stack, and the nodes in the order they finish.
-    fn search(&self, start: u32) -> (BTreeSet<(u32, u32)>, Vec<u32>) {
+    fn search(&self, start: Node) -> (BTreeSet<(Node, Node)>, Vec<Node>) {
         let mut back = BTreeSet::new();
         let mut order = Vec::new();
         let mut seen = BTreeSet::from([start]);
@@ -138,10 +143,10 @@ impl Graph {
     /// search's stack (the head among them), which finishes after it, so no
     /// length is known there yet and none is read. A back edge is not
     /// taken without being named.
-    fn pass(&self, head: u32, members: &[u32]) -> u64 {
-        let inside: BTreeSet<u32> = members.iter().copied().collect();
+    fn pass(&self, head: Node, members: &[Node]) -> u64 {
+        let inside: BTreeSet<Node> = members.iter().copied().collect();
         let (_, order) = self.search(head);
-        let mut longest: BTreeMap<u32, u64> = BTreeMap::new();
+        let mut longest: BTreeMap<Node, u64> = BTreeMap::new();
         for node in order.into_iter().filter(|node| inside.contains(node)) {
             let further = self
                 .next(node)
@@ -157,7 +162,7 @@ impl Graph {
 
     /// The strongly connected parts of the graph (Kosaraju, iterative):
     /// each node's part, and the parts' nodes.
-    fn parts(&self) -> (BTreeMap<u32, usize>, Vec<Vec<u32>>) {
+    fn parts(&self) -> (BTreeMap<Node, usize>, Vec<Vec<Node>>) {
         let mut seen = BTreeSet::new();
         let mut order = Vec::new();
         for &start in &self.nodes {
@@ -211,12 +216,12 @@ pub enum End<'e> {
     /// At the function's returns and tail transfers.
     Return,
     /// Also at any of these instructions, and before them.
-    At(&'e BTreeSet<u32>),
+    At(&'e BTreeSet<Node>),
 }
 
 impl Analysis {
     /// The longest stretch from `root`'s entry to its return.
-    pub fn stretch(&self, root: u32, resolutions: &Resolutions) -> Stretch {
+    pub fn stretch(&self, root: Node, resolutions: &Resolutions) -> Stretch {
         let mut memo = BTreeMap::new();
         self.longest(
             root,
@@ -231,8 +236,8 @@ impl Analysis {
     /// The longest stretch in `function` from `start` (counted) to `end`.
     pub fn stretch_from(
         &self,
-        function: u32,
-        start: u32,
+        function: Node,
+        start: Node,
         end: End<'_>,
         resolutions: &Resolutions,
     ) -> Stretch {
@@ -253,11 +258,11 @@ impl Analysis {
         &self,
         facts: &FunctionFacts,
         resolutions: &Resolutions,
-    ) -> (BTreeMap<u32, Vec<u32>>, BTreeSet<u32>) {
-        let mut calls: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    ) -> (BTreeMap<Node, Vec<Node>>, BTreeSet<Node>) {
+        let mut calls: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
         let mut unresolved = BTreeSet::new();
         for transfer in &facts.transfers {
-            let targets: Vec<u32> = match transfer.target {
+            let targets: Vec<Node> = match transfer.target {
                 Some(target) => vec![target],
                 None => match resolutions.get(transfer.site) {
                     Some(resolved) if resolved.resolves() => {
@@ -275,7 +280,7 @@ impl Analysis {
                     !resolutions.is_exit(*target) && self.functions.contains_key(target)
                 })
                 .filter(|&target| {
-                    transfer.kind == TransferKind::Call || target != facts.function.address.get()
+                    transfer.kind == TransferKind::Call || target != facts.function.address
                 });
             calls.entry(transfer.site).or_default().extend(targets);
         }
@@ -284,12 +289,12 @@ impl Analysis {
 
     fn longest(
         &self,
-        function: u32,
-        start: Option<u32>,
+        function: Node,
+        start: Option<Node>,
         end: End<'_>,
         resolutions: &Resolutions,
-        memo: &mut BTreeMap<u32, Stretch>,
-        stack: &mut Vec<u32>,
+        memo: &mut BTreeMap<Node, Stretch>,
+        stack: &mut Vec<Node>,
     ) -> Stretch {
         let whole = start.is_none() && matches!(end, End::Return);
         if whole && let Some(known) = memo.get(&function) {
@@ -307,7 +312,7 @@ impl Analysis {
         let graph = Graph::of(facts);
         let (calls, unresolved) = self.calls_of(facts, resolutions);
         // Each instruction's weight: itself and the longest of its calls.
-        let mut below: BTreeMap<u32, Stretch> = BTreeMap::new();
+        let mut below: BTreeMap<Node, Stretch> = BTreeMap::new();
         for (&site, targets) in &calls {
             let mut best = Stretch::default();
             for &target in targets {
@@ -318,7 +323,7 @@ impl Analysis {
             }
             below.insert(site, best);
         }
-        let ends_at = |node: u32| matches!(end, End::At(set) if set.contains(&node));
+        let ends_at = |node: Node| matches!(end, End::At(set) if set.contains(&node));
         let first = start.unwrap_or(graph.entry);
         let (part_of, parts) = graph.parts();
         // A depth-first search from the start: its back edges close the
@@ -331,20 +336,20 @@ impl Analysis {
         // taken, so no path closes a loop (as in `Graph::pass`).
         // Where a path may end: an instruction with no successor (a return,
         // a tail transfer, a trap), or one before an end.
-        let exit = |node: u32| {
+        let exit = |node: Node| {
             graph.next(node).is_empty() || graph.next(node).iter().any(|&next| ends_at(next))
         };
-        let weight = |node: u32| {
+        let weight = |node: Node| {
             1_u64.saturating_add(below.get(&node).map_or(0, |callee| callee.instructions))
         };
         // The longest from each node to where a path may end; none where no
         // path from it ends without closing a loop.
-        let mut longest: BTreeMap<u32, (u64, Option<u32>)> = BTreeMap::new();
+        let mut longest: BTreeMap<Node, (u64, Option<Node>)> = BTreeMap::new();
         for &node in &order {
             if ends_at(node) && node != first {
                 continue;
             }
-            let mut best: Option<(u64, Option<u32>)> = exit(node).then_some((0, None));
+            let mut best: Option<(u64, Option<Node>)> = exit(node).then_some((0, None));
             for &next in graph.next(node) {
                 if ends_at(next) {
                     continue;

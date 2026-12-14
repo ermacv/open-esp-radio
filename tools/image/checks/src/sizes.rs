@@ -2,7 +2,6 @@
 //! they neither run an analysis nor decide a check's verdict. What they
 //! measure is the record's ([`oer_tools_image_report::memory`]).
 use crate::{Result, stack::Image};
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_chip_profile::{Profile, policy::Storage};
 use oer_tools_image_report::memory::{
     Filler, Hole, Measurements, Memory, Resources, Section, SectionClass, StackBound,
@@ -126,7 +125,7 @@ pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> 
     let functions: BTreeMap<_, _> = image.functions.iter().map(|f| (f.address, f)).collect();
     for (&address, &bytes) in &image.stack_sizes {
         let function = functions
-            .get(&Address::new(address))
+            .get(&address)
             .ok_or_else(|| format!("sizes: unnamed frame at {address:#x}"))?;
         for name in &function.names {
             out.frames
@@ -223,10 +222,16 @@ fn bound(
     };
     for &(site, reason) in &bound.unresolved {
         let (function, offset) = match image.analysis.functions.range(..=site).next_back() {
-            Some((&start, facts)) if site - start < facts.function.size => (
-                oer_tools_analysis_elf::demangle(&facts.function.label()),
-                site - start,
-            ),
+            Some((&start, facts))
+                if site
+                    .checked_sub(start)
+                    .is_some_and(|offset| offset.get() < facts.function.size) =>
+            {
+                (
+                    oer_tools_analysis_elf::demangle(&facts.function.label()),
+                    site.checked_sub(start).map_or(0, |offset| offset.get()),
+                )
+            }
             _ => (format!("unmapped:{site:#x}"), 0),
         };
         holes.insert(Hole {

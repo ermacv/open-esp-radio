@@ -2,6 +2,7 @@
 
 use super::Result;
 use oer_chips_family_facts::{Memory, RegionKind};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_image_stack::{
     Analysis, Class, Function, HartStack, Resolutions, Stacks, task_poll_sites,
 };
@@ -38,8 +39,13 @@ impl Location {
     /// `memory` that holds it: RAM in the DMA window is the SRAM, cached
     /// read-only memory flash, cached RAM PSRAM; outside every region, ROM,
     /// unless it is one of `own` functions.
-    pub(crate) fn of(memory: &Memory, own: &BTreeSet<u32>, address: u32, size: u32) -> Self {
-        let start = u64::from(address);
+    pub(crate) fn of(
+        memory: &Memory,
+        own: &BTreeSet<Address<Space>>,
+        address: Address<Space>,
+        size: u32,
+    ) -> Self {
+        let start = u64::from(address.get());
         let end = start + u64::from(size.max(1));
         match memory.region_of(start, end).map(|at| at.attributes) {
             Some(at) if at.kind == RegionKind::Dma => Self::Sram,
@@ -94,13 +100,13 @@ pub(super) struct ContextCode {
     /// The level's class ([`super::classes::context_class`]); `None` for the
     /// exception.
     pub class: Option<Class>,
-    pub strict: BTreeSet<u32>,
-    pub tasks: BTreeSet<u32>,
-    pub task_roots: BTreeSet<u32>,
-    pub cached_paths: BTreeMap<u32, Vec<u32>>,
+    pub strict: BTreeSet<Address<Space>>,
+    pub tasks: BTreeSet<Address<Space>>,
+    pub task_roots: BTreeSet<Address<Space>>,
+    pub cached_paths: BTreeMap<Address<Space>, Vec<Address<Space>>>,
     /// Calls into the panic machinery from the strict code, by caller and
     /// callee: reported, not gated.
-    pub panics: Vec<(u32, u32)>,
+    pub panics: Vec<(Address<Space>, Address<Space>)>,
 }
 
 impl fmt::Display for ContextCode {
@@ -119,8 +125,8 @@ impl fmt::Display for ContextCode {
 #[derive(Debug, Default)]
 pub struct CodePlacement {
     pub(super) contexts: Vec<ContextCode>,
-    pub(super) functions: BTreeMap<u32, PlacedFunction>,
-    pub(super) panic: BTreeSet<u32>,
+    pub(super) functions: BTreeMap<Address<Space>, PlacedFunction>,
+    pub(super) panic: BTreeSet<Address<Space>>,
 }
 
 impl CodePlacement {
@@ -144,7 +150,9 @@ impl CodePlacement {
 
     /// The handler code in cached memory with its path from its level's
     /// root, by context: as the interrupt check found it.
-    pub(crate) fn cached_paths(&self) -> impl Iterator<Item = (String, u32, &[u32])> + '_ {
+    pub(crate) fn cached_paths(
+        &self,
+    ) -> impl Iterator<Item = (String, Address<Space>, &[Address<Space>])> + '_ {
         self.contexts.iter().flat_map(|context| {
             context
                 .cached_paths
@@ -155,7 +163,7 @@ impl CodePlacement {
 
     /// The resolved strict functions still in cached memory, by address and size.
     /// The image linker consumes this same partition as the final check.
-    pub fn strict_cached(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+    pub fn strict_cached(&self) -> impl Iterator<Item = (Address<Space>, u32)> + '_ {
         self.functions.iter().filter_map(|(&address, function)| {
             (function.role == Role::Strict && function.location.cached())
                 .then_some((address, function.size))
@@ -168,7 +176,7 @@ impl CodePlacement {
         own: &[Function],
         harts: &[HartStack],
         inputs: &Stacks<'_>,
-        panic: BTreeSet<u32>,
+        panic: BTreeSet<Address<Space>>,
         memory: &Memory,
     ) -> Result<Self> {
         let mut contexts = Vec::new();
@@ -235,7 +243,10 @@ impl CodePlacement {
                     .copied()
                     .filter(|address| {
                         memory.cached().iter().any(|region| {
-                            region.contains_range(u64::from(*address), u64::from(*address) + 4)
+                            region.contains_range(
+                                u64::from(address.get()),
+                                u64::from(address.get()) + 4,
+                            )
                         })
                     })
                     .collect();
@@ -254,7 +265,7 @@ impl CodePlacement {
                 });
             }
         }
-        let own: BTreeSet<_> = own.iter().map(|function| function.address.get()).collect();
+        let own: BTreeSet<_> = own.iter().map(|function| function.address).collect();
         let functions = strict
             .union(&tasks)
             .filter_map(|&address| {
@@ -285,10 +296,10 @@ impl CodePlacement {
     /// executor task code in PSRAM, as the record holds them.
     pub(super) fn summary(
         &self,
-        name: impl Fn(u32) -> String,
+        name: impl Fn(Address<Space>) -> String,
     ) -> oer_tools_image_report::interrupts::CodeSummary {
         use oer_tools_image_report::interrupts::{CodeSummary, LevelCode};
-        let count = |addresses: &BTreeSet<u32>| {
+        let count = |addresses: &BTreeSet<Address<Space>>| {
             addresses
                 .iter()
                 .filter_map(|address| self.functions.get(address))
@@ -379,7 +390,7 @@ impl CodePlacement {
     /// Each strict function in cached memory and the path to it, by context.
     pub(super) fn paths(
         &self,
-        name: impl Fn(u32) -> String,
+        name: impl Fn(Address<Space>) -> String,
     ) -> Vec<oer_tools_image_report::interrupts::CachedPath> {
         let mut paths = Vec::new();
         for context in &self.contexts {
@@ -393,13 +404,13 @@ impl CodePlacement {
                     .to_owned();
                 paths.push(oer_tools_image_report::interrupts::CachedPath {
                     krate,
-                    address,
+                    address: address.get(),
                     size: self
                         .functions
                         .get(&address)
                         .map_or(0, |function| function.size),
                     context: context.to_string(),
-                    path: path.iter().map(|&step| (name(step), step)).collect(),
+                    path: path.iter().map(|&step| (name(step), step.get())).collect(),
                     function: label,
                 });
             }
@@ -415,12 +426,12 @@ pub(super) mod tests;
 /// Direct targets take precedence over supplemental resolutions, as in Walk.
 fn paths(
     analysis: &Analysis,
-    roots: &BTreeSet<u32>,
+    roots: &BTreeSet<Address<Space>>,
     resolutions: &Resolutions,
-    cut: &BTreeSet<u32>,
-    allowed: &BTreeSet<u32>,
-    wanted: &BTreeSet<u32>,
-) -> BTreeMap<u32, Vec<u32>> {
+    cut: &BTreeSet<Address<Space>>,
+    allowed: &BTreeSet<Address<Space>>,
+    wanted: &BTreeSet<Address<Space>>,
+) -> BTreeMap<Address<Space>, Vec<Address<Space>>> {
     if wanted.is_empty() {
         return BTreeMap::new();
     }

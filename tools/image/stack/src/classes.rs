@@ -47,7 +47,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_analysis_riscv_decode::Reg;
+use oer_tools_analysis_riscv_decode::{Address, Image, Reg};
 
 use crate::Reason;
 use crate::archive::{self, Exit};
@@ -58,28 +58,35 @@ use crate::taken::{self, Class};
 #[derive(Clone, Debug, Default)]
 pub struct View {
     /// Every function's raw names, by its entry.
-    pub functions: BTreeMap<u32, Vec<String>>,
+    pub functions: BTreeMap<Address<Image>, Vec<String>>,
     /// Every indirect site the image's code leaves unresolved, with the
     /// entry of the function that holds it.
-    pub sites: Vec<(u32, u32)>,
+    pub sites: Vec<(Address<Image>, Address<Image>)>,
     /// Every function entry a relocation makes: the relocation's address
     /// and the entry.
-    pub addresses: Vec<(u32, u32)>,
+    pub addresses: Vec<(Address<Image>, Address<Image>)>,
     /// The entries the pipeline declares and the image was checked to hold
     /// (the roots), and the layout's bounds that equal a function's entry.
-    pub declared: BTreeSet<u32>,
+    pub declared: BTreeSet<Address<Image>>,
     /// The extents (start, end) of the objects the pipeline generates whose
     /// every word is an entry the hardware enters: the vector table, for
     /// every hart of the chip, a hart this image leaves unused among them.
-    pub declared_holders: Vec<(u32, u32)>,
+    pub declared_holders: Vec<(Address<Image>, Address<Image>)>,
 }
 
 impl View {
     /// The entry of the function that holds `address`, if one does.
-    fn holder(&self, address: u32, sizes: &BTreeMap<u32, u32>) -> Option<u32> {
+    fn holder(
+        &self,
+        address: Address<Image>,
+        sizes: &BTreeMap<Address<Image>, u32>,
+    ) -> Option<Address<Image>> {
         let (&entry, _) = self.functions.range(..=address).next_back()?;
         let size = sizes.get(&entry).copied().unwrap_or(0);
-        (u64::from(address) < u64::from(entry) + u64::from(size)).then_some(entry)
+        address
+            .checked_sub(entry)
+            .is_some_and(|offset| offset.get() < size)
+            .then_some(entry)
     }
 }
 
@@ -87,9 +94,9 @@ impl View {
 pub fn view(
     image: &oer_tools_analysis_riscv_program::facts::ImageFacts<'_>,
     analysis: &crate::Analysis,
-    declared: BTreeSet<u32>,
-    declared_holders: Vec<(u32, u32)>,
-) -> (View, BTreeMap<u32, u32>) {
+    declared: BTreeSet<Address<Image>>,
+    declared_holders: Vec<(Address<Image>, Address<Image>)>,
+) -> (View, BTreeMap<Address<Image>, u32>) {
     let mut view = View {
         declared,
         declared_holders,
@@ -127,7 +134,7 @@ pub fn view(
         if !analysis.functions.contains_key(&value) {
             continue;
         }
-        if let Ok(at) = u32::try_from(address_use.relocation.at) {
+        if let Ok(at) = Address::of_field("relocation offset", address_use.relocation.at) {
             view.addresses.push((at, value));
         }
     }
@@ -291,7 +298,7 @@ fn rule_3(read: &archive::Read) -> bool {
     )
 }
 
-fn label(names: Option<&Vec<String>>, address: u32) -> String {
+fn label(names: Option<&Vec<String>>, address: Address<Image>) -> String {
     names
         .and_then(|names| names.first())
         .cloned()
@@ -316,13 +323,17 @@ fn describe(classes: &BTreeSet<&Class>) -> String {
 
 /// The resolutions of `fact` over the image `view` (`sizes`: each
 /// function's size by entry).
-pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) -> Resolutions {
+pub fn resolutions(
+    view: &View,
+    sizes: &BTreeMap<Address<Image>, u32>,
+    fact: &taken::Fact,
+) -> Resolutions {
     let mut resolutions = Resolutions::new();
     // Refusals of the image: missing facts, forging forms.
     for unit in fact.missing() {
         if let taken::Coverage::Missing { why } = &unit.coverage {
             resolutions.refuse_facts(Refused {
-                at: 0,
+                at: Address::new(0),
                 reason: Reason::FactsMissing,
                 detail: format!("{} ({}): {why}", unit.name, unit.file.display()),
             });
@@ -330,7 +341,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
     }
     for forged in &fact.refusals {
         resolutions.refuse_facts(Refused {
-            at: 0,
+            at: Address::new(0),
             reason: Reason::Forged,
             detail: format!(
                 "{:?} in {} at {}: {}",
@@ -344,7 +355,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
         .iter()
         .map(|read| read.symbol.as_str())
         .collect();
-    let mut by_name: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut by_name: BTreeMap<&str, Address<Image>> = BTreeMap::new();
     for (&entry, names) in &view.functions {
         for name in names {
             by_name.insert(name.as_str(), entry);
@@ -352,7 +363,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
     }
     // Rule 2 by function: a function of ours whose closure reaches a
     // refusing archive function.
-    let mut closures: BTreeMap<u32, BTreeSet<&Class>> = BTreeMap::new();
+    let mut closures: BTreeMap<Address<Image>, BTreeSet<&Class>> = BTreeMap::new();
     for (&entry, names) in &view.functions {
         if let Some(symbol) = names.iter().find(|name| instances.contains(name.as_str())) {
             let (classes, refused) = index.closure(symbol);
@@ -394,7 +405,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
             // and the ROM keep today's facts.
             continue;
         };
-        let members: BTreeSet<u32> = classes
+        let members: BTreeSet<Address<Image>> = classes
             .iter()
             .flat_map(|class| index.members.get(class).into_iter().flatten())
             .filter_map(|symbol| by_name.get(symbol).copied())
@@ -406,7 +417,7 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
                 detail: format!(
                     "{}+{:#x}: classes {}",
                     label(view.functions.get(&entry), entry),
-                    site.wrapping_sub(entry),
+                    site.checked_sub(entry).map_or(0, |offset| offset.get()),
                     describe(classes)
                 ),
             });
@@ -415,12 +426,12 @@ pub fn resolutions(view: &View, sizes: &BTreeMap<u32, u32>, fact: &taken::Fact) 
         }
     }
     // The census.
-    let members: BTreeSet<u32> = fact
+    let members: BTreeSet<Address<Image>> = fact
         .targets
         .iter()
         .filter_map(|target| by_name.get(target.symbol.as_str()).copied())
         .collect();
-    let archive_functions: BTreeSet<u32> = view
+    let archive_functions: BTreeSet<Address<Image>> = view
         .functions
         .iter()
         .filter(|(_, names)| {

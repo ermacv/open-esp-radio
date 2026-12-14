@@ -111,7 +111,7 @@ mod trap;
 mod trap_semantics;
 mod wakers;
 
-use oer_tools_analysis_riscv_decode::Reg;
+use oer_tools_analysis_riscv_decode::{Address, Image, Reg};
 use oer_tools_analysis_riscv_model::{
     CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, Work,
 };
@@ -151,7 +151,7 @@ pub struct ImageResolutions {
     pub resolutions: Resolutions,
     /// The image's one waker vtable's four functions ([`waker_vtable`]):
     /// what a waker call reaches.
-    pub waker_vtable: Option<[u32; 4]>,
+    pub waker_vtable: Option<[Address<Image>; 4]>,
 }
 
 /// The common image-derived resolutions. Reuses the already captured ELF,
@@ -214,40 +214,40 @@ pub struct FunctionFacts {
     pub transfers: Vec<Transfer>,
     /// The indirect sites whose targets the machine code itself gives, by
     /// site: their [`Self::transfers`] carry the targets.
-    pub code_facts: BTreeMap<u32, CodeFact>,
+    pub code_facts: BTreeMap<Address<Image>, CodeFact>,
     /// Bytes below the entry `sp` at each transfer the value analysis
     /// reached; a transfer it did not reach is taken at the whole frame.
-    pub site_depths: BTreeMap<u32, u64>,
+    pub site_depths: BTreeMap<Address<Image>, u64>,
     /// The exact argument registers `a0..a7` at each direct call the value
     /// analysis reached, by site; `None` where a value is not exact.
-    pub call_arguments: BTreeMap<u32, [Option<u32>; 8]>,
+    pub call_arguments: BTreeMap<Address<Image>, [Option<u32>; 8]>,
     /// The base of the table each unresolved transfer loads its target
     /// from as `table[index]`, where it is known, by site.
-    pub table_bases: BTreeMap<u32, u32>,
+    pub table_bases: BTreeMap<Address<Image>, Address<Image>>,
     /// Its dispatches through a compiler's jump table at a constant of the
     /// sweep's linear facts, by site: with [`Self::table_bases`], what
     /// [`jump_tables`] checks a table by.
     pub jump_tables: Vec<TableDispatch>,
     /// The exact integer registers at each unresolved transfer the value
     /// analysis reached, by site.
-    pub unresolved_registers: BTreeMap<u32, [Option<u32>; 32]>,
+    pub unresolved_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
     /// Instructions that can lower the interrupt level, by site.
-    pub level_drops: Vec<(u32, LevelDrop)>,
+    pub level_drops: Vec<(Address<Image>, LevelDrop)>,
     /// Writes of `mcause` or `mintthresh`, by site and CSR.
-    pub trap_state_writes: Vec<(u32, u16)>,
+    pub trap_state_writes: Vec<(Address<Image>, u16)>,
     /// Floating-point instructions and floating-point CSR accesses, by site.
-    pub float_sites: Vec<u32>,
+    pub float_sites: Vec<Address<Image>>,
     /// What the analysis could not follow in the function's own code, by
     /// site, besides its unresolved transfers: an encoding the decoder
     /// refuses ([`Reason::Undecoded`]), a resolved target a refused summary
     /// leaves out ([`Reason::SummaryOmits`]), or a jump through `t0` that is
     /// no return by rule 3 ([`Reason::IndirectJump`]). Each leaves every
     /// bound that reaches the function partial.
-    pub holes: Vec<(u32, Reason)>,
+    pub holes: Vec<(Address<Image>, Reason)>,
     /// Calls that link `t0` (x5), by site in ascending order: the psABI's
     /// preserved-register contract holds across one only when its callee
     /// [keeps `sp`](Self::keeps_sp).
-    pub alternate_links: Vec<u32>,
+    pub alternate_links: Vec<Address<Image>>,
     /// Its jumps through `t0` with what rule 3 asks of the function itself,
     /// where it has one ([`AlternateReturn`]).
     pub alternate_return: Option<AlternateReturn>,
@@ -261,7 +261,7 @@ pub struct FunctionFacts {
     /// both ways of a branch and every entry of a followed jump table
     /// included, a call into the function itself excluded. An indirect jump
     /// the analysis did not follow has no edge ([`loop_head`]).
-    pub edges: Vec<(u32, u32)>,
+    pub edges: Vec<(Address<Image>, Address<Image>)>,
 }
 
 impl FunctionFacts {
@@ -270,8 +270,8 @@ impl FunctionFacts {
     /// passes there. An indirect jump the analysis did not follow has no
     /// edge: where the function has one, `None` does not say that no loop
     /// passes there.
-    pub fn loop_head(&self, address: u32) -> Option<u32> {
-        loops::head(&self.edges, self.function.address.get(), address)
+    pub fn loop_head(&self, address: Address<Image>) -> Option<Address<Image>> {
+        loops::head(&self.edges, self.function.address, address)
     }
 }
 
@@ -281,7 +281,7 @@ impl FunctionFacts {
 /// tail transfers). Who enters it the image answers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AlternateReturn {
-    pub sites: Vec<u32>,
+    pub sites: Vec<Address<Image>>,
     pub writes_t0: bool,
     pub exits: usize,
 }
@@ -509,7 +509,7 @@ impl fmt::Display for Reason {
 /// A root's worst-case bound, or why it has none.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Bound {
-    pub root: u32,
+    pub root: Address<Image>,
     /// Bytes below the root's entry `sp` on its deepest path; `None` unless
     /// nothing the root reaches is unresolved.
     pub bytes: Option<u64>,
@@ -520,38 +520,38 @@ pub struct Bound {
     pub partial: u64,
     /// What the root reaches that is unresolved: the site (or, for an
     /// unframed function or a cycle, the function) and its reason.
-    pub unresolved: Vec<(u32, Reason)>,
+    pub unresolved: Vec<(Address<Image>, Reason)>,
     /// Deepest path over what is resolved, root first, with each function's
     /// frame. A partial path when [`Self::bytes`] is `None`.
-    pub path: Vec<(u32, u64)>,
+    pub path: Vec<(Address<Image>, u64)>,
     /// Instructions that can lower the interrupt level in every function the
     /// root reaches over what is resolved.
-    pub level_drops: Vec<(u32, LevelDrop)>,
+    pub level_drops: Vec<(Address<Image>, LevelDrop)>,
     /// What the resolutions the root's walk took assume: a bound with any
     /// is conditional on them.
     pub assumptions: BTreeSet<Assumption>,
     /// Every indirect site the walk took, by site: the facts behind
     /// [`Self::assumptions`] and the machine code's own resolutions.
-    pub sites: BTreeMap<u32, TakenSite>,
+    pub sites: BTreeMap<Address<Image>, TakenSite>,
     /// Every function the root reaches over what is resolved, the root
     /// included: what checks of a context's code read.
-    pub reached: BTreeSet<u32>,
+    pub reached: BTreeSet<Address<Image>>,
     /// One actually traversed edge per non-root function, recorded at first
     /// discovery. Shared when interrupt vectors reuse a handler's bound.
-    pub predecessors: std::sync::Arc<BTreeMap<u32, Predecessor>>,
+    pub predecessors: std::sync::Arc<BTreeMap<Address<Image>, Predecessor>>,
 }
 
 /// The first edge by which a root's walk discovered a function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Predecessor {
-    pub caller: u32,
-    pub site: u32,
+    pub caller: Address<Image>,
+    pub site: Address<Image>,
 }
 
 impl Bound {
     /// One first-discovery witness, root first. Reconstructs parent links;
     /// it never searches the call graph. The root itself has an empty witness.
-    pub fn witness(&self, target: u32) -> Option<Vec<(u32, Predecessor)>> {
+    pub fn witness(&self, target: Address<Image>) -> Option<Vec<(Address<Image>, Predecessor)>> {
         if !self.reached.contains(&target) {
             return None;
         }
@@ -584,9 +584,9 @@ impl Bound {
 pub struct Analysis {
     /// Illegal-instruction semantics used for every function.
     pub traps: TrapSemantics,
-    pub functions: BTreeMap<u32, FunctionFacts>,
+    pub functions: BTreeMap<Address<Image>, FunctionFacts>,
     /// Address ranges of the executable sections of every analysed ELF.
-    pub code: Vec<(u32, u32)>,
+    pub code: Vec<(Address<Image>, Address<Image>)>,
     /// The summaries this image used: those of the functions it reaches.
     pub summaries: BTreeSet<String>,
 }
@@ -692,7 +692,7 @@ fn analyze_one(
         let mut facts = BTreeMap::new();
         for function in elf.functions() {
             let function = function_facts(elf, function.clone(), &sizes, observe, control)?;
-            facts.insert(function.function.address.get(), function);
+            facts.insert(function.function.address, function);
         }
         Ok(facts)
     })?;
@@ -710,10 +710,16 @@ fn analyze_one(
 
 /// The base of the table a transfer loads its target from, when known:
 /// a constant, or the exact value of its register at the site.
-fn table_base(transfer: &Transfer, registers: Option<&[Option<u32>; 32]>) -> Option<u32> {
+fn table_base(
+    transfer: &Transfer,
+    registers: Option<&[Option<u32>; 32]>,
+) -> Option<Address<Image>> {
     match transfer.table {
         Some(TableBase::Address(address)) => Some(address),
-        Some(TableBase::Register(r)) => registers.and_then(|registers| registers[r as usize]),
+        // The register's exact word is the table's address.
+        Some(TableBase::Register(r)) => registers
+            .and_then(|registers| registers[r as usize])
+            .map(Address::new),
         None => None,
     }
 }
@@ -738,23 +744,30 @@ fn table_entries(
 /// The jump that follows a table's `entries` from `site` inside `function`:
 /// its distinct non-null entries there, as code addresses in ascending
 /// order.
-fn table_jump(function: &Function, site: u32, entries: &[u32]) -> KnownJump {
-    let inside = |target: u32| {
-        target >= function.address.get() && target - function.address.get() < function.size
-    };
+fn table_jump(function: &Function, site: Address<Image>, entries: &[Address<Image>]) -> KnownJump {
+    let inside = |target: Address<Image>| inside(function, target);
+    // The analysis's jump record holds its addresses as the model's 64-bit
+    // fields: a border.
     let mut targets: Vec<u64> = entries
         .iter()
-        .filter(|&&entry| entry != 0)
-        .map(|entry| entry & !1)
+        .filter(|&&entry| entry != Address::new(0))
+        .map(|entry| Address::new(entry.get() & !1))
         .filter(|&target| inside(target))
-        .map(u64::from)
+        .map(|target| u64::from(target.get()))
         .collect();
     targets.sort_unstable();
     targets.dedup();
     KnownJump {
-        site: u64::from(site),
+        site: u64::from(site.get()),
         targets,
     }
+}
+
+/// Whether `target` lies in `function`'s code.
+fn inside(function: &Function, target: Address<Image>) -> bool {
+    target
+        .checked_sub(function.address)
+        .is_some_and(|offset| offset.get() < function.size)
 }
 
 /// Inspect one function with the same swept and common-engine table proofs
@@ -886,15 +899,13 @@ impl JumpTableSource for DispatchTables<'_> {
 fn function_facts(
     elf: &ImageFacts<'_>,
     function: Function,
-    sizes: &BTreeMap<u32, u64>,
+    sizes: &BTreeMap<Address<Image>, u64>,
     observe: &mut image::Observe<'_>,
     control: &mut Work,
 ) -> Result<FunctionFacts> {
     control.checkpoint(u64::from(function.size))?;
     let swept = sweep::transfers(elf, &function, control)?;
-    let inside = |target: u32| {
-        target >= function.address.get() && target - function.address.get() < function.size
-    };
+    let inside = |target: Address<Image>| inside(&function, target);
     let mut jumps: Vec<KnownJump> = Vec::new();
     for (site, entries) in &swept.jumps {
         let jump = table_jump(&function, *site, entries);
@@ -911,10 +922,10 @@ fn function_facts(
     if let Some(site) = observation.resolved_external_exit(&function) {
         let mut targets = Vec::new();
         for &(_, target, _) in observation.resolved.iter().filter(|(at, ..)| *at == site) {
-            targets.push(u64::from(target));
+            targets.push(u64::from(target.get()));
         }
         jumps.push(KnownJump {
-            site: u64::from(site),
+            site: u64::from(site.get()),
             targets,
         });
         // Recheck the complete graph, including all stack writes. A resolved
@@ -965,7 +976,8 @@ fn function_facts(
         // A Rust function pointer is never null: a zero entry is an empty
         // `Option<fn>` slot the code tests before calling.
         for &entry in &entries {
-            let target = entry & !1;
+            // The table's word, its low bit cleared, is the target.
+            let target = Address::new(entry & !1);
             if entry != 0 && (transfer.kind == TransferKind::Call || !inside(target)) {
                 targets.push(target);
             }
@@ -1038,7 +1050,7 @@ fn function_facts(
         }
     }
     let depth = observation.depth;
-    let recorded = sizes.get(&function.address.get()).copied();
+    let recorded = sizes.get(&function.address).copied();
     let (frame, source) = match (recorded, depth) {
         (Some(recorded), Some(depth)) if depth > recorded => {
             return Err(Error::new(
@@ -1076,7 +1088,7 @@ fn function_facts(
     }
     let terminal_recursive_callees =
         recursion::terminal_callees(elf, &function, &transfers, &swept.jumps, control)?;
-    let sites: Vec<u32> = swept
+    let sites: Vec<Address<Image>> = swept
         .returns
         .iter()
         .filter(|&&(_, register)| register == Reg::T0.number())
@@ -1131,7 +1143,7 @@ fn alternate_returns(
     image: &ImageFacts<'_>,
     control: &mut Work,
 ) -> Result<()> {
-    let mut links: BTreeMap<u32, Vec<u8>> = analysis
+    let mut links: BTreeMap<Address<Image>, Vec<u8>> = analysis
         .functions
         .iter()
         .filter(|(_, facts)| facts.alternate_return.is_some())
@@ -1166,7 +1178,7 @@ fn alternate_returns(
             entry.push(unknown);
         }
     }
-    if let Some(entry) = u32::try_from(image.file().entry())
+    if let Some(entry) = Address::of_field("ELF entry", image.file().entry())
         .ok()
         .and_then(|address| links.get_mut(&address))
     {
@@ -1199,13 +1211,13 @@ impl Analysis {
     }
 
     /// The worst-case bound of the function at `root`.
-    pub fn bound(&self, root: u32) -> Result<Bound> {
+    pub fn bound(&self, root: Address<Image>) -> Result<Bound> {
         self.bound_with(root, &Resolutions::new())
     }
 
     /// [`Self::bound`] with `resolutions` for the indirect sites the
     /// analysis left unresolved: such a site reaches each of its targets.
-    pub fn bound_with(&self, root: u32, resolutions: &Resolutions) -> Result<Bound> {
+    pub fn bound_with(&self, root: Address<Image>, resolutions: &Resolutions) -> Result<Bound> {
         self.bound_cut(root, resolutions, None)
     }
 
@@ -1214,18 +1226,18 @@ impl Analysis {
     /// reached. An empty cut gives exactly [`Self::bound_with`]'s inventory.
     pub fn reached_cut(
         &self,
-        root: u32,
+        root: Address<Image>,
         resolutions: &Resolutions,
-        cut: &BTreeSet<u32>,
-    ) -> Result<BTreeSet<u32>> {
+        cut: &BTreeSet<Address<Image>>,
+    ) -> Result<BTreeSet<Address<Image>>> {
         Ok(self.bound_cut(root, resolutions, Some(cut))?.reached)
     }
 
     fn bound_cut(
         &self,
-        root: u32,
+        root: Address<Image>,
         resolutions: &Resolutions,
-        cut: Option<&BTreeSet<u32>>,
+        cut: Option<&BTreeSet<Address<Image>>>,
     ) -> Result<Bound> {
         if !self.functions.contains_key(&root) {
             return Err(Error::new(
@@ -1320,7 +1332,11 @@ impl Analysis {
     /// direct call of `callee`, or the first call site where it is not
     /// exact. Complete only for a callee whose address nothing takes
     /// ([`taken_addresses`]): every call of it is then a direct one.
-    pub fn constant_arguments(&self, callee: u32, register: usize) -> Result<BTreeSet<u32>> {
+    pub fn constant_arguments(
+        &self,
+        callee: Address<Image>,
+        register: usize,
+    ) -> Result<BTreeSet<u32>> {
         let mut values = BTreeSet::new();
         for facts in self.functions.values() {
             for transfer in &facts.transfers {
@@ -1358,46 +1374,50 @@ impl Analysis {
     }
 
     /// Whether `address` lies inside a function's extent.
-    fn in_function(&self, address: u32) -> bool {
+    fn in_function(&self, address: Address<Image>) -> bool {
         self.functions
             .range(..=address)
             .next_back()
-            .is_some_and(|(&start, facts)| address.wrapping_sub(start) < facts.function.size)
+            .is_some_and(|(&start, facts)| {
+                address
+                    .checked_sub(start)
+                    .is_some_and(|offset| offset.get() < facts.function.size)
+            })
     }
 
-    fn in_code(&self, address: u32) -> bool {
+    fn in_code(&self, address: Address<Image>) -> bool {
         self.code
             .iter()
             .any(|&(start, end)| address >= start && address < end)
     }
 }
 
-type DepthPath = (u64, Vec<(u32, u64)>);
+type DepthPath = (u64, Vec<(Address<Image>, u64)>);
 
 struct Walk<'a> {
     analysis: &'a Analysis,
     resolutions: &'a Resolutions,
-    cut: Option<&'a BTreeSet<u32>>,
+    cut: Option<&'a BTreeSet<Address<Image>>>,
     // A terminal recursive callee still has its full frame and nonrecursive
     // callees, but its direct self-edges are infeasible. Never reuse that
     // summary for an ordinary invocation of the same address.
-    memo: BTreeMap<(u32, bool), DepthPath>,
-    stack: Vec<(u32, bool)>,
-    unresolved: BTreeSet<(u32, Reason)>,
+    memo: BTreeMap<(Address<Image>, bool), DepthPath>,
+    stack: Vec<(Address<Image>, bool)>,
+    unresolved: BTreeSet<(Address<Image>, Reason)>,
     assumptions: BTreeSet<Assumption>,
-    sites: BTreeMap<u32, TakenSite>,
-    root: u32,
-    predecessors: BTreeMap<u32, Predecessor>,
+    sites: BTreeMap<Address<Image>, TakenSite>,
+    root: Address<Image>,
+    predecessors: BTreeMap<Address<Image>, Predecessor>,
 }
 
 impl Walk<'_> {
     /// The deepest bytes below `address`'s entry `sp` over what is resolved,
     /// with its path. Unknown frames count as zero; they are reported.
-    fn visit(&mut self, address: u32) -> Result<(u64, Vec<(u32, u64)>)> {
+    fn visit(&mut self, address: Address<Image>) -> Result<DepthPath> {
         self.visit_context(address, false)
     }
 
-    fn visit_context(&mut self, address: u32, terminal: bool) -> Result<(u64, Vec<(u32, u64)>)> {
+    fn visit_context(&mut self, address: Address<Image>, terminal: bool) -> Result<DepthPath> {
         let key = (address, terminal);
         // Only the deliberately unfolded direct self-call may reenter the
         // same address. An indirect or mutual cycle remains unresolved.
@@ -1456,52 +1476,53 @@ impl Walk<'_> {
                     continue;
                 }
             }
-            let targets: Vec<u32> = match (transfer.target, self.resolutions.get(transfer.site)) {
-                (Some(target), _) => {
-                    if let Some(&fact) = facts.code_facts.get(&transfer.site)
-                        && !self.sites.contains_key(&transfer.site)
-                    {
-                        let targets = facts
-                            .transfers
-                            .iter()
-                            .filter(|t| t.site == transfer.site)
-                            .count();
-                        let site = TakenSite {
-                            targets,
-                            source: SiteSource::Code(fact),
-                        };
-                        self.sites.insert(transfer.site, site);
-                    }
-                    vec![target]
-                }
-                (None, Some(resolved)) if resolved.resolves() => {
-                    self.assumptions
-                        .extend(resolved.facts.iter().filter_map(|fact| fact.assumption()));
-                    self.sites
-                        .entry(transfer.site)
-                        .or_insert_with(|| TakenSite {
-                            targets: resolved.targets.len(),
-                            source: SiteSource::Facts(resolved.facts.clone()),
-                        });
-                    resolved.targets.iter().copied().collect()
-                }
-                (None, Some(_)) => {
-                    self.unresolved.insert((transfer.site, Reason::NoCandidate));
-                    continue;
-                }
-                (None, None) => {
-                    let reason = match (transfer.kind, transfer.source) {
-                        (TransferKind::Tail, _) => Reason::IndirectJump,
-                        (TransferKind::Call, Some(TargetSource::StackSlot)) => {
-                            Reason::StackSlotCall
+            let targets: Vec<Address<Image>> =
+                match (transfer.target, self.resolutions.get(transfer.site)) {
+                    (Some(target), _) => {
+                        if let Some(&fact) = facts.code_facts.get(&transfer.site)
+                            && !self.sites.contains_key(&transfer.site)
+                        {
+                            let targets = facts
+                                .transfers
+                                .iter()
+                                .filter(|t| t.site == transfer.site)
+                                .count();
+                            let site = TakenSite {
+                                targets,
+                                source: SiteSource::Code(fact),
+                            };
+                            self.sites.insert(transfer.site, site);
                         }
-                        (TransferKind::Call, Some(TargetSource::Memory)) => Reason::LoadedCall,
-                        (TransferKind::Call, _) => Reason::RegisterCall,
-                    };
-                    self.unresolved.insert((transfer.site, reason));
-                    continue;
-                }
-            };
+                        vec![target]
+                    }
+                    (None, Some(resolved)) if resolved.resolves() => {
+                        self.assumptions
+                            .extend(resolved.facts.iter().filter_map(|fact| fact.assumption()));
+                        self.sites
+                            .entry(transfer.site)
+                            .or_insert_with(|| TakenSite {
+                                targets: resolved.targets.len(),
+                                source: SiteSource::Facts(resolved.facts.clone()),
+                            });
+                        resolved.targets.iter().copied().collect()
+                    }
+                    (None, Some(_)) => {
+                        self.unresolved.insert((transfer.site, Reason::NoCandidate));
+                        continue;
+                    }
+                    (None, None) => {
+                        let reason = match (transfer.kind, transfer.source) {
+                            (TransferKind::Tail, _) => Reason::IndirectJump,
+                            (TransferKind::Call, Some(TargetSource::StackSlot)) => {
+                                Reason::StackSlotCall
+                            }
+                            (TransferKind::Call, Some(TargetSource::Memory)) => Reason::LoadedCall,
+                            (TransferKind::Call, _) => Reason::RegisterCall,
+                        };
+                        self.unresolved.insert((transfer.site, reason));
+                        continue;
+                    }
+                };
             let at = facts
                 .site_depths
                 .get(&transfer.site)

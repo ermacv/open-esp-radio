@@ -4,6 +4,7 @@
 //! frame, so the bound of a root that reaches such a function still names it
 //! when its machine code does not bound it either.
 
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -55,7 +56,7 @@ pub struct Coverage {
     pub unreviewed: Vec<String>,
     /// The functions [`Self::unreviewed`] names, by address: a bound that
     /// reaches one is not proven, its frame being unknown.
-    pub unreviewed_at: BTreeMap<u32, String>,
+    pub unreviewed_at: BTreeMap<Address<Space>, String>,
     /// The reviewed symbols, as the review names them, that explained an
     /// unmeasured function of the image.
     pub applied: BTreeSet<String>,
@@ -98,7 +99,11 @@ impl CoveragePolicy {
     /// The coverage of `functions` by the frame records `sizes`. An image
     /// without any record fails: it was not compiled with
     /// `-Z emit-stack-sizes`.
-    pub fn coverage(&self, functions: &[Function], sizes: &BTreeMap<u32, u64>) -> Result<Coverage> {
+    pub fn coverage(
+        &self,
+        functions: &[Function],
+        sizes: &BTreeMap<Address<Space>, u64>,
+    ) -> Result<Coverage> {
         if sizes.is_empty() {
             return Err(
                 "the image has no `.stack_sizes` records; compile it with `-Z emit-stack-sizes`"
@@ -110,7 +115,7 @@ impl CoveragePolicy {
             ..Coverage::default()
         };
         for function in functions {
-            if sizes.contains_key(&function.address.get()) {
+            if sizes.contains_key(&function.address) {
                 coverage.measured += 1;
                 continue;
             }
@@ -143,7 +148,7 @@ impl CoveragePolicy {
                     _ => {
                         coverage
                             .unreviewed_at
-                            .insert(function.address.get(), name.clone());
+                            .insert(function.address, name.clone());
                         coverage.unreviewed.push(format!(
                             "{name} at {:#010x}: {} coverage reviews (expected one)",
                             function.address,

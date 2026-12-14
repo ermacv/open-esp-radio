@@ -1,6 +1,7 @@
 //! Each recorded frame, reachable or not, is reported against the move limit.
 //! Missing records belong to the separate coverage check.
 
+use oer_tools_analysis_riscv_decode::Address;
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_chip_profile::policy::StackPolicy;
@@ -50,7 +51,7 @@ impl FrameAudit {
                 ));
                 continue;
             };
-            let Some(&bytes) = image.stack_sizes.get(&address) else {
+            let Some(&bytes) = image.stack_sizes.get(&Address::new(address)) else {
                 audit.errors.push(format!(
                     "frame exception `{}` has no compiler frame record to except",
                     exception.function
@@ -86,7 +87,7 @@ impl FrameAudit {
                 audit.above.push(Frame {
                     function,
                     bytes,
-                    excepted: excepted.contains(&address),
+                    excepted: excepted.contains(&address.get()),
                 });
             }
         }

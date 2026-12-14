@@ -592,7 +592,7 @@ fn bootstrap_exports_a_rom_summary_the_runtime_does_not_apply_and_its_coverage_r
     );
     let summaries = [Summary {
         name: "rom_dispatch".into(),
-        address: ROM,
+        address: Address::new(ROM),
         frame: 0,
         calls: vec![],
     }];
@@ -1086,7 +1086,9 @@ fn resolved_through(fact: Fact) -> (Memory, StackPolicy, Image) {
     let (directory, policy) = policy_with(&source, ASM_REVIEW);
     let mut image = image_with_stack(1024);
     let site = TEXT + 4 * (6 + 3 + 3);
-    image.resolutions.add(site, fact, [TEXT + 4 * 6]);
+    image
+        .resolutions
+        .add(Address::new(site), fact, [TEXT + 4 * 6].map(Address::new));
     (directory, policy, image)
 }
 

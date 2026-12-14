@@ -13,8 +13,8 @@
 //!
 //! Anything else stays a hole, as before.
 
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::Extensions;
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Executable;
@@ -33,7 +33,7 @@ pub struct Handoff {
     pub symbol: String,
     pub entry: u32,
     /// The bootstrap's jump sites to the entry, with their functions.
-    pub sites: Vec<(u32, String)>,
+    pub sites: Vec<(Address<Space>, String)>,
 }
 
 impl Handoff {
@@ -81,9 +81,9 @@ impl Image {
                 // The analysis may have found the constant itself; otherwise
                 // the jump is a hole and the constant is read from the code.
                 let goes_there = match transfer.target {
-                    Some(target) => target == entry,
+                    Some(target) => target == Address::new(entry),
                     None => {
-                        constant_jump_target(&own, own_set, &facts.function, transfer.site)
+                        constant_jump_target(&own, own_set, &facts.function, transfer.site.get())
                             == Some(entry)
                     }
                 };
@@ -100,9 +100,10 @@ impl Image {
             .into());
         }
         for (site, _) in &sites {
-            self.resolutions.add(*site, Fact::StageTwoEntry, [entry]);
+            self.resolutions
+                .add(*site, Fact::StageTwoEntry, [Address::new(entry)]);
         }
-        self.resolutions.add_exit(entry);
+        self.resolutions.add_exit(Address::new(entry));
         Ok(Handoff {
             symbol: symbol.to_owned(),
             entry,
@@ -133,7 +134,7 @@ fn constant(instruction: Instruction) -> Option<(Reg, u32)> {
             left: Input::Immediate(_),
             right: Input::Immediate(_),
             ..
-        } => Some((computation.dest, computation.constant(0)?)),
+        } => Some((computation.dest, computation.constant(Address::new(0))?)),
         _ => None,
     }
 }
@@ -386,10 +387,9 @@ pub(super) fn installs_stack_pointer(
             continue;
         }
         let operation = RiscvDecoder::new(set).lift(bytes).operation();
-        let upper_now = instruction
-            .value()
-            .single()
-            .and_then(|computation| Some((computation.dest, computation.constant(pc)?)));
+        let upper_now = instruction.value().single().and_then(|computation| {
+            Some((computation.dest, computation.constant(Address::new(pc))?))
+        });
         let sp = Register::Integer(Reg::SP);
         // A CSR access (`csrr t0, mhartid`) touches no memory: it may
         // neither write `sp` nor read it before the installation.

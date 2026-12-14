@@ -31,10 +31,10 @@ fn graph(secondary: u32, section: &'static str) -> Image {
     )
 }
 
-fn entries() -> BTreeMap<(u32, u32), String> {
+fn entries() -> BTreeMap<(u32, Address<oer_tools_analysis_riscv_decode::Image>), String> {
     BTreeMap::from([
-        ((BOOT, TEXT), "boot entry".into()),
-        ((OTHER, SECONDARY), "secondary entry".into()),
+        ((BOOT, Address::new(TEXT)), "boot entry".into()),
+        ((OTHER, Address::new(SECONDARY)), "secondary entry".into()),
     ])
 }
 
@@ -98,7 +98,10 @@ fn a_foreign_hole_is_refused_even_without_a_linked_section() {
     );
     assert!(error.contains("unresolved"), "{error}");
     // Current one-hart images keep their partial task bounds on the declared hart.
-    let local = BTreeMap::from([((BOOT, SECONDARY), "local partial entry".into())]);
+    let local = BTreeMap::from([(
+        (BOOT, Address::new(SECONDARY)),
+        "local partial entry".into(),
+    )]);
     audit_roots(&image, &local, BOOT).unwrap();
 }
 
@@ -127,7 +130,7 @@ fn every_handler_and_exception_is_a_root_including_the_shorter_handler() {
     let image = graph(0x13, ENTRIES[0]);
     let bound = image
         .analysis
-        .bound_with(DEEPEST, &image.resolutions)
+        .bound_with(Address::new(DEEPEST), &image.resolutions)
         .unwrap();
     let level = LevelStack {
         level: 1,
@@ -152,11 +155,11 @@ fn every_handler_and_exception_is_a_root_including_the_shorter_handler() {
         line: handler,
         level: 1,
         core: OTHER,
-        handler: Some(handler),
+        handler: Some(Address::new(handler)),
     });
     let roots = roots(&image, &policy(), &table, &harts).unwrap();
-    assert!(roots.contains_key(&(OTHER, SHORT)));
-    assert!(roots[&(OTHER, DEEPEST)].contains("exception"));
+    assert!(roots.contains_key(&(OTHER, Address::new(SHORT))));
+    assert!(roots[&(OTHER, Address::new(DEEPEST))].contains("exception"));
     let error = audit_roots(&image, &roots, BOOT).unwrap_err().to_string();
     assert!(error.contains("hart7-P1-handler"), "{error}");
     assert!(error.contains(ENTRIES[0]), "{error}");
@@ -167,9 +170,9 @@ fn a_task_poll_or_start_payload_reached_from_another_hart_is_refused() {
     // A resolved indirect entry into task/payload code uses the existing walk.
     let mut image = graph(0x0007_80e7, ENTRIES[0]);
     image.resolutions.add(
-        SECONDARY + 8,
+        Address::new(SECONDARY + 8),
         oer_tools_image_stack::Fact::FieldType,
-        [SHORT],
+        [Address::new(SHORT)],
     );
     assert!(audit_roots(&image, &entries(), BOOT).is_err());
 }

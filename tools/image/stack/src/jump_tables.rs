@@ -27,6 +27,7 @@
 
 use std::collections::BTreeSet;
 
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::Role;
@@ -37,7 +38,8 @@ use crate::{Analysis, FunctionFacts, Reason, Refused, Resolutions, TargetSource,
 /// not the image's read-only words.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Table {
-    pub start: u32,
+    pub start: Address<Image>,
+    /// The words, as the image holds them.
     pub words: Option<Vec<u32>>,
 }
 
@@ -48,7 +50,7 @@ pub struct View {
     /// Every use that makes an address (not a hint, nor the low part
     /// completing a high part), as the relocation's address and the
     /// address made.
-    pub made: Vec<(u32, u32)>,
+    pub made: Vec<(Address<Image>, Address<Image>)>,
 }
 
 /// The view of `image`'s labelled tables.
@@ -70,8 +72,8 @@ pub fn view(image: &ImageFacts<'_>, control: &mut Work) -> Result<View> {
             continue;
         }
         if let (Ok(at), Some(value)) = (
-            u32::try_from(address_use.relocation.at),
-            address_use.value.canonical(),
+            Address::of_field("relocation offset", address_use.relocation.at),
+            address_use.value.canonical().map(Address::new),
         ) {
             made.push((at, value));
         }
@@ -86,7 +88,7 @@ pub fn resolutions(view: &View, analysis: &Analysis) -> Resolutions {
         if let Some(failure) = failure(table, view, analysis) {
             resolutions.refuse_every_bound(Refused {
                 // A refusal of the image, at 0, which a report names by its detail.
-                at: 0,
+                at: Address::new(0),
                 reason: Reason::JumpTable,
                 detail: format!("the jump table at {:#010x}: {failure}", table.start),
             });
@@ -96,19 +98,23 @@ pub fn resolutions(view: &View, analysis: &Analysis) -> Resolutions {
 }
 
 /// The function that holds `address`, by its entry.
-fn holder(analysis: &Analysis, address: u32) -> Option<(u32, &FunctionFacts)> {
+fn holder(
+    analysis: &Analysis,
+    address: Address<Image>,
+) -> Option<(Address<Image>, &FunctionFacts)> {
     let (&entry, facts) = analysis.functions.range(..=address).next_back()?;
-    (u64::from(address) < u64::from(entry) + u64::from(facts.function.size))
-        .then_some((entry, facts))
+    crate::inside(&facts.function, address).then_some((entry, facts))
 }
 
 /// Whether `address` is one of `table`'s words.
-fn inside(table: &Table, words: &[u32], address: u32) -> bool {
-    address >= table.start
-        && usize::try_from((address - table.start) / 4).is_ok_and(|index| index < words.len())
+fn inside(table: &Table, words: &[u32], address: Address<Image>) -> bool {
+    address
+        .checked_sub(table.start)
+        .and_then(|offset| usize::try_from(offset.get() / 4).ok())
+        .is_some_and(|index| index < words.len())
 }
 
-fn label(analysis: &Analysis, entry: u32) -> String {
+fn label(analysis: &Analysis, entry: Address<Image>) -> String {
     analysis
         .functions
         .get(&entry)
@@ -121,9 +127,12 @@ fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
     let Some(words) = &table.words else {
         return Some("its words are not the image's read-only words".to_owned());
     };
-    let held: Vec<Option<(u32, &FunctionFacts)>> =
-        words.iter().map(|&word| holder(analysis, word)).collect();
-    let holders: BTreeSet<Option<u32>> = held
+    // Each word is an address where it is read as one.
+    let held: Vec<Option<(Address<Image>, &FunctionFacts)>> = words
+        .iter()
+        .map(|&word| holder(analysis, Address::new(word)))
+        .collect();
+    let holders: BTreeSet<Option<Address<Image>>> = held
         .iter()
         .map(|found| found.map(|(entry, _)| entry))
         .collect();
@@ -146,7 +155,7 @@ fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
             ));
         }
     };
-    let sites: Vec<u32> = view
+    let sites: Vec<Address<Image>> = view
         .made
         .iter()
         .filter(|&&(_, value)| inside(table, words, value))
