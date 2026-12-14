@@ -83,10 +83,7 @@ pub enum SdmStability {
 /// The outer error: the timer refused the delay, and nothing after the
 /// pre-delay registers ran. The inner: [`PhyFault::AnalogBus`], a sample's
 /// wait ran out; the record keeps its byte and `site`.
-pub(crate) async fn open_i2c_xpd<
-    D: PhyShortDelay,
-    T: Timer + SettleCounter + WaitTally + ?Sized,
->(
+pub async fn open_i2c_xpd<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -110,7 +107,7 @@ pub(crate) async fn open_i2c_xpd<
 ///
 /// [`PhyFault::AnalogBus`]: a sample's wait ran out; the record keeps its
 /// byte and `site`.
-pub(crate) fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -662,44 +659,4 @@ pub(crate) fn rfpll_charge_pump<D: PhyShortDelay, K: SettleCounter + WaitTally +
         parameter_18e,
         lock_observed,
     })
-}
-
-/// Which call of the vendor's `phy_open_i2c_xpd_new` a caller makes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OpenI2c {
-    /// `phy_open_i2c_xpd_new(true)`, the registration's: the pre-delay
-    /// registers, the 100 µs, then the power.
-    WithDelay,
-    /// `phy_open_i2c_xpd_new(false)`, the wake's: the power alone.
-    PowerOnly,
-}
-
-/// `phy_open_i2c_xpd_new` over the HAL, its record `state`'s: the opening
-/// a comparison pairs with the vendor's function.
-///
-/// # Errors
-///
-/// The outer error: the timer refused the delay. The inner: a sample's
-/// wait ran out; the record keeps its byte.
-pub async fn open_i2c_xpd_with_hal<
-    D: PhyShortDelay,
-    T: Timer + SettleCounter + WaitTally + ?Sized,
->(
-    timer: &T,
-    registers: &mut impl SharedPhyAccess,
-    state: &mut crate::PhyState,
-    call: OpenI2c,
-) -> Result<Result<SdmStability, PhyFault>, PhyWaitRefused> {
-    let record = state.record_mut();
-    match call {
-        OpenI2c::WithDelay => {
-            open_i2c_xpd::<D, T>(timer, registers, record, WaitSite::ColdOpenI2c).await
-        }
-        OpenI2c::PowerOnly => Ok(open_i2c_power::<D, T>(
-            timer,
-            registers,
-            record,
-            WaitSite::WakeOpenI2c,
-        )),
-    }
 }

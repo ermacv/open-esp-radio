@@ -9,13 +9,25 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_chips_esp32s31_radio_phy::{
-    OpenI2c, PhyConfig, PhyState, RomShortDelay, open_i2c_xpd_with_hal,
+    RomShortDelay, open_i2c_power, open_i2c_xpd,
+    record::{PhyRecord, WaitSite},
 };
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
 use super::{Devices, Pair, Start, Step};
+
+/// Which call of the vendor's `phy_open_i2c_xpd_new` a case makes: ours is
+/// the procedure that call stands for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenI2c {
+    /// `phy_open_i2c_xpd_new(true)`, the registration's: ours
+    /// `open_i2c_xpd`, the pre-delay registers, the 100 µs, then the power.
+    WithDelay,
+    /// `phy_open_i2c_xpd_new(false)`, the wake's: ours `open_i2c_power`.
+    PowerOnly,
+}
 
 /// The pair's cases: the vendor's argument.
 const CASES: [OpenI2c; 2] = [OpenI2c::WithDelay, OpenI2c::PowerOnly];
@@ -24,7 +36,7 @@ const CASES: [OpenI2c; 2] = [OpenI2c::WithDelay, OpenI2c::PowerOnly];
 pub const PAIR: Pair<OpenI2c> = Pair {
     name: "open-i2c-xpd",
     vendor: "phy_open_i2c_xpd_new",
-    ours: "oer_chips_esp32s31_radio_phy::open_i2c_xpd_with_hal",
+    ours: "oer_chips_esp32s31_radio_phy::{open_i2c_xpd, open_i2c_power}",
     start: Start::InLibrary,
     arguments,
     cases: &CASES,
@@ -72,12 +84,26 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<usize, String> {
-    let mut state = PhyState::new(PhyConfig::production());
+    let mut record = PhyRecord::CLEAN;
     with_sensed_hardware(log, memories, |hardware| {
-        match crate::ours::to_end(
-            open_i2c_xpd_with_hal::<RomShortDelay, _>(counter, hardware, &mut state, case),
-            crate::registration::POLLS,
-        ) {
+        let ended = match case {
+            OpenI2c::WithDelay => crate::ours::to_end(
+                open_i2c_xpd::<RomShortDelay, _>(
+                    counter,
+                    hardware,
+                    &mut record,
+                    WaitSite::ColdOpenI2c,
+                ),
+                crate::registration::POLLS,
+            ),
+            OpenI2c::PowerOnly => Some(Ok(open_i2c_power::<RomShortDelay, _>(
+                counter,
+                hardware,
+                &mut record,
+                WaitSite::WakeOpenI2c,
+            ))),
+        };
+        match ended {
             Some(Ok(Ok(_))) => Ok(()),
             Some(Ok(Err(fault))) => Err(format!("{fault:?}")),
             Some(Err(refused)) => Err(format!("{refused:?}")),
