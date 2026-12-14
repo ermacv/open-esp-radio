@@ -136,6 +136,10 @@ enum Comparison {
     /// left, against our `execute_rf_close_with_hal` after our
     /// registration.
     Close,
+    /// The library's `phy_wakeup_init` after its `phy_close_rf`, from the
+    /// registration's memory, against our `execute_rf_wake_with_hal` after
+    /// our registration and our close.
+    Wake,
     /// The library's `phy_chip_set_chan` from the registration's memory,
     /// against our `channel` after our registration, at `width`.
     Channel {
@@ -189,6 +193,7 @@ impl Comparison {
             Self::Registration { .. } => "registration",
             Self::Dcode => "dcode",
             Self::Close => "close",
+            Self::Wake => "wake",
             Self::Channel { .. } => "channel",
             Self::Pass => "pass",
             Self::PassForced { .. } => "pass-forced",
@@ -236,6 +241,7 @@ impl Comparison {
             Self::PbusClear | Self::Registration { .. } => None,
             Self::Dcode => Some(after::Family::Dcode),
             Self::Close => Some(after::Family::Close),
+            Self::Wake => Some(after::Family::Wake),
             Self::Channel { width } => Some(after::Family::Channel(*width)),
             Self::Pass => Some(after::Family::Pass),
             Self::PassForced { .. } => Some(after::Family::PassForced),
@@ -356,6 +362,7 @@ fn compare(
         Comparison::Registration { .. }
         | Comparison::Dcode
         | Comparison::Close
+        | Comparison::Wake
         | Comparison::Channel { .. }
         | Comparison::Pass
         | Comparison::PassForced { .. }

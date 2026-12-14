@@ -41,7 +41,8 @@ pub use registration::{
 
 mod radio_lifecycle;
 pub use radio_lifecycle::{
-    PhyRfCloseTemperatureFailure, execute_rf_close_with_hal, observe_temperature_with_hal,
+    PhyRfCloseTemperatureFailure, execute_rf_close_with_hal, execute_rf_wake_with_hal,
+    observe_temperature_with_hal,
 };
 #[cfg(test)]
 mod journal_tests;
