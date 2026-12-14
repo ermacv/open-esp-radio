@@ -6914,11 +6914,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
     ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
-        "chips/esp32s31/radio/phy/src/lifecycle.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
         BY_UNOWNED_ROWS,
