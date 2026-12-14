@@ -570,7 +570,7 @@ impl Family {
 /// stubs run and the vendor's side has no coexistence write that a whole
 /// image has.
 #[derive(Debug, Default)]
-struct Grant {
+pub(crate) struct Grant {
     held: bool,
     edges: Vec<bool>,
 }

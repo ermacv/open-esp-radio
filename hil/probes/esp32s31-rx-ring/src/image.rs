@@ -1797,7 +1797,7 @@ impl PhyTargetObserver for &mut ConversionTally<'_> {
 /// the vendor's a branch runs only where the temperature moved by it. The
 /// pass's conversions and its time in microseconds.
 async fn track_now<'a, 't>(
-    mut open: RfOpen<'a, 't>,
+    open: RfOpen<'a, 't>,
     sensor: &PoweredTemperature<'_>,
     timer: &RadioTimer<'_>,
     dac: &FirstDac,

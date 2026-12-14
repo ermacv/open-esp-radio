@@ -34,8 +34,8 @@ use oer_chips_esp32s31_radio_phy::{
     PhyTxTargetPowerProfile, RomShortDelay, TableFrequency, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
-    tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
     record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
+    tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
 };
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
