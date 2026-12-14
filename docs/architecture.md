@@ -1304,6 +1304,22 @@ memory's load), each opening the wait its caller gives; the PHY's old
 machines and the family's ports run over those atoms, and the boot's
 brownout threshold is the bus's field write.
 
+**A device is lent.** A peripheral is a device with two types, the one
+that is off and the one that is on, the second made from the first and
+switching it off at its end. The chip's split gives a device to the
+image's composition, which lends it to an operation; a user holds no
+record that a device is on. Two stand so today. The analog bus
+(`AnalogBus`: the master and the PHY's command memory) lies outside the
+radio's partitions (`ProtocolPartitions::analog`); a registration is
+lent it for its whole life, because the PHY's take-down, a destructor,
+writes through it. The PHY's module (`PhyModule`) is made by the first
+taking of its modem clocks and releases them last at its end; the PHY's
+core is made from it alone, and the proof that the clocks are on
+(`PhyClockOn`, held while RF is open) is what the PHY's registers are
+given under, so a closed PHY cannot be written. A clock's taking that
+alternates inside its level's life is a state inside the level, with a
+proof for its "on", not a guard of its own.
+
 ## Radio system
 
 No built image owns the radio but probes. A probe holds the HAL's radio

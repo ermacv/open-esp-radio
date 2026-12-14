@@ -63,6 +63,9 @@ fails it, and so does a stale entry.
 | | That a level's set-up has its guard | review |
 | | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
 | | That such a level is run by its scope and held by no procedure | review |
+| A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clock proof (`PhyClockOn`) | build |
+| | `layers.rs`: the HAL's list of production code that decides only shrinks | build |
+| | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
 | Runtime panics | The panic lints of the workspace's table, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
 | Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
@@ -119,6 +122,8 @@ fails it, and so does a stale entry.
 | | That a vendor's operation which looks redundant carries its `REDUNDANT:` mark with its evidence and what is not known, and that a mark changes nothing | review |
 | | That a `#[used]` names its outside reader in a comment above it beginning `USED-BY:`: `used_readers.rs` `every_used_attribute_names_its_outside_reader`; that the reader named is real and outside the image | build; review |
 | | That a linker script's `KEEP` names its outside reader at its line | review |
+| A departure has its pair | `cargo vendor-run pair` and `all` in CI's daily job: a pair's cases hold or part; the table lists the pairs with their stated differences | report |
+| | That a departure has its pair, that an expectation is computed from the vendor's steps, that nothing of the comparison is in product code | review |
 | Where code goes | `layers.rs`: `the_name_follows_the_path`, `every_package_is_named_by_its_path`, the role tables (`every_chip_and_hil_package_has_a_listed_role`, `every_chip_and_hil_package_depends_only_on_what_its_role_allows`), the edge rules (`portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters`, `the_espressif_family_depends_on_no_chip`, `no_normal_edge_reaches_an_image_or_a_program`, `no_product_package_reaches_a_host_tool`), `the_name_rule_tells_libraries_from_programs_by_their_binary_targets` | build |
 | | The analyzer names no vendor and no chip: `layers.rs` `the_analyzer_takes_only_the_analyzer_portable_the_host_and_the_journal` (a package under `tools/analysis` depends, by every edge, only on `tools/analysis/`, `portable/`, `tools/os/` and `tools/test/journal`; the command line `tools/analysis/cli` takes the pins and the family's facts besides) | build |
 | | Its words, in names, comments and printed text | review |
