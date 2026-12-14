@@ -329,10 +329,10 @@ fn the_census_refuses_an_address_no_class_root_or_archive_explains() {
     // `poll`'s address held in data: no member, no root.
     view.0.addresses.push((at(0x9008), at(POLL)));
     let resolutions = of(&view, &fact());
-    let refused: Vec<&Refused> = resolutions.refused_bounds().iter().collect();
+    let refused: Vec<&crate::Refused> = resolutions.refused_bounds().iter().collect();
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].reason, Reason::Unexplained);
-    assert_eq!(refused[0].at, at(0x9008));
+    assert_eq!(refused[0].at, crate::Place::Held(at(0x9008)));
     assert!(refused[0].detail.contains("poll"), "{}", refused[0].detail);
     // Declared, it is explained.
     view.0.declared.insert(at(POLL));
@@ -466,7 +466,10 @@ fn an_address_just_past_a_declared_holder_is_not_its() {
     view.0.declared_holders.push((at(0x9008), at(0x900c)));
     let resolutions = of(&view, &fact());
     assert_eq!(resolutions.refused_bounds().len(), 1);
-    assert_eq!(resolutions.refused_bounds()[0].at, at(0x900c));
+    assert_eq!(
+        resolutions.refused_bounds()[0].at,
+        crate::Place::Held(at(0x900c))
+    );
 }
 
 #[test]

@@ -134,7 +134,8 @@ pub struct StackBound {
 #[serde(deny_unknown_fields)]
 pub struct Hole {
     pub function: String,
-    pub offset: u32,
+    /// Its offset in its function; none for a hole of the whole image.
+    pub offset: Option<u32>,
     pub inline_chain: Vec<String>,
     pub reason: String,
 }

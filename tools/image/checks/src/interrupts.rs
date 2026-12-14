@@ -141,27 +141,23 @@ impl InterruptStacks {
                 } else {
                     format!("level {}", level.level)
                 };
-                for &(site, reason) in &level.bound.unresolved {
-                    let image: Vec<&String> = self
-                        .image_refusals
-                        .iter()
-                        .filter(|(refused, _)| site == Address::new(0) && *refused == reason)
-                        .map(|(_, detail)| detail)
-                        .collect();
-                    if !image.is_empty() {
+                for &(place, reason) in &level.bound.unresolved {
+                    let Some(site) = place.address() else {
+                        // A refusal of the image: named by what it refuses.
                         sites.extend(
-                            image
-                                .into_iter()
-                                .map(|detail| format!("{label}: {reason}: {detail}")),
+                            self.image_refusals
+                                .iter()
+                                .filter(|(refused, _)| *refused == reason)
+                                .map(|(_, detail)| format!("{label}: {reason}: {detail}")),
                         );
                         continue;
-                    }
-                    let place = self
+                    };
+                    let name = self
                         .names
                         .get(&site)
                         .cloned()
                         .unwrap_or_else(|| format!("{site:#010x}"));
-                    sites.push(format!("{label}: {reason} at {site:#010x} in {place}"));
+                    sites.push(format!("{label}: {reason} at {site:#010x} in {name}"));
                 }
             }
         }
@@ -577,10 +573,12 @@ impl InterruptStacks {
                             .bound
                             .unresolved
                             .iter()
-                            .map(|(site, reason)| recorded::Unresolved {
+                            .map(|(place, reason)| recorded::Unresolved {
                                 reason: reason.to_string(),
-                                site: (*site).get(),
-                                function: name(Address::new((*site).get())),
+                                site: place.address().map(Address::get),
+                                function: place
+                                    .address()
+                                    .map_or_else(|| "the image".to_owned(), name),
                             })
                             .collect(),
                     })
@@ -655,14 +653,14 @@ impl InterruptStacks {
 /// Reuse the stack report's containing-function lookup for unresolved sites,
 /// with their source lines, including exception paths; an unmapped address
 /// keeps its numeric label.
-/// The refusals of the image itself, which `resolutions` holds at address
-/// 0, with what each names.
+/// The refusals of the image itself, which have no address, with what
+/// each names.
 fn image_refusals(
     resolutions: &oer_tools_image_stack::Resolutions,
 ) -> Vec<(oer_tools_image_stack::Reason, String)> {
     resolutions
         .refusals()
-        .filter(|refused| refused.at == Address::new(0))
+        .filter(|refused| refused.at == oer_tools_image_stack::Place::Image)
         .map(|refused| (refused.reason, refused.detail.clone()))
         .collect()
 }
@@ -672,7 +670,12 @@ fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<Address<S
     let lines = oer_tools_image_stack::Lines::of(&image.elf)?;
     for hart in harts {
         for level in hart.levels.iter().chain([&hart.exception]) {
-            for &(site, _) in &level.bound.unresolved {
+            for site in level
+                .bound
+                .unresolved
+                .iter()
+                .filter_map(|(place, _)| place.address())
+            {
                 names.insert(site, image.site_at(&lines, site)?);
             }
         }
@@ -1825,7 +1828,8 @@ pub(crate) mod tests {
     fn an_open_site_of_missing_facts_names_the_crate_its_file_and_why() {
         let reason = oer_tools_image_stack::Reason::FactsMissing;
         let mut report = partial(0);
-        report.harts[0].exception.bound.unresolved = vec![(Address::new(0), reason)];
+        report.harts[0].exception.bound.unresolved =
+            vec![(oer_tools_image_stack::Place::Image, reason)];
         report.image_refusals = vec![(
             reason,
             "oer_portable_waker (deps/oer_portable_waker-0123.taken.json): written by \
@@ -1855,13 +1859,16 @@ pub(crate) mod tests {
         level.bound = bound;
         report.harts[0].levels.push(level);
         let unknown = 0xffff_fffc;
-        report.harts[0].exception.bound.unresolved = vec![(Address::new(unknown), reason)];
+        report.harts[0].exception.bound.unresolved = vec![(
+            oer_tools_image_stack::Place::Site(Address::new(unknown)),
+            reason,
+        )];
         report.names = report_names(&image, &report.harts).unwrap();
         let sites = report.open_sites(0);
         assert_eq!(
             sites,
             [
-                format!("level 2: {reason} at {site:#010x} in indirect+0xc"),
+                format!("level 2: {reason} at {site} in indirect+0xc"),
                 format!("exception: {reason} at {unknown:#010x} in {unknown:#010x}"),
             ]
         );
@@ -1892,11 +1899,16 @@ pub(crate) mod tests {
         report.harts[0].levels.push(level);
         // Also retain exception sites and addresses outside every function.
         let unknown = 0xffff_fffc;
-        report.harts[0].exception.bound.unresolved =
-            vec![(root, reason), (Address::new(unknown), reason)];
+        report.harts[0].exception.bound.unresolved = vec![
+            (oer_tools_image_stack::Place::Function(root), reason),
+            (
+                oer_tools_image_stack::Place::Site(Address::new(unknown)),
+                reason,
+            ),
+        ];
         report.names = report_names(&image, &report.harts).unwrap();
 
-        let expected = format!("unresolved {reason} at {site:#010x} in indirect+0xc");
+        let expected = format!("unresolved {reason} at {site} in indirect+0xc");
         let text = report.render();
         assert!(text.contains(&expected), "{text}");
         assert!(

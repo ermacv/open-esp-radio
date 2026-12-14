@@ -103,7 +103,7 @@ fn ram(bytes: u64) -> Section {
 fn hole(name: &str) -> Hole {
     Hole {
         function: name.into(),
-        offset: 8,
+        offset: Some(8),
         inline_chain: vec![],
         reason: "register call".into(),
     }
@@ -433,7 +433,7 @@ fn source_hole_identity_ignores_offsets_but_retains_chain_and_multiplicity() {
     let a = summary();
     let mut b = a.clone();
     let moved = Hole {
-        offset: 900,
+        offset: Some(900),
         ..hole("old")
     };
     runtime(&mut b).bounds.get_mut("boot").unwrap().holes = BTreeSet::from([moved.clone()]);
@@ -451,7 +451,7 @@ fn source_hole_identity_ignores_offsets_but_retains_chain_and_multiplicity() {
         .unwrap()
         .holes
         .insert(Hole {
-            offset: 1000,
+            offset: Some(1000),
             ..moved
         });
     let (verdict, _, shown) = compare(&a, &b).unwrap();

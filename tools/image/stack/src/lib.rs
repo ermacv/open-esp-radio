@@ -138,7 +138,7 @@ use oer_tools_analysis_riscv_analysis::{
     JumpTableSource, KnownJump, ProvenTables, RecognizedTables,
 };
 pub use relocations::taken_addresses;
-pub use resolutions::{Assumption, Fact, Refused, Resolution, Resolutions, task_poll_sites};
+pub use resolutions::{Assumption, Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
 pub use summaries::{Summary, parse as parse_summaries};
 pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfer, TransferKind};
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
@@ -519,9 +519,10 @@ pub struct Bound {
     /// (`partial + ?`), since a hole may reach deeper and a path may be
     /// infeasible.
     pub partial: Offset,
-    /// What the root reaches that is unresolved: the site (or, for an
-    /// unframed function or a cycle, the function) and its reason.
-    pub unresolved: Vec<(Address<Image>, Reason)>,
+    /// What the root reaches that is unresolved, where it is reported (a
+    /// site; an unframed function, a cycle or a refused function; the word
+    /// that holds an unexplained address; the image) and its reason.
+    pub unresolved: Vec<(Place, Reason)>,
     /// Deepest path over what is resolved, root first, with each function's
     /// frame. A partial path when [`Self::bytes`] is `None`.
     pub path: Vec<(Address<Image>, Offset)>,
@@ -1407,7 +1408,7 @@ struct Walk<'a> {
     // summary for an ordinary invocation of the same address.
     memo: BTreeMap<(Address<Image>, bool), DepthPath>,
     stack: Vec<(Address<Image>, bool)>,
-    unresolved: BTreeSet<(Address<Image>, Reason)>,
+    unresolved: BTreeSet<(Place, Reason)>,
     assumptions: BTreeSet<Assumption>,
     sites: BTreeMap<Address<Image>, TakenSite>,
     root: Address<Image>,
@@ -1428,7 +1429,8 @@ impl Walk<'_> {
         if self.stack.iter().any(|&(at, _)| at == address)
             && !(terminal && self.stack.last() == Some(&(address, false)))
         {
-            self.unresolved.insert((address, Reason::Recursion));
+            self.unresolved
+                .insert((Place::Function(address), Reason::Recursion));
             return Ok((Offset::new(0), Vec::new()));
         }
         if let Some(known) = self.memo.get(&key) {
@@ -1442,10 +1444,16 @@ impl Walk<'_> {
                 .map(|refused| (refused.at, refused.reason)),
         );
         let frame = facts.frame.unwrap_or_else(|| {
-            self.unresolved.insert((address, Reason::Unframed));
+            self.unresolved
+                .insert((Place::Function(address), Reason::Unframed));
             Offset::new(0)
         });
-        self.unresolved.extend(facts.holes.iter().copied());
+        self.unresolved.extend(
+            facts
+                .holes
+                .iter()
+                .map(|&(site, reason)| (Place::Site(site), reason)),
+        );
         self.stack.push(key);
         // The deepest point of this function alone is its frame.
         let mut deepest = (frame, Vec::new());
@@ -1461,7 +1469,7 @@ impl Walk<'_> {
             }
             if !self.analysis.preserves(facts, transfer) {
                 self.unresolved
-                    .insert((transfer.site, Reason::UnpreservedCall));
+                    .insert((Place::Site(transfer.site), Reason::UnpreservedCall));
                 continue;
             }
             // A site the machine code leaves unresolved takes its targets
@@ -1511,7 +1519,8 @@ impl Walk<'_> {
                         resolved.targets.iter().copied().collect()
                     }
                     (None, Some(_)) => {
-                        self.unresolved.insert((transfer.site, Reason::NoCandidate));
+                        self.unresolved
+                            .insert((Place::Site(transfer.site), Reason::NoCandidate));
                         continue;
                     }
                     (None, None) => {
@@ -1523,7 +1532,7 @@ impl Walk<'_> {
                             (TransferKind::Call, Some(TargetSource::Memory)) => Reason::LoadedCall,
                             (TransferKind::Call, _) => Reason::RegisterCall,
                         };
-                        self.unresolved.insert((transfer.site, reason));
+                        self.unresolved.insert((Place::Site(transfer.site), reason));
                         continue;
                     }
                 };
@@ -1548,7 +1557,7 @@ impl Walk<'_> {
                     } else {
                         Reason::OutsideImage
                     };
-                    self.unresolved.insert((transfer.site, reason));
+                    self.unresolved.insert((Place::Site(transfer.site), reason));
                     continue;
                 }
                 if target != self.root && !self.predecessors.contains_key(&target) {

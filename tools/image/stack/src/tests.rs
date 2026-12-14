@@ -710,7 +710,10 @@ fn an_unresolved_call_leaves_the_bound_unknown_with_its_reason() {
     }]);
     let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(TEXT + 12), Reason::StackSlotCall)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Site(at(TEXT + 12)), Reason::StackSlotCall)]
+    );
     assert_eq!(
         bound.reasons(),
         BTreeMap::from([(Reason::StackSlotCall, 1)])
@@ -763,7 +766,7 @@ fn a_declared_exit_ends_the_path_of_a_resolved_transfer_and_any_other_target_sta
     // The resolved target lies outside the image: a hole, until declared.
     assert_eq!(
         bound(&resolutions).unresolved,
-        [(at(site), Reason::OutsideImage)]
+        [(Place::Site(at(site)), Reason::OutsideImage)]
     );
     resolutions.add_exit(at(exit));
     let ended = bound(&resolutions);
@@ -775,7 +778,10 @@ fn a_declared_exit_ends_the_path_of_a_resolved_transfer_and_any_other_target_sta
     let mut other = Resolutions::new();
     other.add(at(site), Fact::StageTwoEntry, [exit + 4].map(at));
     other.add_exit(at(exit));
-    assert_eq!(bound(&other).unresolved, [(at(site), Reason::OutsideImage)]);
+    assert_eq!(
+        bound(&other).unresolved,
+        [(Place::Site(at(site)), Reason::OutsideImage)]
+    );
 }
 
 #[test]
@@ -848,7 +854,10 @@ fn an_empty_candidate_set_is_a_hole() {
     let hole = analysis.bound_with(at(TEXT), &found).unwrap();
     assert_eq!(hole.bytes, None);
     assert_eq!(hole.partial, Offset::new(16));
-    assert_eq!(hole.unresolved, [(at(site), Reason::NoCandidate)]);
+    assert_eq!(
+        hole.unresolved,
+        [(Place::Site(at(site)), Reason::NoCandidate)]
+    );
     // Facts unite: a class's member joins a found-empty field set.
     found.add(at(site), Fact::Classes, [TEXT].map(at));
     assert_eq!(
@@ -880,11 +889,6 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
     let site = TEXT + 12;
     let small = TEXT + 7 * 4;
     let alone = small + 3 * 4;
-    let refused = |at, reason| Refused {
-        at,
-        reason,
-        detail: String::new(),
-    };
     let mut resolutions = Resolutions::new();
     resolutions.add(at(site), Fact::Classes, [small].map(at));
     assert_eq!(
@@ -893,19 +897,22 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
     );
     // A refused site is a hole whatever another fact gives it.
     let mut site_refused = resolutions.clone();
-    site_refused.refuse_site(refused(at(site), Reason::NoClassMember));
+    site_refused.refuse_site(at(site), Reason::NoClassMember, String::new());
     let bound = analysis.bound_with(at(TEXT), &site_refused).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(site), Reason::NoClassMember)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Site(at(site)), Reason::NoClassMember)]
+    );
     // A refused function is a hole of the bounds that reach it, only.
     let mut function_refused = resolutions.clone();
-    function_refused.refuse_function(at(small), refused(at(small), Reason::PrebuiltSite));
+    function_refused.refuse_function(at(small), Reason::PrebuiltSite, String::new());
     assert_eq!(
         analysis
             .bound_with(at(TEXT), &function_refused)
             .unwrap()
             .unresolved,
-        [(at(small), Reason::PrebuiltSite)]
+        [(Place::Function(at(small)), Reason::PrebuiltSite)]
     );
     assert_eq!(
         analysis
@@ -918,10 +925,10 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
     // the machine code leaves unresolved, whatever facts give it, and of no
     // other.
     let mut facts_refused = resolutions.clone();
-    facts_refused.refuse_facts(refused(at(0), Reason::FactsMissing));
+    facts_refused.refuse_facts(Reason::FactsMissing, String::new());
     let bound = analysis.bound_with(at(TEXT), &facts_refused).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(0), Reason::FactsMissing)]);
+    assert_eq!(bound.unresolved, [(Place::Image, Reason::FactsMissing)]);
     assert_eq!(
         analysis
             .bound_with(at(alone), &facts_refused)
@@ -931,14 +938,14 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
     );
     // A refusal of every bound reaches a bound with no site too.
     let mut every_bound = resolutions;
-    every_bound.refuse_every_bound(refused(at(0x9000), Reason::Unexplained));
+    every_bound.refuse_held(at(0x9000), Reason::Unexplained, String::new());
     for root in [TEXT, alone] {
         let bound = analysis.bound_with(at(root), &every_bound).unwrap();
         assert_eq!(bound.bytes, None);
         assert!(
             bound
                 .unresolved
-                .contains(&(at(0x9000), Reason::Unexplained)),
+                .contains(&(Place::Held(at(0x9000)), Reason::Unexplained)),
             "{:?}",
             bound.unresolved
         );
@@ -1276,7 +1283,10 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
         let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "{word:#010x}");
         assert_eq!(bound.partial, Offset::new(16));
-        assert_eq!(bound.unresolved, [(at(TEXT + 8), Reason::Undecoded)]);
+        assert_eq!(
+            bound.unresolved,
+            [(Place::Site(at(TEXT + 8)), Reason::Undecoded)]
+        );
     }
     // Decoded words that transfer no control keep the number: `wfi` is the
     // decoder's, as `fence.i` and `mret` are.
@@ -1549,7 +1559,10 @@ fn a_shift_add_jump_table_without_a_bound_stays_unknown() {
     );
     let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(TEXT + 20), Reason::IndirectJump)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Site(at(TEXT + 20)), Reason::IndirectJump)]
+    );
 }
 
 #[test]
@@ -1626,7 +1639,10 @@ fn an_unbounded_jump_table_stays_unknown() {
     let image = image(&[dispatch(false)], &[TEXT + 24, TEXT + 28], false);
     let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(TEXT + 20), Reason::IndirectJump)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Site(at(TEXT + 20)), Reason::IndirectJump)]
+    );
 }
 
 #[test]
@@ -2097,7 +2113,7 @@ fn a_summary_that_leaves_out_a_resolved_callee_is_refused() {
     assert!(
         bound
             .unresolved
-            .contains(&(at(ROM + 8), Reason::SummaryOmits))
+            .contains(&(Place::Site(at(ROM + 8)), Reason::SummaryOmits))
     );
     // Naming the callee admits the summary: root's 16 bytes, the summary's
     // 16, then `leaf`'s 32 below the summary's frame.
@@ -2155,7 +2171,10 @@ fn a_call_through_t0_is_unresolved_unless_its_callee_keeps_sp() {
     assert!(!analysis.functions[&at(TEXT + 28)].keeps_sp);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(TEXT + 8), Reason::UnpreservedCall)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Site(at(TEXT + 8)), Reason::UnpreservedCall)]
+    );
     // An outlined body's shape: it never moves `sp`, so the contract holds.
     let outlined = Symbol {
         name: "outlined",
@@ -2205,7 +2224,7 @@ fn a_jump_through_t0_is_a_return_only_by_rule_3() {
     assert!(
         bound
             .unresolved
-            .contains(&(at(callee + 4), Reason::IndirectJump)),
+            .contains(&(Place::Site(at(callee + 4)), Reason::IndirectJump)),
         "{bound:?}"
     );
     // It has another way out.
@@ -2214,7 +2233,7 @@ fn a_jump_through_t0_is_a_return_only_by_rule_3() {
     assert!(
         bound
             .unresolved
-            .contains(&(at(callee), Reason::IndirectJump)),
+            .contains(&(Place::Site(at(callee)), Reason::IndirectJump)),
         "{bound:?}"
     );
     // Another entry links `ra`, or links nothing (a tail jump).
@@ -2341,7 +2360,7 @@ fn a_summary_s_calls_run_below_its_frame_whatever_depth_its_entry_measured() {
     assert!(
         bound
             .unresolved
-            .contains(&(at(ROM), Reason::UnpreservedCall))
+            .contains(&(Place::Site(at(ROM)), Reason::UnpreservedCall))
     );
     let mut reviewed = summary("saving", ROM, 16);
     reviewed.calls = vec!["save".into(), "leaf".into()];
@@ -4173,7 +4192,10 @@ fn a_jump_through_another_register_without_a_known_table_leaves_its_site_open() 
     }]);
     let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(at(TEXT), Reason::IndirectJump)]);
+    assert_eq!(
+        bound.unresolved,
+        [(Place::Site(at(TEXT)), Reason::IndirectJump)]
+    );
 }
 
 #[test]
@@ -4210,7 +4232,7 @@ fn an_encoding_outside_the_declared_set_is_a_hole_of_its_own_with_what_it_needs(
     assert_eq!(
         bound.unresolved,
         [(
-            at(TEXT + 8),
+            Place::Site(at(TEXT + 8)),
             Reason::OutsideSet {
                 needs: oer_tools_analysis_riscv_decode::Extension::M.set()
             }

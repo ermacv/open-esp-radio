@@ -32,7 +32,7 @@ use oer_tools_analysis_riscv_model::{Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::Role;
 
-use crate::{Analysis, FunctionFacts, Reason, Refused, Resolutions, TargetSource, TransferKind};
+use crate::{Analysis, FunctionFacts, Reason, Resolutions, TargetSource, TransferKind};
 
 /// One labelled table: its start and its words, or `None` where they are
 /// not the image's read-only words.
@@ -86,12 +86,10 @@ pub fn resolutions(view: &View, analysis: &Analysis) -> Resolutions {
     let mut resolutions = Resolutions::new();
     for table in &view.tables {
         if let Some(failure) = failure(table, view, analysis) {
-            resolutions.refuse_every_bound(Refused {
-                // A refusal of the image, at 0, which a report names by its detail.
-                at: Address::new(0),
-                reason: Reason::JumpTable,
-                detail: format!("the jump table at {:#010x}: {failure}", table.start),
-            });
+            resolutions.refuse_every_bound(
+                Reason::JumpTable,
+                format!("the jump table at {:#010x}: {failure}", table.start),
+            );
         }
     }
     resolutions

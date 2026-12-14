@@ -285,7 +285,8 @@ pub struct Level {
 #[serde(deny_unknown_fields)]
 pub struct Unresolved {
     pub reason: String,
-    pub site: u32,
+    /// Its address; none for a hole of the whole image.
+    pub site: Option<u32>,
     pub function: String,
 }
 
@@ -734,10 +735,9 @@ impl InterruptStack {
                 for unresolved in &level.unresolved {
                     push_line!(
                         out,
-                        "    unresolved {} at {:#010x} in {}",
+                        "    unresolved {} {}",
                         unresolved.reason,
-                        unresolved.site,
-                        unresolved.function
+                        crate::stack::located(unresolved.site, &unresolved.function)
                     );
                 }
             }

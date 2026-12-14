@@ -52,7 +52,7 @@ use oer_tools_analysis_riscv_decode::Reg;
 
 use crate::Reason;
 use crate::archive::{self, Exit};
-use crate::resolutions::{Fact, Refused, Resolutions};
+use crate::resolutions::{Fact, Resolutions};
 use crate::taken::{self, Class};
 
 /// What the classes read of an image.
@@ -333,22 +333,20 @@ pub fn resolutions(
     // Refusals of the image: missing facts, forging forms.
     for unit in fact.missing() {
         if let taken::Coverage::Missing { why } = &unit.coverage {
-            resolutions.refuse_facts(Refused {
-                at: Address::new(0),
-                reason: Reason::FactsMissing,
-                detail: format!("{} ({}): {why}", unit.name, unit.file.display()),
-            });
+            resolutions.refuse_facts(
+                Reason::FactsMissing,
+                format!("{} ({}): {why}", unit.name, unit.file.display()),
+            );
         }
     }
     for forged in &fact.refusals {
-        resolutions.refuse_facts(Refused {
-            at: Address::new(0),
-            reason: Reason::Forged,
-            detail: format!(
+        resolutions.refuse_facts(
+            Reason::Forged,
+            format!(
                 "{:?} in {} at {}: {}",
                 forged.form, forged.instance, forged.span, forged.detail
             ),
-        });
+        );
     }
     let index = Index::of(fact);
     let instances: BTreeSet<&str> = fact
@@ -371,14 +369,11 @@ pub fn resolutions(
             if let Some((archive, why)) = refused {
                 resolutions.refuse_function(
                     entry,
-                    Refused {
-                        at: entry,
-                        reason: Reason::PrebuiltSite,
-                        detail: format!(
-                            "{} reaches the archive's {archive}, which holds {why}",
-                            label(Some(names), entry)
-                        ),
-                    },
+                    Reason::PrebuiltSite,
+                    format!(
+                        "{} reaches the archive's {archive}, which holds {why}",
+                        label(Some(names), entry)
+                    ),
                 );
             }
             closures.insert(entry, classes);
@@ -390,11 +385,8 @@ pub fn resolutions(
             // An archive function the image holds, refused where reached.
             resolutions.refuse_function(
                 entry,
-                Refused {
-                    at: entry,
-                    reason: Reason::PrebuiltSite,
-                    detail: format!("the archive's {}, which holds {why}", read.symbol),
-                },
+                Reason::PrebuiltSite,
+                format!("the archive's {}, which holds {why}", read.symbol),
             );
         }
     }
@@ -412,16 +404,16 @@ pub fn resolutions(
             .filter_map(|symbol| by_name.get(symbol).copied())
             .collect();
         if members.is_empty() {
-            resolutions.refuse_site(Refused {
-                at: site,
-                reason: Reason::NoClassMember,
-                detail: format!(
+            resolutions.refuse_site(
+                site,
+                Reason::NoClassMember,
+                format!(
                     "{}+{:#x}: classes {}",
                     label(view.functions.get(&entry), entry),
                     site.checked_sub(entry).map_or(0, |offset| offset.get()),
                     describe(classes)
                 ),
-            });
+            );
         } else {
             resolutions.add(site, Fact::Classes, members);
         }
@@ -454,10 +446,10 @@ pub fn resolutions(
         {
             continue;
         }
-        resolutions.refuse_every_bound(Refused {
+        resolutions.refuse_held(
             at,
-            reason: Reason::Unexplained,
-            detail: format!(
+            Reason::Unexplained,
+            format!(
                 "{} at {value:#010x}, held at {at:#010x}{}",
                 label(view.functions.get(&value), value),
                 holder.map_or_else(
@@ -465,7 +457,7 @@ pub fn resolutions(
                     |holder| format!(" in {}", label(view.functions.get(&holder), holder))
                 )
             ),
-        });
+        );
     }
     resolutions
 }

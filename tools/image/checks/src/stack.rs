@@ -745,7 +745,7 @@ pub struct StackBound {
     pub path: Vec<(Offset, String)>,
     /// Each unresolved site (or function) the root reaches: its reason, its
     /// address and the function that holds it.
-    pub unresolved: Vec<(Reason, Address<Space>, String)>,
+    pub unresolved: Vec<(Reason, oer_tools_image_stack::Place, String)>,
 }
 
 impl StackAudit {
@@ -835,7 +835,13 @@ impl StackAudit {
                 let mut unresolved = walked
                     .unresolved
                     .iter()
-                    .map(|&(site, reason)| Ok((reason, site, image.site_at(&lines, site)?)))
+                    .map(|&(place, reason)| {
+                        let name = match place.address() {
+                            Some(site) => image.site_at(&lines, site)?,
+                            None => "the image".to_owned(),
+                        };
+                        Ok((reason, place, name))
+                    })
                     .collect::<Result<Vec<_>>>()?;
                 unresolved.sort();
                 bounds.push(StackBound {
@@ -869,12 +875,7 @@ impl StackAudit {
             refusals: image
                 .resolutions
                 .refusals()
-                .map(|refused| {
-                    format!(
-                        "{:#010x} {}: {}",
-                        refused.at, refused.reason, refused.detail
-                    )
-                })
+                .map(|refused| format!("{} {}: {}", refused.at, refused.reason, refused.detail))
                 .collect(),
             traps: image.traps.clone(),
             coverage,
@@ -1105,9 +1106,9 @@ impl StackBound {
             unresolved: self
                 .unresolved
                 .iter()
-                .map(|(reason, site, function)| stack::Unresolved {
+                .map(|(reason, place, function)| stack::Unresolved {
                     reason: reason.to_string(),
-                    site: (*site).get(),
+                    site: place.address().map(Address::get),
                     function: function.clone(),
                     needs: reason.needs().to_owned(),
                 })

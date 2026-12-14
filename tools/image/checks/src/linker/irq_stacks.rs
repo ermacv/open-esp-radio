@@ -210,7 +210,7 @@ pub(super) fn verify(stacks: &InterruptStacks, planned: &[Allocation]) -> Result
                 .iter()
                 .chain(std::iter::once(&hart.exception))
                 .flat_map(|level| level.bound.unresolved.iter())
-                .map(|(at, reason)| format!("{at:#010x} ({reason})"))
+                .map(|(at, reason)| format!("{at} ({reason})"))
                 .collect();
             holes.sort();
             holes.dedup();

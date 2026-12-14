@@ -271,28 +271,28 @@ fn sram_is_the_union_of_placed_ranges_below_the_rom_boundary() {
     let ranges = [
         SramRange {
             name: "critical BSS".into(),
-            start: 0x1000,
-            end: 0x1300,
+            start: Address::new(0x1000),
+            end: Address::new(0x1300),
         },
         SramRange {
             name: "IRQ stack inside BSS".into(),
-            start: 0x1100,
-            end: 0x1200,
+            start: Address::new(0x1100),
+            end: Address::new(0x1200),
         },
         SramRange {
             name: "DMA".into(),
-            start: 0x1400,
-            end: 0x1500,
+            start: Address::new(0x1400),
+            end: Address::new(0x1500),
         },
         SramRange {
             name: "ROM above usable SRAM".into(),
-            start: 0x1800,
-            end: 0x2000,
+            start: Address::new(0x1800),
+            end: Address::new(0x2000),
         },
         SramRange {
             name: "empty".into(),
-            start: 0x1300,
-            end: 0x1300,
+            start: Address::new(0x1300),
+            end: Address::new(0x1300),
         },
     ];
     // Physical SRAM is 0x1000 bytes, but its ROM-reserved top half is
@@ -304,8 +304,8 @@ fn sram_is_the_union_of_placed_ranges_below_the_rom_boundary() {
     );
     let clipped = [SramRange {
         name: "crosses usable end".into(),
-        start: 0x1700,
-        end: 0x1900,
+        start: Address::new(0x1700),
+        end: Address::new(0x1900),
     }];
     assert_eq!(union_bytes(region, &clipped), 0x100);
 }
@@ -351,7 +351,7 @@ fn sram_inventory_reads_placement_symbols_sections_and_the_boundary_source() {
     bytes[at..at + 4].copy_from_slice(&(region.origin() + 0x700).to_le_bytes());
     let bytes = executable(bytes);
     let elf = Executable::read(&bytes).unwrap();
-    let sram = Sram::of(&elf, &profile, region);
+    let sram = Sram::of(&elf, &profile, region).unwrap();
     assert_eq!(sram.placed, 0x520);
     // Stage two owns the whole internal SRAM: everything unplaced is free.
     assert_eq!(sram.free(), u64::from(region.length()) - 0x520);

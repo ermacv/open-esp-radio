@@ -113,7 +113,7 @@ fn refused(view: &View, analysis: &Analysis) -> Option<String> {
     let refused = resolutions.refused_bounds();
     assert!(refused.len() <= 1);
     refused.first().map(|refused| {
-        assert_eq!(refused.at, at(0));
+        assert_eq!(refused.at, crate::Place::Image);
         assert_eq!(refused.reason, Reason::JumpTable);
         refused.detail.clone()
     })

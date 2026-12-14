@@ -118,12 +118,42 @@ pub struct Resolutions {
     installed_entries: BTreeSet<Address<Image>>,
 }
 
+/// Where a refusal or a hole of a bound is reported: a transfer's site, a
+/// function by its entry, the word that holds a code address, or the
+/// image, which has no address.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Place {
+    Site(Address<Image>),
+    Function(Address<Image>),
+    Held(Address<Image>),
+    Image,
+}
+
+impl Place {
+    /// Its address, where it has one: none for the image.
+    pub const fn address(self) -> Option<Address<Image>> {
+        match self {
+            Self::Site(at) | Self::Function(at) | Self::Held(at) => Some(at),
+            Self::Image => None,
+        }
+    }
+}
+
+impl core::fmt::Display for Place {
+    /// An address as `0x` and eight hex digits; the image by its name.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.address() {
+            Some(at) => write!(f, "{at:#010x}"),
+            None => f.write_str("the image"),
+        }
+    }
+}
+
 /// A refusal of a fact: where it lies, why, and what it names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Refused {
-    /// The site, the function, or (for the image) the address the refusal
-    /// is reported at.
-    pub at: Address<Image>,
+    /// Where the refusal is reported: the place its store names.
+    pub at: Place,
     pub reason: crate::Reason,
     /// What the refusal names: the site's function and classes, the
     /// archive's function, the address and its holder, the unit.
@@ -185,17 +215,35 @@ impl Resolutions {
         &self.task_roots
     }
 
-    /// Refuse the site `refused.at`: a hole whatever other facts give it.
-    pub fn refuse_site(&mut self, refused: Refused) {
-        self.refused_sites.insert(refused.at, refused);
+    /// Refuse the site `site` for `reason`, naming `detail`: a hole
+    /// whatever other facts give it.
+    pub fn refuse_site(&mut self, site: Address<Image>, reason: crate::Reason, detail: String) {
+        self.refused_sites.insert(
+            site,
+            Refused {
+                at: Place::Site(site),
+                reason,
+                detail,
+            },
+        );
     }
 
-    /// Refuse the function at `function`: a hole of every bound reaching it.
-    pub fn refuse_function(&mut self, function: Address<Image>, refused: Refused) {
+    /// Refuse the function at `function` for `reason`, naming `detail`: a
+    /// hole of every bound reaching it.
+    pub fn refuse_function(
+        &mut self,
+        function: Address<Image>,
+        reason: crate::Reason,
+        detail: String,
+    ) {
         self.refused_functions
             .entry(function)
             .or_default()
-            .push(refused);
+            .push(Refused {
+                at: Place::Function(function),
+                reason,
+                detail,
+            });
     }
 
     /// Declare the function at `entry` a trap entry the image installs in
@@ -218,15 +266,33 @@ impl Resolutions {
         }
     }
 
-    /// Refuse the facts: a hole of every site the machine code leaves
-    /// unresolved.
-    pub fn refuse_facts(&mut self, refused: Refused) {
-        self.refused_facts.push(refused);
+    /// Refuse the image's facts for `reason`, naming `detail`: a hole of
+    /// every site the machine code leaves unresolved.
+    pub fn refuse_facts(&mut self, reason: crate::Reason, detail: String) {
+        self.refused_facts.push(Refused {
+            at: Place::Image,
+            reason,
+            detail,
+        });
     }
 
-    /// Refuse every bound.
-    pub fn refuse_every_bound(&mut self, refused: Refused) {
-        self.refused_bounds.push(refused);
+    /// Refuse every bound of the image for `reason`, naming `detail`.
+    pub fn refuse_every_bound(&mut self, reason: crate::Reason, detail: String) {
+        self.refused_bounds.push(Refused {
+            at: Place::Image,
+            reason,
+            detail,
+        });
+    }
+
+    /// Refuse every bound for the code address held at `held`, for
+    /// `reason`, naming `detail`: it may be entered with no site of ours.
+    pub fn refuse_held(&mut self, held: Address<Image>, reason: crate::Reason, detail: String) {
+        self.refused_bounds.push(Refused {
+            at: Place::Held(held),
+            reason,
+            detail,
+        });
     }
 
     /// The refusal of `site`, if a fact refuses it.
@@ -305,4 +371,20 @@ impl Resolutions {
 /// ([`crate::task_poll_resolutions`]).
 pub fn task_poll_sites(resolutions: &Resolutions) -> std::collections::BTreeSet<Address<Image>> {
     resolutions.task_polls().clone()
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    #[test]
+    fn a_place_prints_its_address_or_the_image() {
+        let at = Address::new(0x4000_0010);
+        for place in [Place::Site(at), Place::Function(at), Place::Held(at)] {
+            assert_eq!(place.address(), Some(at));
+            assert_eq!(place.to_string(), "0x40000010");
+        }
+        assert_eq!(Place::Image.address(), None);
+        assert_eq!(Place::Image.to_string(), "the image");
+    }
 }
