@@ -86,10 +86,13 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
     }
 }
 
-pub(crate) fn facts(address: u32, size: u32) -> FunctionFacts {
+pub(crate) fn facts(
+    address: Address<oer_tools_analysis_riscv_decode::Image>,
+    size: u32,
+) -> FunctionFacts {
     FunctionFacts {
         function: Function {
-            address: oer_tools_analysis_riscv_decode::Address::new(address),
+            address,
             size,
             names: Vec::new(),
             section: 0,
@@ -124,9 +127,10 @@ pub(crate) fn facts(address: u32, size: u32) -> FunctionFacts {
 pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlacement {
     let mut stacks = partial(0);
     let exception = stacks.contract.memory.sram.origin() + 0x1000;
-    let mut functions = BTreeMap::from([(Address::new(exception), facts(exception, 4))]);
+    let mut functions =
+        BTreeMap::from([(Address::new(exception), facts(Address::new(exception), 4))]);
     for (index, handler) in handlers.iter().enumerate() {
-        let mut value = facts(handler.address.get(), handler.size);
+        let mut value = facts(handler.address, handler.size);
         value.function = handler.clone();
         value.frame = Some(if index == 0 { 32 } else { 0 });
         functions.insert(handler.address, value);

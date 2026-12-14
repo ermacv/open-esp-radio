@@ -14,7 +14,7 @@
 //! Anything else stays a hole, as before.
 
 use oer_tools_analysis_riscv_decode::Extensions;
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Executable;
@@ -31,7 +31,7 @@ use super::{Image, Result};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Handoff {
     pub symbol: String,
-    pub entry: u32,
+    pub entry: Address<Space>,
     /// The bootstrap's jump sites to the entry, with their functions.
     pub sites: Vec<(Address<Space>, String)>,
 }
@@ -63,9 +63,12 @@ impl Image {
     ) -> Result<Handoff> {
         let elf = oer_tools_analysis_riscv_program::rv32::executable(stage_two)?;
         let set = oer_tools_image_stack::set::of_file(elf.contents())?;
-        let entry = u32::try_from(elf.address(symbol).ok_or_else(|| {
-            format!("the stage-two ELF has no `{symbol}`, the bootstrap policy's handoff")
-        })?)?;
+        let entry = Address::of_field(
+            "handoff address",
+            elf.address(symbol).ok_or_else(|| {
+                format!("the stage-two ELF has no `{symbol}`, the bootstrap policy's handoff")
+            })?,
+        )?;
         let top = u32::try_from(
             elf.address(stack_top)
                 .ok_or_else(|| format!("the stage-two ELF has no `{stack_top}`"))?,
@@ -81,9 +84,9 @@ impl Image {
                 // The analysis may have found the constant itself; otherwise
                 // the jump is a hole and the constant is read from the code.
                 let goes_there = match transfer.target {
-                    Some(target) => target == Address::new(entry),
+                    Some(target) => target == entry,
                     None => {
-                        constant_jump_target(&own, own_set, &facts.function, transfer.site.get())
+                        constant_jump_target(&own, own_set, &facts.function, transfer.site)
                             == Some(entry)
                     }
                 };
@@ -100,10 +103,9 @@ impl Image {
             .into());
         }
         for (site, _) in &sites {
-            self.resolutions
-                .add(*site, Fact::StageTwoEntry, [Address::new(entry)]);
+            self.resolutions.add(*site, Fact::StageTwoEntry, [entry]);
         }
-        self.resolutions.add_exit(Address::new(entry));
+        self.resolutions.add_exit(entry);
         Ok(Handoff {
             symbol: symbol.to_owned(),
             entry,
@@ -161,8 +163,8 @@ pub(super) fn constant_jump_target(
     elf: &Executable<'_>,
     set: Extensions,
     function: &oer_tools_analysis_riscv_program::code::Function,
-    site: u32,
-) -> Option<u32> {
+    site: Address<Space>,
+) -> Option<Address<Space>> {
     let code = function_code(elf, function)?;
     let mut instructions = Vec::new();
     let mut offset = 0;
@@ -175,7 +177,9 @@ pub(super) fn constant_jump_target(
             Err(refusal) => (None, refusal.length()?.bytes()),
         };
         instructions.push((
-            function.address.get() + offset as u32,
+            function
+                .address
+                .checked_add(Offset::of_field("code offset", u64::try_from(offset).ok()?).ok()?)?,
             instruction,
             length as u32,
         ));
@@ -228,7 +232,9 @@ pub(super) fn constant_jump_target(
                         target: Target::Direct { offset },
                         ..
                     },
-                ) => [*addi_pc, site].contains(&pc.wrapping_add(offset.as_u32())),
+                ) => {
+                    [*addi_pc, site].contains(&Address::new(pc.get().wrapping_add(offset.as_u32())))
+                }
                 // A computed jump inside the function could land anywhere.
                 Some(Flow::Jump {
                     target: Target::Indirect { base, .. },
@@ -238,7 +244,8 @@ pub(super) fn constant_jump_target(
             }
         });
     let _ = lui_pc;
-    (!joined).then(|| uimm.wrapping_add(imm).wrapping_add(offset.as_u32()) & !1)
+    // The register's value becomes an address where the jump uses it as one.
+    (!joined).then(|| Address::new(uimm.wrapping_add(imm).wrapping_add(offset.as_u32()) & !1))
 }
 
 /// The register a jump through a register (a return among them) reads its
@@ -270,10 +277,10 @@ const STEP_LIMIT: usize = 4096;
 pub(super) fn installs_stack_pointer(
     elf: &Executable<'_>,
     set: Extensions,
-    entry: u32,
+    entry: Address<Space>,
     top: u32,
     depth: usize,
-    calls: &mut BTreeSet<u32>,
+    calls: &mut BTreeSet<Address<Space>>,
 ) -> std::result::Result<(), String> {
     if depth > CALL_DEPTH {
         return Err("calls nest too deeply before the stack pointer is installed".into());
@@ -281,10 +288,13 @@ pub(super) fn installs_stack_pointer(
     let function = oer_tools_analysis_riscv_program::code::functions(elf)
         .map_err(|error| error.to_string())?
         .into_iter()
-        .find(|function| function.address == Address::new(entry))
+        .find(|function| function.address == entry)
         .ok_or_else(|| format!("{entry:#010x} is not the start of a function"))?;
     let code = function_code(elf, &function).ok_or("the function's bytes are not in the file")?;
-    let end = entry + function.size;
+    let end = Offset::of_field("function size", u64::from(function.size))
+        .ok()
+        .and_then(|size| entry.checked_add(size))
+        .ok_or_else(|| format!("{entry:#010x} ends past the address space"))?;
     let mut seen = BTreeSet::new();
     let mut pending = vec![(entry, None::<(Reg, u32)>)];
     while let Some((pc, upper)) = pending.pop() {
@@ -294,16 +304,22 @@ pub(super) fn installs_stack_pointer(
         if seen.len() > STEP_LIMIT {
             return Err("the scan exceeds its step limit".into());
         }
-        let offset = (pc - entry) as usize;
-        let Some(bytes) = code.get(offset..) else {
+        let Some((offset, bytes)) = pc
+            .checked_sub(entry)
+            .and_then(|offset| usize::try_from(offset.get()).ok())
+            .and_then(|offset| code.get(offset..).map(|bytes| (offset, bytes)))
+        else {
             return Err(format!("control leaves the function at {pc:#010x}"));
         };
         let decoded =
             decode(bytes, set).map_err(|_| format!("undecodable instruction at {pc:#010x}"))?;
         let (instruction, length) = (decoded.instruction(), decoded.length().bytes());
-        let next = pc + length as u32;
-        let relative = |displacement: u32| pc.wrapping_add(displacement);
-        let within = |target: u32| target >= entry && target < end;
+        let next = pc
+            .checked_add(Offset::from(decoded.length()))
+            .ok_or_else(|| format!("control leaves the address space at {pc:#010x}"))?;
+        // A target is the value the machine computes from the PC.
+        let relative = |displacement: u32| Address::new(pc.get().wrapping_add(displacement));
+        let within = |target: Address<Space>| target >= entry && target < end;
         match instruction.flow() {
             Flow::Jump {
                 target: Target::Direct { offset },
@@ -326,7 +342,7 @@ pub(super) fn installs_stack_pointer(
                 link,
             } => match (upper, link) {
                 (Some((register, value)), Link::Call(Reg::RA)) if register == base => {
-                    let target = value.wrapping_add(offset.as_u32()) & !1;
+                    let target = Address::new(value.wrapping_add(offset.as_u32()) & !1);
                     call(elf, set, target, top, depth, calls, pc)?;
                     continue;
                 }
@@ -369,7 +385,7 @@ pub(super) fn installs_stack_pointer(
             right: Input::Immediate(uimm),
         }) = instruction.value().single()
         {
-            let value = relative(uimm);
+            let value = pc.get().wrapping_add(uimm);
             let Some((dest, src1, imm)) = code
                 .get(offset + length..)
                 .and_then(|rest| decode(rest, set).ok())
@@ -387,9 +403,10 @@ pub(super) fn installs_stack_pointer(
             continue;
         }
         let operation = RiscvDecoder::new(set).lift(bytes).operation();
-        let upper_now = instruction.value().single().and_then(|computation| {
-            Some((computation.dest, computation.constant(Address::new(pc))?))
-        });
+        let upper_now = instruction
+            .value()
+            .single()
+            .and_then(|computation| Some((computation.dest, computation.constant(pc)?)));
         let sp = Register::Integer(Reg::SP);
         // A CSR access (`csrr t0, mhartid`) touches no memory: it may
         // neither write `sp` nor read it before the installation.
@@ -436,11 +453,11 @@ pub(super) fn installs_stack_pointer(
 fn call(
     elf: &Executable<'_>,
     set: Extensions,
-    target: u32,
+    target: Address<Space>,
     top: u32,
     depth: usize,
-    calls: &mut BTreeSet<u32>,
-    site: u32,
+    calls: &mut BTreeSet<Address<Space>>,
+    site: Address<Space>,
 ) -> std::result::Result<(), String> {
     if !calls.insert(target) {
         return Err(format!(

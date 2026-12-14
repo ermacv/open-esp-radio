@@ -58,20 +58,20 @@ fn installed() -> View {
         ("fault", FAULT),
         ("starter", STARTER),
     ] {
-        functions.insert(name.into(), (start, start + 0x40));
+        functions.insert(name.into(), (at(start), at(start + 0x40)));
     }
     View {
         functions,
-        symbols: BTreeMap::from([("bound".into(), 0x800)]),
-        entry: u64::from(ENTRY),
+        symbols: BTreeMap::from([("bound".into(), at(0x800))]),
+        entry: at(ENTRY),
         references: Vec::from([
             // The stage entry installs the trap; the stub calls the handler;
             // the starter writes the secondary entry; the secondary entry
             // installs its fault entry.
-            (ENTRY + 8, TRAP),
-            (STUB + 4, HANDLER),
-            (STARTER + 12, SECONDARY),
-            (SECONDARY + 16, FAULT),
+            (at(ENTRY + 8), at(TRAP)),
+            (at(STUB + 4), at(HANDLER)),
+            (at(STARTER + 12), at(SECONDARY)),
+            (at(SECONDARY + 16), at(FAULT)),
         ]),
         // Hart 0's line 1 holds the stub (with the CLIC mode bit).
         vector_words: Vec::from([0, STUB | 1, 0, 0, 0, 0, 0, 0]),
@@ -90,12 +90,12 @@ fn refusal(view: &View, roots: &[Root], bounds: &[String]) -> String {
 fn every_root_installed_where_its_kind_says_is_checked_with_its_address() {
     let checks = check(&installed(), &roots(), &["bound".into()], SLOTS).expect("checked");
     assert_eq!(checks.roots.len(), roots().len());
-    assert_eq!(checks.address(RootKind::ExceptionEntry), Some(TRAP));
+    assert_eq!(checks.address(RootKind::ExceptionEntry), Some(at(TRAP)));
     assert_eq!(
         checks.address(RootKind::Handler { hart: 0, line: 1 }),
-        Some(HANDLER)
+        Some(at(HANDLER))
     );
-    assert_eq!(checks.bounds, [("bound".to_owned(), 0x800)]);
+    assert_eq!(checks.bounds, [("bound".to_owned(), at(0x800))]);
 }
 
 #[test]
@@ -109,11 +109,11 @@ fn a_required_root_the_image_lacks_refuses_by_name() {
 fn each_kind_refuses_where_its_installer_does_not_make_it() {
     // The stage entry is not the ELF's entry point.
     let mut view = installed();
-    view.entry = u64::from(TRAP);
+    view.entry = at(TRAP);
     assert!(refusal(&view, &roots(), &[]).contains("`entry`"));
     // The trap's address is made, but outside the stage entry.
     let mut view = installed();
-    view.references[0].0 = STARTER;
+    view.references[0].0 = at(STARTER);
     assert!(refusal(&view, &roots(), &[]).contains("`trap`"));
     // The vector table's word names another function.
     let mut view = installed();
@@ -121,7 +121,7 @@ fn each_kind_refuses_where_its_installer_does_not_make_it() {
     assert!(refusal(&view, &roots(), &[]).contains("`stub`"));
     // The handler is not called by its line's entry.
     let mut view = installed();
-    view.references[1].0 = ENTRY;
+    view.references[1].0 = at(ENTRY);
     assert!(refusal(&view, &roots(), &[]).contains("`handler`"));
     // No code makes the secondary entry's address.
     let mut view = installed();
@@ -129,7 +129,7 @@ fn each_kind_refuses_where_its_installer_does_not_make_it() {
     assert!(refusal(&view, &roots(), &[]).contains("`secondary`"));
     // The fault entry is installed outside its hart's entry.
     let mut view = installed();
-    view.references[3].0 = STARTER;
+    view.references[3].0 = at(STARTER);
     assert!(refusal(&view, &roots(), &[]).contains("`fault`"));
 }
 
@@ -173,14 +173,14 @@ fn a_vector_entry_is_read_in_its_own_harts_table() {
     ]);
     let mut view = installed();
     view.functions
-        .insert("stub_h1".into(), (STUB_H1, STUB_H1 + 0x40));
+        .insert("stub_h1".into(), (at(STUB_H1), at(STUB_H1 + 0x40)));
     // Hart 1's table starts at word `SLOTS`: its line 1 is word 5, and the
     // two harts' tables differ there.
     view.vector_words[usize::try_from(SLOTS + 1).expect("a word")] = STUB_H1 | 1;
     let checks = check(&view, &roots, &[], SLOTS).expect("each in its hart's table");
     assert_eq!(
         checks.address(RootKind::VectorEntry { hart: 1, line: 1 }),
-        Some(STUB_H1)
+        Some(at(STUB_H1))
     );
     // Hart 1's entry in hart 0's word, and hart 0's in hart 1's: both refuse.
     view.vector_words[1] = STUB_H1 | 1;
@@ -207,16 +207,18 @@ fn trap(holder: Option<&str>) -> InstalledTrap {
 fn installing() -> View {
     let mut view = installed();
     view.functions
-        .insert("entered".into(), (ENTERED, ENTERED + 0x40));
+        .insert("entered".into(), (at(ENTERED), at(ENTERED + 0x40)));
     view.functions
-        .insert("install".into(), (INSTALL, INSTALL + 0x40));
-    view.objects
-        .insert("vectors".into(), (VECTORS, Vec::from([ENTERED, ENTERED])));
+        .insert("install".into(), (at(INSTALL), at(INSTALL + 0x40)));
+    view.objects.insert(
+        "vectors".into(),
+        (at(VECTORS), Vec::from([ENTERED, ENTERED])),
+    );
     view.uses = Vec::from([
-        (INSTALL + 4, VECTORS),
-        (INSTALL + 8, ENTERED),
-        (VECTORS, ENTERED),
-        (VECTORS + 4, ENTERED),
+        (at(INSTALL + 4), at(VECTORS)),
+        (at(INSTALL + 8), at(ENTERED)),
+        (at(VECTORS), at(ENTERED)),
+        (at(VECTORS + 4), at(ENTERED)),
     ]);
     view
 }
@@ -233,13 +235,13 @@ fn an_installed_trap_held_as_declared_is_checked_with_its_holders_extent() {
     assert_eq!(
         checked,
         [CheckedTrap {
-            entry: ENTERED,
-            holder: Some((VECTORS, VECTORS + 8)),
+            entry: at(ENTERED),
+            holder: Some((at(VECTORS), at(VECTORS + 8))),
         }]
     );
     // Without a holder, only the installer may make the entry's address.
     let mut view = installing();
-    view.uses.retain(|&(at, _)| at < VECTORS);
+    view.uses.retain(|&(made, _)| made < at(VECTORS));
     assert_eq!(
         check_installed(&view, &[trap(None)]).expect("checked")[0].holder,
         None
@@ -255,21 +257,24 @@ fn each_clause_of_an_installed_trap_refuses_by_name() {
     // The holder is no object, or holds another word.
     assert!(refused(&installing(), &[trap(Some("absent"))]).contains("`absent`"));
     let mut view = installing();
-    view.objects
-        .insert("vectors".into(), (VECTORS, Vec::from([ENTERED, INSTALL])));
+    view.objects.insert(
+        "vectors".into(),
+        (at(VECTORS), Vec::from([ENTERED, INSTALL])),
+    );
     assert!(refused(&view, &[trap(Some("vectors"))]).contains("`vectors`"));
     // A holder without a size.
     let mut view = installing();
-    view.objects.insert("vectors".into(), (VECTORS, Vec::new()));
+    view.objects
+        .insert("vectors".into(), (at(VECTORS), Vec::new()));
     assert!(refused(&view, &[trap(Some("vectors"))]).contains("no size"));
     // The entry's address made outside the installer and the holder.
     let mut view = installing();
-    view.uses.push((ENTRY + 4, ENTERED));
+    view.uses.push((at(ENTRY + 4), at(ENTERED)));
     assert!(refused(&view, &[trap(Some("vectors"))]).contains("`entered`"));
     // The holder's address made outside the installer, its own words
     // included.
     let mut view = installing();
-    view.uses.push((VECTORS, VECTORS));
+    view.uses.push((at(VECTORS), at(VECTORS)));
     assert!(refused(&view, &[trap(Some("vectors"))]).contains("`vectors`"));
     // Without a holder, the entry's address in the vectors' words refuses.
     assert!(refused(&installing(), &[trap(None)]).contains("`entered`"));
@@ -364,6 +369,10 @@ fn a_linker_scripts_absolute_symbol_is_no_use_of_the_object_it_equals() {
     let view = View::of(&Executable::read(&elf).expect("an ELF"), None, &["h"]).expect("a view");
     // `h`'s address made through `h` counts; through `__bound`, equal to
     // it, not.
-    assert_eq!(view.uses, [(0x1004, 0x100c)]);
-    assert_eq!(view.objects["h"], (0x100c, Vec::from([0])));
+    assert_eq!(view.uses, [(at(0x1004), at(0x100c))]);
+    assert_eq!(view.objects["h"], (at(0x100c), Vec::from([0])));
+}
+
+fn at(address: u32) -> Address<Image> {
+    Address::new(address)
 }

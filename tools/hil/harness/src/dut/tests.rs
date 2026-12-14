@@ -293,8 +293,12 @@ fn images() -> Vec<crate::examine::Image> {
     vec![crate::examine::Image {
         label: "runtime",
         functions: vec![crate::examine::Function {
-            start: crate::fakes::EXAMINED_PC - 4,
-            end: crate::fakes::EXAMINED_PC + 4,
+            start: oer_tools_analysis_riscv_decode::Address::of_field(
+                "examined pc",
+                crate::fakes::EXAMINED_PC - 4,
+            )
+            .unwrap(),
+            size: 8,
             name: String::from("app::wait"),
         }],
     }]

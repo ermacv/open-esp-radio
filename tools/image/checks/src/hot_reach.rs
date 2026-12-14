@@ -119,11 +119,7 @@ pub(crate) fn part(
     let interrupt_data = data(image, placement.cached_references());
     let mut hot_roots: Vec<(Address<Space>, BTreeSet<Address<Space>>)> = Vec::new();
     let mut bounds = BTreeMap::new();
-    for function in image
-        .functions
-        .iter()
-        .filter(|f| within(&hot, f.address.get()))
-    {
+    for function in image.functions.iter().filter(|f| within(&hot, f.address)) {
         let bound = image
             .analysis
             .bound_with(function.address, &image.resolutions)?;
@@ -183,14 +179,10 @@ pub(crate) fn part(
                 | oer_chips_family_facts::generate::RootKind::Handler { .. }
         )
     }) {
-        if image
-            .analysis
-            .functions
-            .contains_key(&Address::new(root.address))
-        {
+        if image.analysis.functions.contains_key(&root.address) {
             let bound = image
                 .analysis
-                .bound_with(Address::new(root.address), &image.resolutions)?;
+                .bound_with(root.address, &image.resolutions)?;
             interrupt_reached.extend(bound.reached);
         }
     }
@@ -212,7 +204,7 @@ pub(crate) fn part(
                 .functions
                 .get(&function)
                 .map_or(0, |facts| facts.function.size),
-            isr: within(&isr, function.get()),
+            isr: within(&isr, function),
         })
         .collect();
     Ok(HotReach {
@@ -234,8 +226,11 @@ fn names(image: &Image, chain: &[Address<Space>]) -> Vec<String> {
 
 /// The data in cached memory `references` read, counted by reading
 /// function, the most first.
-fn data(image: &Image, references: impl Iterator<Item = (Address<Space>, u64)>) -> CachedData {
-    let mut by_function: BTreeMap<Address<Space>, BTreeSet<u64>> = BTreeMap::new();
+fn data(
+    image: &Image,
+    references: impl Iterator<Item = (Address<Space>, Address<Space>)>,
+) -> CachedData {
+    let mut by_function: BTreeMap<Address<Space>, BTreeSet<Address<Space>>> = BTreeMap::new();
     for (function, target) in references {
         by_function.entry(function).or_default().insert(target);
     }

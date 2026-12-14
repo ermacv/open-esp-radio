@@ -2733,6 +2733,7 @@ dependencies = [
  "clap",
  "oer-protocols-hil-protocol",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-riscv-decode",
  "oer-tools-hil-link",
  "oer-tools-image-build",
  "oer-tools-image-bundle",
