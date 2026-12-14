@@ -78,6 +78,10 @@ id = "ROM_REV0_PHY_SET_PBUS_MEM"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_set_pbus_mem at 0x2f82479e size 0x180"
 
 [[sources]]
+id = "ROM_REV0_PHY_SET_PBUS_REG"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_set_pbus_reg at 0x2f8280a6 size 0x32: six whole-word stores, without a read, of the twelve group boundaries phy_save_pbus_reg kept, to FE+0x854..0x868"
+
+[[sources]]
 id = "ROM_REV0_PHY_WRITE_PBUS_MEM"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_write_pbus_mem at 0x2f824634 size 0x16a"
 

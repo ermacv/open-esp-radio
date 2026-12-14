@@ -7,7 +7,7 @@
 use oer_chips_esp32s31_hal::radio::phy::{
     agc,
     devices::{PbusScript, PhyDevices, WifiBaseband},
-    memory::{PbusMemoryGroupBoundary, configure_pbus_memory_group_boundary},
+    memory::PbusMemoryGroupBoundary,
     pbus::{configure_force_txrx, force_test, port},
     registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
 };
@@ -518,35 +518,36 @@ fn the_parameter_words_hold_the_two_phy_param_bytes() {
 }
 
 #[test]
-fn the_restore_writes_the_rom_s_twelve_group_boundaries() {
-    // Current libphy `phy_wakeup_init` calls `phy_set_pbus_reg`, which
-    // restores the boundaries cold `phy_set_pbus_mem` packed: the twelve
-    // groups, in their order.
-    let difference = compare_runs(
-        || {
-            devices(
-                PbusScript::Idle(HostIdle::AtFirstRead),
-                WifiBaseband::Enabled,
+fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
+    // Current libphy `phy_wakeup_init` calls ROM `phy_set_pbus_reg`, which
+    // stores whole, without a read, the six words cold `phy_set_pbus_mem`
+    // packed: group 2k in word k's low half, 2k + 1 in its high half, each
+    // its first then its last entry. The policy's images are those words.
+    let mut log = JournalLog::marked(devices(
+        PbusScript::Idle(HostIdle::AtFirstRead),
+        WifiBaseband::Enabled,
+    ));
+    marked(&mut log, |_, _, hardware| {
+        oer_chips_esp32s31_hal::radio::phy::memory::restore_pbus_memory_group_boundaries(hardware);
+    });
+    let stores: Vec<(usize, oer_tools_test_journal::Direction, u32)> = log
+        .accesses()
+        .iter()
+        .map(|access| (access.offset, access.direction, access.value))
+        .collect();
+    let packed: Vec<(usize, oer_tools_test_journal::Direction, u32)> = GROUPS
+        .chunks(2)
+        .enumerate()
+        .map(|(word, pair)| {
+            let [(_, even_first, even_last), (_, odd_first, odd_last)] = [pair[0], pair[1]];
+            (
+                0x854 + 4 * word,
+                oer_tools_test_journal::Direction::Write,
+                u32::from_le_bytes([even_first, even_last, odd_first, odd_last]),
             )
-        },
-        |log| {
-            marked(log, |_, _, hardware| {
-                super::memory::pbus_boundary_restore(hardware);
-            });
-        },
-        |log| {
-            marked(log, |_, _, hardware| {
-                for (group, first, last) in GROUPS {
-                    configure_pbus_memory_group_boundary(
-                        hardware,
-                        PbusMemoryGroupBoundary::new(group, first, last)
-                            .expect("a group of the twelve"),
-                    );
-                }
-            });
-        },
-    );
-    assert_eq!(difference, None);
+        })
+        .collect();
+    assert_eq!(stores, packed);
 }
 
 #[test]

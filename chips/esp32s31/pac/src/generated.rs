@@ -90163,6 +90163,36 @@ pub mod fe {
         }
     }
 
+    /// The fixed policy image, before preservation of other lanes (`FE.GROUP_BOUNDARY0`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+    pub const RESTORE_PBUS_GROUP_BOUNDARY_0_IMAGE: u32 = 0x0c080700;
+
+    /// The fixed policy image, before preservation of other lanes (`FE.GROUP_BOUNDARY1`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+    pub const RESTORE_PBUS_GROUP_BOUNDARY_1_IMAGE: u32 = 0x1915140d;
+
+    /// The fixed policy image, before preservation of other lanes (`FE.GROUP_BOUNDARY2`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+    pub const RESTORE_PBUS_GROUP_BOUNDARY_2_IMAGE: u32 = 0x1d1d1c1a;
+
+    /// The fixed policy image, before preservation of other lanes (`FE.GROUP_BOUNDARY3`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+    pub const RESTORE_PBUS_GROUP_BOUNDARY_3_IMAGE: u32 = 0x2a26251e;
+
+    /// The fixed policy image, before preservation of other lanes (`FE.GROUP_BOUNDARY4`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+    pub const RESTORE_PBUS_GROUP_BOUNDARY_4_IMAGE: u32 = 0x3733322b;
+
+    /// The fixed policy image, before preservation of other lanes (`FE.GROUP_BOUNDARY5`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+    pub const RESTORE_PBUS_GROUP_BOUNDARY_5_IMAGE: u32 = 0x3b3b3a38;
+
     impl<P: oer_portable_mmio::Placement> PhyMemory<P> {
         /// Read `MEMORY_COMMAND`.
         #[inline]
@@ -90229,6 +90259,54 @@ pub mod fe {
             let mut value = group_boundary::W(self.0.read_indexed::<0x854, 0x4, 6>(index));
             change(&mut value);
             self.0.write_indexed::<0x854, 0x4, 6>(index, value.0);
+        }
+
+        /// Write the vendor's whole-word image `0x0c080700`, undeclared bits included (`FE.GROUP_BOUNDARY0`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+        #[inline]
+        pub fn restore_pbus_group_boundary_0(&mut self) {
+            self.0.write::<0x854>(RESTORE_PBUS_GROUP_BOUNDARY_0_IMAGE);
+        }
+
+        /// Write the vendor's whole-word image `0x1915140d`, undeclared bits included (`FE.GROUP_BOUNDARY1`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+        #[inline]
+        pub fn restore_pbus_group_boundary_1(&mut self) {
+            self.0.write::<0x858>(RESTORE_PBUS_GROUP_BOUNDARY_1_IMAGE);
+        }
+
+        /// Write the vendor's whole-word image `0x1d1d1c1a`, undeclared bits included (`FE.GROUP_BOUNDARY2`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+        #[inline]
+        pub fn restore_pbus_group_boundary_2(&mut self) {
+            self.0.write::<0x85c>(RESTORE_PBUS_GROUP_BOUNDARY_2_IMAGE);
+        }
+
+        /// Write the vendor's whole-word image `0x2a26251e`, undeclared bits included (`FE.GROUP_BOUNDARY3`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+        #[inline]
+        pub fn restore_pbus_group_boundary_3(&mut self) {
+            self.0.write::<0x860>(RESTORE_PBUS_GROUP_BOUNDARY_3_IMAGE);
+        }
+
+        /// Write the vendor's whole-word image `0x3733322b`, undeclared bits included (`FE.GROUP_BOUNDARY4`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+        #[inline]
+        pub fn restore_pbus_group_boundary_4(&mut self) {
+            self.0.write::<0x864>(RESTORE_PBUS_GROUP_BOUNDARY_4_IMAGE);
+        }
+
+        /// Write the vendor's whole-word image `0x3b3b3a38`, undeclared bits included (`FE.GROUP_BOUNDARY5`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+        #[inline]
+        pub fn restore_pbus_group_boundary_5(&mut self) {
+            self.0.write::<0x868>(RESTORE_PBUS_GROUP_BOUNDARY_5_IMAGE);
         }
 
         /// The block offsets of the part's words in the `radio_phy_register_image` diagnostic
@@ -322659,6 +322737,16 @@ pub mod wifi_bb {
     /// SOURCE: ROM_REV0_PHY_AGC.
     pub const INITIALIZE_RF_RX_SATURATION_CONFIG_IMAGE: u32 = 0x00000404;
 
+    /// The fixed policy image, before preservation of other lanes (`WIFI_BB.RX_11B_PATH_CONTROL_0`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_AGC.
+    pub const UPDATE_RX_11B_PATH_CONTROL_0_IMAGE: u32 = 0xfe3fe1fe;
+
+    /// The fixed policy image, before preservation of other lanes (`WIFI_BB.RX_11B_PATH_CONTROL_1`).
+    ///
+    /// SOURCE: ROM_REV0_PHY_AGC.
+    pub const UPDATE_RX_11B_PATH_CONTROL_1_IMAGE: u32 = 0xb2208553;
+
     impl<P: oer_portable_mmio::Placement> PhyAgcOracleWifiBb<P> {
         /// Read `AGC_SHARED_CONTROL`.
         #[inline]
@@ -323027,6 +323115,22 @@ pub mod wifi_bb {
         pub fn initialize_rf_rx_saturation_config(&mut self) {
             self.0
                 .write::<0x68>(INITIALIZE_RF_RX_SATURATION_CONFIG_IMAGE);
+        }
+
+        /// Write the vendor's whole-word image `0xfe3fe1fe`, undeclared bits included (`WIFI_BB.RX_11B_PATH_CONTROL_0`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_AGC.
+        #[inline]
+        pub fn update_rx_11b_path_control_0(&mut self) {
+            self.0.write::<0x44>(UPDATE_RX_11B_PATH_CONTROL_0_IMAGE);
+        }
+
+        /// Write the vendor's whole-word image `0xb2208553`, undeclared bits included (`WIFI_BB.RX_11B_PATH_CONTROL_1`).
+        ///
+        /// SOURCE: ROM_REV0_PHY_AGC.
+        #[inline]
+        pub fn update_rx_11b_path_control_1(&mut self) {
+            self.0.write::<0x124>(UPDATE_RX_11B_PATH_CONTROL_1_IMAGE);
         }
 
         /// The block offsets of the part's words in the `radio_phy_register_image` diagnostic

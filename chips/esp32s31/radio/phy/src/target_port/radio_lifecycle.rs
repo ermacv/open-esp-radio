@@ -454,7 +454,8 @@ async fn wake_body<D: PhyShortDelay>(
     oer_chips_esp32s31_hal::radio::phy::frequency::start_channel_switch(registers, frequency_index);
     D::settle(timer, crate::executor::wait::SETTLE_ONE_MICRO);
     oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(registers);
-    crate::analog::pbus::memory::pbus_boundary_restore(registers);
+    // `phy_set_pbus_reg`: the six boundary words, each stored whole.
+    oer_chips_esp32s31_hal::radio::phy::memory::restore_pbus_memory_group_boundaries(registers);
     crate::hardware::configure_phy_registers(registers, register_parameters);
     oer_chips_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
     oer_chips_esp32s31_hal::radio::phy::agc::update_baseband_registers(registers);
